@@ -56,9 +56,10 @@ class Registered:
     label_map_sha256: str
     gold: dict[str, str]  # row id -> gold label name
     names: list[str]
-    # Control name -> the predictions sha256 of the control as it was scored once on test.
-    # The TF-IDF control must be registered here; its own params digest only says the artifact agrees with itself.
-    controls_sha256: dict[str, str] = field(default_factory=dict)
+    # Control name -> the manifest sha256 of the control as it was scored once on test.
+    # The manifest names the model, its params and its predictions digest, so the same scores cannot be relabelled.
+    # Both controls must be registered; an artifact's own digests only say it agrees with itself.
+    controls_manifest_sha256: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -79,8 +80,13 @@ class Decision:
     judged: dict = field(default_factory=dict)
 
 
-def predictions_digest(rows: list[dict]) -> str:
-    """sha256 over the rows sorted by id, each as canonical JSON, so a reordered file has the same digest."""
+def predictions_digest(rows: list[dict]) -> str | None:
+    """sha256 over the rows sorted by id, each as canonical JSON, so a reordered file has the same digest.
+
+    None when the rows are not a list, so a malformed file is refused with a record instead of crashing it.
+    """
+    if not isinstance(rows, list):
+        return None
     h = hashlib.sha256()
     # A row that is not an object still gets a digest, so a malformed file is refused rather than crashing the record.
     for row in sorted(rows, key=lambda r: str(r.get("id")) if isinstance(r, dict) else json.dumps(r)):
@@ -139,8 +145,9 @@ def _predictions(art: Artifact, reg: Registered, who: str, kind: str) -> tuple[d
     """The predicted label per row id, or None and the reasons the artifact cannot be read as a model of `kind`."""
     reasons = []
     m = art.manifest if isinstance(art.manifest, dict) else {}
-    if not isinstance(art.rows, list) or not all(isinstance(r, dict) and set(r) == ROW_KEYS for r in art.rows):
-        return None, [f"{INTEGRITY}: {who} rows must be objects with exactly the keys {sorted(ROW_KEYS)}"]
+    if not isinstance(art.rows, list) or not all(isinstance(r, dict) and set(r) == ROW_KEYS and isinstance(r["id"], str)
+                                                 for r in art.rows):
+        return None, [f"{INTEGRITY}: {who} rows must be objects with exactly the keys {sorted(ROW_KEYS)} and a string id"]
     model = m.get("model") if isinstance(m.get("model"), dict) else {}
     if model.get("kind") != kind:
         reasons.append(f"{INTEGRITY}: {who} is a {model.get('kind')!r} model, this slot reads only {kind!r}")
@@ -149,11 +156,13 @@ def _predictions(art: Artifact, reg: Registered, who: str, kind: str) -> tuple[d
     digest = predictions_digest(art.rows)
     if digest != m.get("predictions_sha256"):
         reasons.append(f"{INTEGRITY}: {who} predictions do not match their manifest's sha256")
-    slot = who.removesuffix(" control")
-    if slot in reg.controls_sha256 and digest != reg.controls_sha256[slot]:
-        reasons.append(f"{NOT_COMPARABLE}: {who} is not the {slot} control registered for this test")
-    elif kind == TFIDF and slot not in reg.controls_sha256:
-        reasons.append(f"{NOT_COMPARABLE}: no {slot} control is registered, so any classifier could stand in as the bar")
+    if who.endswith(" control"):
+        slot = who.removesuffix(" control")
+        registered = reg.controls_manifest_sha256.get(slot)
+        if registered is None:
+            reasons.append(f"{NOT_COMPARABLE}: no {slot} control is registered, so any model could stand in as the bar")
+        elif manifest_digest(m) != registered:
+            reasons.append(f"{NOT_COMPARABLE}: {who} is not the {slot} control registered for this test")
     ids = [r.get("id") for r in art.rows]
     if len(ids) != len(set(ids)):
         reasons.append(f"{INTEGRITY}: {who} repeats a row id")
@@ -190,7 +199,8 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
     refuse: list[str] = []
     unsure: list[str] = []
     notes: list[str] = []
-    numbers: dict = {}
+    # The interval depends on the number of resamples, so the record says which was used.
+    numbers: dict = {"resamples": resamples}
 
     # A control under any other name would never be scored, and could overwrite another slot's line in the record.
     if set(controls) - {"tfidf", "pretrained"}:
