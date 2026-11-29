@@ -66,6 +66,17 @@ def read_stage(stage_dir):
         for r in rows:
             if r["tenant"] == s["name"] and not (s["startMs"] <= r["scheduledOffsetMs"] < s["endMs"]):
                 raise Refused(f"{stage_dir}: row {r['index']} lies outside its segment {s['name']}")
+    # meta.reconciled is the replay's own verdict, so the rows are also held to the trace they replayed, row by row.
+    trace_path = os.path.join(stage_dir, "trace.jsonl")
+    if os.path.exists(trace_path):
+        with open(trace_path) as f:
+            trace = {t["index"]: t for t in (json.loads(line) for line in f if line.strip())}
+        if sorted(trace) != indices:
+            raise Refused(f"{stage_dir}: the trace has {len(trace)} rows and the recording {len(rows)}")
+        for r in rows:
+            t = trace[r["index"]]
+            if (t.get("tenant"), t.get("offsetMs")) != (r["tenant"], r["scheduledOffsetMs"]):
+                raise Refused(f"{stage_dir}: row {r['index']} is {r['tenant']} at {r['scheduledOffsetMs']} ms and its trace row {t.get('tenant')} at {t.get('offsetMs')} ms")
     return meta, rows
 
 
@@ -105,8 +116,13 @@ def classify(row, contract, output_tokens):
     kind = row.get("errorKind", "")
     if status == 200:
         http = "200"
-        if d == "completed" and row.get("streamTerminated") and not row.get("streamError") and not row.get("errorKind"):
+        s, done = nanos(row, "sendNanos"), nanos(row, "doneNanos")
+        # The contract counts a [DONE] only within the request timeout, measured from the send.
+        late = is_instant(s) and is_instant(done) and done - s > contract["workload"]["request_timeout_s"] * 1_000_000_000
+        if d == "completed" and row.get("streamTerminated") and not row.get("streamError") and not row.get("errorKind") and not late:
             stream = "done" if contract_ok(row, contract, output_tokens) else "contract"
+        elif late:
+            stream = "timeout"
         elif kind == "timeout":
             stream = "timeout"
         elif row.get("streamError"):
@@ -150,8 +166,8 @@ def ledger(rows, contract, output_tokens):
 
 
 def nanos(row, field):
-    c = row.get("clock") or {}
-    return c.get(field)
+    c = row.get("clock")
+    return c.get(field) if isinstance(c, dict) else None
 
 
 def ttft_ms(row):
@@ -178,6 +194,9 @@ def lag_ms(row):
 
 def is_instant(v):
     return isinstance(v, int) and not isinstance(v, bool)
+
+
+LAG_PROBLEMS = ("no clock", "no clock.intendedNanos", "no clock.sendNanos")
 
 
 def clock_problems(rows, contract):
@@ -478,11 +497,6 @@ def lag_check(rows, contract):
     return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= m["max_lagged_fraction"]}
 
 
-def lag_by_stage(rows, meta, contract):
-    """X5 per segment over the whole segment by intended arrival, so one replay's stages are never pooled and no warm-up is left out."""
-    return {s["name"]: lag_check(window(rows, s["startMs"], s["endMs"]), contract) for s in meta["segments"]}
-
-
 def probe_breaks(p, contract):
     """Whether one restart probe broke the token contract, read from the fields it recorded rather than from its stored ok.
 
@@ -500,6 +514,16 @@ def probe_breaks(p, contract):
     )
     looks_completed = p.get("httpStatus") == 200 and p.get("streamTerminated")
     return bool((looks_completed and not p.get("ok")) or (p.get("ok") and not recorded_ok))
+
+
+def restart_from_probes(probes, contract):
+    """The restart's outcome and window from its probes: the end of the first successful probe that ended inside the bound."""
+    bound_ms = contract["restart"]["bound_s"] * 1000
+    for p in probes:
+        end = p.get("endMs") or 0
+        if p.get("ok") and not probe_breaks(p, contract) and 0 < end < bound_ms:
+            return "serving", end / 1000
+    return f"not serving within {contract['restart']['bound_s']} s", None
 
 
 def rebuild_plan(contract, results_dir, rung_dirs):
@@ -564,17 +588,25 @@ def report(contract, results_dir):
         if bad:
             rep["exclusions"].append(f"X3 {d}: {len(bad)} [DONE] stream(s) broke the token contract (rows {bad[:5]})")
         missing = clock_problems(rows, contract)
-        if missing:
-            stage_of = {r["index"]: r["tenant"] for r in rows}
-            rep["not_scorable"] += [f"{d}/{stage_of[i]} row {i}: {what}" for i, what in missing]
-            rep["stages"][d] = {"not_scorable": len(missing)}
-            continue
-        lag = lag_by_stage(rows, meta, contract)
-        for name, lg in lag.items():
+        stage_of = {r["index"]: r["tenant"] for r in rows}
+        rep["not_scorable"] += [f"{d}/{stage_of[i]} row {i}: {what}" for i, what in missing]
+        # Only a missing intended or send instant leaves X5 without an answer, and only for that row's stage.
+        # A missing first content or [DONE] leaves the latency without one, so an observed X5 elsewhere still excludes.
+        no_lag = {stage_of[i] for i, what in missing if what in LAG_PROBLEMS}
+        lag = {}
+        for s in meta["segments"]:
+            if s["name"] in no_lag:
+                lag[s["name"]] = {"not_scorable": sum(1 for i, what in missing if what in LAG_PROBLEMS and stage_of[i] == s["name"])}
+                continue
+            lg = lag_check(window(rows, s["startMs"], s["endMs"]), contract)
+            lag[s["name"]] = lg
             if not lg["ok"]:
                 rep["exclusions"].append(
-                    f"X5 {d}/{name}: {lg['lagged']} of {lg['sent']} sent requests left more than {contract['metrics']['max_dispatch_lag_ms']} ms late"
+                    f"X5 {d}/{s['name']}: {lg['lagged']} of {lg['sent']} sent requests left more than {contract['metrics']['max_dispatch_lag_ms']} ms late"
                 )
+        if missing:
+            rep["stages"][d] = {"lag": lag, "not_scorable": len(missing)}
+            continue
         entry = {"lag": lag, "segments": {}}
         origin = next((r["clock"]["originUnixNanos"] / 1e9 for r in rows if r.get("clock")), None)
         cw = contract["cycle"]["stage_warmup_s"] * 1000
@@ -611,13 +643,24 @@ def report(contract, results_dir):
     for name in sorted(n for n in os.listdir(results_dir) if n.startswith("restart-") and n.endswith(".json")):
         with open(os.path.join(results_dir, name)) as f:
             r = json.load(f)
-        bad_probe = [i for i, p in enumerate(r.get("probes", [])) if probe_breaks(p, contract)]
+        probes = r.get("probes", [])
+        bad_probe = [i for i, p in enumerate(probes) if probe_breaks(p, contract)]
         if bad_probe:
             rep["exclusions"].append(f"X3 {name}: {len(bad_probe)} probe(s) broke the token contract (probes {bad_probe[:5]})")
-        rep["restarts"].append({"index": r["index"], "outcome": r["outcome"], "window_s": (r["windowMs"] / 1000) if r.get("windowMs") is not None else None,
-                                "probes": len(r.get("probes", [])), "probe_usage": "unknown: the probe record has no usage flag"})
+        outcome, window_s = restart_from_probes(probes, contract)
+        stored = (r.get("outcome"), (r["windowMs"] / 1000) if r.get("windowMs") is not None else None)
+        # A record that failed before any probe (a kill or start command, the sampling) keeps its own outcome.
+        if not probes and r.get("outcome") not in ("serving", None) and not str(r.get("outcome")).startswith("not serving"):
+            outcome, window_s = stored
+        elif (outcome, window_s) != stored:
+            rep["not_scorable"].append(f"{name}: the record says {stored[0]} at {stored[1]} s and its probes say {outcome} at {window_s} s")
+        rep["restarts"].append({"index": r["index"], "outcome": outcome, "window_s": window_s,
+                                "probes": len(probes), "probe_usage": "unknown: the probe record has no usage flag"})
     # The plan is rebuilt from the rungs' rows, so a stored verdict or plan is compared with, never read back as, the result.
     rung_dirs = [d for d in rungs if os.path.isfile(os.path.join(results_dir, d, "meta.json"))]
+    if not rung_dirs:
+        # X2 is the kit stopping before the pilot's first rung, which is exactly a results directory with no rung recorded.
+        rep["exclusions"].append("X2 no pilot rung was recorded, so the kit stopped before the pilot's first rung")
     plan, check = rebuild_plan(contract, results_dir, rung_dirs) if rung_dirs else (None, {"not_rebuilt": "no pilot rung was recorded"})
     if plan is not None:
         rep["plan"] = plan
@@ -643,7 +686,9 @@ def report(contract, results_dir):
 def render(rep):
     out = [f"contract {rep['contract']}, scorer {rep.get('scorer')}"]
     # When the pilot did not establish saturation the contract forbids the word overload for the stage above R_sat.
-    over = "overload" if rep.get("plan", {}).get("overload_is_overload") else "higher-rate stage (not established as overload)"
+    # The stage is also only overload when the cycle ran at the rates the rebuilt plan gives.
+    established = rep.get("plan", {}).get("overload_is_overload") and rep.get("plan_check", {}).get("cycle_matches_plan")
+    over = "overload" if established else "higher-rate stage (not established as overload)"
     if "plan" in rep:
         p = rep["plan"]
         out.append(f"pilot: {p.get('status')}, R_sat {p.get('r_sat')}, first unstable {p.get('first_unstable')} (rebuilt from raw)")
@@ -654,10 +699,12 @@ def render(rep):
             f"stored plan differs {pc.get('stored_plan_differs', [])}; cycle rates run {pc.get('cycle_rates_run')}, match the plan {pc.get('cycle_matches_plan')}"
         )
     for d, e in rep["stages"].items():
+        out.append(f"[{d}] dispatch lag per stage: " + ", ".join(
+            f"{n} not scorable ({lg['not_scorable']} row(s))" if "not_scorable" in lg else f"{n} {lg['lagged']} of {lg['sent']}{'' if lg['ok'] else ' (X5)'}"
+            for n, lg in e["lag"].items()))
         if "not_scorable" in e:
-            out.append(f"[{d}] NOT SCORABLE: {e['not_scorable']} sent row(s) lack an instant the rules read")
+            out.append(f"  NOT SCORABLE: {e['not_scorable']} sent row(s) lack an instant the rules read, so no latency is reported")
             continue
-        out.append(f"[{d}] dispatch lag per stage: " + ", ".join(f"{n} {lg['lagged']} of {lg['sent']}{'' if lg['ok'] else ' (X5)'}" for n, lg in e["lag"].items()))
         for name, s in e["segments"].items():
             if d == "cycle" and name == "overload":
                 name = over
@@ -708,7 +755,7 @@ def input_files(results_dir):
         rel = os.path.relpath(top, results_dir)
         for n in sorted(files):
             p = n if rel == "." else f"{rel}/{n}"
-            if n in ("meta.json", "raw.jsonl") or (rel == "." and n.startswith("restart-") and n.endswith(".json")):
+            if n in ("meta.json", "raw.jsonl", "trace.jsonl") or (rel == "." and n.startswith("restart-") and n.endswith(".json")):
                 names.append(p)
             elif rel == "pilot" and (n.endswith(".verdict.json") or n == "cycle-plan.json"):
                 names.append(p)
@@ -730,6 +777,10 @@ def rescore(contract_path, results_dir, out_dir, deployed=None):
     res, out = os.path.realpath(results_dir), os.path.realpath(out_dir)
     if os.path.commonpath([res, out]) == res:
         raise Refused(f"{out_dir} is inside the results directory {results_dir}; a rescore writes beside the evidence, never into it")
+    if deployed:
+        kit = os.path.dirname(os.path.realpath(deployed))
+        if os.path.commonpath([kit, out]) == kit:
+            raise Refused(f"{out_dir} is inside the deployed kit {kit}; the scorer a session ran is evidence and is never written into")
     if os.path.exists(out) and os.listdir(out):
         raise Refused(f"{out_dir} is not empty; each rescore writes a new directory")
     contract = load_contract(contract_path)

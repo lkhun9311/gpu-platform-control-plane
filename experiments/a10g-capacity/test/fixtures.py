@@ -56,12 +56,15 @@ S2_CYCLE = [("baseline", 2, 0, 150_000, 286), ("saturation", 8, 150_000, 300_000
             ("overload", 12, 300_000, 390_000, 1083), ("recovery", 2, 390_000, 630_000, 477)]
 
 
-def lag_cycle(path, lagged=(), lag_ns=101_000_000, outcome=lambda i: "done", unsent=(), counts=None):
+def lag_cycle(path, lagged=(), lag_ns=101_000_000, outcome=lambda i: "done", unsent=(), counts=None, with_pilot=True):
     """A cycle with S2's segment sizes and evenly spaced arrivals, and a dispatch lag of lag_ns on the rows in lagged.
 
     lagged, unsent and outcome take a (segment name, position within the segment) pair, so a test says which rows of which stage.
     counts replaces S2's per-stage row counts.
+    with_pilot writes the pilot beside it, because a session with no rung recorded is X2.
     """
+    if with_pilot:
+        pilot(os.path.dirname(path))
     rows, spans = [], []
     for k, (name, rate, a, b, n) in enumerate(S2_CYCLE):
         n = counts[k] if counts else n
@@ -75,15 +78,20 @@ def lag_cycle(path, lagged=(), lag_ns=101_000_000, outcome=lambda i: "done", uns
     return rows
 
 
+def pilot(out):
+    """Two rungs that saturate at 3 req/s: the 4 req/s rung loses 2% of its requests."""
+    rung(f"{out}/pilot/rung-01", 3, seed=11)
+    rung(f"{out}/pilot/rung-02", 4, seed=12, outcome=lambda i, off: "timeout" if i % 50 == 0 else "done")
+
+
 def results_dir(out, cycle_kw=None, probes=None):
     """A whole session's results directory as run.sh leaves it: pilot rungs with their stored verdicts and plan, a cycle and a restart.
 
     The pilot saturates at 3 req/s (the 4 req/s rung loses 2% of its requests), so the plan is R_low 1.5, R_sat 3, R_over 4.5,
     and the cycle is run at those rates.
     """
-    rung(f"{out}/pilot/rung-01", 3, seed=11)
-    rung(f"{out}/pilot/rung-02", 4, seed=12, outcome=lambda i, off: "timeout" if i % 50 == 0 else "done")
-    cycle(f"{out}/cycle", baseline_rate=1.5, sat=3, over=4.5, **(cycle_kw or {}))
+    pilot(out)
+    cycle(f"{out}/cycle", **dict({"baseline_rate": 1.5, "sat": 3, "over": 4.5}, **(cycle_kw or {})))
     if probes is None:
         probes = [{"sentMs": 900.0, "returnedMs": 901.0, "httpStatus": 0, "errorKind": "transport", "streamTerminated": False,
                    "promptTokens": 0, "completionTokens": 0, "ok": False},
@@ -181,6 +189,7 @@ def build(out):
     rows = rung(f"{out}/ledger-unreconciled/rung-01", 5)
     os.remove(f"{out}/ledger-unreconciled/rung-01/meta.json")
     os.remove(f"{out}/ledger-unreconciled/rung-01/raw.jsonl")
+    os.remove(f"{out}/ledger-unreconciled/rung-01/trace.jsonl")
     os.rmdir(f"{out}/ledger-unreconciled/rung-01")
     write_stage(f"{out}/ledger-unreconciled/rung-01", [("rung", 5, 0, 60_000)], rows, reconciled=False)
     add("ledger-unreconciled", "rung", 2, "ledger mismatch: the replay's own reconciliation failed")

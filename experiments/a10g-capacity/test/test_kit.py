@@ -5,14 +5,20 @@
 A10G_KIT points at the kit directory to test (default ../kit), so mutate.py can run these tests on a broken copy.
 """
 
+import atexit
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+# Every mkdtemp below lands in one directory that is removed at exit, so the mutants' many runs do not fill /tmp.
+tempfile.tempdir = tempfile.mkdtemp(prefix="a10g-test-")
+atexit.register(shutil.rmtree, tempfile.tempdir, True)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.environ.get("A10G_KIT", os.path.join(HERE, "..", "kit"))
