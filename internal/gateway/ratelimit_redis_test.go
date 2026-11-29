@@ -565,6 +565,49 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 		Expect(answered).To(BeZero(), "the log says the shared budget is in force while the breaker is open")
 	})
 
+	// A failure from a call that started before a recovery is older than that recovery, and must not reopen the breaker.
+	// A is held past its timeout, B fails at once and opens the breaker, C succeeds after the cooldown, then A times out.
+	// Mutation that turns this red: let any failure open the breaker, whatever state it started in.
+	It("does not let a failure that started before a recovery reopen the breaker", func() {
+		proxy := newSwitchProxy(redisAddr)
+		l := newTestRedisLimiter(proxy.addr(), uniquePrefix(), RedisFailureLocal, 500*time.Millisecond)
+		l.cooldown = 100 * time.Millisecond
+		rl := &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 6000, Burst: 1000}
+		_, _, err := l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+
+		// The delay is read when a reply is held, so only A's reply waits past A's timeout.
+		proxy.delay.Store(int64(time.Second))
+		aDone := make(chan struct{})
+		go func() {
+			defer close(aDone)
+			_, _, _ = l.Decide(ctx, "t", rl)
+		}()
+		Eventually(proxy.held.Load, "2s", "5ms").Should(Equal(int32(1)), "A never reached Redis")
+		proxy.delay.Store(0)
+
+		proxy.cut.Store(true)
+		_, _, err = l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(l.down.Load()).To(BeTrue(), "B's failure did not open the breaker")
+		proxy.cut.Store(false)
+
+		time.Sleep(2 * l.cooldown)
+		_, _, err = l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(l.down.Load()).To(BeFalse(), "C's success after the cooldown did not end the outage")
+		Expect(aDone).NotTo(BeClosed(), "A finished before C, so the order under test did not happen")
+
+		Eventually(aDone, "2s").Should(BeClosed())
+		Expect(l.down.Load()).To(BeFalse(), "A's failure, older than C's success, reopened the breaker")
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(1.0))
+		before := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
+		_, _, err = l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))-before).
+			To(BeZero(), "D was decided by the failure policy although Redis had answered C")
+	})
+
 	// A call that passed the breaker check just before a failure must not count as a call that began after it.
 	// The failure lands between the two reads Decide makes before calling Redis, the failure count and the breaker.
 	// Mutation that turns this red: read the failure count after the breaker check, so the call carries the new
