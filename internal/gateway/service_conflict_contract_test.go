@@ -127,5 +127,10 @@ var _ = Describe("a refused Service, from the controller to the router", func() 
 		Expect(c.Delete(ctx, foreignService())).To(Succeed())
 		reconcileOnce(c)
 		Expect(route(c)).To(Succeed())
+		var svc corev1.Service
+		Expect(c.Get(ctx, key, &svc)).To(Succeed())
+		var d platformv1.InferenceDeployment
+		Expect(c.Get(ctx, key, &d)).To(Succeed())
+		Expect(metav1.IsControlledBy(&svc, &d)).To(BeTrue(), "the router routes again to a Service the controller did not make")
 	})
 })

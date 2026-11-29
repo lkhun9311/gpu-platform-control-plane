@@ -66,18 +66,28 @@ var _ = Describe("child ownership, review cases", func() {
 		return err
 	}
 
-	// A cache that has not caught up answers the same stale copy on every attempt, and an update of it is refused every time.
-	// Mutation that must turn this red: re-read through the client instead of the reader in syncOwnedChild.
-	It("re-reads a refused update through the uncached reader, not the stale cache", func() {
+	// A cache that has not caught up answers the same stale copy, so the read after a refused update has to go around it.
+	// Here the cache still shows the owned Deployment while the API server already holds a foreign one.
+	// Mutation that must turn this red: re-read through the client instead of the reader in recheckOwnedChild.
+	It("decides after a refused update on an uncached read, not the stale cache", func() {
 		base := newBase(newInfD())
 		Expect(reconcileInfD(base, nil)).To(Succeed())
 		var stale appsv1.Deployment
 		Expect(base.Get(ctx, key, &stale)).To(Succeed())
-		var cur appsv1.Deployment
-		Expect(base.Get(ctx, key, &cur)).To(Succeed())
-		cur.Spec.Template.Spec.Containers[0].Image = "drifted"
-		Expect(base.Update(ctx, &cur)).To(Succeed())
 		stale.Spec.Template.Spec.Containers[0].Image = "drifted"
+		Expect(base.Delete(ctx, &appsv1.Deployment{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
+		labels := map[string]string{"owner": "someone-else"}
+		foreign := &appsv1.Deployment{
+			Name: key.Name, Namespace: key.Namespace, UID: "foreign-dep", Labels: labels,
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: labels},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: labels},
+					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Image: "busybox"}}},
+				},
+			},
+		}
+		Expect(base.Create(ctx, foreign)).To(Succeed())
 
 		cached := interceptor.NewClient(base, interceptor.Funcs{
 			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -89,8 +99,36 @@ var _ = Describe("child ownership, review cases", func() {
 			},
 		})
 		Expect(reconcileInfD(cached, base)).To(Succeed())
+		var got platformv1.InferenceDeployment
+		Expect(base.Get(ctx, key, &got)).To(Succeed())
+		Expect(meta.FindStatusCondition(got.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonConflict))
+		var cur appsv1.Deployment
 		Expect(base.Get(ctx, key, &cur)).To(Succeed())
-		Expect(cur.Spec.Template.Spec.Containers[0].Image).To(Equal("vllm/vllm-openai:test"))
+		Expect(cur.UID).To(Equal(types.UID("foreign-dep")))
+		Expect(cur.Spec.Template.Spec.Containers[0].Image).To(Equal("busybox"))
+	})
+
+	// The Service check comes first so its reason wins, and it must not also freeze the owned Deployment.
+	// Mutation that must turn this red: return on the Service conflict before the Deployment sync.
+	It("still scales the owned Deployment down while a foreign Service holds the name", func() {
+		base := newBase(newInfD())
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		Expect(base.Delete(ctx, &corev1.Service{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
+		Expect(base.Create(ctx, &corev1.Service{
+			Name: key.Name, Namespace: key.Namespace, UID: "foreign-svc",
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "x", Port: 9999}}},
+		})).To(Succeed())
+		var d platformv1.InferenceDeployment
+		Expect(base.Get(ctx, key, &d)).To(Succeed())
+		d.Spec.Replicas = 0
+		Expect(base.Update(ctx, &d)).To(Succeed())
+
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		var dep appsv1.Deployment
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(0)))
+		Expect(base.Get(ctx, key, &d)).To(Succeed())
+		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonServiceConflict))
 	})
 
 	// Matching the UID alone would update a child whose controller reference names another kind under that UID.
@@ -110,10 +148,8 @@ var _ = Describe("child ownership, review cases", func() {
 		Expect(dep.OwnerReferences[0].Kind).To(Equal("SomethingElse"))
 	})
 
-	// A finished job's Job may be cleaned up between the first read, which still saw it, and the sync.
-	// Mutation that must turn this red: pass mayCreate=true from syncPlainJob.
-	It("does not run a finished training job again when its Job disappears after the first read", func() {
-		mltj := &platformv1.MLTrainingJob{
+	finishedMLTJ := func() *platformv1.MLTrainingJob {
+		m := &platformv1.MLTrainingJob{
 			Name: key.Name, Namespace: key.Namespace, UID: "mltj-uid",
 			Finalizers: []string{mlTrainingJobFinalizer},
 			Spec: platformv1.MLTrainingJobSpec{
@@ -121,16 +157,30 @@ var _ = Describe("child ownership, review cases", func() {
 				GPUCount: 1, Parallelism: 1, Completions: 1,
 			},
 		}
-		base := newBase(mltj)
-		r := &MLTrainingJobReconciler{Client: base, Scheme: base.Scheme()}
-		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		Expect(err).NotTo(HaveOccurred())
+		m.Status.Phase = mltjPhaseSucceeded
+		meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: mltjCondAdmitted, Status: metav1.ConditionTrue, Reason: "JobComplete"})
+		return m
+	}
+	// ownedJob is the finished job's own Job; the fake client sets no creationTimestamp, which the controller reads as existence.
+	ownedJob := func(m *platformv1.MLTrainingJob) *batchv1.Job {
+		j := BuildJob(m)
+		j.UID = "owned-job"
+		j.CreationTimestamp = metav1.Now()
+		Expect(controllerutil.SetControllerReference(m, j, k8sClient.Scheme())).To(Succeed())
+		return j
+	}
+	mltjAfter := func(c client.Client) (*platformv1.MLTrainingJob, error) {
+		_, err := (&MLTrainingJobReconciler{Client: c, Scheme: c.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		var got platformv1.MLTrainingJob
-		Expect(base.Get(ctx, key, &got)).To(Succeed())
-		got.Status.Phase = mltjPhaseSucceeded
-		meta.SetStatusCondition(&got.Status.Conditions, metav1.Condition{Type: mltjCondAdmitted, Status: metav1.ConditionTrue, Reason: "JobComplete"})
-		Expect(base.Status().Update(ctx, &got)).To(Succeed())
+		Expect(c.Get(ctx, key, &got)).To(Succeed())
+		return &got, err
+	}
 
+	// A finished job's Job may be cleaned up between the first read, which still saw it, and the sync.
+	// Mutation that must turn this red: pass mayCreate=true from syncPlainJob.
+	It("does not run a finished training job again when its Job disappears after the first read", func() {
+		m := finishedMLTJ()
+		base := newBase(m, ownedJob(m))
 		gets := 0
 		c := interceptor.NewClient(base, interceptor.Funcs{
 			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -145,9 +195,30 @@ var _ = Describe("child ownership, review cases", func() {
 				return err
 			},
 		})
-		_, err = (&MLTrainingJobReconciler{Client: c, Scheme: c.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		_, err := mltjAfter(c)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gets).To(BeNumerically(">=", 2), "the race was never staged")
+		Expect(apierrors.IsNotFound(base.Get(ctx, key, &batchv1.Job{}))).To(BeTrue(), "the finished job was run again")
+	})
+
+	// A foreign Job taking a finished job's name used to mark it Failed, which mltjFinished no longer reads as finished.
+	// Mutation that must turn this red: drop the mltjFinished check in refuseForeignJob.
+	It("keeps a finished training job finished through a name conflict, and does not run it again after", func() {
+		m := finishedMLTJ()
+		foreign := &batchv1.Job{
+			Name: key.Name, Namespace: key.Namespace, UID: "foreign-job", CreationTimestamp: metav1.Now(),
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+				RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "x", Image: "busybox"}},
+			}}},
+		}
+		base := newBase(m, foreign)
+		got, err := mltjAfter(base)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Status.Phase).To(Equal(mltjPhaseSucceeded))
+
+		Expect(base.Delete(ctx, &batchv1.Job{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
+		_, err = mltjAfter(base)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(apierrors.IsNotFound(base.Get(ctx, key, &batchv1.Job{}))).To(BeTrue(), "the finished job was run again")
 	})
 
