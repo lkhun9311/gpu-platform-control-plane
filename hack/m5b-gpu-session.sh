@@ -25,6 +25,15 @@ cd "$(dirname "$0")/.." || exit 1
 # into the output they compare byte for byte.
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
+# Refused since #703, before the log, the EXIT trap or any AWS call exists.
+# The trap's cleanup scales GPU node groups down, so refusing after it is armed could stop a group this run never touched.
+# The routing record below shares its name with an engine Deployment and Service the operator does not own.
+# This session requires the operator, which reports that as ServiceConflict, and the gateway drops such a backend,
+# so every benchmark request would answer 404 on a card already billing.
+# Move the engine to spec.engine, or give routing records an explicit opt-in, before running this again.
+echo "SESSION REFUSED: since #703 the gateway drops a ServiceConflict backend, and this session's routing record is one" >&2
+exit 1
+
 NS="${NS:-m5b}"
 KCTX="${KCTX:-$(kubectl config current-context 2>/dev/null)}"
 ENGINE=vllm-qwen25-3b
@@ -218,13 +227,6 @@ op_ready=$(k get deploy -n "$op_ns" -o jsonpath='{range .items[?(@.status.availa
   | grep -c 'controller-manager$' || true)
 [ "${op_ready:-0}" -ge 1 ] \
   || fail "the operator controller-manager exists in namespace $op_ns but has no available replica. A Deployment stuck in ImagePullBackOff satisfies a name check and reconciles nothing; look at: kubectl -n $op_ns get pods"
-
-# Refused here, before the GPU node group scales, since #703.
-# The routing record below shares its name with an engine Deployment and Service the operator does not own.
-# This session requires the operator, which reports that as ServiceConflict, and the gateway drops such a backend.
-# Every benchmark request would answer 404 on a card already billing.
-# Move the engine to spec.engine, or give routing records an explicit opt-in, before running this again.
-fail "since #703 the gateway drops a ServiceConflict backend, and this session's routing record is one; refusing before the GPU scales"
 
 # The engine must land on a GPU node, and the node must advertise a device. Both are the operator's
 # problem in production and neither is checked anywhere else, so they are checked here where a wrong

@@ -127,7 +127,7 @@ func (r *GPUQuotaPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		if controllerutil.ContainsFinalizer(&policy, gpuQuotaFinalizer) {
 			// Only delete a ResourceQuota this policy owns, so a same-named ResourceQuota planted by someone else is never removed on this policy's deletion.
 			// The delete is conditioned on the copy checked, so one swapped in after the check is refused by the API server and survives.
-			deleted, err := deleteOwnedChild(ctx, r.Client, &policy, rqKey, &corev1.ResourceQuota{})
+			deleted, err := deleteOwnedChild(ctx, r.Client, r.Scheme, &policy, rqKey, &corev1.ResourceQuota{})
 			if err != nil {
 				return ctrl.Result{}, err
 			}
@@ -252,7 +252,7 @@ func (r *GPUQuotaPolicyReconciler) syncNamespaceResourceQuota(ctx context.Contex
 
 	// Nothing is left for the namespace ResourceQuota to enforce, so remove any ResourceQuota this policy previously synced.
 	if len(desiredHard) == 0 {
-		deleted, err := deleteOwnedChild(ctx, r.Client, policy, rqKey, &corev1.ResourceQuota{})
+		deleted, err := deleteOwnedChild(ctx, r.Client, r.Scheme, policy, rqKey, &corev1.ResourceQuota{})
 		if err != nil {
 			return ctrl.Result{}, false, err
 		}

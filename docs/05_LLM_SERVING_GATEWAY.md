@@ -25,7 +25,8 @@ The controller checks the Service before its other refusals, so a later `Deploym
 Before the first reconcile, or right after a Service is replaced, the conflict is not on record and the gateway still routes by name.
 A request resolves its backends once, so one already admitted or waiting when the conflict is recorded still goes to the backends it resolved.
 `hack/m5b-gpu-session.sh` registers an `InferenceDeployment` as a routing record in front of an engine Deployment and Service the operator does not own, on a cluster that runs the operator, so it now refuses before the GPU scales.
-The M5-c sessions run no operator, so nothing records the conflict and their routing records still route.
+`hack/m5c-gpu-session.sh` runs no operator, so nothing records the conflict and its routing records still route.
+`hack/m5c-matrix.sh` on a cluster that does run the operator would answer 404 the same way, and it does not refuse yet.
 
 ## Identity chain (canonical)
 

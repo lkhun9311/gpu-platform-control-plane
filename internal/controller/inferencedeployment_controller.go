@@ -98,7 +98,9 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 	// Recorded before the Deployment is touched, so a Deployment sync that fails does not leave a Ready status
 	// routing to the foreign Service.
-	if svcConflict {
+	// Skipped when ServiceConflict is already on record, so a combined refusal below does not rewrite its message
+	// back and forth on every reconcile.
+	if svcConflict && !reportsServiceConflict(&infd) {
 		if _, err := r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -446,6 +448,12 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 // serviceConflictMessage is the status message of a ServiceConflict.
 const serviceConflictMessage = "a Service of the same name is not owned by this InferenceDeployment"
 
+// reportsServiceConflict reports whether the status already carries the ServiceConflict the gateway drops.
+func reportsServiceConflict(infd *platformv1.InferenceDeployment) bool {
+	c := meta.FindStatusCondition(infd.Status.Conditions, infdCondAvailable)
+	return c != nil && c.Status == metav1.ConditionFalse && c.Reason == infdReasonServiceConflict
+}
+
 // refuse reports reason, unless a foreign Service also holds the name.
 //
 // The gateway drops only a deployment reporting ServiceConflict, so that reason wins over any other refusal,
@@ -466,7 +474,8 @@ func (r *InferenceDeploymentReconciler) ownedConflict(ctx context.Context, infd 
 	case err != nil:
 		return false, err
 	default:
-		return !metav1.IsControlledBy(obj, infd), nil
+		owned, err := controlledBy(obj, infd, r.Scheme)
+		return !owned, err
 	}
 }
 

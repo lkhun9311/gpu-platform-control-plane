@@ -881,7 +881,7 @@ func (r *MLTrainingJobReconciler) afterStopped(ctx context.Context, mltj *platfo
 func (r *MLTrainingJobReconciler) deleteAttemptService(ctx context.Context, mltj *platformv1.MLTrainingJob, attempt int32) error {
 	key := types.NamespacedName{Name: rendezvousServiceNameFor(mltj, attempt), Namespace: mltj.Namespace}
 	// Conditioned on the copy whose ownership was checked, so a Service that took the name since is not the one deleted.
-	_, err := deleteOwnedChild(ctx, r.Client, mltj, key, &corev1.Service{})
+	_, err := deleteOwnedChild(ctx, r.Client, r.Scheme, mltj, key, &corev1.Service{})
 	return err
 }
 

@@ -24,8 +24,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
@@ -71,7 +73,7 @@ func syncOwnedChild[T client.Object](
 		if err := c.Create(ctx, fresh); err != nil {
 			if apierrors.IsAlreadyExists(err) {
 				// Something took the name after the read, so whose it is has to be read rather than assumed.
-				return recheckOwnedChild(ctx, reader, owner, key, newObj, err)
+				return recheckOwnedChild(ctx, reader, scheme, owner, key, newObj, err)
 			}
 			return zero, false, err
 		}
@@ -80,15 +82,10 @@ func syncOwnedChild[T client.Object](
 		return zero, false, err
 	}
 
-	if !metav1.IsControlledBy(obj, owner) {
-		return obj, true, nil
+	if owned, err := controlledBy(obj, owner, scheme); err != nil || !owned {
+		return obj, !owned, err
 	}
 	before := obj.DeepCopyObject()
-	// The UID matched, and the rest of the reference has to as well: a controller reference naming another kind
-	// or name under this UID is refused here rather than updated through.
-	if err := controllerutil.SetControllerReference(owner, obj, scheme); err != nil {
-		return zero, false, err
-	}
 	mutate(obj, false)
 	if equality.Semantic.DeepEqual(before, obj) {
 		return obj, false, nil
@@ -96,7 +93,7 @@ func syncOwnedChild[T client.Object](
 	// The update carries the resourceVersion of the copy checked above, so a child replaced since is refused here.
 	if err := c.Update(ctx, obj); err != nil {
 		if apierrors.IsConflict(err) {
-			return recheckOwnedChild(ctx, reader, owner, key, newObj, err)
+			return recheckOwnedChild(ctx, reader, scheme, owner, key, newObj, err)
 		}
 		return zero, false, err
 	}
@@ -107,7 +104,8 @@ func syncOwnedChild[T client.Object](
 //
 // An owned or missing child returns the refusal itself, so the caller's reconcile retries from a fresh parent.
 func recheckOwnedChild[T client.Object](
-	ctx context.Context, reader client.Reader, owner client.Object, key types.NamespacedName, newObj func() T, refused error,
+	ctx context.Context, reader client.Reader, scheme *runtime.Scheme, owner client.Object, key types.NamespacedName,
+	newObj func() T, refused error,
 ) (T, bool, error) {
 	var zero T
 	obj := newObj()
@@ -117,8 +115,8 @@ func recheckOwnedChild[T client.Object](
 	case err != nil:
 		return zero, false, err
 	}
-	if !metav1.IsControlledBy(obj, owner) {
-		return obj, true, nil
+	if owned, err := controlledBy(obj, owner, scheme); err != nil || !owned {
+		return obj, !owned, err
 	}
 	return zero, false, fmt.Errorf("%s changed under the write: %w", key, refused)
 }
@@ -131,15 +129,15 @@ func recheckOwnedChild[T client.Object](
 //
 // It reports whether it deleted anything; a missing or foreign child is no error and nothing to do.
 // A refused delete is returned as the Conflict it is, so the caller keeps its finalizer and the next reconcile reads again.
-func deleteOwnedChild(ctx context.Context, c client.Client, owner client.Object, key types.NamespacedName, obj client.Object) (bool, error) {
+func deleteOwnedChild(ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, key types.NamespacedName, obj client.Object) (bool, error) {
 	switch err := c.Get(ctx, key, obj); {
 	case apierrors.IsNotFound(err):
 		return false, nil
 	case err != nil:
 		return false, err
 	}
-	if !metav1.IsControlledBy(obj, owner) {
-		return false, nil
+	if owned, err := controlledBy(obj, owner, scheme); err != nil || !owned {
+		return false, err
 	}
 	uid, rv := obj.GetUID(), obj.GetResourceVersion()
 	switch err := c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &rv}); {
@@ -149,4 +147,25 @@ func deleteOwnedChild(ctx context.Context, c client.Client, owner client.Object,
 		return false, fmt.Errorf("delete %s: %w", key, err)
 	}
 	return true, nil
+}
+
+// controlledBy reports whether owner is obj's controller, by UID and by group, kind and name.
+//
+// metav1.IsControlledBy compares the UID alone, and SetControllerReference compares group, kind and name alone.
+// A reference that matches one and not the other is not this owner's, and it is refused rather than written through.
+func controlledBy(obj, owner client.Object, scheme *runtime.Scheme) (bool, error) {
+	ref := metav1.GetControllerOf(obj)
+	if ref == nil || ref.UID != owner.GetUID() {
+		return false, nil
+	}
+	gvk, err := apiutil.GVKForObject(owner, scheme)
+	if err != nil {
+		return false, err
+	}
+	gv, err := schema.ParseGroupVersion(ref.APIVersion)
+	if err != nil {
+		// A reference whose apiVersion does not parse names nothing this owner is.
+		return false, nil //nolint:nilerr // an unparseable reference is a foreign one, not a failure to read
+	}
+	return gv.Group == gvk.Group && ref.Kind == gvk.Kind && ref.Name == owner.GetName(), nil
 }

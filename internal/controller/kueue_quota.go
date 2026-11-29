@@ -211,10 +211,10 @@ func (r *GPUQuotaPolicyReconciler) deleteKueueQuota(ctx context.Context, policy 
 
 	// Each delete is conditioned on the copy whose ownership was just checked.
 	lqKey := types.NamespacedName{Name: name, Namespace: policy.Spec.TargetNamespace}
-	if _, err := deleteOwnedChild(ctx, r.Client, policy, lqKey, &kueuev1beta1.LocalQueue{}); err != nil {
+	if _, err := deleteOwnedChild(ctx, r.Client, r.Scheme, policy, lqKey, &kueuev1beta1.LocalQueue{}); err != nil {
 		return err
 	}
-	if _, err := deleteOwnedChild(ctx, r.Client, policy, types.NamespacedName{Name: name}, &kueuev1beta1.ClusterQueue{}); err != nil {
+	if _, err := deleteOwnedChild(ctx, r.Client, r.Scheme, policy, types.NamespacedName{Name: name}, &kueuev1beta1.ClusterQueue{}); err != nil {
 		return err
 	}
 	return nil
