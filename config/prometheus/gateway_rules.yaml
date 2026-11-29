@@ -167,20 +167,21 @@ spec:
     # Limited traffic sparser than one request per two minutes fires neither rule; the runbook says how to read it.
     - name: gateway.ratelimit
       rules:
-        # The impact: requests decided without the shared bucket, summed over every replica, by failure policy.
+        # The impact: requests decided without the shared bucket, summed over one deployment's replicas, by failure policy.
+        # The namespace is kept, so two gateway deployments do not hold each other's alert open.
         - alert: GatewaySharedRateLimitDegraded
           expr: |
-            sum by (policy) (rate(gpuaas_gateway_ratelimit_degraded_decisions_total[2m])) > 0
+            sum by (namespace, policy) (rate(gpuaas_gateway_ratelimit_degraded_decisions_total[2m])) > 0
           for: 3m
           labels:
             severity: warning
           annotations:
             summary: "Gateways are deciding rate limits without Redis under the {{ $labels.policy }} policy"
             description: >-
-              Every two-minute window of the last three minutes holds requests decided without the shared Redis
-              bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
-              local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
-              one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
+              Every two-minute window of the last three minutes holds a request this deployment's replicas decided
+              without the shared Redis bucket. That can be one outage or several short ones, and the last may have
+              ended up to two minutes ago. Under local such a request was judged by one replica's own bucket; under
+              closed it was answered 503 rate_limit_unavailable.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
 
         # The cause, per replica: its breaker is open and the retries after each cooldown keep failing.
