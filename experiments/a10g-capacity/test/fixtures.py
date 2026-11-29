@@ -21,10 +21,17 @@ def load_contract():
         return json.load(f)
 
 
-def row(index, tenant, offset_ms, ttft_ms=60.0, e2e_ms=1500.0, outcome="done", lag_ms=0.5, prompt=512, completion=128, finish="length"):
-    """One raw row in bench.RawRow's JSON shape; outcome picks the HTTP status and stream result."""
+def row(index, tenant, offset_ms, ttft_ms=60.0, e2e_ms=None, outcome="done", lag_ms=0.5, prompt=512, completion=128, finish="length",
+        usage=True, lag_ns=None):
+    """One raw row in bench.RawRow's JSON shape; outcome picks the HTTP status and stream result.
+
+    usage is engineUsageReported, which Replay sets on every sent row; None leaves the key out, as rows older than the flag do.
+    lag_ns, when given, sets the dispatch lag to the nanosecond, so a boundary is tested exactly rather than through a float.
+    """
+    # The stream ends after its first content, so by default E2E is TTFT plus 1,440 ms of decoding.
+    e2e_ms = ttft_ms + 1440.0 if e2e_ms is None else e2e_ms
     r = {"index": index, "tenant": tenant, "scheduledOffsetMs": offset_ms, "study": "fixture", "arm": "a10g"}
-    send = offset_ms * MS + int(lag_ms * MS)
+    send = offset_ms * MS + (lag_ns if lag_ns is not None else int(lag_ms * MS))
     clock = {"originUnixNanos": 1_700_000_000 * 10**9, "intendedNanos": offset_ms * MS, "sendNanos": send}
     if outcome == "unsent":
         r.update(disposition="unsent", errorKind="unsent", httpStatus=0)
@@ -41,8 +48,59 @@ def row(index, tenant, offset_ms, ttft_ms=60.0, e2e_ms=1500.0, outcome="done", l
         r.update(disposition="rejected", httpStatus=429, errorKind="rejected")
     elif outcome == "transport":
         r.update(disposition="transport", httpStatus=0, errorKind="transport")
+    if usage is not None:
+        r["engineUsageReported"] = usage if outcome == "done" else False
     r["clock"] = clock
     return r
+
+
+S2_CYCLE = [("baseline", 2, 0, 150_000, 286), ("saturation", 8, 150_000, 300_000, 1220),
+            ("overload", 12, 300_000, 390_000, 1083), ("recovery", 2, 390_000, 630_000, 477)]
+
+
+def lag_cycle(path, lagged=(), lag_ns=101_000_000, outcome=lambda i: "done", unsent=(), counts=None, with_pilot=True):
+    """A cycle with S2's segment sizes and evenly spaced arrivals, and a dispatch lag of lag_ns on the rows in lagged.
+
+    lagged, unsent and outcome take a (segment name, position within the segment) pair, so a test says which rows of which stage.
+    counts replaces S2's per-stage row counts.
+    with_pilot writes the pilot beside it, because a session with no rung recorded is X2.
+    """
+    if with_pilot:
+        pilot(os.path.dirname(path))
+    rows, spans = [], []
+    for k, (name, rate, a, b, n) in enumerate(S2_CYCLE):
+        n = counts[k] if counts else n
+        spans.append((name, rate, a, b))
+        for j in range(n):
+            off = a + (b - a) * j // n
+            key = (name, j)
+            o = "unsent" if key in unsent else outcome(key)
+            rows.append(row(len(rows), name, off, outcome=o, lag_ns=lag_ns if key in lagged else None))
+    write_stage(path, spans, rows)
+    return rows
+
+
+def pilot(out):
+    """Two rungs that saturate at 3 req/s: the 4 req/s rung loses 2% of its requests."""
+    rung(f"{out}/pilot/rung-01", 3, seed=11)
+    rung(f"{out}/pilot/rung-02", 4, seed=12, outcome=lambda i, off: "timeout" if i % 50 == 0 else "done")
+
+
+def results_dir(out, cycle_kw=None, probes=None):
+    """A whole session's results directory as run.sh leaves it: pilot rungs with their stored verdicts and plan, a cycle and a restart.
+
+    The pilot saturates at 3 req/s (the 4 req/s rung loses 2% of its requests), so the plan is R_low 1.5, R_sat 3, R_over 4.5,
+    and the cycle is run at those rates.
+    """
+    pilot(out)
+    cycle(f"{out}/cycle", **dict({"baseline_rate": 1.5, "sat": 3, "over": 4.5}, **(cycle_kw or {})))
+    if probes is None:
+        probes = [{"sentMs": 900.0, "returnedMs": 901.0, "httpStatus": 0, "errorKind": "transport", "streamTerminated": False,
+                   "promptTokens": 0, "completionTokens": 0, "ok": False},
+                  {"sentMs": 30_000.0, "returnedMs": 30_400.0, "endMs": 30_400.0, "httpStatus": 200, "streamTerminated": True,
+                   "promptTokens": 512, "completionTokens": 16, "finishReason": "length", "ok": True}]
+    with open(f"{out}/restart-1.json", "w") as f:
+        json.dump({"contract": "fixture", "index": 1, "probes": probes, "windowMs": 30_400.0, "outcome": "serving"}, f)
 
 
 def write_stage(path, segments, rows, reconciled=True, output_tokens=128, planned_override=None):
@@ -52,8 +110,14 @@ def write_stage(path, segments, rows, reconciled=True, output_tokens=128, planne
     for name, rate, a, b in segments:
         segs.append({"name": name, "rateRps": rate, "durationS": (b - a) / 1000, "startMs": a, "endMs": b,
                      "planned": sum(1 for r in rows if r["tenant"] == name)})
-    meta = {"contract": "fixture", "segments": segs, "rows": planned_override if planned_override is not None else len(rows),
-            "outputTokens": output_tokens, "reconciled": reconciled}
+    # The fields capacityrun stage writes from the contract: its id, the stage's seed and the request timeout.
+    c = load_contract()
+    name = os.path.basename(path.rstrip("/"))
+    seed = {"warmup": c["warmup"]["seed"], "cycle": c["cycle"]["seed"]}.get(name)
+    if name.startswith("rung-") and name[5:].isdigit():
+        seed = c["pilot"]["rung_seeds"][int(name[5:]) - 1]
+    meta = {"contract": c["contract"], "seed": seed, "timeoutS": c["workload"]["request_timeout_s"], "segments": segs,
+            "rows": planned_override if planned_override is not None else len(rows), "outputTokens": output_tokens, "reconciled": reconciled}
     if not reconciled:
         meta["unreconciled"] = "1 request(s) scheduled but not recorded (7)"
     with open(os.path.join(path, "meta.json"), "w") as f:
@@ -61,6 +125,10 @@ def write_stage(path, segments, rows, reconciled=True, output_tokens=128, planne
     with open(os.path.join(path, "raw.jsonl"), "w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
+    # The trace capacityrun replayed, in its own shape, so the analysis can check the rows against it.
+    with open(os.path.join(path, "trace.jsonl"), "w") as f:
+        for r in sorted(rows, key=lambda r: r["index"]):
+            f.write(json.dumps({"index": r["index"], "offsetMs": r["scheduledOffsetMs"], "tenant": r["tenant"], "maxOutputTokens": output_tokens}) + "\n")
 
 
 def arrivals(rate, start_ms, end_ms, rng):
@@ -106,8 +174,8 @@ def build(out):
     """Every fixture, with the analysis command and the exit status it must give."""
     m = []
 
-    def add(name, cmd, want, why):
-        m.append({"name": name, "cmd": cmd, "want_exit": want, "why": why})
+    def add(name, cmd, want, why, want_text=None):
+        m.append({"name": name, "cmd": cmd, "want_exit": want, "why": why, "want_text": want_text})
 
     rung(f"{out}/stable/rung-01", 5)
     add("stable", "rung", 0, "every rule holds")
@@ -129,16 +197,17 @@ def build(out):
     rows = rung(f"{out}/ledger-unreconciled/rung-01", 5)
     os.remove(f"{out}/ledger-unreconciled/rung-01/meta.json")
     os.remove(f"{out}/ledger-unreconciled/rung-01/raw.jsonl")
+    os.remove(f"{out}/ledger-unreconciled/rung-01/trace.jsonl")
     os.rmdir(f"{out}/ledger-unreconciled/rung-01")
     write_stage(f"{out}/ledger-unreconciled/rung-01", [("rung", 5, 0, 60_000)], rows, reconciled=False)
     add("ledger-unreconciled", "rung", 2, "ledger mismatch: the replay's own reconciliation failed")
     write_stage(f"{out}/ledger-planned/rung-01", [("rung", 5, 0, 60_000)], rows, planned_override=len(rows) + 3)
     add("ledger-planned", "rung", 2, "ledger mismatch: the trace planned more rows than were recorded")
 
-    rung(f"{out}/lagged/pilot/rung-01", 5, lag=lambda i: 150.0 if i % 25 == 0 else 0.5)
+    rung(f"{out}/lagged/pilot/rung-01", 3, lag=lambda i: 150.0 if i % 25 == 0 else 0.5)
     add("lagged", "report", 3, "exclusion X5: 4% of sent requests left more than 100 ms late")
-    rung(f"{out}/on-time/pilot/rung-01", 5, lag=lambda i: 150.0 if i == 3 else 0.5)
-    add("on-time", "report", 0, "exclusion X5 not met: one late request of about 300 is under 1%")
+    rung(f"{out}/on-time/pilot/rung-01", 3, lag=lambda i: 150.0 if i == 3 else 0.5)
+    add("on-time", "report", 0, "exclusion X5 not met: one late request of about 180 is under 1%")
     cycle(f"{out}/recovers/cycle", recover_after_s=40)
     add("recovers", "cycle", 0, "recovery at 40 s")
     cycle(f"{out}/never-recovers/cycle", recover_after_s=10_000)
@@ -149,8 +218,10 @@ def build(out):
     add("recovery-with-failures", "cycle", 10, "recovery rule: fast windows that still lose requests are not recovered")
     cycle(f"{out}/baseline-empty/cycle", baseline_outcome="timeout")
     add("baseline-empty", "cycle", 2, "too few samples: a baseline with no completed request is no recovery reference")
+    # The pilot is there so that X2 cannot give the exit status this fixture is about.
+    pilot(f"{out}/token-contract")
     cycle(f"{out}/token-contract/cycle", tokens=lambda i: (512, 127) if i == 30 else (512, 128))
-    add("token-contract", "report", 3, "exclusion X3: a [DONE] stream with 127 completion tokens")
+    add("token-contract", "report", 3, "exclusion X3: a [DONE] stream with 127 completion tokens", "X3 cycle: 1 [DONE] stream(s) broke the token contract (rows [30])")
     return m
 
 

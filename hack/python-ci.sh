@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+#
+# Lint and unit tests for the Python that scores the experiments offline; .github/workflows/python.yml runs exactly this.
+#
+#   bash hack/python-ci.sh                  ruff, every suite below, and the A10G scorer's mutants
+#   RUFF="uvx --from ruff==0.14.6 ruff" bash hack/python-ci.sh
+#
+# Each suite runs under python -I -B: no PYTHON* variables, no user site, no current directory on sys.path and no bytecode,
+# so a test cannot pass on something only one machine has.
+# A suite that runs no test, or skips one, fails, because neither checks anything.
+# The workflow's path filter lists each suite and every directory its tests read; a suite added here needs its paths there.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+RUFF=${RUFF:-ruff}
+PY=${PY:-python3}
+SUITES=(
+  experiments/a10g-capacity/test
+  experiments/mlops-lineage
+  experiments/gateway-replica-limit
+  experiments/multi-pod-ddp
+  experiments/multi-gpu-throughput
+  hack/vllm-plugins
+  hack/eks-serve/prefix-route-study
+  hack/eks-serve/holdcap-study
+)
+LOG=$(mktemp -d)
+fails=0
+
+# shellcheck disable=SC2086 # RUFF may be a command with arguments.
+$RUFF --version
+# shellcheck disable=SC2086
+if $RUFF check --no-cache experiments/a10g-capacity "${SUITES[@]}"; then
+  echo "ok   ruff"
+else
+  echo "FAIL ruff"
+  fails=$((fails + 1))
+fi
+
+for s in "${SUITES[@]}"; do
+  name=${s//\//_}
+  "$PY" -I -B -m unittest discover -s "$s" -t "$s" -p 'test_*.py' > "$LOG/$name.log" 2>&1
+  rc=$?
+  ran=$(sed -n 's/^Ran \([0-9]*\) tests\? in .*/\1/p' "$LOG/$name.log")
+  # A skipped test exits 0 and checks nothing, and none of these suites skips by design.
+  skipped=$(sed -n 's/^OK (.*skipped=\([0-9]*\).*/\1/p' "$LOG/$name.log")
+  if [ -n "$skipped" ]; then
+    echo "FAIL $s: $skipped test(s) skipped"
+    fails=$((fails + 1))
+  elif [ "$rc" = 0 ] && [ "${ran:-0}" -gt 0 ]; then
+    echo "ok   $s: $ran tests"
+  else
+    echo "FAIL $s: exit $rc, ${ran:-0} tests"
+    tail -40 "$LOG/$name.log"
+    fails=$((fails + 1))
+  fi
+done
+
+# Each mutant restores one rule the A10G scorer must hold, and the run fails unless the tests catch every one.
+"$PY" -B experiments/a10g-capacity/test/mutate.py > "$LOG/mutants.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "ok   a10g mutants: $(tail -1 "$LOG/mutants.log")"
+else
+  echo "FAIL a10g mutants (exit $rc)"
+  grep -E 'SURVIVED|STALE' "$LOG/mutants.log"
+  tail -1 "$LOG/mutants.log"
+  fails=$((fails + 1))
+fi
+
+echo
+if [ "$fails" = 0 ]; then
+  echo "python checks passed"
+  exit 0
+fi
+echo "$fails python check(s) failed; logs in $LOG"
+exit 1
