@@ -30,7 +30,7 @@ def smoke(model, requests, extra_causes=()):
             "requests": requests, "causes": list(extra_causes)}
 
 
-def ready_wait(gen=2):
+def ready_wait(gen):
     return {"result": "ready", "wantGeneration": gen, "observedGeneration": gen, "renderedNew": True,
             "replicasConverged": True}
 
@@ -40,28 +40,28 @@ def evidence(model, wait, sm, exit_code):
             "smokeExit": exit_code}
 
 
-def passing(model="stub-v1"):
-    return evidence(model, ready_wait(), smoke(model, [req(), req(), req()]), 0)
+def passing(model="stub-v1", gen=3):
+    return evidence(model, ready_wait(gen), smoke(model, [req(), req(), req()]), 0)
 
 
-def slow(model="stub-v3-slow"):
-    return evidence(model, ready_wait(),
+def slow(model="stub-v3-slow", gen=2):
+    return evidence(model, ready_wait(gen),
                     smoke(model, [req(ttft=2510.0, causes=["ttft"]) for _ in range(3)]), 1)
 
 
-def never_ready(model="stub-v4-unready"):
-    wait = {"result": "timeout", "wantGeneration": 3, "observedGeneration": 3, "renderedNew": True,
+def never_ready(model="stub-v4-unready", gen=2):
+    wait = {"result": "timeout", "wantGeneration": gen, "observedGeneration": gen, "renderedNew": True,
             "replicasConverged": False}
     # The old Pod answers with the old model, which is why the smoke fails too.
     return evidence(model, wait, smoke(model, [req(causes=["wrong-model"]) for _ in range(3)]), 1)
 
 
 def summary(rows, corrupt=False, mode="self-test"):
-    return {"mode": mode, "corruptLastKnownGood": corrupt, "candidates": rows}
+    return {"mode": mode, "corruptLastKnownGood": corrupt, "ttftBoundMs": BOUND, "candidates": rows}
 
 
 def normal_rows():
-    return [{"candidate": "healthy", "run": passing("stub-v2"), "restore": passing()},
+    return [{"candidate": "healthy", "run": passing("stub-v2", gen=2), "restore": passing()},
             {"candidate": "ttft-regression", "run": slow(), "restore": passing()},
             {"candidate": "never-ready", "run": never_ready(), "restore": passing()}]
 
@@ -69,7 +69,7 @@ def normal_rows():
 def corrupted_rows():
     rows = normal_rows()
     for r in rows:
-        r["restore"] = slow("stub-v1")
+        r["restore"] = slow("stub-v1", gen=3)
     return rows
 
 
@@ -107,7 +107,7 @@ class NormalSelfTest(unittest.TestCase):
 
     def test_row_expected_changed_with_its_result_fails(self):
         rows = normal_rows()
-        rows[1]["run"] = passing("stub-v3-slow")
+        rows[1]["run"] = passing("stub-v3-slow", gen=2)
         rows[1]["expected"] = "pass"
         rows[1]["result"] = "pass"
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
@@ -134,7 +134,7 @@ class NormalSelfTest(unittest.TestCase):
 
     def test_never_ready_without_the_new_generation_observed_fails(self):
         rows = normal_rows()
-        rows[2]["run"]["wait"]["observedGeneration"] = 2
+        rows[2]["run"]["wait"]["observedGeneration"] = 1
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
     def test_smoke_crash_is_not_a_ttft_regression(self):
@@ -159,7 +159,7 @@ class NormalSelfTest(unittest.TestCase):
 
     def test_failed_restore_fails(self):
         rows = normal_rows()
-        rows[0]["restore"] = slow("stub-v1")
+        rows[0]["restore"] = slow("stub-v1", gen=3)
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
     def test_missing_restore_fails(self):
@@ -170,6 +170,46 @@ class NormalSelfTest(unittest.TestCase):
     def test_fewer_requests_than_asked_fails(self):
         rows = normal_rows()
         rows[0]["run"]["smoke"]["requests"] = rows[0]["run"]["smoke"]["requests"][:1]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_never_ready_without_a_smoke_fails(self):
+        for exit_code in (1, 124):
+            rows = normal_rows()
+            rows[2]["run"]["smoke"] = None
+            rows[2]["run"]["smokeExit"] = exit_code
+            self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+            self.assertNotEqual(verdict(summary(corrupted_rows()[:2] + [dict(corrupted_rows()[2], run=rows[2]["run"])],
+                                                corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_candidate_evidence_reused_as_restore_fails(self):
+        rows = normal_rows()
+        rows[0]["restore"] = copy.deepcopy(rows[0]["run"])
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_restore_at_the_candidates_generation_fails(self):
+        rows = normal_rows()
+        rows[0]["restore"] = passing(gen=2)
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_wait_for_another_generation_fails(self):
+        rows = normal_rows()
+        rows[0]["run"]["generation"] = 7
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_one_request_asked_and_answered_fails(self):
+        rows = normal_rows()
+        rows[0]["run"]["smoke"]["requested"] = 1
+        rows[0]["run"]["smoke"]["requests"] = rows[0]["run"]["smoke"]["requests"][:1]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_pass_without_chunks_or_ttft_fails(self):
+        rows = normal_rows()
+        rows[0]["run"]["smoke"]["requests"][0].update(chunks=0, ttft_ms=None)
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_pass_over_the_bound_fails(self):
+        rows = normal_rows()
+        rows[0]["run"]["smoke"]["requests"][0]["ttft_ms"] = 5000.0
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
     def test_corrupted_summary_is_not_a_normal_pass(self):
@@ -213,6 +253,11 @@ class CorruptedLastKnownGood(unittest.TestCase):
         rows[2]["restore"] = passing()
         self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
 
+    def test_candidate_failure_reused_as_restore_fails(self):
+        rows = corrupted_rows()
+        rows[1]["restore"] = copy.deepcopy(rows[1]["run"])
+        self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
     def test_uncorrupted_summary_fails(self):
         self.assertNotEqual(verdict(summary(corrupted_rows(), corrupt=False), "corrupted-lkg"), "pass")
 
@@ -223,7 +268,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(verdict(s, "gate"), "pass")
 
     def test_failed_and_restored_is_red(self):
-        s = summary([{"candidate": "gate", "run": slow(), "restore": passing()}], mode="gate")
+        s = summary([{"candidate": "gate", "run": slow(), "restore": passing(gen=3)}], mode="gate")
         self.assertEqual(verdict(s, "gate"), "candidate-failed-restored")
 
     def test_failed_and_restore_failed(self):
