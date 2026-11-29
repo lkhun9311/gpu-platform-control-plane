@@ -347,7 +347,7 @@ How to tell the store is down (each replica judges Redis on its own, so read eve
 - `gpuaas_gateway_ratelimit_redis_errors_total` rises: timeouts, refused connections, script errors (`metrics.go:167`).
 - `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}` rises: requests decided without Redis (`metrics.go:176`).
 - `gpuaas_gateway_ratelimit_redis_seconds` piling at the deadline is a Redis too slow to answer, which counts as down (`metrics.go:158`).
-- Logs, `kubectl -n gpu-platform-control-plane-system logs -l app.kubernetes.io/component=gateway --prefix --tail=-1` (with `-l`, kubectl shows only 10 lines per Pod otherwise): `Redis rate limit store failed; deciding by the failure policy` once as a replica enters the outage (`internal/gateway/ratelimit_redis.go:285`) and `Redis rate limit store answered again; the shared budget is in force` once as it leaves (`ratelimit_redis.go:304`); under `closed`, `rate limit could not be decided; refusing` for every refused request (`server.go:595`).
+- Logs, `kubectl -n gpu-platform-control-plane-system logs -l app.kubernetes.io/component=gateway --prefix --tail=-1` (with `-l`, kubectl shows only 10 lines per Pod otherwise): `Redis rate limit store failed; deciding by the failure policy` once as a replica enters the outage (`internal/gateway/ratelimit_redis.go:285`) and `Redis rate limit store answered again; the shared budget is in force` once as it leaves (`ratelimit_redis.go:307`); under `closed`, `rate limit could not be decided; refusing` for every refused request (`server.go:595`).
 - Two alerts in `config/prometheus/gateway_rules.yaml` read these series, below; `hack/check-gateway-monitoring.sh` runs their promtool tests.
   Under `closed` the 503s also count in `requests_total` with `model=""` (`server.go:597`), so enough limited traffic fires `GatewayUpstreamErrorsReachingClients` for `model=""` as well.
 - The 503 carries `model=""`, not the requested model, on purpose: the limiter runs before the body is read (`server.go:591`, body at `:617`), so no model is known, and moving the limiter after the body read would make the gateway read and parse bodies for requests it then refuses.
@@ -379,7 +379,8 @@ Steps:
 
 #### GatewaySharedRateLimitDegraded
 
-Every two-minute window of the last three minutes holds a request one gateway deployment decided without Redis, labelled by `namespace` and `policy`.
+Every two-minute window of the last three minutes holds a request the gateways of one namespace decided without Redis, labelled by `namespace` and `policy`.
+Two gateway deployments in one namespace with one policy share one alert; read `pod` on the series to tell them apart.
 It reads `gpuaas_gateway_ratelimit_degraded_decisions_total` over 2m and holds 3m, so one failed call, which opens the breaker for one second, does not fire it.
 It does not say how long one outage lasted: several short ones two minutes apart fire it too, and a short one can first fire it after it ended.
 The series exists at 0 from the gateway's start (`ratelimit_redis.go:199`), so a replica's first fallback counts.
@@ -397,10 +398,11 @@ A tenant sending one limited request every few minutes during a long outage is r
 
 #### GatewayRateLimitRedisUnavailable
 
-One replica, named by `pod`, has its breaker open and its retries after each cooldown still failing, for three minutes: the gauge is 0 and its Redis errors are still rising.
+One replica, named by `pod`, has read 0 on the gauge at every scrape for three minutes while its Redis errors kept rising.
 It is the cause behind the alert above, per Pod; a single Pod firing alone points at that Pod's network path or configuration rather than at Redis.
 
-- It resolves the moment one call succeeds and the gauge returns to 1.
+- It resolves at the first scrape that reads the gauge at 1.
+  A retry that succeeds and is followed by another failure between two scrapes is not seen, so the alert can stay firing through brief successes.
 - It also resolves within two minutes if that replica stops receiving rate-limited requests, because nothing then asks Redis; a resolved alert with no limited traffic is not proof that Redis is back.
   Step 1 is.
 - A replica whose call failed once and then saw no limited traffic keeps the gauge at 0 with no new error; that does not fire, because it is not evidence of an outage.
