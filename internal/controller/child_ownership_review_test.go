@@ -154,7 +154,9 @@ var _ = Describe("child ownership, review cases", func() {
 	// The parent the mutation came from may be as stale as the refused child, so an owned child is not written again.
 	// Mutation that must turn this red: return the owned child from recheckOwnedChild and update it.
 	It("requeues rather than rewrites an owned child that changed under the update", func() {
-		base := newBase(newInfD())
+		external := newInfD()
+		external.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+		base := newBase(external)
 		Expect(reconcileInfD(base, nil)).To(Succeed())
 		var dep appsv1.Deployment
 		Expect(base.Get(ctx, key, &dep)).To(Succeed())
@@ -184,6 +186,48 @@ var _ = Describe("child ownership, review cases", func() {
 		Expect(base.Get(ctx, key, &dep)).To(Succeed())
 		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
 		Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal("drifted"))
+
+		// The next reconcile reads the fresh child and corrects only what it owns.
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
+		Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal("vllm/vllm-openai:test"))
+	})
+
+	// The cache may still miss a Service the API server already refused a create over.
+	// A recorded ServiceConflict cleared on that miss would reopen routing to the foreign Service.
+	// Mutation that must turn this red: drop the uncached re-check of a recorded ServiceConflict.
+	It("keeps a recorded ServiceConflict when only the cache misses the foreign Service", func() {
+		base := newBase(newInfD(), &corev1.Service{
+			Name: key.Name, Namespace: key.Namespace, UID: "foreign-svc",
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "x", Port: 9999}}},
+		})
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		// The first reconcile synced an owned Deployment, which a foreign one now replaces.
+		Expect(base.Delete(ctx, &appsv1.Deployment{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
+		labels := map[string]string{"owner": "someone-else"}
+		Expect(base.Create(ctx, &appsv1.Deployment{
+			Name: key.Name, Namespace: key.Namespace, UID: "foreign-dep-2",
+			Spec: appsv1.DeploymentSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: labels},
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{Labels: labels},
+					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Image: "busybox"}}},
+				},
+			},
+		})).To(Succeed())
+		missing := interceptor.NewClient(base, interceptor.Funcs{
+			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*corev1.Service); ok && k == key {
+					return apierrors.NewNotFound(corev1.Resource("services"), k.Name)
+				}
+				return w.Get(ctx, k, obj, opts...)
+			},
+		})
+		Expect(reconcileInfD(missing, base)).To(Succeed())
+		var d platformv1.InferenceDeployment
+		Expect(base.Get(ctx, key, &d)).To(Succeed())
+		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonServiceConflict))
 	})
 
 	// A Deployment sync that keeps failing used to return before anything recorded the foreign Service.

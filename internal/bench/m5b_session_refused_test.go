@@ -40,7 +40,14 @@ func TestM5bSessionRefusesBeforeTouchingTheCluster(t *testing.T) {
 		}
 	}
 	cmd := exec.Command("bash", "../../hack/m5b-gpu-session.sh")
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "KCTX=refused-test")
+	// KCTX is left unset, so a refusal moved below the default context lookup reaches the kubectl recorder.
+	env := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "KCTX=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("the session ran to the end; it must refuse:\n%s", out)
