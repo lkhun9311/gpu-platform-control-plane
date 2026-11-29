@@ -535,6 +535,13 @@ class RoundTwo(unittest.TestCase):
         rep = A.report(C, tmp)
         self.assertTrue(any(e.startswith("X4") and "trace" in e for e in rep["exclusions"]), rep["exclusions"])
         self.assertEqual(cli("cycle", CONTRACT, f"{tmp}/cycle").returncode, 2)
+        # The offset alone moves, and the intended instant stays the trace's, so only the offset comparison can see it.
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle")
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        rows[0]["scheduledOffsetMs"] = 50_000
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        self.assertTrue(any(e.startswith("X4") and "trace row baseline at 0 ms" in e for e in A.report(C, tmp)["exclusions"]))
 
     def test_a_missing_ttft_instant_elsewhere_does_not_hide_an_observed_x5(self):
         tmp = tempfile.mkdtemp()
@@ -705,7 +712,7 @@ class CommittedRescore(unittest.TestCase):
             with self.subTest(session=s):
                 with open(os.path.join(root, "rescore", s, "report.json")) as f:
                     committed = json.load(f)
-                rep = json.loads(json.dumps(A.report(C, os.path.join(root, "runs", s, "run", "results"))))
+                rep = json.loads(json.dumps(A.report(C, os.path.join(root, "runs", s, "run", "results"), outcome=os.path.join(root, "runs", s, "outcome.txt"))))
                 prov = committed.pop("provenance")
                 self.assertEqual(rep, committed)
                 with open(os.path.join(root, "rescore", s, "report.txt")) as f:

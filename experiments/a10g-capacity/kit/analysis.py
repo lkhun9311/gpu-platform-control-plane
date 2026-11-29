@@ -67,16 +67,22 @@ def read_stage(stage_dir):
             if r["tenant"] == s["name"] and not (s["startMs"] <= r["scheduledOffsetMs"] < s["endMs"]):
                 raise Refused(f"{stage_dir}: row {r['index']} lies outside its segment {s['name']}")
     # meta.reconciled is the replay's own verdict, so the rows are also held to the trace they replayed, row by row.
+    # capacityrun writes the trace beside every recording, so a stage without one cannot be reconciled.
     trace_path = os.path.join(stage_dir, "trace.jsonl")
-    if os.path.exists(trace_path):
-        with open(trace_path) as f:
-            trace = {t["index"]: t for t in (json.loads(line) for line in f if line.strip())}
-        if sorted(trace) != indices:
-            raise Refused(f"{stage_dir}: the trace has {len(trace)} rows and the recording {len(rows)}")
-        for r in rows:
-            t = trace[r["index"]]
-            if (t.get("tenant"), t.get("offsetMs")) != (r["tenant"], r["scheduledOffsetMs"]):
-                raise Refused(f"{stage_dir}: row {r['index']} is {r['tenant']} at {r['scheduledOffsetMs']} ms and its trace row {t.get('tenant')} at {t.get('offsetMs')} ms")
+    if not os.path.exists(trace_path):
+        raise Refused(f"{stage_dir}: no trace.jsonl to hold the rows to")
+    with open(trace_path) as f:
+        trace = {t["index"]: t for t in (json.loads(line) for line in f if line.strip())}
+    if sorted(trace) != indices:
+        raise Refused(f"{stage_dir}: the trace has {len(trace)} rows and the recording {len(rows)}")
+    for r in rows:
+        t = trace[r["index"]]
+        if (t.get("tenant"), t.get("offsetMs")) != (r["tenant"], r["scheduledOffsetMs"]):
+            raise Refused(f"{stage_dir}: row {r['index']} is {r['tenant']} at {r['scheduledOffsetMs']} ms and its trace row {t.get('tenant')} at {t.get('offsetMs')} ms")
+        # The lag is measured from the trace's instant, so a recorded intended instant that moved with its send would hide it.
+        intended = nanos(r, "intendedNanos")
+        if is_instant(intended) and intended != t["offsetMs"] * 1_000_000:
+            raise Refused(f"{stage_dir}: row {r['index']} records its intended instant at {intended} ns and its trace at {t['offsetMs']} ms")
     return meta, rows
 
 
@@ -93,6 +99,30 @@ def declared_mismatch(meta, contract):
     return None
 
 
+def declared_shape(d, meta, contract):
+    """Where a stage's segments are not the contract's: names in order, contiguous from 0, each the contract's length.
+
+    Rates are checked elsewhere (the ladder by the saturation rule, the cycle against the rebuilt plan), because they follow from the pilot.
+    """
+    if d == "warmup":
+        want = [("warmup", contract["warmup"]["duration_s"])]
+    elif d.startswith("pilot/rung-"):
+        want = [("rung", contract["pilot"]["rung_s"])]
+    elif d == "cycle":
+        c = contract["cycle"]
+        want = [(n, c[f"{n}_s"]) for n in ("baseline", "saturation", "overload", "recovery")]
+    else:
+        return []
+    got, at, out = meta["segments"], 0, []
+    if [s["name"] for s in got] != [n for n, _ in want]:
+        return [f"segments {[s['name'] for s in got]}, the contract's are {[n for n, _ in want]}"]
+    for s, (n, length_s) in zip(got, want):
+        if s["startMs"] != at or s["endMs"] - s["startMs"] != length_s * 1000:
+            out.append(f"{n} spans {s['startMs']} to {s['endMs']} ms, the contract's is {at} to {at + length_s * 1000} ms")
+        at = s["endMs"]
+    return out
+
+
 def contract_ok(row, contract, output_tokens):
     """The token contract on a stream that ended with [DONE]."""
     return (
@@ -102,6 +132,21 @@ def contract_ok(row, contract, output_tokens):
         and row.get("engineInputTokens") == contract["workload"]["input_tokens"]
         and row.get("engineOutputTokens") == output_tokens
         and row.get("finishReason") == "length"
+    )
+
+
+def breaks_token_contract(row, contract, output_tokens):
+    """X3: a completed-looking row (200, [DONE], no error) whose counts, usage or finish reason break the token contract.
+
+    It is judged apart from the timeout, so a late [DONE] counts as failed in the ledger and still shows its contract break.
+    """
+    return (
+        row.get("disposition") == "completed"
+        and row.get("httpStatus") == 200
+        and bool(row.get("streamTerminated"))
+        and not row.get("streamError")
+        and not row.get("errorKind")
+        and not contract_ok(row, contract, output_tokens)
     )
 
 
@@ -519,9 +564,12 @@ def probe_breaks(p, contract):
 def restart_from_probes(probes, contract):
     """The restart's outcome and window from its probes: the end of the first successful probe that ended inside the bound."""
     bound_ms = contract["restart"]["bound_s"] * 1000
+    timeout_ms = contract["restart"]["probe_timeout_s"] * 1000
     for p in probes:
         end = p.get("endMs") or 0
-        if p.get("ok") and not probe_breaks(p, contract) and 0 < end < bound_ms:
+        # Each probe has its own timeout, so one that ended later than that after its send was not a success.
+        in_time = end - (p.get("sentMs") or 0) <= timeout_ms
+        if p.get("ok") and not probe_breaks(p, contract) and 0 < end < bound_ms and in_time:
             return "serving", end / 1000
     return f"not serving within {contract['restart']['bound_s']} s", None
 
@@ -560,13 +608,24 @@ def rebuild_plan(contract, results_dir, rung_dirs):
     return plan, check
 
 
-def report(contract, results_dir):
-    """The whole session: each stage's ledger and quantiles, the saturation, overload and recovery, the restarts, and X3 to X5.
+def read_outcome(path):
+    """The session's outcome.txt as key=value pairs; it is written off the instance, so only an offline rescore has it."""
+    with open(path) as f:
+        return dict(line.strip().split("=", 1) for line in f if "=" in line)
 
-    The verdict is excluded when any of X3 to X5 is observed, not scorable when a stage cannot be scored and nothing excludes,
+
+def report(contract, results_dir, outcome=None):
+    """The whole session: each stage's ledger and quantiles, the saturation, overload and recovery, the restarts, and X1 to X5.
+
+    The verdict is excluded when any of X1 to X5 is observed, not scorable when a stage cannot be scored and nothing excludes,
     and included otherwise.
+    X1 needs the session's outcome.txt; without it (on the instance, whose results are whole by definition) it is not checked.
     """
     rep = {"contract": contract["contract"], "scorer": SCORER_VERSION, "exclusions": [], "not_scorable": [], "declared_mismatches": [], "stages": {}}
+    evidence = read_outcome(outcome).get("evidence") if outcome else None
+    rep["evidence"] = evidence if outcome else "not checked: no outcome.txt given"
+    if outcome and evidence != "returned":
+        rep["exclusions"].append(f"X1 the session's evidence is {evidence}, not returned")
     pilot = os.path.join(results_dir, "pilot")
     rungs = sorted(f"pilot/{d}" for d in os.listdir(pilot) if os.path.isdir(os.path.join(pilot, d))) if os.path.isdir(pilot) else []
     stage_dirs = [d for d in ["warmup", *rungs, "cycle"] if os.path.isfile(os.path.join(results_dir, d, "meta.json"))]
@@ -584,7 +643,8 @@ def report(contract, results_dir):
         mismatch = declared_mismatch(meta, contract)
         if mismatch:
             rep["declared_mismatches"].append(f"{d}: {mismatch}")
-        bad = [r["index"] for r in rows if classify(r, contract, out_tokens)[2] == "contract"]
+        rep["declared_mismatches"] += [f"{d}: {m}" for m in declared_shape(d, meta, contract)]
+        bad = [r["index"] for r in rows if breaks_token_contract(r, contract, out_tokens)]
         if bad:
             rep["exclusions"].append(f"X3 {d}: {len(bad)} [DONE] stream(s) broke the token contract (rows {bad[:5]})")
         missing = clock_problems(rows, contract)
@@ -592,13 +652,27 @@ def report(contract, results_dir):
         rep["not_scorable"] += [f"{d}/{stage_of[i]} row {i}: {what}" for i, what in missing]
         # Only a missing intended or send instant leaves X5 without an answer, and only for that row's stage.
         # A missing first content or [DONE] leaves the latency without one, so an observed X5 elsewhere still excludes.
-        no_lag = {stage_of[i] for i, what in missing if what in LAG_PROBLEMS}
+        no_lag = {i for i, what in missing if what in LAG_PROBLEMS}
         lag = {}
+        max_frac = contract["metrics"]["max_lagged_fraction"]
         for s in meta["segments"]:
-            if s["name"] in no_lag:
-                lag[s["name"]] = {"not_scorable": sum(1 for i, what in missing if what in LAG_PROBLEMS and stage_of[i] == s["name"])}
+            w = window(rows, s["startMs"], s["endMs"])
+            unknown = [r for r in w if r["index"] in no_lag]
+            if unknown:
+                # The denominator is fixed by the dispositions, so the known rows can still settle X5 either way.
+                sent = sum(1 for r in w if r.get("disposition") != "unsent")
+                known = lag_check([r for r in w if r["index"] not in no_lag], contract)["lagged"]
+                if sent and known / sent > max_frac:
+                    lag[s["name"]] = {"sent": sent, "lagged": known, "unknown": len(unknown), "fraction": known / sent, "ok": False}
+                    rep["exclusions"].append(
+                        f"X5 {d}/{s['name']}: at least {known} of {sent} sent requests left more than {contract['metrics']['max_dispatch_lag_ms']} ms late"
+                    )
+                elif not sent or (known + len(unknown)) / sent <= max_frac:
+                    lag[s["name"]] = {"sent": sent, "lagged": known, "unknown": len(unknown), "fraction": known / sent if sent else 0.0, "ok": True}
+                else:
+                    lag[s["name"]] = {"not_scorable": len(unknown)}
                 continue
-            lg = lag_check(window(rows, s["startMs"], s["endMs"]), contract)
+            lg = lag_check(w, contract)
             lag[s["name"]] = lg
             if not lg["ok"]:
                 rep["exclusions"].append(
@@ -658,10 +732,21 @@ def report(contract, results_dir):
                                 "probes": len(probes), "probe_usage": "unknown: the probe record has no usage flag"})
     # The plan is rebuilt from the rungs' rows, so a stored verdict or plan is compared with, never read back as, the result.
     rung_dirs = [d for d in rungs if os.path.isfile(os.path.join(results_dir, d, "meta.json"))]
-    if not rung_dirs:
-        # X2 is the kit stopping before the pilot's first rung, which is exactly a results directory with no rung recorded.
+    # X2 is the kit stopping before the pilot's first rung, which a whole results directory with no rung recorded shows.
+    # Partial evidence is X1 instead, because the rungs may have run and not come back.
+    if not rung_dirs and not (outcome and evidence != "returned"):
         rep["exclusions"].append("X2 no pilot rung was recorded, so the kit stopped before the pilot's first rung")
     plan, check = rebuild_plan(contract, results_dir, rung_dirs) if rung_dirs else (None, {"not_rebuilt": "no pilot rung was recorded"})
+    if rung_dirs and plan is None:
+        rep["not_scorable"].append(f"the pilot plan cannot be rebuilt from the rungs: {check['not_rebuilt']}")
+    status = os.path.join(results_dir, "status.txt")
+    if plan is not None and os.path.exists(status):
+        with open(status) as f:
+            stopped = [line.strip() for line in f if line.startswith("STOPPED the engine did not drain")]
+        # A rung whose engine does not drain ends the pilot as not drained, which the rung rows alone would call a budget exhaustion.
+        if stopped:
+            check["stopped"] = stopped[0]
+            plan = dict(plan, status="not drained", overload_is_overload=False)
     if plan is not None:
         rep["plan"] = plan
     cyc = os.path.join(results_dir, "cycle", "meta.json")
@@ -734,7 +819,9 @@ def render(rep):
         out.append(f"declared mismatch: {m}")
     for n in rep.get("not_scorable", [])[:20]:
         out.append(f"not scorable: {n}")
-    out.append("exclusions: " + ("; ".join(rep["exclusions"]) if rep["exclusions"] else "none under X3 to X5"))
+    x1_checked = rep.get("evidence") in (None, "returned") or not str(rep.get("evidence")).startswith("not checked")
+    none = "none under X1 to X5" if x1_checked else "none under X2 to X5 (X1 not checked: no outcome.txt)"
+    out.append("exclusions: " + ("; ".join(rep["exclusions"]) if rep["exclusions"] else none))
     out.append(f"verdict: {rep.get('verdict')}")
     return "\n".join(out)
 
@@ -784,12 +871,16 @@ def rescore(contract_path, results_dir, out_dir, deployed=None):
     if os.path.exists(out) and os.listdir(out):
         raise Refused(f"{out_dir} is not empty; each rescore writes a new directory")
     contract = load_contract(contract_path)
+    # run.sh's caller writes the session's outcome two levels above the results (runs/sN/outcome.txt beside runs/sN/run/results).
+    outcome = os.path.join(res, "..", "..", "outcome.txt")
+    outcome = outcome if os.path.isfile(outcome) else None
     watched = [res] + ([os.path.dirname(os.path.realpath(deployed))] if deployed else [])
     snapshot = {w: tree_snapshot(w) for w in watched}
     inputs = {p: sha256_file(os.path.join(res, p)) for p in input_files(res)}
     originals = {n: sha256_file(os.path.join(res, n)) for n in ("report.json", "report.txt", "report-stdout.txt") if os.path.isfile(os.path.join(res, n))}
-    rep = report(contract, res)
+    rep = report(contract, res, outcome)
     rep["provenance"] = {
+        "outcome_sha256": sha256_file(outcome) if outcome else "no outcome.txt beside the results, so X1 is not checked",
         "scorer_version": SCORER_VERSION,
         "scorer_sha256": sha256_file(os.path.abspath(__file__)),
         "contract": contract["contract"],

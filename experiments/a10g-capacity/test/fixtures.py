@@ -196,10 +196,10 @@ def build(out):
     write_stage(f"{out}/ledger-planned/rung-01", [("rung", 5, 0, 60_000)], rows, planned_override=len(rows) + 3)
     add("ledger-planned", "rung", 2, "ledger mismatch: the trace planned more rows than were recorded")
 
-    rung(f"{out}/lagged/pilot/rung-01", 5, lag=lambda i: 150.0 if i % 25 == 0 else 0.5)
+    rung(f"{out}/lagged/pilot/rung-01", 3, lag=lambda i: 150.0 if i % 25 == 0 else 0.5)
     add("lagged", "report", 3, "exclusion X5: 4% of sent requests left more than 100 ms late")
-    rung(f"{out}/on-time/pilot/rung-01", 5, lag=lambda i: 150.0 if i == 3 else 0.5)
-    add("on-time", "report", 0, "exclusion X5 not met: one late request of about 300 is under 1%")
+    rung(f"{out}/on-time/pilot/rung-01", 3, lag=lambda i: 150.0 if i == 3 else 0.5)
+    add("on-time", "report", 0, "exclusion X5 not met: one late request of about 180 is under 1%")
     cycle(f"{out}/recovers/cycle", recover_after_s=40)
     add("recovers", "cycle", 0, "recovery at 40 s")
     cycle(f"{out}/never-recovers/cycle", recover_after_s=10_000)
