@@ -102,11 +102,12 @@ def predictions_digest(rows: list[dict]) -> str | None:
 def manifest_digest(manifest: dict) -> str | None:
     """sha256 of the manifest as canonical JSON, which names the model, its scoring and its predictions together.
 
-    None for a manifest UTF-8 cannot encode, which no registered digest can then match.
+    None for a manifest that holds a non-finite number or text UTF-8 cannot encode; the gate refuses such a manifest.
     """
     try:
-        return hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    except UnicodeEncodeError:
+        return hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+    except ValueError:
+        # UnicodeEncodeError is a ValueError too.
         return None
 
 
@@ -158,6 +159,8 @@ def _predictions(art: Artifact, reg: Registered, who: str, kind: str) -> tuple[d
     if not isinstance(art.rows, list) or not all(isinstance(r, dict) and set(r) == ROW_KEYS and isinstance(r["id"], str)
                                                  for r in art.rows):
         return None, [f"{INTEGRITY}: {who} rows must be objects with exactly the keys {sorted(ROW_KEYS)} and a string id"]
+    if manifest_digest(art.manifest) is None:
+        reasons.append(f"{INTEGRITY}: {who} manifest is not finite JSON that UTF-8 can encode, so it cannot be named")
     model = m.get("model") if isinstance(m.get("model"), dict) else {}
     if model.get("kind") != kind:
         reasons.append(f"{INTEGRITY}: {who} is a {model.get('kind')!r} model, this slot reads only {kind!r}")
