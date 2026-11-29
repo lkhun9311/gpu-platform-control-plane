@@ -152,6 +152,16 @@ class Controls(unittest.TestCase):
         d = decide(artifact(10))
         self.assertTrue(has(d, "does_not_beat_tfidf"), d.reasons)
 
+    # A candidate that beats TF-IDF but only ties the registered pretrained control is refused for that alone.
+    # Mutation that turns this red: skip the comparison with the pretrained control.
+    def test_a_candidate_that_only_ties_the_pretrained_control_is_refused(self):
+        tied = artifact(50)
+        reg = copy.deepcopy(REG)
+        reg.controls_manifest_sha256["pretrained"] = gate.manifest_digest(tied.manifest)
+        d = gate.decide(artifact(50), {"tfidf": tfidf_artifact(10), "pretrained": tied}, reg, promote=dict(MODEL), resamples=R)
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertEqual([r.split(":")[0] for r in d.reasons], ["does_not_beat_pretrained"])
+
     def test_a_missing_control_refuses(self):
         d = decide(artifact(50), controls={"tfidf": tfidf_artifact(10)})
         self.assertTrue(has(d, "does_not_beat_pretrained"), d.reasons)
@@ -217,10 +227,11 @@ class Integrity(unittest.TestCase):
         a.rows.pop()
         a.manifest["predictions_sha256"] = gate.predictions_digest(a.rows)
         self.assertTrue(has(decide(a), gate.INTEGRITY))
+        # The repeat is appended, so the id set is still exact and only the repeat check can refuse it.
         b = artifact(50)
-        b.rows[1] = dict(b.rows[0])
-        b.manifest["predictions_sha256"] = gate.predictions_digest(b.rows)
-        self.assertTrue(has(decide(b), gate.INTEGRITY))
+        b.rows.append(dict(b.rows[0]))
+        d = decide(seal(b))
+        self.assertTrue(has(d, f"{gate.INTEGRITY}: candidate repeats a row id"), d.reasons)
 
     def test_a_non_finite_or_missing_number_is_refused(self):
         for value in (math.nan, math.inf, None, "1"):
@@ -250,6 +261,19 @@ class Integrity(unittest.TestCase):
 
     # JSON can carry an unpaired surrogate that UTF-8 cannot encode; the gate must still return a refusal.
     # Mutation that turns this red: encode for the digest without handling the error.
+    # A manifest the record cannot hash, or one holding a non-finite number, does not name what was judged.
+    # Mutation that turns this red: accept a manifest whose digest could not be computed.
+    def test_a_manifest_that_cannot_be_hashed_is_refused(self):
+        for name, value in {"unpaired surrogate": "\ud800", "infinity": math.inf}.items():
+            for slot in ("candidate", "champion"):
+                with self.subTest(name=name, slot=slot):
+                    a, champ = artifact(50), artifact(50)
+                    (a if slot == "candidate" else champ).manifest["note"] = value
+                    d = decide(a, champion=champ)
+                    self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+                    self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+                    self.assertIsNone(d.judged[slot]["manifest_sha256"])
+
     def test_a_row_that_cannot_be_encoded_is_refused_with_a_record(self):
         a = artifact(50)
         a.rows[0]["raw"] = "\ud800"
@@ -415,10 +439,12 @@ class Schemas(unittest.TestCase):
     # A generative model that declared itself a classifier would have its text skipped; each slot names its kind.
     # Mutation that turns this red: take the schema from the artifact's own kind without checking the slot.
     def test_each_slot_requires_its_own_kind(self):
+        # A complete classifier artifact, params and all, so only the slot's kind can refuse it.
         as_classifier = tfidf_artifact(50)
-        as_classifier.manifest["model"] = dict(MODEL, kind="tfidf")
+        as_classifier.manifest["model"] = dict(MODEL, kind="tfidf", params_sha256=as_classifier.manifest["model"]["params_sha256"])
+        as_classifier.manifest.update(test_evaluation_index=1, plan_test_budget=3)
         d = decide(as_classifier)
-        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        self.assertTrue(has(d, f"{gate.INTEGRITY}: candidate is a 'tfidf' model"), d.reasons)
         d = decide(artifact(50), controls={"tfidf": artifact(10), "pretrained": artifact(3)})
         self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
         no_kind = artifact(50, model={k: v for k, v in MODEL.items() if k != "kind"})
