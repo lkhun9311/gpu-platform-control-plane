@@ -21,16 +21,24 @@ mkdir -p "$R/hack" "$R/bin"
 cp "$REPO/hack/serving-release.sh" "$R/hack/"
 cp -r "$REPO/hack/serving-release" "$R/hack/"
 
-# The kind stub logs every call and keeps the cluster list in a file.
+# The kind stub logs every call, keeps the cluster list in a file and each node's container ID in $NODES/<name>.
 # create refuses a name already listed, as kind does; SLOW_LOAD=1 holds the first image load, FAIL_LOAD=1 fails it.
+# RACE=1 has another run take the name while create provisions, so create fails, and without --retain it then
+# deletes that other run's nodes by name, as kind v0.33.0's create does on a provisioning error.
+# REPLACE_ON_LOAD=1 swaps the node for another container of the same name after create.
 printf '%s\n' '#!/usr/bin/env bash' \
   'echo "kind $*" >>"$CALLS"' \
   'name=; prev=; for a in "$@"; do [ "$prev" = --name ] && name=$a; prev=$a; done' \
+  'drop() { grep -vx -- "$name" "$CLUSTERS" >"$CLUSTERS.new" || true; mv "$CLUSTERS.new" "$CLUSTERS"; rm -f "$NODES/$name"; }' \
   'case "$1 $2" in' \
   '  "get clusters") cat "$CLUSTERS" ;;' \
-  '  "create cluster") grep -qx -- "$name" "$CLUSTERS" && { echo "node(s) already exist for $name" >&2; exit 1; }; echo "$name" >>"$CLUSTERS" ;;' \
-  '  "delete cluster") grep -vx -- "$name" "$CLUSTERS" >"$CLUSTERS.new" || true; mv "$CLUSTERS.new" "$CLUSTERS" ;;' \
-  '  "load docker-image") if [ "${SLOW_LOAD:-0}" = 1 ]; then touch "$MARK"; sleep 3; fi; [ "${FAIL_LOAD:-0}" = 1 ] && exit 1 ;;' \
+  '  "create cluster") grep -qx -- "$name" "$CLUSTERS" && { echo "node(s) already exist for $name" >&2; exit 1; }' \
+  '    if [ "${RACE:-0}" = 1 ]; then echo "$name" >>"$CLUSTERS"; echo other-run >"$NODES/$name"; case " $* " in *" --retain "*) ;; *) drop ;; esac; exit 1; fi' \
+  '    echo "$name" >>"$CLUSTERS"; echo "own-$RANDOM" >"$NODES/$name" ;;' \
+  '  "delete cluster") drop ;;' \
+  '  "load docker-image") if [ "${SLOW_LOAD:-0}" = 1 ]; then touch "$MARK"; sleep 3; fi' \
+  '    [ "${REPLACE_ON_LOAD:-0}" = 1 ] && echo replaced >"$NODES/$name"' \
+  '    [ "${FAIL_LOAD:-0}" = 1 ] && exit 1 ;;' \
   'esac' \
   'exit 0' >"$R/bin/kind"
 # The make stub fails the image build when FAIL_BUILD=1 and holds it when SLOW_BUILD=1.
@@ -43,15 +51,23 @@ printf '%s\n' '#!/usr/bin/env bash' \
   'exit 0' >"$R/bin/make"
 # The kubectl stub refuses every call, so a run that gets past create stops at its first cluster step as a setup failure.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'exit 1' >"$R/bin/kubectl"
-for t in docker kustomize curl; do
+# The docker stub answers a node's container ID from $NODES, as docker inspect would.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "docker $*" >>"$CALLS"' \
+  'if [ "$1" = inspect ]; then n=${!#}; f="$NODES/${n%-control-plane}"; [ -f "$f" ] || exit 1; cat "$f"; fi' \
+  'exit 0' >"$R/bin/docker"
+for t in kustomize curl; do
   printf '%s\n' '#!/usr/bin/env bash' "echo \"$t \$*\" >>\"\$CALLS\"" 'exit 0' >"$R/bin/$t"
 done
 chmod +x "$R"/bin/*
 # The stubs are first on PATH from the start too, because the script resolves kind before it prepends bin/.
-export PATH=$R/bin:$PATH CALLS=$TMP/calls CLUSTERS=$TMP/clusters MARK=$TMP/mark
+export PATH=$R/bin:$PATH CALLS=$TMP/calls CLUSTERS=$TMP/clusters MARK=$TMP/mark NODES=$TMP/nodes
 
 # reset lists the clusters that exist before a run: a shared serving-release and someone else's platform.
-reset() { : >"$CALLS"; rm -f "$MARK"; printf '%s\n' serving-release platform pre-existing >"$CLUSTERS"; }
+reset() {
+  : >"$CALLS"; rm -f "$MARK"; rm -rf "$NODES"; mkdir -p "$NODES"
+  printf '%s\n' serving-release platform pre-existing >"$CLUSTERS"
+  for c in serving-release platform pre-existing; do echo "theirs-$c" >"$NODES/$c"; done
+}
 deletes() { grep -c '^kind delete' "$CALLS" || true; }
 created() { sed -n 's/^kind create cluster .*--name \([^ ]*\).*/\1/p' "$CALLS"; }
 # run starts the copied script with the given environment and records its exit status in rc.
@@ -63,7 +79,7 @@ run_term() {
   pid=$!
   for i in $(seq 1 100); do [ -e "$MARK" ] && break; sleep 0.1; done
   [ -e "$MARK" ] || bad "the stub never wrote its marker, so the TERM case did not run"
-  kill -TERM "$pid"
+  kill -TERM "$pid" 2>/dev/null || bad "the script had already exited before the TERM"
   rc=0; wait "$pid" || rc=$?
 }
 
@@ -120,6 +136,16 @@ reset; run_term SLOW_LOAD=1 CLUSTER=fresh-three
 if [ "$rc" = 143 ] && [ "$(deletes)" = 1 ] && grep -qx "kind delete cluster --name fresh-three" "$CALLS"; then
   ok "a TERM after create deletes only its own cluster"
 else bad "a TERM after create: exit $rc, $(deletes) delete calls: $(grep '^kind delete' "$CALLS" | tr '\n' ';')"; fi
+
+# 8. Another run takes the name while create provisions: its cluster survives the failed create.
+reset; run RACE=1 CLUSTER=racy
+if [ "$rc" = 2 ] && grep -qx racy "$CLUSTERS" && [ "$(deletes)" = 0 ]; then ok "a create that loses a name race leaves the other run's cluster"
+else bad "a create that lost a name race: exit $rc, racy listed: $(grep -cx racy "$CLUSTERS"), $(deletes) delete calls"; fi
+
+# 9. The node was swapped for another container of the same name: teardown does not delete it by name.
+reset; run FAIL_LOAD=1 REPLACE_ON_LOAD=1 CLUSTER=swapped
+if [ "$rc" = 2 ] && [ "$(deletes)" = 0 ] && grep -qx swapped "$CLUSTERS"; then ok "a node replaced under the same name is not deleted"
+else bad "a replaced node: exit $rc, $(deletes) delete calls"; fi
 
 # The other clusters must survive every case above.
 for c in platform pre-existing; do
