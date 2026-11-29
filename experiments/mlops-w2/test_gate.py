@@ -328,7 +328,7 @@ def recorded_tfidf() -> tuple[gate.Artifact, gate.Registered]:
     return gate.Artifact(manifest, rows), reg
 
 
-# The manifest digest of the TF-IDF control scored on test on 2026-11-14, the one test evaluation in test-ledger.jsonl.
+# The manifest digest of the committed TF-IDF control; test-ledger.jsonl holds only its params digest.
 # It binds the params (C = 100) and the predictions digest together, written out rather than read back.
 RECORDED_TFIDF_MANIFEST_SHA256 = "79034b6ab971574ff6f574576323e18325e5b08d6cbaeff4e1c73472fe86d7cd"
 
