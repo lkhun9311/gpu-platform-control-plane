@@ -566,10 +566,10 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 	})
 
 	// A call that passed the breaker check just before a failure must not count as a call that began after it.
-	// The failure lands between the breaker check and the failure count Decide reads, the window a reader of only
-	// the count would miss.
-	// Mutation that turns this red: read the failure count after the breaker check, or advance the count before
-	// opening the breaker, so the call carries the new count past a closed breaker and its success ends the outage.
+	// The failure lands between the two reads Decide makes before calling Redis, the failure count and the breaker.
+	// Mutation that turns this red: read the failure count after the breaker check, so the call carries the new
+	// count past a breaker it found closed and its success ends the outage.
+	// trip's own order, breaker before count, is not reached by this test: the injected failure runs whole.
 	It("does not let a call that passed the breaker before a failure end the outage", func() {
 		l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureLocal, time.Second)
 		l.cooldown = time.Minute

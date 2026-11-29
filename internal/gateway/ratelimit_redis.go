@@ -166,7 +166,7 @@ type redisLimiter struct {
 	down atomic.Bool
 	// cooldown is redisBreakerCooldown, a field so a test can prove the breaker without waiting a second per case.
 	cooldown time.Duration
-	// betweenReads runs between the breaker check and the failure count Decide reads before calling Redis.
+	// betweenReads runs between the failure count and the breaker check Decide reads before calling Redis.
 	// It is nil outside tests, which use it to land a failure between the two reads.
 	betweenReads func()
 }
@@ -215,14 +215,16 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 	if rl == nil {
 		return true, 0, nil
 	}
-	if time.Now().UnixNano() < l.openUntil.Load() {
-		return l.degraded(tenant, rl)
-	}
+	// The failure count is read before the breaker, and trip opens the breaker before it advances the count.
+	// So a call that carries a count no failure has passed also saw the breaker that failure opened, and was
+	// turned away by it; a failure landing anywhere after this read leaves the call with an older count.
+	epoch := l.trips.Load()
 	if l.betweenReads != nil {
 		l.betweenReads()
 	}
-	// Read before the call, so a failure that lands while this call is in flight is newer than it.
-	epoch := l.trips.Load()
+	if time.Now().UnixNano() < l.openUntil.Load() {
+		return l.degraded(tenant, rl)
+	}
 	callCtx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 	start := time.Now()
@@ -262,8 +264,9 @@ func (l *redisLimiter) degraded(tenant string, rl *platformv1.GPUQuotaRateLimit)
 func (l *redisLimiter) trip(ctx context.Context, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.trips.Add(1)
+	// Breaker first, then the count: Decide reads them in the opposite order, which is what makes the pair consistent.
 	l.openUntil.Store(time.Now().Add(l.cooldown).UnixNano())
+	l.trips.Add(1)
 	redisAvailable.Set(0)
 	if !l.down.Swap(true) {
 		log.FromContext(ctx).Error(err, "Redis rate limit store failed; deciding by the failure policy",
