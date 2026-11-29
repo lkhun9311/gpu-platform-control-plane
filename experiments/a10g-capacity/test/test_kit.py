@@ -419,9 +419,12 @@ class Rescore(unittest.TestCase):
     """Rescoring rebuilds every verdict from raw into a new directory and leaves the session's evidence byte-identical."""
 
     def setUp(self):
+        # The session's layout: results under run/, and the outcome the launcher wrote beside run/.
         self.tmp = tempfile.mkdtemp()
-        self.res = f"{self.tmp}/results"
+        self.res = f"{self.tmp}/run/results"
         fixtures.results_dir(self.res)
+        with open(f"{self.tmp}/outcome.txt", "w") as f:
+            f.write("evidence=returned\ntermination=confirmed\n")
         store_pilot(self.res)
         with open(f"{self.res}/report.json", "w") as f:
             f.write('{"original": true}\n')
@@ -432,7 +435,7 @@ class Rescore(unittest.TestCase):
         before = tree_hashes(self.tmp)
         out = f"{self.tmp}/rescored"
         p = cli("rescore", CONTRACT, self.res, out)
-        self.assertIn(p.returncode, (0, 3), p.stdout[-300:] + p.stderr[-300:])
+        self.assertEqual(p.returncode, 0, p.stdout[-300:] + p.stderr[-300:])
         self.assertEqual(tree_hashes(self.res), before_results(before))
         with open(f"{out}/report.json") as f:
             rep = json.load(f)
@@ -456,7 +459,7 @@ class Rescore(unittest.TestCase):
         before = tree_hashes(self.tmp)
         out = f"{self.tmp}/rescored"
         p = cli("rescore", CONTRACT, self.res, out, f"{deployed}/analysis.py")
-        self.assertIn(p.returncode, (0, 3), p.stderr[-300:])
+        self.assertEqual(p.returncode, 0, p.stderr[-300:])
         # Importing a module writes its bytecode beside it unless told not to, and -I ignores PYTHONDONTWRITEBYTECODE.
         after = {k: v for k, v in tree_hashes(self.tmp).items() if not k.startswith("rescored/")}
         self.assertEqual(after, before)
@@ -703,6 +706,115 @@ class RoundThree(unittest.TestCase):
         self.assertEqual(rep["verdict"], "not scorable")
 
 
+class RoundFour(unittest.TestCase):
+    """The counterexamples of the third adversarial review of #704."""
+
+    def session(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp)
+        return tmp
+
+    def test_a_first_content_before_the_send_is_not_scorable(self):
+        tmp = self.session()
+        rows = read_rows(f"{tmp}/pilot/rung-02/raw.jsonl")
+        c = rows[100]["clock"]
+        c["firstContentNanos"] = c["sendNanos"] - fixtures.MS
+        write_rows(f"{tmp}/pilot/rung-02/raw.jsonl", rows)
+        rep = A.report(C, tmp)
+        self.assertTrue(any("row 100" in n and "order" in n for n in rep["not_scorable"]), rep["not_scorable"])
+        self.assertEqual(cli("rung", CONTRACT, f"{tmp}/pilot/rung-02").returncode, 2)
+
+    def test_a_duplicated_trace_row_is_x4(self):
+        tmp = self.session()
+        with open(f"{tmp}/cycle/trace.jsonl") as f:
+            first = f.readline()
+        with open(f"{tmp}/cycle/trace.jsonl", "a") as f:
+            f.write(first)
+        self.assertTrue(any(e.startswith("X4") and "cycle" in e for e in A.report(C, tmp)["exclusions"]))
+
+    def test_rows_without_their_meta_are_x4(self):
+        tmp = self.session()
+        os.remove(f"{tmp}/cycle/meta.json")
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X4") and "cycle" in e and "meta.json" in e for e in rep["exclusions"]), rep["exclusions"])
+
+    def test_a_rescore_without_the_outcome_is_not_included(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(f"{tmp}/run/results")
+        p = cli("rescore", CONTRACT, f"{tmp}/run/results", f"{tmp}/out")
+        self.assertEqual(p.returncode, 2, p.stdout[-300:])
+        with open(f"{tmp}/out/report.json") as f:
+            self.assertEqual(json.load(f)["verdict"], "not scorable")
+
+    def test_a_cycle_not_at_the_plans_rates_is_not_scored(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, cycle_kw={"sat": 2})
+        rep = A.report(C, tmp)
+        self.assertFalse(rep["plan_check"]["cycle_matches_plan"])
+        self.assertEqual(rep["verdict"], "not scorable")
+        self.assertNotIn("saturation held", A.render(rep))
+
+    def test_a_stage_recorded_under_another_contract_seed_or_timeout_is_not_scored(self):
+        for field, value in (("contract", "other-v9"), ("seed", 0), ("timeoutS", 1)):
+            tmp = self.session()
+            with open(f"{tmp}/cycle/meta.json") as f:
+                meta = json.load(f)
+            meta[field] = value
+            with open(f"{tmp}/cycle/meta.json", "w") as f:
+                json.dump(meta, f)
+            rep = A.report(C, tmp)
+            with self.subTest(field=field):
+                self.assertTrue(any(m.startswith("cycle:") and field in m for m in rep["declared_mismatches"]), rep["declared_mismatches"])
+                self.assertEqual(cli("cycle", CONTRACT, f"{tmp}/cycle").returncode, 2)
+
+    def test_the_cycle_command_checks_stage_lengths_and_renamed_stages_do_not_crash(self):
+        tmp = self.session()
+        with open(f"{tmp}/cycle/meta.json") as f:
+            meta = json.load(f)
+        meta["segments"][3]["endMs"] = 870_000
+        with open(f"{tmp}/cycle/meta.json", "w") as f:
+            json.dump(meta, f)
+        p = cli("cycle", CONTRACT, f"{tmp}/cycle")
+        self.assertEqual(p.returncode, 2, p.stdout[-200:])
+        self.assertIn("recovery spans", p.stderr)
+        tmp = self.session()
+        for name in ("raw.jsonl", "trace.jsonl"):
+            rows = read_rows(f"{tmp}/cycle/{name}")
+            for r in rows:
+                r["tenant"] = r["tenant"].upper()
+            write_rows(f"{tmp}/cycle/{name}", rows)
+        with open(f"{tmp}/cycle/meta.json") as f:
+            meta = json.load(f)
+        for s in meta["segments"]:
+            s["name"] = s["name"].upper()
+        with open(f"{tmp}/cycle/meta.json", "w") as f:
+            json.dump(meta, f)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(m.startswith("cycle:") for m in rep["declared_mismatches"]))
+
+    def test_a_probe_is_x3_only_for_a_recorded_contract_break(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, probes=[probe(False), probe(True)])
+        self.assertEqual([e for e in A.report(C, tmp)["exclusions"] if e.startswith("X3")], [])
+        backwards = dict(probe(True), sentMs=2_000.0, endMs=1_000.0, returnedMs=1_000.0)
+        self.assertEqual(A.restart_from_probes([backwards], C), ("not serving within 240 s", None))
+
+    def test_the_stop_status_is_an_input(self):
+        tmp = self.session()
+        open(f"{tmp}/status.txt", "w").close()
+        self.assertIn("status.txt", A.input_files(tmp))
+
+    def test_a_stored_verdict_is_compared_on_its_numbers(self):
+        tmp = self.session()
+        store_pilot(tmp)
+        with open(f"{tmp}/pilot/rung-01.verdict.json") as f:
+            v = json.load(f)
+        v["ttft"]["p99"] = 999999
+        with open(f"{tmp}/pilot/rung-01.verdict.json", "w") as f:
+            json.dump(v, f)
+        self.assertEqual(A.report(C, tmp)["plan_check"]["stored_verdicts_differ"], ["rung-01"])
+
+
 class CommittedRescore(unittest.TestCase):
     """The committed S2 and S3 rescore is what this scorer gives on the committed raw rows, so an edit to either is caught."""
 
@@ -739,7 +851,7 @@ class CommittedRescore(unittest.TestCase):
 
 
 def before_results(before):
-    return {k[len("results/"):]: v for k, v in before.items() if k.startswith("results/")}
+    return {k[len("run/results/"):]: v for k, v in before.items() if k.startswith("run/results/")}
 
 
 class Evidence(unittest.TestCase):

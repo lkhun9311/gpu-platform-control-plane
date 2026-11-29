@@ -108,8 +108,14 @@ def write_stage(path, segments, rows, reconciled=True, output_tokens=128, planne
     for name, rate, a, b in segments:
         segs.append({"name": name, "rateRps": rate, "durationS": (b - a) / 1000, "startMs": a, "endMs": b,
                      "planned": sum(1 for r in rows if r["tenant"] == name)})
-    meta = {"contract": "fixture", "segments": segs, "rows": planned_override if planned_override is not None else len(rows),
-            "outputTokens": output_tokens, "reconciled": reconciled}
+    # The fields capacityrun stage writes from the contract: its id, the stage's seed and the request timeout.
+    c = load_contract()
+    name = os.path.basename(path.rstrip("/"))
+    seed = {"warmup": c["warmup"]["seed"], "cycle": c["cycle"]["seed"]}.get(name)
+    if name.startswith("rung-") and name[5:].isdigit():
+        seed = c["pilot"]["rung_seeds"][int(name[5:]) - 1]
+    meta = {"contract": c["contract"], "seed": seed, "timeoutS": c["workload"]["request_timeout_s"], "segments": segs,
+            "rows": planned_override if planned_override is not None else len(rows), "outputTokens": output_tokens, "reconciled": reconciled}
     if not reconciled:
         meta["unreconciled"] = "1 request(s) scheduled but not recorded (7)"
     with open(os.path.join(path, "meta.json"), "w") as f:
