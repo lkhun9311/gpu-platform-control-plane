@@ -805,7 +805,7 @@
   "provenance": {
     "outcome_sha256": "1eb9cd8d807e7b220e7bdaf69e3f7c8c7b98a80e460945b8a6edbc1140ee87df",
     "scorer_version": "a10g-capacity-673-v1/scorer-2",
-    "scorer_sha256": "71d4a915cc6d6bc7d42d4679499db2d84dbdcdf2d0a1ea6471ae722f9bf90235",
+    "scorer_sha256": "d592be5e0fde35518bf8b6b65b2ab7ab0abb8c88b123907a16ff10396963ba55",
     "contract": "a10g-capacity-673-v1",
     "contract_sha256": "7e2195988bcf310522379548f40e51faf32ad3e8743b61e8e02484e85742f553",
     "results_dir": "runs/s2/run/results",
@@ -843,6 +843,7 @@
       "restart-1.json": "3ecd2c6938ed9c743ffda0b4355b84290bb5c088d92c4a3da858f1d15a2912ee",
       "restart-2.json": "11067738b5d2c4b9b9654fea1aa355ab15076415950ac982bf3230fbe76c8ae1",
       "restart-3.json": "3c812a6018f5f495deaba14ab8614f81ee9ed4350708d0b462cdf44a579d94f2",
+      "status.txt": "d87bbfed3f77743cc0029fd5608424de3ecd0a2e360d7816730771046c633828",
       "warmup/meta.json": "30ee7fb1ea4a90eaee36b9e722efd7724f44289675d095eff0ad5e561b33bea7",
       "warmup/raw.jsonl": "8bdc638e57bf7ab34d87a02f8ab4f4aa731731616322b2107498633956aa4b11",
       "warmup/trace.jsonl": "982c02c0147ec6c0263897454d2676f4178f6853d077d46f7cff7ad8096eb17e"
