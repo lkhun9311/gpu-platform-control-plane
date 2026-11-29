@@ -47,6 +47,8 @@ class Fixtures(unittest.TestCase):
                                capture_output=True, text=True)
             with self.subTest(fixture=f["name"]):
                 self.assertEqual(p.returncode, f["want_exit"], f"{f['why']}\n{p.stdout[-600:]}\n{p.stderr[-600:]}")
+                if f.get("want_text"):
+                    self.assertIn(f["want_text"], p.stdout)
 
     def test_every_rule_has_a_must_fail_fixture(self):
         why = " ".join(f["why"] for f in self.manifest if f["want_exit"] != 0)
@@ -587,6 +589,113 @@ class RoundTwo(unittest.TestCase):
         self.assertEqual(tree_hashes(tmp), before)
 
 
+class RoundThree(unittest.TestCase):
+    """The counterexamples of the second adversarial review of #704."""
+
+    def cycle_dir(self, **kw):
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle", **kw)
+        return tmp
+
+    def test_a_missing_trace_is_x4(self):
+        tmp = self.cycle_dir()
+        os.remove(f"{tmp}/cycle/trace.jsonl")
+        self.assertTrue(any(e.startswith("X4") and "trace" in e for e in A.report(C, tmp)["exclusions"]))
+
+    def test_an_intended_instant_off_its_trace_is_x4(self):
+        # Moving the send and the recorded intended instant together hides the lag unless the trace is the reference.
+        tmp = self.cycle_dir()
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        for r in rows[100:104]:
+            r["clock"]["intendedNanos"] += 200 * fixtures.MS
+            r["clock"]["sendNanos"] += 200 * fixtures.MS
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        self.assertTrue(any(e.startswith("X4") and "row 100" in e for e in A.report(C, tmp)["exclusions"]))
+
+    def test_a_late_done_with_the_wrong_length_is_still_x3(self):
+        tmp = self.cycle_dir()
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        c = rows[50]["clock"]
+        c["doneNanos"] = c["sendNanos"] + 60_001 * fixtures.MS
+        rows[50]["engineOutputTokens"] = 127
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X3 cycle") and "rows [50]" in e for e in rep["exclusions"]), rep["exclusions"])
+
+    def test_a_probe_longer_than_its_timeout_is_not_a_success(self):
+        slow = dict(probe(True), sentMs=1_000.0, endMs=16_000.0, returnedMs=16_000.0)
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, probes=[slow])
+        rep = A.report(C, tmp)
+        self.assertEqual(rep["restarts"][0]["outcome"], "not serving within 240 s")
+        self.assertNotEqual(rep["verdict"], "included")
+
+    def test_partial_evidence_is_x1_not_x2(self):
+        tmp = tempfile.mkdtemp()
+        os.makedirs(f"{tmp}/run/results")
+        with open(f"{tmp}/outcome.txt", "w") as f:
+            f.write("evidence=partial\ntermination=confirmed\n")
+        p = cli("rescore", CONTRACT, f"{tmp}/run/results", f"{tmp}/out")
+        with open(f"{tmp}/out/report.json") as f:
+            rep = json.load(f)
+        self.assertTrue(any(e.startswith("X1") for e in rep["exclusions"]), rep["exclusions"])
+        self.assertFalse(any(e.startswith("X2") for e in rep["exclusions"]))
+        self.assertEqual(p.returncode, 3)
+        s1 = os.path.join(HERE, "..", "runs", "s1")
+        self.assertTrue(any(e.startswith("X1") for e in A.report(C, f"{s1}/run/results", outcome=f"{s1}/outcome.txt")["exclusions"]))
+
+    def test_a_cycle_whose_stage_lengths_are_not_the_contracts_is_not_scored(self):
+        tmp = self.cycle_dir()
+        with open(f"{tmp}/cycle/meta.json") as f:
+            meta = json.load(f)
+        meta["segments"][3]["endMs"] = 870_000
+        with open(f"{tmp}/cycle/meta.json", "w") as f:
+            json.dump(meta, f)
+        rep = A.report(C, tmp)
+        self.assertTrue(any("cycle" in m and "recovery" in m for m in rep["declared_mismatches"]), rep["declared_mismatches"])
+        self.assertNotEqual(rep["verdict"], "included")
+
+    def test_a_plan_that_cannot_be_rebuilt_is_not_scorable(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp)
+        with open(f"{tmp}/pilot/rung-01/meta.json") as f:
+            meta = json.load(f)
+        meta["segments"][0]["rateRps"] = 4
+        with open(f"{tmp}/pilot/rung-01/meta.json", "w") as f:
+            json.dump(meta, f)
+        rep = A.report(C, tmp)
+        self.assertIn("not_rebuilt", rep["plan_check"])
+        self.assertEqual(rep["verdict"], "not scorable")
+
+    def test_a_pilot_stopped_by_drain_is_not_budget_exhausted(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp)
+        import shutil
+
+        shutil.rmtree(f"{tmp}/pilot/rung-02")
+        with open(f"{tmp}/status.txt", "w") as f:
+            f.write("rung-01 verdict=0 rate=3\nSTOPPED the engine did not drain after rung 02\n")
+        rep = A.report(C, tmp)
+        self.assertEqual(rep["plan"]["status"], "not drained")
+        self.assertFalse(rep["plan"]["overload_is_overload"])
+
+    def test_a_proven_x5_survives_a_missing_instant_in_the_same_stage(self):
+        tmp = self.cycle_dir(lagged={("baseline", j) for j in (100, 120, 140, 160)})
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        rows[200]["clock"].pop("sendNanos")
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X5 cycle/baseline: at least 4 of 286") for e in rep["exclusions"]), rep["exclusions"])
+        # One known late send of 286 with one instant missing is under 1% either way it fell, so it stays not scorable.
+        tmp = self.cycle_dir(lagged={("baseline", 100)})
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        rows[200]["clock"].pop("sendNanos")
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        rep = A.report(C, tmp)
+        self.assertEqual(rep["exclusions"], [])
+        self.assertEqual(rep["verdict"], "not scorable")
+
+
 class CommittedRescore(unittest.TestCase):
     """The committed S2 and S3 rescore is what this scorer gives on the committed raw rows, so an edit to either is caught."""
 
@@ -605,6 +714,14 @@ class CommittedRescore(unittest.TestCase):
                     import hashlib
 
                     self.assertEqual(prov["scorer_sha256"], hashlib.sha256(f.read()).hexdigest(), "regenerate rescore/ with this scorer")
+                # The published input hashes are the bytes the rescore read, every file of them and no other.
+                results = os.path.join(root, "runs", s, "run", "results")
+                self.assertEqual(sorted(prov["inputs"]), A.input_files(results))
+                for p, digest in prov["inputs"].items():
+                    self.assertEqual(digest, A.sha256_file(os.path.join(results, p)), p)
+                for p, digest in prov["original_reports"].items():
+                    self.assertEqual(digest, A.sha256_file(os.path.join(results, p)), p)
+                self.assertEqual(prov["contract_sha256"], A.sha256_file(CONTRACT))
                 with open(os.path.join(root, "runs", s, "run", "results", "report.json")) as f:
                     stored = json.load(f)
                 with open(os.path.join(root, "rescore", s, "original-reproduced.json")) as f:

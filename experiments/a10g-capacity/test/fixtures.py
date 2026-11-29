@@ -166,8 +166,8 @@ def build(out):
     """Every fixture, with the analysis command and the exit status it must give."""
     m = []
 
-    def add(name, cmd, want, why):
-        m.append({"name": name, "cmd": cmd, "want_exit": want, "why": why})
+    def add(name, cmd, want, why, want_text=None):
+        m.append({"name": name, "cmd": cmd, "want_exit": want, "why": why, "want_text": want_text})
 
     rung(f"{out}/stable/rung-01", 5)
     add("stable", "rung", 0, "every rule holds")
@@ -210,8 +210,10 @@ def build(out):
     add("recovery-with-failures", "cycle", 10, "recovery rule: fast windows that still lose requests are not recovered")
     cycle(f"{out}/baseline-empty/cycle", baseline_outcome="timeout")
     add("baseline-empty", "cycle", 2, "too few samples: a baseline with no completed request is no recovery reference")
+    # The pilot is there so that X2 cannot give the exit status this fixture is about.
+    pilot(f"{out}/token-contract")
     cycle(f"{out}/token-contract/cycle", tokens=lambda i: (512, 127) if i == 30 else (512, 128))
-    add("token-contract", "report", 3, "exclusion X3: a [DONE] stream with 127 completion tokens")
+    add("token-contract", "report", 3, "exclusion X3: a [DONE] stream with 127 completion tokens", "X3 cycle: 1 [DONE] stream(s) broke the token contract (rows [30])")
     return m
 
 
