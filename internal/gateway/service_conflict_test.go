@@ -130,6 +130,26 @@ var _ = Describe("backendsFor with a ServiceConflict", func() {
 		Expect(routedNames(refs)).To(Equal([]string{"healed"}))
 	})
 
+	// A routing record fronts an engine Service someone else made, and says so on the object.
+	// Only that explicit opt-in keeps it routable; the key is spelled out so a rename turns this red.
+	// Mutation that must turn this red: ignore the opt-in annotation in backendsFor.
+	It("routes to a conflicting backend that opted in to an unowned Service", func() {
+		d := conflicting("record", now)
+		d.Annotations = map[string]string{"platform.lkhun9311.github.io/route-to-unowned-service": "true"}
+		s := &Server{Client: newRouterClient(d)}
+		refs, err := s.backendsFor(ctx, policyFor("vision"), "m")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(routedNames(refs)).To(Equal([]string{"record"}))
+	})
+
+	It("still drops a conflicting backend whose opt-in is anything but true", func() {
+		d := conflicting("record", now)
+		d.Annotations = map[string]string{"platform.lkhun9311.github.io/route-to-unowned-service": "yes"}
+		s := &Server{Client: newRouterClient(d)}
+		_, err := s.backendsFor(ctx, policyFor("vision"), "m")
+		Expect(err).To(MatchError(ErrNoRoute))
+	})
+
 	// The real resolver runs here, so the request would be proxied to llama.<ns>.svc and fail as 502 if it were sent.
 	It("answers 404 through the pipeline when the only backend conflicts", func() {
 		s := newProxyServer("", 600)
