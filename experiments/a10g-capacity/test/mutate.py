@@ -47,10 +47,9 @@ MUTANTS = [
      'bad = [r["index"] for r in rows if breaks_token_contract(r, contract, meta["outputTokens"])]'),
     ("declared length unchecked", 'if meta.get("outputTokens") != want:', "if False:"),
     ("usage flag unchecked", '        row.get("engineUsageReported") is not False\n        and ', "        "),
-    ("missing instant read as on time", "            if not is_instant(c.get(field)):", "            if False:"),
+    ("missing instant read as on time", '        absent = [field for field in need if not is_instant(c.get(field))]', '        absent = []'),
     ("missing clock read as on time", '        if not isinstance(c, dict):\n            out.append((r["index"], "no clock"))\n            continue\n', ""),
-    ("probe trusts its stored ok", 'return bool((looks_completed and not p.get("ok")) or (p.get("ok") and not recorded_ok))',
-     'return bool(looks_completed and not p.get("ok"))'),
+    ("probe trusts its stored ok", 'return bool((looks_completed or p.get("ok")) and not recorded_ok)', 'return bool(looks_completed and not p.get("ok"))'),
     ("stored plan read back unchecked", "check[\"stored_plan_differs\"] = sorted(k for k in set(stored) | set(plan) if stored.get(k) != plan.get(k))",
      'check["stored_plan_differs"] = []'),
     ("report overwrites the original", "                if os.path.exists(os.path.join(argv[3], n)):", "                if False:"),
@@ -66,12 +65,26 @@ MUTANTS = [
     # The corrections of the second adversarial review of #704.
     ("a missing trace accepted", "    if not os.path.exists(trace_path):\n        raise", "    if False:\n        raise"),
     ("intended instant not held to the trace", "if is_instant(intended) and intended != t[\"offsetMs\"] * 1_000_000:", "if False:"),
-    ("probe timeout unchecked", "in_time = end - (p.get(\"sentMs\") or 0) <= timeout_ms", "in_time = True"),
+    ("probe timeout unchecked", '0 <= sent <= end and end - sent <= timeout_ms', '0 <= sent <= end'),
     ("X1 not applied", "    if outcome and evidence != \"returned\":\n        rep[\"exclusions\"]", "    if False:\n        rep[\"exclusions\"]"),
-    ("stage lengths unchecked", "rep[\"declared_mismatches\"] += [f\"{d}: {m}\" for m in declared_shape(d, meta, contract)]", "pass"),
+    ("stage lengths unchecked", '        out += declared_shape(d, meta, contract)', '        pass'),
     ("an unrebuilt plan passes", "    if rung_dirs and plan is None:", "    if False:"),
     ("a drain stop read as budget exhausted", "        if stopped:\n", "        if False:\n"),
     ("a proven X5 lost to a missing instant", "if sent and known / sent > max_frac:", "if False:"),
+    # The corrections of the third adversarial review of #704.
+    ("clock order unchecked", "            if order != sorted(order):", "            if False:"),
+    ("a repeated trace row accepted", "if len(listed) != len(trace) or sorted(trace) != indices:", "if sorted(trace) != indices:"),
+    ("rows without meta skipped", "if any(os.path.isfile(os.path.join(results_dir, d, n)) for n in (\"meta.json\", \"raw.jsonl\", \"trace.jsonl\"))]",
+     "if os.path.isfile(os.path.join(results_dir, d, \"meta.json\"))]"),
+    ("rescore without the outcome passes", "    if offline and not outcome:", "    if False:"),
+    ("a cycle off the plan still scored", "    if \"cycle_rates_run\" in check and check.get(\"cycle_matches_plan\") is not True:", "    if False:"),
+    ("contract id unchecked", "    if meta.get(\"contract\") != contract[\"contract\"]:", "    if False:"),
+    ("seed unchecked", "        if meta.get(\"seed\") != seed:", "        if False:"),
+    ("timeout declaration unchecked", "    if meta.get(\"timeoutS\") != contract[\"workload\"][\"request_timeout_s\"]:", "    if False:"),
+    ("probe x3 on a stored ok alone", "return bool((looks_completed or p.get(\"ok\")) and not recorded_ok)", "return bool((looks_completed and not p.get(\"ok\")) or (p.get(\"ok\") and not recorded_ok))"),
+    ("a backwards probe accepted", "in_time = isinstance(sent, (int, float)) and 0 <= sent <= end and end - sent <= timeout_ms", "in_time = end - (sent or 0) <= timeout_ms"),
+    ("stored verdict numbers uncompared", "            if differs(s, json.loads(json.dumps(v))):", "            if any(s.get(k) != v[k] for k in (\"stable\", \"rate_rps\", \"reasons\")):"),
+    ("the stop status unhashed", 'names = ["engine-samples.jsonl", "gpu-samples.csv", "status.txt"]', 'names = ["engine-samples.jsonl", "gpu-samples.csv"]'),
 ]
 
 
@@ -121,8 +134,9 @@ def main():
         if rc == 0:
             print(f"SURVIVED {name}")
             bad += 1
-        elif ran != want_ran or not last.startswith("FAILED ("):
-            # A mutant that stops the suite before every test runs (an import error, a crash) shows nothing about the tests.
+        elif ran != want_ran or not last.startswith("FAILED (failures="):
+            # A mutant that stops the suite before every test runs, or fails it only by exceptions and never by an assertion,
+            # shows how the code broke rather than that a test caught the rule.
             print(f"BROKEN   {name}: ran {ran} of {want_ran} tests, {last}")
             bad += 1
         else:
