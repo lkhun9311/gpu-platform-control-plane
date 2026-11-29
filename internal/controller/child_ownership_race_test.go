@@ -202,6 +202,7 @@ var _ = Describe("child ownership decided on the written copy", func() {
 			WithObjects(tc.parent()).
 			WithStatusSubresource(tc.statusSubs...).
 			WithIndex(&kueuev1beta1.Workload{}, WorkloadJobRefIndex, indexWorkloadByJobRef).
+			WithGlobalResourceVersionCounter().
 			Build()
 	}
 	// sameChild matches a write on the child; a read is matched on its key, because the object passed to Get may be empty.

@@ -59,6 +59,7 @@ var _ = Describe("child ownership, review cases", func() {
 			WithObjects(objs...).
 			WithStatusSubresource(&platformv1.InferenceDeployment{}, &platformv1.MLTrainingJob{}).
 			WithIndex(&kueuev1beta1.Workload{}, WorkloadJobRefIndex, indexWorkloadByJobRef).
+			WithGlobalResourceVersionCounter().
 			Build()
 	}
 	reconcileInfD := func(c client.Client, reader client.Reader) error {
@@ -89,6 +90,7 @@ var _ = Describe("child ownership, review cases", func() {
 		}
 		Expect(base.Create(ctx, foreign)).To(Succeed())
 
+		var refused int
 		cached := interceptor.NewClient(base, interceptor.Funcs{
 			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				if d, ok := obj.(*appsv1.Deployment); ok && k == key {
@@ -97,8 +99,26 @@ var _ = Describe("child ownership, review cases", func() {
 				}
 				return w.Get(ctx, k, obj, opts...)
 			},
+			Update: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				err := w.Update(ctx, obj, opts...)
+				if _, ok := obj.(*appsv1.Deployment); ok && apierrors.IsConflict(err) {
+					refused++
+				}
+				return err
+			},
 		})
-		Expect(reconcileInfD(cached, base)).To(Succeed())
+		var uncachedReads int
+		reader := interceptor.NewClient(base, interceptor.Funcs{
+			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*appsv1.Deployment); ok && k == key {
+					uncachedReads++
+				}
+				return w.Get(ctx, k, obj, opts...)
+			},
+		})
+		Expect(reconcileInfD(cached, reader)).To(Succeed())
+		Expect(refused).To(Equal(1), "the stale update was not refused, so the re-read was never reached")
+		Expect(uncachedReads).To(Equal(1))
 		var got platformv1.InferenceDeployment
 		Expect(base.Get(ctx, key, &got)).To(Succeed())
 		Expect(meta.FindStatusCondition(got.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonConflict))
@@ -127,6 +147,73 @@ var _ = Describe("child ownership, review cases", func() {
 		var dep appsv1.Deployment
 		Expect(base.Get(ctx, key, &dep)).To(Succeed())
 		Expect(*dep.Spec.Replicas).To(Equal(int32(0)))
+		Expect(base.Get(ctx, key, &d)).To(Succeed())
+		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonServiceConflict))
+	})
+
+	// The parent the mutation came from may be as stale as the refused child, so an owned child is not written again.
+	// Mutation that must turn this red: return the owned child from recheckOwnedChild and update it.
+	It("requeues rather than rewrites an owned child that changed under the update", func() {
+		base := newBase(newInfD())
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		var dep appsv1.Deployment
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		dep.Spec.Template.Spec.Containers[0].Image = "drifted"
+		Expect(base.Update(ctx, &dep)).To(Succeed())
+
+		updates := 0
+		c := interceptor.NewClient(base, interceptor.Funcs{
+			Update: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if _, ok := obj.(*appsv1.Deployment); ok {
+					updates++
+					if updates == 1 {
+						// Another writer lands between the read and this update, on the same owned Deployment.
+						var cur appsv1.Deployment
+						Expect(w.Get(ctx, key, &cur)).To(Succeed())
+						cur.Annotations = map[string]string{"autoscaler": "scaled"}
+						cur.Spec.Replicas = new(int32(4))
+						Expect(w.Update(ctx, &cur)).To(Succeed())
+					}
+				}
+				return w.Update(ctx, obj, opts...)
+			},
+		})
+		err := reconcileInfD(c, nil)
+		Expect(apierrors.IsConflict(err)).To(BeTrue(), "the refused update was not returned: %v", err)
+		Expect(updates).To(Equal(1), "the owned child was written again from the same parent")
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
+		Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal("drifted"))
+	})
+
+	// A Deployment sync that keeps failing used to return before anything recorded the foreign Service.
+	// Mutation that must turn this red: drop the early markDegraded on svcConflict.
+	It("records a foreign Service before a Deployment sync that fails", func() {
+		base := newBase(newInfD())
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		var d platformv1.InferenceDeployment
+		Expect(base.Get(ctx, key, &d)).To(Succeed())
+		meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: infdCondAvailable, Status: metav1.ConditionTrue, Reason: infdReasonAvailable})
+		Expect(base.Status().Update(ctx, &d)).To(Succeed())
+		Expect(base.Delete(ctx, &corev1.Service{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
+		Expect(base.Create(ctx, &corev1.Service{
+			Name: key.Name, Namespace: key.Namespace, UID: "foreign-svc",
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "x", Port: 9999}}},
+		})).To(Succeed())
+		var dep appsv1.Deployment
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		dep.Spec.Template.Spec.Containers[0].Image = "drifted"
+		Expect(base.Update(ctx, &dep)).To(Succeed())
+
+		c := interceptor.NewClient(base, interceptor.Funcs{
+			Update: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if _, ok := obj.(*appsv1.Deployment); ok {
+					return apierrors.NewForbidden(appsv1.Resource("deployments"), key.Name, fmt.Errorf("denied by a webhook"))
+				}
+				return w.Update(ctx, obj, opts...)
+			},
+		})
+		Expect(reconcileInfD(c, nil)).NotTo(Succeed())
 		Expect(base.Get(ctx, key, &d)).To(Succeed())
 		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonServiceConflict))
 	})
@@ -218,6 +305,18 @@ var _ = Describe("child ownership, review cases", func() {
 
 		Expect(base.Delete(ctx, &batchv1.Job{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
 		_, err = mltjAfter(base)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(base.Get(ctx, key, &batchv1.Job{}))).To(BeTrue(), "the finished job was run again")
+	})
+
+	// A controller before #703 left a finished job as Failed with JobConflict and Admitted=JobComplete after a name conflict.
+	// Mutation that must turn this red: drop the legacy branch in mltjFinished.
+	It("reads the status an older controller left after a name conflict as finished", func() {
+		m := finishedMLTJ()
+		m.Status.Phase = mltjPhaseFailed
+		meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: mltjCondSynced, Status: metav1.ConditionFalse, Reason: mltjReasonConflict})
+		base := newBase(m)
+		_, err := mltjAfter(base)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apierrors.IsNotFound(base.Get(ctx, key, &batchv1.Job{}))).To(BeTrue(), "the finished job was run again")
 	})

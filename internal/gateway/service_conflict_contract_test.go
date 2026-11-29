@@ -99,6 +99,7 @@ var _ = Describe("a refused Service, from the controller to the router", func() 
 	It("keeps routing nowhere when a foreign Deployment also takes the name and the spec changes", func() {
 		c := newClient(infd(), foreignService())
 		reconcileOnce(c)
+		Expect(c.Delete(ctx, &appsv1.Deployment{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
 		Expect(c.Create(ctx, foreignDeployment())).To(Succeed())
 		var d platformv1.InferenceDeployment
 		Expect(c.Get(ctx, key, &d)).To(Succeed())
