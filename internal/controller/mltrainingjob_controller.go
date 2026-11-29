@@ -159,32 +159,7 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 	}
 
-	desired := BuildJob(&mltj)
-	// Ownership is decided again on the copy synced here, because the name can change hands after the check above.
-	job, conflict, err := syncOwnedChild(ctx, r.Client, r.Scheme, &mltj, req.NamespacedName,
-		func() *batchv1.Job { return &batchv1.Job{} },
-		func(job *batchv1.Job, create bool) {
-			// Suspend and the pod template are set once, on create, and never touched again.
-			//
-			// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
-			//
-			// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
-			if create {
-				job.Spec.Suspend = new(true)
-				job.Spec.Template = desired.Spec.Template
-				// Copied by name because this path copies only what it names: left behind, completionMode would default to NonIndexed and backoffLimit to 6, and a failed rank would be replaced by one that cannot rejoin.
-				// Both are nil for a job without distributed, which is what the API server defaulted before.
-				job.Spec.CompletionMode = desired.Spec.CompletionMode
-				job.Spec.BackoffLimit = desired.Spec.BackoffLimit
-			}
-			// Merge the desired labels in rather than replacing the map, so any label Kueue or the apiserver adds to the Job is preserved across reconciles.
-			if job.Labels == nil {
-				job.Labels = map[string]string{}
-			}
-			maps.Copy(job.Labels, desired.Labels)
-			job.Spec.Parallelism = desired.Spec.Parallelism
-			job.Spec.Completions = desired.Spec.Completions
-		})
+	job, conflict, err := r.syncPlainJob(ctx, &mltj)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
 	}
@@ -216,6 +191,36 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	return ctrl.Result{RequeueAfter: rendezvousRequeue}, nil
+}
+
+// syncPlainJob creates the Job of a job that does not restart, or updates the one it owns, and reports a Job of the same name it does not own.
+func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platformv1.MLTrainingJob) (*batchv1.Job, bool, error) {
+	desired := BuildJob(mltj)
+	// Ownership is decided again on the copy synced here, because the name can change hands after the check in Reconcile.
+	return syncOwnedChild(ctx, r.Client, r.Scheme, mltj, client.ObjectKeyFromObject(mltj),
+		func() *batchv1.Job { return &batchv1.Job{} },
+		func(job *batchv1.Job, create bool) {
+			// Suspend and the pod template are set once, on create, and never touched again.
+			//
+			// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
+			//
+			// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
+			if create {
+				job.Spec.Suspend = new(true)
+				job.Spec.Template = desired.Spec.Template
+				// Copied by name because this path copies only what it names: left behind, completionMode would default to NonIndexed and backoffLimit to 6, and a failed rank would be replaced by one that cannot rejoin.
+				// Both are nil for a job without distributed, which is what the API server defaulted before.
+				job.Spec.CompletionMode = desired.Spec.CompletionMode
+				job.Spec.BackoffLimit = desired.Spec.BackoffLimit
+			}
+			// Merge the desired labels in rather than replacing the map, so any label Kueue or the apiserver adds to the Job is preserved across reconciles.
+			if job.Labels == nil {
+				job.Labels = map[string]string{}
+			}
+			maps.Copy(job.Labels, desired.Labels)
+			job.Spec.Parallelism = desired.Spec.Parallelism
+			job.Spec.Completions = desired.Spec.Completions
+		})
 }
 
 // rendezvousRetry is how often a distributed job blocked by a Service it does not own checks whether the name is free.
