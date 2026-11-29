@@ -30,7 +30,8 @@ if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mo
 # The routing record below shares its name with an engine Deployment and Service the operator does not own.
 # This session requires the operator, which reports that as ServiceConflict, and the gateway drops such a backend,
 # so every benchmark request would answer 404 on a card already billing.
-# Move the engine to spec.engine, or give routing records an explicit opt-in, before running this again.
+# To run it again, add the platform.lkhun9311.github.io/route-to-unowned-service: "true" annotation to the routing
+# record below and remove this refusal, or move the engine to spec.engine.
 echo "SESSION REFUSED: since #703 the gateway drops a ServiceConflict backend, and this session's routing record is one" >&2
 exit 1
 

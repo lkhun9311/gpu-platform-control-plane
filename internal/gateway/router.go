@@ -175,7 +175,12 @@ func olderInfD(a, b *platformv1.InferenceDeployment) bool {
 //
 // This blocks only a conflict the controller has observed.
 // Before the first reconcile, or right after the Service is replaced, nothing has been observed and the deployment still routes.
+//
+// A routing record that opted in with RouteToUnownedServiceAnnotation keeps routing, because its author chose that Service.
 func serviceConflicted(d *platformv1.InferenceDeployment) bool {
+	if d.Annotations[platformv1.RouteToUnownedServiceAnnotation] == "true" {
+		return false
+	}
 	c := meta.FindStatusCondition(d.Status.Conditions, platformv1.ConditionAvailable)
 	return c != nil && c.Status == metav1.ConditionFalse && c.Reason == platformv1.ReasonServiceConflict
 }

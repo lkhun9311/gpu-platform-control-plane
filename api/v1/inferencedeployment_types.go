@@ -146,6 +146,13 @@ const ConditionAvailable = "Available"
 // The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
 const ReasonServiceConflict = "ServiceConflict"
 
+// RouteToUnownedServiceAnnotation, set to "true" on an InferenceDeployment, keeps it routable while it reports
+// ServiceConflict.
+// It is for a routing record: an InferenceDeployment that fronts an engine Deployment and Service made by hand.
+// Its author accepts that requests go to whatever Service holds the name in that namespace.
+// Nothing sets it on an existing object; each record has to opt in.
+const RouteToUnownedServiceAnnotation = "platform.lkhun9311.github.io/route-to-unowned-service"
+
 // VLLMProfileV0271A10G is the engine configuration the admission study measured.
 const VLLMProfileV0271A10G = "v0.27.1-a10g"
 
