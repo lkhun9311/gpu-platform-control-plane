@@ -24,12 +24,16 @@ def req(status=200, ttft=10.0, done=True, causes=()):
             "reasons": list(causes)}
 
 
+RUN_IDS = iter(range(1, 1_000_000))
+CORRUPT_URI = "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"
+
+
 def smoke(model, requests, extra_causes=()):
     for r in requests:
         # The models a request's chunks named: the old v1 Pod's when the smoke saw the wrong model.
         r.setdefault("models", ["stub-v1"] if "wrong-model" in r.get("causes", []) else [model])
     failed = any(r["causes"] for r in requests) or bool(extra_causes)
-    return {"pass": not failed, "model": model, "ttft_bound_ms": BOUND, "requested": 3,
+    return {"pass": not failed, "model": model, "ttft_bound_ms": BOUND, "requested": 3, "runId": f"r{next(RUN_IDS)}",
             "requests": requests, "causes": list(extra_causes)}
 
 
@@ -60,8 +64,10 @@ def never_ready(model="stub-v4-unready", gen=2):
     return evidence(model, wait, smoke(model, [req(causes=["wrong-model"]) for _ in range(3)]), 1)
 
 
-def summary(rows, corrupt=False, mode="self-test"):
-    return {"mode": mode, "corruptLastKnownGood": corrupt, "ttftBoundMs": BOUND, "candidates": rows}
+def summary(rows, corrupt=False, mode="self-test", v1="default"):
+    s = {"mode": mode, "corruptLastKnownGood": corrupt, "ttftBoundMs": BOUND, "candidates": rows}
+    s["v1"] = passing(gen=1) if v1 == "default" else v1
+    return s
 
 
 def normal_rows():
@@ -74,6 +80,7 @@ def corrupted_rows():
     rows = normal_rows()
     for r, gen in zip(rows, (3, 5, 7)):
         r["restore"] = slow("stub-v1", gen=gen)
+        r["restore"]["wait"]["renderedArgs"] = ["--model", "stub-v1", "--model-path", CORRUPT_URI]
     return rows
 
 
@@ -234,6 +241,15 @@ class NormalSelfTest(unittest.TestCase):
         rows[0]["run"]["smoke"]["requests"][0]["ttft_ms"] = 5000.0
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
+    def test_one_smoke_copied_into_several_records_fails(self):
+        rows = normal_rows()
+        rows[1]["restore"]["smoke"] = copy.deepcopy(rows[0]["restore"]["smoke"])
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_missing_or_failed_v1_fails(self):
+        for v1 in (None, slow("stub-v1", gen=1)):
+            self.assertNotEqual(verdict(summary(normal_rows(), v1=v1), "self-test"), "pass")
+
     def test_corrupted_evidence_is_not_a_normal_pass(self):
         self.assertNotEqual(verdict(summary(corrupted_rows(), corrupt=True), "self-test"), "pass")
 
@@ -320,6 +336,11 @@ class CorruptedLastKnownGood(unittest.TestCase):
     def test_candidate_failure_reused_as_restore_fails(self):
         rows = corrupted_rows()
         rows[1]["restore"] = copy.deepcopy(rows[1]["run"])
+        self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_restore_that_rendered_the_good_spec_fails(self):
+        rows = corrupted_rows()
+        rows[1]["restore"]["wait"]["renderedArgs"] = ["--model", "stub-v1", "--model-path", "stub://stub-v1"]
         self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
 
     def test_uncorrupted_summary_fails(self):

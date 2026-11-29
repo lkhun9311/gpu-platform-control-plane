@@ -110,6 +110,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.start(200)
         self.wfile.write(sse(MODEL, "a").replace(b"\n\n", b"\n") + b"data: [DONE]\n")
 
+    def case_bom_wrong_model(self, n):
+        # A leading byte order mark must not hide the first event, here one from another model.
+        self.start(200)
+        self.wfile.write(b"\xef\xbb\xbf" + sse("old", "a") + sse(MODEL, "b") + b"data: [DONE]\n\n")
+
+    def case_cr_wrong_model(self, n):
+        # SSE also ends lines with a lone CR.
+        self.start(200)
+        self.wfile.write((sse(MODEL, "a") + sse("old", "b") + b"data: [DONE]\n\n").replace(b"\n", b"\r"))
+
     def case_404_then_ok(self, n):
         if n <= 2:
             self.case_always_404(n)
@@ -197,6 +207,18 @@ class Smoke(unittest.TestCase):
         p, _, verdict, _ = self.smoke("/no-blank-lines", 10)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertFalse(verdict["pass"])
+
+    def test_bom_and_cr_line_endings_are_still_judged(self):
+        for path in ("/bom-wrong-model", "/cr-wrong-model"):
+            p, _, verdict, _ = self.smoke(path, 10)
+            self.assertEqual(p.returncode, 1, path + p.stdout + p.stderr)
+            self.assertIn("wrong-model", verdict["requests"][0]["causes"], path)
+
+    def test_each_run_has_its_own_run_id(self):
+        _, _, a, _ = self.smoke("/split", 10)
+        _, _, b, _ = self.smoke("/split", 10)
+        self.assertTrue(a.get("runId"))
+        self.assertNotEqual(a.get("runId"), b.get("runId"))
 
     def test_404_then_success_still_passes(self):
         p, _, verdict, _ = self.smoke("/404-then-ok", 20)
