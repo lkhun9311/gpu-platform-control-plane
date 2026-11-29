@@ -70,8 +70,9 @@ def tfidf_artifact(wrong_every: int) -> gate.Artifact:
     return seal(gate.Artifact(manifest, rows))
 
 
-# The TF-IDF control is scored once on test and registered, so the fixture registration names this one.
-REG.controls_sha256["tfidf"] = gate.predictions_digest(tfidf_artifact(10).rows)
+# Each control is scored once on test and registered by its manifest, so the fixture registration names these two.
+REG.controls_manifest_sha256.update(tfidf=gate.manifest_digest(tfidf_artifact(10).manifest),
+                                    pretrained=gate.manifest_digest(artifact(3).manifest))
 
 
 def empty_text_artifact() -> gate.Artifact:
@@ -189,6 +190,27 @@ class Integrity(unittest.TestCase):
         d = decide(a)
         self.assertEqual(d.decision, gate.REFUSE, d.reasons)
         self.assertTrue(has(d, f"{gate.INTEGRITY}: candidate predictions do not match"), d.reasons)
+        # The record holds the digest of the rows actually read, not the one the manifest claims.
+        self.assertEqual(d.judged["candidate"]["predictions_sha256"], gate.predictions_digest(a.rows))
+
+    # A malformed file is refused with a record, never a crash.
+    # Mutation that turns this red: hash or index the rows before checking their shape.
+    def test_rows_that_are_not_a_list_or_have_unhashable_ids_are_refused(self):
+        for name, change in {"rows null": None, "id is a list": "list-id"}.items():
+            with self.subTest(name):
+                a = artifact(50)
+                if change is None:
+                    a.rows = None
+                else:
+                    a.rows[0]["id"] = []
+                d = decide(a)
+                self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+                self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+
+    # The number of resamples changes the interval, so the record must say which was used.
+    # Mutation that turns this red: leave it out of the record.
+    def test_the_decision_records_its_resamples(self):
+        self.assertEqual(decide(artifact(50)).numbers["resamples"], R)
 
     def test_a_missing_or_repeated_row_is_refused(self):
         a = artifact(50)
@@ -285,22 +307,30 @@ def recorded_tfidf() -> tuple[gate.Artifact, gate.Registered]:
     splits = json.loads((HERE / "results" / "splits-manifest.json").read_text(encoding="utf-8"))
     names = splits["labels"]
     reg = gate.Registered(splits["splits"]["test"]["sha256"], gate.label_map_digest(names),
-                          {r["id"]: r["gold"] for r in rows}, names, {"tfidf": RECORDED_TFIDF_PREDICTIONS_SHA256})
+                          {r["id"]: r["gold"] for r in rows}, names, {"tfidf": RECORDED_TFIDF_MANIFEST_SHA256})
     return gate.Artifact(manifest, rows), reg
 
 
-# The predictions digest of the TF-IDF control scored on test on 2026-11-14, the one test evaluation in test-ledger.jsonl.
-RECORDED_TFIDF_PREDICTIONS_SHA256 = "9ecee1b1a1c2cbb23de7f94dbe8912f154273ec033c76c646b9d21f26666f8dc"
+# The manifest digest of the TF-IDF control scored on test on 2026-11-14, the one test evaluation in test-ledger.jsonl.
+# It binds the params (C = 100) and the predictions digest together, written out rather than read back.
+RECORDED_TFIDF_MANIFEST_SHA256 = "79034b6ab971574ff6f574576323e18325e5b08d6cbaeff4e1c73472fe86d7cd"
+
+
+def recorded_setup():
+    """The recorded control, a candidate and a pretrained control on its rows, with the pretrained one registered."""
+    tfidf, reg = recorded_tfidf()
+    model = dict(MODEL, label_map_sha256=reg.label_map_sha256)
+    cand = artifact(50, gold=reg.gold, reg=reg, model=model)
+    pretrained = artifact(3, gold=reg.gold, reg=reg, model=model)
+    reg.controls_manifest_sha256["pretrained"] = gate.manifest_digest(pretrained.manifest)
+    return tfidf, reg, model, cand, pretrained
 
 
 class Schemas(unittest.TestCase):
     # The recorded control, unchanged, under the gate that now re-parses generated text.
     # Mutation that turns this red: read the TF-IDF control with the generative schema.
     def test_the_recorded_tfidf_control_validates_under_its_own_schema(self):
-        tfidf, reg = recorded_tfidf()
-        model = dict(MODEL, label_map_sha256=reg.label_map_sha256)
-        cand = artifact(50, gold=reg.gold, reg=reg, model=model)
-        pretrained = artifact(3, gold=reg.gold, reg=reg, model=model)
+        tfidf, reg, model, cand, pretrained = recorded_setup()
         d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, reg, promote=model, resamples=R)
         self.assertEqual(d.decision, gate.OFFLINE_QUALIFIED, d.reasons)
         self.assertAlmostEqual(sum(r["label"] == r["gold"] for r in tfidf.rows) / 3080, 0.8886, places=4)
@@ -311,10 +341,7 @@ class Schemas(unittest.TestCase):
     # The control's own params digest only says the artifact agrees with itself; the registered digest says it is the one.
     # Mutation that turns this red: stop comparing the TF-IDF control with its registration.
     def test_a_substituted_or_unregistered_tfidf_control_is_refused(self):
-        tfidf, reg = recorded_tfidf()
-        model = dict(MODEL, label_map_sha256=reg.label_map_sha256)
-        cand = artifact(50, gold=reg.gold, reg=reg, model=model)
-        pretrained = artifact(3, gold=reg.gold, reg=reg, model=model)
+        tfidf, reg, model, cand, pretrained = recorded_setup()
         weak = copy.deepcopy(tfidf)
         for i, row in enumerate(weak.rows):
             if i % 2:
@@ -322,9 +349,28 @@ class Schemas(unittest.TestCase):
         d = gate.decide(cand, {"tfidf": seal(weak), "pretrained": pretrained}, reg, promote=model, resamples=R)
         self.assertEqual(d.decision, gate.REFUSE, d.reasons)
         self.assertTrue(has(d, gate.NOT_COMPARABLE), d.reasons)
-        unregistered = gate.Registered(reg.test_manifest_sha256, reg.label_map_sha256, reg.gold, reg.names)
+        unregistered = gate.Registered(reg.test_manifest_sha256, reg.label_map_sha256, reg.gold, reg.names,
+                                       {"pretrained": reg.controls_manifest_sha256["pretrained"]})
         d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, unregistered, promote=model, resamples=R)
+        self.assertTrue(has(d, f"{gate.NOT_COMPARABLE}: no tfidf control"), d.reasons)
+
+    # The same scores relabelled as another fit, with a params digest that agrees with the new params.
+    # Mutation that turns this red: register the predictions digest only.
+    def test_the_recorded_scores_cannot_be_relabelled_as_another_fit(self):
+        tfidf, reg, model, cand, pretrained = recorded_setup()
+        tfidf.manifest["params"]["c"] = 0.1
+        tfidf.manifest["model"]["params_sha256"] = gate.params_digest(tfidf.manifest["params"])
+        d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, reg, promote=model, resamples=R)
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
         self.assertTrue(has(d, gate.NOT_COMPARABLE), d.reasons)
+
+    # The design's pretrained control is one fixed model on one prompt; an unregistered one is any model at all.
+    # Mutation that turns this red: require registration for the TF-IDF control only.
+    def test_an_unregistered_pretrained_control_is_refused(self):
+        tfidf, reg, model, cand, pretrained = recorded_setup()
+        del reg.controls_manifest_sha256["pretrained"]
+        d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, reg, promote=model, resamples=R)
+        self.assertTrue(has(d, f"{gate.NOT_COMPARABLE}: no pretrained control"), d.reasons)
 
     # Mutation that turns this red: skip the check of a classifier's rows, or accept any kind in either slot.
     def test_a_tfidf_artifact_that_breaks_its_schema_is_refused(self):
