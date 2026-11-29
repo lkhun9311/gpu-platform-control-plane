@@ -66,6 +66,8 @@ The gate's input is an **evaluation artifact**: a manifest and a per-row predict
 - The manifest's `model.kind` says which row schema applies, and each slot of the gate requires one kind (added for #708).
   `generative` (candidate, pretrained control, champion, fixed reference): `finish` is `stop`, `length` or `error`; the gate re-parses `raw` with the evaluator's parser, `length` implies `truncated` and `error` implies `format_error`, and a recorded outcome or label that differs is an integrity failure.
   `tfidf` (the TF-IDF control, a classifier with no generated text): every row is `ok` with `finish` `stop` and `raw` equal to the label, and `model.params_sha256` must be the sha256 of the manifest's `params`.
+  The TF-IDF control is also registered by its predictions sha256 (`9ecee1b1…`, the one test evaluation in `test-ledger.jsonl`), and any other control in that slot is not comparable.
+- Every row carries exactly the keys `id`, `gold`, `raw`, `finish`, `outcome` and `label`; a missing key is refused, not read as null.
 - The decision records, per slot, the sha256 of the manifest as canonical JSON and of the predictions, so a decision names exactly what it judged.
 
 The gate recomputes every number from the rows and decides one of: `offline_qualified`, `refuse` with every reason that applies, or `insufficient_evidence`. It never qualifies on a missing or malformed field.
