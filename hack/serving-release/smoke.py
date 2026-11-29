@@ -21,16 +21,21 @@ import argparse
 import codecs
 import http.client
 import json
+import re
 import signal
 import sys
 import time
 import urllib.parse
+import uuid
 
 # A route the gateway has not cached yet answers 404 for a moment after a model is renamed, and that is not the
 # release's fault, so only that answer is retried, and only for this long.
 ROUTE_SETTLE_S = 30
 RETRY_SLEEP_S = 2
 READ_SIZE = 4096
+# SSE ends a line with CRLF, a lone LF or a lone CR.
+EOL = re.compile(rb"\r\n|\r|\n")
+BOM = b"\xef\xbb\xbf"
 
 
 class Timeout(Exception):
@@ -107,6 +112,7 @@ def one(url, key, model, until, run_until, raw):
         raw.flush()
         # An incremental decoder keeps a character that a read boundary splits whole in the raw file.
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        first = True
         while True:
             data = resp.read1(READ_SIZE)
             if not data:
@@ -116,14 +122,22 @@ def one(url, key, model, until, run_until, raw):
             raw.flush()
             if resp.status != 200:
                 continue
+            if first:
+                # A stream may open with a byte order mark, which SSE strips before the first field.
+                data = data[len(BOM):] if data.startswith(BOM) else data
+                first = False
             pending += data
-            *lines, pending = pending.split(b"\n")
+            # A trailing CR may be the first half of a CRLF, so it waits for the next read.
+            cut = len(pending) - 1 if pending.endswith(b"\r") else len(pending)
+            *lines, rest = EOL.split(pending[:cut])
+            pending = rest + pending[cut:]
             for ln in lines:
                 line(ln.decode(errors="replace"))
-        # A last line without its newline still ends a field, but an event never closed by a blank line is
+        # A last line without its line end still ends a field, but an event never closed by a blank line is
         # dropped, as an SSE client drops it.
         if pending and resp.status == 200:
-            line(pending.decode(errors="replace"))
+            for ln in EOL.split(pending):
+                line(ln.decode(errors="replace"))
         disarm()
     except Timeout:
         which = "run budget" if until >= run_until else "request limit"
@@ -203,7 +217,7 @@ def run(a, raw):
         judge(r, a.model, a.ttft_bound_ms)
         results.append(r)
     failed = [r for r in results if r["reasons"]] or len(results) < a.requests
-    return {"pass": not failed and not causes, "model": a.model, "ttft_bound_ms": a.ttft_bound_ms,
+    return {"pass": not failed and not causes, "model": a.model, "ttft_bound_ms": a.ttft_bound_ms, "runId": a.run_id,
             "requested": a.requests, "budget_s": a.budget_s, "elapsed_s": round(time.monotonic() - t0, 2),
             "causes": sorted(set(causes)),
             "requests": [dict({k: r[k] for k in ("status", "ttft_ms", "chunks", "done", "causes", "reasons")},
@@ -219,6 +233,8 @@ def main():
     ap.add_argument("--requests", type=int, default=3)
     ap.add_argument("--budget-s", type=float, required=True)
     ap.add_argument("--raw", required=True)
+    # Names this one smoke, so a checker can tell one run copied into several records from several runs.
+    ap.add_argument("--run-id", default=uuid.uuid4().hex)
     a = ap.parse_args()
     if a.requests < 1 or a.budget_s <= 0:
         print(json.dumps({"pass": False, "causes": ["usage"],

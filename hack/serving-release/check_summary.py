@@ -24,6 +24,8 @@ CANDIDATES = {"healthy": ("pass", "stub-v2"), "ttft-regression": ("ttft", "stub-
 # Every restore re-applies the saved v1 spec, so it must serve v1's model; CORRUPT_LKG changes its profile only.
 RESTORE_MODEL = "stub-v1"
 RESTORE = {"self-test": "pass", "corrupted-lkg": "ttft"}
+# The slow profile CORRUPT_LKG writes into the saved spec; a corrupted restore must have rendered exactly this.
+CORRUPT_URI = "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"
 # The release script always sends this many requests; a smoke that asked for fewer did not check the release.
 REQUESTS = 3
 
@@ -52,6 +54,8 @@ def smoke_requests(ev, model, bound):
     if s.get("requested") != REQUESTS or not isinstance(reqs, list) or len(reqs) != REQUESTS:
         return None
     if not all(isinstance(r, dict) for r in reqs) or s.get("causes") or s.get("ttft_bound_ms") != bound:
+        return None
+    if not isinstance(s.get("runId"), str) or not s["runId"]:
         return None
     return reqs
 
@@ -104,13 +108,22 @@ def generation(ev):
     return ev.get("generation") if isinstance(ev, dict) and is_int(ev.get("generation")) else None
 
 
-def in_order(rows):
-    """True when every candidate and restore, in run order, was applied at a strictly later generation.
+def run_ids(summary):
+    """Every smoke runId in the summary, so one smoke copied into several records shows as a duplicate."""
+    evs = [summary.get("v1")] + [r.get(k) for r in summary.get("candidates") or [] if isinstance(r, dict)
+                                 for k in ("run", "restore")]
+    return [ev["smoke"].get("runId") for ev in evs
+            if isinstance(ev, dict) and isinstance(ev.get("smoke"), dict)]
+
+
+def in_order(v1, rows):
+    """True when v1 and then every candidate and restore, in run order, was applied at a strictly later generation.
 
     That ties each restore to the window between its own candidate and the next one, so one record cannot stand
     in for several.
     """
-    gens = [generation(r.get(k)) if isinstance(r, dict) else None for r in rows for k in ("run", "restore")]
+    gens = [generation(v1)] + [generation(r.get(k)) if isinstance(r, dict) else None
+                               for r in rows for k in ("run", "restore")]
     return all(g is not None for g in gens) and all(a < b for a, b in zip(gens, gens[1:]))
 
 
@@ -142,6 +155,12 @@ def check(summary, expect, candidate_model=None, candidate_uri=None, bound_ms=No
     # The caller's bound wins over the summary's own, so a run cannot pass by loosening the bound it reports.
     if bound_ms is not None and bound != bound_ms:
         problems.append(f"ttftBoundMs is {bound!r}, the caller's bound is {bound_ms}")
+    # Every run starts from a v1 that passed its own smoke; without it there was no last known good spec.
+    if classify(summary.get("v1"), RESTORE_MODEL, bound) != "pass":
+        problems.append("v1 has no passing evidence")
+    ids = run_ids(summary)
+    if len(ids) != len(set(ids)):
+        problems.append("the same smoke run appears in more than one record")
     if expect == "gate":
         if summary.get("mode") != "gate":
             problems.append(f"mode is {summary.get('mode')!r}, want gate")
@@ -189,12 +208,16 @@ def check(summary, expect, candidate_model=None, candidate_uri=None, bound_ms=No
             continue
         run = classify(row.get("run"), model, bound)
         rest = classify(row.get("restore"), RESTORE_MODEL, bound)
+        if expect == "corrupted-lkg" and rest == "ttft":
+            want_args = ["--model", RESTORE_MODEL, "--model-path", CORRUPT_URI]
+            if ((row["restore"].get("wait") or {}).get("renderedArgs")) != want_args:
+                problems.append(f"{name}'s restore did not render the corrupted spec {CORRUPT_URI}")
         rows_out.append({"candidate": name, "result": run, "restore": rest})
         if run != want:
             problems.append(f"{name} showed {run}, want {want}")
         if rest != RESTORE[expect]:
             problems.append(f"{name}'s restore showed {rest}, want {RESTORE[expect]}")
-    if isinstance(summary.get("candidates"), list) and not in_order(summary["candidates"]):
+    if isinstance(summary.get("candidates"), list) and not in_order(summary.get("v1"), summary["candidates"]):
         problems.append("the candidates and restores were not applied at strictly increasing generations, in run order")
     return {"expect": expect, "verdict": "fail" if problems else "pass", "problems": problems, "rows": rows_out}
 
