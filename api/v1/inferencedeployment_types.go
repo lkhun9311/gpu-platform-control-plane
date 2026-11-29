@@ -139,6 +139,13 @@ const (
 // priority and an engine it did not render may refuse a priority.
 const ConditionEngineInForce = "EngineInForce"
 
+// ConditionAvailable is the condition the controller sets from the serving Deployment and from any refusal to sync it.
+const ConditionAvailable = "Available"
+
+// ReasonServiceConflict is the Available=False reason for a same-name Service this InferenceDeployment does not own.
+// The gateway routes to the same-name Service, so it drops a deployment that reports this reason.
+const ReasonServiceConflict = "ServiceConflict"
+
 // VLLMProfileV0271A10G is the engine configuration the admission study measured.
 const VLLMProfileV0271A10G = "v0.27.1-a10g"
 

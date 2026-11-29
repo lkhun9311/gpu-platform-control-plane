@@ -17,6 +17,12 @@ The gateway is not the main feature; it is the runtime boundary that makes the G
 | metrics              | 23 `gpuaas_gateway_*` series on a separate `:8081` (`internal/gateway/metrics.go`, `holdcap.go` for the per-backend mode, `routing.go` for routing) |
 | audit                | structured logs with tenant, model, `request_id` (generated if absent, forwarded + echoed)                                           |
 
+The routed Service is the one named after the `InferenceDeployment`, and the controller refuses to adopt a same-name Service it does not own (`Available=False`, reason `ServiceConflict`).
+The gateway drops such a deployment from the head and from fallback, and answers 404 when none is left (`internal/gateway/router.go`, #703).
+A spec edit alone does not clear it, because the condition's `observedGeneration` is not compared; the controller's next look does.
+This blocks routing to an **observed** conflict only.
+Before the first reconcile, right after a Service is replaced, or once a refusal checked earlier in the reconcile (`DeploymentConflict`, `QuotaPolicyAmbiguous`) overwrites the reason, the conflict is not on record and the gateway still routes by name.
+
 ## Identity chain (canonical)
 
 ```
