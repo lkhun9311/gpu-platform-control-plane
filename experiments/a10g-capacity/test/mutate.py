@@ -26,7 +26,7 @@ MUTANTS = [
     ("recovery counts windows past the stage", "for k in range(len(windows) - need + 1):", "for k in range(len(windows)):"),
     ("recovery reference check dropped", 'if base["ttft"]["p90"] is None:', "if False:"),
     ("TPOT divides by the token count", "else (l - f) / 1e6 / (n - 1)", "else (l - f) / 1e6 / n"),
-    ("overload label ignores the plan", 'over = "overload" if rep.get("plan", {}).get("overload_is_overload") else', 'over = "overload" if True else'),
+    ("overload label ignores the plan", 'over = "overload" if established else', 'over = "overload" if True else'),
     ("ledger row count unchecked", 'if planned != meta["rows"] or indices != list(range(planned)):', "if False:"),
     ("replay reconciliation unchecked", 'if meta.get("reconciled") is not True:', "if False:"),
     ("finish reason unchecked", '        and row.get("finishReason") == "length"\n', ""),
@@ -39,8 +39,7 @@ MUTANTS = [
     ("dispatch lag exclusion dropped", '            if not lg["ok"]:', "            if False:"),
     ("dispatch lag bound loosened", 'return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= m["max_lagged_fraction"]}', 'return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= 0.5}'),
     # The corrections of #704: each mutant restores one behaviour the v1 sessions' scorer had.
-    ("X5 pooled over the whole replay", 'return {s["name"]: lag_check(window(rows, s["startMs"], s["endMs"]), contract) for s in meta["segments"]}',
-     'return {s["name"]: lag_check(rows, contract) for s in meta["segments"]}'),
+    ("X5 pooled over the whole replay", 'lg = lag_check(window(rows, s["startMs"], s["endMs"]), contract)', "lg = lag_check(rows, contract)"),
     ("X5 counts exactly 100 ms as late", '["intendedNanos"] > bound_ns]', '["intendedNanos"] >= bound_ns]'),
     ("X3 trusts the length the meta declares", 'bad = [r["index"] for r in rows if classify(r, contract, out_tokens)[2] == "contract"]',
      'bad = [r["index"] for r in rows if classify(r, contract, meta["outputTokens"])[2] == "contract"]'),
@@ -54,6 +53,14 @@ MUTANTS = [
      'check["stored_plan_differs"] = []'),
     ("report overwrites the original", "                if os.path.exists(os.path.join(argv[3], n)):", "                if False:"),
     ("rescore writes into the results", "if os.path.commonpath([res, out]) == res:", "if False:"),
+    # The corrections of the first adversarial review of #704.
+    ("X2 not applied", "    if not rung_dirs:\n        # X2", "    if False:\n        # X2"),
+    ("trace unchecked", 'if (t.get("tenant"), t.get("offsetMs")) != (r["tenant"], r["scheduledOffsetMs"]):', "if False:"),
+    ("a missing TTFT instant hides X5", '        no_lag = {stage_of[i] for i, what in missing if what in LAG_PROBLEMS}', "        no_lag = set(stage_of.values()) if missing else set()"),
+    ("restart window copied from the record", "        elif (outcome, window_s) != stored:", "        elif False:"),
+    ("overload label ignores the run rates", 'and rep.get("plan_check", {}).get("cycle_matches_plan")', "and True"),
+    ("request timeout unchecked", '* 1_000_000_000\n', '* 1_000_000_000 * 1000\n'),
+    ("rescore writes into the deployed kit", "        if os.path.commonpath([kit, out]) == kit:", "        if False:"),
 ]
 
 
@@ -62,6 +69,10 @@ def main():
     with open(src) as f:
         original = f.read()
     bad = 0
+    # An empty list would report every mutant killed.
+    if not MUTANTS:
+        print("no mutants")
+        return 1
     for name, old, new in MUTANTS:
         if original.count(old) != 1:
             print(f"STALE    {name}: the text occurs {original.count(old)} times")
@@ -70,8 +81,17 @@ def main():
         tmp = tempfile.mkdtemp(prefix="a10g-mutant-")
         kit = os.path.join(tmp, "kit")
         shutil.copytree(KIT, kit)
+        mutant = original.replace(old, new)
+        # A mutant that does not compile fails every test for a reason no rule gives, so it proves nothing and fails the run.
+        try:
+            compile(mutant, "analysis.py", "exec")
+        except SyntaxError as e:
+            print(f"INVALID  {name}: {e}")
+            bad += 1
+            shutil.rmtree(tmp)
+            continue
         with open(os.path.join(kit, "analysis.py"), "w") as f:
-            f.write(original.replace(old, new))
+            f.write(mutant)
         env = dict(os.environ, A10G_KIT=kit, PYTHONDONTWRITEBYTECODE="1")
         p = subprocess.run([sys.executable, "-m", "unittest", "-q", "test_kit"], cwd=HERE, env=env, capture_output=True, text=True)
         shutil.rmtree(tmp)
