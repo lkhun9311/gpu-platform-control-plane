@@ -219,6 +219,13 @@ op_ready=$(k get deploy -n "$op_ns" -o jsonpath='{range .items[?(@.status.availa
 [ "${op_ready:-0}" -ge 1 ] \
   || fail "the operator controller-manager exists in namespace $op_ns but has no available replica. A Deployment stuck in ImagePullBackOff satisfies a name check and reconciles nothing; look at: kubectl -n $op_ns get pods"
 
+# Refused here, before the GPU node group scales, since #703.
+# The routing record below shares its name with an engine Deployment and Service the operator does not own.
+# This session requires the operator, which reports that as ServiceConflict, and the gateway drops such a backend.
+# Every benchmark request would answer 404 on a card already billing.
+# Move the engine to spec.engine, or give routing records an explicit opt-in, before running this again.
+fail "since #703 the gateway drops a ServiceConflict backend, and this session's routing record is one; refusing before the GPU scales"
+
 # The engine must land on a GPU node, and the node must advertise a device. Both are the operator's
 # problem in production and neither is checked anywhere else, so they are checked here where a wrong
 # answer costs money rather than a test run.

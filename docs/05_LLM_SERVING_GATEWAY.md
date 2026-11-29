@@ -24,7 +24,8 @@ This blocks routing to an **observed** conflict only.
 The controller checks the Service before its other refusals, so a later `DeploymentConflict` or `QuotaPolicyAmbiguous` does not overwrite the reason while the foreign Service stands.
 Before the first reconcile, or right after a Service is replaced, the conflict is not on record and the gateway still routes by name.
 A request resolves its backends once, so one already admitted or waiting when the conflict is recorded still goes to the backends it resolved.
-The GPU harnesses `hack/m5b-gpu-session.sh` and `hack/m5c-matrix.sh` register an `InferenceDeployment` as a routing record in front of an engine Deployment and Service the operator does not own, so against this gateway their requests answer 404.
+`hack/m5b-gpu-session.sh` registers an `InferenceDeployment` as a routing record in front of an engine Deployment and Service the operator does not own, on a cluster that runs the operator, so it now refuses before the GPU scales.
+The M5-c sessions run no operator, so nothing records the conflict and their routing records still route.
 
 ## Identity chain (canonical)
 

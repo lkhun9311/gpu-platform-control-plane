@@ -204,6 +204,10 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 func (r *MLTrainingJobReconciler) refuseForeignJob(ctx context.Context, mltj *platformv1.MLTrainingJob) (ctrl.Result, error) {
 	logf.FromContext(ctx).Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
 	if mltjFinished(mltj) {
+		// A restartable job still releases its ranks after it finished, which the conflict must not stop.
+		if restartable(mltj) {
+			return r.reconcileRestartable(ctx, mltj)
+		}
 		return ctrl.Result{}, nil
 	}
 	return r.markFailed(ctx, mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
@@ -541,8 +545,15 @@ func mltjFinished(mltj *platformv1.MLTrainingJob) bool {
 	if c == nil {
 		return false
 	}
-	return (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == "JobComplete") ||
-		(mltj.Status.Phase == mltjPhaseFailed && c.Reason == "JobFailed")
+	if (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == "JobComplete") ||
+		(mltj.Status.Phase == mltjPhaseFailed && c.Reason == "JobFailed") {
+		return true
+	}
+	// A controller before #703 marked a finished job Failed on a later name conflict and left Admitted as it was.
+	// That job finished too, and reading it otherwise would run it again once the foreign Job went away.
+	synced := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced)
+	return mltj.Status.Phase == mltjPhaseFailed && synced != nil && synced.Reason == mltjReasonConflict &&
+		(c.Reason == "JobComplete" || c.Reason == "JobFailed")
 }
 
 func admittedCondition(status metav1.ConditionStatus, reason string) metav1.Condition {

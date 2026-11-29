@@ -96,6 +96,13 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
+	// Recorded before the Deployment is touched, so a Deployment sync that fails does not leave a Ready status
+	// routing to the foreign Service.
+	if svcConflict {
+		if _, err := r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 
 	if conflict, err := r.ownedConflict(ctx, &infd, &appsv1.Deployment{}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check deployment ownership %s/%s: %w", infd.Namespace, infd.Name, err)
