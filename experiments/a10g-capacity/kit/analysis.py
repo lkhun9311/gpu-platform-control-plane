@@ -46,6 +46,9 @@ def load_contract(path):
 
 def read_stage(stage_dir):
     """Reads one stage's meta and rows, and refuses a recording that does not account for its trace."""
+    for n in ("meta.json", "raw.jsonl"):
+        if not os.path.isfile(os.path.join(stage_dir, n)):
+            raise Refused(f"{stage_dir}: no {n}")
     with open(os.path.join(stage_dir, "meta.json")) as f:
         meta = json.load(f)
     rows = []
@@ -72,8 +75,10 @@ def read_stage(stage_dir):
     if not os.path.exists(trace_path):
         raise Refused(f"{stage_dir}: no trace.jsonl to hold the rows to")
     with open(trace_path) as f:
-        trace = {t["index"]: t for t in (json.loads(line) for line in f if line.strip())}
-    if sorted(trace) != indices:
+        listed = [json.loads(line) for line in f if line.strip()]
+    trace = {t["index"]: t for t in listed}
+    # A dictionary keeps one row per index, so a repeated trace row is counted before it can disappear.
+    if len(listed) != len(trace) or sorted(trace) != indices:
         raise Refused(f"{stage_dir}: the trace has {len(trace)} rows and the recording {len(rows)}")
     for r in rows:
         t = trace[r["index"]]
@@ -91,12 +96,41 @@ def output_tokens(contract):
     return contract["workload"]["output_tokens"]
 
 
-def declared_mismatch(meta, contract):
-    """A stage whose meta declares another output length did not send the contract's workload; None when it agrees."""
+def stage_seed(d, contract):
+    """The seed the contract fixes for a stage: warm-up, rung k (counted from 1) or the cycle."""
+    if d == "warmup":
+        return contract["warmup"]["seed"]
+    if d == "cycle":
+        return contract["cycle"]["seed"]
+    name = d.rsplit("/", 1)[-1]
+    if name.startswith("rung-") and name[5:].isdigit() and 1 <= int(name[5:]) <= len(contract["pilot"]["rung_seeds"]):
+        return contract["pilot"]["rung_seeds"][int(name[5:]) - 1]
+    return None
+
+
+def declared_mismatch(meta, contract, d=None):
+    """Where a stage's meta declares something other than the contract: the length, the contract id, the timeout, the seed and,
+    given the stage's name d, the segments; each is a recording of another workload, so its rows are not scored as this one."""
+    out = []
     want = output_tokens(contract)
     if meta.get("outputTokens") != want:
-        return f"meta declares outputTokens {meta.get('outputTokens')}, the contract fixes {want}"
-    return None
+        out.append(f"meta declares outputTokens {meta.get('outputTokens')}, the contract fixes {want}")
+    if meta.get("contract") != contract["contract"]:
+        out.append(f"meta declares contract {meta.get('contract')}, this is {contract['contract']}")
+    if meta.get("timeoutS") != contract["workload"]["request_timeout_s"]:
+        out.append(f"meta declares timeoutS {meta.get('timeoutS')}, the contract fixes {contract['workload']['request_timeout_s']}")
+    if d is not None:
+        seed = stage_seed(d, contract)
+        if meta.get("seed") != seed:
+            out.append(f"meta declares seed {meta.get('seed')}, the contract fixes {seed}")
+        out += declared_shape(d, meta, contract)
+    return out
+
+
+def stage_name(stage_dir):
+    """The report's name for a stage directory: warmup, cycle or pilot/rung-NN."""
+    name = os.path.basename(os.path.normpath(stage_dir))
+    return f"pilot/{name}" if name.startswith("rung-") else name
 
 
 def declared_shape(d, meta, contract):
@@ -241,7 +275,7 @@ def is_instant(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-LAG_PROBLEMS = ("no clock", "no clock.intendedNanos", "no clock.sendNanos")
+LAG_PROBLEMS = ("no clock", "no clock.intendedNanos", "no clock.sendNanos", "no clock.sendNanos in order: the send precedes the intended instant")
 
 
 def clock_problems(rows, contract):
@@ -261,18 +295,26 @@ def clock_problems(rows, contract):
         need = ["intendedNanos", "sendNanos"]
         if classify(r, contract, output_tokens(contract))[0] == "completed":
             need += ["firstContentNanos", "doneNanos"]
-        for field in need:
-            if not is_instant(c.get(field)):
-                out.append((r["index"], f"no clock.{field}"))
+        absent = [field for field in need if not is_instant(c.get(field))]
+        out += [(r["index"], f"no clock.{field}") for field in absent]
+        if absent:
+            continue
+        # The instants are one monotonic clock, so a first content before its send, or a send before its intended instant, is not an observation.
+        if c["sendNanos"] < c["intendedNanos"]:
+            out.append((r["index"], "no clock.sendNanos in order: the send precedes the intended instant"))
+        if "firstContentNanos" in need:
+            order = [c["sendNanos"], c["firstContentNanos"]] + ([c["lastContentNanos"]] if is_instant(c.get("lastContentNanos")) else []) + [c["doneNanos"]]
+            if order != sorted(order):
+                out.append((r["index"], "clock out of order: send, first content, last content and [DONE] are not ascending"))
     return out
 
 
 def scorable_stage(stage_dir, contract):
     """read_stage, then the two checks every command shares: the declared length, and every instant the rules read."""
     meta, rows = read_stage(stage_dir)
-    bad = declared_mismatch(meta, contract)
+    bad = declared_mismatch(meta, contract, stage_name(stage_dir))
     if bad:
-        raise Refused(f"{stage_dir}: {bad}")
+        raise Refused(f"{stage_dir}: {'; '.join(bad)}")
     missing = clock_problems(rows, contract)
     if missing:
         listed = "; ".join(f"row {i} {what}" for i, what in missing[:5])
@@ -545,8 +587,7 @@ def lag_check(rows, contract):
 def probe_breaks(p, contract):
     """Whether one restart probe broke the token contract, read from the fields it recorded rather than from its stored ok.
 
-    A probe that looks completed (200 and [DONE]) but is not ok broke the contract, as before.
-    A probe stored as ok whose recorded status, end, counts or finish reason say otherwise broke it too.
+    A probe that looks completed (200 and [DONE]), or is stored as ok, broke it when its recorded counts or finish reason say so.
     The probe record keeps no usage flag and no stream error, so those two are unknown here, not passed.
     """
     recorded_ok = (
@@ -558,7 +599,8 @@ def probe_breaks(p, contract):
         and p.get("finishReason") == "length"
     )
     looks_completed = p.get("httpStatus") == 200 and p.get("streamTerminated")
-    return bool((looks_completed and not p.get("ok")) or (p.get("ok") and not recorded_ok))
+    # X3 is a recorded break of the counts or the finish reason; a stored ok of false over correct fields may be a stream error, which is not X3.
+    return bool((looks_completed or p.get("ok")) and not recorded_ok)
 
 
 def restart_from_probes(probes, contract):
@@ -568,7 +610,8 @@ def restart_from_probes(probes, contract):
     for p in probes:
         end = p.get("endMs") or 0
         # Each probe has its own timeout, so one that ended later than that after its send was not a success.
-        in_time = end - (p.get("sentMs") or 0) <= timeout_ms
+        sent = p.get("sentMs")
+        in_time = isinstance(sent, (int, float)) and 0 <= sent <= end and end - sent <= timeout_ms
         if p.get("ok") and not probe_breaks(p, contract) and 0 < end < bound_ms and in_time:
             return "serving", end / 1000
     return f"not serving within {contract['restart']['bound_s']} s", None
@@ -589,7 +632,13 @@ def rebuild_plan(contract, results_dir, rung_dirs):
         if os.path.exists(stored):
             with open(stored) as f:
                 s = json.load(f)
-            if any(s.get(k) != v[k] for k in ("stable", "rate_rps", "reasons")):
+            # Every field the stored verdict has is compared, numbers included; scorer 2 only adds keys.
+            def differs(a, b):
+                if isinstance(a, dict) and isinstance(b, dict):
+                    return any(k not in b or differs(a[k], b[k]) for k in a)
+                return a != b
+
+            if differs(s, json.loads(json.dumps(v))):
                 check["stored_verdicts_differ"].append(os.path.basename(d))
         else:
             check["stored_verdicts_differ"].append(os.path.basename(d) + " (no stored verdict)")
@@ -614,21 +663,25 @@ def read_outcome(path):
         return dict(line.strip().split("=", 1) for line in f if "=" in line)
 
 
-def report(contract, results_dir, outcome=None):
+def report(contract, results_dir, outcome=None, offline=False):
     """The whole session: each stage's ledger and quantiles, the saturation, overload and recovery, the restarts, and X1 to X5.
 
     The verdict is excluded when any of X1 to X5 is observed, not scorable when a stage cannot be scored and nothing excludes,
     and included otherwise.
     X1 needs the session's outcome.txt; without it (on the instance, whose results are whole by definition) it is not checked.
+    offline is a rescore of returned evidence, where a missing outcome.txt leaves X1 unanswered and so the verdict not scorable.
     """
     rep = {"contract": contract["contract"], "scorer": SCORER_VERSION, "exclusions": [], "not_scorable": [], "declared_mismatches": [], "stages": {}}
     evidence = read_outcome(outcome).get("evidence") if outcome else None
     rep["evidence"] = evidence if outcome else "not checked: no outcome.txt given"
     if outcome and evidence != "returned":
         rep["exclusions"].append(f"X1 the session's evidence is {evidence}, not returned")
+    if offline and not outcome:
+        rep["not_scorable"].append("no outcome.txt beside the results, so X1 is not checked")
     pilot = os.path.join(results_dir, "pilot")
     rungs = sorted(f"pilot/{d}" for d in os.listdir(pilot) if os.path.isdir(os.path.join(pilot, d))) if os.path.isdir(pilot) else []
-    stage_dirs = [d for d in ["warmup", *rungs, "cycle"] if os.path.isfile(os.path.join(results_dir, d, "meta.json"))]
+    # A stage counts as recorded when any of its files is there, so one that lost its meta.json is refused rather than skipped.
+    stage_dirs = [d for d in ["warmup", *rungs, "cycle"] if any(os.path.isfile(os.path.join(results_dir, d, n)) for n in ("meta.json", "raw.jsonl", "trace.jsonl"))]
     samples = read_samples(os.path.join(results_dir, "engine-samples.jsonl"))
     gpu = read_gpu_samples(os.path.join(results_dir, "gpu-samples.csv"))
     out_tokens = output_tokens(contract)
@@ -640,10 +693,8 @@ def report(contract, results_dir, outcome=None):
         except Refused as e:
             rep["exclusions"].append(f"X4 {e}")
             continue
-        mismatch = declared_mismatch(meta, contract)
-        if mismatch:
-            rep["declared_mismatches"].append(f"{d}: {mismatch}")
-        rep["declared_mismatches"] += [f"{d}: {m}" for m in declared_shape(d, meta, contract)]
+        mismatch = declared_mismatch(meta, contract, d)
+        rep["declared_mismatches"] += [f"{d}: {m}" for m in mismatch]
         bad = [r["index"] for r in rows if breaks_token_contract(r, contract, out_tokens)]
         if bad:
             rep["exclusions"].append(f"X3 {d}: {len(bad)} [DONE] stream(s) broke the token contract (rows {bad[:5]})")
@@ -679,7 +730,11 @@ def report(contract, results_dir, outcome=None):
                     f"X5 {d}/{s['name']}: {lg['lagged']} of {lg['sent']} sent requests left more than {contract['metrics']['max_dispatch_lag_ms']} ms late"
                 )
         if missing:
-            rep["stages"][d] = {"lag": lag, "not_scorable": len(missing)}
+            rep["stages"][d] = {"lag": lag, "not_scorable": f"{len(missing)} sent row(s) lack an instant the rules read or have them out of order"}
+            continue
+        # A stage recorded under another declaration keeps its X3 and X5 above, and its latency is not reported as this workload's.
+        if mismatch:
+            rep["stages"][d] = {"lag": lag, "not_scorable": "its meta declares another workload"}
             continue
         entry = {"lag": lag, "segments": {}}
         origin = next((r["clock"]["originUnixNanos"] / 1e9 for r in rows if r.get("clock")), None)
@@ -758,6 +813,11 @@ def report(contract, results_dir, outcome=None):
             want = {"baseline": plan["r_low"], "saturation": plan["r_sat"], "overload": plan["r_over"], "recovery": plan["r_low"]}
             check["cycle_matches_plan"] = run == want
     rep["plan_check"] = check
+    # The saturation stage asks whether the pilot's R_sat held, so a cycle run at other rates answers a different question.
+    if "cycle_rates_run" in check and check.get("cycle_matches_plan") is not True:
+        rep["not_scorable"].append(f"the cycle ran at {check['cycle_rates_run']}, not at the rates of the rebuilt plan")
+        for k in ("saturation_held", "recovery", "engine_drain_s"):
+            rep["stages"].get("cycle", {}).pop(k, None)
     if rep["exclusions"]:
         rep["verdict"] = "excluded"
     elif rep["not_scorable"] or rep["declared_mismatches"]:
@@ -788,7 +848,7 @@ def render(rep):
             f"{n} not scorable ({lg['not_scorable']} row(s))" if "not_scorable" in lg else f"{n} {lg['lagged']} of {lg['sent']}{'' if lg['ok'] else ' (X5)'}"
             for n, lg in e["lag"].items()))
         if "not_scorable" in e:
-            out.append(f"  NOT SCORABLE: {e['not_scorable']} sent row(s) lack an instant the rules read, so no latency is reported")
+            out.append(f"  NOT SCORABLE: {e['not_scorable']}, so no latency is reported")
             continue
         for name, s in e["segments"].items():
             if d == "cycle" and name == "overload":
@@ -836,7 +896,7 @@ def sha256_file(path):
 
 def input_files(results_dir):
     """Every file report() reads, relative to the results directory, so a rescore names the exact bytes it scored."""
-    names = ["engine-samples.jsonl", "gpu-samples.csv"]
+    names = ["engine-samples.jsonl", "gpu-samples.csv", "status.txt"]
     for top, dirs, files in os.walk(results_dir):
         dirs.sort()
         rel = os.path.relpath(top, results_dir)
@@ -878,7 +938,7 @@ def rescore(contract_path, results_dir, out_dir, deployed=None):
     snapshot = {w: tree_snapshot(w) for w in watched}
     inputs = {p: sha256_file(os.path.join(res, p)) for p in input_files(res)}
     originals = {n: sha256_file(os.path.join(res, n)) for n in ("report.json", "report.txt", "report-stdout.txt") if os.path.isfile(os.path.join(res, n))}
-    rep = report(contract, res, outcome)
+    rep = report(contract, res, outcome, offline=True)
     rep["provenance"] = {
         "outcome_sha256": sha256_file(outcome) if outcome else "no outcome.txt beside the results, so X1 is not checked",
         "scorer_version": SCORER_VERSION,

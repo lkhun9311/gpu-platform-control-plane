@@ -288,12 +288,8 @@ class Clocks(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         rows = fixtures.lag_cycle(f"{tmp}/cycle")
         mutate(rows)
-        fixtures.write_stage(f"{tmp}/cycle2", [(n, r, a, b) for n, r, a, b, _ in fixtures.S2_CYCLE], rows)
-        os.rename(f"{tmp}/cycle", f"{tmp}/cycle-unmutated")
-        os.rename(f"{tmp}/cycle2", f"{tmp}/cycle")
-        import shutil
-
-        shutil.rmtree(f"{tmp}/cycle-unmutated")
+        shutil.rmtree(f"{tmp}/cycle")
+        fixtures.write_stage(f"{tmp}/cycle", [(n, r, a, b) for n, r, a, b, _ in fixtures.S2_CYCLE], rows)
         return tmp
 
     def assert_not_scorable(self, tmp, row_index, field):
@@ -338,8 +334,10 @@ class Clocks(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         fixtures.lag_cycle(f"{tmp}/cycle", lagged={("baseline", j) for j in range(286)}, lag_ns=0, unsent={("recovery", 3)})
         rep = A.report(C, tmp)
-        self.assertEqual(rep["not_scorable"], [])
-        self.assertEqual(rep["verdict"], "included")
+        # The fixture's cycle rates are S2's and its pilot's plan is another, so only the clock outcome is this test's.
+        self.assertEqual([n for n in rep["not_scorable"] if "row" in n], [])
+        self.assertEqual(rep["exclusions"], [])
+        self.assertTrue(all(lg["ok"] for lg in rep["stages"]["cycle"]["lag"].values()))
         self.assertEqual(rep["stages"]["cycle"]["lag"]["recovery"]["sent"], 476)
 
 
@@ -610,7 +608,11 @@ class RoundThree(unittest.TestCase):
     def test_a_missing_trace_is_x4(self):
         tmp = self.cycle_dir()
         os.remove(f"{tmp}/cycle/trace.jsonl")
-        self.assertTrue(any(e.startswith("X4") and "trace" in e for e in A.report(C, tmp)["exclusions"]))
+        # Through the command line, so a traceback fails the assertion rather than erroring the test.
+        p = cli("report", CONTRACT, tmp)
+        self.assertEqual(p.returncode, 3, p.stderr[-300:])
+        self.assertIn("X4", p.stdout)
+        self.assertIn("no trace.jsonl", p.stdout)
 
     def test_an_intended_instant_off_its_trace_is_x4(self):
         # Moving the send and the recorded intended instant together hides the lag unless the trace is the reference.
@@ -675,6 +677,7 @@ class RoundThree(unittest.TestCase):
             json.dump(meta, f)
         rep = A.report(C, tmp)
         self.assertIn("not_rebuilt", rep["plan_check"])
+        self.assertTrue(any(n.startswith("the pilot plan cannot be rebuilt") for n in rep["not_scorable"]), rep["not_scorable"])
         self.assertEqual(rep["verdict"], "not scorable")
 
     def test_a_pilot_stopped_by_drain_is_not_budget_exhausted(self):
@@ -717,11 +720,13 @@ class RoundFour(unittest.TestCase):
     def test_a_first_content_before_the_send_is_not_scorable(self):
         tmp = self.session()
         rows = read_rows(f"{tmp}/pilot/rung-02/raw.jsonl")
-        c = rows[100]["clock"]
+        # Row 101 is completed in this fixture; every 50th row of the 4 req/s rung times out.
+        self.assertEqual(rows[101]["disposition"], "completed")
+        c = rows[101]["clock"]
         c["firstContentNanos"] = c["sendNanos"] - fixtures.MS
         write_rows(f"{tmp}/pilot/rung-02/raw.jsonl", rows)
         rep = A.report(C, tmp)
-        self.assertTrue(any("row 100" in n and "order" in n for n in rep["not_scorable"]), rep["not_scorable"])
+        self.assertTrue(any("row 101" in n and "order" in n for n in rep["not_scorable"]), rep["not_scorable"])
         self.assertEqual(cli("rung", CONTRACT, f"{tmp}/pilot/rung-02").returncode, 2)
 
     def test_a_duplicated_trace_row_is_x4(self):

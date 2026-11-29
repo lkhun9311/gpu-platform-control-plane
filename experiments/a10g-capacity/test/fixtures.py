@@ -21,13 +21,15 @@ def load_contract():
         return json.load(f)
 
 
-def row(index, tenant, offset_ms, ttft_ms=60.0, e2e_ms=1500.0, outcome="done", lag_ms=0.5, prompt=512, completion=128, finish="length",
+def row(index, tenant, offset_ms, ttft_ms=60.0, e2e_ms=None, outcome="done", lag_ms=0.5, prompt=512, completion=128, finish="length",
         usage=True, lag_ns=None):
     """One raw row in bench.RawRow's JSON shape; outcome picks the HTTP status and stream result.
 
     usage is engineUsageReported, which Replay sets on every sent row; None leaves the key out, as rows older than the flag do.
     lag_ns, when given, sets the dispatch lag to the nanosecond, so a boundary is tested exactly rather than through a float.
     """
+    # The stream ends after its first content, so by default E2E is TTFT plus 1,440 ms of decoding.
+    e2e_ms = ttft_ms + 1440.0 if e2e_ms is None else e2e_ms
     r = {"index": index, "tenant": tenant, "scheduledOffsetMs": offset_ms, "study": "fixture", "arm": "a10g"}
     send = offset_ms * MS + (lag_ns if lag_ns is not None else int(lag_ms * MS))
     clock = {"originUnixNanos": 1_700_000_000 * 10**9, "intendedNanos": offset_ms * MS, "sendNanos": send}
