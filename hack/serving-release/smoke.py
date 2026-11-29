@@ -122,11 +122,15 @@ def one(url, key, model, until, run_until, raw):
             raw.flush()
             if resp.status != 200:
                 continue
+            pending += data
             if first:
                 # A stream may open with a byte order mark, which SSE strips before the first field.
-                data = data[len(BOM):] if data.startswith(BOM) else data
+                # The mark can arrive split across reads, so a prefix of it waits for the next read.
+                if len(pending) < len(BOM) and BOM.startswith(pending):
+                    continue
+                if pending.startswith(BOM):
+                    pending = pending[len(BOM):]
                 first = False
-            pending += data
             # A trailing CR may be the first half of a CRLF, so it waits for the next read.
             cut = len(pending) - 1 if pending.endswith(b"\r") else len(pending)
             *lines, rest = EOL.split(pending[:cut])
@@ -135,9 +139,13 @@ def one(url, key, model, until, run_until, raw):
                 line(ln.decode(errors="replace"))
         # A last line without its line end still ends a field, but an event never closed by a blank line is
         # dropped, as an SSE client drops it.
+        # What follows the last line end is a remainder, not a blank line, so it can never dispatch an event.
         if pending and resp.status == 200:
-            for ln in EOL.split(pending):
+            *lines, rest = EOL.split(pending)
+            for ln in lines:
                 line(ln.decode(errors="replace"))
+            if rest:
+                line(rest.decode(errors="replace"))
         disarm()
     except Timeout:
         which = "run budget" if until >= run_until else "request limit"

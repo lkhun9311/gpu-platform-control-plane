@@ -212,6 +212,13 @@ def check(summary, expect, candidate_model=None, candidate_uri=None, bound_ms=No
             want_args = ["--model", RESTORE_MODEL, "--model-path", CORRUPT_URI]
             if ((row["restore"].get("wait") or {}).get("renderedArgs")) != want_args:
                 problems.append(f"{name}'s restore did not render the corrupted spec {CORRUPT_URI}")
+        # A normal restore must render exactly what v1 rendered when it passed, since that is the spec it saved.
+        if expect == "self-test" and rest == "pass":
+            # v1 passed classify above, so it is a dict with a wait dict, or a problem is already recorded.
+            v1 = summary.get("v1") if isinstance(summary.get("v1"), dict) else {}
+            v1_args = (v1.get("wait") if isinstance(v1.get("wait"), dict) else {}).get("renderedArgs")
+            if ((row["restore"].get("wait") or {}).get("renderedArgs")) != v1_args:
+                problems.append(f"{name}'s restore rendered another spec than v1 did")
         rows_out.append({"candidate": name, "result": run, "restore": rest})
         if run != want:
             problems.append(f"{name} showed {run}, want {want}")
