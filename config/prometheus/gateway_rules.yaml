@@ -164,6 +164,7 @@ spec:
     # One failure opens the breaker for a second, and its counters rise for that second only; the window stays
     # positive for 2m after it, which is shorter than the hold.
     # An outage with traffic keeps failing a retry every cooldown, so the window never empties while it lasts.
+    # Limited traffic sparser than one request per two minutes fires neither rule; the runbook says how to read it.
     - name: gateway.ratelimit
       rules:
         # The impact: requests decided without the shared bucket, summed over every replica, by failure policy.
