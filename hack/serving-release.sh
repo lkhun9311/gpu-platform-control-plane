@@ -40,7 +40,9 @@ SRC=hack/serving-release
 OUT=${OUT:-${RUNNER_TEMP:-/tmp}/serving-release-$(date -u +%Y%m%dT%H%M%SZ)}
 LOG=$OUT/log.txt
 # Everything private to the run, the ownership mark included, lives here, so a run without it must not go on.
-WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "serving-release: cannot make a private directory" >&2; exit 2; }
+# It is made absolute, because kind records the mount by its absolute path and a relative TMPDIR would hide it.
+WORK=$(mktemp -d) && WORK=$(realpath "$WORK") && [ -d "$WORK" ] \
+  || { echo "serving-release: cannot make a private directory" >&2; exit 2; }
 mkdir -p "$OUT"
 
 log()  { echo -e "$*" | tee -a "$LOG"; }

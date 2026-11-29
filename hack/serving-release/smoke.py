@@ -113,6 +113,7 @@ def one(url, key, model, until, run_until, raw):
         # An incremental decoder keeps a character that a read boundary splits whole in the raw file.
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         first = True
+        skip_lf = False
         while True:
             data = resp.read1(READ_SIZE)
             if not data:
@@ -131,21 +132,18 @@ def one(url, key, model, until, run_until, raw):
                 if pending.startswith(BOM):
                     pending = pending[len(BOM):]
                 first = False
-            # A trailing CR may be the first half of a CRLF, so it waits for the next read.
-            cut = len(pending) - 1 if pending.endswith(b"\r") else len(pending)
-            *lines, rest = EOL.split(pending[:cut])
-            pending = rest + pending[cut:]
+            # A CR ends its line at once, so the first token is timed when it arrives.
+            # When that CR was the first half of a CRLF, the LF that starts the next read is dropped.
+            if skip_lf and pending.startswith(b"\n"):
+                pending = pending[1:]
+            skip_lf = pending.endswith(b"\r")
+            *lines, pending = EOL.split(pending)
             for ln in lines:
                 line(ln.decode(errors="replace"))
-        # A last line without its line end still ends a field, but an event never closed by a blank line is
-        # dropped, as an SSE client drops it.
-        # What follows the last line end is a remainder, not a blank line, so it can never dispatch an event.
+        # What follows the last line end is a remainder, not a blank line, so it ends a field but never dispatches
+        # an event; an event never closed by a blank line is dropped, as an SSE client drops it.
         if pending and resp.status == 200:
-            *lines, rest = EOL.split(pending)
-            for ln in lines:
-                line(ln.decode(errors="replace"))
-            if rest:
-                line(rest.decode(errors="replace"))
+            line(pending.decode(errors="replace"))
         disarm()
     except Timeout:
         which = "run budget" if until >= run_until else "request limit"

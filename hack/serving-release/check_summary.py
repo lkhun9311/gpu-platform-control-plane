@@ -60,6 +60,16 @@ def smoke_requests(ev, model, bound):
     return reqs
 
 
+def rendered(ev):
+    """The Deployment arguments the wait last saw for this verify, or None when it recorded none."""
+    w = ev.get("wait") if isinstance(ev, dict) else None
+    args = w.get("renderedArgs") if isinstance(w, dict) else None
+    if (isinstance(args, list) and len(args) == 4 and args[0] == "--model" and args[2] == "--model-path"
+            and all(isinstance(a, str) and a for a in args)):
+        return args
+    return None
+
+
 def classify(ev, model, bound):
     """Names what one verify of `model` showed: pass, ttft, never-ready, apply-failed, missing or other."""
     if not isinstance(ev, dict):
@@ -68,6 +78,9 @@ def classify(ev, model, bound):
         return "apply-failed"
     w = ev.get("wait")
     if ev.get("model") != model or not isinstance(w, dict) or not is_num(bound):
+        return "other"
+    # Every verdict but apply-failed rests on a rendering of this model having been seen.
+    if rendered(ev) is None or rendered(ev)[1] != model:
         return "other"
     reqs = smoke_requests(ev, model, bound)
     # Even a never-ready candidate must have been smoked, because what the old Pod answered is its evidence.
@@ -180,6 +193,9 @@ def check(summary, expect, candidate_model=None, candidate_uri=None, bound_ms=No
             problems.append(f"the wait did not see the candidate rendered as {want_args}")
             run = "other"
         rest = classify(rest_ev, RESTORE_MODEL, bound)
+        if rest == "pass" and rendered(rest_ev) != rendered(summary.get("v1")):
+            problems.append("the restore rendered another spec than v1 did")
+            rest = "other"
         # A restore of a spec identical to the candidate leaves the generation unchanged, so equal is allowed here.
         # A candidate that never applied has no generation to order against.
         if rest != "missing" and generation(run_ev) is not None and not (
@@ -213,12 +229,8 @@ def check(summary, expect, candidate_model=None, candidate_uri=None, bound_ms=No
             if ((row["restore"].get("wait") or {}).get("renderedArgs")) != want_args:
                 problems.append(f"{name}'s restore did not render the corrupted spec {CORRUPT_URI}")
         # A normal restore must render exactly what v1 rendered when it passed, since that is the spec it saved.
-        if expect == "self-test" and rest == "pass":
-            # v1 passed classify above, so it is a dict with a wait dict, or a problem is already recorded.
-            v1 = summary.get("v1") if isinstance(summary.get("v1"), dict) else {}
-            v1_args = (v1.get("wait") if isinstance(v1.get("wait"), dict) else {}).get("renderedArgs")
-            if ((row["restore"].get("wait") or {}).get("renderedArgs")) != v1_args:
-                problems.append(f"{name}'s restore rendered another spec than v1 did")
+        if expect == "self-test" and rest == "pass" and rendered(row["restore"]) != rendered(summary.get("v1")):
+            problems.append(f"{name}'s restore rendered another spec than v1 did")
         rows_out.append({"candidate": name, "result": run, "restore": rest})
         if run != want:
             problems.append(f"{name} showed {run}, want {want}")
