@@ -177,10 +177,10 @@ spec:
           annotations:
             summary: "Gateways are deciding rate limits without Redis under the {{ $labels.policy }} policy"
             description: >-
-              Requests have been decided without the shared Redis bucket for three minutes. Under local each
-              replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
-              nothing is refused for it. Under closed every rate-limited request is answered 503
-              rate_limit_unavailable.
+              Every two-minute window of the last three minutes holds requests decided without the shared Redis
+              bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
+              local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
+              one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
 
         # The cause, per replica: its breaker is open and the retries after each cooldown keep failing.
