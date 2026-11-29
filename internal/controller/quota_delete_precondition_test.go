@@ -102,7 +102,7 @@ var _ = Describe("quota cleanup deletes only the child it checked", func() {
 				return w.Delete(ctx, obj, opts...)
 			},
 		})
-		_, err := (&GPUQuotaPolicyReconciler{Client: c, Scheme: c.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: policyName}})
+		_, err := (&GPUQuotaPolicyReconciler{Client: c, Scheme: c.Scheme()}).Reconcile(ctx, reconcile.Request{Name: policyName})
 		Expect(err).NotTo(HaveOccurred())
 		return seen, stored
 	}
