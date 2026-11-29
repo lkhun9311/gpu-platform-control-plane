@@ -25,7 +25,10 @@ cp -r "$REPO/hack/serving-release" "$R/hack/"
 # create refuses a name already listed, as kind does; SLOW_LOAD=1 holds the first image load, FAIL_LOAD=1 fails it.
 # RACE=1 has another run take the name while create provisions, so create fails, and without --retain it then
 # deletes that other run's nodes by name, as kind v0.33.0's create does on a provisioning error.
-# REPLACE_ON_LOAD=1 swaps the node for another container of the same name after create.
+# REPLACE_ON_LOAD=1 swaps the node for another container of the same name after create, and REPLACE_ON_CREATE=1
+# does so the moment create returns.
+# Each node file holds the container ID and the host path of its mount, which create takes from the config's
+# hostPath; create writes its kubeconfig entry to --kubeconfig, or else to $KUBECONFIG, as kind does.
 printf '%s\n' '#!/usr/bin/env bash' \
   'echo "kind $*" >>"$CALLS"' \
   'name=; prev=; for a in "$@"; do [ "$prev" = --name ] && name=$a; prev=$a; done' \
@@ -34,10 +37,15 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '  "get clusters") cat "$CLUSTERS" ;;' \
   '  "create cluster") grep -qx -- "$name" "$CLUSTERS" && { echo "node(s) already exist for $name" >&2; exit 1; }' \
   '    if [ "${RACE:-0}" = 1 ]; then echo "$name" >>"$CLUSTERS"; echo other-run >"$NODES/$name"; case " $* " in *" --retain "*) ;; *) drop ;; esac; exit 1; fi' \
-  '    echo "$name" >>"$CLUSTERS"; echo "own-$RANDOM" >"$NODES/$name" ;;' \
+  '    cfg=; prev=; for a in "$@"; do [ "$prev" = --config ] && cfg=$a; prev=$a; done' \
+  '    kc=$KUBECONFIG; prev=; for a in "$@"; do [ "$prev" = --kubeconfig ] && kc=$a; prev=$a; done' \
+  '    mount=$(sed -n "s/.*hostPath: *\([^,}]*\).*/\1/p" "$cfg" | head -1)' \
+  '    echo "$name" >>"$CLUSTERS"; echo "own-$RANDOM $mount" >"$NODES/$name"; echo "context kind-$name" >>"$kc"' \
+  '    [ "${REPLACE_ON_CREATE:-0}" = 1 ] && echo "replaced /elsewhere" >"$NODES/$name"' \
+  '    ;;' \
   '  "delete cluster") drop ;;' \
   '  "load docker-image") if [ "${SLOW_LOAD:-0}" = 1 ]; then touch "$MARK"; sleep 3; fi' \
-  '    [ "${REPLACE_ON_LOAD:-0}" = 1 ] && echo replaced >"$NODES/$name"' \
+  '    [ "${REPLACE_ON_LOAD:-0}" = 1 ] && echo "replaced /elsewhere" >"$NODES/$name"' \
   '    [ "${FAIL_LOAD:-0}" = 1 ] && exit 1 ;;' \
   'esac' \
   'exit 0' >"$R/bin/kind"
@@ -56,7 +64,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'exit 1' >"$R
 printf '%s\n' '#!/usr/bin/env bash' 'echo "docker $*" >>"$CALLS"' \
   'if [ "$1" = inspect ]; then n=${!#}; f="$NODES/${n%-control-plane}"; [ -f "$f" ] || exit 1; cat "$f"; fi' \
   'if [ "$1" = rm ]; then id=${!#}; for f in "$NODES"/*; do' \
-  '  [ "$(cat "$f")" = "$id" ] || continue; c=$(basename "$f"); rm -f "$f"' \
+  '  [ "$(cut -d" " -f1 "$f")" = "$id" ] || continue; c=$(basename "$f"); rm -f "$f"' \
   '  grep -vx -- "$c" "$CLUSTERS" >"$CLUSTERS.new" || true; mv "$CLUSTERS.new" "$CLUSTERS"; exit 0; done; exit 1; fi' \
   'exit 0' >"$R/bin/docker"
 for t in kustomize curl; do
@@ -64,13 +72,15 @@ for t in kustomize curl; do
 done
 chmod +x "$R"/bin/*
 # The stubs are first on PATH from the start too, because the script resolves kind before it prepends bin/.
-export PATH=$R/bin:$PATH CALLS=$TMP/calls CLUSTERS=$TMP/clusters MARK=$TMP/mark NODES=$TMP/nodes
+# KUBECONFIG is the caller's shared file, which a run must neither write to nor prune.
+export PATH=$R/bin:$PATH CALLS=$TMP/calls CLUSTERS=$TMP/clusters MARK=$TMP/mark NODES=$TMP/nodes KUBECONFIG=$TMP/shared-kubeconfig
 
 # reset lists the clusters that exist before a run: a shared serving-release and someone else's platform.
 reset() {
   : >"$CALLS"; rm -f "$MARK"; rm -rf "$NODES"; mkdir -p "$NODES"
   printf '%s\n' serving-release platform pre-existing >"$CLUSTERS"
-  for c in serving-release platform pre-existing; do echo "theirs-$c" >"$NODES/$c"; done
+  for c in serving-release platform pre-existing; do echo "theirs-$c /theirs" >"$NODES/$c"; done
+  echo "context kind-platform" >"$KUBECONFIG"
 }
 # deletes counts every call that can remove a cluster: kind delete by name, or docker rm of a node.
 deletes() { grep -c '^kind delete\|^docker rm' "$CALLS" || true; }
@@ -151,7 +161,7 @@ else bad "a create that lost a name race: exit $rc, racy listed: $(grep -cx racy
 # 9. The node was swapped for another container of the same name: teardown does not delete it by name.
 reset; run FAIL_LOAD=1 REPLACE_ON_LOAD=1 CLUSTER=swapped
 if [ "$rc" = 2 ] && ! grep -q '^kind delete' "$CALLS" && grep -qx swapped "$CLUSTERS" \
-  && [ "$(cat "$NODES/swapped" 2>/dev/null)" = replaced ]; then ok "a node replaced under the same name is not deleted"
+  && [ "$(cat "$NODES/swapped" 2>/dev/null)" = "replaced /elsewhere" ]; then ok "a node replaced under the same name is not deleted"
 else bad "a replaced node: exit $rc, $(deletes) delete calls"; fi
 
 # 10. A teardown deletes by the recorded container ID, never by name, so a node swapped in after the check is spared.
@@ -159,6 +169,17 @@ reset; run FAIL_LOAD=1 CLUSTER=by-id
 if [ "$rc" = 2 ] && ! grep -q '^kind delete' "$CALLS" && grep -q '^docker rm .*own-' "$CALLS" && gone by-id; then
   ok "teardown removes its own node by container ID"
 else bad "teardown by ID: exit $rc: $(grep '^kind delete\|^docker rm' "$CALLS" | tr '\n' ';')"; fi
+
+# 12. A node swapped in the moment create returns is not adopted, so it is not deleted.
+reset; run FAIL_LOAD=1 REPLACE_ON_CREATE=1 CLUSTER=swapped-early
+if [ "$rc" = 2 ] && [ "$(deletes)" = 0 ] && grep -qx swapped-early "$CLUSTERS"; then ok "a node swapped right after create is not adopted"
+else bad "a node swapped right after create: exit $rc, $(deletes) delete calls"; fi
+
+# 13. A run keeps its kubeconfig entries out of the caller's file, so it never writes or prunes entries there.
+reset; run FAIL_LOAD=1 CLUSTER=own-kubeconfig
+if [ "$rc" = 2 ] && [ "$(cat "$KUBECONFIG")" = "context kind-platform" ] && ! grep -q '^kubectl config delete' "$CALLS"; then
+  ok "the shared kubeconfig is left as it was"
+else bad "the shared kubeconfig: exit $rc, now: $(tr '\n' ';' <"$KUBECONFIG"), $(grep -c '^kubectl config delete' "$CALLS") deletes"; fi
 
 # 11. Settings the script cannot honour are setup failures before anything is built or created.
 for setting in KIND_EXPERIMENTAL_PROVIDER=podman SMOKE_BUDGET_S=oops TTFT_BOUND_MS=1e3 WAIT_S=-1; do
