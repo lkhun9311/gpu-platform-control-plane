@@ -33,8 +33,13 @@ import (
 func TestM5bSessionRefusesBeforeTouchingTheCluster(t *testing.T) {
 	bin := t.TempDir()
 	calls := filepath.Join(t.TempDir(), "calls")
+	// Created empty up front, so a recorder that cannot write is a read error below rather than an empty log.
+	if err := os.WriteFile(calls, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tool := range []string{"aws", "kubectl", "eksctl", "docker"} {
-		body := "#!/bin/sh\necho " + tool + " \"$@\" >> " + calls + "\nexit 0\n"
+		// Single-quoted, so a temporary directory with a space still names the log.
+		body := "#!/bin/sh\necho " + tool + " \"$@\" >> '" + strings.ReplaceAll(calls, "'", `'\''`) + "'\nexit 0\n"
 		if err := os.WriteFile(filepath.Join(bin, tool), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -55,7 +60,11 @@ func TestM5bSessionRefusesBeforeTouchingTheCluster(t *testing.T) {
 	if !strings.Contains(string(out), "#703") {
 		t.Errorf("the session failed for another reason than the #703 refusal:\n%s", out)
 	}
-	if b, rerr := os.ReadFile(calls); rerr == nil && len(b) > 0 {
+	b, rerr := os.ReadFile(calls)
+	if rerr != nil {
+		t.Fatalf("read the recorder log: %v", rerr)
+	}
+	if len(b) > 0 {
 		t.Errorf("the session reached the cluster or AWS before refusing:\n%s", b)
 	}
 }
