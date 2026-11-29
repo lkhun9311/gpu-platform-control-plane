@@ -36,8 +36,24 @@ MUTANTS = [
     ("R_low ceiling ignored", 'if r_low > c["low_max_fraction_of_sat"] * r_sat:', "if False:"),
     ("pilot past an unstable rung accepted", '            raise Refused("the pilot continued past an unstable rung")', "            pass"),
     ("token contract exclusion dropped", "        if bad:\n", "        if False:\n"),
-    ("dispatch lag exclusion dropped", 'if not lag["ok"]:', "if False:"),
+    ("dispatch lag exclusion dropped", '            if not lg["ok"]:', "            if False:"),
     ("dispatch lag bound loosened", 'return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= m["max_lagged_fraction"]}', 'return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= 0.5}'),
+    # The corrections of #704: each mutant restores one behaviour the v1 sessions' scorer had.
+    ("X5 pooled over the whole replay", 'return {s["name"]: lag_check(window(rows, s["startMs"], s["endMs"]), contract) for s in meta["segments"]}',
+     'return {s["name"]: lag_check(rows, contract) for s in meta["segments"]}'),
+    ("X5 counts exactly 100 ms as late", '["intendedNanos"] > bound_ns]', '["intendedNanos"] >= bound_ns]'),
+    ("X3 trusts the length the meta declares", 'bad = [r["index"] for r in rows if classify(r, contract, out_tokens)[2] == "contract"]',
+     'bad = [r["index"] for r in rows if classify(r, contract, meta["outputTokens"])[2] == "contract"]'),
+    ("declared length unchecked", 'if meta.get("outputTokens") != want:', "if False:"),
+    ("usage flag unchecked", '        row.get("engineUsageReported") is not False\n        and ', "        "),
+    ("missing instant read as on time", "            if not is_instant(c.get(field)):", "            if False:"),
+    ("missing clock read as on time", '        if not isinstance(c, dict):\n            out.append((r["index"], "no clock"))\n            continue\n', ""),
+    ("probe trusts its stored ok", 'return bool((looks_completed and not p.get("ok")) or (p.get("ok") and not recorded_ok))',
+     'return bool(looks_completed and not p.get("ok"))'),
+    ("stored plan read back unchecked", "check[\"stored_plan_differs\"] = sorted(k for k in set(stored) | set(plan) if stored.get(k) != plan.get(k))",
+     'check["stored_plan_differs"] = []'),
+    ("report overwrites the original", "                if os.path.exists(os.path.join(argv[3], n)):", "                if False:"),
+    ("rescore writes into the results", "if os.path.commonpath([res, out]) == res:", "if False:"),
 ]
 
 
