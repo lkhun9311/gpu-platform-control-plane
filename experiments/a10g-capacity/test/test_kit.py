@@ -184,6 +184,317 @@ class Reporting(unittest.TestCase):
                 self.assertNotIn("  overload:", text)
 
 
+def cli(*args):
+    """The analysis through the command line the kit runs, isolated, with no bytecode written."""
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    return subprocess.run([sys.executable, "-I", os.path.join(KIT, "analysis.py"), *args], capture_output=True, text=True, env=env)
+
+
+def tree_hashes(root):
+    import hashlib
+
+    out = {}
+    for d, _, files in os.walk(root):
+        for n in files:
+            p = os.path.join(d, n)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+def store_pilot(res):
+    """Writes the rung verdicts and the cycle plan the way run.sh does, from the analysis under test."""
+    for n in ("01", "02"):
+        with open(f"{res}/pilot/rung-{n}.verdict.json", "w") as f:
+            json.dump(A.rung_verdict(C, f"{res}/pilot/rung-{n}"), f)
+    with open(f"{res}/pilot/cycle-plan.json", "w") as f:
+        json.dump(A.plan_command(C, f"{res}/pilot"), f)
+
+
+class StageLag(unittest.TestCase):
+    """X5 is a per-stage rule: more than 1% of one stage's sent requests more than 100 ms late excludes the session."""
+
+    def report_of(self, **kw):
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle", **kw)
+        return A.report(C, tmp), tmp
+
+    def x5(self, rep):
+        return [e for e in rep["exclusions"] if e.startswith("X5")]
+
+    def test_four_late_baseline_sends_exclude_although_the_pooled_cycle_is_under_one_percent(self):
+        # 4/286 is 1.40% of the baseline stage and 4/3066 is 0.13% of the whole replay.
+        rep, tmp = self.report_of(lagged={("baseline", j) for j in (100, 120, 140, 160)})
+        self.assertEqual(len(self.x5(rep)), 1, rep["exclusions"])
+        self.assertIn("X5 cycle/baseline", self.x5(rep)[0])
+        self.assertIn("4 of 286", self.x5(rep)[0])
+        lag = rep["stages"]["cycle"]["lag"]["baseline"]
+        self.assertEqual((lag["lagged"], lag["sent"], lag["ok"]), (4, 286, False))
+        self.assertTrue(rep["stages"]["cycle"]["lag"]["saturation"]["ok"])
+        self.assertFalse(rep["included_by_x3_x5"])
+        p = cli("report", CONTRACT, tmp)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("X5 cycle/baseline", p.stdout)
+        self.assertIn("baseline 4 of 286", p.stdout)
+
+    def test_exactly_100_ms_is_on_time_and_one_nanosecond_more_is_late(self):
+        lagged = {("baseline", j) for j in range(10, 14)}
+        rep, _ = self.report_of(lagged=lagged, lag_ns=100_000_000)
+        self.assertEqual(self.x5(rep), [])
+        rep, _ = self.report_of(lagged=lagged, lag_ns=100_000_001)
+        self.assertEqual(len(self.x5(rep)), 1)
+
+    def test_exactly_one_percent_passes_and_one_more_fails(self):
+        counts = [300, 1220, 1083, 477]
+        rep, _ = self.report_of(lagged={("baseline", j) for j in range(3)}, counts=counts)
+        self.assertEqual(self.x5(rep), [])
+        self.assertEqual(rep["stages"]["cycle"]["lag"]["baseline"]["fraction"], 0.01)
+        rep, _ = self.report_of(lagged={("baseline", j) for j in range(4)}, counts=counts)
+        self.assertIn("X5 cycle/baseline", self.x5(rep)[0])
+
+    def test_late_sends_inside_the_latency_warm_up_still_count(self):
+        # The first 15 s of the baseline are left out of its latency, but X5 is over the whole stage.
+        rep, _ = self.report_of(lagged={("baseline", j) for j in range(5)})
+        self.assertTrue(all(fixtures.S2_CYCLE[0][3] * j // 286 < 15_000 for j in range(5)))
+        self.assertIn("X5 cycle/baseline", self.x5(rep)[0])
+
+    def test_late_rejected_sends_count_and_unsent_rows_do_not(self):
+        late = {("overload", j) for j in range(12)}
+        rep, _ = self.report_of(lagged=late, outcome=lambda k: "429" if k in late else "done")
+        self.assertIn("X5 cycle/overload: 12 of 1083", self.x5(rep)[0])
+        # 3 late of 250 sent is 1.2%; counting the 50 unsent rows would make it exactly 1% and pass.
+        rep, _ = self.report_of(lagged={("baseline", j) for j in range(3)}, unsent={("baseline", j) for j in range(250, 300)},
+                                counts=[300, 1220, 1083, 477])
+        self.assertIn("3 of 250", self.x5(rep)[0])
+
+
+class Clocks(unittest.TestCase):
+    """A sent row without its intended or send instant cannot be scored, which is neither on time nor an observed breach."""
+
+    def cycle_with(self, mutate):
+        tmp = tempfile.mkdtemp()
+        rows = fixtures.lag_cycle(f"{tmp}/cycle")
+        mutate(rows)
+        fixtures.write_stage(f"{tmp}/cycle2", [(n, r, a, b) for n, r, a, b, _ in fixtures.S2_CYCLE], rows)
+        os.rename(f"{tmp}/cycle", f"{tmp}/cycle-unmutated")
+        os.rename(f"{tmp}/cycle2", f"{tmp}/cycle")
+        import shutil
+
+        shutil.rmtree(f"{tmp}/cycle-unmutated")
+        return tmp
+
+    def assert_not_scorable(self, tmp, row_index, field):
+        for cmd, target in (("report", tmp), ("cycle", f"{tmp}/cycle")):
+            p = cli(cmd, CONTRACT, target)
+            with self.subTest(cmd=cmd):
+                self.assertNotIn("Traceback", p.stderr)
+                self.assertEqual(p.returncode, 2, p.stdout[-300:] + p.stderr[-300:])
+                self.assertIn("not scorable", (p.stdout + p.stderr).lower())
+                self.assertIn(f"row {row_index}", p.stdout + p.stderr)
+        os.remove(f"{tmp}/report.json")
+        os.remove(f"{tmp}/report.txt")
+        rep = A.report(C, tmp)
+        self.assertEqual(rep["verdict"], "not scorable", rep["exclusions"])
+        self.assertFalse(rep["included_by_x3_x5"])
+        self.assertEqual([e for e in rep["exclusions"] if e.startswith("X5")], [])
+        self.assertTrue(any(f"row {row_index}" in n and field in n and "cycle/baseline" in n for n in rep["not_scorable"]), rep["not_scorable"])
+
+    def test_missing_intended_instant(self):
+        self.assert_not_scorable(self.cycle_with(lambda rows: rows[7]["clock"].pop("intendedNanos")), 7, "intendedNanos")
+
+    def test_missing_send_instant(self):
+        self.assert_not_scorable(self.cycle_with(lambda rows: rows[8]["clock"].pop("sendNanos")), 8, "sendNanos")
+
+    def test_missing_clock(self):
+        self.assert_not_scorable(self.cycle_with(lambda rows: rows[9].pop("clock")), 9, "clock")
+
+    def test_a_rung_with_a_missing_clock_is_not_scored(self):
+        tmp = tempfile.mkdtemp()
+        rows = fixtures.rung(f"{tmp}/rung-01", 5)
+        rows[4]["clock"].pop("sendNanos")
+        import shutil
+
+        shutil.rmtree(f"{tmp}/rung-01")
+        fixtures.write_stage(f"{tmp}/rung-01", [("rung", 5, 0, 60_000)], rows)
+        p = cli("rung", CONTRACT, f"{tmp}/rung-01")
+        self.assertEqual(p.returncode, 2, p.stdout[-300:] + p.stderr[-300:])
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIn("row 4", p.stderr)
+
+    def test_a_real_zero_lag_and_unsent_rows_without_instants_are_valid(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle", lagged={("baseline", j) for j in range(286)}, lag_ns=0, unsent={("recovery", 3)})
+        rep = A.report(C, tmp)
+        self.assertEqual(rep["not_scorable"], [])
+        self.assertEqual(rep["verdict"], "included")
+        self.assertEqual(rep["stages"]["cycle"]["lag"]["recovery"]["sent"], 476)
+
+
+def probe(ok, completion=16, status=200, terminated=True, kind=None):
+    p = {"sentMs": 1.0, "returnedMs": 2.0, "endMs": 2.0, "httpStatus": status, "streamTerminated": terminated,
+         "promptTokens": 512 if status == 200 else 0, "completionTokens": completion, "ok": ok}
+    if status == 200:
+        p["finishReason"] = "length"
+    if kind:
+        p["errorKind"] = kind
+    return p
+
+
+class TokenContract(unittest.TestCase):
+    """The expected lengths are the contract's workload, 512/128 and 512/16 on a probe, never what the recording declares."""
+
+    def test_meta_and_rows_both_at_64_tokens_are_excluded(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.cycle(f"{tmp}/cycle", tokens=lambda i: (512, 64))
+        with open(f"{tmp}/cycle/meta.json") as f:
+            meta = json.load(f)
+        meta["outputTokens"] = 64
+        with open(f"{tmp}/cycle/meta.json", "w") as f:
+            json.dump(meta, f)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X3 cycle") for e in rep["exclusions"]), rep["exclusions"])
+        # The declared length is a property of the recording and is reported apart from the rows that broke the contract.
+        self.assertTrue(any("cycle" in m and "64" in m and "128" in m for m in rep["declared_mismatches"]), rep)
+        self.assertFalse(any("declares" in e for e in rep["exclusions"]))
+        self.assertEqual(rep["verdict"], "excluded")
+        p = cli("cycle", CONTRACT, f"{tmp}/cycle")
+        self.assertEqual(p.returncode, 2, p.stdout[-300:])
+        self.assertIn("declares", p.stderr)
+
+    def test_a_rung_declaring_64_tokens_is_not_judged(self):
+        tmp = tempfile.mkdtemp()
+        rng_rows = fixtures.rung(f"{tmp}/a/rung-01", 5)
+        rows = [fixtures.row(r["index"], "rung", r["scheduledOffsetMs"], completion=64) for r in rng_rows]
+        fixtures.write_stage(f"{tmp}/rung-01", [("rung", 5, 0, 60_000)], rows, output_tokens=64)
+        p = cli("rung", CONTRACT, f"{tmp}/rung-01")
+        self.assertEqual(p.returncode, 2, p.stdout[-300:])
+
+    def test_usage_false_on_normal_counts_is_a_contract_break(self):
+        r = fixtures.row(0, "x", 0, usage=False)
+        self.assertEqual(A.classify(r, C, 128), ("failed", "200", "contract"))
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle")
+        with open(f"{tmp}/cycle/raw.jsonl") as f:
+            rows = [json.loads(line) for line in f]
+        rows[40]["engineUsageReported"] = False
+        with open(f"{tmp}/cycle/raw.jsonl", "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X3 cycle") and "rows [40]" in e for e in rep["exclusions"]), rep["exclusions"])
+
+    def test_a_missing_usage_flag_is_unknown_not_false(self):
+        r = fixtures.row(0, "x", 0, usage=None)
+        self.assertEqual(A.classify(r, C, 128), ("completed", "200", "done"))
+        led = A.ledger([r, fixtures.row(1, "x", 1)], C, 128)
+        self.assertEqual(led["usage_unknown"], 1)
+
+    def test_a_normal_row_and_a_normal_probe_pass(self):
+        self.assertEqual(A.classify(fixtures.row(0, "x", 0), C, 128), ("completed", "200", "done"))
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, probes=[probe(False, completion=0, status=0, terminated=False, kind="transport"), probe(True)])
+        rep = A.report(C, tmp)
+        self.assertEqual([e for e in rep["exclusions"] if e.startswith("X3")], [])
+
+    def test_a_probe_marked_ok_with_the_wrong_length_is_excluded(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, probes=[probe(True, completion=15)])
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X3 restart-1.json") for e in rep["exclusions"]), rep["exclusions"])
+
+
+class Rescore(unittest.TestCase):
+    """Rescoring rebuilds every verdict from raw into a new directory and leaves the session's evidence byte-identical."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.res = f"{self.tmp}/results"
+        fixtures.results_dir(self.res)
+        store_pilot(self.res)
+        with open(f"{self.res}/report.json", "w") as f:
+            f.write('{"original": true}\n')
+        with open(f"{self.res}/report.txt", "w") as f:
+            f.write("the original report\n")
+
+    def test_writes_a_new_directory_and_changes_nothing_it_read(self):
+        before = tree_hashes(self.tmp)
+        out = f"{self.tmp}/rescored"
+        p = cli("rescore", CONTRACT, self.res, out)
+        self.assertIn(p.returncode, (0, 3), p.stdout[-300:] + p.stderr[-300:])
+        self.assertEqual(tree_hashes(self.res), before_results(before))
+        with open(f"{out}/report.json") as f:
+            rep = json.load(f)
+        prov = rep["provenance"]
+        self.assertEqual(prov["scorer_version"], A.SCORER_VERSION)
+        self.assertEqual(prov["contract"], "a10g-capacity-673-v1")
+        hashes = tree_hashes(self.res)
+        self.assertEqual(prov["inputs"]["cycle/raw.jsonl"], hashes["cycle/raw.jsonl"])
+        self.assertEqual(prov["inputs"]["pilot/rung-02/raw.jsonl"], hashes["pilot/rung-02/raw.jsonl"])
+        self.assertEqual(prov["inputs"]["restart-1.json"], hashes["restart-1.json"])
+        self.assertEqual(prov["original_reports"]["report.json"], hashes["report.json"])
+        self.assertTrue(os.path.isfile(f"{out}/report.txt"))
+
+    def test_refuses_to_write_inside_the_results_or_into_a_used_directory(self):
+        before = tree_hashes(self.res)
+        p = cli("rescore", CONTRACT, self.res, f"{self.res}/rescored")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("inside the results", p.stderr)
+        used = f"{self.tmp}/used"
+        os.makedirs(used)
+        open(f"{used}/x", "w").close()
+        p = cli("rescore", CONTRACT, self.res, used)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("not empty", p.stderr)
+        self.assertEqual(tree_hashes(self.res), before)
+
+    def test_report_does_not_overwrite_an_existing_report(self):
+        before = tree_hashes(self.res)
+        p = cli("report", CONTRACT, self.res)
+        self.assertEqual(p.returncode, 2, p.stdout[-200:])
+        self.assertEqual(tree_hashes(self.res), before)
+
+    def test_the_plan_is_rebuilt_from_raw_not_read_back(self):
+        with open(f"{self.res}/pilot/cycle-plan.json") as f:
+            stored = json.load(f)
+        with open(f"{self.res}/pilot/cycle-plan.json", "w") as f:
+            json.dump(dict(stored, r_sat=99, status="tampered"), f)
+        with open(f"{self.res}/pilot/rung-02.verdict.json") as f:
+            v2 = json.load(f)
+        with open(f"{self.res}/pilot/rung-02.verdict.json", "w") as f:
+            json.dump(dict(v2, stable=True), f)
+        out = f"{self.tmp}/rescored"
+        cli("rescore", CONTRACT, self.res, out)
+        with open(f"{out}/report.json") as f:
+            rep = json.load(f)
+        self.assertEqual((rep["plan"]["status"], rep["plan"]["r_sat"], rep["plan"]["r_over"]), ("saturated", 3, 4.5))
+        self.assertIn("r_sat", rep["plan_check"]["stored_plan_differs"])
+        self.assertEqual(rep["plan_check"]["stored_verdicts_differ"], ["rung-02"])
+        self.assertEqual(rep["plan_check"]["cycle_rates_run"], {"baseline": 1.5, "saturation": 3, "overload": 4.5, "recovery": 1.5})
+        self.assertTrue(rep["plan_check"]["cycle_matches_plan"])
+
+
+def before_results(before):
+    return {k[len("results/"):]: v for k, v in before.items() if k.startswith("results/")}
+
+
+class Evidence(unittest.TestCase):
+    """The v1 contract and the scorer each session ran are the bytes the session's manifest recorded."""
+
+    def test_deployed_kits_and_original_results_are_unchanged(self):
+        runs = os.path.join(HERE, "..", "runs")
+        for s in ("s2", "s3"):
+            with self.subTest(session=s):
+                with open(os.path.join(runs, s, "kit-manifest.sha256")) as f:
+                    manifest = dict(reversed(line.split()) for line in f if line.strip())
+                deployed = tree_hashes(os.path.join(runs, s, "in", "kit"))
+                self.assertEqual({f"./{k}": v for k, v in deployed.items()}, manifest)
+                with open(os.path.join(runs, s, "run", "results", "SHA256SUMS")) as f:
+                    sums = dict(reversed(line.split()) for line in f if line.strip())
+                results = tree_hashes(os.path.join(runs, s, "run", "results"))
+                for path, digest in sums.items():
+                    self.assertEqual(results[path[2:]], digest, path)
+                self.assertEqual(manifest["./contract.json"], tree_hashes(os.path.join(HERE, "..", "kit"))["contract.json"])
+
+
 class Contract(unittest.TestCase):
     def test_document_and_json_agree_on_every_threshold(self):
         with open(os.path.join(HERE, "..", "CONTRACT.md")) as f:
