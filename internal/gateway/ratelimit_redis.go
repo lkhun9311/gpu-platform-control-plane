@@ -166,6 +166,9 @@ type redisLimiter struct {
 	down atomic.Bool
 	// cooldown is redisBreakerCooldown, a field so a test can prove the breaker without waiting a second per case.
 	cooldown time.Duration
+	// betweenReads runs between the breaker check and the failure count Decide reads before calling Redis.
+	// It is nil outside tests, which use it to land a failure between the two reads.
+	betweenReads func()
 }
 
 // newRedisLimiter builds the limiter without contacting Redis, because under the local policy a gateway that starts
@@ -214,6 +217,9 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 	}
 	if time.Now().UnixNano() < l.openUntil.Load() {
 		return l.degraded(tenant, rl)
+	}
+	if l.betweenReads != nil {
+		l.betweenReads()
 	}
 	// Read before the call, so a failure that lands while this call is in flight is newer than it.
 	epoch := l.trips.Load()

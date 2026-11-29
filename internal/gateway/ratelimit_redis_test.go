@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -70,8 +71,10 @@ type switchProxy struct {
 	target string
 	cut    atomic.Bool
 	delay  atomic.Int64
-	mu     sync.Mutex
-	conns  map[net.Conn]struct{}
+	// held counts replies the delay is holding now, so a test can wait until a call is in flight rather than sleep.
+	held  atomic.Int32
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
 }
 
 func newSwitchProxy(target string) *switchProxy {
@@ -114,7 +117,9 @@ func (p *switchProxy) reply(c, up net.Conn) {
 	for {
 		n, err := up.Read(buf)
 		if n > 0 {
+			p.held.Add(1)
 			time.Sleep(time.Duration(p.delay.Load()))
+			p.held.Add(-1)
 			if _, werr := c.Write(buf[:n]); werr != nil {
 				return
 			}
@@ -512,14 +517,18 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(1.0))
 
+		// Counted from before A, so A answering from Redis and not from the failure policy is asserted, not assumed.
+		errorsBefore := testutil.ToFloat64(redisErrors)
+		degradedBefore := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
+
 		proxy.delay.Store(int64(500 * time.Millisecond))
 		aDone := make(chan error, 1)
 		go func() {
 			_, _, err := l.Decide(logCtx, "t", rl)
 			aDone <- err
 		}()
-		// A is in flight on the warm connection; its reply is held for the delay.
-		time.Sleep(100 * time.Millisecond)
+		// A is in flight on the warm connection once Redis has answered and the proxy holds the reply.
+		Eventually(proxy.held.Load, "2s", "5ms").Should(Equal(int32(1)), "A never reached Redis")
 
 		// B finds no idle connection, dials, and the proxy closes the new connection: a real failure, A untouched.
 		proxy.cut.Store(true)
@@ -531,13 +540,14 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 		proxy.cut.Store(false)
 
 		Eventually(aDone, "3s").Should(Receive(BeNil()), "A did not answer late")
+		Expect(testutil.ToFloat64(redisErrors)-errorsBefore).To(Equal(1.0), "a call other than B failed")
+		Expect(testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))-degradedBefore).
+			To(Equal(1.0), "A was decided by the failure policy, so no late success happened")
 
-		degradedBefore := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
 		_, _, err = l.Decide(logCtx, "t", rl)
 		Expect(err).NotTo(HaveOccurred())
-		degradedAfter := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
-		Expect(degradedAfter-degradedBefore).
-			To(Equal(1.0), "C was not decided by the failure policy, so the breaker did not hold")
+		Expect(testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))-degradedBefore).
+			To(Equal(2.0), "C was not decided by the failure policy, so the breaker did not hold")
 
 		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(0.0),
 			"the gauge reports Redis available while the breaker keeps requests off it")
@@ -553,6 +563,32 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 		}
 		Expect(failed).To(Equal(1), "the outage was not logged once on the way in")
 		Expect(answered).To(BeZero(), "the log says the shared budget is in force while the breaker is open")
+	})
+
+	// A call that passed the breaker check just before a failure must not count as a call that began after it.
+	// The failure lands between the breaker check and the failure count Decide reads, the window a reader of only
+	// the count would miss.
+	// Mutation that turns this red: read the failure count after the breaker check, or advance the count before
+	// opening the breaker, so the call carries the new count past a closed breaker and its success ends the outage.
+	It("does not let a call that passed the breaker before a failure end the outage", func() {
+		l := newTestRedisLimiter(redisAddr, uniquePrefix(), RedisFailureLocal, time.Second)
+		l.cooldown = time.Minute
+		rl := &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 6000, Burst: 1000}
+		_, _, err := l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+
+		var once sync.Once
+		l.betweenReads = func() { once.Do(func() { l.trip(ctx, errors.New("injected failure")) }) }
+		_, _, err = l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(0.0),
+			"the gauge reports Redis available while the breaker keeps requests off it")
+		Expect(l.down.Load()).To(BeTrue(), "a call that passed the breaker before the failure ended the outage")
+
+		before := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
+		_, _, err = l.Decide(ctx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal))) - before).To(Equal(1.0))
 	})
 
 	// The series docs/05 and the design page name are the ones /metrics serves.
