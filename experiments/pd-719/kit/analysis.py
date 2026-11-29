@@ -28,16 +28,19 @@ def median(xs):
 
 
 def completed(row, prompt_len, out_len):
+    """The contract's completion: HTTP 200, [DONE], no in-band error, the registered token counts and finish reason length."""
     u = row.get("usage") or {}
     return (row.get("status") == 200 and row.get("done") and not row.get("error")
-            and u.get("prompt_tokens") == prompt_len and u.get("completion_tokens") == out_len)
+            and u.get("prompt_tokens") == prompt_len and u.get("completion_tokens") == out_len
+            and row.get("finish_reason") == "length")
 
 
 def contract_broken(row, prompt_len, out_len):
-    """A row that ended like a success but carries other token counts: the contract's X3 condition."""
+    """A row that ended like a success but carries other token counts or finish reason: the contract's X3 condition."""
     u = row.get("usage") or {}
     return (row.get("status") == 200 and row.get("done") and not row.get("error")
-            and (u.get("prompt_tokens") != prompt_len or u.get("completion_tokens") != out_len))
+            and (u.get("prompt_tokens") != prompt_len or u.get("completion_tokens") != out_len
+                 or row.get("finish_reason") != "length"))
 
 
 def ttft(row):
@@ -49,7 +52,7 @@ def ttft(row):
 def tpot(row):
     u = row.get("usage") or {}
     n = u.get("completion_tokens") or 0
-    if n < 2 or row.get("last_frame_t") is None:
+    if n < 2 or row.get("last_frame_t") is None or row.get("first_frame_t") is None:
         return None
     return (row["last_frame_t"] - row["first_frame_t"]) / (n - 1)
 
@@ -67,7 +70,9 @@ def summarize_cell(cell, slo=None, price_per_h=None, prompt_len=4096, out_len=25
     failed = sent - len(done) - rejected
     broken = sum(1 for r in ev if contract_broken(r, prompt_len, out_len))
     lagged = sum(1 for r in ev if r.get("lag_s") is not None and r["lag_s"] > MAX_LAG_S)
-    ttfts = [ttft(r) for r in done]
+    # A completed row with no content frame has no latency; it is counted and makes the cell invalid, never imputed.
+    no_frame = sum(1 for r in done if ttft(r) is None)
+    ttfts = [t for t in (ttft(r) for r in done) if t is not None]
     gaps = [r["worst_gap_s"] for r in done if r.get("worst_gap_s") is not None]
     tpots = [t for t in (tpot(r) for r in done) if t is not None]
     timeouts = [r for r in ev if r.get("error_kind") == "timeout"]
@@ -90,14 +95,15 @@ def summarize_cell(cell, slo=None, price_per_h=None, prompt_len=4096, out_len=25
     s2 = s["ttft_p99"] is not None and s["ttft_p99"] <= S2_P99_TTFT_S
     third = win / 3.0
     w0 = cell["warmup_s"]
-    first = [ttft(r) for r in done if r["offset"] < w0 + third]
-    last = [ttft(r) for r in done if r["offset"] >= w0 + 2 * third]
+    first = [t for t in (ttft(r) for r in done if r["offset"] < w0 + third) if t is not None]
+    last = [t for t in (ttft(r) for r in done if r["offset"] >= w0 + 2 * third) if t is not None]
     s3 = bool(first) and bool(last) and median(last) <= 2.0 * median(first) + 0.100
     s.update({"S1": s1, "S2": s2, "S3": s3, "stable": bool(s1 and s2 and s3 and unsent == 0)})
     out_tokens = sum(r["usage"]["completion_tokens"] for r in done)
     s["output_tok_s"] = out_tokens / win
     if slo:
-        good = [r for r in done if ttft(r) <= slo["ttft_s"] and tpot(r) is not None and tpot(r) <= slo["tpot_s"]]
+        good = [r for r in done if ttft(r) is not None and ttft(r) <= slo["ttft_s"]
+                and tpot(r) is not None and tpot(r) <= slo["tpot_s"]]
         s["goodput"] = len(good) / win
         slo_tokens = sum(r["usage"]["completion_tokens"] for r in good)
     else:
@@ -116,6 +122,8 @@ def summarize_cell(cell, slo=None, price_per_h=None, prompt_len=4096, out_len=25
         validity.append(f"{unsent} planned request(s) never sent")
     if broken:
         validity.append(f"{broken} completed-looking row(s) broke the token contract")
+    if no_frame:
+        validity.append(f"{no_frame} completed row(s) have no content frame to time")
     if sent and lagged / sent > MAX_LAGGED:
         validity.append(f"{lagged} of {sent} sent more than 100 ms late")
     if cell.get("drain_ok") is False:
@@ -147,6 +155,10 @@ def pd_accounting(cell, ev, t_cost):
     xs, bs, n, failed, expired = 0.0, 0.0, 0.0, 0.0, 0.0
     seen = False
     for name, d in (cell.get("deltas") or {}).items():
+        if name.startswith("producer"):
+            # vLLM 0.34.0 counts KV that expired before decode read it on the prefill instance.
+            expired += d.get("nixl_expired") or 0
+            continue
         if not name.startswith("consumer"):
             continue
         h = d["hists"].get("vllm:nixl_xfer_time_seconds")
@@ -159,12 +171,12 @@ def pd_accounting(cell, ev, t_cost):
             out["xfer_p50_bound_s"] = hist_quantile_bound(h, 0.5)
             out["xfer_p99_bound_s"] = hist_quantile_bound(h, 0.99)
         failed += d.get("nixl_failed") or 0
-        expired += d.get("nixl_expired") or 0
     out["nixl"] = None if not seen else {
         "transfers": n, "bytes": bs, "time_s": xs, "failed": failed, "expired": expired,
         "per_transfer_bytes": (bs / n) if n else None,
         "per_transfer_rate_Bps": (bs / xs) if xs else None,
-        "wall_volume_Bps": (bs / t_cost) if t_cost else None}
+        # The byte delta spans the snapshots before and after the cell, warm-up included, so it is divided by that interval.
+        "wall_volume_Bps": (bs / cell["snap_interval_s"]) if cell.get("snap_interval_s") else None}
     return out
 
 
@@ -196,11 +208,18 @@ def gate_word(rows, ref_ids, deltas, producer, n_expected):
              "local_tokens": loc, "failed_transfers": failed}
     if why or failed:
         return "REMOTE TRANSFER FAILED", facts
-    if h is None or hb is None or ext is None or loc is None:
+    if ext is None or loc is None:
         return "NOT CONFIRMABLE", facts
     total = ext + loc
-    if h["count"] < n_expected or hb["sum"] < n_expected * 4096 * 36864 or not total or ext / total < 0.99:
+    # Local compute is independent evidence that the remote path was not used; empty NIXL telemetry alone is not.
+    if total and loc / total > 0.01:
         return "REMOTE TRANSFER FAILED", facts
+    if not total or h is None or hb is None:
+        return "NOT CONFIRMABLE", facts
+    # vLLM creates the per-engine NIXL histograms at start and records nothing when a handle has no telemetry, so a short
+    # count is unconfirmed, not a failure.
+    if h["count"] < n_expected or hb["sum"] < n_expected * 4096 * 36864:
+        return "NOT CONFIRMABLE", facts
     if match < 7:
         return "OUTPUT MISMATCH", facts
     return "PASSED", facts
@@ -226,7 +245,10 @@ def knee(rungs):
     """(last passing rate, first failing rate) of an ascending ladder that stops at its first failure; None if unbracketed."""
     last_pass = None
     for r in rungs:
-        if r["stable"] and r["valid"]:
+        if not r["valid"]:
+            # Only a valid, unstable rung is an engine failure; an invalid one is the apparatus's and brackets nothing.
+            return None
+        if r["stable"]:
             last_pass = r["rate"]
         else:
             return (last_pass, r["rate"]) if last_pass is not None else None
@@ -313,7 +335,13 @@ def r2(diffs_s):
 
 
 def r4_seed(pd_rates, agg_rates):
-    """One seed's comparison; each argument is [(rate, passed)] over the block's three rates, in ascending rate order."""
+    """One seed's comparison; each argument is [(rate, passed)] over the block's three rates, in ascending rate order.
+
+    passed is None where the cell is missing, invalid or unpaired, and then the seed is INELIGIBLE, never a loss.
+    """
+    if any(p is None for _, p in pd_rates + agg_rates):
+        return "INELIGIBLE"
+
     def last(rs):
         passes = [p for _, p in rs]
         for i in range(1, len(passes)):
