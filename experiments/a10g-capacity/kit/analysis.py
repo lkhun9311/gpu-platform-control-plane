@@ -646,7 +646,7 @@ def render(rep):
     over = "overload" if rep.get("plan", {}).get("overload_is_overload") else "higher-rate stage (not established as overload)"
     if "plan" in rep:
         p = rep["plan"]
-        out.append(f"pilot (rebuilt from raw): {p.get('status')}, R_sat {p.get('r_sat')}, first unstable {p.get('first_unstable')}")
+        out.append(f"pilot: {p.get('status')}, R_sat {p.get('r_sat')}, first unstable {p.get('first_unstable')} (rebuilt from raw)")
     pc = rep.get("plan_check", {})
     if pc:
         out.append(
