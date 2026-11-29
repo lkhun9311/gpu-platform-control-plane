@@ -38,6 +38,15 @@ class Session:
         os.makedirs(os.path.join(self.out, "cells"), exist_ok=True)
         self.log_f = open(os.path.join(self.out, "plan.log"), "a", buffering=1)
         self.record = {"stage": a.stage, "mode": a.mode, "seed": a.seed, "started": self.t0, "steps": []}
+        self.smi = None
+        # Every started group, so an exception anywhere still releases the GPUs and ports (Group.stop is idempotent).
+        self.live = []
+        if a.mode == "gpu":
+            # GPU utilization, memory and PCIe throughput at 1 Hz for the whole session, as the design's apparatus lists.
+            # dmon's t group is PCIe rx and tx in MB/s, the only per-second bus figure nvidia-smi gives.
+            self.smi = subprocess.Popen(["nvidia-smi", "dmon", "-s", "umt", "-d", "1", "-o", "T"],
+                                        stdout=open(os.path.join(self.out, "nvidia-smi-dmon.txt"), "a"),
+                                        stderr=subprocess.STDOUT)
         if a.mode == "offline":
             # Shorter windows so the rehearsal finishes in minutes; the 150-arrival rule is kept, so p99s still exist.
             workloads.MIN_WINDOW_S = a.offline_window_s
@@ -66,6 +75,7 @@ class Session:
         if not r["ok"]:
             g.stop()
             return None
+        self.live.append(g)
         return g
 
     # ------------------------------------------------------------ the proxy
@@ -107,13 +117,20 @@ class Session:
         return {k: metrics.snapshot(metrics.scrape(hp)) for k, hp in g.by_name().items()}
 
     def drained(self, g, wait_s=30):
+        """True only when every engine answered with both gauges present and zero; a missing gauge is unknown, not idle."""
         t = time.time()
         while time.time() - t < wait_s:
-            busy = 0
+            ok = True
             for hp in g.hostports():
-                gg = metrics.gauges(metrics.scrape(hp))
-                busy += (gg["running"] or 0) + (gg["waiting"] or 0)
-            if busy == 0:
+                try:
+                    gg = metrics.gauges(metrics.scrape(hp))
+                except OSError:
+                    ok = False
+                    break
+                if gg["running"] is None or gg["waiting"] is None or gg["running"] + gg["waiting"] != 0:
+                    ok = False
+                    break
+            if ok:
                 return True
             time.sleep(1)
         return False
@@ -140,8 +157,11 @@ class Session:
 
     def idle_probe(self, g, arm, tag):
         rows, deltas, _ = self.sequential(g, f"probe-{tag}", arm, workloads.probe_prompts(tag))
-        t = [analysis.ttft(r) for r in rows if r.get("status") == 200 and r.get("done")]
-        res = {"arm": arm, "n": len(t), "ttft_p50_s": analysis.median(t), "ttfts": t,
+        ok = [r for r in rows if analysis.completed(r, 4096, workloads.PROBE_OUTPUT) and analysis.ttft(r) is not None]
+        t = [analysis.ttft(r) for r in ok]
+        # R2 admits a session only with all 20 probe requests contract-valid and timed, in both arms.
+        valid = len(ok) == workloads.PROBE_PROMPTS
+        res = {"arm": arm, "n": len(t), "valid": valid, "ttft_p50_s": analysis.median(t) if valid else None, "ttfts": t,
                "errors": [r.get("error") for r in rows if r.get("error")]}
         self.save(f"probe-{tag}", {"summary": res, "rows": rows, "deltas": deltas})
         self.log(f"idle probe {arm}: TTFT p50 {res['ttft_p50_s']} n={res['n']}")
@@ -161,11 +181,13 @@ class Session:
         return word, [f for _, f in per]
 
     def cell(self, g, arm, block, rate, seed):
+        """One W2 cell; the snapshot interval is kept so a byte delta is divided by the time it was counted over."""
         mode = "agg" if arm.startswith("AGG") else "pd"
         sched = workloads.cell(rate, seed, f"W2{block}")
         cid = f"{arm}-r{rate:g}-s{seed}"
         drain_ok = self.drained(g)
         before = self.snaps(g)
+        t_before = time.time()
         p, logp = self.proxy(cid, **self.proxy_args(g, arm))
         sp = os.path.join(self.out, "cells", f"{cid}.samples.jsonl")
         sm = metrics.Sampler(g.by_name(), sp).start()
@@ -175,12 +197,13 @@ class Session:
             sm.stop()
             self.stop_proxy(p)
         after = self.snaps(g)
+        t_after = time.time()
         for r in res["rows"]:
             r.pop("token_ids", None)
         cell = {"id": cid, "arm": arm, "block": block, "mode": mode, "rate": rate, "seed": seed,
                 "gpus": 2 if block == "A" else 4, "warmup_s": sched["warmup_s"], "window_s": sched["window_s"],
                 "schedule_hash": sched["schedule_hash"], "origin_abs": res["origin_abs"], "drain_ok": drain_ok,
-                "rows": res["rows"], "proxy": self.read_jsonl(logp),
+                "snap_interval_s": t_after - t_before, "rows": res["rows"], "proxy": self.read_jsonl(logp),
                 "deltas": {k: metrics.delta(before[k], after[k]) for k in after}}
         cell["summary"] = analysis.summarize_cell(cell, slo=self.slo)
         self.save(f"cells/{cid}", cell)
@@ -193,7 +216,17 @@ class Session:
         path = os.path.join(self.out, name + ".json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
-            json.dump(obj, f)
+            json.dump(metrics.jsonable(obj), f, allow_nan=False)
+
+    def setup_s(self):
+        """The setup run.sh measured on this instance (its status line), or the design's 300 s bound if larger or absent."""
+        try:
+            for ln in open(os.path.join(self.out, "status.txt")):
+                if ln.startswith("setup_s="):
+                    return max(300.0, float(ln.split("=")[1]))
+        except OSError:
+            pass
+        return 300.0
 
     def bound(self, rate):
         return 15 + workloads.WARMUP_S + workloads.window_s(rate) + TIMEOUT_S
@@ -209,11 +242,14 @@ class Session:
             return self.end("AGG group did not start")
         try:
             rows, _, _ = self.sequential(g, "slo", "AGG1", workloads.slo_prompts())
-            ok = [r for r in rows if analysis.completed(r, 4096, 256)]
+            ok = [r for r in rows if analysis.completed(r, 4096, 256) and analysis.ttft(r) is not None
+                  and analysis.tpot(r) is not None]
+            self.save("slo-rows", {"rows": rows})
+            # The SLOs are frozen from all 20 registered requests or not at all; a partial set would set them from survivors.
+            if len(ok) != len(rows):
+                return self.end(f"only {len(ok)} of {len(rows)} SLO requests completed with measurable TTFT and TPOT")
             t50 = analysis.median([analysis.ttft(r) for r in ok])
             p50 = analysis.median([analysis.tpot(r) for r in ok])
-            if t50 is None or p50 is None:
-                return self.end("the SLO requests did not complete")
             self.slo = {"ttft_s": ceil_to(3 * t50, 0.010), "tpot_s": ceil_to(2 * p50, 0.001), "ttft_p50_s": t50,
                         "tpot_p50_s": p50, "n": len(ok)}
             rec["slo"] = self.slo
@@ -237,16 +273,23 @@ class Session:
             g.stop()
         knees = {k: v["knee"] for k, v in rec["ladders"].items()}
         transport = "cuda"
-        g = self.group("PD11", "cuda")
-        word, facts = (self.gate(g, "PD11", rec["reference_token_ids"]) if g else ("NOT STARTED", []))
-        rec["gates"] = {"PD11 cuda": {"word": word, "facts": facts}}
-        if word != "PASSED":
-            if g:
+        rec["gates"] = {}
+        word, g = "NOT STARTED", None
+        for transport in ("cuda", "cpu"):
+            g = self.group("PD11", transport)
+            if g is None:
+                rec["gates"][f"PD11 {transport}"] = {"word": "NOT STARTED", "facts": []}
+                continue
+            try:
+                word, facts = self.gate(g, f"PD11-{transport}", rec["reference_token_ids"])
+            except Exception:
                 g.stop()
-            transport = "cpu"
-            g = self.group("PD11", "cpu")
-            word, facts = (self.gate(g, "PD11", rec["reference_token_ids"]) if g else ("NOT STARTED", []))
-            rec["gates"]["PD11 cpu"] = {"word": word, "facts": facts}
+                raise
+            rec["gates"][f"PD11 {transport}"] = {"word": word, "facts": facts}
+            if word == "PASSED":
+                break
+            g.stop()
+            g = None
         rec["transport"] = transport if word == "PASSED" else None
         try:
             if word == "PASSED":
@@ -261,14 +304,14 @@ class Session:
         if transport == "cuda" and word == "PASSED" and self.left() > 600:
             g = self.group("PD31", "cuda")
             try:
-                w31, f31 = self.gate(g, "PD31", rec["reference_token_ids"]) if g else ("NOT STARTED", [])
+                w31, f31 = self.gate(g, "PD31-cuda", rec["reference_token_ids"]) if g else ("NOT STARTED", [])
                 rec["gates"]["PD31 cuda"] = {"word": w31, "facts": f31}
                 if w31 == "PASSED" and knees.get("AGG4"):
                     rec["pd31_rung"] = self.cell(g, "PD31", "B", knees["AGG4"][0], 900)["summary"]
             finally:
                 if g:
                     g.stop()
-        rec["go"] = go_rules(rec)
+        rec["go"] = go_rules(rec, self.setup_s(), self.bound)
         return self.end(None)
 
     def transfer_probe(self, g):
@@ -296,6 +339,14 @@ class Session:
             random.Random(f"order:{seed}:{b}").shuffle(rs)
             rates[b] = rs
         rec["rates_in_order"] = rates
+        # Whole blocks are chosen against the time left before any group starts, so no arm runs a rate its pair cannot.
+        def need(bs):
+            return 3 * 150 + 120 + sum(2 * self.bound(x) for b in bs for x in rates[b])
+        if need(blocks) > self.left() and "B" in blocks:
+            rec.setdefault("skipped", []).append(f"block B: {need(blocks):.0f} s needed, {self.left():.0f} s left")
+            del blocks["B"]
+        if need(blocks) > self.left():
+            return self.end(f"{need(blocks):.0f} s needed for block A, {self.left():.0f} s left")
         for name in ORDER[seed]:
             arms = {"AGG": [("AGG2", "A"), ("AGG4", "B")], "PD11": [("PD11", "A")], "PD31": [("PD31", "B")]}[name]
             arms = [(a, b) for a, b in arms if b in blocks]
@@ -309,7 +360,7 @@ class Session:
                 if name == "AGG":
                     rec["probe_agg"] = self.idle_probe(g, "AGG1", "agg")
                 else:
-                    word, facts = self.gate(g, name, reg["reference_token_ids"])
+                    word, facts = self.gate(g, f"{name}-{reg['transport']}", reg["reference_token_ids"])
                     rec.setdefault("gates", {})[name] = {"word": word, "facts": facts}
                     if word != "PASSED":
                         rec.setdefault("skipped", []).append(f"{name}: gate {word}")
@@ -330,6 +381,8 @@ class Session:
         # What each engine's log says about its KV layout and UCX transport, read from the logs, never inferred.
         self.record["engine_logs"] = {os.path.basename(p): engines.log_facts(p)
                                       for p in sorted(glob.glob(os.path.join(self.out, "engine-*.log")))}
+        if self.smi:
+            self.smi.terminate()
         self.record["ended"] = time.time()
         self.record["stopped"] = why
         self.save(f"{self.a.stage}", self.record)
@@ -341,7 +394,7 @@ def ceil_to(x, step):
     return round(step * -(-x // step), 6)
 
 
-def go_rules(rec):
+def go_rules(rec, setup_s, bound, limit_s=3180):
     """The pilot's go/no-go per block, independently, as the third revision registers it."""
     out = {}
     knees = {k: v["knee"] for k, v in rec.get("ladders", {}).items()}
@@ -356,6 +409,31 @@ def go_rules(rec):
         if not knees.get(agg):
             reasons.append(f"{agg} knee not bracketed")
         out[b] = {"go": not reasons, "why_not": reasons, "knee": knees.get(agg)}
+    # The main session's printed schedule must end by 3,180 s; block B is the registered reduction, then nothing runs.
+    starts = [st.get("start_s", 0) for st in rec.get("steps", []) if str(st.get("step", "")).startswith("start")]
+    start_s = max([120.0] + starts)
+
+    def projected(blocks):
+        cells = 0.0
+        for b in blocks:
+            r, rf = out[b]["knee"]
+            cells += 2 * sum(bound(x) for x in (round(0.75 * r, 3), r, rf))
+        return setup_s + 3 * start_s + 120 + cells
+
+    goes = [b for b in ("A", "B") if out[b]["go"]]
+    proj = projected(goes)
+    if goes and proj > limit_s and "B" in goes:
+        out["B"]["go"] = False
+        out["B"]["why_not"].append(f"the main schedule with block B is {proj:.0f} s, over {limit_s} s")
+        goes = [b for b in goes if b != "B"]
+        proj = projected(goes)
+    if goes and proj > limit_s:
+        for b in goes:
+            out[b]["go"] = False
+            out[b]["why_not"].append(f"the main schedule is {proj:.0f} s, over {limit_s} s")
+        goes = []
+    out["projected_main_s"] = projected(goes) if goes else None
+    out["projection_inputs"] = {"setup_s": setup_s, "start_s": start_s, "gates_probes_s": 120, "limit_s": limit_s}
     return out
 
 
@@ -405,6 +483,9 @@ def main():
         import traceback
         traceback.print_exc()
         rc = s.end(f"{type(e).__name__}: {e}") or 1
+    finally:
+        for g in s.live:
+            g.stop()
     sys.exit(rc)
 
 

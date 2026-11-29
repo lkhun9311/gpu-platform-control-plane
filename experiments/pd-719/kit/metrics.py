@@ -58,7 +58,9 @@ def hist(p, name):
         if n == name + "_bucket":
             le = dict(lab).get("le")
             b[le] = b.get(le, 0.0) + v
-    buckets = sorted(((float("inf") if k == "+Inf" else float(k)), c) for k, c in b.items())
+    # The +Inf bucket keeps its Prometheus spelling, so every saved record is strict JSON (no bare Infinity).
+    buckets = [((k if k == "+Inf" else float(k)), c) for k, c in b.items()]
+    buckets.sort(key=lambda x: float("inf") if x[0] == "+Inf" else x[0])
     return {"count": count, "sum": total(p, name + "_sum") or 0.0, "buckets": buckets}
 
 
@@ -79,7 +81,7 @@ def hist_quantile_bound(h, q):
     for le, c in h["buckets"]:
         if c >= need:
             return le
-    return float("inf")
+    return "+Inf"
 
 
 def snapshot(text):
@@ -110,6 +112,17 @@ def delta(before, after):
         else:
             out[k] = v - before[k]
     return out
+
+
+def jsonable(x):
+    """A copy with every infinite or NaN float spelled as a string, for json.dump(..., allow_nan=False)."""
+    if isinstance(x, float) and (x != x or x in (float("inf"), float("-inf"))):
+        return "+Inf" if x > 0 else ("-Inf" if x < 0 else "NaN")
+    if isinstance(x, dict):
+        return {k: jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [jsonable(v) for v in x]
+    return x
 
 
 def scrape(hostport, timeout=3.0):

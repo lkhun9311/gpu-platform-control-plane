@@ -18,7 +18,8 @@ def row(i, offset, ttft=0.2, gap=0.03, n=256, status=200, done=True, kind=None, 
     r = {"rid": f"r{i}", "population": "eval" if offset >= 10 else "warmup", "offset": offset, "sent_abs": sent + offset,
          "sched_abs": sent + offset, "lag_s": 0.0, "status": status, "done": done, "error": kind, "error_kind": kind,
          "first_frame_t": sent + offset + ttft, "last_frame_t": sent + offset + ttft + 0.02 * (n - 1),
-         "worst_gap_s": gap, "usage": {"prompt_tokens": prompt, "completion_tokens": n}, "end_abs": sent + offset + 6}
+         "worst_gap_s": gap, "usage": {"prompt_tokens": prompt, "completion_tokens": n}, "end_abs": sent + offset + 6,
+         "finish_reason": "length"}
     if kind == "unsent":
         r.update(sent_abs=None, status=None, done=False, first_frame_t=None, usage=None)
     return r
@@ -58,6 +59,16 @@ class R4(unittest.TestCase):
         self.assertEqual(A.r4_seed([(1, True), (2, False), (3, True)], one), "NON-MONOTONE")
         self.assertEqual(A.r4(["higher", "higher", "NOT DECIDED"]), "PD HIGHER")
         self.assertEqual(A.r4(["higher", "lower", "equal"]), "NOT DECIDED")
+        # A missing or invalid cell makes the seed ineligible; it is never counted as P/D failing that rate.
+        self.assertEqual(A.r4_seed([(1, True), (2, None), (3, False)], one), "INELIGIBLE")
+        self.assertEqual(A.r4(["INELIGIBLE", "INELIGIBLE", "lower"]), "NOT DECIDED")
+
+    def test_knee_needs_a_valid_failing_rung(self):
+        ok = {"stable": True, "valid": True}
+        self.assertEqual(A.knee([dict(ok, rate=1), dict(ok, rate=2), {"rate": 3, "stable": False, "valid": True}]), (2, 3))
+        self.assertIsNone(A.knee([dict(ok, rate=1), {"rate": 2, "stable": True, "valid": False}]))
+        self.assertIsNone(A.knee([dict(ok, rate=1), dict(ok, rate=2)]))
+        self.assertIsNone(A.knee([{"rate": 1, "stable": False, "valid": True}]))
 
     def test_r2(self):
         self.assertEqual(A.r2([0.06, 0.07, 0.01]), "P/D ADDS 50 MS OR MORE AT IDLE")
@@ -113,6 +124,20 @@ class CellFigures(unittest.TestCase):
         self.assertAlmostEqual(s["cost_node_per_1m"], (3.34 + 0.0683) * 140 / 3600 / tokens * 1e6)
         self.assertAlmostEqual(s["cost_share_per_1m"], s["cost_node_per_1m"] / 2)
 
+    def test_finish_reason_is_part_of_the_contract(self):
+        rs = self.rows()
+        rs[7]["finish_reason"] = "stop"
+        s = A.summarize_cell(cell(rs))
+        self.assertEqual(s["contract_broken"], 1)
+        self.assertFalse(s["valid"])
+
+    def test_a_completed_row_without_frames_is_counted_not_crashed(self):
+        rs = self.rows()
+        rs[9]["first_frame_t"] = None
+        s = A.summarize_cell(cell(rs))
+        self.assertFalse(s["valid"])
+        self.assertIn("no content frame", " ".join(s["invalid_because"]))
+
     def test_timeout_bound_is_reported_apart(self):
         rs = self.rows()
         rs[3].update(status=200, done=False, error="t", error_kind="timeout", timeout_abs=rs[3]["last_frame_t"] + 4.0)
@@ -142,6 +167,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(A.gate_word(self.rows(good), ref, self.facts(ext=0, loc=8 * 4096), "p", 8)[0],
                          "REMOTE TRANSFER FAILED")
         self.assertEqual(A.gate_word(self.rows(good), ref, self.facts(failed=1), "p", 8)[0], "REMOTE TRANSFER FAILED")
+        # vLLM creates the NIXL histograms at start, so a present series with no observation is unconfirmed, not failed.
+        self.assertEqual(A.gate_word(self.rows(good), ref, self.facts(count=0, nbytes=0), "p", 8)[0], "NOT CONFIRMABLE")
         rows = self.rows(good)
         rows[0].update(status=502, error_kind="no_kv_params", error="no KV parameters")
         self.assertEqual(A.gate_word(rows, ref, self.facts(), "p", 8)[0], "REMOTE TRANSFER FAILED")
@@ -150,6 +177,14 @@ class Gate(unittest.TestCase):
         f = {"mismatched": ["gate-3"]}
         self.assertEqual(A.gate_group([("PASSED", f), ("PASSED", f), ("PASSED", f)]), "OUTPUT MISMATCH")
         self.assertEqual(A.gate_group([("PASSED", f), ("PASSED", {"mismatched": []})]), "PASSED")
+
+
+class Json(unittest.TestCase):
+    def test_infinite_values_are_spelled(self):
+        import json
+        import metrics as M
+        d = M.jsonable({"a": float("inf"), "b": [1.0, float("-inf")], "c": {"d": 2}})
+        self.assertEqual(json.loads(json.dumps(d, allow_nan=False)), {"a": "+Inf", "b": [1.0, "-Inf"], "c": {"d": 2}})
 
 
 class Workloads(unittest.TestCase):

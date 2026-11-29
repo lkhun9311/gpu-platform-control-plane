@@ -81,6 +81,12 @@ class Proxy:
             if self.mode == "agg":
                 return await self._agg(request, body, rec)
             return await self._pd(request, body, rec)
+        except asyncio.CancelledError:
+            # The client left (its 30 s deadline): the upstream request is closed with the handler, so an engine stops work
+            # a client no longer waits for, and the phase reached is recorded.
+            rec["cancelled"] = True
+            rec.setdefault("kind", "client_gone")
+            raise
         except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError) as e:
             rec["error"] = f"{type(e).__name__}: {e}"
             rec.setdefault("kind", "upstream")
@@ -157,7 +163,8 @@ def main():
     app.on_cleanup.append(px.stop)
     app.router.add_post("/v1/completions", px.completions)
     app.router.add_get("/health", lambda r: web.Response(text="ok"))
-    web.run_app(app, host="127.0.0.1", port=args.port, print=None, access_log=None)
+    # handler_cancellation cancels a handler whose client disconnected, which aiohttp 3.9+ does not do by default.
+    web.run_app(app, host="127.0.0.1", port=args.port, print=None, access_log=None, handler_cancellation=True)
 
 
 if __name__ == "__main__":

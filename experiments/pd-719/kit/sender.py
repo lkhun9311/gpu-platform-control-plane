@@ -59,7 +59,7 @@ def new_row(req, sched_abs):
     return {"rid": req["rid"], "population": req.get("population"), "max_tokens": req["max_tokens"],
             "prompt_len": len(req["prompt"]), "sched_abs": sched_abs, "sent_abs": None, "status": None,
             "first_frame_t": None, "last_frame_t": None, "frames": 0, "worst_gap_s": None, "done": False,
-            "usage": None, "token_ids": None, "error": None, "error_kind": None}
+            "usage": None, "token_ids": None, "finish_reason": None, "error": None, "error_kind": None}
 
 
 def read_stream(r, row, arm):
@@ -86,6 +86,8 @@ def read_stream(r, row, arm):
         if ev.get("error"):
             row["error"], row["error_kind"] = f"in-band error: {str(ev['error'])[:200]}", "error"
         for ch in ev.get("choices") or []:
+            if ch.get("finish_reason"):
+                row["finish_reason"] = ch["finish_reason"]
             if ch.get("text") or ch.get("token_ids"):
                 if row["first_frame_t"] is None:
                     row["first_frame_t"] = now
@@ -137,6 +139,7 @@ def one(pool, req, sched_abs, body, stream=True):
             row["first_frame_t"] = row["last_frame_t"] = time.time()
             ch = (d.get("choices") or [{}])[0]
             row["token_ids"] = ch.get("token_ids")
+            row["finish_reason"] = ch.get("finish_reason")
             u = d.get("usage") or {}
             row["usage"] = {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens")}
             healthy = True
