@@ -21,7 +21,8 @@ The routed Service is the one named after the `InferenceDeployment`, and the con
 The gateway drops such a deployment from the head and from fallback, and answers 404 when none is left (`internal/gateway/router.go`, #703).
 A spec edit alone does not clear it, because the condition's `observedGeneration` is not compared; the controller's next look does.
 This blocks routing to an **observed** conflict only.
-Before the first reconcile, right after a Service is replaced, or once a refusal checked earlier in the reconcile (`DeploymentConflict`, `QuotaPolicyAmbiguous`) overwrites the reason, the conflict is not on record and the gateway still routes by name.
+The controller checks the Service before its other refusals, so a later `DeploymentConflict` or `QuotaPolicyAmbiguous` does not overwrite the reason while the foreign Service stands.
+Before the first reconcile, or right after a Service is replaced, the conflict is not on record and the gateway still routes by name.
 
 ## Identity chain (canonical)
 

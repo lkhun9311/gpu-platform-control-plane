@@ -87,6 +87,17 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	// The Service is checked before anything else that can refuse, because the gateway routes by this name and drops
+	// only a deployment reporting ServiceConflict.
+	// A Deployment conflict or an ambiguous quota policy found first would overwrite that reason, and the gateway would
+	// start sending requests to the foreign Service again while the controller never looked at it.
+	if conflict, err := r.ownedConflict(ctx, &infd, &corev1.Service{}); err != nil {
+		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
+	} else if conflict {
+		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
+		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, "a Service of the same name is not owned by this InferenceDeployment")
+	}
+
 	if conflict, err := r.ownedConflict(ctx, &infd, &appsv1.Deployment{}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check deployment ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	} else if conflict {
@@ -113,7 +124,7 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
-	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.Scheme, &infd, req.NamespacedName,
+	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
 		func(d *appsv1.Deployment, _ bool) { r.mutateDeployment(&infd, d, queue) })
 	if err != nil {
@@ -124,14 +135,7 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return r.markDegraded(ctx, &infd, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 
-	if conflict, err := r.ownedConflict(ctx, &infd, &corev1.Service{}); err != nil {
-		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
-	} else if conflict {
-		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, "a Service of the same name is not owned by this InferenceDeployment")
-	}
-
-	_, conflict, err = syncOwnedChild(ctx, r.Client, r.Scheme, &infd, req.NamespacedName,
+	_, conflict, err = syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
 		func() *corev1.Service { return &corev1.Service{} },
 		func(svc *corev1.Service, _ bool) { r.mutateService(&infd, svc) })
 	if err != nil {

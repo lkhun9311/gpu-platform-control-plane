@@ -48,16 +48,26 @@ const ownedChildAttempts = 5
 // The update path sends the read copy back with those fields changed, so a field another controller owns
 // (an autoscaler's replicas, Kueue's suspend) keeps the value that was read.
 //
+// The first read goes through c, normally the cache; every re-read goes through reader, normally uncached.
+// A cache that has not caught up with the write just refused would answer the same stale copy on every attempt.
+//
+// mayCreate false refuses to create a missing child and returns a nil child, so the caller can requeue and
+// re-run whatever decided, on an earlier read, that a create was allowed.
+//
 // The bool reports a child that exists and is not controlled by owner, which the caller refuses rather than adopts.
 func syncOwnedChild[T client.Object](
-	ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, key types.NamespacedName,
-	newObj func() T, mutate func(obj T, create bool),
+	ctx context.Context, c client.Client, reader client.Reader, scheme *runtime.Scheme, owner client.Object,
+	key types.NamespacedName, mayCreate bool, newObj func() T, mutate func(obj T, create bool),
 ) (T, bool, error) {
 	var zero T
+	var read client.Reader = c
 	for range ownedChildAttempts {
 		obj := newObj()
-		err := c.Get(ctx, key, obj)
+		err := read.Get(ctx, key, obj)
+		read = reader
 		switch {
+		case apierrors.IsNotFound(err) && !mayCreate:
+			return zero, false, nil
 		case apierrors.IsNotFound(err):
 			fresh := newObj()
 			fresh.SetName(key.Name)
@@ -82,6 +92,11 @@ func syncOwnedChild[T client.Object](
 			return obj, true, nil
 		}
 		before := obj.DeepCopyObject()
+		// The UID matched, and the rest of the reference has to as well: a controller reference naming another kind
+		// or name under this UID is refused here rather than updated through.
+		if err := controllerutil.SetControllerReference(owner, obj, scheme); err != nil {
+			return zero, false, err
+		}
 		mutate(obj, false)
 		if equality.Semantic.DeepEqual(before, obj) {
 			return obj, false, nil

@@ -159,13 +159,18 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 	}
 
-	job, conflict, err := r.syncPlainJob(ctx, &mltj)
+	// A rendezvousRequeue is set exactly when the Service is not ready, which is the other verdict a create needs.
+	job, conflict, err := r.syncPlainJob(ctx, &mltj, rendezvousRequeue == 0)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
 	}
 	if conflict {
 		log.Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
 		return r.markFailed(ctx, &mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
+	}
+	if job == nil {
+		// The Job went away after the first read, and creating one now would act on a verdict taken while it existed.
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	log.Info("Synced training job", "mlTrainingJob", req.String())
@@ -194,10 +199,16 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 }
 
 // syncPlainJob creates the Job of a job that does not restart, or updates the one it owns, and reports a Job of the same name it does not own.
-func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platformv1.MLTrainingJob) (*batchv1.Job, bool, error) {
+//
+// A missing Job is created only when the job is not finished and rendezvousReady says its Service is ready.
+// Reconcile skips this call for a missing Job in either case, and the check is repeated here so a Job that disappears
+// after that first read is not recreated on a verdict taken while it existed.
+func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platformv1.MLTrainingJob, rendezvousReady bool) (*batchv1.Job, bool, error) {
 	desired := BuildJob(mltj)
+	// A finished job is not run again, and a distributed one does not start before its rendezvous Service.
+	mayCreate := rendezvousReady && !mltjFinished(mltj)
 	// Ownership is decided again on the copy synced here, because the name can change hands after the check in Reconcile.
-	return syncOwnedChild(ctx, r.Client, r.Scheme, mltj, client.ObjectKeyFromObject(mltj),
+	return syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, mltj, client.ObjectKeyFromObject(mltj), mayCreate,
 		func() *batchv1.Job { return &batchv1.Job{} },
 		func(job *batchv1.Job, create bool) {
 			// Suspend and the pod template are set once, on create, and never touched again.
