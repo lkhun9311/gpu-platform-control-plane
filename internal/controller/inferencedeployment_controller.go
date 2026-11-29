@@ -92,7 +92,12 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// A Deployment conflict or an ambiguous quota policy reported alone would overwrite that reason, and the gateway
 	// would start sending requests to the foreign Service again.
 	// It does not stop the owned Deployment from syncing, so a scale-down still lands while the Service is foreign.
-	svcConflict, err := r.ownedConflict(ctx, &infd, &corev1.Service{})
+	svcConflict, err := r.ownedConflict(ctx, r.Client, &infd, &corev1.Service{})
+	if err == nil && !svcConflict && reportsServiceConflict(&infd) {
+		// A recorded conflict is cleared only by a read that can be trusted to see the foreign Service gone.
+		// The cache may not have seen the Service the API server already refused a create over.
+		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), &infd, &corev1.Service{})
+	}
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
@@ -106,7 +111,7 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		}
 	}
 
-	if conflict, err := r.ownedConflict(ctx, &infd, &appsv1.Deployment{}); err != nil {
+	if conflict, err := r.ownedConflict(ctx, r.Client, &infd, &appsv1.Deployment{}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check deployment ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	} else if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
@@ -417,6 +422,9 @@ func computeInfDPhase(infd *platformv1.InferenceDeployment, dep *appsv1.Deployme
 //
 // It returns a RequeueAfter so the deployment recovers automatically once the blocking condition clears, since the conflicting Deployment or Service is by definition not owned and so does not trigger the Owns watch.
 func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *platformv1.InferenceDeployment, reason, msg string) (ctrl.Result, error) {
+	// Entering Degraded for this reason is what the metric counts; a message added to a standing refusal is not.
+	prev := meta.FindStatusCondition(infd.Status.Conditions, infdCondAvailable)
+	entered := infd.Status.Phase != infdPhaseDegraded || prev == nil || prev.Reason != reason
 	desired := infd.Status.DeepCopy()
 	desired.Phase = infdPhaseDegraded
 	desired.ReadyReplicas = 0
@@ -440,7 +448,9 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 		}
 
 		// Count the transition only after the status write succeeds, so a reconcile that finds the object already Degraded does not inflate the metric.
-		inferenceDeploymentDegradedTotal.WithLabelValues(reason).Inc()
+		if entered {
+			inferenceDeploymentDegradedTotal.WithLabelValues(reason).Inc()
+		}
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
 }
@@ -466,8 +476,8 @@ func (r *InferenceDeploymentReconciler) refuse(ctx context.Context, infd *platfo
 }
 
 // ownedConflict reports whether an object of the given name exists but is not controlled by infd.
-func (r *InferenceDeploymentReconciler) ownedConflict(ctx context.Context, infd *platformv1.InferenceDeployment, obj client.Object) (bool, error) {
-	err := r.Get(ctx, types.NamespacedName{Name: infd.Name, Namespace: infd.Namespace}, obj)
+func (r *InferenceDeploymentReconciler) ownedConflict(ctx context.Context, reader client.Reader, infd *platformv1.InferenceDeployment, obj client.Object) (bool, error) {
+	err := reader.Get(ctx, types.NamespacedName{Name: infd.Name, Namespace: infd.Namespace}, obj)
 	switch {
 	case apierrors.IsNotFound(err):
 		return false, nil
