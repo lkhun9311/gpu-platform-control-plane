@@ -1,5 +1,5 @@
 contract a10g-capacity-673-v1, scorer a10g-capacity-673-v1/scorer-2
-pilot (rebuilt from raw): saturated, R_sat 8, first unstable 10
+pilot: saturated, R_sat 8, first unstable 10 (rebuilt from raw)
 plan check: not rebuilt -; stored verdicts differ []; stored plan differs []; cycle rates run {'baseline': 2, 'saturation': 8, 'overload': 12, 'recovery': 2}, match the plan True
 [warmup] dispatch lag per stage: warmup 0 of 123
   warmup: planned 123 = unsent 0 + sent 123; sent = completed 123 + rejected 0 + failed 0; http/stream {'200/done': 123}

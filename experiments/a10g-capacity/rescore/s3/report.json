@@ -803,7 +803,7 @@
   "included_by_x3_x5": true,
   "provenance": {
     "scorer_version": "a10g-capacity-673-v1/scorer-2",
-    "scorer_sha256": "44115950da8d6cf6cfe0c4b3c891a01058af5f43aaef70e00740a9b4a4b3e2de",
+    "scorer_sha256": "6bf6878eb3ca1d8203cd09c377d0e99f89ad7772c1c8f6571c741a691c9a684b",
     "contract": "a10g-capacity-673-v1",
     "contract_sha256": "7e2195988bcf310522379548f40e51faf32ad3e8743b61e8e02484e85742f553",
     "results_dir": "runs/s3/run/results",
