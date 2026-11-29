@@ -63,12 +63,18 @@ A result about the training procedure across seeds is a research claim reported 
 The gate's input is an **evaluation artifact**: a manifest and a per-row predictions file.
 - The manifest binds the model (base revision, adapter sha256, tokenizer revision, inference manifest), the evaluation code version, the test manifest hash, the label map hash, and the sha256 of the predictions file.
 - The predictions file has one row per test row id: gold label, raw output, finish state, outcome, parsed label.
+- The manifest's `model.kind` says which row schema applies, and each slot of the gate requires one kind (added for #708).
+  `generative` (candidate, pretrained control, champion, fixed reference): `finish` is `stop`, `length` or `error`; the gate re-parses `raw` with the evaluator's parser, `length` implies `truncated` and `error` implies `format_error`, and a recorded outcome or label that differs is an integrity failure.
+  `tfidf` (the TF-IDF control, a classifier with no generated text): every row is `ok` with `finish` `stop` and `raw` equal to the label, and `model.params_sha256` must be the sha256 of the manifest's `params`.
+- Each control is registered by the sha256 of its manifest, which binds its model, params and predictions digest. The TF-IDF control's is `79034b6a…`, computed from the committed `results/tfidf-control/manifest.json`; `test-ledger.jsonl` records only its params digest, so the ledger alone cannot show the predictions file is the one scored on 2026-11-14. An unregistered or different control is not comparable, so no candidate qualifies until the pretrained control has been scored and registered.
+- Every row carries exactly the keys `id`, `gold`, `raw`, `finish`, `outcome` and `label`; a missing key is refused, not read as null.
+- The decision records, per slot, the sha256 of the manifest as canonical JSON and of the predictions, so a decision names exactly what it judged.
 
 The gate recomputes every number from the rows and decides one of: `offline_qualified`, `refuse` with every reason that applies, or `insufficient_evidence`. It never qualifies on a missing or malformed field.
 
 | Rule | Refuses (or `insufficient_evidence`) when |
 |---|---|
-| Integrity | the predictions file's sha256 differs from its manifest; row ids are not exactly the registered 3,080, or repeat; any number is not finite |
+| Integrity | the predictions file's sha256 differs from its manifest; row ids are not exactly the registered 3,080, or repeat; any number is not finite; an artifact is not the kind its slot requires, or a row's recorded outcome or label is not what its raw text and finish state give under that kind's schema |
 | Comparable | an artifact's test manifest hash or label map hash differs from the registered ones. Prompts and tokenizers are provenance, not a comparability condition: a different pipeline is compared on the same rows, labels and scoring |
 | Bound to the promoted model | the artifact to be promoted is not the one the evaluation names (adapter sha256, base and tokenizer revisions, inference manifest) |
 | Label map | the label map the candidate was trained and served with differs from the registered one. Fixture: two labels swapped, otherwise perfect |
@@ -89,7 +95,9 @@ The thresholds here are fixed before any model is trained; changing one is a new
 ## Gate tests
 
 Every refusal fixture breaks only the rule it targets and asserts the reason, and positive fixtures make sure the gate is not one that refuses everything:
-- a good candidate is `offline_qualified`;
+- a good candidate is `offline_qualified`, its rows carrying the text a generative model writes;
+- 3,080 rows that say `ok` with an empty `raw` are refused (this was the positive fixture until #708), and a row whose text, finish state and recorded outcome disagree is refused;
+- the committed TF-IDF control passes under its own schema, and an artifact in the wrong slot kind is refused;
 - identical predictions give a difference interval of exactly [0, 0];
 - non-`ok` rows at 30 and 31 of 3,080 (just under and over 1%);
 - two labels swapped, otherwise perfect, is refused for the label map and for collapsed labels;

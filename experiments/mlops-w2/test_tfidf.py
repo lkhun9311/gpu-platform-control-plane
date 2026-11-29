@@ -50,11 +50,18 @@ class Control(unittest.TestCase):
     def test_its_artifact_passes_the_gates_integrity_checks(self):
         test = [("x", i % 77) for i in range(77 * 2)]
         predicted = [i % 77 for i in range(77 * 2)]
+        # One wrong prediction, so an artifact that copied gold into every row would not pass.
+        predicted[5] = 6
         art = tfidf.artifact(test, predicted, NAMES, "t" * 64, {"c": 1.0})
-        reg = gate.Registered("t" * 64, gate.label_map_digest(NAMES), {r["id"]: r["gold"] for r in art.rows}, NAMES)
-        preds, reasons = gate._predictions(art, reg, "tfidf")  # noqa: SLF001 - the gate's own reading of an artifact
+        # Registering the control is the step after scoring it once; here it registers what it just wrote.
+        # Gold comes from the test input, not from the artifact, so a writer that overwrote gold would not pass.
+        gold = {f"test-{i:04d}": NAMES[label] for i, (_, label) in enumerate(test)}
+        reg = gate.Registered("t" * 64, gate.label_map_digest(NAMES), gold, NAMES,
+                              {"tfidf": gate.manifest_digest(art.manifest)})
+        preds, reasons = gate._predictions(art, reg, "tfidf control", gate.TFIDF)  # noqa: SLF001 - the gate's own reading
         self.assertEqual(reasons, [])
         self.assertEqual(len(preds), 77 * 2)
+        self.assertEqual(preds["test-0005"], NAMES[6])
 
 
 if __name__ == "__main__":
