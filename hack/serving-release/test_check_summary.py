@@ -25,6 +25,9 @@ def req(status=200, ttft=10.0, done=True, causes=()):
 
 
 def smoke(model, requests, extra_causes=()):
+    for r in requests:
+        # The models a request's chunks named: the old v1 Pod's when the smoke saw the wrong model.
+        r.setdefault("models", ["stub-v1"] if "wrong-model" in r.get("causes", []) else [model])
     failed = any(r["causes"] for r in requests) or bool(extra_causes)
     return {"pass": not failed, "model": model, "ttft_bound_ms": BOUND, "requested": 3,
             "requests": requests, "causes": list(extra_causes)}
@@ -36,6 +39,7 @@ def ready_wait(gen):
 
 
 def evidence(model, wait, sm, exit_code):
+    wait.setdefault("renderedArgs", ["--model", model, "--model-path", "stub://" + model])
     return {"applied": True, "generation": wait["wantGeneration"], "model": model, "wait": wait, "smoke": sm,
             "smokeExit": exit_code}
 
@@ -73,8 +77,10 @@ def corrupted_rows():
     return rows
 
 
-def verdict(s, expect, candidate_model=None):
-    return check_summary.check(s, expect, candidate_model)["verdict"]
+def verdict(s, expect, candidate_model=None, candidate_uri=None):
+    if candidate_model and candidate_uri is None:
+        candidate_uri = "stub://" + candidate_model
+    return check_summary.check(s, expect, candidate_model, candidate_uri)["verdict"]
 
 
 class NormalSelfTest(unittest.TestCase):
@@ -228,8 +234,26 @@ class NormalSelfTest(unittest.TestCase):
         rows[0]["run"]["smoke"]["requests"][0]["ttft_ms"] = 5000.0
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
-    def test_corrupted_summary_is_not_a_normal_pass(self):
-        self.assertNotEqual(verdict(summary(normal_rows(), corrupt=True), "self-test"), "pass")
+    def test_corrupted_evidence_is_not_a_normal_pass(self):
+        self.assertNotEqual(verdict(summary(corrupted_rows(), corrupt=True), "self-test"), "pass")
+
+    def test_normal_verdict_comes_from_evidence_not_the_corrupt_flag(self):
+        # The normal check must catch a bad restore by what it observed, so the flag alone cannot fail it.
+        self.assertEqual(verdict(summary(normal_rows(), corrupt=True), "self-test"), "pass")
+
+    def test_never_ready_with_broken_old_pod_streams_fails(self):
+        for change in ({"done": False}, {"ttft_ms": None}, {"chunks": 0}, {"models": [None]},
+                       {"models": ["stub-v9"]}):
+            rows = normal_rows()
+            rows[2]["run"]["smoke"]["requests"][0].update(change)
+            self.assertNotEqual(verdict(summary(rows), "self-test"), "pass", change)
+
+    def test_never_ready_with_a_slow_old_pod_still_counts_when_corrupted(self):
+        rows = corrupted_rows()
+        for r in rows[2]["run"]["smoke"]["requests"]:
+            r["causes"] = ["ttft", "wrong-model"]
+            r["ttft_ms"] = 2500.0
+        self.assertEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
 
 
 class CorruptedLastKnownGood(unittest.TestCase):
@@ -303,6 +327,14 @@ class Gate(unittest.TestCase):
         # A candidate identical to the saved spec leaves the generation where it was when it is restored.
         s = summary([{"candidate": "gate", "run": slow("stub-v1", gen=3), "restore": passing(gen=3)}], mode="gate")
         self.assertEqual(verdict(s, "gate", "stub-v1"), "candidate-failed-restored")
+
+    def test_same_model_other_spec_is_not_the_candidate(self):
+        s = summary([{"candidate": "gate", "run": passing("stub-v2"), "restore": None}], mode="gate")
+        self.assertNotEqual(verdict(s, "gate", "stub-v2", "stub://another-profile"), "pass")
+
+    def test_unapplied_candidate_then_restored(self):
+        s = summary([{"candidate": "gate", "run": {"applied": False}, "restore": passing(gen=3)}], mode="gate")
+        self.assertEqual(verdict(s, "gate", "stub-v2"), "candidate-failed-restored")
 
     def test_failed_and_restore_failed(self):
         s = summary([{"candidate": "gate", "run": slow(), "restore": {"applied": False}}], mode="gate")

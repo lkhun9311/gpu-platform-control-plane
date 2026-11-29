@@ -180,6 +180,7 @@ class Smoke(unittest.TestCase):
         p, _, verdict, _ = self.smoke("/nospace-wrong-model", 10)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("wrong-model", verdict["requests"][0]["causes"])
+        self.assertEqual(verdict["requests"][0]["models"], [MODEL, "old"])
 
     def test_raw_keeps_a_character_split_across_reads(self):
         p, _, verdict, raw = self.smoke("/split-utf8", 10)
