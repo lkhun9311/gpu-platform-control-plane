@@ -57,6 +57,8 @@ In a gate a passing candidate is the new release and stays.
 A gate's `summary.json` separates `candidate-failed-restored` from `candidate-failed-restore-failed`.
 A setup failure exits 2 with `verdict: setup-failed`, apart from a verdict's 1, so the must-fail job cannot pass
 on a broken cluster.
+With `CORRUPT_LKG=1` the script exits 1 only when its own `--expect corrupted-lkg` check also passes; a red run
+for any other reason exits 3, so a local exit 1 means the corrupted restore was caught.
 
 ## Who decides the verdict
 
@@ -103,4 +105,7 @@ It builds the operator, gateway and stub images, creates a throwaway kind cluste
 31090, and deletes it afterwards unless `KEEP=1`.
 The cluster is named per run (`serving-release-<time>-<pid>`) unless `CLUSTER` is set, and a name that already
 exists is a setup failure: the script deletes only a cluster its own `kind create` made.
+Create runs with `--retain`, because without it kind deletes by name when provisioning fails, and the nodes
+would be those of a run that took the same name meanwhile.
+Teardown deletes only while the control-plane container still has the ID recorded after create.
 `hack/test/check-serving-release-cluster.sh` checks that with a kind stand-in.
