@@ -43,6 +43,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '    echo "$name" >>"$CLUSTERS"; echo "own-$RANDOM $mount" >"$NODES/$name"; echo "context kind-$name" >>"$kc"' \
   '    [ "${REPLACE_ON_CREATE:-0}" = 1 ] && echo "replaced /elsewhere" >"$NODES/$name"' \
   '    [ "${FAIL_AFTER_NODE:-0}" = 1 ] && { echo "kubeadm init failed" >&2; exit 1; }' \
+  '    if [ "${SLOW_CREATE:-0}" = 1 ]; then touch "$MARK"; sleep 3; fi' \
   '    ;;' \
   '  "delete cluster") drop ;;' \
   '  "load docker-image") if [ "${SLOW_LOAD:-0}" = 1 ]; then touch "$MARK"; sleep 3; fi' \
@@ -184,8 +185,16 @@ else bad "the shared kubeconfig: exit $rc, now: $(tr '\n' ';' <"$KUBECONFIG"), $
 
 # 14. A create that fails after its node started, as when kubeadm init fails, still removes that node by its mark.
 reset; run FAIL_AFTER_NODE=1 CLUSTER=half-made
-if [ "$rc" = 2 ] && gone half-made && ! grep -q '^kind delete' "$CALLS"; then ok "a half-made node of this run is removed by its ID"
+if [ "$rc" = 2 ] && grep -q '^kind create cluster --name half-made' "$CALLS" && gone half-made \
+  && [ "$(grep -c '^docker rm .*own-' "$CALLS")" = 1 ] && ! grep -q '^kind delete' "$CALLS"; then
+  ok "a half-made node of this run is removed by its ID"
 else bad "a half-made node: exit $rc, still listed: $(grep -cx half-made "$CLUSTERS")"; fi
+
+# 16. A TERM while create runs, after its node started, removes that node by its mark.
+reset; run_term SLOW_CREATE=1 CLUSTER=term-in-create
+if [ "$rc" = 143 ] && gone term-in-create && [ "$(grep -c '^docker rm .*own-' "$CALLS")" = 1 ]; then
+  ok "a TERM during create removes the node this run made"
+else bad "a TERM during create: exit $rc, still listed: $(grep -cx term-in-create "$CLUSTERS")"; fi
 
 # 15. A refused run leaves the kubeconfig an earlier KEEP=1 run wrote into the same OUT.
 reset; mkdir -p "$TMP/out"; echo "context kind-pre-existing" >"$TMP/out/kubeconfig"
