@@ -305,13 +305,15 @@ await_release() {
     # A never-Ready release must have started a Pod of the new rendering that ran without becoming Ready; an image
     # that never pulled would also leave the replicas unconverged, without testing anything.
     # It is remembered across polls, because the probes restart that container and a last sample can miss it.
+    # A restart counts too: an image that never pulled never ran, so it never restarts.
     if [ "$seen" != true ] && [ -n "$dep" ]; then
       pods=$(k -n "$SERVING_NS" get pods -o json \
         -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$LOG")" \
         2>>"$LOG") || pods=
       seen=$(jq -r --argjson p "${pods:-null}" '[$p.items[]?
         | select(.spec.containers[0].args == $f.renderedArgs)
-        | select(.status.containerStatuses[0].state.running != null and .status.containerStatuses[0].ready == false)]
+        | (.status.containerStatuses[0] // {}) as $c
+        | select($c.ready == false and ($c.state.running != null or ($c.restartCount // 0) > 0))]
         | length > 0' --argjson f "$facts" -n 2>>"$LOG") || seen=false
     fi
     if [ "$(jq -r .ready <<<"$facts")" = true ]; then
@@ -320,6 +322,10 @@ await_release() {
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
       [ "$seen" = true ] || seen=false
+      # What the pods looked like at the end, so a false here can be read back from the log.
+      jq -c '[.items[]? | {name: .metadata.name, args: .spec.containers[0].args[1],
+        state: (.status.containerStatuses[0].state // {} | keys), restarts: .status.containerStatuses[0].restartCount,
+        ready: .status.containerStatuses[0].ready}]' <<<"${pods:-null}" >>"$LOG" 2>&1
       jq --argjson waited "$WAIT_S" --argjson seen "$seen" '. + {newPodStartedUnready: $seen, result: (if .readError then "read-error" else "timeout" end),
         waitedSeconds: $waited}' <<<"$facts" >"$out"
       return 1
