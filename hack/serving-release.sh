@@ -45,18 +45,24 @@ mkdir -p "$OUT"
 log()  { echo -e "$*" | tee -a "$LOG"; }
 run()  { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k()    { kubectl --context "$KCTX" "$@"; }
-# OWN_CLUSTER turns 1 only once kind create has succeeded for a name that did not exist before this run.
+# OWN_CLUSTER turns 1 only once kind create has succeeded for a name that did not exist before this run and the
+# control-plane container's ID is recorded in NODE_ID.
 # CREATING marks the window in which create ran but its result is not known, as when a signal lands during it.
 OWN_CLUSTER=0
 CREATING=0
+NODE_ID=
+node_id() { docker inspect -f '{{.Id}}' "$CLUSTER-control-plane" 2>>"$LOG"; }
 # teardown is the one cleanup path, run by the EXIT trap after a normal end, a die and a signal alike.
 teardown() {
   rm -rf "$WORK"
   if [ "$OWN_CLUSTER" = 1 ]; then
     if [ "${KEEP:-0}" = 1 ]; then
       echo "teardown: KEEP=1, cluster $CLUSTER left up" >>"$LOG"
-    else
+    elif [ -n "$NODE_ID" ] && [ "$(node_id)" = "$NODE_ID" ]; then
       kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
+    else
+      # kind deletes by name, so a node that is no longer the one this run made is left alone.
+      echo "teardown: $CLUSTER-control-plane is not the container this run created, so it is left up" | tee -a "$LOG" >&2
     fi
     OWN_CLUSTER=0
   elif [ "$CREATING" = 1 ]; then
@@ -122,10 +128,17 @@ nodes:
     extraPortMappings:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
+# --retain stops kind from deleting by name when create fails: if another run took the name while this one
+# provisioned, the nodes kind would delete are that run's.
 CREATING=1
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || { CREATING=0; die "kind create"; }
-OWN_CLUSTER=1
+run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --retain || {
+  CREATING=0
+  die "kind create; anything it left is not deleted here, check with: kind get nodes --name $CLUSTER"
+}
+NODE_ID=$(node_id) || NODE_ID=
 CREATING=0
+[ -n "$NODE_ID" ] || die "read the node of $CLUSTER; it is left up, delete it with: kind delete cluster --name $CLUSTER"
+OWN_CLUSTER=1
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
@@ -359,11 +372,19 @@ printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --argjson corrupt "$([ 
 judgement=$(python3 -I "$SRC/check_summary.py" --expect "$MODE" "$OUT/evidence-summary.json" 2>>"$LOG")
 status=$?
 jq --argjson j "$(jq -c 'select(type == "object")' <<<"$judgement" 2>/dev/null || echo null)" \
-  '. + {verdict: ($j.verdict // "checker-failed"), judgement: $j}' "$OUT/evidence-summary.json" >"$OUT/summary.json"
+  '. + {verdict: ($j.verdict // "checker-failed"), judgement: $j}' "$OUT/evidence-summary.json" >"$OUT/summary.json" \
+  || die "write summary.json"
 rm -f "$OUT/evidence-summary.json"
 log "== summary\n$(jq -c '{verdict, judgement}' "$OUT/summary.json")"
 case $status in
   0) exit 0 ;;
-  1) exit 1 ;;
+  1) ;;
   *) log "SETUP FAILED at: check_summary.py exited $status"; exit 2 ;;
 esac
+# With CORRUPT_LKG=1 the self-test must fail, and exit 1 must mean it failed for the restore's sake, so the
+# corrupted-LKG table is checked too; a red run for any other reason exits 3.
+if [ "${CORRUPT_LKG:-0}" = 1 ] && ! python3 -I "$SRC/check_summary.py" --expect corrupted-lkg "$OUT/summary.json" >>"$LOG" 2>&1; then
+  log "CORRUPT_LKG=1: the self-test failed, but not as a corrupted restore must; see the corrupted-lkg judgement above"
+  exit 3
+fi
+exit 1
