@@ -120,6 +120,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.start(200)
         self.wfile.write((sse(MODEL, "a") + sse("old", "b") + b"data: [DONE]\n\n").replace(b"\n", b"\r"))
 
+    def case_split_bom_wrong_model(self, n):
+        self.start(200)
+        for piece in (b"\xef", b"\xbb\xbf" + sse("old", "a") + sse(MODEL, "b") + b"data: [DONE]\n\n"):
+            self.wfile.write(piece)
+            self.wfile.flush()
+            time.sleep(0.2)
+
+    def case_done_unclosed_cr(self, n):
+        # The [DONE] line ends with a CR, but no blank line closes its event, so it was never dispatched.
+        self.start(200)
+        self.wfile.write(sse(MODEL, "a") + b"data: [DONE]\r")
+
     def case_404_then_ok(self, n):
         if n <= 2:
             self.case_always_404(n)
@@ -213,6 +225,12 @@ class Smoke(unittest.TestCase):
             p, _, verdict, _ = self.smoke(path, 10)
             self.assertEqual(p.returncode, 1, path + p.stdout + p.stderr)
             self.assertIn("wrong-model", verdict["requests"][0]["causes"], path)
+
+    def test_bom_split_across_reads_and_an_unclosed_done(self):
+        p, _, verdict, _ = self.smoke("/split-bom-wrong-model", 10)
+        self.assertIn("wrong-model", verdict["requests"][0]["causes"])
+        p, _, verdict, _ = self.smoke("/done-unclosed-cr", 10)
+        self.assertIn("no-done", verdict["requests"][0]["causes"])
 
     def test_each_run_has_its_own_run_id(self):
         _, _, a, _ = self.smoke("/split", 10)

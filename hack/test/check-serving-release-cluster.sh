@@ -210,6 +210,11 @@ for setting in KIND_EXPERIMENTAL_PROVIDER=podman SMOKE_BUDGET_S=oops TTFT_BOUND_
   else bad "$setting: exit $rc: $(grep '^kind create\|^make' "$CALLS" | tr '\n' ';')"; fi
 done
 
+# 17. A run that cannot make its private directory stops before kind, so it never adopts a shared mark.
+reset; mkdir -p "$TMP/ro"; chmod 500 "$TMP/ro"; run TMPDIR="$TMP/ro" CLUSTER=no-tmp; chmod 700 "$TMP/ro"
+if [ "$rc" = 2 ] && ! grep -q '^kind create\|^docker rm' "$CALLS"; then ok "a failed mktemp stops the run before kind"
+else bad "a failed mktemp: exit $rc: $(grep '^kind create\|^docker rm' "$CALLS" | tr '\n' ';')"; fi
+
 # The other clusters must survive every case above.
 for c in platform pre-existing; do
   grep -qx "$c" "$CLUSTERS" || bad "$c was deleted"

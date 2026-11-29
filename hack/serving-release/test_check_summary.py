@@ -246,6 +246,11 @@ class NormalSelfTest(unittest.TestCase):
         rows[1]["restore"]["smoke"] = copy.deepcopy(rows[0]["restore"]["smoke"])
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
+    def test_restore_that_rendered_another_spec_than_v1_fails(self):
+        rows = normal_rows()
+        rows[1]["restore"]["wait"]["renderedArgs"] = ["--model", "stub-v1", "--model-path", "stub://fast-but-other"]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
     def test_missing_or_failed_v1_fails(self):
         for v1 in (None, slow("stub-v1", gen=1)):
             self.assertNotEqual(verdict(summary(normal_rows(), v1=v1), "self-test"), "pass")
