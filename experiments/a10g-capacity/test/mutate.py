@@ -2,10 +2,12 @@
 
     python3 mutate.py
 
-A mutant whose text is no longer in analysis.py is reported STALE, and one the tests pass on is SURVIVED; either fails the run.
+A mutant whose text is no longer in analysis.py is STALE, one that does not compile INVALID, one that stops the suite before every test runs BROKEN,
+and one the tests pass on SURVIVED; any of them fails the run, and so does an unmutated copy that does not pass.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,10 +41,10 @@ MUTANTS = [
     ("dispatch lag exclusion dropped", '            if not lg["ok"]:', "            if False:"),
     ("dispatch lag bound loosened", 'return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= m["max_lagged_fraction"]}', 'return {"sent": len(sent), "lagged": len(lagged), "fraction": frac, "ok": frac <= 0.5}'),
     # The corrections of #704: each mutant restores one behaviour the v1 sessions' scorer had.
-    ("X5 pooled over the whole replay", 'lg = lag_check(window(rows, s["startMs"], s["endMs"]), contract)', "lg = lag_check(rows, contract)"),
+    ("X5 pooled over the whole replay", "            lg = lag_check(w, contract)", "            lg = lag_check(rows, contract)"),
     ("X5 counts exactly 100 ms as late", '["intendedNanos"] > bound_ns]', '["intendedNanos"] >= bound_ns]'),
-    ("X3 trusts the length the meta declares", 'bad = [r["index"] for r in rows if classify(r, contract, out_tokens)[2] == "contract"]',
-     'bad = [r["index"] for r in rows if classify(r, contract, meta["outputTokens"])[2] == "contract"]'),
+    ("X3 trusts the length the meta declares", 'bad = [r["index"] for r in rows if breaks_token_contract(r, contract, out_tokens)]',
+     'bad = [r["index"] for r in rows if breaks_token_contract(r, contract, meta["outputTokens"])]'),
     ("declared length unchecked", 'if meta.get("outputTokens") != want:', "if False:"),
     ("usage flag unchecked", '        row.get("engineUsageReported") is not False\n        and ', "        "),
     ("missing instant read as on time", "            if not is_instant(c.get(field)):", "            if False:"),
@@ -54,14 +56,38 @@ MUTANTS = [
     ("report overwrites the original", "                if os.path.exists(os.path.join(argv[3], n)):", "                if False:"),
     ("rescore writes into the results", "if os.path.commonpath([res, out]) == res:", "if False:"),
     # The corrections of the first adversarial review of #704.
-    ("X2 not applied", "    if not rung_dirs:\n        # X2", "    if False:\n        # X2"),
+    ("X2 not applied", '    if not rung_dirs and not (outcome and evidence != "returned"):', "    if False:"),
     ("trace unchecked", 'if (t.get("tenant"), t.get("offsetMs")) != (r["tenant"], r["scheduledOffsetMs"]):', "if False:"),
-    ("a missing TTFT instant hides X5", '        no_lag = {stage_of[i] for i, what in missing if what in LAG_PROBLEMS}', "        no_lag = set(stage_of.values()) if missing else set()"),
+    ("a missing TTFT instant hides X5", "        no_lag = {i for i, what in missing if what in LAG_PROBLEMS}", '        no_lag = {r["index"] for r in rows} if missing else set()'),
     ("restart window copied from the record", "        elif (outcome, window_s) != stored:", "        elif False:"),
     ("overload label ignores the run rates", 'and rep.get("plan_check", {}).get("cycle_matches_plan")', "and True"),
     ("request timeout unchecked", '* 1_000_000_000\n', '* 1_000_000_000 * 1000\n'),
     ("rescore writes into the deployed kit", "        if os.path.commonpath([kit, out]) == kit:", "        if False:"),
+    # The corrections of the second adversarial review of #704.
+    ("a missing trace accepted", "    if not os.path.exists(trace_path):\n        raise", "    if False:\n        raise"),
+    ("intended instant not held to the trace", "if is_instant(intended) and intended != t[\"offsetMs\"] * 1_000_000:", "if False:"),
+    ("probe timeout unchecked", "in_time = end - (p.get(\"sentMs\") or 0) <= timeout_ms", "in_time = True"),
+    ("X1 not applied", "    if outcome and evidence != \"returned\":\n        rep[\"exclusions\"]", "    if False:\n        rep[\"exclusions\"]"),
+    ("stage lengths unchecked", "rep[\"declared_mismatches\"] += [f\"{d}: {m}\" for m in declared_shape(d, meta, contract)]", "pass"),
+    ("an unrebuilt plan passes", "    if rung_dirs and plan is None:", "    if False:"),
+    ("a drain stop read as budget exhausted", "        if stopped:\n", "        if False:\n"),
+    ("a proven X5 lost to a missing instant", "if sent and known / sent > max_frac:", "if False:"),
 ]
+
+
+def run_tests(source):
+    """test_kit on a copy of the kit whose analysis.py is source; returns the exit status, the tests run and the summary line."""
+    tmp = tempfile.mkdtemp(prefix="a10g-mutant-")
+    kit = os.path.join(tmp, "kit")
+    shutil.copytree(KIT, kit)
+    with open(os.path.join(kit, "analysis.py"), "w") as f:
+        f.write(source)
+    env = dict(os.environ, A10G_KIT=kit, PYTHONDONTWRITEBYTECODE="1")
+    p = subprocess.run([sys.executable, "-m", "unittest", "-q", "test_kit"], cwd=HERE, env=env, capture_output=True, text=True)
+    shutil.rmtree(tmp)
+    ran = re.search(r"^Ran (\d+) tests?", p.stderr, re.M)
+    last = p.stderr.strip().splitlines()[-1] if p.stderr.strip() else ""
+    return p.returncode, int(ran.group(1)) if ran else 0, last
 
 
 def main():
@@ -73,14 +99,16 @@ def main():
     if not MUTANTS:
         print("no mutants")
         return 1
+    # The unmutated scorer must pass on the same copied path, so a kill below is the tests' and not the copy's doing.
+    rc, want_ran, last = run_tests(original)
+    if rc != 0 or want_ran == 0:
+        print(f"the unmutated copy does not pass ({last}), so no mutant result means anything")
+        return 1
     for name, old, new in MUTANTS:
         if original.count(old) != 1:
             print(f"STALE    {name}: the text occurs {original.count(old)} times")
             bad += 1
             continue
-        tmp = tempfile.mkdtemp(prefix="a10g-mutant-")
-        kit = os.path.join(tmp, "kit")
-        shutil.copytree(KIT, kit)
         mutant = original.replace(old, new)
         # A mutant that does not compile fails every test for a reason no rule gives, so it proves nothing and fails the run.
         try:
@@ -88,15 +116,14 @@ def main():
         except SyntaxError as e:
             print(f"INVALID  {name}: {e}")
             bad += 1
-            shutil.rmtree(tmp)
             continue
-        with open(os.path.join(kit, "analysis.py"), "w") as f:
-            f.write(mutant)
-        env = dict(os.environ, A10G_KIT=kit, PYTHONDONTWRITEBYTECODE="1")
-        p = subprocess.run([sys.executable, "-m", "unittest", "-q", "test_kit"], cwd=HERE, env=env, capture_output=True, text=True)
-        shutil.rmtree(tmp)
-        if p.returncode == 0:
+        rc, ran, last = run_tests(mutant)
+        if rc == 0:
             print(f"SURVIVED {name}")
+            bad += 1
+        elif ran != want_ran or not last.startswith("FAILED ("):
+            # A mutant that stops the suite before every test runs (an import error, a crash) shows nothing about the tests.
+            print(f"BROKEN   {name}: ran {ran} of {want_ran} tests, {last}")
             bad += 1
         else:
             print(f"killed   {name}")
