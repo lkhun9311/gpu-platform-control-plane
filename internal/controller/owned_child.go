@@ -29,12 +29,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
-// ownedChildAttempts bounds how many times one sync re-reads a child that changed under it.
-//
-// Each attempt is a fresh read and a fresh decision, so the bound only stops a child rewritten faster than the
-// controller can look; the returned error requeues the reconcile.
-const ownedChildAttempts = 5
-
 // syncOwnedChild creates the child at key, or updates the one owner controls, deciding ownership on the copy it writes.
 //
 // controllerutil.CreateOrUpdate is not used because it reads the child again after any check made beforehand,
@@ -42,14 +36,15 @@ const ownedChildAttempts = 5
 // that appeared between the two reads, unowned or controlled by a previous parent of the same name, was adopted.
 //
 // Here the copy that is checked is the copy that is written.
-// A create that loses to AlreadyExists, and an update refused on its resourceVersion, both read again and decide again.
+// A create refused with AlreadyExists, or an update refused on its resourceVersion, is followed by one more read,
+// through reader rather than the cache that may not have caught up.
+// If that read finds a child owner does not control, it is reported as a conflict.
+// Otherwise the refusal is returned and the reconcile starts over, because the parent the mutation was computed from
+// may be as stale as the child was, and writing it onto a newer child could revert what another controller decided.
 //
-// mutate sets only the fields the controller manages; create tells it whether the object is new.
-// The update path sends the read copy back with those fields changed, so a field another controller owns
-// (an autoscaler's replicas, Kueue's suspend) keeps the value that was read.
-//
-// The first read goes through c, normally the cache; every re-read goes through reader, normally uncached.
-// A cache that has not caught up with the write just refused would answer the same stale copy on every attempt.
+// mutate sets the fields the controller manages; create tells it whether the object is new.
+// The update path sends the read copy back, so a field mutate does not set (an autoscaler's replicas, Kueue's
+// suspend) keeps the value that was read.
 //
 // mayCreate false refuses to create a missing child and returns a nil child, so the caller can requeue and
 // re-run whatever decided, on an earlier read, that a create was allowed.
@@ -60,57 +55,72 @@ func syncOwnedChild[T client.Object](
 	key types.NamespacedName, mayCreate bool, newObj func() T, mutate func(obj T, create bool),
 ) (T, bool, error) {
 	var zero T
-	var read client.Reader = c
-	for range ownedChildAttempts {
-		obj := newObj()
-		err := read.Get(ctx, key, obj)
-		read = reader
-		switch {
-		case apierrors.IsNotFound(err) && !mayCreate:
-			return zero, false, nil
-		case apierrors.IsNotFound(err):
-			fresh := newObj()
-			fresh.SetName(key.Name)
-			fresh.SetNamespace(key.Namespace)
-			mutate(fresh, true)
-			if err := controllerutil.SetControllerReference(owner, fresh, scheme); err != nil {
-				return zero, false, err
-			}
-			switch err := c.Create(ctx, fresh); {
-			case apierrors.IsAlreadyExists(err):
+	obj := newObj()
+	err := c.Get(ctx, key, obj)
+	switch {
+	case apierrors.IsNotFound(err) && !mayCreate:
+		return zero, false, nil
+	case apierrors.IsNotFound(err):
+		fresh := newObj()
+		fresh.SetName(key.Name)
+		fresh.SetNamespace(key.Namespace)
+		mutate(fresh, true)
+		if err := controllerutil.SetControllerReference(owner, fresh, scheme); err != nil {
+			return zero, false, err
+		}
+		if err := c.Create(ctx, fresh); err != nil {
+			if apierrors.IsAlreadyExists(err) {
 				// Something took the name after the read, so whose it is has to be read rather than assumed.
-				continue
-			case err != nil:
-				return zero, false, err
+				return recheckOwnedChild(ctx, reader, owner, key, newObj, err)
 			}
-			return fresh, false, nil
-		case err != nil:
 			return zero, false, err
 		}
+		return fresh, false, nil
+	case err != nil:
+		return zero, false, err
+	}
 
-		if !metav1.IsControlledBy(obj, owner) {
-			return obj, true, nil
-		}
-		before := obj.DeepCopyObject()
-		// The UID matched, and the rest of the reference has to as well: a controller reference naming another kind
-		// or name under this UID is refused here rather than updated through.
-		if err := controllerutil.SetControllerReference(owner, obj, scheme); err != nil {
-			return zero, false, err
-		}
-		mutate(obj, false)
-		if equality.Semantic.DeepEqual(before, obj) {
-			return obj, false, nil
-		}
-		// The update carries the resourceVersion of the copy checked above, so a child replaced since is refused here.
-		switch err := c.Update(ctx, obj); {
-		case apierrors.IsConflict(err):
-			continue
-		case err != nil:
-			return zero, false, err
-		}
+	if !metav1.IsControlledBy(obj, owner) {
+		return obj, true, nil
+	}
+	before := obj.DeepCopyObject()
+	// The UID matched, and the rest of the reference has to as well: a controller reference naming another kind
+	// or name under this UID is refused here rather than updated through.
+	if err := controllerutil.SetControllerReference(owner, obj, scheme); err != nil {
+		return zero, false, err
+	}
+	mutate(obj, false)
+	if equality.Semantic.DeepEqual(before, obj) {
 		return obj, false, nil
 	}
-	return zero, false, fmt.Errorf("%s kept changing over %d attempts", key, ownedChildAttempts)
+	// The update carries the resourceVersion of the copy checked above, so a child replaced since is refused here.
+	if err := c.Update(ctx, obj); err != nil {
+		if apierrors.IsConflict(err) {
+			return recheckOwnedChild(ctx, reader, owner, key, newObj, err)
+		}
+		return zero, false, err
+	}
+	return obj, false, nil
+}
+
+// recheckOwnedChild reads the child again after a refused write and reports a foreign one as a conflict.
+//
+// An owned or missing child returns the refusal itself, so the caller's reconcile retries from a fresh parent.
+func recheckOwnedChild[T client.Object](
+	ctx context.Context, reader client.Reader, owner client.Object, key types.NamespacedName, newObj func() T, refused error,
+) (T, bool, error) {
+	var zero T
+	obj := newObj()
+	switch err := reader.Get(ctx, key, obj); {
+	case apierrors.IsNotFound(err):
+		return zero, false, fmt.Errorf("%s changed under the write: %w", key, refused)
+	case err != nil:
+		return zero, false, err
+	}
+	if !metav1.IsControlledBy(obj, owner) {
+		return obj, true, nil
+	}
+	return zero, false, fmt.Errorf("%s changed under the write: %w", key, refused)
 }
 
 // deleteOwnedChild deletes the child at key only if owner controls it, and only the copy that was checked.

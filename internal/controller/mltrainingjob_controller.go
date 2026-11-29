@@ -111,8 +111,7 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if conflict, err := r.ownedConflict(ctx, &mltj, existing); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check job ownership %s/%s: %w", mltj.Namespace, mltj.Name, err)
 	} else if conflict {
-		log.Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
-		return r.markFailed(ctx, &mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
+		return r.refuseForeignJob(ctx, &mltj)
 	}
 	jobExists := !existing.CreationTimestamp.IsZero()
 
@@ -165,8 +164,7 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
 	}
 	if conflict {
-		log.Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
-		return r.markFailed(ctx, &mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
+		return r.refuseForeignJob(ctx, &mltj)
 	}
 	if job == nil {
 		// The Job went away after the first read, and creating one now would act on a verdict taken while it existed.
@@ -196,6 +194,19 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	return ctrl.Result{RequeueAfter: rendezvousRequeue}, nil
+}
+
+// refuseForeignJob reports a Job of the same name this MLTrainingJob does not own.
+//
+// A job that already finished keeps its finished status.
+// Marking it Failed would rewrite the phase mltjFinished reads, and once the foreign Job went away the job would be
+// created and run again.
+func (r *MLTrainingJobReconciler) refuseForeignJob(ctx context.Context, mltj *platformv1.MLTrainingJob) (ctrl.Result, error) {
+	logf.FromContext(ctx).Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
+	if mltjFinished(mltj) {
+		return ctrl.Result{}, nil
+	}
+	return r.markFailed(ctx, mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
 }
 
 // syncPlainJob creates the Job of a job that does not restart, or updates the one it owns, and reports a Job of the same name it does not own.
