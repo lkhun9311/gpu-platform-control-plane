@@ -167,8 +167,9 @@ spec:
     # Limited traffic sparser than one request per two minutes fires neither rule; the runbook says how to read it.
     - name: gateway.ratelimit
       rules:
-        # The impact: requests decided without the shared bucket, summed over one deployment's replicas, by failure policy.
-        # The namespace is kept, so two gateway deployments do not hold each other's alert open.
+        # The impact: requests decided without the shared bucket, summed over one namespace's gateways, by failure policy.
+        # The namespace is kept, so gateways in two namespaces do not hold each other's alert open.
+        # Two gateway deployments in one namespace with one policy share an alert; nothing in the series tells them apart.
         - alert: GatewaySharedRateLimitDegraded
           expr: |
             sum by (namespace, policy) (rate(gpuaas_gateway_ratelimit_degraded_decisions_total[2m])) > 0
@@ -178,7 +179,7 @@ spec:
           annotations:
             summary: "Gateways are deciding rate limits without Redis under the {{ $labels.policy }} policy"
             description: >-
-              Every two-minute window of the last three minutes holds a request this deployment's replicas decided
+              Every two-minute window of the last three minutes holds a request this namespace's gateways decided
               without the shared Redis bucket. That can be one outage or several short ones, and the last may have
               ended up to two minutes ago. Under local such a request was judged by one replica's own bucket; under
               closed it was answered 503 rate_limit_unavailable.
@@ -207,8 +208,9 @@ spec:
           annotations:
             summary: "Gateway {{ $labels.pod }} cannot reach the shared rate limit store"
             description: >-
-              Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
-              It decides rate limits by its failure policy until a call to Redis succeeds.
+              Every scrape for three minutes has read its breaker open while its Redis errors kept rising. A retry
+              may have succeeded between scrapes and failed again. It decides rate limits by its failure policy until a
+              call to Redis succeeds.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayratelimitredisunavailable
 
     - name: gateway.routing
