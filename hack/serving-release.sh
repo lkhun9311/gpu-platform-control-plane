@@ -39,7 +39,8 @@ SMOKE_BUDGET_S=${SMOKE_BUDGET_S:-90}
 SRC=hack/serving-release
 OUT=${OUT:-${RUNNER_TEMP:-/tmp}/serving-release-$(date -u +%Y%m%dT%H%M%SZ)}
 LOG=$OUT/log.txt
-WORK=$(mktemp -d)
+# Everything private to the run, the ownership mark included, lives here, so a run without it must not go on.
+WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "serving-release: cannot make a private directory" >&2; exit 2; }
 mkdir -p "$OUT"
 
 log()  { echo -e "$*" | tee -a "$LOG"; }
@@ -115,7 +116,8 @@ case "$MODE" in
   gate)
     [ -n "${CANDIDATE:-}" ] && [ -f "$CANDIDATE" ] || die "MODE=gate needs CANDIDATE set to a spec file, got '${CANDIDATE:-}'"
     # The run writes under OUT, so a candidate there could be overwritten mid-run; every step reads a private copy.
-    case "$(realpath "$CANDIDATE")" in "$(realpath "$OUT")"/*) die "CANDIDATE must not be inside OUT ($OUT)" ;; esac
+    # This refusal writes nothing, because die's summary.json could be the very file it refuses.
+    case "$(realpath "$CANDIDATE")" in "$(realpath "$OUT")"/*) echo "serving-release: CANDIDATE must not be inside OUT ($OUT)" >&2; exit 2 ;; esac
     cp "$CANDIDATE" "$WORK/candidate.yaml" || die "copy $CANDIDATE"
     CANDIDATE=$WORK/candidate.yaml
     CANDIDATES=(gate) ;;
@@ -164,17 +166,15 @@ nodes:
 EOF
 # --retain stops kind from deleting by name when create fails: if another run took the name while this one
 # provisioned, the nodes kind would delete are that run's.
+# CREATING stays 1 until ownership is settled, so a failure or a signal at any point in between reaches the
+# teardown branch that removes a node carrying this run's mount, and only such a node.
 CREATING=1
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain || {
-  CREATING=0
-  # A node that started before create failed is this run's only if it carries this run's mount.
-  NODE_ID=$(node_id) && OWN_CLUSTER=1
-  die "kind create; a node without this run's mount is not touched"
-}
+run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain \
+  || die "kind create; a node without this run's mount is not touched"
 NODE_ID=$(node_id) || NODE_ID=
-CREATING=0
 [ -n "$NODE_ID" ] || die "find a node of $CLUSTER that mounts $OWNER_DIR; whatever holds the name is left up"
 OWN_CLUSTER=1
+CREATING=0
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
@@ -310,11 +310,12 @@ await_release() {
       pods=$(k -n "$SERVING_NS" get pods -o json \
         -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$LOG")" \
         2>>"$LOG") || pods=
+      # The Pod must carry this spec's own arguments, not whatever the Deployment rendered at that poll.
       seen=$(jq -r --argjson p "${pods:-null}" '[$p.items[]?
-        | select(.spec.containers[0].args == $f.renderedArgs)
+        | select(.spec.containers[0].args == ["--model", $m, "--model-path", $u])
         | (.status.containerStatuses[0] // {}) as $c
         | select($c.ready == false and ($c.state.running != null or ($c.restartCount // 0) > 0))]
-        | length > 0' --argjson f "$facts" -n 2>>"$LOG") || seen=false
+        | length > 0' --arg m "$model" --arg u "$uri" -n 2>>"$LOG") || seen=false
     fi
     if [ "$(jq -r .ready <<<"$facts")" = true ]; then
       jq '. + {result: "ready"}' <<<"$facts" >"$out"
