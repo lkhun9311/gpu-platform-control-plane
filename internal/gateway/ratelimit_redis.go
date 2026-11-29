@@ -296,6 +296,9 @@ func (l *redisLimiter) answered(ctx context.Context, gen uint64) {
 	ended := gen == l.gen && l.down.Load()
 	if ended {
 		l.gen++
+		// A late failure from this outage may have extended the cooldown while this call was in flight.
+		// The outage is over, so the breaker closes with it, or the gauge would read 1 while requests are turned away.
+		l.openUntil = time.Time{}
 		l.down.Store(false)
 		redisAvailable.Set(1)
 	}
