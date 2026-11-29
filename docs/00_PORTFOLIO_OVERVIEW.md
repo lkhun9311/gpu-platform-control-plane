@@ -26,7 +26,7 @@ kept in the gitignored `ex/` directory and are not in this repository; their pag
 > **Status (written 2026-08-07, revised to 2026-10-22).** The date used to read 2026-08-07 alone while the
 > banner below carried facts from September and October; the 2026-10-22 revision changed the gateway's EKS
 > line and the number of cluster cycles, and left the rest as it was. This document surveys the whole project; the areas it covers are at different
-> stages, matched here to the README's evidence table — this banner does not upgrade or soften any of them.
+> stages, matched here to the evidence table now in [the project record](19_PROJECT_RECORD.md#scope) — this banner does not upgrade or soften any of them.
 > **Built:** `NodeHealth` (node readiness — but the CR is hand-created *(historical: an opt-in provisioner since 2026-11-07, see "Current state" above)*, and by default no GPU fault signal
 > reaches it; since 2026-10-27 an opt-in path, `--gpu-fault-source=dcgm`, reads Xid and double-bit ECC from
 > the DCGM exporter into it and can displace Kueue work from the node, built, unit-tested and rehearsed on a
