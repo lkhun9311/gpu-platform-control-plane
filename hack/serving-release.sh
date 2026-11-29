@@ -63,7 +63,9 @@ node_id() {
   echo "$id"
 }
 # The run keeps its own kubeconfig, so it never writes to or prunes entries in the caller's.
-export KUBECONFIG=$OUT/kubeconfig
+# The file is new to this run, so the teardown that removes it can never remove an earlier run's.
+KUBECONFIG=$(mktemp "$OUT/kubeconfig.XXXXXX") || { echo "cannot make a kubeconfig in $OUT" >&2; exit 2; }
+export KUBECONFIG
 # teardown is the one cleanup path, run by the EXIT trap after a normal end, a die and a signal alike.
 teardown() {
   rm -rf "$WORK"
@@ -154,7 +156,9 @@ EOF
 CREATING=1
 run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain || {
   CREATING=0
-  die "kind create; anything it left is not deleted here, check with: kind get nodes --name $CLUSTER"
+  # A node that started before create failed is this run's only if it carries this run's mount.
+  NODE_ID=$(node_id) && OWN_CLUSTER=1
+  die "kind create; a node without this run's mount is not touched"
 }
 NODE_ID=$(node_id) || NODE_ID=
 CREATING=0
@@ -292,6 +296,15 @@ await_release() {
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
+      # A never-Ready release must have started a Pod of the new rendering that runs and fails its readiness;
+      # an image that never pulled would also leave the replicas unconverged, without testing anything.
+      pods=$(k -n "$SERVING_NS" get pods -o json \
+        -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"${dep:-null}" 2>>"$LOG")" \
+        2>>"$LOG") || pods=
+      facts=$(jq -c --argjson p "${pods:-null}" '. + {newPodStartedUnready: ([$p.items[]?
+        | select(.spec.containers[0].args == $f.renderedArgs)
+        | select(.status.containerStatuses[0].state.running != null and .status.containerStatuses[0].ready == false)]
+        | length > 0)}' --argjson f "$facts" <<<"$facts" 2>>"$LOG") || facts=$(jq -c '. + {newPodStartedUnready: null}' <<<"$facts")
       jq --argjson waited "$WAIT_S" '. + {result: (if .readError then "read-error" else "timeout" end),
         waitedSeconds: $waited}' <<<"$facts" >"$out"
       return 1
@@ -344,7 +357,8 @@ k -n "$SERVING_NS" get inferencedeployment "$NAME" -o json | spec_doc >"$LKG" ||
 log "saved last known good: $(jq -c .spec "$LKG")"
 if [ "${CORRUPT_LKG:-0}" = 1 ]; then
   # Valid YAML with a slow profile, so the replace itself succeeds and only the restore's smoke can catch it.
-  jq '.spec.model.storageUri = "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"' "$LKG" >"$WORK/lkg" && mv "$WORK/lkg" "$LKG"
+  { jq '.spec.model.storageUri = "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"' "$LKG" >"$WORK/lkg" && mv "$WORK/lkg" "$LKG" \
+    && jq -e '.spec.model.storageUri | test("ttft-ms=2500")' "$LKG" >/dev/null; } || die "corrupt the saved spec"
   log "CORRUPT_LKG=1: the saved spec now has $(jq -r .spec.model.storageUri "$LKG"); the self-test must turn red"
 fi
 
@@ -362,8 +376,9 @@ for entry in "${CANDIDATES[@]}"; do
   file=$SRC/candidates/$name.yaml
   [ "$MODE" = gate ] && file=$CANDIDATE
   dir=$OUT/$name
-  # A reused OUT must not lend this candidate an earlier run's restore record.
-  rm -rf "$dir"
+  # A reused OUT must not lend this candidate an earlier run's evidence; the rest of the directory, which may hold
+  # the candidate file itself, is kept.
+  rm -rf "$dir/candidate" "$dir/restore"
   mkdir -p "$dir/candidate"
   log "== candidate $name"
   snapshot "$dir/before.yaml"
@@ -407,7 +422,13 @@ jq --argjson j "$(jq -c 'select(type == "object")' <<<"$judgement" 2>/dev/null |
 rm -f "$OUT/evidence-summary.json"
 log "== summary\n$(jq -c '{verdict, judgement}' "$OUT/summary.json")"
 case $status in
-  0) exit 0 ;;
+  0)
+    # A corrupted saved spec that passed means the corruption never reached a restore, which is not a pass.
+    if [ "${CORRUPT_LKG:-0}" = 1 ]; then
+      log "CORRUPT_LKG=1: the self-test passed, so the corrupted restore was not caught"
+      exit 3
+    fi
+    exit 0 ;;
   1) ;;
   *) log "SETUP FAILED at: check_summary.py exited $status"; exit 2 ;;
 esac

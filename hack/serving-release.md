@@ -58,7 +58,7 @@ A gate's `summary.json` separates `candidate-failed-restored` from `candidate-fa
 A setup failure exits 2 with `verdict: setup-failed`, apart from a verdict's 1, so the must-fail job cannot pass
 on a broken cluster.
 With `CORRUPT_LKG=1` the script exits 1 only when its own `--expect corrupted-lkg` check also passes; a red run
-for any other reason exits 3, so a local exit 1 means the corrupted restore was caught.
+for any other reason, or a green one, exits 3, so a local exit 1 means the corrupted restore was caught.
 
 ## Who decides the verdict
 
@@ -72,7 +72,7 @@ with fixed cause codes.
 |---|---|
 | `healthy` | applied, Ready at its generation, three requests 200 with `[DONE]` and no cause |
 | `ttft-regression` | applied, Ready at its generation, every failing request is 200 with `[DONE]`, the right model and `ttft` as its only cause |
-| `never-ready` | applied, the wait timed out after it saw the new generation and its rendering, the replicas did not converge, and every request was a whole 200 stream from the old v1 Pod |
+| `never-ready` | applied, the wait timed out after it saw the new generation and its rendering, the replicas did not converge, a Pod of the new rendering ran without becoming Ready, and every request was a whole 200 stream from the old v1 Pod |
 
 Each name must appear exactly once; a missing, duplicate or extra candidate, a broken summary, an `apply-failed`
 spec, an API read error or a smoke that crashed is red, in the normal and the corrupted-LKG check alike.
@@ -111,7 +111,8 @@ The node mounts an empty directory unique to the run, and its container ID is ad
 inspect` that shows that mount, so a same-named container that replaced it is never adopted.
 Teardown removes that one container by ID with `docker rm`; it never deletes by name, because `kind delete` looks
 the nodes up by name again.
-The run writes its kubeconfig to `OUT/kubeconfig` and never touches the caller's.
+The run writes its kubeconfig to a new `OUT/kubeconfig.XXXXXX` and never touches the caller's.
+A node that started before `kind create` failed is removed the same way, by its mark and ID.
 The script supports the docker provider only, and `WAIT_S`, `TTFT_BOUND_MS` and `SMOKE_BUDGET_S` must be positive
 whole numbers; anything else is a setup failure before the build.
 A gate's checker is given the model and storage URI its candidate file names, and the workflow reads both from
