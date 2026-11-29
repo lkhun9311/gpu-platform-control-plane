@@ -241,6 +241,23 @@ class Integrity(unittest.TestCase):
                 d = decide(artifact(50), promote=dict(MODEL, **{key: "other"}))
                 self.assertTrue(has(d, gate.NOT_BOUND), d.reasons)
 
+    # The served label map is part of what is promoted; the evaluation's map being right says nothing about it.
+    # Mutation that turns this red: compare the label map with the registration only, not with the artifact to promote.
+    def test_an_artifact_to_promote_with_another_label_map_is_refused(self):
+        d = decide(artifact(50), promote=dict(MODEL, label_map_sha256="0" * 64))
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, gate.NOT_BOUND), d.reasons)
+
+    # JSON can carry an unpaired surrogate that UTF-8 cannot encode; the gate must still return a refusal.
+    # Mutation that turns this red: encode for the digest without handling the error.
+    def test_a_row_that_cannot_be_encoded_is_refused_with_a_record(self):
+        a = artifact(50)
+        a.rows[0]["raw"] = "\ud800"
+        d = decide(a)
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        self.assertIsNone(d.judged["candidate"]["predictions_sha256"])
+
     def test_a_test_evaluation_beyond_the_plan_is_refused(self):
         a = artifact(50)
         a.manifest["test_evaluation_index"] = 4
@@ -371,6 +388,15 @@ class Schemas(unittest.TestCase):
         del reg.controls_manifest_sha256["pretrained"]
         d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, reg, promote=model, resamples=R)
         self.assertTrue(has(d, f"{gate.NOT_COMPARABLE}: no pretrained control"), d.reasons)
+
+    # A well-formed but weaker pretrained control in place of the registered one makes the bar lower.
+    # Mutation that turns this red: check that a registration exists but not that it matches.
+    def test_a_substituted_pretrained_control_is_refused(self):
+        tfidf, reg, model, cand, _ = recorded_setup()
+        weaker = artifact(2, gold=reg.gold, reg=reg, model=model)
+        d = gate.decide(cand, {"tfidf": tfidf, "pretrained": weaker}, reg, promote=model, resamples=R)
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, f"{gate.NOT_COMPARABLE}: pretrained control is not"), d.reasons)
 
     # Mutation that turns this red: skip the check of a classifier's rows, or accept any kind in either slot.
     def test_a_tfidf_artifact_that_breaks_its_schema_is_refused(self):
