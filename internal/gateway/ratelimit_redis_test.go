@@ -117,8 +117,10 @@ func (p *switchProxy) reply(c, up net.Conn) {
 	for {
 		n, err := up.Read(buf)
 		if n > 0 {
+			// The delay is read before the reply counts as held, so a test that sees it held cannot shorten it.
+			d := time.Duration(p.delay.Load())
 			p.held.Add(1)
-			time.Sleep(time.Duration(p.delay.Load()))
+			time.Sleep(d)
 			p.held.Add(-1)
 			if _, werr := c.Write(buf[:n]); werr != nil {
 				return
@@ -659,6 +661,27 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 		_, open := l.admit()
 		Expect(open).To(BeTrue(), "a failure in the same outage left the breaker closed")
 		Expect(l.down.Load()).To(BeTrue())
+	})
+
+	// A late failure from the outage's start extends the cooldown while a retry is in flight, and then the retry answers.
+	// The answer ends the outage, so it must also close the breaker the late failure extended.
+	// Mutation that turns this red: end the outage without clearing the breaker, so the gauge reads 1 and the next
+	// request is still decided by the failure policy.
+	It("closes the breaker on a recovery that follows a same-outage late failure", func() {
+		l := newTestRedisLimiter(deadAddr(), uniquePrefix(), RedisFailureLocal, time.Second)
+		l.cooldown = 50 * time.Millisecond
+		a, _ := l.admit()
+		b, _ := l.admit()
+		l.trip(ctx, b, errors.New("b failed"))
+		var c uint64
+		var open bool
+		Eventually(func() bool { c, open = l.admit(); return open }, "1s", "10ms").Should(BeFalse())
+		l.trip(ctx, a, errors.New("a failed while c was in flight"))
+		l.answered(ctx, c)
+		Expect(l.down.Load()).To(BeFalse(), "C's success did not end the outage")
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(1.0))
+		_, open = l.admit()
+		Expect(open).To(BeFalse(), "the gauge reads Redis available while the breaker still turns requests away")
 	})
 
 	// The policy's degraded series is published at 0 from start, so a replica's first fallback is an increase.
