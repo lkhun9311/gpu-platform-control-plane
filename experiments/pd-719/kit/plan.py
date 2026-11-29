@@ -1,0 +1,412 @@
+"""The #719 P/D kit's sessions: the pilot and the three main seeds, as the design's "Cells, time and cost" lays them out.
+
+Design: docs/superpowers/specs/2026-11-29-pd-disaggregation-design.md.
+  python plan.py --stage pilot --out DIR --mode gpu --venv V --model-dir M --budget-s S
+  python plan.py --stage main --seed 1 --registration registration.json --out DIR --mode gpu ...
+The offline mode runs the same code against test/fake_engine.py with shorter windows; its numbers are never results.
+"""
+
+import argparse
+import glob
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import analysis  # noqa: E402
+import engines  # noqa: E402
+import metrics  # noqa: E402
+import sender  # noqa: E402
+import workloads  # noqa: E402
+
+PROXY_PORT = 8000
+TIMEOUT_S = 30.0
+ORDER = {1: ("AGG", "PD11", "PD31"), 2: ("PD11", "PD31", "AGG"), 3: ("PD31", "AGG", "PD11")}
+
+
+class Session:
+    def __init__(self, a):
+        self.a = a
+        self.out = a.out
+        self.t0 = time.time()
+        self.py = sys.executable if a.mode == "offline" else os.path.join(a.venv, "bin", "python")
+        os.makedirs(os.path.join(self.out, "cells"), exist_ok=True)
+        self.log_f = open(os.path.join(self.out, "plan.log"), "a", buffering=1)
+        self.record = {"stage": a.stage, "mode": a.mode, "seed": a.seed, "started": self.t0, "steps": []}
+        if a.mode == "offline":
+            # Shorter windows so the rehearsal finishes in minutes; the 150-arrival rule is kept, so p99s still exist.
+            workloads.MIN_WINDOW_S = a.offline_window_s
+            workloads.WARMUP_S = 2.0
+
+    def log(self, msg):
+        line = f"{time.time() - self.t0:8.1f}s {msg}"
+        print(line, flush=True)
+        self.log_f.write(line + "\n")
+
+    def left(self):
+        return self.a.budget_s - (time.time() - self.t0)
+
+    def group(self, name, buffer_device="cuda"):
+        fa = {}
+        if self.a.mode == "offline":
+            for role in ("agg", "producer", "consumer"):
+                fa[role] = ["--prefill-tok-s", str(self.a.fake_prefill_tok_s), "--itl-ms", "2"]
+            for spec in self.a.fault or []:
+                role, f = spec.split(":")
+                fa[role] = fa[role] + ["--faults", f]
+        g = engines.Group(name, self.out, self.a.mode, buffer_device, self.a.venv, self.a.model_dir, self.a.fake, fa)
+        r = g.start(300 if self.a.mode == "gpu" else 30)
+        self.record["steps"].append({"step": f"start {name} {buffer_device}", **{k: v for k, v in r.items() if k != "cmds"}})
+        self.log(f"start {name} ({buffer_device}): {r['ok']} in {r['start_s']:.1f} s {r.get('why', '')}")
+        if not r["ok"]:
+            g.stop()
+            return None
+        return g
+
+    # ------------------------------------------------------------ the proxy
+
+    def proxy(self, tag, **kw):
+        logp = os.path.join(self.out, "proxy", f"{tag}.jsonl")
+        os.makedirs(os.path.dirname(logp), exist_ok=True)
+        c = [self.py, "-I", os.path.join(HERE, "proxy.py"), "--port", str(PROXY_PORT), "--log", logp]
+        for k, v in kw.items():
+            c += [f"--{k}", v]
+        if self.a.mode == "gpu":
+            c = ["taskset", "-c", "32-35"] + c
+        p = subprocess.Popen(c, stdout=open(logp + ".out", "a"), stderr=subprocess.STDOUT)
+        for _ in range(100):
+            if engines.health(f"127.0.0.1:{PROXY_PORT}"):
+                return p, logp
+            time.sleep(0.1)
+        p.kill()
+        raise RuntimeError("proxy did not come up")
+
+    @staticmethod
+    def stop_proxy(p):
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+    @staticmethod
+    def read_jsonl(path):
+        out = []
+        if os.path.exists(path):
+            with open(path) as f:
+                for ln in f:
+                    out.append(json.loads(ln))
+        return out
+
+    def snaps(self, g):
+        return {k: metrics.snapshot(metrics.scrape(hp)) for k, hp in g.by_name().items()}
+
+    def drained(self, g, wait_s=30):
+        t = time.time()
+        while time.time() - t < wait_s:
+            busy = 0
+            for hp in g.hostports():
+                gg = metrics.gauges(metrics.scrape(hp))
+                busy += (gg["running"] or 0) + (gg["waiting"] or 0)
+            if busy == 0:
+                return True
+            time.sleep(1)
+        return False
+
+    def proxy_args(self, g, arm, producers=None):
+        if arm.startswith("AGG"):
+            n = int(arm[3:]) if arm[3:] else 1
+            return {"mode": "agg", "backends": ",".join(g.hostports("agg")[:n])}
+        return {"mode": "pd", "producers": ",".join(producers or g.hostports("producer")),
+                "consumer": g.hostports("consumer")[0]}
+
+    # ------------------------------------------------------------ the measurements
+
+    def sequential(self, g, tag, arm, reqs, stream=True, token_ids=False, producers=None):
+        before = self.snaps(g)
+        p, logp = self.proxy(tag, **self.proxy_args(g, arm, producers))
+        try:
+            rows = sender.sequential("127.0.0.1", PROXY_PORT, reqs, TIMEOUT_S, stream=stream, token_ids=token_ids)
+        finally:
+            self.stop_proxy(p)
+        after = self.snaps(g)
+        deltas = {k: metrics.delta(before[k], after[k]) for k in after}
+        return rows, deltas, self.read_jsonl(logp)
+
+    def idle_probe(self, g, arm, tag):
+        rows, deltas, _ = self.sequential(g, f"probe-{tag}", arm, workloads.probe_prompts(tag))
+        t = [analysis.ttft(r) for r in rows if r.get("status") == 200 and r.get("done")]
+        res = {"arm": arm, "n": len(t), "ttft_p50_s": analysis.median(t), "ttfts": t,
+               "errors": [r.get("error") for r in rows if r.get("error")]}
+        self.save(f"probe-{tag}", {"summary": res, "rows": rows, "deltas": deltas})
+        self.log(f"idle probe {arm}: TTFT p50 {res['ttft_p50_s']} n={res['n']}")
+        return res
+
+    def gate(self, g, name, refs):
+        per = []
+        for prod in g.hostports("producer"):
+            rows, deltas, recs = self.sequential(g, f"gate-{name}-{prod.split(':')[1]}", "PD", workloads.gate_prompts(),
+                                                 stream=False, token_ids=True, producers=[prod])
+            w, facts = analysis.gate_word(rows, refs, deltas, prod, len(rows))
+            per.append((w, facts))
+            self.save(f"gate-{name}-{prod.split(':')[1]}", {"word": w, "facts": facts, "rows": rows, "deltas": deltas,
+                                                             "proxy": recs})
+        word = analysis.gate_group(per)
+        self.log(f"gate {name}: {word} {[w for w, _ in per]}")
+        return word, [f for _, f in per]
+
+    def cell(self, g, arm, block, rate, seed):
+        mode = "agg" if arm.startswith("AGG") else "pd"
+        sched = workloads.cell(rate, seed, f"W2{block}")
+        cid = f"{arm}-r{rate:g}-s{seed}"
+        drain_ok = self.drained(g)
+        before = self.snaps(g)
+        p, logp = self.proxy(cid, **self.proxy_args(g, arm))
+        sp = os.path.join(self.out, "cells", f"{cid}.samples.jsonl")
+        sm = metrics.Sampler(g.by_name(), sp).start()
+        try:
+            res = sender.run("127.0.0.1", PROXY_PORT, sched["requests"], TIMEOUT_S)
+        finally:
+            sm.stop()
+            self.stop_proxy(p)
+        after = self.snaps(g)
+        for r in res["rows"]:
+            r.pop("token_ids", None)
+        cell = {"id": cid, "arm": arm, "block": block, "mode": mode, "rate": rate, "seed": seed,
+                "gpus": 2 if block == "A" else 4, "warmup_s": sched["warmup_s"], "window_s": sched["window_s"],
+                "schedule_hash": sched["schedule_hash"], "origin_abs": res["origin_abs"], "drain_ok": drain_ok,
+                "rows": res["rows"], "proxy": self.read_jsonl(logp),
+                "deltas": {k: metrics.delta(before[k], after[k]) for k in after}}
+        cell["summary"] = analysis.summarize_cell(cell, slo=self.slo)
+        self.save(f"cells/{cid}", cell)
+        s = cell["summary"]
+        self.log(f"cell {cid}: stable={s['stable']} valid={s['valid']} completed {s['completed']}/{s['sent']} "
+                 f"ttft_p99={s['ttft_p99']} gap_p99={s['worst_gap_p99']} {s['invalid_because']}")
+        return cell
+
+    def save(self, name, obj):
+        path = os.path.join(self.out, name + ".json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(obj, f)
+
+    def bound(self, rate):
+        return 15 + workloads.WARMUP_S + workloads.window_s(rate) + TIMEOUT_S
+
+    # ------------------------------------------------------------ the stages
+
+    def pilot(self):
+        rec = self.record
+        self.slo = None
+        rec["topology"] = topology(self.out) if self.a.mode == "gpu" else "offline"
+        g = self.group("AGG")
+        if g is None:
+            return self.end("AGG group did not start")
+        try:
+            rows, _, _ = self.sequential(g, "slo", "AGG1", workloads.slo_prompts())
+            ok = [r for r in rows if analysis.completed(r, 4096, 256)]
+            t50 = analysis.median([analysis.ttft(r) for r in ok])
+            p50 = analysis.median([analysis.tpot(r) for r in ok])
+            if t50 is None or p50 is None:
+                return self.end("the SLO requests did not complete")
+            self.slo = {"ttft_s": ceil_to(3 * t50, 0.010), "tpot_s": ceil_to(2 * p50, 0.001), "ttft_p50_s": t50,
+                        "tpot_p50_s": p50, "n": len(ok)}
+            rec["slo"] = self.slo
+            self.save("slo", {"slo": self.slo, "rows": rows})
+            rows, _, _ = self.sequential(g, "refs", "AGG1", workloads.gate_prompts(), stream=False, token_ids=True)
+            rec["reference_token_ids"] = {r["rid"]: (r.get("token_ids") or [])[:16] for r in rows}
+            rec["probe_agg"] = self.idle_probe(g, "AGG1", "agg")
+            rec["ladders"] = {}
+            for arm, block, start in (("AGG2", "A", self.a.ladder_a), ("AGG4", "B", self.a.ladder_b)):
+                rungs = []
+                for rate in workloads.ladder(start, 5):
+                    if self.left() < self.bound(rate) + 900:
+                        rec.setdefault("skipped", []).append(f"{arm} rung {rate}: no time")
+                        break
+                    s = self.cell(g, arm, block, rate, 900)["summary"]
+                    rungs.append({"rate": rate, "stable": s["stable"], "valid": s["valid"]})
+                    if not (s["stable"] and s["valid"]):
+                        break
+                rec["ladders"][arm] = {"rungs": rungs, "knee": analysis.knee(rungs)}
+        finally:
+            g.stop()
+        knees = {k: v["knee"] for k, v in rec["ladders"].items()}
+        transport = "cuda"
+        g = self.group("PD11", "cuda")
+        word, facts = (self.gate(g, "PD11", rec["reference_token_ids"]) if g else ("NOT STARTED", []))
+        rec["gates"] = {"PD11 cuda": {"word": word, "facts": facts}}
+        if word != "PASSED":
+            if g:
+                g.stop()
+            transport = "cpu"
+            g = self.group("PD11", "cpu")
+            word, facts = (self.gate(g, "PD11", rec["reference_token_ids"]) if g else ("NOT STARTED", []))
+            rec["gates"]["PD11 cpu"] = {"word": word, "facts": facts}
+        rec["transport"] = transport if word == "PASSED" else None
+        try:
+            if word == "PASSED":
+                rec["transfer_probe"] = self.transfer_probe(g)
+                rec["probe_pd11"] = self.idle_probe(g, "PD", "pd11")
+                if knees.get("AGG2"):
+                    rec["pd11_rung"] = self.cell(g, "PD11", "A", knees["AGG2"][0], 900)["summary"]
+        finally:
+            if g:
+                g.stop()
+        # The fallback takes PD31's pilot time, so with the cpu transport block B has no pilot evidence (registered rule).
+        if transport == "cuda" and word == "PASSED" and self.left() > 600:
+            g = self.group("PD31", "cuda")
+            try:
+                w31, f31 = self.gate(g, "PD31", rec["reference_token_ids"]) if g else ("NOT STARTED", [])
+                rec["gates"]["PD31 cuda"] = {"word": w31, "facts": f31}
+                if w31 == "PASSED" and knees.get("AGG4"):
+                    rec["pd31_rung"] = self.cell(g, "PD31", "B", knees["AGG4"][0], 900)["summary"]
+            finally:
+                if g:
+                    g.stop()
+        rec["go"] = go_rules(rec)
+        return self.end(None)
+
+    def transfer_probe(self, g):
+        out = []
+        for q in workloads.transfer_probe():
+            rows, deltas, recs = self.sequential(g, f"xfer-{q['rid']}", "PD", [q])
+            c = [d for k, d in deltas.items() if k.startswith("consumer")][0]
+            h, hb = c["hists"].get("vllm:nixl_xfer_time_seconds"), c["hists"].get("vllm:nixl_bytes_transferred")
+            out.append({"rid": q["rid"], "prompt_len": q["prompt_len"], "ttft_s": analysis.ttft(rows[0]),
+                        "xfer_time_s": h["sum"] if h else None, "xfer_count": h["count"] if h else None,
+                        "bytes": hb["sum"] if hb else None, "proxy": recs[0] if recs else None})
+        self.save("transfer-probe", {"rows": out})
+        return out
+
+    def main(self):
+        reg = json.load(open(self.a.registration))
+        self.slo = reg["slo"]
+        rec = self.record
+        rec["registration"] = reg
+        seed = self.a.seed
+        blocks = {b: v for b, v in reg["blocks"].items() if v.get("go")}
+        rates = {}
+        for b, v in blocks.items():
+            rs = [round(0.75 * v["r"], 3), v["r"], v["r_fail"]]
+            random.Random(f"order:{seed}:{b}").shuffle(rs)
+            rates[b] = rs
+        rec["rates_in_order"] = rates
+        for name in ORDER[seed]:
+            arms = {"AGG": [("AGG2", "A"), ("AGG4", "B")], "PD11": [("PD11", "A")], "PD31": [("PD31", "B")]}[name]
+            arms = [(a, b) for a, b in arms if b in blocks]
+            if not arms:
+                continue
+            g = self.group(name, reg["transport"] if name != "AGG" else "cuda")
+            if g is None:
+                rec.setdefault("skipped", []).append(f"{name}: did not start")
+                continue
+            try:
+                if name == "AGG":
+                    rec["probe_agg"] = self.idle_probe(g, "AGG1", "agg")
+                else:
+                    word, facts = self.gate(g, name, reg["reference_token_ids"])
+                    rec.setdefault("gates", {})[name] = {"word": word, "facts": facts}
+                    if word != "PASSED":
+                        rec.setdefault("skipped", []).append(f"{name}: gate {word}")
+                        continue
+                    if name == "PD11":
+                        rec["probe_pd11"] = self.idle_probe(g, "PD", "pd11")
+                for arm, b in arms:
+                    for rate in rates[b]:
+                        if self.left() < self.bound(rate) + 60:
+                            rec.setdefault("skipped", []).append(f"{arm} at {rate}: no time")
+                            continue
+                        self.cell(g, arm, b, rate, seed)
+            finally:
+                g.stop()
+        return self.end(None)
+
+    def end(self, why):
+        # What each engine's log says about its KV layout and UCX transport, read from the logs, never inferred.
+        self.record["engine_logs"] = {os.path.basename(p): engines.log_facts(p)
+                                      for p in sorted(glob.glob(os.path.join(self.out, "engine-*.log")))}
+        self.record["ended"] = time.time()
+        self.record["stopped"] = why
+        self.save(f"{self.a.stage}", self.record)
+        self.log(f"end: {why or 'complete'}")
+        return 0 if why is None else 3
+
+
+def ceil_to(x, step):
+    return round(step * -(-x // step), 6)
+
+
+def go_rules(rec):
+    """The pilot's go/no-go per block, independently, as the third revision registers it."""
+    out = {}
+    knees = {k: v["knee"] for k, v in rec.get("ladders", {}).items()}
+    for b, agg, pd in (("A", "AGG2", "PD11"), ("B", "AGG4", "PD31")):
+        gate = None
+        for k, v in rec.get("gates", {}).items():
+            if k.startswith(pd) and v["word"] == "PASSED":
+                gate = k
+        reasons = []
+        if not gate:
+            reasons.append(f"{pd} gate did not pass")
+        if not knees.get(agg):
+            reasons.append(f"{agg} knee not bracketed")
+        out[b] = {"go": not reasons, "why_not": reasons, "knee": knees.get(agg)}
+    return out
+
+
+def topology(out):
+    cmds = {"topo-m": ["nvidia-smi", "topo", "-m"], "topo-p2p-r": ["nvidia-smi", "topo", "-p2p", "r"],
+            "smi-q": ["nvidia-smi", "-q"]}
+    res = {}
+    for k, c in cmds.items():
+        try:
+            r = subprocess.run(c, capture_output=True, text=True, timeout=60)
+            open(os.path.join(out, f"{k}.txt"), "w").write(r.stdout + r.stderr)
+            res[k] = r.returncode
+        except (OSError, subprocess.TimeoutExpired) as e:
+            res[k] = str(e)
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--stage", choices=("pilot", "main"), required=True)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--registration")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--mode", choices=("gpu", "offline"), required=True)
+    ap.add_argument("--budget-s", type=float, required=True)
+    ap.add_argument("--venv")
+    ap.add_argument("--model-dir")
+    ap.add_argument("--fake", default=os.path.join(HERE, "..", "test", "fake_engine.py"))
+    ap.add_argument("--fault", action="append", help="offline only: role:fault for the fake engines")
+    ap.add_argument("--offline-window-s", type=float, default=8.0)
+    ap.add_argument("--fake-prefill-tok-s", type=float, default=100000.0)
+    ap.add_argument("--ladder-a", type=float, default=0.75)
+    ap.add_argument("--ladder-b", type=float, default=1.5)
+    ap.add_argument("--port-base", type=int, default=8000, help="the proxy's port; engines use port-base + 100 + GPU")
+    a = ap.parse_args()
+    if a.stage == "main" and (a.seed not in ORDER or not a.registration):
+        ap.error("main needs --seed 1, 2 or 3 and --registration")
+    if a.mode == "gpu" and (a.fault or not a.venv or not a.model_dir):
+        ap.error("gpu mode needs --venv and --model-dir and takes no --fault")
+    global PROXY_PORT
+    PROXY_PORT = a.port_base
+    engines.BASE_PORT = a.port_base + 100
+    s = Session(a)
+    try:
+        rc = s.pilot() if a.stage == "pilot" else s.main()
+    except Exception as e:  # noqa: BLE001 - the record is written whatever stopped the session
+        import traceback
+        traceback.print_exc()
+        rc = s.end(f"{type(e).__name__}: {e}") or 1
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()
