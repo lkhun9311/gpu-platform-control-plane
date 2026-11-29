@@ -13,6 +13,11 @@ on:
       - cmd/benchharness/**
       - internal/controller/**
       - internal/gateway/**
+      # The images also build from these, as go list -deps ./cmd ./cmd/gateway ./cmd/benchharness shows.
+      - internal/bench/**
+      - internal/engineargs/**
+      - internal/gpufault/**
+      - internal/webhook/**
       - config/**
       - Makefile
       - .dockerignore
@@ -23,6 +28,7 @@ on:
       - go.sum
       - hack/serving-release.sh
       - hack/serving-release/**
+      - hack/test/check-serving-release-cluster.sh
       - .github/workflows/serving-release.yml
   workflow_dispatch:
     inputs:
@@ -41,6 +47,24 @@ env:
   KIND_VERSION: v0.33.0
 
 jobs:
+  # The release script's own guards, with no cluster: the checker's table, the smoke's budget and cluster ownership.
+  unit:
+    if: github.event_name == 'pull_request'
+    name: Checker, smoke budget and cluster ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checker and smoke tests
+        run: python3 -m unittest -v hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
+      - name: Cluster ownership with a kind stand-in
+        run: bash hack/test/check-serving-release-cluster.sh
+
   # The three fixed candidates; green only if the healthy one passes and both bad ones fail and are restored.
   self-test:
     if: github.event_name == 'pull_request'
@@ -72,7 +96,11 @@ jobs:
           hack/serving-release.sh
           status=$?
           jq . "$OUT/summary.json" >>"$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          if [ "$status" != 0 ]; then
+            exit "$status"
+          fi
+          # The job's own check of the evidence, so a script that exits 0 without running its candidates stays red.
+          python3 -I hack/serving-release/check_summary.py --ttft-bound-ms 1000 --expect self-test "$OUT/summary.json"
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -115,14 +143,12 @@ jobs:
           set -e
           jq . "$OUT/summary.json" >>"$GITHUB_STEP_SUMMARY"
           if [ "$status" != 1 ]; then
-            echo "the self-test exited $status; a corrupted saved spec must make it exit 1 with a verdict" >&2
+            echo "the self-test exited $status; a corrupted saved spec must make it exit 1, for the restore's sake" >&2
             exit 1
           fi
-          # Every candidate behaved as expected, and every restore applied, became Ready and then failed its smoke,
-          # so the corrupted spec alone is what turned it red.
-          jq -e '.verdict == "fail" and .corruptLastKnownGood
-                 and all(.candidates[]; .result == .expected and .restore == "fail"
-                         and .restoreReady == "pass" and .restoreSmoke == "fail")' "$OUT/summary.json"
+          # Exactly the three candidates, each for its own reason, and three restores that applied, became Ready and
+          # failed on TTFT alone, so the corrupted spec is what turned it red.
+          python3 -I hack/serving-release/check_summary.py --ttft-bound-ms 1000 --expect corrupted-lkg "$OUT/summary.json"
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -162,7 +188,15 @@ jobs:
           hack/serving-release.sh
           status=$?
           jq . "$OUT/summary.json" >>"$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          if [ "$status" != 0 ]; then
+            exit "$status"
+          fi
+          # The job's own check, so a gate cannot go green without a summary that shows this candidate passed.
+          # The model and URI are read from the candidate file itself; a missing PyYAML fails the step, never skips it.
+          read_spec() { python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["model"][sys.argv[2]])' "$CANDIDATE" "$1"; }
+          model=$(read_spec name) || exit 1
+          uri=$(read_spec storageUri) || exit 1
+          python3 -I hack/serving-release/check_summary.py --ttft-bound-ms 1000 --expect gate --candidate-model "$model" --candidate-uri "$uri" "$OUT/summary.json"
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

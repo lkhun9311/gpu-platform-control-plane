@@ -10,11 +10,17 @@
 #   MODE=gate CANDIDATE=file  runs one candidate; red when it fails, even if the restore succeeds.
 #   CORRUPT_LKG=1             corrupts the saved spec after it is saved, so the self-test must turn red.
 #   OUT=dir                   where logs, CRs and raw smoke output go; KEEP=1 leaves the cluster up.
+#   CLUSTER=name              the kind cluster to create; it must not exist yet, and the default is new per run.
+#
+# The verdict is hack/serving-release/check_summary.py's, read from the evidence in summary.json.
+# Exit 0 is a pass, 1 a verdict that failed, 2 a setup failure.
+# Only a cluster this run created is ever deleted.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 MODE=${MODE:-self-test}
-CLUSTER=${CLUSTER:-serving-release}
+# A per-run name, so a run never lands on, or tears down, a cluster someone else made under a shared name.
+CLUSTER=${CLUSTER:-serving-release-$(date -u +%H%M%S)-$$}
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
 SERVING_NS=serving
@@ -28,19 +34,64 @@ TTFT_BOUND_MS=${TTFT_BOUND_MS:-1000}
 # The controller sets ProgressDeadlineSeconds to 600, so a wait that long would let Kubernetes, not this job,
 # decide; three minutes is ample for a stub image that is already loaded on the node.
 WAIT_S=${WAIT_S:-180}
+# One smoke's whole budget: the 30s route settle plus three requests at the TTFT bound plus 15s each, rounded up.
+SMOKE_BUDGET_S=${SMOKE_BUDGET_S:-90}
 SRC=hack/serving-release
 OUT=${OUT:-${RUNNER_TEMP:-/tmp}/serving-release-$(date -u +%Y%m%dT%H%M%SZ)}
 LOG=$OUT/log.txt
-WORK=$(mktemp -d)
+# Everything private to the run, the ownership mark included, lives here, so a run without it must not go on.
+# It is made absolute, because kind records the mount by its absolute path and a relative TMPDIR would hide it.
+WORK=$(mktemp -d) && WORK=$(realpath "$WORK") && [ -d "$WORK" ] \
+  || { echo "serving-release: cannot make a private directory" >&2; exit 2; }
 mkdir -p "$OUT"
 
 log()  { echo -e "$*" | tee -a "$LOG"; }
 run()  { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k()    { kubectl --context "$KCTX" "$@"; }
+# OWN_CLUSTER turns 1 only once kind create has succeeded for a name that did not exist before this run and the
+# control-plane container's ID is recorded in NODE_ID.
+# CREATING marks the window in which create ran but its result is not known, as when a signal lands during it.
+OWN_CLUSTER=0
+CREATING=0
+NODE_ID=
+# The node mounts this run's own empty directory, so one docker inspect can tell this run's container from a
+# same-named one that replaced it, even the moment create returns.
+OWNER_DIR=$WORK/owner
+mkdir -p "$OWNER_DIR"
+# node_id prints the control-plane container's ID only when that container mounts OWNER_DIR.
+node_id() {
+  local id srcs
+  read -r id srcs < <(docker inspect -f '{{.Id}}{{range .Mounts}} {{.Source}}{{end}}' "$CLUSTER-control-plane" 2>>"$LOG") || return 1
+  [ -n "$id" ] && [[ " $srcs " == *" $OWNER_DIR "* ]] || return 1
+  echo "$id"
+}
+# The run keeps its own kubeconfig, so it never writes to or prunes entries in the caller's.
+# The file is new to this run, so the teardown that removes it can never remove an earlier run's.
+KUBECONFIG=$(mktemp "$OUT/kubeconfig.XXXXXX") || { echo "cannot make a kubeconfig in $OUT" >&2; exit 2; }
+export KUBECONFIG
+# teardown is the one cleanup path, run by the EXIT trap after a normal end, a die and a signal alike.
 teardown() {
   rm -rf "$WORK"
-  if [ "${KEEP:-0}" != 1 ] && grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
+  [ "${KEEP:-0}" = 1 ] || rm -f "$KUBECONFIG"
+  if [ "$OWN_CLUSTER" = 1 ]; then
+    if [ "${KEEP:-0}" = 1 ]; then
+      echo "teardown: KEEP=1, cluster $CLUSTER left up; its kubeconfig is $KUBECONFIG" >>"$LOG"
+    else
+      # kind delete looks the nodes up by name again, so this removes the one container this run created, by its ID.
+      # The cluster has that single node, and a container of the same name made since is left alone.
+      docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1 || echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
+    fi
+    OWN_CLUSTER=0
+  elif [ "$CREATING" = 1 ] && NODE_ID=$(node_id); then
+    # Create was interrupted after this run's marked node started, so that node is this run's to remove.
+    if [ "${KEEP:-0}" = 1 ]; then
+      echo "teardown: KEEP=1, half-made node $NODE_ID of $CLUSTER left up" >>"$LOG"
+    else
+      docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1 || echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
+    fi
+  elif [ "$CREATING" = 1 ]; then
+    # Whether create finished is unknown, so the name alone is not enough to delete it.
+    echo "teardown: kind create for $CLUSTER was interrupted; its node is this run's only if it mounts $OWNER_DIR (docker inspect $CLUSTER-control-plane)" | tee -a "$LOG" >&2
   fi
 }
 # A setup failure exits 2, apart from a verdict's 1, so a must-fail check cannot mistake a broken cluster for a
@@ -49,17 +100,29 @@ die() {
   log "SETUP FAILED at: $*"
   jq -n --arg mode "$MODE" --arg step "$*" '{mode: $mode, verdict: "setup-failed", step: $step}' >"$OUT/summary.json"
   tail -20 "$LOG" >&2
-  teardown
   exit 2
 }
-trap 'teardown; exit 130' INT
-trap 'teardown; exit 143' TERM
+trap teardown EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# A setting the script cannot honour is refused before anything is built, rather than failing halfway.
+for setting in WAIT_S TTFT_BOUND_MS SMOKE_BUDGET_S; do
+  [[ ${!setting} =~ ^[1-9][0-9]*$ ]] || die "$setting must be a positive whole number, got '${!setting}'"
+done
+# Ownership is checked with docker inspect and docker rm, so kind must put its nodes on docker too.
+[ "${KIND_EXPERIMENTAL_PROVIDER:-docker}" = docker ] || die "KIND_EXPERIMENTAL_PROVIDER=$KIND_EXPERIMENTAL_PROVIDER; this script supports docker only"
 
 case "$MODE" in
-  self-test) CANDIDATES=(healthy:pass ttft-regression:fail never-ready:fail) ;;
+  self-test) CANDIDATES=(healthy ttft-regression never-ready) ;;
   gate)
     [ -n "${CANDIDATE:-}" ] && [ -f "$CANDIDATE" ] || die "MODE=gate needs CANDIDATE set to a spec file, got '${CANDIDATE:-}'"
-    CANDIDATES=("gate:any") ;;
+    # The run writes under OUT, so a candidate there could be overwritten mid-run; every step reads a private copy.
+    # This refusal writes nothing, because die's summary.json could be the very file it refuses.
+    case "$(realpath "$CANDIDATE")" in "$(realpath "$OUT")"/*) echo "serving-release: CANDIDATE must not be inside OUT ($OUT)" >&2; exit 2 ;; esac
+    cp "$CANDIDATE" "$WORK/candidate.yaml" || die "copy $CANDIDATE"
+    CANDIDATE=$WORK/candidate.yaml
+    CANDIDATES=(gate) ;;
   *) die "MODE=$MODE is neither self-test nor gate" ;;
 esac
 # A corrupted spec is only meaningful as a self-test of the restore; in a gate it would just fake a failure.
@@ -70,6 +133,16 @@ command -v kustomize >/dev/null || make kustomize >>"$LOG" 2>&1 || die "make kus
 for tool in docker kind kubectl kustomize jq curl python3; do
   command -v "$tool" >/dev/null || die "missing tool $tool"
 done
+# cluster_exists answers 0 when the name is taken, 1 when it is free, and 2 when kind cannot list its clusters.
+cluster_exists() {
+  local list
+  list=$(kind get clusters 2>>"$LOG") || return 2
+  grep -qx -- "$CLUSTER" <<<"$list"
+}
+cluster_exists; case $? in
+  0) die "kind cluster $CLUSTER already exists; this run neither uses nor deletes a cluster it did not create" ;;
+  2) die "kind get clusters" ;;
+esac
 log "commit $(git rev-parse HEAD), dirty files: $(git status --porcelain | wc -l), mode $MODE, corrupt_lkg ${CORRUPT_LKG:-0}"
 
 log "== build"
@@ -78,7 +151,11 @@ run make docker-build-gateway GATEWAY_IMG=gateway:$TAG || die "gateway image"
 run make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMG" || die "stub image"
 
 log "== cluster $CLUSTER"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && run kind delete cluster --name "$CLUSTER"
+# Checked again after the build, which takes minutes; kind create refuses a taken name as well.
+cluster_exists; case $? in
+  0) die "kind cluster $CLUSTER appeared during the build; this run will not touch it" ;;
+  2) die "kind get clusters" ;;
+esac
 cat >"$WORK/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -86,8 +163,20 @@ nodes:
   - role: control-plane
     extraPortMappings:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
+    extraMounts:
+      - {hostPath: $OWNER_DIR, containerPath: /serving-release-owner, readOnly: true}
 EOF
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+# --retain stops kind from deleting by name when create fails: if another run took the name while this one
+# provisioned, the nodes kind would delete are that run's.
+# CREATING stays 1 until ownership is settled, so a failure or a signal at any point in between reaches the
+# teardown branch that removes a node carrying this run's mount, and only such a node.
+CREATING=1
+run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain \
+  || die "kind create; a node without this run's mount is not touched"
+NODE_ID=$(node_id) || NODE_ID=
+[ -n "$NODE_ID" ] || die "find a node of $CLUSTER that mounts $OWNER_DIR; whatever holds the name is left up"
+OWN_CLUSTER=1
+CREATING=0
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
@@ -189,52 +278,91 @@ release_apply() {
 # await_release waits until the controller has observed this generation, rendered the spec's model into the
 # Deployment, and every replica of that rendering is Ready.
 # Degraded alone is not read as the answer: it arrives only at the 600 s ProgressDeadline, after this wait ends.
+# wait.json records the facts of the last poll, so the checker can tell a release that never converged from one
+# this job could not read: result is ready, timeout, or read-error when the last poll could not read the objects.
 await_release() {
-  local gen=$1 file=$2 out=$3 model uri deadline infd dep ok
+  local gen=$1 file=$2 out=$3 model uri deadline infd dep facts pods seen=false
   model=$(k create --dry-run=client -o json -f "$file" | jq -r '.spec.model.name')
   uri=$(k create --dry-run=client -o json -f "$file" | jq -r '.spec.model.storageUri')
   deadline=$(( $(date +%s) + WAIT_S ))
   while :; do
-    infd=$(k -n "$SERVING_NS" get inferencedeployment "$NAME" -o json 2>>"$LOG")
-    dep=$(k -n "$SERVING_NS" get deploy "$NAME" -o json 2>>"$LOG")
-    ok=$(jq -n --argjson i "${infd:-null}" --argjson d "${dep:-null}" --argjson gen "$gen" --arg m "$model" --arg u "$uri" '
-      $i != null and $d != null
-      and ($i.status.observedGeneration // 0) >= $gen
-      and $i.status.phase == "Ready"
-      and ($i.status.readyReplicas // 0) > 0
-      and $d.spec.template.spec.containers[0].args == ["--model", $m, "--model-path", $u]
-      and ($d.status.observedGeneration // 0) == $d.metadata.generation
-      and ($d.spec.replicas // 0) > 0
-      and ($d.status.replicas // 0) == $d.spec.replicas
-      and ($d.status.updatedReplicas // 0) == $d.spec.replicas
-      and ($d.status.readyReplicas // 0) == $d.spec.replicas' 2>>"$LOG")
-    if [ "$ok" = true ]; then
-      jq -n --argjson i "$infd" --argjson d "$dep" '{phase: $i.status.phase, observedGeneration: $i.status.observedGeneration,
-        readyReplicas: $i.status.readyReplicas, args: $d.spec.template.spec.containers[0].args}' >"$out"
+    infd=$(k -n "$SERVING_NS" get inferencedeployment "$NAME" -o json 2>>"$LOG") || infd=
+    dep=$(k -n "$SERVING_NS" get deploy "$NAME" -o json 2>>"$LOG") || dep=
+    facts=$(jq -cn --argjson i "${infd:-null}" --argjson d "${dep:-null}" --argjson gen "$gen" --arg m "$model" --arg u "$uri" '
+      {wantGeneration: $gen,
+       readError: ($i == null or $d == null),
+       observedGeneration: ($i.status.observedGeneration // 0),
+       phase: $i.status.phase,
+       renderedNew: ($d.spec.template.spec.containers[0].args == ["--model", $m, "--model-path", $u]),
+       replicasConverged: ($d != null
+         and ($d.status.observedGeneration // 0) == $d.metadata.generation
+         and ($d.spec.replicas // 0) > 0
+         and ($d.status.replicas // 0) == $d.spec.replicas
+         and ($d.status.updatedReplicas // 0) == $d.spec.replicas
+         and ($d.status.readyReplicas // 0) == $d.spec.replicas),
+       infdStatus: $i.status, deploymentStatus: $d.status, renderedArgs: $d.spec.template.spec.containers[0].args}
+      | .ready = ((.readError | not) and .observedGeneration >= $gen and .phase == "Ready"
+                  and (($i.status.readyReplicas // 0) > 0) and .renderedNew and .replicasConverged)' 2>>"$LOG") \
+      || facts='{"readError": true, "ready": false}'
+    # A never-Ready release must have started a Pod of the new rendering that ran without becoming Ready; an image
+    # that never pulled would also leave the replicas unconverged, without testing anything.
+    # It is remembered across polls, because the probes restart that container and a last sample can miss it.
+    # A restart counts too: an image that never pulled never ran, so it never restarts.
+    if [ "$seen" != true ] && [ -n "$dep" ]; then
+      pods=$(k -n "$SERVING_NS" get pods -o json \
+        -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$LOG")" \
+        2>>"$LOG") || pods=
+      # The Pod must carry this spec's own arguments, not whatever the Deployment rendered at that poll.
+      seen=$(jq -r --argjson p "${pods:-null}" '[$p.items[]?
+        | select(.spec.containers[0].args == ["--model", $m, "--model-path", $u])
+        | (.status.containerStatuses[0] // {}) as $c
+        | select($c.ready == false and ($c.state.running != null or ($c.restartCount // 0) > 0))]
+        | length > 0' --arg m "$model" --arg u "$uri" -n 2>>"$LOG") || seen=false
+    fi
+    if [ "$(jq -r .ready <<<"$facts")" = true ]; then
+      jq '. + {result: "ready"}' <<<"$facts" >"$out"
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      jq -n --argjson i "${infd:-null}" --argjson d "${dep:-null}" --argjson gen "$gen" --argjson waited "$WAIT_S" '
-        {timedOut: true, waitedSeconds: $waited, wantGeneration: $gen, infdStatus: $i.status,
-         deploymentStatus: $d.status, renderedArgs: $d.spec.template.spec.containers[0].args}' >"$out" 2>>"$LOG"
+      [ "$seen" = true ] || seen=false
+      # What the pods looked like at the end, so a false here can be read back from the log.
+      jq -c '[.items[]? | {name: .metadata.name, args: .spec.containers[0].args[1],
+        state: (.status.containerStatuses[0].state // {} | keys), restarts: .status.containerStatuses[0].restartCount,
+        ready: .status.containerStatuses[0].ready}]' <<<"${pods:-null}" >>"$LOG" 2>&1
+      jq --argjson waited "$WAIT_S" --argjson seen "$seen" '. + {newPodStartedUnready: $seen, result: (if .readError then "read-error" else "timeout" end),
+        waitedSeconds: $waited}' <<<"$facts" >"$out"
       return 1
     fi
     sleep 3
   done
 }
 
-# verify is the one judgement a release gets, used alike for v1, a candidate and a restore: Ready at its own
+# json_or_null prints the file compacted when it holds exactly one JSON object, else null, so a crashed or
+# missing step leaves null and never a verdict.
+json_or_null() {
+  local v
+  v=$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else null end' "$1" 2>/dev/null)
+  echo "${v:-null}"
+}
+
+# verify is the one check a release gets, used alike for v1, a candidate and a restore: Ready at its own
 # generation, then the gateway smoke against its own model name.
 # The smoke runs even after a failed wait, because what the old Pod answered is the evidence of why it failed.
+# It writes evidence.json, what was observed rather than a verdict, and the checker decides what that shows.
+# timeout is a backstop only; smoke.py ends itself inside SMOKE_BUDGET_S, so the restore after it is always reached.
 verify() {
-  local gen=$1 file=$2 dir=$3 model ready=pass smoke=pass
+  local gen=$1 file=$2 dir=$3 model ready=pass smoke=pass smoke_exit
   model=$(k create --dry-run=client -o json -f "$file" | jq -r '.spec.model.name')
   await_release "$gen" "$file" "$dir/wait.json" || ready=fail
-  python3 -I "$SRC/smoke.py" --url "$URL" --key key-a --model "$model" --ttft-bound-ms "$TTFT_BOUND_MS" \
-    --requests 3 --raw "$dir/smoke-raw.txt" >"$dir/smoke.json" 2>>"$LOG" || smoke=fail
-  jq -n --arg ready "$ready" --arg smoke "$smoke" --arg model "$model" \
-    '{ready: $ready, smoke: $smoke, model: $model, pass: ($ready == "pass" and $smoke == "pass")}' >"$dir/verdict.json"
-  log "  ready $ready, smoke $smoke: $(jq -c '[.requests[] | {status, ttft_ms, reasons}]' "$dir/smoke.json" 2>/dev/null)"
+  timeout --kill-after=5 $((SMOKE_BUDGET_S + 15)) python3 -I "$SRC/smoke.py" --url "$URL" --key key-a \
+    --model "$model" --ttft-bound-ms "$TTFT_BOUND_MS" --requests 3 --budget-s "$SMOKE_BUDGET_S" \
+    --raw "$dir/smoke-raw.txt" >"$dir/smoke.json" 2>>"$LOG"
+  smoke_exit=$?
+  [ "$smoke_exit" = 0 ] || smoke=fail
+  jq -n --argjson gen "$gen" --arg model "$model" --argjson exit "$smoke_exit" \
+    --argjson wait "$(json_or_null "$dir/wait.json")" --argjson smoke "$(json_or_null "$dir/smoke.json")" \
+    '{applied: true, generation: $gen, model: $model, wait: $wait, smoke: $smoke, smokeExit: $exit}' >"$dir/evidence.json"
+  log "  ready $ready, smoke $smoke (exit $smoke_exit): $(jq -c '[.requests[] | {status, ttft_ms, causes}]' "$dir/smoke.json" 2>/dev/null)"
   [ "$ready" = pass ] && [ "$smoke" = pass ]
 }
 
@@ -253,68 +381,86 @@ k -n "$SERVING_NS" get inferencedeployment "$NAME" -o json | spec_doc >"$LKG" ||
 log "saved last known good: $(jq -c .spec "$LKG")"
 if [ "${CORRUPT_LKG:-0}" = 1 ]; then
   # Valid YAML with a slow profile, so the replace itself succeeds and only the restore's smoke can catch it.
-  jq '.spec.model.storageUri = "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"' "$LKG" >"$WORK/lkg" && mv "$WORK/lkg" "$LKG"
+  { jq '.spec.model.storageUri = "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"' "$LKG" >"$WORK/lkg" && mv "$WORK/lkg" "$LKG" \
+    && jq -e '.spec.model.storageUri | test("ttft-ms=2500")' "$LKG" >/dev/null; } || die "corrupt the saved spec"
   log "CORRUPT_LKG=1: the saved spec now has $(jq -r .spec.model.storageUri "$LKG"); the self-test must turn red"
 fi
 
-# restore re-applies the saved spec and holds it to the same verification v1 passed; it counts only if that passes.
+# restore re-applies the saved spec and holds it to the same verification v1 passed.
 restore() {
   local dir=$1 gen
   mkdir -p "$dir"
-  gen=$(release_apply "$LKG") || { log "  restore: replace failed"; echo '{"pass": false, "apply": "fail"}' >"$dir/verdict.json"; return 2; }
+  gen=$(release_apply "$LKG") || { log "  restore: replace failed"; echo '{"applied": false}' >"$dir/evidence.json"; return 1; }
   verify "$gen" "$LKG" "$dir"
-}
-
-# outcome names how a verify ended: pass, fail when the spec applied and its check failed, apply-failed otherwise.
-outcome() {
-  case $1 in 0) echo pass ;; 2) echo apply-failed ;; *) echo fail ;; esac
 }
 
 results=()
 for entry in "${CANDIDATES[@]}"; do
-  name=${entry%%:*} want=${entry##*:}
+  name=$entry
   file=$SRC/candidates/$name.yaml
   [ "$MODE" = gate ] && file=$CANDIDATE
   dir=$OUT/$name
+  # A reused OUT must not lend this candidate an earlier run's evidence; the rest of the directory, which may hold
+  # the candidate file itself, is kept.
+  rm -rf "$dir/candidate" "$dir/restore"
   mkdir -p "$dir/candidate"
-  log "== candidate $name (expected $want)"
+  log "== candidate $name"
   snapshot "$dir/before.yaml"
   cp "$file" "$dir/candidate.yaml"
-  # A candidate the API never accepted was not tested, so it is apply-failed and cannot stand in for an expected fail.
-  cand=apply-failed
+  # A candidate the API never accepted was not tested, and its evidence says so, so it cannot stand in for a fail.
+  cand=fail
   if gen=$(release_apply "$file"); then
-    verify "$gen" "$file" "$dir/candidate"
-    cand=$(outcome $?)
+    verify "$gen" "$file" "$dir/candidate" && cand=pass
   else
     log "  candidate did not apply"
+    echo '{"applied": false}' >"$dir/candidate/evidence.json"
   fi
   snapshot "$dir/candidate-cr.yaml"
-  rest=skipped
   # The self-test starts every candidate from v1, so a healthy one is reset to the saved spec too; in a gate a
   # passing candidate is the new release and stays.
   if [ "$cand" != pass ] || [ "$MODE" = self-test ]; then
     log "  restoring last known good"
     restore "$dir/restore"
-    rest=$(outcome $?)
   fi
   snapshot "$dir/after.yaml"
-  log "  candidate $cand, restore $rest"
-  # The restore's two checks are kept apart, so a reader, and the must-fail job, can see which one failed it.
-  results+=("$(jq -n --arg n "$name" --arg w "$want" --arg c "$cand" --arg r "$rest" \
-    --argjson rv "$(cat "$dir/restore/verdict.json" 2>/dev/null || echo null)" \
-    '{candidate: $n, expected: $w, result: $c, restore: $r, restoreReady: $rv.ready, restoreSmoke: $rv.smoke}')")
+  results+=("$(jq -n --arg n "$name" --argjson run "$(json_or_null "$dir/candidate/evidence.json")" \
+    --argjson rest "$(json_or_null "$dir/restore/evidence.json")" '{candidate: $n, run: $run, restore: $rest}')")
 done
 
-summary=$(printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --arg corrupt "${CORRUPT_LKG:-0}" '
-  {mode: $mode, corruptLastKnownGood: ($corrupt == "1"), candidates: .}
-  | .verdict = (if .mode == "self-test" then
-      (if all(.candidates[]; .result == .expected and .restore == "pass") then "pass" else "fail" end)
-    else
-      (if .candidates[0].result == "pass" then "pass"
-       elif .candidates[0].restore == "pass" then "candidate-failed-restored"
-       else "candidate-failed-restore-failed" end)
-    end)')
-echo "$summary" >"$OUT/summary.json"
-log "== summary\n$(jq . <<<"$summary")"
-teardown
-[ "$(jq -r .verdict <<<"$summary")" = pass ]
+# The rows carry evidence only; which candidates must appear and why each must fail is the checker's table.
+printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --argjson corrupt "$([ "${CORRUPT_LKG:-0}" = 1 ] && echo true || echo false)" \
+  --argjson bound "$TTFT_BOUND_MS" --argjson v1 "$(json_or_null "$OUT/v1/evidence.json")" \
+  '{mode: $mode, corruptLastKnownGood: $corrupt, ttftBoundMs: $bound, v1: $v1, candidates: .}' \
+  >"$OUT/evidence-summary.json" || die "write the summary"
+# A gate is judged against the model its candidate file names, read here rather than from the evidence.
+checker_args=(--expect "$MODE")
+if [ "$MODE" = gate ]; then
+  cand_doc=$(k create --dry-run=client -o json -f "$CANDIDATE" 2>>"$LOG")
+  checker_args+=(--candidate-model "$(jq -r '.spec.model.name // empty' <<<"$cand_doc" 2>>"$LOG")"
+                 --candidate-uri "$(jq -r '.spec.model.storageUri // empty' <<<"$cand_doc" 2>>"$LOG")")
+fi
+judgement=$(python3 -I "$SRC/check_summary.py" "${checker_args[@]}" "$OUT/evidence-summary.json" 2>>"$LOG")
+status=$?
+jq --argjson j "$(jq -c 'select(type == "object")' <<<"$judgement" 2>/dev/null || echo null)" \
+  '. + {verdict: ($j.verdict // "checker-failed"), judgement: $j}' "$OUT/evidence-summary.json" >"$OUT/summary.json" \
+  || die "write summary.json"
+rm -f "$OUT/evidence-summary.json"
+log "== summary\n$(jq -c '{verdict, judgement}' "$OUT/summary.json")"
+case $status in
+  0)
+    # A corrupted saved spec that passed means the corruption never reached a restore, which is not a pass.
+    if [ "${CORRUPT_LKG:-0}" = 1 ]; then
+      log "CORRUPT_LKG=1: the self-test passed, so the corrupted restore was not caught"
+      exit 3
+    fi
+    exit 0 ;;
+  1) ;;
+  *) log "SETUP FAILED at: check_summary.py exited $status"; exit 2 ;;
+esac
+# With CORRUPT_LKG=1 the self-test must fail, and exit 1 must mean it failed for the restore's sake, so the
+# corrupted-LKG table is checked too; a red run for any other reason exits 3.
+if [ "${CORRUPT_LKG:-0}" = 1 ] && ! python3 -I "$SRC/check_summary.py" --expect corrupted-lkg "$OUT/summary.json" >>"$LOG" 2>&1; then
+  log "CORRUPT_LKG=1: the self-test failed, but not as a corrupted restore must; see the corrupted-lkg judgement above"
+  exit 3
+fi
+exit 1
