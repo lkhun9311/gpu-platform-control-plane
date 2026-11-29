@@ -61,11 +61,23 @@ def one(url, key, model, until, run_until, raw):
     conn = None
     pending = b""
 
+    data_lines = []
+
     def line(text):
+        # An SSE event is its data lines up to a blank line, so a payload counts only once its event is dispatched.
         # SSE allows one optional space after "data:", so both forms are read.
-        if not text.startswith("data:"):
+        text = text.rstrip("\r")
+        if text == "":
+            if data_lines:
+                event("\n".join(data_lines))
+                data_lines.clear()
             return
-        payload = text[len("data:"):].strip()
+        if text.startswith("data:"):
+            value = text[len("data:"):]
+            data_lines.append(value[1:] if value.startswith(" ") else value)
+
+    def event(payload):
+        payload = payload.strip()
         if payload == "[DONE]":
             result["done"] = True
             return
@@ -108,6 +120,8 @@ def one(url, key, model, until, run_until, raw):
             *lines, pending = pending.split(b"\n")
             for ln in lines:
                 line(ln.decode(errors="replace"))
+        # A last line without its newline still ends a field, but an event never closed by a blank line is
+        # dropped, as an SSE client drops it.
         if pending and resp.status == 200:
             line(pending.decode(errors="replace"))
         disarm()

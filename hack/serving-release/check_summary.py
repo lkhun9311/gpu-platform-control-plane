@@ -69,7 +69,11 @@ def classify(ev, model, bound):
     # Even a never-ready candidate must have been smoked, because what the old Pod answered is its evidence.
     if reqs is None:
         return "other"
-    if w.get("result") == "timeout" and wait_observed(ev, w) and w.get("replicasConverged") is False:
+    # The wait's result must agree with the facts it recorded, so a row cannot claim a state it did not see.
+    if w.get("readError") is not False:
+        return "other"
+    if (w.get("result") == "timeout" and wait_observed(ev, w) and w.get("replicasConverged") is False
+            and w.get("ready") is False and w.get("newPodStartedUnready") is True):
         # The old Pod keeps serving through the rolling update, so every answer is a whole 200 stream from v1.
         # Its only causes are the wrong model, and TTFT when the saved v1 spec was corrupted to a slow profile.
         old_pod = all(r.get("status") == 200 and r.get("done") is True and is_int(r.get("chunks")) and r["chunks"] > 0
@@ -77,12 +81,13 @@ def classify(ev, model, bound):
                       and "wrong-model" in (r.get("causes") or [])
                       and set(r.get("causes") or []) <= {"wrong-model", "ttft"} for r in reqs)
         return "never-ready" if ev["smokeExit"] == 1 and old_pod else "other"
-    if w.get("result") != "ready" or not wait_observed(ev, w) or w.get("replicasConverged") is not True:
+    if (w.get("result") != "ready" or w.get("ready") is not True or w.get("phase") != "Ready"
+            or not wait_observed(ev, w) or w.get("replicasConverged") is not True):
         return "other"
 
     def whole(r):
         return (r.get("status") == 200 and r.get("done") is True and is_int(r.get("chunks")) and r["chunks"] > 0
-                and is_num(r.get("ttft_ms")))
+                and is_num(r.get("ttft_ms")) and r.get("models") == [model])
     if not all(whole(r) for r in reqs):
         return "other"
     if (ev["smokeExit"] == 0 and ev["smoke"].get("pass") is True
@@ -126,7 +131,7 @@ def rows_by_name(summary, problems):
     return seen
 
 
-def check(summary, expect, candidate_model=None, candidate_uri=None):
+def check(summary, expect, candidate_model=None, candidate_uri=None, bound_ms=None):
     problems, rows_out = [], []
     if not isinstance(summary, dict):
         return {"expect": expect, "verdict": "fail", "problems": ["the summary is not a JSON object"], "rows": []}
@@ -134,6 +139,9 @@ def check(summary, expect, candidate_model=None, candidate_uri=None):
     bound = summary.get("ttftBoundMs")
     if not is_num(bound):
         problems.append(f"ttftBoundMs is {bound!r}, want a number")
+    # The caller's bound wins over the summary's own, so a run cannot pass by loosening the bound it reports.
+    if bound_ms is not None and bound != bound_ms:
+        problems.append(f"ttftBoundMs is {bound!r}, the caller's bound is {bound_ms}")
     if expect == "gate":
         if summary.get("mode") != "gate":
             problems.append(f"mode is {summary.get('mode')!r}, want gate")
@@ -196,6 +204,7 @@ def main():
     ap.add_argument("--expect", required=True, choices=["self-test", "corrupted-lkg", "gate"])
     ap.add_argument("--candidate-model", help="for a gate, spec.model.name of the candidate file it was given")
     ap.add_argument("--candidate-uri", help="for a gate, spec.model.storageUri of the candidate file it was given")
+    ap.add_argument("--ttft-bound-ms", type=float, help="the TTFT bound the summary must have been judged against")
     ap.add_argument("summary")
     a = ap.parse_args()
     try:
@@ -205,7 +214,7 @@ def main():
         print(json.dumps({"expect": a.expect, "verdict": "unreadable", "problems": [f"cannot read {a.summary}: {e}"],
                           "rows": []}))
         return 1
-    result = check(summary, a.expect, a.candidate_model, a.candidate_uri)
+    result = check(summary, a.expect, a.candidate_model, a.candidate_uri, a.ttft_bound_ms)
     print(json.dumps(result))
     return 0 if result["verdict"] == "pass" else 1
 
