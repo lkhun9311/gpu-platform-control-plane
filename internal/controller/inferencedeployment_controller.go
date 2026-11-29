@@ -35,7 +35,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -101,12 +100,16 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 				len(claimants), infd.Namespace, strings.Join(claimants, ", ")))
 	}
 
-	dep := &appsv1.Deployment{Name: infd.Name, Namespace: infd.Namespace}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		r.mutateDeployment(&infd, dep, queue)
-		return controllerutil.SetControllerReference(&infd, dep, r.Scheme)
-	}); err != nil {
+	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
+	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.Scheme, &infd, req.NamespacedName,
+		func() *appsv1.Deployment { return &appsv1.Deployment{} },
+		func(d *appsv1.Deployment, _ bool) { r.mutateDeployment(&infd, d, queue) })
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync deployment %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	if conflict {
+		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
+		return r.markDegraded(ctx, &infd, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 
 	if conflict, err := r.ownedConflict(ctx, &infd, &corev1.Service{}); err != nil {
@@ -116,12 +119,15 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, "a Service of the same name is not owned by this InferenceDeployment")
 	}
 
-	svc := &corev1.Service{Name: infd.Name, Namespace: infd.Namespace}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		r.mutateService(&infd, svc)
-		return controllerutil.SetControllerReference(&infd, svc, r.Scheme)
-	}); err != nil {
+	_, conflict, err = syncOwnedChild(ctx, r.Client, r.Scheme, &infd, req.NamespacedName,
+		func() *corev1.Service { return &corev1.Service{} },
+		func(svc *corev1.Service, _ bool) { r.mutateService(&infd, svc) })
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync service %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	if conflict {
+		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
+		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, "a Service of the same name is not owned by this InferenceDeployment")
 	}
 
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
@@ -302,12 +308,12 @@ const (
 	infdPhaseReady       = "Ready"
 	infdPhaseDegraded    = "Degraded"
 
-	infdCondAvailable         = "Available"
+	infdCondAvailable         = platformv1.ConditionAvailable
 	infdReasonScaledZero      = "ScaledToZero"
 	infdReasonRollout         = "RolloutInProgress"
 	infdReasonAvailable       = "MinimumReplicasAvailable"
 	infdReasonConflict        = "DeploymentConflict"
-	infdReasonServiceConflict = "ServiceConflict"
+	infdReasonServiceConflict = platformv1.ReasonServiceConflict
 	// infdReasonQuotaPolicyAmbiguous is more than one training GPUQuotaPolicy claiming this namespace.
 	//
 	// Named as a conflict rather than a quota problem because that is what it is: the policies may each be

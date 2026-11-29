@@ -1,0 +1,127 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+)
+
+// ownedChildAttempts bounds how many times one sync re-reads a child that changed under it.
+//
+// Each attempt is a fresh read and a fresh decision, so the bound only stops a child rewritten faster than the
+// controller can look; the returned error requeues the reconcile.
+const ownedChildAttempts = 5
+
+// syncOwnedChild creates the child at key, or updates the one owner controls, deciding ownership on the copy it writes.
+//
+// controllerutil.CreateOrUpdate is not used because it reads the child again after any check made beforehand,
+// and its SetControllerReference matches an existing controller reference by group, kind and name, so an object
+// that appeared between the two reads, unowned or controlled by a previous parent of the same name, was adopted.
+//
+// Here the copy that is checked is the copy that is written.
+// A create that loses to AlreadyExists, and an update refused on its resourceVersion, both read again and decide again.
+//
+// mutate sets only the fields the controller manages; create tells it whether the object is new.
+// The update path sends the read copy back with those fields changed, so a field another controller owns
+// (an autoscaler's replicas, Kueue's suspend) keeps the value that was read.
+//
+// The bool reports a child that exists and is not controlled by owner, which the caller refuses rather than adopts.
+func syncOwnedChild[T client.Object](
+	ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, key types.NamespacedName,
+	newObj func() T, mutate func(obj T, create bool),
+) (T, bool, error) {
+	var zero T
+	for range ownedChildAttempts {
+		obj := newObj()
+		err := c.Get(ctx, key, obj)
+		switch {
+		case apierrors.IsNotFound(err):
+			fresh := newObj()
+			fresh.SetName(key.Name)
+			fresh.SetNamespace(key.Namespace)
+			mutate(fresh, true)
+			if err := controllerutil.SetControllerReference(owner, fresh, scheme); err != nil {
+				return zero, false, err
+			}
+			switch err := c.Create(ctx, fresh); {
+			case apierrors.IsAlreadyExists(err):
+				// Something took the name after the read, so whose it is has to be read rather than assumed.
+				continue
+			case err != nil:
+				return zero, false, err
+			}
+			return fresh, false, nil
+		case err != nil:
+			return zero, false, err
+		}
+
+		if !metav1.IsControlledBy(obj, owner) {
+			return obj, true, nil
+		}
+		before := obj.DeepCopyObject()
+		mutate(obj, false)
+		if equality.Semantic.DeepEqual(before, obj) {
+			return obj, false, nil
+		}
+		// The update carries the resourceVersion of the copy checked above, so a child replaced since is refused here.
+		switch err := c.Update(ctx, obj); {
+		case apierrors.IsConflict(err):
+			continue
+		case err != nil:
+			return zero, false, err
+		}
+		return obj, false, nil
+	}
+	return zero, false, fmt.Errorf("%s kept changing over %d attempts", key, ownedChildAttempts)
+}
+
+// deleteOwnedChild deletes the child at key only if owner controls it, and only the copy that was checked.
+//
+// The delete carries that copy's UID and resourceVersion as preconditions.
+// The UID refuses a different object that took the name, and the resourceVersion refuses the same object
+// whose owner references changed since the read.
+//
+// It reports whether it deleted anything; a missing or foreign child is no error and nothing to do.
+// A refused delete is returned as the Conflict it is, so the caller keeps its finalizer and the next reconcile reads again.
+func deleteOwnedChild(ctx context.Context, c client.Client, owner client.Object, key types.NamespacedName, obj client.Object) (bool, error) {
+	switch err := c.Get(ctx, key, obj); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	if !metav1.IsControlledBy(obj, owner) {
+		return false, nil
+	}
+	uid, rv := obj.GetUID(), obj.GetResourceVersion()
+	switch err := c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &rv}); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("delete %s: %w", key, err)
+	}
+	return true, nil
+}

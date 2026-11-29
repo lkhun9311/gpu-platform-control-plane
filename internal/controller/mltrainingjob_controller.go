@@ -160,31 +160,37 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	desired := BuildJob(&mltj)
-	job := &batchv1.Job{Name: mltj.Name, Namespace: mltj.Namespace}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, job, func() error {
-		// Suspend and the pod template are set once, on create, and never touched again.
-		//
-		// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
-		//
-		// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
-		if job.CreationTimestamp.IsZero() {
-			job.Spec.Suspend = new(true)
-			job.Spec.Template = desired.Spec.Template
-			// Copied by name because this path copies only what it names: left behind, completionMode would default to NonIndexed and backoffLimit to 6, and a failed rank would be replaced by one that cannot rejoin.
-			// Both are nil for a job without distributed, which is what the API server defaulted before.
-			job.Spec.CompletionMode = desired.Spec.CompletionMode
-			job.Spec.BackoffLimit = desired.Spec.BackoffLimit
-		}
-		// Merge the desired labels in rather than replacing the map, so any label Kueue or the apiserver adds to the Job is preserved across reconciles.
-		if job.Labels == nil {
-			job.Labels = map[string]string{}
-		}
-		maps.Copy(job.Labels, desired.Labels)
-		job.Spec.Parallelism = desired.Spec.Parallelism
-		job.Spec.Completions = desired.Spec.Completions
-		return controllerutil.SetControllerReference(&mltj, job, r.Scheme)
-	}); err != nil {
+	// Ownership is decided again on the copy synced here, because the name can change hands after the check above.
+	job, conflict, err := syncOwnedChild(ctx, r.Client, r.Scheme, &mltj, req.NamespacedName,
+		func() *batchv1.Job { return &batchv1.Job{} },
+		func(job *batchv1.Job, create bool) {
+			// Suspend and the pod template are set once, on create, and never touched again.
+			//
+			// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
+			//
+			// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
+			if create {
+				job.Spec.Suspend = new(true)
+				job.Spec.Template = desired.Spec.Template
+				// Copied by name because this path copies only what it names: left behind, completionMode would default to NonIndexed and backoffLimit to 6, and a failed rank would be replaced by one that cannot rejoin.
+				// Both are nil for a job without distributed, which is what the API server defaulted before.
+				job.Spec.CompletionMode = desired.Spec.CompletionMode
+				job.Spec.BackoffLimit = desired.Spec.BackoffLimit
+			}
+			// Merge the desired labels in rather than replacing the map, so any label Kueue or the apiserver adds to the Job is preserved across reconciles.
+			if job.Labels == nil {
+				job.Labels = map[string]string{}
+			}
+			maps.Copy(job.Labels, desired.Labels)
+			job.Spec.Parallelism = desired.Spec.Parallelism
+			job.Spec.Completions = desired.Spec.Completions
+		})
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
+	}
+	if conflict {
+		log.Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
+		return r.markFailed(ctx, &mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
 	}
 
 	log.Info("Synced training job", "mlTrainingJob", req.String())

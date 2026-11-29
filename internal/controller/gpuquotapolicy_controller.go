@@ -125,20 +125,14 @@ func (r *GPUQuotaPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	// Handle deletion: delete the synced ResourceQuota and any Kueue queues, then drop the finalizer.
 	if !policy.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(&policy, gpuQuotaFinalizer) {
-			var rq corev1.ResourceQuota
-			switch err := r.Get(ctx, rqKey, &rq); {
-			case err == nil:
-				// Only delete a ResourceQuota this policy owns, so a same-named ResourceQuota planted by someone else is never removed on this policy's deletion.
-				if metav1.IsControlledBy(&rq, &policy) {
-					if err := r.Delete(ctx, &rq); err != nil && !apierrors.IsNotFound(err) {
-						return ctrl.Result{}, err
-					}
-					log.Info("Deleted synced ResourceQuota on deletion", "resourceQuota", rqKey.String())
-				}
-			case apierrors.IsNotFound(err):
-				// already gone
-			default:
+			// Only delete a ResourceQuota this policy owns, so a same-named ResourceQuota planted by someone else is never removed on this policy's deletion.
+			// The delete is conditioned on the copy checked, so one swapped in after the check is refused by the API server and survives.
+			deleted, err := deleteOwnedChild(ctx, r.Client, &policy, rqKey, &corev1.ResourceQuota{})
+			if err != nil {
 				return ctrl.Result{}, err
+			}
+			if deleted {
+				log.Info("Deleted synced ResourceQuota on deletion", "resourceQuota", rqKey.String())
 			}
 
 			// Delete the per-tenant Kueue queues explicitly for ordered cleanup, mirroring the ResourceQuota path above.
@@ -258,19 +252,12 @@ func (r *GPUQuotaPolicyReconciler) syncNamespaceResourceQuota(ctx context.Contex
 
 	// Nothing is left for the namespace ResourceQuota to enforce, so remove any ResourceQuota this policy previously synced.
 	if len(desiredHard) == 0 {
-		var rq corev1.ResourceQuota
-		switch err := r.Get(ctx, rqKey, &rq); {
-		case err == nil:
-			if metav1.IsControlledBy(&rq, policy) {
-				if err := r.Delete(ctx, &rq); err != nil && !apierrors.IsNotFound(err) {
-					return ctrl.Result{}, false, err
-				}
-				log.Info("Deleted namespace ResourceQuota because training quota is enforced by Kueue", "resourceQuota", rqKey.String())
-			}
-		case apierrors.IsNotFound(err):
-			// already absent
-		default:
+		deleted, err := deleteOwnedChild(ctx, r.Client, policy, rqKey, &corev1.ResourceQuota{})
+		if err != nil {
 			return ctrl.Result{}, false, err
+		}
+		if deleted {
+			log.Info("Deleted namespace ResourceQuota because training quota is enforced by Kueue", "resourceQuota", rqKey.String())
 		}
 		return ctrl.Result{}, false, nil
 	}
