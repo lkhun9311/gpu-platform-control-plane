@@ -51,7 +51,9 @@ class Control(unittest.TestCase):
         test = [("x", i % 77) for i in range(77 * 2)]
         predicted = [i % 77 for i in range(77 * 2)]
         art = tfidf.artifact(test, predicted, NAMES, "t" * 64, {"c": 1.0})
-        reg = gate.Registered("t" * 64, gate.label_map_digest(NAMES), {r["id"]: r["gold"] for r in art.rows}, NAMES)
+        # Registering the control is the step after scoring it once; here it registers what it just wrote.
+        reg = gate.Registered("t" * 64, gate.label_map_digest(NAMES), {r["id"]: r["gold"] for r in art.rows}, NAMES,
+                              {"tfidf": gate.predictions_digest(art.rows)})
         preds, reasons = gate._predictions(art, reg, "tfidf", gate.TFIDF)  # noqa: SLF001 - the gate's own reading of an artifact
         self.assertEqual(reasons, [])
         self.assertEqual(len(preds), 77 * 2)

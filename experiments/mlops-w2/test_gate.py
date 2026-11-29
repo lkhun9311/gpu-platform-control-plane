@@ -70,6 +70,10 @@ def tfidf_artifact(wrong_every: int) -> gate.Artifact:
     return seal(gate.Artifact(manifest, rows))
 
 
+# The TF-IDF control is scored once on test and registered, so the fixture registration names this one.
+REG.controls_sha256["tfidf"] = gate.predictions_digest(tfidf_artifact(10).rows)
+
+
 def empty_text_artifact() -> gate.Artifact:
     """The positive fixture before #708: 3,080 rows that say ok with a label and carry no generated text at all."""
     art = artifact(50)
@@ -177,11 +181,14 @@ class Integrity(unittest.TestCase):
         b.rows.reverse()
         self.assertEqual(decide(a).numbers, decide(b).numbers)
 
+    # Only the manifest's digest changes, so no other rule can refuse in the digest check's place.
     # Mutation that turns this red: stop checking the predictions digest.
     def test_a_predictions_file_that_does_not_match_its_manifest_is_refused(self):
         a = artifact(50)
-        a.rows[0]["label"] = "l5"
-        self.assertTrue(has(decide(a), gate.INTEGRITY))
+        a.manifest["predictions_sha256"] = "0" * 64
+        d = decide(a)
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, f"{gate.INTEGRITY}: candidate predictions do not match"), d.reasons)
 
     def test_a_missing_or_repeated_row_is_refused(self):
         a = artifact(50)
@@ -268,6 +275,8 @@ def recorded_tfidf() -> tuple[gate.Artifact, gate.Registered]:
     """The TF-IDF control as committed in results/, and a registration built from the committed splits manifest.
 
     The test split itself is not in the repository, so the registered gold is read from the recorded rows.
+    That makes the gold check circular here; the test below checks the rows' shape against the design page instead,
+    and the predictions digest is the one the design page's measurement registered, written out rather than read back.
     """
     out = HERE / "results" / "tfidf-control"
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -276,8 +285,12 @@ def recorded_tfidf() -> tuple[gate.Artifact, gate.Registered]:
     splits = json.loads((HERE / "results" / "splits-manifest.json").read_text(encoding="utf-8"))
     names = splits["labels"]
     reg = gate.Registered(splits["splits"]["test"]["sha256"], gate.label_map_digest(names),
-                          {r["id"]: r["gold"] for r in rows}, names)
+                          {r["id"]: r["gold"] for r in rows}, names, {"tfidf": RECORDED_TFIDF_PREDICTIONS_SHA256})
     return gate.Artifact(manifest, rows), reg
+
+
+# The predictions digest of the TF-IDF control scored on test on 2026-11-14, the one test evaluation in test-ledger.jsonl.
+RECORDED_TFIDF_PREDICTIONS_SHA256 = "9ecee1b1a1c2cbb23de7f94dbe8912f154273ec033c76c646b9d21f26666f8dc"
 
 
 class Schemas(unittest.TestCase):
@@ -291,6 +304,27 @@ class Schemas(unittest.TestCase):
         d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, reg, promote=model, resamples=R)
         self.assertEqual(d.decision, gate.OFFLINE_QUALIFIED, d.reasons)
         self.assertAlmostEqual(sum(r["label"] == r["gold"] for r in tfidf.rows) / 3080, 0.8886, places=4)
+        # Independent of the rows' own gold: the design page's test is ids 0 to 3,079 with exactly 40 rows per label.
+        self.assertEqual(sorted(reg.gold), [f"test-{i:04d}" for i in range(3080)])
+        self.assertEqual({n: list(reg.gold.values()).count(n) for n in reg.names}, dict.fromkeys(reg.names, 40))
+
+    # The control's own params digest only says the artifact agrees with itself; the registered digest says it is the one.
+    # Mutation that turns this red: stop comparing the TF-IDF control with its registration.
+    def test_a_substituted_or_unregistered_tfidf_control_is_refused(self):
+        tfidf, reg = recorded_tfidf()
+        model = dict(MODEL, label_map_sha256=reg.label_map_sha256)
+        cand = artifact(50, gold=reg.gold, reg=reg, model=model)
+        pretrained = artifact(3, gold=reg.gold, reg=reg, model=model)
+        weak = copy.deepcopy(tfidf)
+        for i, row in enumerate(weak.rows):
+            if i % 2:
+                row["raw"] = row["label"] = reg.names[(reg.names.index(row["gold"]) + 1) % 77]
+        d = gate.decide(cand, {"tfidf": seal(weak), "pretrained": pretrained}, reg, promote=model, resamples=R)
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, gate.NOT_COMPARABLE), d.reasons)
+        unregistered = gate.Registered(reg.test_manifest_sha256, reg.label_map_sha256, reg.gold, reg.names)
+        d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, unregistered, promote=model, resamples=R)
+        self.assertTrue(has(d, gate.NOT_COMPARABLE), d.reasons)
 
     # Mutation that turns this red: skip the check of a classifier's rows, or accept any kind in either slot.
     def test_a_tfidf_artifact_that_breaks_its_schema_is_refused(self):
@@ -327,14 +361,44 @@ def canonical_sha256(obj) -> str:
 class Binding(unittest.TestCase):
     # A decision must name exactly what it judged, or a record cannot be tied back to the artifacts it read.
     # Mutation that turns this red: leave an artifact out of the record, or record a digest the manifest does not carry.
+    # Every slot holds a different artifact, so a record that swapped two slots would not match.
     def test_the_decision_names_every_artifact_it_judged(self):
-        cand, ctl, champ = artifact(50), controls(), artifact(50)
-        d = gate.decide(cand, ctl, REG, promote=dict(MODEL), champion=champ, resamples=R)
+        cand, ctl, champ, ref = artifact(50), controls(), artifact(25), artifact(20)
+        d = gate.decide(cand, ctl, REG, promote=dict(MODEL), champion=champ, reference=ref, resamples=R)
         self.assertEqual(d.decision, gate.OFFLINE_QUALIFIED, d.reasons)
         expected = {role: {"manifest_sha256": canonical_sha256(a.manifest), "predictions_sha256": gate.predictions_digest(a.rows)}
                     for role, a in (("candidate", cand), ("tfidf", ctl["tfidf"]), ("pretrained", ctl["pretrained"]),
-                                    ("champion", champ))}
+                                    ("champion", champ), ("reference", ref))}
+        self.assertEqual(len({v["predictions_sha256"] for v in expected.values()}), 5)
         self.assertEqual(d.judged, expected)
+
+    # Mutation that turns this red: build the record from the controls mapping as given, or accept unknown slots.
+    def test_a_control_under_another_name_cannot_rewrite_the_record(self):
+        cand, stray = artifact(50), empty_text_artifact()
+        d = decide(cand, controls={**controls(), "candidate": stray})
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, f"{gate.INTEGRITY}: unknown control slots"), d.reasons)
+        self.assertEqual(d.judged["candidate"]["predictions_sha256"], gate.predictions_digest(cand.rows))
+
+    # A missing key is not an explicit null, and a malformed manifest is refused, never a crash.
+    # Mutation that turns this red: read rows with .get() and no key check, or hash params that are not finite.
+    def test_missing_fields_and_malformed_manifests_are_refused(self):
+        a = artifact(50, malformed=1)
+        bad = next(r for r in a.rows if r["outcome"] == ev.FORMAT_ERROR)
+        del bad["label"]
+        d = decide(seal(a))
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        b = artifact(50)
+        b.manifest["model"] = "generative"
+        d = decide(b)
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        for params in (None, {"c": math.nan}):
+            with self.subTest(params=params):
+                t = tfidf_artifact(10)
+                t.manifest["params"] = params
+                t.manifest["model"]["params_sha256"] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+                d = decide(artifact(50), controls={"tfidf": t, "pretrained": artifact(3)})
+                self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
 
     # The control's params are what was fitted; a digest that does not match them names some other control.
     # Mutation that turns this red: stop recomputing the params digest.
