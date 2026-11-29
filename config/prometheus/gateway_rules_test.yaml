@@ -13,16 +13,13 @@ evaluation_interval: 15s
 tests:
   # Fallback decisions, at the PodMonitor's 15s scrape.
   # local: healthy for 5m, deciding without Redis from 5m to 15m, healthy again after.
-  # closed on gateway-2: one failure at 5m, the one-second cooldown's worth of decisions, then nothing.
-  # closed on gateway-3: the same outage as local, so each policy fires under its own label.
+  # closed on gateway-3: the same outage, so each policy fires under its own label.
   - interval: 15s
     input_series:
       - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-0",policy="local"}'
         values: '0x19 4+4x39 160x39'
       - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-1",policy="local"}'
         values: '0x19 2+2x39 80x39'
-      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-2",policy="closed"}'
-        values: '0x19 3x59'
       - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-3",policy="closed"}'
         values: '0x19 5+5x39 200x39'
     alert_rule_test:
@@ -34,7 +31,7 @@ tests:
       - eval_time: 7m
         alertname: GatewaySharedRateLimitDegraded
         exp_alerts: []
-      # Firing per policy, summed over its replicas; gateway-2's closed blip adds nothing, since it never held for three minutes.
+      # Firing per policy, summed over its replicas.
       - eval_time: 9m
         alertname: GatewaySharedRateLimitDegraded
         exp_alerts:
@@ -42,19 +39,19 @@ tests:
             exp_annotations:
               summary: "Gateways are deciding rate limits without Redis under the local policy"
               description: >-
-                Requests have been decided without the shared Redis bucket for three minutes. Under local each
-                replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
-                nothing is refused for it. Under closed every rate-limited request is answered 503
-                rate_limit_unavailable.
+                Every two-minute window of the last three minutes holds requests decided without the shared Redis
+                bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
+                local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
+                one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
           - exp_labels: {severity: warning, policy: closed}
             exp_annotations:
               summary: "Gateways are deciding rate limits without Redis under the closed policy"
               description: >-
-                Requests have been decided without the shared Redis bucket for three minutes. Under local each
-                replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
-                nothing is refused for it. Under closed every rate-limited request is answered 503
-                rate_limit_unavailable.
+                Every two-minute window of the last three minutes holds requests decided without the shared Redis
+                bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
+                local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
+                one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
       - eval_time: 14m
         alertname: GatewaySharedRateLimitDegraded
@@ -63,22 +60,65 @@ tests:
             exp_annotations:
               summary: "Gateways are deciding rate limits without Redis under the local policy"
               description: >-
-                Requests have been decided without the shared Redis bucket for three minutes. Under local each
-                replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
-                nothing is refused for it. Under closed every rate-limited request is answered 503
-                rate_limit_unavailable.
+                Every two-minute window of the last three minutes holds requests decided without the shared Redis
+                bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
+                local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
+                one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
           - exp_labels: {severity: warning, policy: closed}
             exp_annotations:
               summary: "Gateways are deciding rate limits without Redis under the closed policy"
               description: >-
-                Requests have been decided without the shared Redis bucket for three minutes. Under local each
-                replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
-                nothing is refused for it. Under closed every rate-limited request is answered 503
-                rate_limit_unavailable.
+                Every two-minute window of the last three minutes holds requests decided without the shared Redis
+                bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
+                local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
+                one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
       # Resolved: the counters stopped at 14m45s, and two minutes later the window holds no fallback.
       - eval_time: 18m
+        alertname: GatewaySharedRateLimitDegraded
+        exp_alerts: []
+
+  # One failure, alone, so nothing else can be what keeps the rule quiet: the one-second cooldown's worth of
+  # decisions at 5m, then nothing.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-2",policy="closed"}'
+        values: '0x19 3x59'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: GatewaySharedRateLimitDegraded
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: GatewaySharedRateLimitDegraded
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: GatewaySharedRateLimitDegraded
+        exp_alerts: []
+
+  # A two-minute outage, 5m to 7m, fires after it ended, as the description says it may:
+  # the window holds its last decision until 9m and the hold is met at 8m.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-0",policy="local"}'
+        values: '0x19 4+4x8 36x40'
+    alert_rule_test:
+      - eval_time: 7m30s
+        alertname: GatewaySharedRateLimitDegraded
+        exp_alerts: []
+      - eval_time: 8m30s
+        alertname: GatewaySharedRateLimitDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, policy: local}
+            exp_annotations:
+              summary: "Gateways are deciding rate limits without Redis under the local policy"
+              description: >-
+                Every two-minute window of the last three minutes holds requests decided without the shared Redis
+                bucket, so the outage lasted at least about a minute and may have ended up to two minutes ago. Under
+                local each replica applies its own bucket, so a tenant's limit is up to replicas times the configured
+                one. Under closed every rate-limited request is answered 503 rate_limit_unavailable.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
+      - eval_time: 9m30s
         alertname: GatewaySharedRateLimitDegraded
         exp_alerts: []
 
