@@ -34,8 +34,8 @@ def smoke(model, requests, extra_causes=()):
 
 
 def ready_wait(gen):
-    return {"result": "ready", "wantGeneration": gen, "observedGeneration": gen, "renderedNew": True,
-            "replicasConverged": True}
+    return {"result": "ready", "ready": True, "readError": False, "phase": "Ready", "wantGeneration": gen,
+            "observedGeneration": gen, "renderedNew": True, "replicasConverged": True}
 
 
 def evidence(model, wait, sm, exit_code):
@@ -54,8 +54,8 @@ def slow(model="stub-v3-slow", gen=2):
 
 
 def never_ready(model="stub-v4-unready", gen=2):
-    wait = {"result": "timeout", "wantGeneration": gen, "observedGeneration": gen, "renderedNew": True,
-            "replicasConverged": False}
+    wait = {"result": "timeout", "ready": False, "readError": False, "wantGeneration": gen, "observedGeneration": gen,
+            "renderedNew": True, "replicasConverged": False, "newPodStartedUnready": True}
     # The old Pod answers with the old model, which is why the smoke fails too.
     return evidence(model, wait, smoke(model, [req(causes=["wrong-model"]) for _ in range(3)]), 1)
 
@@ -247,6 +247,30 @@ class NormalSelfTest(unittest.TestCase):
             rows = normal_rows()
             rows[2]["run"]["smoke"]["requests"][0].update(change)
             self.assertNotEqual(verdict(summary(rows), "self-test"), "pass", change)
+
+    def test_never_ready_without_a_started_new_pod_fails(self):
+        # An image that never pulled also leaves the replicas unconverged and the old Pod answering.
+        for value in (False, None):
+            rows = normal_rows()
+            rows[2]["run"]["wait"]["newPodStartedUnready"] = value
+            self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_models_contradicting_the_causes_fail(self):
+        for i, kind in ((0, "run"), (1, "run"), (0, "restore")):
+            rows = normal_rows()
+            for r in rows[i][kind]["smoke"]["requests"]:
+                r["models"] = ["stub-v9"]
+            self.assertNotEqual(verdict(summary(rows), "self-test"), "pass", (i, kind))
+
+    def test_ready_result_contradicting_its_facts_fails(self):
+        for change in ({"phase": "Degraded"}, {"ready": False}, {"readError": True}):
+            rows = normal_rows()
+            rows[0]["run"]["wait"].update(change)
+            self.assertNotEqual(verdict(summary(rows), "self-test"), "pass", change)
+
+    def test_bound_given_by_the_caller_must_match(self):
+        self.assertNotEqual(check_summary.check(summary(normal_rows()), "self-test", bound_ms=500)["verdict"], "pass")
+        self.assertEqual(check_summary.check(summary(normal_rows()), "self-test", bound_ms=BOUND)["verdict"], "pass")
 
     def test_never_ready_with_a_slow_old_pod_still_counts_when_corrupted(self):
         rows = corrupted_rows()

@@ -105,6 +105,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
             time.sleep(0.2)
 
+    def case_no_blank_lines(self, n):
+        # Without the blank line that ends each event, an SSE client dispatches nothing.
+        self.start(200)
+        self.wfile.write(sse(MODEL, "a").replace(b"\n\n", b"\n") + b"data: [DONE]\n")
+
     def case_404_then_ok(self, n):
         if n <= 2:
             self.case_always_404(n)
@@ -187,6 +192,11 @@ class Smoke(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("\ud55c", raw)
         self.assertNotIn("\ufffd", raw)
+
+    def test_events_without_blank_lines_fail(self):
+        p, _, verdict, _ = self.smoke("/no-blank-lines", 10)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertFalse(verdict["pass"])
 
     def test_404_then_success_still_passes(self):
         p, _, verdict, _ = self.smoke("/404-then-ok", 20)
