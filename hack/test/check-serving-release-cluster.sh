@@ -150,7 +150,8 @@ else bad "a create that lost a name race: exit $rc, racy listed: $(grep -cx racy
 
 # 9. The node was swapped for another container of the same name: teardown does not delete it by name.
 reset; run FAIL_LOAD=1 REPLACE_ON_LOAD=1 CLUSTER=swapped
-if [ "$rc" = 2 ] && [ "$(deletes)" = 0 ] && grep -qx swapped "$CLUSTERS"; then ok "a node replaced under the same name is not deleted"
+if [ "$rc" = 2 ] && ! grep -q '^kind delete' "$CALLS" && grep -qx swapped "$CLUSTERS" \
+  && [ "$(cat "$NODES/swapped" 2>/dev/null)" = replaced ]; then ok "a node replaced under the same name is not deleted"
 else bad "a replaced node: exit $rc, $(deletes) delete calls"; fi
 
 # 10. A teardown deletes by the recorded container ID, never by name, so a node swapped in after the check is spared.

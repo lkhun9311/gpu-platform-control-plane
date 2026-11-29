@@ -107,5 +107,9 @@ The cluster is named per run (`serving-release-<time>-<pid>`) unless `CLUSTER` i
 exists is a setup failure: the script deletes only a cluster its own `kind create` made.
 Create runs with `--retain`, because without it kind deletes by name when provisioning fails, and the nodes
 would be those of a run that took the same name meanwhile.
-Teardown deletes only while the control-plane container still has the ID recorded after create.
+Teardown removes the one node container by the ID recorded after create, with `docker rm`, and then its
+kubeconfig entries; it never deletes by name, because `kind delete` looks the nodes up by name again.
+The script supports the docker provider only, and `WAIT_S`, `TTFT_BOUND_MS` and `SMOKE_BUDGET_S` must be positive
+whole numbers; anything else is a setup failure before the build.
+A gate's checker is given the model its candidate file names, and the workflow reads that name from the file.
 `hack/test/check-serving-release-cluster.sh` checks that with a kind stand-in.

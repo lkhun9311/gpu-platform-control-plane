@@ -58,11 +58,16 @@ teardown() {
   if [ "$OWN_CLUSTER" = 1 ]; then
     if [ "${KEEP:-0}" = 1 ]; then
       echo "teardown: KEEP=1, cluster $CLUSTER left up" >>"$LOG"
-    elif [ -n "$NODE_ID" ] && [ "$(node_id)" = "$NODE_ID" ]; then
-      kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
     else
-      # kind deletes by name, so a node that is no longer the one this run made is left alone.
-      echo "teardown: $CLUSTER-control-plane is not the container this run created, so it is left up" | tee -a "$LOG" >&2
+      # kind delete looks the nodes up by name again, so this removes the one container this run created, by its ID.
+      # The cluster has that single node, and a container of the same name made since is left alone.
+      if docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1; then
+        kubectl config delete-context "$KCTX" >>"$LOG" 2>&1
+        kubectl config delete-cluster "$KCTX" >>"$LOG" 2>&1
+        kubectl config delete-user "$KCTX" >>"$LOG" 2>&1
+      else
+        echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
+      fi
     fi
     OWN_CLUSTER=0
   elif [ "$CREATING" = 1 ]; then
@@ -81,6 +86,13 @@ die() {
 trap teardown EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# A setting the script cannot honour is refused before anything is built, rather than failing halfway.
+for setting in WAIT_S TTFT_BOUND_MS SMOKE_BUDGET_S; do
+  [[ ${!setting} =~ ^[1-9][0-9]*$ ]] || die "$setting must be a positive whole number, got '${!setting}'"
+done
+# Ownership is checked with docker inspect and docker rm, so kind must put its nodes on docker too.
+[ "${KIND_EXPERIMENTAL_PROVIDER:-docker}" = docker ] || die "KIND_EXPERIMENTAL_PROVIDER=$KIND_EXPERIMENTAL_PROVIDER; this script supports docker only"
 
 case "$MODE" in
   self-test) CANDIDATES=(healthy ttft-regression never-ready) ;;
@@ -369,7 +381,12 @@ done
 printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --argjson corrupt "$([ "${CORRUPT_LKG:-0}" = 1 ] && echo true || echo false)" \
   --argjson bound "$TTFT_BOUND_MS" '{mode: $mode, corruptLastKnownGood: $corrupt, ttftBoundMs: $bound, candidates: .}' \
   >"$OUT/evidence-summary.json" || die "write the summary"
-judgement=$(python3 -I "$SRC/check_summary.py" --expect "$MODE" "$OUT/evidence-summary.json" 2>>"$LOG")
+# A gate is judged against the model its candidate file names, read here rather than from the evidence.
+checker_args=(--expect "$MODE")
+if [ "$MODE" = gate ]; then
+  checker_args+=(--candidate-model "$(k create --dry-run=client -o json -f "$CANDIDATE" 2>>"$LOG" | jq -r '.spec.model.name // empty')")
+fi
+judgement=$(python3 -I "$SRC/check_summary.py" "${checker_args[@]}" "$OUT/evidence-summary.json" 2>>"$LOG")
 status=$?
 jq --argjson j "$(jq -c 'select(type == "object")' <<<"$judgement" 2>/dev/null || echo null)" \
   '. + {verdict: ($j.verdict // "checker-failed"), judgement: $j}' "$OUT/evidence-summary.json" >"$OUT/summary.json" \
