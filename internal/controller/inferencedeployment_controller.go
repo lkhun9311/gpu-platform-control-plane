@@ -58,6 +58,18 @@ const (
 type InferenceDeploymentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// APIReader reads around the informer cache, for the re-read after a refused create or update of a child.
+	// Nil falls back to the client, which only tests that drive Reconcile by hand do.
+	APIReader client.Reader
+}
+
+// apiReader is the uncached reader for re-reads, or the client when none was given.
+func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments,verbs=get;list;watch
