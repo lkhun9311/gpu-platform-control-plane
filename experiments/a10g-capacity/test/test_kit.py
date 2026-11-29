@@ -172,16 +172,21 @@ class Reporting(unittest.TestCase):
         self.assertEqual(A.gpu_peaks(g, origin, {"startMs": 20000, "endMs": 30000})["util_pct"], "not recorded")
 
     def test_overload_is_named_only_when_saturation_was_found(self):
-        tmp = tempfile.mkdtemp()
-        fixtures.cycle(f"{tmp}/cycle")
-        os.makedirs(f"{tmp}/pilot")
-        for flag, word in ((False, "not established as overload"), (True, "  overload: planned")):
+        # The label follows the plan rebuilt from the rungs, and a stored plan claiming the opposite does not move it.
+        for saturated, word in ((False, "not established as overload"), (True, "  overload: planned")):
+            tmp = tempfile.mkdtemp()
+            fixtures.results_dir(tmp)
+            if not saturated:
+                import shutil
+
+                shutil.rmtree(f"{tmp}/pilot/rung-02")
             with open(f"{tmp}/pilot/cycle-plan.json", "w") as f:
-                json.dump({"overload_is_overload": flag, "status": "x"}, f)
+                json.dump({"overload_is_overload": not saturated, "status": "x"}, f)
             text = A.render(A.report(C, tmp))
-            self.assertIn(word, text)
-            if not flag:
-                self.assertNotIn("  overload:", text)
+            with self.subTest(saturated=saturated):
+                self.assertIn(word, text)
+                if not saturated:
+                    self.assertNotIn("  overload:", text)
 
 
 def cli(*args):
@@ -432,6 +437,22 @@ class Rescore(unittest.TestCase):
         self.assertEqual(prov["inputs"]["restart-1.json"], hashes["restart-1.json"])
         self.assertEqual(prov["original_reports"]["report.json"], hashes["report.json"])
         self.assertTrue(os.path.isfile(f"{out}/report.txt"))
+
+    def test_reproducing_with_the_deployed_scorer_leaves_it_untouched(self):
+        import shutil
+
+        deployed = f"{self.tmp}/in/kit"
+        os.makedirs(deployed)
+        shutil.copy(os.path.join(HERE, "..", "runs", "s2", "in", "kit", "analysis.py"), deployed)
+        # The deployed scorer read the stored plan, so the reproduction needs one; the rescore must not need it.
+        before = tree_hashes(self.tmp)
+        out = f"{self.tmp}/rescored"
+        p = cli("rescore", CONTRACT, self.res, out, f"{deployed}/analysis.py")
+        self.assertIn(p.returncode, (0, 3), p.stderr[-300:])
+        # Importing a module writes its bytecode beside it unless told not to, and -I ignores PYTHONDONTWRITEBYTECODE.
+        after = {k: v for k, v in tree_hashes(self.tmp).items() if not k.startswith("rescored/")}
+        self.assertEqual(after, before)
+        self.assertTrue(os.path.isfile(f"{out}/original-reproduced.txt"))
 
     def test_refuses_to_write_inside_the_results_or_into_a_used_directory(self):
         before = tree_hashes(self.res)
