@@ -22,6 +22,18 @@ REFUSE = "refuse"
 INSUFFICIENT = "insufficient_evidence"
 
 OUTCOMES = ("ok", ev.FORMAT_ERROR, ev.TRUNCATED)
+
+# The two kinds of model the gate reads, each with its own row schema.
+# A generative model's rows carry the text it wrote, which the gate parses again.
+# The TF-IDF control is a classifier with no text; its raw field is the label it chose.
+GENERATIVE = "generative"
+TFIDF = "tfidf"
+# The kind each slot must hold, so a generative model cannot declare itself a classifier and have its text skipped.
+SLOT_KIND = {"candidate": GENERATIVE, "pretrained": GENERATIVE, "champion": GENERATIVE, "reference": GENERATIVE,
+             "tfidf": TFIDF}
+
+# How a generation ended: on its own, on the length limit, or by an engine error such as a timeout or a transport failure.
+STOP, LENGTH, ERROR = "stop", "length", "error"
 MAX_NOT_OK_SHARE = 0.01
 MIN_LABEL_RECALL = 0.50
 NONINFERIORITY_MARGIN = -0.01
@@ -60,6 +72,8 @@ class Decision:
     reasons: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     numbers: dict = field(default_factory=dict)
+    # Per slot, the digests of the manifest and the predictions the decision was made on.
+    judged: dict = field(default_factory=dict)
 
 
 def predictions_digest(rows: list[dict]) -> str:
@@ -71,15 +85,51 @@ def predictions_digest(rows: list[dict]) -> str:
     return h.hexdigest()
 
 
+def manifest_digest(manifest: dict) -> str:
+    """sha256 of the manifest as canonical JSON, which names the model, its scoring and its predictions together."""
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def params_digest(params) -> str:
+    """sha256 of a classifier's params the way tfidf.py writes model.params_sha256."""
+    return hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+
+
+def expected_row(row: dict, names: list[str], kind: str) -> tuple[str, str | None] | None:
+    """The outcome and label a row's own raw text and finish state imply, or None if the row does not fit its schema.
+
+    The evaluator's recorded outcome is not trusted: a conversion that lost or altered the text would otherwise pass.
+    """
+    raw, finish = row.get("raw"), row.get("finish")
+    if not isinstance(raw, str):
+        return None
+    if kind == TFIDF:
+        # A classifier always names a label and has no text that could fail to parse.
+        return ("ok", raw) if finish == STOP and raw in names else None
+    if finish == LENGTH:
+        return ev.TRUNCATED, None
+    if finish == ERROR:
+        return ev.FORMAT_ERROR, None
+    if finish != STOP:
+        return None
+    parsed = ev.parse_answer(raw, names)
+    return (parsed, None) if parsed == ev.FORMAT_ERROR else ("ok", parsed)
+
+
 def label_map_digest(names: list[str]) -> str:
     """sha256 of the id -> name map, the ontology every prediction is read against."""
     return hashlib.sha256(json.dumps(list(enumerate(names))).encode()).hexdigest()
 
 
-def _predictions(art: Artifact, reg: Registered, who: str) -> tuple[dict[str, str] | None, list[str]]:
-    """The predicted label per row id, or None and the reasons the artifact cannot be read."""
+def _predictions(art: Artifact, reg: Registered, who: str, kind: str) -> tuple[dict[str, str] | None, list[str]]:
+    """The predicted label per row id, or None and the reasons the artifact cannot be read as a model of `kind`."""
     reasons = []
     m = art.manifest
+    model = m.get("model") if isinstance(m.get("model"), dict) else {}
+    if model.get("kind") != kind:
+        reasons.append(f"{INTEGRITY}: {who} is a {model.get('kind')!r} model, this slot reads only {kind!r}")
+    elif kind == TFIDF and ("params" not in m or params_digest(m["params"]) != model.get("params_sha256")):
+        reasons.append(f"{INTEGRITY}: {who} params do not match the params_sha256 its model names")
     if predictions_digest(art.rows) != m.get("predictions_sha256"):
         reasons.append(f"{INTEGRITY}: {who} predictions do not match their manifest's sha256")
     ids = [r.get("id") for r in art.rows]
@@ -97,6 +147,10 @@ def _predictions(art: Artifact, reg: Registered, who: str) -> tuple[dict[str, st
             break
         if outcome not in OUTCOMES or (outcome == "ok") != (label is not None) or (label is not None and label not in reg.names):
             reasons.append(f"{INTEGRITY}: {who} row {rid} has an inconsistent outcome {outcome!r} / label {label!r}")
+            break
+        if model.get("kind") == kind and expected_row(r, reg.names, kind) != (outcome, label):
+            reasons.append(f"{INTEGRITY}: {who} row {rid} records {outcome!r} / {label!r}, its raw text and finish "
+                           f"{r.get('finish')!r} give {expected_row(r, reg.names, kind)!r}")
             break
         pred[rid] = label if outcome == "ok" else outcome
     return (None if reasons else pred), reasons
@@ -116,7 +170,11 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
     notes: list[str] = []
     numbers: dict = {}
 
-    cand, why = _predictions(candidate, reg, "candidate")
+    judged = {role: {"manifest_sha256": manifest_digest(a.manifest), "predictions_sha256": predictions_digest(a.rows)}
+              for role, a in (("candidate", candidate), *controls.items(), ("champion", champion), ("reference", reference))
+              if a is not None}
+
+    cand, why = _predictions(candidate, reg, "candidate", GENERATIVE)
     refuse += why
     m = candidate.manifest
 
@@ -152,7 +210,7 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
             if ctl is None:
                 refuse.append(f"does_not_beat_{name}: the {name} control is missing")
                 continue
-            other, why = _predictions(ctl, reg, f"{name} control")
+            other, why = _predictions(ctl, reg, f"{name} control", SLOT_KIND[name])
             if other is None:
                 refuse += why
                 continue
@@ -165,7 +223,7 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
             if base is None:
                 notes.append(f"no {name}: the rule against it was not applied")
                 continue
-            other, why = _predictions(base, reg, name)
+            other, why = _predictions(base, reg, name, SLOT_KIND[name])
             if other is None:
                 refuse += why
                 continue
@@ -178,7 +236,7 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
                 unsure.append(f"not_shown_noninferior_to_{name}: interval [{lo:.4f}, {hi:.4f}] straddles {NONINFERIORITY_MARGIN}")
 
     if refuse:
-        return Decision(REFUSE, refuse + unsure, notes, numbers)
+        return Decision(REFUSE, refuse + unsure, notes, numbers, judged)
     if unsure:
-        return Decision(INSUFFICIENT, unsure, notes, numbers)
-    return Decision(OFFLINE_QUALIFIED, [], notes, numbers)
+        return Decision(INSUFFICIENT, unsure, notes, numbers, judged)
+    return Decision(OFFLINE_QUALIFIED, [], notes, numbers, judged)
