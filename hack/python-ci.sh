@@ -7,7 +7,7 @@
 #
 # Each suite runs under python -I -B: no PYTHON* variables, no user site, no current directory on sys.path and no bytecode,
 # so a test cannot pass on something only one machine has.
-# A suite that runs no test fails, because unittest discovery that finds nothing is not a pass.
+# A suite that runs no test, or skips one, fails, because neither checks anything.
 # The workflow's path filter lists each suite and every directory its tests read; a suite added here needs its paths there.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -41,7 +41,12 @@ for s in "${SUITES[@]}"; do
   "$PY" -I -B -m unittest discover -s "$s" -t "$s" -p 'test_*.py' > "$LOG/$name.log" 2>&1
   rc=$?
   ran=$(sed -n 's/^Ran \([0-9]*\) tests\? in .*/\1/p' "$LOG/$name.log")
-  if [ "$rc" = 0 ] && [ "${ran:-0}" -gt 0 ]; then
+  # A skipped test exits 0 and checks nothing, and none of these suites skips by design.
+  skipped=$(sed -n 's/^OK (.*skipped=\([0-9]*\).*/\1/p' "$LOG/$name.log")
+  if [ -n "$skipped" ]; then
+    echo "FAIL $s: $skipped test(s) skipped"
+    fails=$((fails + 1))
+  elif [ "$rc" = 0 ] && [ "${ran:-0}" -gt 0 ]; then
     echo "ok   $s: $ran tests"
   else
     echo "FAIL $s: exit $rc, ${ran:-0} tests"
