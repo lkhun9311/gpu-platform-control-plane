@@ -56,6 +56,9 @@ class Registered:
     label_map_sha256: str
     gold: dict[str, str]  # row id -> gold label name
     names: list[str]
+    # Control name -> the predictions sha256 of the control as it was scored once on test.
+    # The TF-IDF control must be registered here; its own params digest only says the artifact agrees with itself.
+    controls_sha256: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -79,7 +82,8 @@ class Decision:
 def predictions_digest(rows: list[dict]) -> str:
     """sha256 over the rows sorted by id, each as canonical JSON, so a reordered file has the same digest."""
     h = hashlib.sha256()
-    for row in sorted(rows, key=lambda r: str(r.get("id"))):
+    # A row that is not an object still gets a digest, so a malformed file is refused rather than crashing the record.
+    for row in sorted(rows, key=lambda r: str(r.get("id")) if isinstance(r, dict) else json.dumps(r)):
         h.update(json.dumps(row, sort_keys=True, ensure_ascii=False).encode())
         h.update(b"\n")
     return h.hexdigest()
@@ -90,9 +94,19 @@ def manifest_digest(manifest: dict) -> str:
     return hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def params_digest(params) -> str:
-    """sha256 of a classifier's params the way tfidf.py writes model.params_sha256."""
-    return hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+def params_digest(params) -> str | None:
+    """sha256 of a classifier's params the way tfidf.py writes model.params_sha256, or None for params that are not a
+    finite JSON object."""
+    if not isinstance(params, dict):
+        return None
+    try:
+        return hashlib.sha256(json.dumps(params, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    except ValueError:
+        return None
+
+
+# Every field a prediction row must carry; a missing key is not the same as an explicit null.
+ROW_KEYS = frozenset({"id", "gold", "raw", "finish", "outcome", "label"})
 
 
 def expected_row(row: dict, names: list[str], kind: str) -> tuple[str, str | None] | None:
@@ -124,14 +138,22 @@ def label_map_digest(names: list[str]) -> str:
 def _predictions(art: Artifact, reg: Registered, who: str, kind: str) -> tuple[dict[str, str] | None, list[str]]:
     """The predicted label per row id, or None and the reasons the artifact cannot be read as a model of `kind`."""
     reasons = []
-    m = art.manifest
+    m = art.manifest if isinstance(art.manifest, dict) else {}
+    if not isinstance(art.rows, list) or not all(isinstance(r, dict) and set(r) == ROW_KEYS for r in art.rows):
+        return None, [f"{INTEGRITY}: {who} rows must be objects with exactly the keys {sorted(ROW_KEYS)}"]
     model = m.get("model") if isinstance(m.get("model"), dict) else {}
     if model.get("kind") != kind:
         reasons.append(f"{INTEGRITY}: {who} is a {model.get('kind')!r} model, this slot reads only {kind!r}")
-    elif kind == TFIDF and ("params" not in m or params_digest(m["params"]) != model.get("params_sha256")):
-        reasons.append(f"{INTEGRITY}: {who} params do not match the params_sha256 its model names")
-    if predictions_digest(art.rows) != m.get("predictions_sha256"):
+    elif kind == TFIDF and (params_digest(m.get("params")) is None or params_digest(m["params"]) != model.get("params_sha256")):
+        reasons.append(f"{INTEGRITY}: {who} params are not a finite object matching the params_sha256 its model names")
+    digest = predictions_digest(art.rows)
+    if digest != m.get("predictions_sha256"):
         reasons.append(f"{INTEGRITY}: {who} predictions do not match their manifest's sha256")
+    slot = who.removesuffix(" control")
+    if slot in reg.controls_sha256 and digest != reg.controls_sha256[slot]:
+        reasons.append(f"{NOT_COMPARABLE}: {who} is not the {slot} control registered for this test")
+    elif kind == TFIDF and slot not in reg.controls_sha256:
+        reasons.append(f"{NOT_COMPARABLE}: no {slot} control is registered, so any classifier could stand in as the bar")
     ids = [r.get("id") for r in art.rows]
     if len(ids) != len(set(ids)):
         reasons.append(f"{INTEGRITY}: {who} repeats a row id")
@@ -170,16 +192,21 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
     notes: list[str] = []
     numbers: dict = {}
 
+    # A control under any other name would never be scored, and could overwrite another slot's line in the record.
+    if set(controls) - {"tfidf", "pretrained"}:
+        refuse.append(f"{INTEGRITY}: unknown control slots {sorted(set(controls) - {'tfidf', 'pretrained'})}")
+    # The record is built from the same fixed slots that are scored, so it names exactly what was judged.
+    slots = (("candidate", candidate), ("tfidf", controls.get("tfidf")), ("pretrained", controls.get("pretrained")),
+             ("champion", champion), ("reference", reference))
     judged = {role: {"manifest_sha256": manifest_digest(a.manifest), "predictions_sha256": predictions_digest(a.rows)}
-              for role, a in (("candidate", candidate), *controls.items(), ("champion", champion), ("reference", reference))
-              if a is not None}
+              for role, a in slots if a is not None}
 
     cand, why = _predictions(candidate, reg, "candidate", GENERATIVE)
     refuse += why
-    m = candidate.manifest
+    m = candidate.manifest if isinstance(candidate.manifest, dict) else {}
 
     # Bound to the model that would be promoted: the passing evaluation must name exactly that artifact.
-    model = m.get("model") or {}
+    model = m.get("model") if isinstance(m.get("model"), dict) else {}
     for key in ("base_revision", "adapter_sha256", "tokenizer_revision", "inference_manifest_sha256"):
         if not model.get(key) or model.get(key) != promote.get(key):
             refuse.append(f"{NOT_BOUND}: {key} of the evaluation and of the artifact to promote differ or are missing")
