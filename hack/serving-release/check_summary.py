@@ -7,7 +7,8 @@ candidate, ran one twice, or failed one for the wrong reason cannot pass by its 
   --expect self-test      healthy, ttft-regression and never-ready, each once and for its own reason, and all three
                           restores verified.
   --expect corrupted-lkg  the same three candidates, and every restore applied, became Ready and failed on TTFT alone.
-  --expect gate           one candidate named gate; pass only when it passed.
+  --expect gate           one candidate named gate, serving --candidate-model; pass only when it passed and was
+                          not restored afterwards.
 
 The result is one JSON line on stdout; the exit status is 0 for pass, 1 for anything else, 3 for a crash here.
 Usage: check_summary.py --expect self-test|corrupted-lkg|gate SUMMARY.json
@@ -69,7 +70,9 @@ def classify(ev, model, bound):
     if reqs is None:
         return "other"
     if w.get("result") == "timeout" and wait_observed(ev, w) and w.get("replicasConverged") is False:
-        return "never-ready" if ev["smokeExit"] == 1 else "other"
+        # The old Pod keeps serving through the rolling update, so every answer is a 200 naming the old model.
+        old_pod = all(r.get("status") == 200 and "wrong-model" in (r.get("causes") or []) for r in reqs)
+        return "never-ready" if ev["smokeExit"] == 1 and old_pod else "other"
     if w.get("result") != "ready" or not wait_observed(ev, w) or w.get("replicasConverged") is not True:
         return "other"
 
@@ -88,10 +91,18 @@ def classify(ev, model, bound):
     return "other"
 
 
-def later(after, before):
-    """True when `after` was applied at a later generation than `before`, so it is not a copy of it."""
-    return (isinstance(after, dict) and isinstance(before, dict) and is_int(after.get("generation"))
-            and (not is_int(before.get("generation")) or after["generation"] > before["generation"]))
+def generation(ev):
+    return ev.get("generation") if isinstance(ev, dict) and is_int(ev.get("generation")) else None
+
+
+def in_order(rows):
+    """True when every candidate and restore, in run order, was applied at a strictly later generation.
+
+    That ties each restore to the window between its own candidate and the next one, so one record cannot stand
+    in for several.
+    """
+    gens = [generation(r.get(k)) if isinstance(r, dict) else None for r in rows for k in ("run", "restore")]
+    return all(g is not None for g in gens) and all(a < b for a, b in zip(gens, gens[1:]))
 
 
 def rows_by_name(summary, problems):
@@ -111,7 +122,7 @@ def rows_by_name(summary, problems):
     return seen
 
 
-def check(summary, expect):
+def check(summary, expect, candidate_model=None):
     problems, rows_out = [], []
     if not isinstance(summary, dict):
         return {"expect": expect, "verdict": "fail", "problems": ["the summary is not a JSON object"], "rows": []}
@@ -125,12 +136,22 @@ def check(summary, expect):
         if set(rows) != {"gate"} or problems:
             problems.append(f"want exactly one candidate named gate, got {sorted(rows)}")
             return {"expect": expect, "verdict": "invalid", "problems": problems, "rows": []}
+        # The model comes from the caller's candidate file, so a record of another release cannot pass as it.
+        if not candidate_model:
+            problems.append("a gate needs --candidate-model from the candidate spec")
+            return {"expect": expect, "verdict": "invalid", "problems": problems, "rows": []}
         g = rows["gate"]
-        run_ev = g.get("run")
-        cand_model = run_ev.get("model") if isinstance(run_ev, dict) else None
-        run = classify(run_ev, cand_model, bound)
-        rest = classify(g.get("restore"), RESTORE_MODEL, bound) if later(g.get("restore"), run_ev) else "missing"
-        verdict = ("pass" if run == "pass" else "candidate-failed-restored" if rest == "pass"
+        run_ev, rest_ev = g.get("run"), g.get("restore")
+        run = classify(run_ev, candidate_model, bound)
+        rest = classify(rest_ev, RESTORE_MODEL, bound)
+        # A restore of a spec identical to the candidate leaves the generation unchanged, so equal is allowed here.
+        if rest != "missing" and not (generation(rest_ev) is not None and generation(run_ev) is not None
+                                      and generation(rest_ev) >= generation(run_ev)):
+            problems.append("the restore was not applied after the candidate")
+            rest = "other"
+        if run == "pass" and rest != "missing":
+            problems.append("a passing gate candidate is the new release, yet a restore was recorded after it")
+        verdict = ("pass" if run == "pass" and not problems else "candidate-failed-restored" if rest == "pass"
                    else "candidate-failed-restore-failed")
         return {"expect": expect, "verdict": verdict, "problems": problems,
                 "rows": [{"candidate": "gate", "result": run, "restore": rest}]}
@@ -149,19 +170,20 @@ def check(summary, expect):
             continue
         run = classify(row.get("run"), model, bound)
         rest = classify(row.get("restore"), RESTORE_MODEL, bound)
-        if rest != "missing" and not later(row.get("restore"), row.get("run")):
-            problems.append(f"{name}'s restore was not applied after its candidate")
         rows_out.append({"candidate": name, "result": run, "restore": rest})
         if run != want:
             problems.append(f"{name} showed {run}, want {want}")
         if rest != RESTORE[expect]:
             problems.append(f"{name}'s restore showed {rest}, want {RESTORE[expect]}")
+    if isinstance(summary.get("candidates"), list) and not in_order(summary["candidates"]):
+        problems.append("the candidates and restores were not applied at strictly increasing generations, in run order")
     return {"expect": expect, "verdict": "fail" if problems else "pass", "problems": problems, "rows": rows_out}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--expect", required=True, choices=["self-test", "corrupted-lkg", "gate"])
+    ap.add_argument("--candidate-model", help="for a gate, spec.model.name of the candidate file it was given")
     ap.add_argument("summary")
     a = ap.parse_args()
     try:
@@ -171,7 +193,7 @@ def main():
         print(json.dumps({"expect": a.expect, "verdict": "unreadable", "problems": [f"cannot read {a.summary}: {e}"],
                           "rows": []}))
         return 1
-    result = check(summary, a.expect)
+    result = check(summary, a.expect, a.candidate_model)
     print(json.dumps(result))
     return 0 if result["verdict"] == "pass" else 1
 

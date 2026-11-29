@@ -17,6 +17,7 @@ Usage: smoke.py --url URL --key KEY --model NAME --ttft-bound-ms N --requests N 
 """
 
 import argparse
+import codecs
 import http.client
 import json
 import signal
@@ -60,9 +61,10 @@ def one(url, key, model, until, run_until, raw):
     pending = b""
 
     def line(text):
-        if not text.startswith("data: "):
+        # SSE allows one optional space after "data:", so both forms are read.
+        if not text.startswith("data:"):
             return
-        payload = text[len("data: "):].strip()
+        payload = text[len("data:"):].strip()
         if payload == "[DONE]":
             result["done"] = True
             return
@@ -90,11 +92,14 @@ def one(url, key, model, until, run_until, raw):
         result["status"] = resp.status
         raw.write(f"--- HTTP {resp.status}\n")
         raw.flush()
+        # An incremental decoder keeps a character that a read boundary splits whole in the raw file.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while True:
             data = resp.read1(READ_SIZE)
             if not data:
+                raw.write(decoder.decode(b"", final=True))
                 break
-            raw.write(data.decode(errors="replace"))
+            raw.write(decoder.decode(data))
             raw.flush()
             if resp.status != 200:
                 continue
