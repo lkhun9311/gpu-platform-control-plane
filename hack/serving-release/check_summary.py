@@ -17,62 +17,81 @@ import argparse
 import json
 import sys
 
-# Each self-test candidate and the class its own evidence must fall in.
-CANDIDATES = {"healthy": "pass", "ttft-regression": "ttft", "never-ready": "never-ready"}
+# Each self-test candidate, the class its own evidence must fall in, and the model its spec serves.
+CANDIDATES = {"healthy": ("pass", "stub-v2"), "ttft-regression": ("ttft", "stub-v3-slow"),
+              "never-ready": ("never-ready", "stub-v4-unready")}
+# Every restore re-applies the saved v1 spec, so it must serve v1's model; CORRUPT_LKG changes its profile only.
+RESTORE_MODEL = "stub-v1"
 RESTORE = {"self-test": "pass", "corrupted-lkg": "ttft"}
+# The release script always sends this many requests; a smoke that asked for fewer did not check the release.
+REQUESTS = 3
 
 
 def is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def wait_observed(w):
-    """True when the wait saw the controller observe this generation and render this spec."""
-    return (isinstance(w, dict) and is_int(w.get("wantGeneration")) and is_int(w.get("observedGeneration"))
-            and w["observedGeneration"] >= w["wantGeneration"] and w.get("renderedNew") is True)
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def smoke_requests(ev):
-    """Returns the smoke's requests when the smoke ran to its own verdict for this model, else None."""
+def wait_observed(ev, w):
+    """True when the wait was for the generation this apply produced, and saw it observed and rendered."""
+    return (is_int(ev.get("generation")) and w.get("wantGeneration") == ev["generation"]
+            and is_int(w.get("observedGeneration")) and w["observedGeneration"] >= ev["generation"]
+            and w.get("renderedNew") is True)
+
+
+def smoke_requests(ev, model, bound):
+    """Returns the smoke's requests when it ran to its own verdict for this model and bound, else None."""
     s = ev.get("smoke")
-    if not isinstance(s, dict) or ev.get("smokeExit") not in (0, 1) or s.get("model") != ev.get("model"):
+    if not isinstance(s, dict) or ev.get("smokeExit") not in (0, 1) or s.get("model") != model:
         return None
     reqs = s.get("requests")
-    if not is_int(s.get("requested")) or s["requested"] < 1 or not isinstance(reqs, list):
+    if s.get("requested") != REQUESTS or not isinstance(reqs, list) or len(reqs) != REQUESTS:
         return None
-    if len(reqs) != s["requested"] or not all(isinstance(r, dict) for r in reqs):
-        return None
-    if s.get("causes"):
+    if not all(isinstance(r, dict) for r in reqs) or s.get("causes") or s.get("ttft_bound_ms") != bound:
         return None
     return reqs
 
 
-def classify(ev):
-    """Names what one verify showed: pass, ttft, never-ready, apply-failed, missing or other."""
+def classify(ev, model, bound):
+    """Names what one verify of `model` showed: pass, ttft, never-ready, apply-failed, missing or other."""
     if not isinstance(ev, dict):
         return "missing"
     if ev.get("applied") is not True:
         return "apply-failed"
     w = ev.get("wait")
-    if not isinstance(w, dict):
+    if ev.get("model") != model or not isinstance(w, dict) or not is_num(bound):
         return "other"
-    if w.get("result") == "timeout" and wait_observed(w) and w.get("replicasConverged") is False:
-        return "never-ready"
-    if w.get("result") != "ready" or not wait_observed(w) or w.get("replicasConverged") is not True:
-        return "other"
-    reqs = smoke_requests(ev)
+    reqs = smoke_requests(ev, model, bound)
+    # Even a never-ready candidate must have been smoked, because what the old Pod answered is its evidence.
     if reqs is None:
         return "other"
-    whole = all(r.get("status") == 200 and r.get("done") is True for r in reqs)
-    if ev["smokeExit"] == 0 and ev["smoke"].get("pass") is True and whole and not any(r.get("causes") for r in reqs):
+    if w.get("result") == "timeout" and wait_observed(ev, w) and w.get("replicasConverged") is False:
+        return "never-ready" if ev["smokeExit"] == 1 else "other"
+    if w.get("result") != "ready" or not wait_observed(ev, w) or w.get("replicasConverged") is not True:
+        return "other"
+
+    def whole(r):
+        return (r.get("status") == 200 and r.get("done") is True and is_int(r.get("chunks")) and r["chunks"] > 0
+                and is_num(r.get("ttft_ms")))
+    if not all(whole(r) for r in reqs):
+        return "other"
+    if (ev["smokeExit"] == 0 and ev["smoke"].get("pass") is True
+            and all(not r.get("causes") and r["ttft_ms"] <= bound for r in reqs)):
         return "pass"
-    bound = ev["smoke"].get("ttft_bound_ms")
     slow = [r for r in reqs if r.get("causes")]
-    if (ev["smokeExit"] == 1 and whole and slow and isinstance(bound, (int, float))
-            and all(r["causes"] == ["ttft"] and isinstance(r.get("ttft_ms"), (int, float)) and r["ttft_ms"] > bound
-                    for r in slow)):
+    if (ev["smokeExit"] == 1 and slow and all(r["causes"] == ["ttft"] and r["ttft_ms"] > bound for r in slow)
+            and all(r["ttft_ms"] <= bound for r in reqs if not r.get("causes"))):
         return "ttft"
     return "other"
+
+
+def later(after, before):
+    """True when `after` was applied at a later generation than `before`, so it is not a copy of it."""
+    return (isinstance(after, dict) and isinstance(before, dict) and is_int(after.get("generation"))
+            and (not is_int(before.get("generation")) or after["generation"] > before["generation"]))
 
 
 def rows_by_name(summary, problems):
@@ -97,13 +116,20 @@ def check(summary, expect):
     if not isinstance(summary, dict):
         return {"expect": expect, "verdict": "fail", "problems": ["the summary is not a JSON object"], "rows": []}
     rows = rows_by_name(summary, problems)
+    bound = summary.get("ttftBoundMs")
+    if not is_num(bound):
+        problems.append(f"ttftBoundMs is {bound!r}, want a number")
     if expect == "gate":
         if summary.get("mode") != "gate":
             problems.append(f"mode is {summary.get('mode')!r}, want gate")
         if set(rows) != {"gate"} or problems:
             problems.append(f"want exactly one candidate named gate, got {sorted(rows)}")
             return {"expect": expect, "verdict": "invalid", "problems": problems, "rows": []}
-        run, rest = classify(rows["gate"].get("run")), classify(rows["gate"].get("restore"))
+        g = rows["gate"]
+        run_ev = g.get("run")
+        cand_model = run_ev.get("model") if isinstance(run_ev, dict) else None
+        run = classify(run_ev, cand_model, bound)
+        rest = classify(g.get("restore"), RESTORE_MODEL, bound) if later(g.get("restore"), run_ev) else "missing"
         verdict = ("pass" if run == "pass" else "candidate-failed-restored" if rest == "pass"
                    else "candidate-failed-restore-failed")
         return {"expect": expect, "verdict": verdict, "problems": problems,
@@ -116,12 +142,15 @@ def check(summary, expect):
         problems.append(f"corruptLastKnownGood is {summary.get('corruptLastKnownGood')!r}, want {want_corrupt}")
     for name in sorted(set(rows) - set(CANDIDATES)):
         problems.append(f"unexpected candidate {name}")
-    for name, want in CANDIDATES.items():
+    for name, (want, model) in CANDIDATES.items():
         row = rows.get(name)
         if row is None:
             problems.append(f"candidate {name} is missing")
             continue
-        run, rest = classify(row.get("run")), classify(row.get("restore"))
+        run = classify(row.get("run"), model, bound)
+        rest = classify(row.get("restore"), RESTORE_MODEL, bound)
+        if rest != "missing" and not later(row.get("restore"), row.get("run")):
+            problems.append(f"{name}'s restore was not applied after its candidate")
         rows_out.append({"candidate": name, "result": run, "restore": rest})
         if run != want:
             problems.append(f"{name} showed {run}, want {want}")
