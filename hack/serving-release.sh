@@ -79,6 +79,13 @@ teardown() {
       docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1 || echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
     fi
     OWN_CLUSTER=0
+  elif [ "$CREATING" = 1 ] && NODE_ID=$(node_id); then
+    # Create was interrupted after this run's marked node started, so that node is this run's to remove.
+    if [ "${KEEP:-0}" = 1 ]; then
+      echo "teardown: KEEP=1, half-made node $NODE_ID of $CLUSTER left up" >>"$LOG"
+    else
+      docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1 || echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
+    fi
   elif [ "$CREATING" = 1 ]; then
     # Whether create finished is unknown, so the name alone is not enough to delete it.
     echo "teardown: kind create for $CLUSTER was interrupted; its node is this run's only if it mounts $OWNER_DIR (docker inspect $CLUSTER-control-plane)" | tee -a "$LOG" >&2
@@ -107,6 +114,10 @@ case "$MODE" in
   self-test) CANDIDATES=(healthy ttft-regression never-ready) ;;
   gate)
     [ -n "${CANDIDATE:-}" ] && [ -f "$CANDIDATE" ] || die "MODE=gate needs CANDIDATE set to a spec file, got '${CANDIDATE:-}'"
+    # The run writes under OUT, so a candidate there could be overwritten mid-run; every step reads a private copy.
+    case "$(realpath "$CANDIDATE")" in "$(realpath "$OUT")"/*) die "CANDIDATE must not be inside OUT ($OUT)" ;; esac
+    cp "$CANDIDATE" "$WORK/candidate.yaml" || die "copy $CANDIDATE"
+    CANDIDATE=$WORK/candidate.yaml
     CANDIDATES=(gate) ;;
   *) die "MODE=$MODE is neither self-test nor gate" ;;
 esac
@@ -268,7 +279,7 @@ release_apply() {
 # wait.json records the facts of the last poll, so the checker can tell a release that never converged from one
 # this job could not read: result is ready, timeout, or read-error when the last poll could not read the objects.
 await_release() {
-  local gen=$1 file=$2 out=$3 model uri deadline infd dep facts
+  local gen=$1 file=$2 out=$3 model uri deadline infd dep facts pods seen=false
   model=$(k create --dry-run=client -o json -f "$file" | jq -r '.spec.model.name')
   uri=$(k create --dry-run=client -o json -f "$file" | jq -r '.spec.model.storageUri')
   deadline=$(( $(date +%s) + WAIT_S ))
@@ -291,21 +302,25 @@ await_release() {
       | .ready = ((.readError | not) and .observedGeneration >= $gen and .phase == "Ready"
                   and (($i.status.readyReplicas // 0) > 0) and .renderedNew and .replicasConverged)' 2>>"$LOG") \
       || facts='{"readError": true, "ready": false}'
+    # A never-Ready release must have started a Pod of the new rendering that ran without becoming Ready; an image
+    # that never pulled would also leave the replicas unconverged, without testing anything.
+    # It is remembered across polls, because the probes restart that container and a last sample can miss it.
+    if [ "$seen" != true ] && [ -n "$dep" ]; then
+      pods=$(k -n "$SERVING_NS" get pods -o json \
+        -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$LOG")" \
+        2>>"$LOG") || pods=
+      seen=$(jq -r --argjson p "${pods:-null}" '[$p.items[]?
+        | select(.spec.containers[0].args == $f.renderedArgs)
+        | select(.status.containerStatuses[0].state.running != null and .status.containerStatuses[0].ready == false)]
+        | length > 0' --argjson f "$facts" -n 2>>"$LOG") || seen=false
+    fi
     if [ "$(jq -r .ready <<<"$facts")" = true ]; then
       jq '. + {result: "ready"}' <<<"$facts" >"$out"
       return 0
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      # A never-Ready release must have started a Pod of the new rendering that runs and fails its readiness;
-      # an image that never pulled would also leave the replicas unconverged, without testing anything.
-      pods=$(k -n "$SERVING_NS" get pods -o json \
-        -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"${dep:-null}" 2>>"$LOG")" \
-        2>>"$LOG") || pods=
-      facts=$(jq -c --argjson p "${pods:-null}" '. + {newPodStartedUnready: ([$p.items[]?
-        | select(.spec.containers[0].args == $f.renderedArgs)
-        | select(.status.containerStatuses[0].state.running != null and .status.containerStatuses[0].ready == false)]
-        | length > 0)}' --argjson f "$facts" <<<"$facts" 2>>"$LOG") || facts=$(jq -c '. + {newPodStartedUnready: null}' <<<"$facts")
-      jq --argjson waited "$WAIT_S" '. + {result: (if .readError then "read-error" else "timeout" end),
+      [ "$seen" = true ] || seen=false
+      jq --argjson waited "$WAIT_S" --argjson seen "$seen" '. + {newPodStartedUnready: $seen, result: (if .readError then "read-error" else "timeout" end),
         waitedSeconds: $waited}' <<<"$facts" >"$out"
       return 1
     fi
@@ -405,7 +420,8 @@ done
 
 # The rows carry evidence only; which candidates must appear and why each must fail is the checker's table.
 printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --argjson corrupt "$([ "${CORRUPT_LKG:-0}" = 1 ] && echo true || echo false)" \
-  --argjson bound "$TTFT_BOUND_MS" '{mode: $mode, corruptLastKnownGood: $corrupt, ttftBoundMs: $bound, candidates: .}' \
+  --argjson bound "$TTFT_BOUND_MS" --argjson v1 "$(json_or_null "$OUT/v1/evidence.json")" \
+  '{mode: $mode, corruptLastKnownGood: $corrupt, ttftBoundMs: $bound, v1: $v1, candidates: .}' \
   >"$OUT/evidence-summary.json" || die "write the summary"
 # A gate is judged against the model its candidate file names, read here rather than from the evidence.
 checker_args=(--expect "$MODE")

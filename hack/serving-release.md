@@ -112,7 +112,9 @@ inspect` that shows that mount, so a same-named container that replaced it is ne
 Teardown removes that one container by ID with `docker rm`; it never deletes by name, because `kind delete` looks
 the nodes up by name again.
 The run writes its kubeconfig to a new `OUT/kubeconfig.XXXXXX` and never touches the caller's.
-A node that started before `kind create` failed is removed the same way, by its mark and ID.
+A node that started before `kind create` failed, or before a signal interrupted it, is removed the same way,
+by its mark and ID.
+A gate copies `CANDIDATE` before it writes anything and refuses one inside `OUT`.
 The script supports the docker provider only, and `WAIT_S`, `TTFT_BOUND_MS` and `SMOKE_BUDGET_S` must be positive
 whole numbers; anything else is a setup failure before the build.
 A gate's checker is given the model and storage URI its candidate file names, and the workflow reads both from
