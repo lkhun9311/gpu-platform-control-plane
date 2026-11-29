@@ -342,21 +342,23 @@ Which policy is in force:
 No `--rate-limit-redis-failure-policy` means `local` (`cmd/gateway/main.go:152`); `--rate-limit-redis-addr` names the Redis.
 
 How to tell the store is down (each replica judges Redis on its own, so read every Pod):
-- `gpuaas_gateway_ratelimit_redis_available` is 0 (`internal/gateway/metrics.go:185`); it returns to 1 only on that replica's next successful call.
-  It starts at 1 before any call (`ratelimit_redis.go:188`) and only a rate-limited tenant's request calls Redis, so a 1 is the last answer seen, not a health check.
+- `gpuaas_gateway_ratelimit_redis_available` is 0 (`internal/gateway/metrics.go:185`); it returns to 1 only on that replica's next successful call that began after its last failure, so it agrees with the breaker (`ratelimit_redis.go:271`).
+  It starts at 1 before any call (`ratelimit_redis.go:195`) and only a rate-limited tenant's request calls Redis, so a 1 is the last answer seen, not a health check.
 - `gpuaas_gateway_ratelimit_redis_errors_total` rises: timeouts, refused connections, script errors (`metrics.go:167`).
 - `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}` rises: requests decided without Redis (`metrics.go:176`).
 - `gpuaas_gateway_ratelimit_redis_seconds` piling at the deadline is a Redis too slow to answer, which counts as down (`metrics.go:158`).
-- Logs, `kubectl -n gpu-platform-control-plane-system logs -l app.kubernetes.io/component=gateway --prefix --tail=-1` (with `-l`, kubectl shows only 10 lines per Pod otherwise): `Redis rate limit store failed; deciding by the failure policy` once as a replica enters the outage (`internal/gateway/ratelimit_redis.go:251`) and `Redis rate limit store answered again; the shared budget is in force` once as it leaves (`ratelimit_redis.go:260`); under `closed`, `rate limit could not be decided; refusing` for every refused request (`server.go:595`).
-- No rule in `config/prometheus/gateway_rules.yaml` reads these series.
-  Under `closed` the 503s count in `requests_total` with `model=""` (`server.go:597`), so enough limited traffic fires `GatewayUpstreamErrorsReachingClients` for `model=""`; under `local` nothing fires.
+- Logs, `kubectl -n gpu-platform-control-plane-system logs -l app.kubernetes.io/component=gateway --prefix --tail=-1` (with `-l`, kubectl shows only 10 lines per Pod otherwise): `Redis rate limit store failed; deciding by the failure policy` once as a replica enters the outage (`internal/gateway/ratelimit_redis.go:263`) and `Redis rate limit store answered again; the shared budget is in force` once as it leaves (`ratelimit_redis.go:282`); under `closed`, `rate limit could not be decided; refusing` for every refused request (`server.go:595`).
+- Two alerts in `config/prometheus/gateway_rules.yaml` read these series, below; `hack/check-gateway-monitoring.sh` runs their promtool tests.
+  Under `closed` the 503s also count in `requests_total` with `model=""` (`server.go:597`), so enough limited traffic fires `GatewayUpstreamErrorsReachingClients` for `model=""` as well.
+- The 503 carries `model=""`, not the requested model, on purpose: the limiter runs before the body is read (`server.go:591`, body at `:617`), so no model is known, and moving the limiter after the body read would make the gateway read and parse bodies for requests it then refuses.
+  A requested name is also unbounded until routing matches it, the reason `_unresolved` exists (`server.go:390`). Use `tenant` and the degraded alert's `policy` instead.
 
 What the gateway does:
-- One call is bounded by `--rate-limit-redis-timeout`, default 100 ms, dial included (`cmd/gateway/main.go:150`, `ratelimit_redis.go:47`), and is never retried, because a lost reply may already have spent the token (`ratelimit_redis.go:177`).
-- A failed call keeps that replica off Redis for one second (`ratelimit_redis.go:49`, `:248`); the first request after that second tries Redis again, so a replica pays the deadline about once a second while Redis is gone.
-- `local` (default): the replica decides from its own in-memory bucket (`ratelimit_redis.go:239`), so a tenant's limit loosens up to replicas × the one-bucket bound.
-- `closed`: 503 with body code `rate_limit_unavailable` and `Retry-After: 1` (`ratelimit_redis.go:243`, `server.go:596`).
-- Either way, a tenant with no `rateLimit` never calls Redis (`ratelimit_redis.go:205`), and an admitted stream does not touch it again.
+- One call is bounded by `--rate-limit-redis-timeout`, default 100 ms, dial included (`cmd/gateway/main.go:150`, `ratelimit_redis.go:47`), and is never retried, because a lost reply may already have spent the token (`ratelimit_redis.go:184`).
+- A failed call keeps that replica off Redis for one second (`ratelimit_redis.go:50`, `:260`); the first request after that second tries Redis again, so a replica pays the deadline about once a second while Redis is gone.
+- `local` (default): the replica decides from its own in-memory bucket (`ratelimit_redis.go:249`), so a tenant's limit loosens up to replicas × the one-bucket bound.
+- `closed`: 503 with body code `rate_limit_unavailable` and `Retry-After: 1` (`ratelimit_redis.go:252`, `server.go:596`).
+- Either way, a tenant with no `rateLimit` never calls Redis (`ratelimit_redis.go:212`), and an admitted stream does not touch it again.
 
 Measured on kind, three gateway replicas, one tenant at 60 requests/min with burst 5, 10 requests a second for 60 s, Redis scaled to 0 for 10.7 to 11.7 s, three repetitions ([run 2](../../hack/gateway-shared-ratelimit/2026-11-22-run2/README.md), event arms; counts in its `events/score.txt`):
 - `local`: admitted 104 / 105 / 102 against a one-bucket bound of 64.90, no request failed, and the 3 / 4 / 4 streams in flight all completed.
@@ -372,7 +374,32 @@ Steps:
    Changing the policy to `closed` is a restart of every replica, and refuses every limited tenant until Redis answers.
 3. Under `closed`, tell tenants the 503 `rate_limit_unavailable` is not their budget and to retry after `Retry-After`.
 4. Bring Redis back, then watch `gpuaas_gateway_ratelimit_redis_available` return to 1 on every Pod with the `answered again` line.
-   A Redis restarted without persistence starts every bucket full, so each tenant gets one fresh burst (`ratelimit_redis.go:114`).
+   A Redis restarted without persistence starts every bucket full, so each tenant gets one fresh burst (`ratelimit_redis.go:115`).
+
+#### GatewaySharedRateLimitDegraded
+
+Requests have been decided without Redis, summed over every replica, for three minutes, labelled by `policy`.
+It reads `gpuaas_gateway_ratelimit_degraded_decisions_total` over 2m and holds 3m, so one failed call, which opens the breaker for one second, does not fire it.
+
+- `policy="local"`: nothing is refused for the outage, and each replica applies its own bucket, so a tenant can be admitted up to replicas × its limit (run 2: 102 to 105 against 64.90).
+  No other alert fires for this; requests succeed.
+  Follow steps 1, 2 and 4.
+- `policy="closed"`: every rate-limited request is answered 503 `rate_limit_unavailable` with `model=""`.
+  Follow steps 1, 3 and 4.
+
+It resolves two minutes after the last decision made without Redis.
+
+#### GatewayRateLimitRedisUnavailable
+
+One replica, named by `pod`, has its breaker open and its retries after each cooldown still failing, for three minutes: the gauge is 0 and its Redis errors are still rising.
+It is the cause behind the alert above, per Pod; a single Pod firing alone points at that Pod's network path or configuration rather than at Redis.
+
+- It resolves the moment one call succeeds and the gauge returns to 1.
+- It also resolves within two minutes if that replica stops receiving rate-limited requests, because nothing then asks Redis; a resolved alert with no limited traffic is not proof that Redis is back.
+  Step 1 is.
+- A replica whose call failed once and then saw no limited traffic keeps the gauge at 0 with no new error; that does not fire, because it is not evidence of an outage.
+
+Follow step 1, then 2 or 3 by policy, then 4.
 
 ### 8.5 What this section does not cover
 
