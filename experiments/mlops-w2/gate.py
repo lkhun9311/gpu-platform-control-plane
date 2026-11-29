@@ -83,21 +83,31 @@ class Decision:
 def predictions_digest(rows: list[dict]) -> str | None:
     """sha256 over the rows sorted by id, each as canonical JSON, so a reordered file has the same digest.
 
-    None when the rows are not a list, so a malformed file is refused with a record instead of crashing it.
+    None when the rows are not a list or hold text UTF-8 cannot encode, such as an unpaired surrogate JSON allows.
+    A malformed file is then refused with a record instead of crashing it.
     """
     if not isinstance(rows, list):
         return None
     h = hashlib.sha256()
     # A row that is not an object still gets a digest, so a malformed file is refused rather than crashing the record.
-    for row in sorted(rows, key=lambda r: str(r.get("id")) if isinstance(r, dict) else json.dumps(r)):
-        h.update(json.dumps(row, sort_keys=True, ensure_ascii=False).encode())
-        h.update(b"\n")
+    try:
+        for row in sorted(rows, key=lambda r: str(r.get("id")) if isinstance(r, dict) else json.dumps(r)):
+            h.update(json.dumps(row, sort_keys=True, ensure_ascii=False).encode())
+            h.update(b"\n")
+    except UnicodeEncodeError:
+        return None
     return h.hexdigest()
 
 
-def manifest_digest(manifest: dict) -> str:
-    """sha256 of the manifest as canonical JSON, which names the model, its scoring and its predictions together."""
-    return hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+def manifest_digest(manifest: dict) -> str | None:
+    """sha256 of the manifest as canonical JSON, which names the model, its scoring and its predictions together.
+
+    None for a manifest UTF-8 cannot encode, which no registered digest can then match.
+    """
+    try:
+        return hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    except UnicodeEncodeError:
+        return None
 
 
 def params_digest(params) -> str | None:
@@ -154,14 +164,14 @@ def _predictions(art: Artifact, reg: Registered, who: str, kind: str) -> tuple[d
     elif kind == TFIDF and (params_digest(m.get("params")) is None or params_digest(m["params"]) != model.get("params_sha256")):
         reasons.append(f"{INTEGRITY}: {who} params are not a finite object matching the params_sha256 its model names")
     digest = predictions_digest(art.rows)
-    if digest != m.get("predictions_sha256"):
+    if digest is None or digest != m.get("predictions_sha256"):
         reasons.append(f"{INTEGRITY}: {who} predictions do not match their manifest's sha256")
     if who.endswith(" control"):
         slot = who.removesuffix(" control")
         registered = reg.controls_manifest_sha256.get(slot)
         if registered is None:
             reasons.append(f"{NOT_COMPARABLE}: no {slot} control is registered, so any model could stand in as the bar")
-        elif manifest_digest(m) != registered:
+        elif manifest_digest(m) is None or manifest_digest(m) != registered:
             reasons.append(f"{NOT_COMPARABLE}: {who} is not the {slot} control registered for this test")
     ids = [r.get("id") for r in art.rows]
     if len(ids) != len(set(ids)):
@@ -217,7 +227,8 @@ def decide(candidate: Artifact, controls: dict[str, Artifact], reg: Registered, 
 
     # Bound to the model that would be promoted: the passing evaluation must name exactly that artifact.
     model = m.get("model") if isinstance(m.get("model"), dict) else {}
-    for key in ("base_revision", "adapter_sha256", "tokenizer_revision", "inference_manifest_sha256"):
+    # The label map is among them: the evaluation's map being the registered one says nothing about the served one.
+    for key in ("base_revision", "adapter_sha256", "tokenizer_revision", "inference_manifest_sha256", "label_map_sha256"):
         if not model.get(key) or model.get(key) != promote.get(key):
             refuse.append(f"{NOT_BOUND}: {key} of the evaluation and of the artifact to promote differ or are missing")
     if model.get("label_map_sha256") != reg.label_map_sha256:
