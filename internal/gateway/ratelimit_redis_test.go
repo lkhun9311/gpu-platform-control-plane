@@ -477,6 +477,7 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 			_, _, _ = l.Decide(ctx, "probe", probe)
 			return l.down.Load()
 		}, "3s", "50ms").Should(BeFalse(), "the limiter never went back to Redis")
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(1.0), "the breaker closed and the gauge still reads Redis as down")
 		ok, _, err = l.Decide(ctx, "t", rl)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeFalse(), "after Redis came back the local bucket, not the empty shared one, decided")
