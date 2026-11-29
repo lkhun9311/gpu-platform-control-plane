@@ -21,15 +21,20 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -475,6 +480,78 @@ var _ = Describe("redisLimiter against a real Redis", Ordered, func() {
 		ok, _, err = l.Decide(ctx, "t", rl)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ok).To(BeFalse(), "after Redis came back the local bucket, not the empty shared one, decided")
+	})
+
+	// A call that started before a failure and answers after it is not evidence that Redis is back.
+	// Call A is held in Redis's reply, call B fails on a fresh connection and opens the breaker, then A answers.
+	// Request C after that must still be decided without Redis, and the gauge and the log must say the same.
+	// Mutations that turn this red: let any success close the breaker's state (the gauge reads 1 and the log says
+	// "answered again" while C is decided locally), or drop the check of which outage a success belongs to.
+	It("keeps the gauge and the log on the breaker when a late success follows a failure", func() {
+		proxy := newSwitchProxy(redisAddr)
+		l := newTestRedisLimiter(proxy.addr(), uniquePrefix(), RedisFailureLocal, 2*time.Second)
+		l.cooldown = time.Minute
+		rl := &platformv1.GPUQuotaRateLimit{RequestsPerMinute: 6000, Burst: 1000}
+
+		var logMu sync.Mutex
+		var lines []string
+		logCtx := log.IntoContext(ctx, funcr.New(func(prefix, args string) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			lines = append(lines, args)
+		}, funcr.Options{}))
+		logged := func() []string {
+			logMu.Lock()
+			defer logMu.Unlock()
+			return slices.Clone(lines)
+		}
+
+		// Warm one connection and the script cache, so A needs one round trip on a connection it already holds.
+		_, _, err := l.Decide(logCtx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(1.0))
+
+		proxy.delay.Store(int64(500 * time.Millisecond))
+		aDone := make(chan error, 1)
+		go func() {
+			_, _, err := l.Decide(logCtx, "t", rl)
+			aDone <- err
+		}()
+		// A is in flight on the warm connection; its reply is held for the delay.
+		time.Sleep(100 * time.Millisecond)
+
+		// B finds no idle connection, dials, and the proxy closes the new connection: a real failure, A untouched.
+		proxy.cut.Store(true)
+		_, _, err = l.Decide(logCtx, "t", rl)
+		Expect(err).NotTo(HaveOccurred(), "the local policy decides a failed call")
+		Expect(l.down.Load()).To(BeTrue(), "B's failure did not open the breaker")
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(0.0))
+		Expect(aDone).NotTo(Receive(), "A answered before B failed, so the order under test did not happen")
+		proxy.cut.Store(false)
+
+		Eventually(aDone, "3s").Should(Receive(BeNil()), "A did not answer late")
+
+		degradedBefore := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
+		_, _, err = l.Decide(logCtx, "t", rl)
+		Expect(err).NotTo(HaveOccurred())
+		degradedAfter := testutil.ToFloat64(redisDegraded.WithLabelValues(string(RedisFailureLocal)))
+		Expect(degradedAfter-degradedBefore).
+			To(Equal(1.0), "C was not decided by the failure policy, so the breaker did not hold")
+
+		Expect(testutil.ToFloat64(redisAvailable)).To(Equal(0.0),
+			"the gauge reports Redis available while the breaker keeps requests off it")
+		Expect(l.down.Load()).To(BeTrue(), "the breaker's state says up while its cooldown keeps requests off Redis")
+		var failed, answered int
+		for _, line := range logged() {
+			if strings.Contains(line, "Redis rate limit store failed") {
+				failed++
+			}
+			if strings.Contains(line, "answered again") {
+				answered++
+			}
+		}
+		Expect(failed).To(Equal(1), "the outage was not logged once on the way in")
+		Expect(answered).To(BeZero(), "the log says the shared budget is in force while the breaker is open")
 	})
 
 	// The series docs/05 and the design page name are the ones /metrics serves.
