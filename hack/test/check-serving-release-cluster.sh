@@ -42,6 +42,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '    mount=$(sed -n "s/.*hostPath: *\([^,}]*\).*/\1/p" "$cfg" | head -1)' \
   '    echo "$name" >>"$CLUSTERS"; echo "own-$RANDOM $mount" >"$NODES/$name"; echo "context kind-$name" >>"$kc"' \
   '    [ "${REPLACE_ON_CREATE:-0}" = 1 ] && echo "replaced /elsewhere" >"$NODES/$name"' \
+  '    [ "${FAIL_AFTER_NODE:-0}" = 1 ] && { echo "kubeadm init failed" >&2; exit 1; }' \
   '    ;;' \
   '  "delete cluster") drop ;;' \
   '  "load docker-image") if [ "${SLOW_LOAD:-0}" = 1 ]; then touch "$MARK"; sleep 3; fi' \
@@ -180,6 +181,18 @@ reset; run FAIL_LOAD=1 CLUSTER=own-kubeconfig
 if [ "$rc" = 2 ] && [ "$(cat "$KUBECONFIG")" = "context kind-platform" ] && ! grep -q '^kubectl config delete' "$CALLS"; then
   ok "the shared kubeconfig is left as it was"
 else bad "the shared kubeconfig: exit $rc, now: $(tr '\n' ';' <"$KUBECONFIG"), $(grep -c '^kubectl config delete' "$CALLS") deletes"; fi
+
+# 14. A create that fails after its node started, as when kubeadm init fails, still removes that node by its mark.
+reset; run FAIL_AFTER_NODE=1 CLUSTER=half-made
+if [ "$rc" = 2 ] && gone half-made && ! grep -q '^kind delete' "$CALLS"; then ok "a half-made node of this run is removed by its ID"
+else bad "a half-made node: exit $rc, still listed: $(grep -cx half-made "$CLUSTERS")"; fi
+
+# 15. A refused run leaves the kubeconfig an earlier KEEP=1 run wrote into the same OUT.
+reset; mkdir -p "$TMP/out"; echo "context kind-pre-existing" >"$TMP/out/kubeconfig"
+run CLUSTER=pre-existing
+if [ "$rc" = 2 ] && [ "$(cat "$TMP/out/kubeconfig" 2>/dev/null)" = "context kind-pre-existing" ]; then
+  ok "a refused run keeps an earlier run's kubeconfig"
+else bad "a refused run removed or changed $TMP/out/kubeconfig"; fi
 
 # 11. Settings the script cannot honour are setup failures before anything is built or created.
 for setting in KIND_EXPERIMENTAL_PROVIDER=podman SMOKE_BUDGET_S=oops TTFT_BOUND_MS=1e3 WAIT_S=-1; do
