@@ -13,7 +13,8 @@ evaluation_interval: 15s
 tests:
   # Fallback decisions, at the PodMonitor's 15s scrape.
   # local: healthy for 5m, deciding without Redis from 5m to 15m, healthy again after.
-  # closed: one failure at 5m, the one-second cooldown's worth of decisions, then nothing.
+  # closed on gateway-2: one failure at 5m, the one-second cooldown's worth of decisions, then nothing.
+  # closed on gateway-3: the same outage as local, so each policy fires under its own label.
   - interval: 15s
     input_series:
       - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-0",policy="local"}'
@@ -22,6 +23,8 @@ tests:
         values: '0x19 2+2x39 80x39'
       - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-2",policy="closed"}'
         values: '0x19 3x59'
+      - series: 'gpuaas_gateway_ratelimit_degraded_decisions_total{namespace="gw",pod="gateway-3",policy="closed"}'
+        values: '0x19 5+5x39 200x39'
     alert_rule_test:
       # Healthy: nothing decided without Redis.
       - eval_time: 4m
@@ -31,13 +34,22 @@ tests:
       - eval_time: 7m
         alertname: GatewaySharedRateLimitDegraded
         exp_alerts: []
-      # Firing for local only, summed over its replicas; the closed blip never held for three minutes.
+      # Firing per policy, summed over its replicas; gateway-2's closed blip adds nothing, since it never held for three minutes.
       - eval_time: 9m
         alertname: GatewaySharedRateLimitDegraded
         exp_alerts:
           - exp_labels: {severity: warning, policy: local}
             exp_annotations:
               summary: "Gateways are deciding rate limits without Redis under the local policy"
+              description: >-
+                Requests have been decided without the shared Redis bucket for three minutes. Under local each
+                replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
+                nothing is refused for it. Under closed every rate-limited request is answered 503
+                rate_limit_unavailable.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
+          - exp_labels: {severity: warning, policy: closed}
+            exp_annotations:
+              summary: "Gateways are deciding rate limits without Redis under the closed policy"
               description: >-
                 Requests have been decided without the shared Redis bucket for three minutes. Under local each
                 replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
@@ -56,6 +68,15 @@ tests:
                 nothing is refused for it. Under closed every rate-limited request is answered 503
                 rate_limit_unavailable.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
+          - exp_labels: {severity: warning, policy: closed}
+            exp_annotations:
+              summary: "Gateways are deciding rate limits without Redis under the closed policy"
+              description: >-
+                Requests have been decided without the shared Redis bucket for three minutes. Under local each
+                replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
+                nothing is refused for it. Under closed every rate-limited request is answered 503
+                rate_limit_unavailable.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
       # Resolved: the counters stopped at 14m45s, and two minutes later the window holds no fallback.
       - eval_time: 18m
         alertname: GatewaySharedRateLimitDegraded
@@ -65,6 +86,8 @@ tests:
   # gateway-0: Redis down from 5m to 15m with traffic, so every cooldown's probe fails, then a probe succeeds.
   # gateway-1: one failure at 5m and then no rate-limited traffic, so the gauge stays 0 with no new error.
   # gateway-2: errors rising while the gauge reads 1, the shape a late success used to leave behind.
+  # gateway-3: the same outage as gateway-0, but its limited traffic stops at 15m with Redis still down, so the
+  # gauge stays 0 with no new error; it fires, then resolves once nothing is asking Redis.
   - interval: 15s
     input_series:
       - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="gateway-0"}'
@@ -79,6 +102,10 @@ tests:
         values: '1x79'
       - series: 'gpuaas_gateway_ratelimit_redis_errors_total{namespace="gw",pod="gateway-2"}'
         values: '0x19 15+15x39 600x19'
+      - series: 'gpuaas_gateway_ratelimit_redis_available{namespace="gw",pod="gateway-3"}'
+        values: '1x19 0x59'
+      - series: 'gpuaas_gateway_ratelimit_redis_errors_total{namespace="gw",pod="gateway-3"}'
+        values: '0x19 15+15x39 600x39'
     alert_rule_test:
       - eval_time: 4m
         alertname: GatewayRateLimitRedisUnavailable
@@ -86,13 +113,20 @@ tests:
       - eval_time: 7m
         alertname: GatewayRateLimitRedisUnavailable
         exp_alerts: []
-      # Firing for gateway-0 only: gateway-1's one error is not an outage, and gateway-2 reports Redis available.
+      # Firing for gateway-0 and gateway-3: gateway-1's one error is not an outage, and gateway-2 reports Redis available.
       - eval_time: 9m
         alertname: GatewayRateLimitRedisUnavailable
         exp_alerts:
           - exp_labels: {severity: warning, namespace: gw, pod: gateway-0}
             exp_annotations:
               summary: "Gateway gateway-0 cannot reach the shared rate limit store"
+              description: >-
+                Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
+                It decides rate limits by its failure policy until a call to Redis succeeds.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayratelimitredisunavailable
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-3}
+            exp_annotations:
+              summary: "Gateway gateway-3 cannot reach the shared rate limit store"
               description: >-
                 Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
                 It decides rate limits by its failure policy until a call to Redis succeeds.
@@ -107,8 +141,27 @@ tests:
                 Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
                 It decides rate limits by its failure policy until a call to Redis succeeds.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayratelimitredisunavailable
-      # Resolved the moment a call succeeds and the gauge returns to 1, though errors are still inside the window.
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-3}
+            exp_annotations:
+              summary: "Gateway gateway-3 cannot reach the shared rate limit store"
+              description: >-
+                Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
+                It decides rate limits by its failure policy until a call to Redis succeeds.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayratelimitredisunavailable
+      # gateway-0 resolved the moment a call succeeded and its gauge returned to 1, though errors are still inside the window.
+      # gateway-3 still fires: its last failed retry is inside the window.
       - eval_time: 15m
+        alertname: GatewayRateLimitRedisUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-3}
+            exp_annotations:
+              summary: "Gateway gateway-3 cannot reach the shared rate limit store"
+              description: >-
+                Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
+                It decides rate limits by its failure policy until a call to Redis succeeds.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayratelimitredisunavailable
+      # gateway-3 resolved with its gauge still 0, two minutes after its last failed retry.
+      - eval_time: 18m
         alertname: GatewayRateLimitRedisUnavailable
         exp_alerts: []
       # gateway-1 never fired, and still does not long after its single error.
