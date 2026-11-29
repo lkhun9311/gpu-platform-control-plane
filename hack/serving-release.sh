@@ -10,11 +10,17 @@
 #   MODE=gate CANDIDATE=file  runs one candidate; red when it fails, even if the restore succeeds.
 #   CORRUPT_LKG=1             corrupts the saved spec after it is saved, so the self-test must turn red.
 #   OUT=dir                   where logs, CRs and raw smoke output go; KEEP=1 leaves the cluster up.
+#   CLUSTER=name              the kind cluster to create; it must not exist yet, and the default is new per run.
+#
+# The verdict is hack/serving-release/check_summary.py's, read from the evidence in summary.json.
+# Exit 0 is a pass, 1 a verdict that failed, 2 a setup failure.
+# Only a cluster this run created is ever deleted.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 MODE=${MODE:-self-test}
-CLUSTER=${CLUSTER:-serving-release}
+# A per-run name, so a run never lands on, or tears down, a cluster someone else made under a shared name.
+CLUSTER=${CLUSTER:-serving-release-$(date -u +%H%M%S)-$$}
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
 SERVING_NS=serving
@@ -28,6 +34,8 @@ TTFT_BOUND_MS=${TTFT_BOUND_MS:-1000}
 # The controller sets ProgressDeadlineSeconds to 600, so a wait that long would let Kubernetes, not this job,
 # decide; three minutes is ample for a stub image that is already loaded on the node.
 WAIT_S=${WAIT_S:-180}
+# One smoke's whole budget: the 30s route settle plus three requests at the TTFT bound plus 15s each, rounded up.
+SMOKE_BUDGET_S=${SMOKE_BUDGET_S:-90}
 SRC=hack/serving-release
 OUT=${OUT:-${RUNNER_TEMP:-/tmp}/serving-release-$(date -u +%Y%m%dT%H%M%SZ)}
 LOG=$OUT/log.txt
@@ -37,10 +45,23 @@ mkdir -p "$OUT"
 log()  { echo -e "$*" | tee -a "$LOG"; }
 run()  { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k()    { kubectl --context "$KCTX" "$@"; }
+# OWN_CLUSTER turns 1 only once kind create has succeeded for a name that did not exist before this run.
+# CREATING marks the window in which create ran but its result is not known, as when a signal lands during it.
+OWN_CLUSTER=0
+CREATING=0
+# teardown is the one cleanup path, run by the EXIT trap after a normal end, a die and a signal alike.
 teardown() {
   rm -rf "$WORK"
-  if [ "${KEEP:-0}" != 1 ] && grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
+  if [ "$OWN_CLUSTER" = 1 ]; then
+    if [ "${KEEP:-0}" = 1 ]; then
+      echo "teardown: KEEP=1, cluster $CLUSTER left up" >>"$LOG"
+    else
+      kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
+    fi
+    OWN_CLUSTER=0
+  elif [ "$CREATING" = 1 ]; then
+    # Whether create finished is unknown, so the name alone is not enough to delete it.
+    echo "teardown: kind create for $CLUSTER was interrupted; if it exists, delete it with: kind delete cluster --name $CLUSTER" | tee -a "$LOG" >&2
   fi
 }
 # A setup failure exits 2, apart from a verdict's 1, so a must-fail check cannot mistake a broken cluster for a
@@ -49,11 +70,11 @@ die() {
   log "SETUP FAILED at: $*"
   jq -n --arg mode "$MODE" --arg step "$*" '{mode: $mode, verdict: "setup-failed", step: $step}' >"$OUT/summary.json"
   tail -20 "$LOG" >&2
-  teardown
   exit 2
 }
-trap 'teardown; exit 130' INT
-trap 'teardown; exit 143' TERM
+trap teardown EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 case "$MODE" in
   self-test) CANDIDATES=(healthy:pass ttft-regression:fail never-ready:fail) ;;
@@ -70,6 +91,16 @@ command -v kustomize >/dev/null || make kustomize >>"$LOG" 2>&1 || die "make kus
 for tool in docker kind kubectl kustomize jq curl python3; do
   command -v "$tool" >/dev/null || die "missing tool $tool"
 done
+# cluster_exists answers 0 when the name is taken, 1 when it is free, and 2 when kind cannot list its clusters.
+cluster_exists() {
+  local list
+  list=$(kind get clusters 2>>"$LOG") || return 2
+  grep -qx -- "$CLUSTER" <<<"$list"
+}
+cluster_exists; case $? in
+  0) die "kind cluster $CLUSTER already exists; this run neither uses nor deletes a cluster it did not create" ;;
+  2) die "kind get clusters" ;;
+esac
 log "commit $(git rev-parse HEAD), dirty files: $(git status --porcelain | wc -l), mode $MODE, corrupt_lkg ${CORRUPT_LKG:-0}"
 
 log "== build"
@@ -78,7 +109,11 @@ run make docker-build-gateway GATEWAY_IMG=gateway:$TAG || die "gateway image"
 run make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMG" || die "stub image"
 
 log "== cluster $CLUSTER"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && run kind delete cluster --name "$CLUSTER"
+# Checked again after the build, which takes minutes; kind create refuses a taken name as well.
+cluster_exists; case $? in
+  0) die "kind cluster $CLUSTER appeared during the build; this run will not touch it" ;;
+  2) die "kind get clusters" ;;
+esac
 cat >"$WORK/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -87,7 +122,10 @@ nodes:
     extraPortMappings:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+CREATING=1
+run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || { CREATING=0; die "kind create"; }
+OWN_CLUSTER=1
+CREATING=0
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
