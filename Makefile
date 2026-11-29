@@ -281,6 +281,7 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 GO_MOD_VERSION = $(shell awk '/^go [0-9]/{print $$2}' go.mod)
 TERRAFORM = $(LOCALBIN)/terraform
 ACTIONLINT = $(LOCALBIN)/actionlint
+PROMTOOL = $(LOCALBIN)/promtool
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -303,6 +304,9 @@ GOVULNCHECK_VERSION ?= v1.8.0
 # `required_version = ">= 1.10"` for use_lockfile, and `make infra-validate` refused every root in CI.
 TERRAFORM_VERSION ?= 1.16.0
 ACTIONLINT_VERSION ?= v1.7.7
+# The release tarball's sha256, from that release's sha256sums.txt, so a replaced asset fails the download.
+PROMETHEUS_VERSION ?= 2.55.1
+PROMETHEUS_SHA256 ?= 19700bdd42ec31ee162e4079ebda4cd0a44432df4daa637141bdbea4b1cd8927
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -389,6 +393,24 @@ $(TERRAFORM): $(LOCALBIN)
 		unzip -o "$(LOCALBIN)/terraform.zip" -d "$(LOCALBIN)" >/dev/null; \
 		rm -f "$(LOCALBIN)/terraform.zip"; \
 	}
+
+.PHONY: promtool
+promtool: $(PROMTOOL) ## Download promtool locally if necessary.
+$(PROMTOOL): $(LOCALBIN)
+	@# The version is checked, not just the file's existence, for the reason terraform's is.
+	@"$(PROMTOOL)" --version 2>/dev/null | head -1 | grep -q "^promtool, version $(PROMETHEUS_VERSION) " || { \
+		set -e; \
+		echo "Downloading promtool $(PROMETHEUS_VERSION)"; \
+		tgz="$(LOCALBIN)/prometheus.tar.gz"; \
+		curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v$(PROMETHEUS_VERSION)/prometheus-$(PROMETHEUS_VERSION).linux-amd64.tar.gz" -o "$$tgz"; \
+		echo "$(PROMETHEUS_SHA256)  $$tgz" | sha256sum -c --quiet -; \
+		tar -xzf "$$tgz" -C "$(LOCALBIN)" --strip-components=1 "prometheus-$(PROMETHEUS_VERSION).linux-amd64/promtool"; \
+		rm -f "$$tgz"; \
+	}
+
+.PHONY: gateway-monitoring
+gateway-monitoring: promtool ## Check the gateway's alert rules with promtool, and run their firing and resolved tests.
+	PROMTOOL="$(PROMTOOL)" ./hack/check-gateway-monitoring.sh
 
 .PHONY: actionlint
 actionlint: $(ACTIONLINT) ## Download actionlint locally if necessary.
@@ -565,7 +587,7 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 	./hack/infra-validate-is-offline-test.sh
 
 .PHONY: infra-validate
-infra-validate: terraform kustomize actionlint shell-check scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
+infra-validate: terraform kustomize actionlint shell-check gateway-monitoring scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
 	@# Each root is validated in a throwaway TF_DATA_DIR, and the loop stops at the first failure.
 	@#
 	@# Two defects lived in the previous three lines. The first: `-backend=false` does not mean "no backend".
