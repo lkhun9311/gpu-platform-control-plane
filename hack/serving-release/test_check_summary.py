@@ -61,20 +61,20 @@ def summary(rows, corrupt=False, mode="self-test"):
 
 
 def normal_rows():
-    return [{"candidate": "healthy", "run": passing("stub-v2", gen=2), "restore": passing()},
-            {"candidate": "ttft-regression", "run": slow(), "restore": passing()},
-            {"candidate": "never-ready", "run": never_ready(), "restore": passing()}]
+    return [{"candidate": "healthy", "run": passing("stub-v2", gen=2), "restore": passing(gen=3)},
+            {"candidate": "ttft-regression", "run": slow(gen=4), "restore": passing(gen=5)},
+            {"candidate": "never-ready", "run": never_ready(gen=6), "restore": passing(gen=7)}]
 
 
 def corrupted_rows():
     rows = normal_rows()
-    for r in rows:
-        r["restore"] = slow("stub-v1", gen=3)
+    for r, gen in zip(rows, (3, 5, 7)):
+        r["restore"] = slow("stub-v1", gen=gen)
     return rows
 
 
-def verdict(s, expect):
-    return check_summary.check(s, expect)["verdict"]
+def verdict(s, expect, candidate_model=None):
+    return check_summary.check(s, expect, candidate_model)["verdict"]
 
 
 class NormalSelfTest(unittest.TestCase):
@@ -162,6 +162,19 @@ class NormalSelfTest(unittest.TestCase):
         rows[0]["restore"] = slow("stub-v1", gen=3)
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
+    def test_last_restore_copied_to_every_row_fails(self):
+        for rows, expect, corrupt in ((normal_rows(), "self-test", False), (corrupted_rows(), "corrupted-lkg", True)):
+            for r in rows:
+                r["restore"] = copy.deepcopy(rows[2]["restore"])
+            self.assertNotEqual(verdict(summary(rows, corrupt=corrupt), expect), "pass")
+
+    def test_never_ready_without_old_pod_answers_fails(self):
+        for reqs in ([{}, {}, {}], [req(status=None, ttft=None, done=False, causes=["transport"]) for _ in range(3)],
+                     [req(causes=["no-done"]) for _ in range(3)]):
+            rows = normal_rows()
+            rows[2]["run"]["smoke"]["requests"] = reqs
+            self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
     def test_missing_restore_fails(self):
         rows = normal_rows()
         rows[0]["restore"] = None
@@ -189,6 +202,9 @@ class NormalSelfTest(unittest.TestCase):
     def test_restore_at_the_candidates_generation_fails(self):
         rows = normal_rows()
         rows[0]["restore"] = passing(gen=2)
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+        rows = normal_rows()
+        rows[0]["restore"] = passing(gen=4)
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
     def test_wait_for_another_generation_fails(self):
@@ -265,18 +281,35 @@ class CorruptedLastKnownGood(unittest.TestCase):
 class Gate(unittest.TestCase):
     def test_pass(self):
         s = summary([{"candidate": "gate", "run": passing("stub-v2"), "restore": None}], mode="gate")
-        self.assertEqual(verdict(s, "gate"), "pass")
+        self.assertEqual(verdict(s, "gate", "stub-v2"), "pass")
+
+    def test_another_model_passing_is_not_the_candidate(self):
+        s = summary([{"candidate": "gate", "run": passing("stub-v1"), "restore": None}], mode="gate")
+        self.assertNotEqual(verdict(s, "gate", "stub-v2"), "pass")
+
+    def test_no_candidate_model_given_is_not_a_pass(self):
+        s = summary([{"candidate": "gate", "run": passing("stub-v2"), "restore": None}], mode="gate")
+        self.assertNotEqual(verdict(s, "gate"), "pass")
+
+    def test_pass_followed_by_a_restore_is_not_a_pass(self):
+        s = summary([{"candidate": "gate", "run": passing("stub-v2"), "restore": passing(gen=4)}], mode="gate")
+        self.assertNotEqual(verdict(s, "gate", "stub-v2"), "pass")
 
     def test_failed_and_restored_is_red(self):
         s = summary([{"candidate": "gate", "run": slow(), "restore": passing(gen=3)}], mode="gate")
-        self.assertEqual(verdict(s, "gate"), "candidate-failed-restored")
+        self.assertEqual(verdict(s, "gate", "stub-v3-slow"), "candidate-failed-restored")
+
+    def test_restore_at_the_same_generation_still_counts_in_a_gate(self):
+        # A candidate identical to the saved spec leaves the generation where it was when it is restored.
+        s = summary([{"candidate": "gate", "run": slow("stub-v1", gen=3), "restore": passing(gen=3)}], mode="gate")
+        self.assertEqual(verdict(s, "gate", "stub-v1"), "candidate-failed-restored")
 
     def test_failed_and_restore_failed(self):
         s = summary([{"candidate": "gate", "run": slow(), "restore": {"applied": False}}], mode="gate")
-        self.assertEqual(verdict(s, "gate"), "candidate-failed-restore-failed")
+        self.assertEqual(verdict(s, "gate", "stub-v3-slow"), "candidate-failed-restore-failed")
 
     def test_empty_is_not_a_pass(self):
-        self.assertNotEqual(verdict(summary([], mode="gate"), "gate"), "pass")
+        self.assertNotEqual(verdict(summary([], mode="gate"), "gate", "stub-v2"), "pass")
 
 
 class CommandLine(unittest.TestCase):

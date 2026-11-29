@@ -20,8 +20,9 @@ MODEL = "stub-v1"
 SLACK_S = 2.0
 
 
-def sse(model, content):
-    return ("data: " + json.dumps({"model": model, "choices": [{"delta": {"content": content}}]}) + "\n\n").encode()
+def sse(model, content, ascii=True):
+    chunk = {"model": model, "choices": [{"delta": {"content": content}}]}
+    return ("data: " + json.dumps(chunk, ensure_ascii=ascii) + "\n\n").encode()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -88,6 +89,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def case_split(self, n):
         self.normal(split=True)
+
+    def case_nospace_wrong_model(self, n):
+        # SSE allows "data:" with no space, so this chunk from another model must still be read.
+        self.start(200)
+        self.wfile.write(sse(MODEL, "a") + b'data:{"model":"old","choices":[{"delta":{"content":"b"}}]}\n\n'
+                         + b"data: [DONE]\n\n")
+
+    def case_split_utf8(self, n):
+        self.start(200)
+        body = sse(MODEL, "\ud55c", ascii=False)
+        cut = body.index("\ud55c".encode()) + 1
+        for piece in (body[:cut], body[cut:], b"data: [DONE]\n\n"):
+            self.wfile.write(piece)
+            self.wfile.flush()
+            time.sleep(0.2)
 
     def case_404_then_ok(self, n):
         if n <= 2:
@@ -159,6 +175,17 @@ class Smoke(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(verdict["pass"], verdict)
         self.assertEqual(len(verdict["requests"]), 3)
+
+    def test_data_field_without_a_space_is_still_judged(self):
+        p, _, verdict, _ = self.smoke("/nospace-wrong-model", 10)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("wrong-model", verdict["requests"][0]["causes"])
+
+    def test_raw_keeps_a_character_split_across_reads(self):
+        p, _, verdict, raw = self.smoke("/split-utf8", 10)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("\ud55c", raw)
+        self.assertNotIn("\ufffd", raw)
 
     def test_404_then_success_still_passes(self):
         p, _, verdict, _ = self.smoke("/404-then-ok", 20)

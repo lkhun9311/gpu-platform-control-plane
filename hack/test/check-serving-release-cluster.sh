@@ -51,9 +51,13 @@ printf '%s\n' '#!/usr/bin/env bash' \
   'exit 0' >"$R/bin/make"
 # The kubectl stub refuses every call, so a run that gets past create stops at its first cluster step as a setup failure.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'exit 1' >"$R/bin/kubectl"
-# The docker stub answers a node's container ID from $NODES, as docker inspect would.
+# The docker stub answers a node's container ID from $NODES, as docker inspect would, and rm removes the node that
+# holds the given ID, and with it that cluster.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "docker $*" >>"$CALLS"' \
   'if [ "$1" = inspect ]; then n=${!#}; f="$NODES/${n%-control-plane}"; [ -f "$f" ] || exit 1; cat "$f"; fi' \
+  'if [ "$1" = rm ]; then id=${!#}; for f in "$NODES"/*; do' \
+  '  [ "$(cat "$f")" = "$id" ] || continue; c=$(basename "$f"); rm -f "$f"' \
+  '  grep -vx -- "$c" "$CLUSTERS" >"$CLUSTERS.new" || true; mv "$CLUSTERS.new" "$CLUSTERS"; exit 0; done; exit 1; fi' \
   'exit 0' >"$R/bin/docker"
 for t in kustomize curl; do
   printf '%s\n' '#!/usr/bin/env bash' "echo \"$t \$*\" >>\"\$CALLS\"" 'exit 0' >"$R/bin/$t"
@@ -68,7 +72,9 @@ reset() {
   printf '%s\n' serving-release platform pre-existing >"$CLUSTERS"
   for c in serving-release platform pre-existing; do echo "theirs-$c" >"$NODES/$c"; done
 }
-deletes() { grep -c '^kind delete' "$CALLS" || true; }
+# deletes counts every call that can remove a cluster: kind delete by name, or docker rm of a node.
+deletes() { grep -c '^kind delete\|^docker rm' "$CALLS" || true; }
+gone() { ! grep -qx -- "$1" "$CLUSTERS"; }
 created() { sed -n 's/^kind create cluster .*--name \([^ ]*\).*/\1/p' "$CALLS"; }
 # run starts the copied script with the given environment and records its exit status in rc.
 run() { rc=0; env OUT="$TMP/out" WAIT_S=1 "$@" bash "$R/hack/serving-release.sh" >/dev/null 2>&1 || rc=$?; }
@@ -112,7 +118,7 @@ else bad "a TERM before create: exit $rc, $(deletes) delete calls: $(grep '^kind
 reset; run FAIL_LOAD=1
 name=$(created)
 if [ "$rc" = 2 ] && [ -n "$name" ] && [ "$name" != serving-release ] && [ "$(deletes)" = 1 ] \
-  && grep -qx "kind delete cluster --name $name" "$CALLS" && grep -qx serving-release "$CLUSTERS"; then
+  && gone "$name" && grep -qx serving-release "$CLUSTERS"; then
   ok "a failure after create deletes only its own per-run cluster $name"
 else
   bad "a failure after create (default name): exit $rc, created '$name': $(grep '^kind \(create\|delete\)' "$CALLS" | tr '\n' ';')"
@@ -122,7 +128,7 @@ reset; run FAIL_LOAD=1
 if [ -n "$(created)" ] && [ "$(created)" != "$first" ]; then ok "two runs pick different default names"
 else bad "two runs picked the same default name '$first'"; fi
 reset; run FAIL_LOAD=1 CLUSTER=fresh-one
-if [ "$rc" = 2 ] && [ "$(deletes)" = 1 ] && grep -qx "kind delete cluster --name fresh-one" "$CALLS"; then
+if [ "$rc" = 2 ] && [ "$(deletes)" = 1 ] && gone fresh-one; then
   ok "a failure after create deletes the explicit fresh-one it created"
 else bad "a failure after create (explicit name): exit $rc, $(deletes) delete calls"; fi
 
@@ -133,7 +139,7 @@ else bad "KEEP=1: exit $rc, $(deletes) delete calls"; fi
 
 # 7. A TERM after its own create deletes that cluster once.
 reset; run_term SLOW_LOAD=1 CLUSTER=fresh-three
-if [ "$rc" = 143 ] && [ "$(deletes)" = 1 ] && grep -qx "kind delete cluster --name fresh-three" "$CALLS"; then
+if [ "$rc" = 143 ] && [ "$(deletes)" = 1 ] && gone fresh-three; then
   ok "a TERM after create deletes only its own cluster"
 else bad "a TERM after create: exit $rc, $(deletes) delete calls: $(grep '^kind delete' "$CALLS" | tr '\n' ';')"; fi
 
@@ -146,6 +152,19 @@ else bad "a create that lost a name race: exit $rc, racy listed: $(grep -cx racy
 reset; run FAIL_LOAD=1 REPLACE_ON_LOAD=1 CLUSTER=swapped
 if [ "$rc" = 2 ] && [ "$(deletes)" = 0 ] && grep -qx swapped "$CLUSTERS"; then ok "a node replaced under the same name is not deleted"
 else bad "a replaced node: exit $rc, $(deletes) delete calls"; fi
+
+# 10. A teardown deletes by the recorded container ID, never by name, so a node swapped in after the check is spared.
+reset; run FAIL_LOAD=1 CLUSTER=by-id
+if [ "$rc" = 2 ] && ! grep -q '^kind delete' "$CALLS" && grep -q '^docker rm .*own-' "$CALLS" && gone by-id; then
+  ok "teardown removes its own node by container ID"
+else bad "teardown by ID: exit $rc: $(grep '^kind delete\|^docker rm' "$CALLS" | tr '\n' ';')"; fi
+
+# 11. Settings the script cannot honour are setup failures before anything is built or created.
+for setting in KIND_EXPERIMENTAL_PROVIDER=podman SMOKE_BUDGET_S=oops TTFT_BOUND_MS=1e3 WAIT_S=-1; do
+  reset; run "$setting" CLUSTER=fresh-four
+  if [ "$rc" = 2 ] && ! grep -q '^kind create\|^make docker-build' "$CALLS"; then ok "$setting is refused before any build"
+  else bad "$setting: exit $rc: $(grep '^kind create\|^make' "$CALLS" | tr '\n' ';')"; fi
+done
 
 # The other clusters must survive every case above.
 for c in platform pre-existing; do
