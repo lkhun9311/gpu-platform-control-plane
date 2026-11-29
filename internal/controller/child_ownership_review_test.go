@@ -1,0 +1,179 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+)
+
+// Cases the adversarial review of #703 raised against the first version of the ownership fix.
+var _ = Describe("child ownership, review cases", func() {
+	ctx := context.Background()
+	key := types.NamespacedName{Name: "reviewed", Namespace: "team-r"}
+
+	newInfD := func() *platformv1.InferenceDeployment {
+		return &platformv1.InferenceDeployment{
+			Name: key.Name, Namespace: key.Namespace, UID: "infd-uid",
+			Spec: platformv1.InferenceDeploymentSpec{
+				Model: platformv1.InferenceModel{Name: "m", StorageURI: "s3://m"},
+				Image: "vllm/vllm-openai:test", Replicas: 1, Port: 8080,
+			},
+		}
+	}
+	newBase := func(objs ...client.Object) client.WithWatch {
+		return fake.NewClientBuilder().
+			WithScheme(k8sClient.Scheme()).
+			WithObjects(objs...).
+			WithStatusSubresource(&platformv1.InferenceDeployment{}, &platformv1.MLTrainingJob{}).
+			WithIndex(&kueuev1beta1.Workload{}, WorkloadJobRefIndex, indexWorkloadByJobRef).
+			Build()
+	}
+	reconcileInfD := func(c client.Client, reader client.Reader) error {
+		_, err := (&InferenceDeploymentReconciler{Client: c, Scheme: c.Scheme(), APIReader: reader}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		return err
+	}
+
+	// A cache that has not caught up answers the same stale copy on every attempt, and an update of it is refused every time.
+	// Mutation that must turn this red: re-read through the client instead of the reader in syncOwnedChild.
+	It("re-reads a refused update through the uncached reader, not the stale cache", func() {
+		base := newBase(newInfD())
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		var stale appsv1.Deployment
+		Expect(base.Get(ctx, key, &stale)).To(Succeed())
+		var cur appsv1.Deployment
+		Expect(base.Get(ctx, key, &cur)).To(Succeed())
+		cur.Spec.Template.Spec.Containers[0].Image = "drifted"
+		Expect(base.Update(ctx, &cur)).To(Succeed())
+		stale.Spec.Template.Spec.Containers[0].Image = "drifted"
+
+		cached := interceptor.NewClient(base, interceptor.Funcs{
+			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if d, ok := obj.(*appsv1.Deployment); ok && k == key {
+					stale.DeepCopyInto(d)
+					return nil
+				}
+				return w.Get(ctx, k, obj, opts...)
+			},
+		})
+		Expect(reconcileInfD(cached, base)).To(Succeed())
+		Expect(base.Get(ctx, key, &cur)).To(Succeed())
+		Expect(cur.Spec.Template.Spec.Containers[0].Image).To(Equal("vllm/vllm-openai:test"))
+	})
+
+	// Matching the UID alone would update a child whose controller reference names another kind under that UID.
+	// Mutation that must turn this red: drop the SetControllerReference call on the update path.
+	It("refuses to update a child whose controller reference matches the UID but not the kind", func() {
+		base := newBase(newInfD())
+		Expect(reconcileInfD(base, nil)).To(Succeed())
+		var dep appsv1.Deployment
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		dep.OwnerReferences[0].Kind = "SomethingElse"
+		dep.Spec.Template.Spec.Containers[0].Image = "drifted"
+		Expect(base.Update(ctx, &dep)).To(Succeed())
+
+		Expect(reconcileInfD(base, nil)).NotTo(Succeed())
+		Expect(base.Get(ctx, key, &dep)).To(Succeed())
+		Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal("drifted"))
+		Expect(dep.OwnerReferences[0].Kind).To(Equal("SomethingElse"))
+	})
+
+	// A finished job's Job may be cleaned up between the first read, which still saw it, and the sync.
+	// Mutation that must turn this red: pass mayCreate=true from syncPlainJob.
+	It("does not run a finished training job again when its Job disappears after the first read", func() {
+		mltj := &platformv1.MLTrainingJob{
+			Name: key.Name, Namespace: key.Namespace, UID: "mltj-uid",
+			Finalizers: []string{mlTrainingJobFinalizer},
+			Spec: platformv1.MLTrainingJobSpec{
+				Queue: "team-a", Image: "busybox", Command: []string{"python", "train.py"},
+				GPUCount: 1, Parallelism: 1, Completions: 1,
+			},
+		}
+		base := newBase(mltj)
+		r := &MLTrainingJobReconciler{Client: base, Scheme: base.Scheme()}
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		var got platformv1.MLTrainingJob
+		Expect(base.Get(ctx, key, &got)).To(Succeed())
+		got.Status.Phase = mltjPhaseSucceeded
+		meta.SetStatusCondition(&got.Status.Conditions, metav1.Condition{Type: mltjCondAdmitted, Status: metav1.ConditionTrue, Reason: "JobComplete"})
+		Expect(base.Status().Update(ctx, &got)).To(Succeed())
+
+		gets := 0
+		c := interceptor.NewClient(base, interceptor.Funcs{
+			Get: func(ctx context.Context, w client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				err := w.Get(ctx, k, obj, opts...)
+				if _, ok := obj.(*batchv1.Job); ok && k == key {
+					gets++
+					if gets == 1 {
+						// The cleanup lands right after the read that saw the Job.
+						Expect(w.Delete(ctx, &batchv1.Job{Name: key.Name, Namespace: key.Namespace})).To(Succeed())
+					}
+				}
+				return err
+			},
+		})
+		_, err = (&MLTrainingJobReconciler{Client: c, Scheme: c.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gets).To(BeNumerically(">=", 2), "the race was never staged")
+		Expect(apierrors.IsNotFound(base.Get(ctx, key, &batchv1.Job{}))).To(BeTrue(), "the finished job was run again")
+	})
+
+	// The restartable path deletes a stopped attempt's rendezvous Service after an ownership check on an earlier read.
+	// Mutation that must turn this red: delete the Service by name again in deleteAttemptService.
+	It("conditions the attempt Service delete on the copy it checked", func() {
+		mltj := &platformv1.MLTrainingJob{Name: key.Name, Namespace: key.Namespace, UID: "mltj-uid"}
+		svc := &corev1.Service{Name: rendezvousServiceNameFor(mltj, 1), Namespace: key.Namespace, UID: "svc-a"}
+		Expect(controllerutil.SetControllerReference(mltj, svc, k8sClient.Scheme())).To(Succeed())
+		base := newBase(mltj, svc)
+		var stored corev1.Service
+		Expect(base.Get(ctx, client.ObjectKeyFromObject(svc), &stored)).To(Succeed())
+		var seen *client.DeleteOptions
+		c := interceptor.NewClient(base, interceptor.Funcs{
+			Delete: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				seen = &client.DeleteOptions{}
+				seen.ApplyOptions(opts)
+				return w.Delete(ctx, obj, opts...)
+			},
+		})
+		Expect((&MLTrainingJobReconciler{Client: c, Scheme: c.Scheme()}).deleteAttemptService(ctx, mltj, 1)).To(Succeed())
+		Expect(seen).NotTo(BeNil(), "no delete was sent")
+		Expect(seen.Preconditions).NotTo(BeNil())
+		Expect(seen.Preconditions.UID).NotTo(BeNil())
+		Expect(*seen.Preconditions.UID).To(Equal(stored.UID))
+		Expect(seen.Preconditions.ResourceVersion).NotTo(BeNil())
+		Expect(*seen.Preconditions.ResourceVersion).To(Equal(stored.ResourceVersion), fmt.Sprintf("%+v", seen.Preconditions))
+	})
+})
