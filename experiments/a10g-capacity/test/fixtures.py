@@ -109,6 +109,10 @@ def write_stage(path, segments, rows, reconciled=True, output_tokens=128, planne
     with open(os.path.join(path, "raw.jsonl"), "w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
+    # The trace capacityrun replayed, in its own shape, so the analysis can check the rows against it.
+    with open(os.path.join(path, "trace.jsonl"), "w") as f:
+        for r in sorted(rows, key=lambda r: r["index"]):
+            f.write(json.dumps({"index": r["index"], "offsetMs": r["scheduledOffsetMs"], "tenant": r["tenant"], "maxOutputTokens": output_tokens}) + "\n")
 
 
 def arrivals(rate, start_ms, end_ms, rng):

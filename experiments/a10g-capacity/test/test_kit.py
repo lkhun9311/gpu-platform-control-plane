@@ -493,6 +493,121 @@ class Rescore(unittest.TestCase):
         self.assertTrue(rep["plan_check"]["cycle_matches_plan"])
 
 
+def read_rows(path):
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def write_rows(path, rows):
+    with open(path, "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+
+
+class RoundTwo(unittest.TestCase):
+    """The counterexamples of the first adversarial review of #704, each on the rule it found unapplied."""
+
+    def test_a_session_with_no_pilot_rung_is_x2_not_included(self):
+        tmp = tempfile.mkdtemp()
+        open(f"{tmp}/settings.txt", "w").close()
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X2") for e in rep["exclusions"]), rep["exclusions"])
+        self.assertEqual(rep["verdict"], "excluded")
+        s1 = os.path.join(HERE, "..", "runs", "s1", "run", "results")
+        self.assertTrue(any(e.startswith("X2") for e in A.report(C, s1)["exclusions"]))
+
+    def test_a_row_moved_off_its_trace_is_x4(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle")
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        # Row 0 moves from 0 ms into the baseline's measured window, still inside its segment.
+        rows[0]["scheduledOffsetMs"] = 50_000
+        rows[0]["clock"]["intendedNanos"] = 50_000 * fixtures.MS
+        rows[0]["clock"]["sendNanos"] = 50_000 * fixtures.MS
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X4") and "trace" in e for e in rep["exclusions"]), rep["exclusions"])
+        self.assertEqual(cli("cycle", CONTRACT, f"{tmp}/cycle").returncode, 2)
+
+    def test_a_missing_ttft_instant_elsewhere_does_not_hide_an_observed_x5(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.lag_cycle(f"{tmp}/cycle", lagged={("baseline", j) for j in (100, 120, 140, 160)})
+        rows = read_rows(f"{tmp}/cycle/raw.jsonl")
+        rows[-1]["clock"].pop("firstContentNanos")
+        write_rows(f"{tmp}/cycle/raw.jsonl", rows)
+        rep = A.report(C, tmp)
+        self.assertTrue(any(e.startswith("X5 cycle/baseline: 4 of 286") for e in rep["exclusions"]), rep["exclusions"])
+        self.assertEqual(rep["verdict"], "excluded")
+        self.assertTrue(any(f"row {rows[-1]['index']}" in n for n in rep["not_scorable"]))
+
+    def test_the_restart_window_is_rebuilt_from_its_probes(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, probes=[probe(False, completion=0, status=0, terminated=False, kind="transport")])
+        rep = A.report(C, tmp)
+        self.assertIsNone(rep["restarts"][0]["window_s"])
+        self.assertTrue(any("restart-1.json" in n for n in rep["not_scorable"]), rep["not_scorable"])
+        self.assertNotEqual(rep["verdict"], "included")
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp)
+        rep = A.report(C, tmp)
+        self.assertEqual((rep["restarts"][0]["window_s"], rep["restarts"][0]["outcome"]), (30.4, "serving"))
+        self.assertEqual(rep["verdict"], "included")
+
+    def test_a_cycle_not_run_at_the_plans_rates_is_not_called_overload(self):
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(tmp, cycle_kw={"over": 6})
+        rep = A.report(C, tmp)
+        self.assertFalse(rep["plan_check"]["cycle_matches_plan"])
+        text = A.render(rep)
+        self.assertIn("not established as overload", text)
+        self.assertNotIn("  overload:", text)
+
+    def test_done_after_the_timeout_is_failed(self):
+        r = fixtures.row(0, "x", 0, e2e_ms=60_001.0)
+        self.assertEqual(A.classify(r, C, 128), ("failed", "200", "timeout"))
+        self.assertEqual(A.classify(fixtures.row(0, "x", 0, e2e_ms=60_000.0), C, 128)[0], "completed")
+
+    def test_rescore_refuses_to_write_inside_the_deployed_kit(self):
+        import shutil
+
+        tmp = tempfile.mkdtemp()
+        fixtures.results_dir(f"{tmp}/results")
+        store_pilot(f"{tmp}/results")
+        os.makedirs(f"{tmp}/in/kit")
+        shutil.copy(os.path.join(HERE, "..", "runs", "s2", "in", "kit", "analysis.py"), f"{tmp}/in/kit")
+        before = tree_hashes(tmp)
+        p = cli("rescore", CONTRACT, f"{tmp}/results", f"{tmp}/in/kit/out", f"{tmp}/in/kit/analysis.py")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("deployed", p.stderr)
+        self.assertEqual(tree_hashes(tmp), before)
+
+
+class CommittedRescore(unittest.TestCase):
+    """The committed S2 and S3 rescore is what this scorer gives on the committed raw rows, so an edit to either is caught."""
+
+    def test_s2_and_s3(self):
+        root = os.path.join(HERE, "..")
+        for s in ("s2", "s3"):
+            with self.subTest(session=s):
+                with open(os.path.join(root, "rescore", s, "report.json")) as f:
+                    committed = json.load(f)
+                rep = json.loads(json.dumps(A.report(C, os.path.join(root, "runs", s, "run", "results"))))
+                prov = committed.pop("provenance")
+                self.assertEqual(rep, committed)
+                with open(os.path.join(root, "rescore", s, "report.txt")) as f:
+                    self.assertEqual(f.read(), A.render(dict(committed, provenance=prov)) + "\n")
+                with open(os.path.join(root, "kit", "analysis.py"), "rb") as f:
+                    import hashlib
+
+                    self.assertEqual(prov["scorer_sha256"], hashlib.sha256(f.read()).hexdigest(), "regenerate rescore/ with this scorer")
+                with open(os.path.join(root, "runs", s, "run", "results", "report.json")) as f:
+                    stored = json.load(f)
+                with open(os.path.join(root, "rescore", s, "original-reproduced.json")) as f:
+                    self.assertEqual(json.load(f), stored)
+                with open(os.path.join(root, "runs", s, "run", "results", "report.txt")) as f, \
+                        open(os.path.join(root, "rescore", s, "original-reproduced.txt")) as g:
+                    self.assertEqual(f.read(), g.read())
+
+
 def before_results(before):
     return {k[len("results/"):]: v for k, v in before.items() if k.startswith("results/")}
 
