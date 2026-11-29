@@ -10,7 +10,8 @@ The GPU results of the two included sessions are in [`RESULTS.md`](RESULTS.md); 
 |---|---|
 | `CONTRACT.md`, `kit/contract.json` | The measurement contract; the kit and the analysis read the JSON, and the gate fails if the two disagree |
 | `kit/run.sh` | One session: the engine in docker, a warm-up, the pilot, one cycle, three restarts, the report |
-| `kit/analysis.py` | Every rule of the contract on the raw rows: ledger, stability, saturation, cycle plan, recovery, exclusions |
+| `kit/analysis.py` | Every rule of the contract on the raw rows: ledger, stability, saturation, cycle plan, recovery, exclusions; `rescore` scores a session again into a new directory |
+| `rescore/` | S2 and S3 rescored with scorer 2 beside the reproduced original reports, and the differences ([`NOTE.md`](rescore/NOTE.md)) |
 | `kit/sampler.py` | The 1 s `/metrics` scraper, and the drain check between pilot rungs |
 | `../../cmd/capacityrun` | The stage replayer and restart prober, on `bench.HTTPSender`, `bench.Replay` and `bench.ReconcileRecording`; the kit builds it from the commit `SRC_SHA` in `run.sh` names |
 | `test/` | Unit tests, the must-fail fixtures for each rule, and the mutants |
