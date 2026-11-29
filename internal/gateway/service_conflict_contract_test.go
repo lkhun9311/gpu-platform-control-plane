@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -107,6 +108,18 @@ var _ = Describe("a refused Service, from the controller to the router", func() 
 		Expect(c.Update(ctx, &d)).To(Succeed())
 		reconcileOnce(c)
 		Expect(route(c)).To(MatchError(ErrNoRoute))
+
+		// Steady under both conflicts: a further reconcile writes no status, so it does not requeue itself.
+		// Mutation that must turn this red: write the plain ServiceConflict message even when one is on record.
+		writes := 0
+		counting := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+			SubResourceUpdate: func(ctx context.Context, w client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				writes++
+				return w.SubResource(sub).Update(ctx, obj, opts...)
+			},
+		})
+		reconcileOnce(counting)
+		Expect(writes).To(BeZero())
 	})
 
 	It("keeps routing nowhere when two quota policies claim the namespace", func() {

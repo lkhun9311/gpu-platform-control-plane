@@ -219,8 +219,8 @@ var _ = Describe("child ownership, review cases", func() {
 	})
 
 	// Matching the UID alone would update a child whose controller reference names another kind under that UID.
-	// Mutation that must turn this red: drop the SetControllerReference call on the update path.
-	It("refuses to update a child whose controller reference matches the UID but not the kind", func() {
+	// Mutation that must turn this red: compare the UID alone in controlledBy.
+	It("refuses, as a conflict, a child whose controller reference matches the UID but not the kind", func() {
 		base := newBase(newInfD())
 		Expect(reconcileInfD(base, nil)).To(Succeed())
 		var dep appsv1.Deployment
@@ -229,10 +229,13 @@ var _ = Describe("child ownership, review cases", func() {
 		dep.Spec.Template.Spec.Containers[0].Image = "drifted"
 		Expect(base.Update(ctx, &dep)).To(Succeed())
 
-		Expect(reconcileInfD(base, nil)).NotTo(Succeed())
+		Expect(reconcileInfD(base, nil)).To(Succeed())
 		Expect(base.Get(ctx, key, &dep)).To(Succeed())
 		Expect(dep.Spec.Template.Spec.Containers[0].Image).To(Equal("drifted"))
 		Expect(dep.OwnerReferences[0].Kind).To(Equal("SomethingElse"))
+		var d platformv1.InferenceDeployment
+		Expect(base.Get(ctx, key, &d)).To(Succeed())
+		Expect(meta.FindStatusCondition(d.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonConflict))
 	})
 
 	finishedMLTJ := func() *platformv1.MLTrainingJob {
