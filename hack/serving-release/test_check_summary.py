@@ -251,6 +251,13 @@ class NormalSelfTest(unittest.TestCase):
         rows[1]["restore"]["wait"]["renderedArgs"] = ["--model", "stub-v1", "--model-path", "stub://fast-but-other"]
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
+    def test_missing_rendering_everywhere_fails(self):
+        rows = normal_rows()
+        s = summary(rows)
+        for ev in [s["v1"]] + [r[k] for r in rows for k in ("run", "restore")]:
+            del ev["wait"]["renderedArgs"]
+        self.assertNotEqual(verdict(s, "self-test"), "pass")
+
     def test_missing_or_failed_v1_fails(self):
         for v1 in (None, slow("stub-v1", gen=1)):
             self.assertNotEqual(verdict(summary(normal_rows(), v1=v1), "self-test"), "pass")
@@ -385,6 +392,12 @@ class Gate(unittest.TestCase):
     def test_unapplied_candidate_then_restored(self):
         s = summary([{"candidate": "gate", "run": {"applied": False}, "restore": passing(gen=3)}], mode="gate")
         self.assertEqual(verdict(s, "gate", "stub-v2"), "candidate-failed-restored")
+
+    def test_restore_of_another_spec_is_not_restored(self):
+        rest = passing(gen=3)
+        rest["wait"]["renderedArgs"] = ["--model", "stub-v1", "--model-path", "stub://other"]
+        s = summary([{"candidate": "gate", "run": slow(), "restore": rest}], mode="gate")
+        self.assertEqual(verdict(s, "gate", "stub-v3-slow"), "candidate-failed-restore-failed")
 
     def test_failed_and_restore_failed(self):
         s = summary([{"candidate": "gate", "run": slow(), "restore": {"applied": False}}], mode="gate")

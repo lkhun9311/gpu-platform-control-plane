@@ -132,6 +132,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.start(200)
         self.wfile.write(sse(MODEL, "a") + b"data: [DONE]\r")
 
+    def case_cr_first_token_now(self, n):
+        # The first event, CR-framed, arrives at once; only [DONE] comes late, so TTFT must stay small.
+        self.start(200)
+        self.wfile.write(sse(MODEL, "a").replace(b"\n", b"\r"))
+        self.wfile.flush()
+        time.sleep(1.5)
+        self.wfile.write(b"data: [DONE]\r\r")
+
     def case_404_then_ok(self, n):
         if n <= 2:
             self.case_always_404(n)
@@ -231,6 +239,11 @@ class Smoke(unittest.TestCase):
         self.assertIn("wrong-model", verdict["requests"][0]["causes"])
         p, _, verdict, _ = self.smoke("/done-unclosed-cr", 10)
         self.assertIn("no-done", verdict["requests"][0]["causes"])
+
+    def test_cr_framed_first_token_is_timed_on_arrival(self):
+        p, _, verdict, _ = self.smoke("/cr-first-token-now", 15)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertLess(verdict["requests"][0]["ttft_ms"], 1000)
 
     def test_each_run_has_its_own_run_id(self):
         _, _, a, _ = self.smoke("/split", 10)
