@@ -7,8 +7,8 @@ candidate, ran one twice, or failed one for the wrong reason cannot pass by its 
   --expect self-test      healthy, ttft-regression and never-ready, each once and for its own reason, and all three
                           restores verified.
   --expect corrupted-lkg  the same three candidates, and every restore applied, became Ready and failed on TTFT alone.
-  --expect gate           one candidate named gate, serving --candidate-model; pass only when it passed and was
-                          not restored afterwards.
+  --expect gate           one candidate named gate, rendered from --candidate-model and --candidate-uri; pass only
+                          when it passed and was not restored afterwards.
 
 The result is one JSON line on stdout; the exit status is 0 for pass, 1 for anything else, 3 for a crash here.
 Usage: check_summary.py --expect self-test|corrupted-lkg|gate SUMMARY.json
@@ -70,8 +70,12 @@ def classify(ev, model, bound):
     if reqs is None:
         return "other"
     if w.get("result") == "timeout" and wait_observed(ev, w) and w.get("replicasConverged") is False:
-        # The old Pod keeps serving through the rolling update, so every answer is a 200 naming the old model.
-        old_pod = all(r.get("status") == 200 and "wrong-model" in (r.get("causes") or []) for r in reqs)
+        # The old Pod keeps serving through the rolling update, so every answer is a whole 200 stream from v1.
+        # Its only causes are the wrong model, and TTFT when the saved v1 spec was corrupted to a slow profile.
+        old_pod = all(r.get("status") == 200 and r.get("done") is True and is_int(r.get("chunks")) and r["chunks"] > 0
+                      and is_num(r.get("ttft_ms")) and r.get("models") == [RESTORE_MODEL]
+                      and "wrong-model" in (r.get("causes") or [])
+                      and set(r.get("causes") or []) <= {"wrong-model", "ttft"} for r in reqs)
         return "never-ready" if ev["smokeExit"] == 1 and old_pod else "other"
     if w.get("result") != "ready" or not wait_observed(ev, w) or w.get("replicasConverged") is not True:
         return "other"
@@ -122,7 +126,7 @@ def rows_by_name(summary, problems):
     return seen
 
 
-def check(summary, expect, candidate_model=None):
+def check(summary, expect, candidate_model=None, candidate_uri=None):
     problems, rows_out = [], []
     if not isinstance(summary, dict):
         return {"expect": expect, "verdict": "fail", "problems": ["the summary is not a JSON object"], "rows": []}
@@ -137,16 +141,22 @@ def check(summary, expect, candidate_model=None):
             problems.append(f"want exactly one candidate named gate, got {sorted(rows)}")
             return {"expect": expect, "verdict": "invalid", "problems": problems, "rows": []}
         # The model comes from the caller's candidate file, so a record of another release cannot pass as it.
-        if not candidate_model:
-            problems.append("a gate needs --candidate-model from the candidate spec")
+        if not candidate_model or not candidate_uri:
+            problems.append("a gate needs --candidate-model and --candidate-uri from the candidate spec")
             return {"expect": expect, "verdict": "invalid", "problems": problems, "rows": []}
         g = rows["gate"]
         run_ev, rest_ev = g.get("run"), g.get("restore")
         run = classify(run_ev, candidate_model, bound)
+        # The Deployment must have rendered this candidate's model and storage URI, not a same-named release's.
+        want_args = ["--model", candidate_model, "--model-path", candidate_uri]
+        if run != "apply-failed" and ((run_ev.get("wait") or {}).get("renderedArgs") != want_args):
+            problems.append(f"the wait did not see the candidate rendered as {want_args}")
+            run = "other"
         rest = classify(rest_ev, RESTORE_MODEL, bound)
         # A restore of a spec identical to the candidate leaves the generation unchanged, so equal is allowed here.
-        if rest != "missing" and not (generation(rest_ev) is not None and generation(run_ev) is not None
-                                      and generation(rest_ev) >= generation(run_ev)):
+        # A candidate that never applied has no generation to order against.
+        if rest != "missing" and generation(run_ev) is not None and not (
+                generation(rest_ev) is not None and generation(rest_ev) >= generation(run_ev)):
             problems.append("the restore was not applied after the candidate")
             rest = "other"
         if run == "pass" and rest != "missing":
@@ -158,9 +168,10 @@ def check(summary, expect, candidate_model=None):
 
     if summary.get("mode") != "self-test":
         problems.append(f"mode is {summary.get('mode')!r}, want self-test")
-    want_corrupt = expect == "corrupted-lkg"
-    if summary.get("corruptLastKnownGood") is not want_corrupt:
-        problems.append(f"corruptLastKnownGood is {summary.get('corruptLastKnownGood')!r}, want {want_corrupt}")
+    # Only the corrupted-LKG check reads the flag; the normal verdict rests on what was observed alone, so a bad
+    # restore must be caught there by its evidence, not by the flag that injected it.
+    if expect == "corrupted-lkg" and summary.get("corruptLastKnownGood") is not True:
+        problems.append(f"corruptLastKnownGood is {summary.get('corruptLastKnownGood')!r}, want True")
     for name in sorted(set(rows) - set(CANDIDATES)):
         problems.append(f"unexpected candidate {name}")
     for name, (want, model) in CANDIDATES.items():
@@ -184,6 +195,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--expect", required=True, choices=["self-test", "corrupted-lkg", "gate"])
     ap.add_argument("--candidate-model", help="for a gate, spec.model.name of the candidate file it was given")
+    ap.add_argument("--candidate-uri", help="for a gate, spec.model.storageUri of the candidate file it was given")
     ap.add_argument("summary")
     a = ap.parse_args()
     try:
@@ -193,7 +205,7 @@ def main():
         print(json.dumps({"expect": a.expect, "verdict": "unreadable", "problems": [f"cannot read {a.summary}: {e}"],
                           "rows": []}))
         return 1
-    result = check(summary, a.expect, a.candidate_model)
+    result = check(summary, a.expect, a.candidate_model, a.candidate_uri)
     print(json.dumps(result))
     return 0 if result["verdict"] == "pass" else 1
 

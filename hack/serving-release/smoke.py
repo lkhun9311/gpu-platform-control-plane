@@ -7,6 +7,7 @@ Every response is written raw to --raw as it arrives, so a verdict can be re-rea
 The verdict is the last stdout line, as JSON, and the exit status is 0 for a pass and 1 for a fail.
 Each failed request names its causes as fixed codes, so a checker never has to parse the reason text:
 status, transport, timeout, stream-error, no-chunks, wrong-model, no-done, no-ttft, ttft.
+Each request also lists the model names its chunks carried, in first-seen order.
 
 One monotonic budget (--budget-s) covers the whole run: connect, headers, body, error body, the 404 retry and its
 sleep.
@@ -191,8 +192,8 @@ def run(a, raw):
     return {"pass": not failed and not causes, "model": a.model, "ttft_bound_ms": a.ttft_bound_ms,
             "requested": a.requests, "budget_s": a.budget_s, "elapsed_s": round(time.monotonic() - t0, 2),
             "causes": sorted(set(causes)),
-            "requests": [{k: r[k] for k in ("status", "ttft_ms", "chunks", "done", "causes", "reasons")}
-                         for r in results]}
+            "requests": [dict({k: r[k] for k in ("status", "ttft_ms", "chunks", "done", "causes", "reasons")},
+                              models=list(dict.fromkeys(r["models"]))) for r in results]}
 
 
 def main():
