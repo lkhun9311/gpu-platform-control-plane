@@ -1,0 +1,264 @@
+"""Tests for check_summary.py, the one judge of a serving-release summary.
+
+Each case builds a summary from evidence, never from a verdict a row carries, so a row cannot vouch for itself.
+Run: python3 -m unittest hack/serving-release/test_check_summary.py
+"""
+
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check_summary  # noqa: E402
+
+BOUND = 1000
+
+
+def req(status=200, ttft=10.0, done=True, causes=()):
+    return {"status": status, "ttft_ms": ttft, "chunks": 4, "done": done, "causes": list(causes),
+            "reasons": list(causes)}
+
+
+def smoke(model, requests, extra_causes=()):
+    failed = any(r["causes"] for r in requests) or bool(extra_causes)
+    return {"pass": not failed, "model": model, "ttft_bound_ms": BOUND, "requested": 3,
+            "requests": requests, "causes": list(extra_causes)}
+
+
+def ready_wait(gen=2):
+    return {"result": "ready", "wantGeneration": gen, "observedGeneration": gen, "renderedNew": True,
+            "replicasConverged": True}
+
+
+def evidence(model, wait, sm, exit_code):
+    return {"applied": True, "generation": wait["wantGeneration"], "model": model, "wait": wait, "smoke": sm,
+            "smokeExit": exit_code}
+
+
+def passing(model="stub-v1"):
+    return evidence(model, ready_wait(), smoke(model, [req(), req(), req()]), 0)
+
+
+def slow(model="stub-v3-slow"):
+    return evidence(model, ready_wait(),
+                    smoke(model, [req(ttft=2510.0, causes=["ttft"]) for _ in range(3)]), 1)
+
+
+def never_ready(model="stub-v4-unready"):
+    wait = {"result": "timeout", "wantGeneration": 3, "observedGeneration": 3, "renderedNew": True,
+            "replicasConverged": False}
+    # The old Pod answers with the old model, which is why the smoke fails too.
+    return evidence(model, wait, smoke(model, [req(causes=["wrong-model"]) for _ in range(3)]), 1)
+
+
+def summary(rows, corrupt=False, mode="self-test"):
+    return {"mode": mode, "corruptLastKnownGood": corrupt, "candidates": rows}
+
+
+def normal_rows():
+    return [{"candidate": "healthy", "run": passing("stub-v2"), "restore": passing()},
+            {"candidate": "ttft-regression", "run": slow(), "restore": passing()},
+            {"candidate": "never-ready", "run": never_ready(), "restore": passing()}]
+
+
+def corrupted_rows():
+    rows = normal_rows()
+    for r in rows:
+        r["restore"] = slow("stub-v1")
+    return rows
+
+
+def verdict(s, expect):
+    return check_summary.check(s, expect)["verdict"]
+
+
+class NormalSelfTest(unittest.TestCase):
+    def test_all_three_for_their_reasons_passes(self):
+        self.assertEqual(verdict(summary(normal_rows()), "self-test"), "pass")
+
+    def test_empty_candidates_fails(self):
+        self.assertNotEqual(verdict(summary([]), "self-test"), "pass")
+
+    def test_missing_candidate_fails(self):
+        self.assertNotEqual(verdict(summary(normal_rows()[:2]), "self-test"), "pass")
+
+    def test_duplicate_candidate_fails(self):
+        rows = normal_rows()
+        rows[2] = copy.deepcopy(rows[0])
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_duplicate_beside_all_three_fails(self):
+        rows = normal_rows() + [copy.deepcopy(normal_rows()[0])]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_extra_candidate_fails(self):
+        rows = normal_rows() + [{"candidate": "bonus", "run": passing(), "restore": passing()}]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_swapped_causes_fail(self):
+        rows = normal_rows()
+        rows[1]["run"], rows[2]["run"] = rows[2]["run"], rows[1]["run"]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_row_expected_changed_with_its_result_fails(self):
+        rows = normal_rows()
+        rows[1]["run"] = passing("stub-v3-slow")
+        rows[1]["expected"] = "pass"
+        rows[1]["result"] = "pass"
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_apply_failed_is_not_never_ready(self):
+        rows = normal_rows()
+        rows[2]["run"] = {"applied": False}
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_not_applied_with_otherwise_good_evidence_fails(self):
+        rows = normal_rows()
+        rows[0]["run"]["applied"] = False
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_smoke_run_level_timeout_fails(self):
+        rows = normal_rows()
+        rows[0]["restore"]["smoke"]["causes"] = ["timeout"]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_api_read_error_is_not_never_ready(self):
+        rows = normal_rows()
+        rows[2]["run"]["wait"]["result"] = "read-error"
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_never_ready_without_the_new_generation_observed_fails(self):
+        rows = normal_rows()
+        rows[2]["run"]["wait"]["observedGeneration"] = 2
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_smoke_crash_is_not_a_ttft_regression(self):
+        rows = normal_rows()
+        rows[1]["run"]["smoke"] = None
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_slow_with_wrong_model_is_not_a_ttft_regression(self):
+        rows = normal_rows()
+        rows[1]["run"]["smoke"]["requests"][0]["causes"].append("wrong-model")
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_slow_without_done_is_not_a_ttft_regression(self):
+        rows = normal_rows()
+        rows[1]["run"]["smoke"]["requests"][0]["done"] = False
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_timeout_is_not_a_ttft_regression(self):
+        rows = normal_rows()
+        rows[1]["run"]["smoke"]["requests"][0] = req(ttft=None, done=False, causes=["timeout"])
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_failed_restore_fails(self):
+        rows = normal_rows()
+        rows[0]["restore"] = slow("stub-v1")
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_missing_restore_fails(self):
+        rows = normal_rows()
+        rows[0]["restore"] = None
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_fewer_requests_than_asked_fails(self):
+        rows = normal_rows()
+        rows[0]["run"]["smoke"]["requests"] = rows[0]["run"]["smoke"]["requests"][:1]
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
+    def test_corrupted_summary_is_not_a_normal_pass(self):
+        self.assertNotEqual(verdict(summary(normal_rows(), corrupt=True), "self-test"), "pass")
+
+
+class CorruptedLastKnownGood(unittest.TestCase):
+    def test_three_candidates_and_three_ttft_restores_passes(self):
+        self.assertEqual(verdict(summary(corrupted_rows(), corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_empty_candidates_fails(self):
+        self.assertNotEqual(verdict(summary([], corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_missing_duplicate_and_swapped_fail(self):
+        missing = corrupted_rows()[:2]
+        dup = corrupted_rows()
+        dup[1] = copy.deepcopy(dup[0])
+        swapped = corrupted_rows()
+        swapped[1]["run"], swapped[2]["run"] = swapped[2]["run"], swapped[1]["run"]
+        extra_dup = corrupted_rows() + [copy.deepcopy(corrupted_rows()[1])]
+        for rows in (missing, dup, swapped, extra_dup):
+            self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_restore_401_fails(self):
+        rows = corrupted_rows()
+        rows[0]["restore"]["smoke"]["requests"][0] = req(status=401, ttft=None, done=False, causes=["status"])
+        self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_restore_model_mismatch_fails(self):
+        rows = corrupted_rows()
+        rows[0]["restore"]["smoke"]["requests"][0]["causes"].append("wrong-model")
+        self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_restore_empty_smoke_fails(self):
+        rows = corrupted_rows()
+        rows[0]["restore"]["smoke"] = None
+        self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_one_restore_passing_fails(self):
+        rows = corrupted_rows()
+        rows[2]["restore"] = passing()
+        self.assertNotEqual(verdict(summary(rows, corrupt=True), "corrupted-lkg"), "pass")
+
+    def test_uncorrupted_summary_fails(self):
+        self.assertNotEqual(verdict(summary(corrupted_rows(), corrupt=False), "corrupted-lkg"), "pass")
+
+
+class Gate(unittest.TestCase):
+    def test_pass(self):
+        s = summary([{"candidate": "gate", "run": passing("stub-v2"), "restore": None}], mode="gate")
+        self.assertEqual(verdict(s, "gate"), "pass")
+
+    def test_failed_and_restored_is_red(self):
+        s = summary([{"candidate": "gate", "run": slow(), "restore": passing()}], mode="gate")
+        self.assertEqual(verdict(s, "gate"), "candidate-failed-restored")
+
+    def test_failed_and_restore_failed(self):
+        s = summary([{"candidate": "gate", "run": slow(), "restore": {"applied": False}}], mode="gate")
+        self.assertEqual(verdict(s, "gate"), "candidate-failed-restore-failed")
+
+    def test_empty_is_not_a_pass(self):
+        self.assertNotEqual(verdict(summary([], mode="gate"), "gate"), "pass")
+
+
+class CommandLine(unittest.TestCase):
+    def run_cli(self, text, expect):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write(text)
+        try:
+            return subprocess.run([sys.executable, "-I", os.path.join(HERE, "check_summary.py"), "--expect", expect,
+                                   f.name], capture_output=True, text=True, timeout=30)
+        finally:
+            os.unlink(f.name)
+
+    def test_pass_exits_zero(self):
+        p = self.run_cli(json.dumps(summary(normal_rows())), "self-test")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stdout)["verdict"], "pass")
+
+    def test_broken_json_exits_one(self):
+        for expect in ("self-test", "corrupted-lkg", "gate"):
+            p = self.run_cli('{"candidates": [', expect)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertNotEqual(json.loads(p.stdout)["verdict"], "pass")
+
+    def test_empty_file_exits_one(self):
+        p = self.run_cli("", "corrupted-lkg")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
