@@ -192,9 +192,11 @@ jobs:
             exit "$status"
           fi
           # The job's own check, so a gate cannot go green without a summary that shows this candidate passed.
-          # The model is read from the candidate file itself; a missing PyYAML fails the step rather than skipping it.
-          model=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["model"]["name"])' "$CANDIDATE") || exit 1
-          python3 -I hack/serving-release/check_summary.py --expect gate --candidate-model "$model" "$OUT/summary.json"
+          # The model and URI are read from the candidate file itself; a missing PyYAML fails the step, never skips it.
+          read_spec() { python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["model"][sys.argv[2]])' "$CANDIDATE" "$1"; }
+          model=$(read_spec name) || exit 1
+          uri=$(read_spec storageUri) || exit 1
+          python3 -I hack/serving-release/check_summary.py --expect gate --candidate-model "$model" --candidate-uri "$uri" "$OUT/summary.json"
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

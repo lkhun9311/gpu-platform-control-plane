@@ -51,28 +51,35 @@ k()    { kubectl --context "$KCTX" "$@"; }
 OWN_CLUSTER=0
 CREATING=0
 NODE_ID=
-node_id() { docker inspect -f '{{.Id}}' "$CLUSTER-control-plane" 2>>"$LOG"; }
+# The node mounts this run's own empty directory, so one docker inspect can tell this run's container from a
+# same-named one that replaced it, even the moment create returns.
+OWNER_DIR=$WORK/owner
+mkdir -p "$OWNER_DIR"
+# node_id prints the control-plane container's ID only when that container mounts OWNER_DIR.
+node_id() {
+  local id srcs
+  read -r id srcs < <(docker inspect -f '{{.Id}}{{range .Mounts}} {{.Source}}{{end}}' "$CLUSTER-control-plane" 2>>"$LOG") || return 1
+  [ -n "$id" ] && [[ " $srcs " == *" $OWNER_DIR "* ]] || return 1
+  echo "$id"
+}
+# The run keeps its own kubeconfig, so it never writes to or prunes entries in the caller's.
+export KUBECONFIG=$OUT/kubeconfig
 # teardown is the one cleanup path, run by the EXIT trap after a normal end, a die and a signal alike.
 teardown() {
   rm -rf "$WORK"
+  [ "${KEEP:-0}" = 1 ] || rm -f "$KUBECONFIG"
   if [ "$OWN_CLUSTER" = 1 ]; then
     if [ "${KEEP:-0}" = 1 ]; then
-      echo "teardown: KEEP=1, cluster $CLUSTER left up" >>"$LOG"
+      echo "teardown: KEEP=1, cluster $CLUSTER left up; its kubeconfig is $KUBECONFIG" >>"$LOG"
     else
       # kind delete looks the nodes up by name again, so this removes the one container this run created, by its ID.
       # The cluster has that single node, and a container of the same name made since is left alone.
-      if docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1; then
-        kubectl config delete-context "$KCTX" >>"$LOG" 2>&1
-        kubectl config delete-cluster "$KCTX" >>"$LOG" 2>&1
-        kubectl config delete-user "$KCTX" >>"$LOG" 2>&1
-      else
-        echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
-      fi
+      docker rm -f -v "$NODE_ID" >>"$LOG" 2>&1 || echo "teardown: could not remove node $NODE_ID of $CLUSTER" | tee -a "$LOG" >&2
     fi
     OWN_CLUSTER=0
   elif [ "$CREATING" = 1 ]; then
     # Whether create finished is unknown, so the name alone is not enough to delete it.
-    echo "teardown: kind create for $CLUSTER was interrupted; if it exists, delete it with: kind delete cluster --name $CLUSTER" | tee -a "$LOG" >&2
+    echo "teardown: kind create for $CLUSTER was interrupted; its node is this run's only if it mounts $OWNER_DIR (docker inspect $CLUSTER-control-plane)" | tee -a "$LOG" >&2
   fi
 }
 # A setup failure exits 2, apart from a verdict's 1, so a must-fail check cannot mistake a broken cluster for a
@@ -139,17 +146,19 @@ nodes:
   - role: control-plane
     extraPortMappings:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
+    extraMounts:
+      - {hostPath: $OWNER_DIR, containerPath: /serving-release-owner, readOnly: true}
 EOF
 # --retain stops kind from deleting by name when create fails: if another run took the name while this one
 # provisioned, the nodes kind would delete are that run's.
 CREATING=1
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --retain || {
+run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" --retain || {
   CREATING=0
   die "kind create; anything it left is not deleted here, check with: kind get nodes --name $CLUSTER"
 }
 NODE_ID=$(node_id) || NODE_ID=
 CREATING=0
-[ -n "$NODE_ID" ] || die "read the node of $CLUSTER; it is left up, delete it with: kind delete cluster --name $CLUSTER"
+[ -n "$NODE_ID" ] || die "find a node of $CLUSTER that mounts $OWNER_DIR; whatever holds the name is left up"
 OWN_CLUSTER=1
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
@@ -353,6 +362,8 @@ for entry in "${CANDIDATES[@]}"; do
   file=$SRC/candidates/$name.yaml
   [ "$MODE" = gate ] && file=$CANDIDATE
   dir=$OUT/$name
+  # A reused OUT must not lend this candidate an earlier run's restore record.
+  rm -rf "$dir"
   mkdir -p "$dir/candidate"
   log "== candidate $name"
   snapshot "$dir/before.yaml"
@@ -384,7 +395,9 @@ printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --argjson corrupt "$([ 
 # A gate is judged against the model its candidate file names, read here rather than from the evidence.
 checker_args=(--expect "$MODE")
 if [ "$MODE" = gate ]; then
-  checker_args+=(--candidate-model "$(k create --dry-run=client -o json -f "$CANDIDATE" 2>>"$LOG" | jq -r '.spec.model.name // empty')")
+  cand_doc=$(k create --dry-run=client -o json -f "$CANDIDATE" 2>>"$LOG")
+  checker_args+=(--candidate-model "$(jq -r '.spec.model.name // empty' <<<"$cand_doc" 2>>"$LOG")"
+                 --candidate-uri "$(jq -r '.spec.model.storageUri // empty' <<<"$cand_doc" 2>>"$LOG")")
 fi
 judgement=$(python3 -I "$SRC/check_summary.py" "${checker_args[@]}" "$OUT/evidence-summary.json" 2>>"$LOG")
 status=$?

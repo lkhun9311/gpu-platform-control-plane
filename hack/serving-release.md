@@ -72,7 +72,7 @@ with fixed cause codes.
 |---|---|
 | `healthy` | applied, Ready at its generation, three requests 200 with `[DONE]` and no cause |
 | `ttft-regression` | applied, Ready at its generation, every failing request is 200 with `[DONE]`, the right model and `ttft` as its only cause |
-| `never-ready` | applied, the wait timed out after it saw the new generation and its rendering, and the replicas did not converge |
+| `never-ready` | applied, the wait timed out after it saw the new generation and its rendering, the replicas did not converge, and every request was a whole 200 stream from the old v1 Pod |
 
 Each name must appear exactly once; a missing, duplicate or extra candidate, a broken summary, an `apply-failed`
 spec, an API read error or a smoke that crashed is red, in the normal and the corrupted-LKG check alike.
@@ -107,9 +107,13 @@ The cluster is named per run (`serving-release-<time>-<pid>`) unless `CLUSTER` i
 exists is a setup failure: the script deletes only a cluster its own `kind create` made.
 Create runs with `--retain`, because without it kind deletes by name when provisioning fails, and the nodes
 would be those of a run that took the same name meanwhile.
-Teardown removes the one node container by the ID recorded after create, with `docker rm`, and then its
-kubeconfig entries; it never deletes by name, because `kind delete` looks the nodes up by name again.
+The node mounts an empty directory unique to the run, and its container ID is adopted only from a `docker
+inspect` that shows that mount, so a same-named container that replaced it is never adopted.
+Teardown removes that one container by ID with `docker rm`; it never deletes by name, because `kind delete` looks
+the nodes up by name again.
+The run writes its kubeconfig to `OUT/kubeconfig` and never touches the caller's.
 The script supports the docker provider only, and `WAIT_S`, `TTFT_BOUND_MS` and `SMOKE_BUDGET_S` must be positive
 whole numbers; anything else is a setup failure before the build.
-A gate's checker is given the model its candidate file names, and the workflow reads that name from the file.
+A gate's checker is given the model and storage URI its candidate file names, and the workflow reads both from
+the file; the wait must have seen the Deployment rendered from them.
 `hack/test/check-serving-release-cluster.sh` checks that with a kind stand-in.
