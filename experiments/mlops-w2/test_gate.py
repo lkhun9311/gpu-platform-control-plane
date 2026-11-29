@@ -4,47 +4,82 @@ Standard library only. Intervals use 1,000 resamples here for speed; the registe
 """
 
 import copy
+import hashlib
+import json
 import math
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 
 import evaluate as ev  # noqa: E402
 import gate  # noqa: E402
+import prompt  # noqa: E402
 
 NAMES = [f"l{i}" for i in range(77)]
 GOLD = {f"test-{i:04d}": NAMES[i // 40] for i in range(77 * 40)}
 REG = gate.Registered(test_manifest_sha256="t" * 64, label_map_sha256=gate.label_map_digest(NAMES), gold=GOLD, names=NAMES)
-MODEL = {"base_revision": "b1", "adapter_sha256": "a1", "tokenizer_revision": "k1", "inference_manifest_sha256": "i1",
-         "label_map_sha256": REG.label_map_sha256}
+MODEL = {"kind": "generative", "base_revision": "b1", "adapter_sha256": "a1", "tokenizer_revision": "k1",
+         "inference_manifest_sha256": "i1", "label_map_sha256": REG.label_map_sha256}
 R = 1000
 
 
-def artifact(wrong_every: int, *, malformed: int = 0, swap: tuple[str, str] | None = None, model=None) -> gate.Artifact:
-    """An artifact that answers every wrong_every-th row with the next label, the first `malformed` rows as format
-    errors, and optionally swaps two labels everywhere."""
+def seal(art: gate.Artifact) -> gate.Artifact:
+    """Recompute the predictions digest after a test edits rows, so only the rule under test is broken."""
+    art.manifest["predictions_sha256"] = gate.predictions_digest(art.rows)
+    return art
+
+
+def artifact(wrong_every: int, *, malformed: int = 0, swap: tuple[str, str] | None = None, model=None,
+             gold: dict[str, str] | None = None, reg: gate.Registered = REG) -> gate.Artifact:
+    """A generative model's artifact whose raw text is what such a model writes: every wrong_every-th row answered
+    with the next label, the first `malformed` rows as prose the parser refuses, and optionally two labels swapped."""
+    gold = gold or GOLD
+    names = reg.names
     rows = []
     # Malformed rows are spread one per label (each label's first row, label by label), so they never collapse a label.
-    spread = sorted(range(len(GOLD)), key=lambda i: (i % 40, i))[:malformed]
-    for i, (rid, g) in enumerate(sorted(GOLD.items())):
+    spread = set(sorted(range(len(gold)), key=lambda i: (i % 40, i))[:malformed])
+    for i, (rid, g) in enumerate(sorted(gold.items())):
         label, outcome = g, "ok"
         if wrong_every and i % wrong_every == 0:
-            label = NAMES[(NAMES.index(g) + 1) % 77]
+            label = names[(names.index(g) + 1) % len(names)]
         if swap and g in swap:
             label = swap[1] if g == swap[0] else swap[0]
+        # The model's own text, with the stray whitespace a chat model leaves around its answer.
+        raw = " " + prompt.answer(label) + "\n"
         if i in spread:
-            label, outcome = None, ev.FORMAT_ERROR
-        rows.append({"id": rid, "gold": g, "raw": "", "finish": "stop", "outcome": outcome, "label": label})
-    manifest = {"model": dict(model or MODEL), "test_manifest_sha256": REG.test_manifest_sha256,
-                "label_map_sha256": REG.label_map_sha256, "predictions_sha256": gate.predictions_digest(rows),
-                "test_evaluation_index": 1, "plan_test_budget": 3}
-    return gate.Artifact(manifest, rows)
+            raw, label, outcome = f"The intent is {g}.", None, ev.FORMAT_ERROR
+        rows.append({"id": rid, "gold": g, "raw": raw, "finish": "stop", "outcome": outcome, "label": label})
+    manifest = {"model": dict(model or MODEL), "test_manifest_sha256": reg.test_manifest_sha256,
+                "label_map_sha256": reg.label_map_sha256, "test_evaluation_index": 1, "plan_test_budget": 3}
+    return seal(gate.Artifact(manifest, rows))
+
+
+def tfidf_artifact(wrong_every: int) -> gate.Artifact:
+    """A classifier's artifact in the shape tfidf.py writes: no generated text, the raw field is the label it chose."""
+    rows = []
+    for i, (rid, g) in enumerate(sorted(GOLD.items())):
+        label = NAMES[(NAMES.index(g) + 1) % 77] if wrong_every and i % wrong_every == 0 else g
+        rows.append({"id": rid, "gold": g, "raw": label, "finish": "stop", "outcome": "ok", "label": label})
+    params = {"c": 100.0, "fit_on": "train"}
+    manifest = {"model": {"kind": "tfidf", "params_sha256": hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest(),
+                          "label_map_sha256": REG.label_map_sha256},
+                "params": params, "test_manifest_sha256": REG.test_manifest_sha256, "label_map_sha256": REG.label_map_sha256}
+    return seal(gate.Artifact(manifest, rows))
+
+
+def empty_text_artifact() -> gate.Artifact:
+    """The positive fixture before #708: 3,080 rows that say ok with a label and carry no generated text at all."""
+    art = artifact(50)
+    for row in art.rows:
+        row["raw"] = ""
+    return seal(art)
 
 
 def controls():
-    return {"tfidf": artifact(10), "pretrained": artifact(3)}  # 90% and about 67%
+    return {"tfidf": tfidf_artifact(10), "pretrained": artifact(3)}  # 90% and about 67%
 
 
 def decide(cand, **kw):
@@ -83,7 +118,8 @@ class WellFormed(unittest.TestCase):
         wrong = artifact(0)
         for row in wrong.rows[:30]:
             row["label"] = NAMES[(NAMES.index(row["gold"]) + 1) % 77]
-        wrong.manifest["predictions_sha256"] = gate.predictions_digest(wrong.rows)
+            row["raw"] = prompt.answer(row["label"])
+        seal(wrong)
         self.assertEqual(malformed.numbers["candidate"]["accuracy"], decide(wrong).numbers["candidate"]["accuracy"])
 
 
@@ -112,7 +148,7 @@ class Controls(unittest.TestCase):
         self.assertTrue(has(d, "does_not_beat_tfidf"), d.reasons)
 
     def test_a_missing_control_refuses(self):
-        d = decide(artifact(50), controls={"tfidf": artifact(10)})
+        d = decide(artifact(50), controls={"tfidf": tfidf_artifact(10)})
         self.assertTrue(has(d, "does_not_beat_pretrained"), d.reasons)
 
 
@@ -180,6 +216,133 @@ class Integrity(unittest.TestCase):
         a = artifact(50)
         a.manifest["test_evaluation_index"] = 4
         self.assertTrue(has(decide(a), gate.TEST_BUDGET))
+
+
+class Reparse(unittest.TestCase):
+    # The gate's positive fixture before #708 was exactly this, and the gate qualified it.
+    # A conversion between evaluator and gate that dropped the text would have looked the same.
+    # Mutation that turns this red: trust the recorded outcome and label instead of re-parsing raw.
+    def test_the_empty_text_fixture_is_refused(self):
+        d = decide(empty_text_artifact())
+        self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+
+    # Each row breaks the agreement between the text and the recorded outcome in one way.
+    def test_a_recorded_outcome_the_text_does_not_support_is_refused(self):
+        cases = {
+            "another label": {"raw": prompt.answer("l7")},
+            "prose recorded as ok": {"raw": "l0"},
+            "length stop recorded as ok": {"finish": "length"},
+            "valid text recorded as a format error": {"outcome": ev.FORMAT_ERROR, "label": None},
+            "valid text recorded as truncated": {"outcome": ev.TRUNCATED, "label": None},
+            "an unknown finish state": {"finish": "eos"},
+            "no raw text field": {"raw": None},
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                a = artifact(50)
+                a.rows[5].update(change)
+                d = decide(seal(a))
+                self.assertEqual(d.decision, gate.REFUSE, d.reasons)
+                self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+
+    # Positive: a length stop and an engine error are legitimate rows, as long as the outcome is the one they imply.
+    def test_truncated_and_failed_rows_that_match_their_finish_are_accepted(self):
+        a = artifact(50)
+        a.rows[1].update(finish="length", raw=prompt.answer(a.rows[1]["gold"]), outcome=ev.TRUNCATED, label=None)
+        a.rows[2].update(finish="error", raw="timeout after 30s", outcome=ev.FORMAT_ERROR, label=None)
+        d = decide(seal(a))
+        self.assertEqual(d.decision, gate.OFFLINE_QUALIFIED, d.reasons)
+        self.assertEqual(d.numbers["candidate"]["not_ok_rows"], 2)
+
+    # The controls and the champion are read with the same parser; a broken pretrained control is not a weak bar.
+    # Mutation that turns this red: re-parse the candidate only.
+    def test_a_baseline_with_empty_text_is_refused(self):
+        d = decide(artifact(50), controls={"tfidf": tfidf_artifact(10), "pretrained": empty_text_artifact()})
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        d = decide(artifact(50), champion=empty_text_artifact())
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+
+
+def recorded_tfidf() -> tuple[gate.Artifact, gate.Registered]:
+    """The TF-IDF control as committed in results/, and a registration built from the committed splits manifest.
+
+    The test split itself is not in the repository, so the registered gold is read from the recorded rows.
+    """
+    out = HERE / "results" / "tfidf-control"
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    with (out / "predictions.jsonl").open(encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    splits = json.loads((HERE / "results" / "splits-manifest.json").read_text(encoding="utf-8"))
+    names = splits["labels"]
+    reg = gate.Registered(splits["splits"]["test"]["sha256"], gate.label_map_digest(names),
+                          {r["id"]: r["gold"] for r in rows}, names)
+    return gate.Artifact(manifest, rows), reg
+
+
+class Schemas(unittest.TestCase):
+    # The recorded control, unchanged, under the gate that now re-parses generated text.
+    # Mutation that turns this red: read the TF-IDF control with the generative schema.
+    def test_the_recorded_tfidf_control_validates_under_its_own_schema(self):
+        tfidf, reg = recorded_tfidf()
+        model = dict(MODEL, label_map_sha256=reg.label_map_sha256)
+        cand = artifact(50, gold=reg.gold, reg=reg, model=model)
+        pretrained = artifact(3, gold=reg.gold, reg=reg, model=model)
+        d = gate.decide(cand, {"tfidf": tfidf, "pretrained": pretrained}, reg, promote=model, resamples=R)
+        self.assertEqual(d.decision, gate.OFFLINE_QUALIFIED, d.reasons)
+        self.assertAlmostEqual(sum(r["label"] == r["gold"] for r in tfidf.rows) / 3080, 0.8886, places=4)
+
+    # Mutation that turns this red: skip the check of a classifier's rows, or accept any kind in either slot.
+    def test_a_tfidf_artifact_that_breaks_its_schema_is_refused(self):
+        cases = {
+            "raw is not the label": {"raw": "l9"},
+            "not ok": {"outcome": ev.FORMAT_ERROR, "label": None},
+            "not stopped": {"finish": "length"},
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                t = tfidf_artifact(10)
+                t.rows[3].update(change)
+                d = decide(artifact(50), controls={"tfidf": seal(t), "pretrained": artifact(3)})
+                self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+
+    # A generative model that declared itself a classifier would have its text skipped; each slot names its kind.
+    # Mutation that turns this red: take the schema from the artifact's own kind without checking the slot.
+    def test_each_slot_requires_its_own_kind(self):
+        as_classifier = tfidf_artifact(50)
+        as_classifier.manifest["model"] = dict(MODEL, kind="tfidf")
+        d = decide(as_classifier)
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        d = decide(artifact(50), controls={"tfidf": artifact(10), "pretrained": artifact(3)})
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+        no_kind = artifact(50, model={k: v for k, v in MODEL.items() if k != "kind"})
+        d = decide(no_kind, promote=dict(MODEL))
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
+
+
+def canonical_sha256(obj) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class Binding(unittest.TestCase):
+    # A decision must name exactly what it judged, or a record cannot be tied back to the artifacts it read.
+    # Mutation that turns this red: leave an artifact out of the record, or record a digest the manifest does not carry.
+    def test_the_decision_names_every_artifact_it_judged(self):
+        cand, ctl, champ = artifact(50), controls(), artifact(50)
+        d = gate.decide(cand, ctl, REG, promote=dict(MODEL), champion=champ, resamples=R)
+        self.assertEqual(d.decision, gate.OFFLINE_QUALIFIED, d.reasons)
+        expected = {role: {"manifest_sha256": canonical_sha256(a.manifest), "predictions_sha256": gate.predictions_digest(a.rows)}
+                    for role, a in (("candidate", cand), ("tfidf", ctl["tfidf"]), ("pretrained", ctl["pretrained"]),
+                                    ("champion", champ))}
+        self.assertEqual(d.judged, expected)
+
+    # The control's params are what was fitted; a digest that does not match them names some other control.
+    # Mutation that turns this red: stop recomputing the params digest.
+    def test_a_tfidf_control_whose_params_do_not_match_their_digest_is_refused(self):
+        t = tfidf_artifact(10)
+        t.manifest["params"]["c"] = 0.1
+        d = decide(artifact(50), controls={"tfidf": t, "pretrained": artifact(3)})
+        self.assertTrue(has(d, gate.INTEGRITY), d.reasons)
 
 
 if __name__ == "__main__":
