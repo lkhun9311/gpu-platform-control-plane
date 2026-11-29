@@ -152,6 +152,63 @@ spec:
           expr: |
             histogram_quantile(0.99, sum by (model, le) (rate(gpuaas_gateway_time_to_first_byte_seconds_bucket[5m])))
 
+    # The shared rate limit store, under --rate-limit-store=redis.
+    # Neither failure policy fails a request on its own terms: local admits by each replica's own bucket, so the
+    # shared limit is exceeded with every request succeeding, and closed answers 503 with model="".
+    # Without these rules a Redis outage under local reached no alert at all.
+    #
+    # PRECONDITION: the series exist only on a gateway running the redis store; under the default memory store both
+    # rules are permanently inactive, which is correct, since there is no shared limit to lose.
+    #
+    # Both are over a 2m window held for 3m, so one failed call does not page.
+    # One failure opens the breaker for a second, and its counters rise for that second only; the window stays
+    # positive for 2m after it, which is shorter than the hold.
+    # An outage with traffic keeps failing a retry every cooldown, so the window never empties while it lasts.
+    - name: gateway.ratelimit
+      rules:
+        # The impact: requests decided without the shared bucket, summed over every replica, by failure policy.
+        - alert: GatewaySharedRateLimitDegraded
+          expr: |
+            sum by (policy) (rate(gpuaas_gateway_ratelimit_degraded_decisions_total[2m])) > 0
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gateways are deciding rate limits without Redis under the {{ $labels.policy }} policy"
+            description: >-
+              Requests have been decided without the shared Redis bucket for three minutes. Under local each
+              replica applies its own bucket, so a tenant's limit is up to replicas times the configured one and
+              nothing is refused for it. Under closed every rate-limited request is answered 503
+              rate_limit_unavailable.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaysharedratelimitdegraded
+
+        # The cause, per replica: its breaker is open and the retries after each cooldown keep failing.
+        #
+        # The gauge alone cannot be the rule.
+        # It returns to 1 only on a successful call, and only a rate-limited request makes one, so a replica that
+        # failed once and then saw no limited traffic would read 0 forever and page after Redis was long back.
+        # The error rate says the replica is still trying and still failing.
+        # The cost: with no limited traffic during an outage this resolves within two minutes, because nothing is
+        # asking Redis; the runbook says so.
+        #
+        # The gauge is still needed, because errors alone do not say whether the last call succeeded.
+        # It is only usable because it follows the breaker: a call that began before a failure and answered after
+        # it used to set it back to 1 while the breaker kept requests on the failure policy.
+        - alert: GatewayRateLimitRedisUnavailable
+          expr: |
+            (gpuaas_gateway_ratelimit_redis_available == 0)
+              and on (namespace, pod)
+            (rate(gpuaas_gateway_ratelimit_redis_errors_total[2m]) > 0)
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Gateway {{ $labels.pod }} cannot reach the shared rate limit store"
+            description: >-
+              Its breaker has kept it off Redis for three minutes and each retry after the cooldown failed again.
+              It decides rate limits by its failure policy until a call to Redis succeeds.
+            runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewayratelimitredisunavailable
+
     - name: gateway.routing
       rules:
         # Fallback working and fallback exhausted look identical in a request-rate graph, because both end in
