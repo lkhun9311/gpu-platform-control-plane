@@ -755,6 +755,7 @@
       "engine_drain_s": 47.047306060791016
     }
   },
+  "evidence": "returned",
   "restarts": [
     {
       "index": 1,
@@ -802,8 +803,9 @@
   "verdict": "included",
   "included_by_x3_x5": true,
   "provenance": {
+    "outcome_sha256": "1eb9cd8d807e7b220e7bdaf69e3f7c8c7b98a80e460945b8a6edbc1140ee87df",
     "scorer_version": "a10g-capacity-673-v1/scorer-2",
-    "scorer_sha256": "a05ac95efe53c6bc37c977105db34a89090c5976b2e0cd989b825ad4c733c028",
+    "scorer_sha256": "71d4a915cc6d6bc7d42d4679499db2d84dbdcdf2d0a1ea6471ae722f9bf90235",
     "contract": "a10g-capacity-673-v1",
     "contract_sha256": "7e2195988bcf310522379548f40e51faf32ad3e8743b61e8e02484e85742f553",
     "results_dir": "runs/s2/run/results",

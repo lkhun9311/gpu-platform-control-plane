@@ -13,10 +13,13 @@ It adds no rule, so the contract id stays `a10g-capacity-673-v1` and `CONTRACT.m
 | Probe | stored `ok` trusted | an `ok` probe whose recorded status, end, counts or finish reason disagree is X3 |
 | Plan | stored `cycle-plan.json` read back | rebuilt from the rungs' raw rows and compared with the stored verdicts and plan, and with the rates the cycle ran |
 | Output | `report` overwrote `report.json` and `report.txt` | `report` refuses to overwrite them, and `rescore` writes only to a new directory |
-| X2 | not applied | a results directory with no pilot rung recorded is X2 (S1 is now X2 here; its ledger row says X1, which the outcome file decides) |
-| X4 | `meta.reconciled` trusted | each row is also held to its `trace.jsonl` row: index, stage and offset |
-| Timeout | a `[DONE]` counted however late | a `[DONE]` more than 60s after the send is failed (`timeout`) |
-| Restart window | `outcome` and `windowMs` copied | rebuilt from the probes, and a record that disagrees is not scorable |
+| X1, X2 | not applied | `rescore` reads `outcome.txt`: evidence other than `returned` is X1 (S1); a whole results directory with no rung is X2 |
+| X4 | `meta.reconciled` trusted | each row is held to its `trace.jsonl` row (index, stage, offset, intended instant), and a stage without a trace is X4 |
+| Timeout | a `[DONE]` counted however late | a `[DONE]` more than 60s after the send is failed (`timeout`), and its token contract is still judged for X3 |
+| Restart window | `outcome` and `windowMs` copied | rebuilt from the probes (each within its 10s timeout, the first within 240s), and a record that disagrees is not scorable |
+| Stage shape | not checked | segments must be the contract's names, contiguous from 0, each the contract's length |
+| Pilot | | a plan that cannot be rebuilt is not scorable, and a drain stop is `not drained`, not `pilot budget exhausted` |
+| X5 with a missing instant | | the known rows still settle X5 when they already exceed 1%, or cannot reach it |
 | The word overload | follows the stored plan | also needs the cycle to have run at the rebuilt plan's rates |
 
 ## How it was run
@@ -28,7 +31,7 @@ python3 -I kit/analysis.py rescore kit/contract.json runs/s3/run/results rescore
 
 The last argument is the scorer the session ran, so each directory holds both reports.
 `original-reproduced.{json,txt}` comes from scorer 1 applied again, and `report.{json,txt}` comes from scorer 2.
-`report.json` has a `provenance` block with the scorer's hash, the contract's hash, the sha256 of each of the 28 input files and of the original reports.
+`report.json` has a `provenance` block with the scorer's hash, the contract's hash, the sha256 of each of the 36 input files (meta, raw rows and trace of every stage, samples, restarts, stored verdicts and plan), of `outcome.txt` and of the original reports.
 A hash of every file under `runs/s2` and `runs/s3`, taken before and after, was identical.
 
 ## Side by side

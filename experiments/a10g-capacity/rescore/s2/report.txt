@@ -76,5 +76,5 @@ plan check: not rebuilt -; stored verdicts differ []; stored plan differs []; cy
 restart 1: serving, window 45.552346 s, 89 probe(s)
 restart 2: serving, window 47.161264 s, 92 probe(s)
 restart 3: serving, window 43.850868000000006 s, 86 probe(s)
-exclusions: none under X3 to X5
+exclusions: none under X1 to X5
 verdict: included
