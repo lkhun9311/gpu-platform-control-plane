@@ -44,7 +44,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -65,22 +67,100 @@ import (
 
 var scheme = runtime.NewScheme()
 
-// bearer authenticates to the metrics endpoint, and metricsClient skips certificate verification.
+// bearer authenticates to the metrics endpoint, and metricsClient reads it.
 //
-// Both are deliberate and both are why this tool is a harness rather than a component.
-// The operator serves metrics over TLS with a self-signed certificate and requires a token bound to the
-// metrics-reader role, so a measurement client either carries the CA and a token or it reads nothing.
-// Skipping verification is acceptable here because the endpoint is a localhost port-forward the operator of
-// this harness created; it would not be acceptable anywhere that decision was not the caller's.
+// main replaces metricsClient with the one metricsClientFor builds for --metrics.
+// The default verifies certificates, so nothing reaches an endpoint unverified without passing that guard.
 var (
 	bearer        string
-	metricsClient = &http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // localhost port-forward, see above
-		},
-	}
+	metricsClient = &http.Client{Timeout: 3 * time.Second}
+
+	// lookupIP resolves "localhost", and tests replace it.
+	lookupIP = net.LookupIP
 )
+
+// metricsClientFor returns a client that skips certificate checks, and refuses any URL that is not loopback.
+//
+// The operator serves metrics over TLS with a self-signed certificate and requires a token bound to the
+// metrics-reader role, so a measurement client either carries the CA and a token or it reads nothing.
+// Skipping verification is acceptable only for a localhost port-forward the operator of this harness created.
+// A remote URL would send the request, and the bearer token, over TLS that checks nobody.
+// So the host must be a loopback IP or "localhost" resolving only to loopback.
+// Redirects are refused and every dialed peer is checked, so the connection cannot leave loopback later.
+func metricsClientFor(raw string) (*http.Client, error) {
+	loopback, err := isLoopbackURL(raw)
+	if err != nil {
+		return nil, fmt.Errorf("--metrics %q: %w", raw, err)
+	}
+	if !loopback {
+		return nil, fmt.Errorf("--metrics %q is not a loopback address; certificate checks are off, so only a localhost port-forward is accepted", raw)
+	}
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	return &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			return fmt.Errorf("metrics endpoint redirected to %s; not followed with certificate checks off", req.URL.Redacted())
+		},
+		Transport: &http.Transport{
+			// Proxy is left nil, so no environment proxy carries the request off loopback.
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				if err := requireLoopbackPeer(conn.RemoteAddr()); err != nil {
+					_ = conn.Close()
+					return nil, err
+				}
+				return conn, nil
+			},
+			// The value is the loopback check's result, which is always true here.
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: loopback}, //nolint:gosec // loopback only, see above
+		},
+	}, nil
+}
+
+// isLoopbackURL reports whether raw names a loopback host.
+//
+// Any other name is refused without a lookup, because DNS can answer differently when the client dials.
+func isLoopbackURL(raw string) (bool, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false, err
+	}
+	host := u.Hostname()
+	if host == "" {
+		return false, fmt.Errorf("no host")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback(), nil
+	}
+	if !strings.EqualFold(host, "localhost") {
+		return false, nil
+	}
+	ips, err := lookupIP(host)
+	if err != nil {
+		return false, fmt.Errorf("resolve localhost: %w", err)
+	}
+	if len(ips) == 0 {
+		return false, fmt.Errorf("localhost resolved to nothing")
+	}
+	for _, ip := range ips {
+		if !ip.IsLoopback() {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// requireLoopbackPeer refuses a connection whose remote end is not loopback.
+func requireLoopbackPeer(addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok || !tcp.IP.IsLoopback() {
+		return fmt.Errorf("metrics endpoint dialed %v, which is not loopback", addr)
+	}
+	return nil
+}
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
@@ -124,6 +204,14 @@ func main() {
 		queue       = flag.String("queue", "team-a", "spec.queue on each job")
 	)
 	flag.Parse()
+
+	// Checked before the token is read, so a refused URL never has a token to send.
+	c, err := metricsClientFor(*metricsURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ABORT: %v\n", err)
+		os.Exit(1)
+	}
+	metricsClient = c
 
 	if *tokenFile != "" {
 		b, err := os.ReadFile(*tokenFile)
@@ -349,8 +437,8 @@ type metrics struct {
 //
 // Parsed by hand rather than with a Prometheus client library because the three series wanted are simple
 // gauges and counters, and the alternative is a dependency that would arrive with its own registry.
-func readMetrics(url string) (metrics, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func readMetrics(endpoint string) (metrics, error) {
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return metrics{}, err
 	}
