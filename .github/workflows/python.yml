@@ -1,0 +1,76 @@
+name: Python
+
+# The paths are every suite hack/python-ci.sh runs and every directory those tests read.
+# The read list was measured with strace on 2026-11-29, not only read from the code; a suite added to the script needs its paths here.
+on:
+  push:
+    paths:
+      - .github/workflows/python.yml
+      - hack/python-ci.sh
+      - hack/python-ci-requirements.txt
+      - ruff.toml
+      - experiments/a10g-capacity/**
+      - experiments/mlops-lineage/**
+      - hack/mlops-lineage-20261009T022150Z/**
+      - hack/mlops-lineage-20261009T023102Z/**
+      - experiments/gateway-replica-limit/**
+      - hack/gateway-replica-limit-20261009T010205Z/**
+      - experiments/multi-pod-ddp/**
+      - hack/multi-pod-ddp-20261014T231122Z/**
+      - experiments/multi-gpu-throughput/**
+      - hack/four-gpu/**
+      - hack/vllm-plugins/**
+      - hack/eks-serve/prefix-route-study/**
+      - hack/prefix-route/**
+      - hack/eks-serve/holdcap-study/**
+  pull_request:
+    paths:
+      - .github/workflows/python.yml
+      - hack/python-ci.sh
+      - hack/python-ci-requirements.txt
+      - ruff.toml
+      - experiments/a10g-capacity/**
+      - experiments/mlops-lineage/**
+      - hack/mlops-lineage-20261009T022150Z/**
+      - hack/mlops-lineage-20261009T023102Z/**
+      - experiments/gateway-replica-limit/**
+      - hack/gateway-replica-limit-20261009T010205Z/**
+      - experiments/multi-pod-ddp/**
+      - hack/multi-pod-ddp-20261014T231122Z/**
+      - experiments/multi-gpu-throughput/**
+      - hack/four-gpu/**
+      - hack/vllm-plugins/**
+      - hack/eks-serve/prefix-route-study/**
+      - hack/prefix-route/**
+      - hack/eks-serve/holdcap-study/**
+
+permissions: {}
+
+# A newer push to the same ref makes the older run's result moot, so it stops and frees the runner.
+concurrency:
+  group: python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    permissions:
+      contents: read
+    name: Ruff and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 3.12 is the Python the A10G session pins on the instance.
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install --no-deps --require-hashes -r hack/python-ci-requirements.txt
+
+      - name: Ruff, unit tests and the A10G mutants
+        run: bash hack/python-ci.sh

@@ -16,22 +16,24 @@ limitations under the License.
 
 // Command queueload fills a namespace with MLTrainingJobs and watches the operator's workqueue drain.
 //
-// It exists because the previous attempt at this measurement did not measure it. That harness created
-// objects with `kubectl apply` in batches and reached 75 objects per second, while the operator absorbed
-// 143 reconciles per second — so the queue never had anything in it and the recorded peak depth was zero.
+// It exists because the previous attempt at this measurement did not measure it.
+// That harness created objects with `kubectl apply` in batches and reached 75 objects per second, while
+// the operator absorbed 143 reconciles per second — so the queue never had anything in it and the
+// recorded peak depth was zero.
 // A load test whose load is below the system's service rate measures the load generator.
 //
 // Two things are different here.
 //
 // The client is concurrent and in-process: no per-object process start, no repeated TLS handshake, one
-// client reused across workers. That is what makes it possible to offer work faster than the operator
-// retires it.
+// client reused across workers.
+// That is what makes it possible to offer work faster than the operator retires it.
 //
 // The queue depth is read from the operator's own /metrics endpoint at an interval the caller sets, rather
-// than from Prometheus. Prometheus scrapes on its own schedule — 15s here — so sampling it every 5s reports
-// the same scraped value three times and cannot see a spike that opens and closes between scrapes. Reading
-// the endpoint directly makes the sampling interval the caller's to choose, and the harness records what it
-// actually achieved so a peak is never quoted at a resolution it did not have.
+// than from Prometheus.
+// Prometheus scrapes on its own schedule — 15s here — so sampling it every 5s reports the same scraped
+// value three times and cannot see a spike that opens and closes between scrapes.
+// Reading the endpoint directly makes the sampling interval the caller's to choose, and the harness records
+// what it actually achieved so a peak is never quoted at a resolution it did not have.
 package main
 
 import (
@@ -42,7 +44,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -63,22 +67,100 @@ import (
 
 var scheme = runtime.NewScheme()
 
-// bearer authenticates to the metrics endpoint, and metricsClient skips certificate verification.
+// bearer authenticates to the metrics endpoint, and metricsClient reads it.
 //
-// Both are deliberate and both are why this tool is a harness rather than a component. The operator serves
-// metrics over TLS with a self-signed certificate and requires a token bound to the metrics-reader role, so
-// a measurement client either carries the CA and a token or it reads nothing. Skipping verification is
-// acceptable here because the endpoint is a localhost port-forward the operator of this harness created; it
-// would not be acceptable anywhere that decision was not the caller's.
+// main replaces metricsClient with the one metricsClientFor builds for --metrics.
+// The default verifies certificates, so nothing reaches an endpoint unverified without passing that guard.
 var (
 	bearer        string
-	metricsClient = &http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // localhost port-forward, see above
-		},
-	}
+	metricsClient = &http.Client{Timeout: 3 * time.Second}
+
+	// lookupIP resolves "localhost", and tests replace it.
+	lookupIP = net.LookupIP
 )
+
+// metricsClientFor returns a client that skips certificate checks, and refuses any URL that is not loopback.
+//
+// The operator serves metrics over TLS with a self-signed certificate and requires a token bound to the
+// metrics-reader role, so a measurement client either carries the CA and a token or it reads nothing.
+// Skipping verification is acceptable only for a localhost port-forward the operator of this harness created.
+// A remote URL would send the request, and the bearer token, over TLS that checks nobody.
+// So the host must be a loopback IP or "localhost" resolving only to loopback.
+// Redirects are refused and every dialed peer is checked, so the connection cannot leave loopback later.
+func metricsClientFor(raw string) (*http.Client, error) {
+	loopback, err := isLoopbackURL(raw)
+	if err != nil {
+		return nil, fmt.Errorf("--metrics %q: %w", raw, err)
+	}
+	if !loopback {
+		return nil, fmt.Errorf("--metrics %q is not a loopback address; certificate checks are off, so only a localhost port-forward is accepted", raw)
+	}
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	return &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			return fmt.Errorf("metrics endpoint redirected to %s; not followed with certificate checks off", req.URL.Redacted())
+		},
+		Transport: &http.Transport{
+			// Proxy is left nil, so no environment proxy carries the request off loopback.
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				if err := requireLoopbackPeer(conn.RemoteAddr()); err != nil {
+					_ = conn.Close()
+					return nil, err
+				}
+				return conn, nil
+			},
+			// The value is the loopback check's result, which is always true here.
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: loopback}, //nolint:gosec // loopback only, see above
+		},
+	}, nil
+}
+
+// isLoopbackURL reports whether raw names a loopback host.
+//
+// Any other name is refused without a lookup, because DNS can answer differently when the client dials.
+func isLoopbackURL(raw string) (bool, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false, err
+	}
+	host := u.Hostname()
+	if host == "" {
+		return false, fmt.Errorf("no host")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback(), nil
+	}
+	if !strings.EqualFold(host, "localhost") {
+		return false, nil
+	}
+	ips, err := lookupIP(host)
+	if err != nil {
+		return false, fmt.Errorf("resolve localhost: %w", err)
+	}
+	if len(ips) == 0 {
+		return false, fmt.Errorf("localhost resolved to nothing")
+	}
+	for _, ip := range ips {
+		if !ip.IsLoopback() {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// requireLoopbackPeer refuses a connection whose remote end is not loopback.
+func requireLoopbackPeer(addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok || !tcp.IP.IsLoopback() {
+		return fmt.Errorf("metrics endpoint dialed %v, which is not loopback", addr)
+	}
+	return nil
+}
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
@@ -123,6 +205,14 @@ func main() {
 	)
 	flag.Parse()
 
+	// Checked before the token is read, so a refused URL never has a token to send.
+	c, err := metricsClientFor(*metricsURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ABORT: %v\n", err)
+		os.Exit(1)
+	}
+	metricsClient = c
+
 	if *tokenFile != "" {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil {
@@ -152,10 +242,10 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 	}
 	// Refused here, before anything is created, because every later number is derived from these series.
 	//
-	// The endpoint answering 200 says only that something is serving metrics. If the three families this
-	// tool reads are absent -- renamed, relabelled, or a different process's registry -- the run completes
-	// and reports that the operator was never the bottleneck, which is a claim about the operator made
-	// without reading it.
+	// The endpoint answering 200 says only that something is serving metrics.
+	// If the three families this tool reads are absent -- renamed, relabelled, or a different process's
+	// registry -- the run completes and reports that the operator was never the bottleneck, which is a
+	// claim about the operator made without reading it.
 	if missing := before.missingSeries(); len(missing) > 0 {
 		return fmt.Errorf("%s served no %s: this run would measure nothing and report that the queue stayed empty",
 			metricsURL, strings.Join(missing, ", "))
@@ -214,7 +304,8 @@ func run(ns, queue, metricsURL, out string, count, concurrency int, sampleEvery 
 		}
 	}()
 
-	// Create concurrently. This is the whole difference from the previous harness.
+	// Create concurrently.
+	// This is the whole difference from the previous harness.
 	fmt.Printf("  creating %d MLTrainingJobs with %d concurrent writers\n", count, concurrency)
 	createStart := time.Now()
 	var created, failed atomic.Int64
@@ -346,8 +437,8 @@ type metrics struct {
 //
 // Parsed by hand rather than with a Prometheus client library because the three series wanted are simple
 // gauges and counters, and the alternative is a dependency that would arrive with its own registry.
-func readMetrics(url string) (metrics, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func readMetrics(endpoint string) (metrics, error) {
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return metrics{}, err
 	}
@@ -372,9 +463,10 @@ func readMetrics(url string) (metrics, error) {
 			continue
 		}
 		// The two families label the same controller differently: workqueue series carry name=, and
-		// controller-runtime's reconcile counter carries controller=. The first version of this filter
-		// required name= on all three and reported zero reconciles while draining six hundred items — a
-		// number obviously wrong, which is the only reason it was caught before being written down.
+		// controller-runtime's reconcile counter carries controller=.
+		// The first version of this filter required name= on all three and reported zero reconciles
+		// while draining six hundred items — a number obviously wrong, which is the only reason it was
+		// caught before being written down.
 		switch {
 		case strings.HasPrefix(line, "workqueue_depth") && strings.Contains(line, `name="mltrainingjob"`):
 			v, ok := intValue(line)
@@ -405,12 +497,15 @@ func readMetrics(url string) (metrics, error) {
 
 // missingSeries names the series that never appeared, so "nothing happened" can be told from "nothing was read".
 //
-// Every number this tool prints is derived from these three families. When none of them appears -- a renamed
-// metric, a different controller name, an endpoint that serves someone else's registry -- every field stays
-// at its zero value and the run reports `the queue never held anything: this run measured the client, not the
-// operator`. That sentence is a finding. Produced by an unread endpoint it is a fabrication, and the only
-// reason the last instance of this was caught is that "reconciles 0 while draining six hundred items" was
-// obviously wrong (see the label note above). A plausible zero would not have been.
+// Every number this tool prints is derived from these three families.
+// When none of them appears -- a renamed metric, a different controller name, an endpoint that serves someone
+// else's registry -- every field stays at its zero value and the run reports `the queue never held anything:
+// this run measured the client, not the operator`.
+// That sentence is a finding.
+// Produced by an unread endpoint it is a fabrication, and the only reason the last instance of this was
+// caught is that "reconciles 0 while draining six hundred items" was obviously wrong (see the label note
+// above).
+// A plausible zero would not have been.
 func (m metrics) missingSeries() []string {
 	var missing []string
 	if !m.SawDepth {
@@ -427,10 +522,11 @@ func (m metrics) missingSeries() []string {
 
 // intValue parses a Prometheus sample's value, and says when it could not.
 //
-// It used to return 0 on both failure paths. A malformed sample and a genuine zero then produced the same
-// number, and zero is the most believable reading this tool can print: the verdict for an empty queue is
-// "the operator was never the bottleneck". A parse that silently becomes a measurement is the shape this
-// repository keeps finding, so the failure is now returned rather than rounded off.
+// It used to return 0 on both failure paths.
+// A malformed sample and a genuine zero then produced the same number, and zero is the most believable
+// reading this tool can print: the verdict for an empty queue is "the operator was never the bottleneck".
+// A parse that silently becomes a measurement is the shape this repository keeps finding, so the failure
+// is now returned rather than rounded off.
 func intValue(line string) (int, bool) {
 	_, after, ok := strings.CutLast(line, " ")
 	if !ok {

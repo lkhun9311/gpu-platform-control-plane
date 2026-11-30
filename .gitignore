@@ -20,6 +20,10 @@ docs/superpowers/*
 # and the interview notes are working material and stay local.
 *.md
 !/README.md
+# GitHub reads the pull request template, and the process doc says how issues and labels are used.
+!/.github/PULL_REQUEST_TEMPLATE.md
+!/docs/process/
+!/docs/process/*.md
 !/infra/**/README.md
 !/hack/m6-kind-e2e.md
 !/hack/m1-m4-kind-e2e.md
@@ -38,10 +42,13 @@ docs/superpowers/*
 !/hack/distributed-restart-kind-*/README.md
 # The paid restart sessions' records say what ran, what failed before it, and what each figure does not show.
 !/hack/distributed-restart-eks/*/README.md
+# The shared gateway rate limit's kind runs say what each arm measured and what the run does not show.
+!/hack/gateway-shared-ratelimit/*/README.md
 # The DCGM diagnostic's records, free and paid, say what was read and what only a card can show.
 !/hack/dcgm-diag/*/README.md
 !/hack/chaos-fr002b-backend-fallback.md
 !/hack/argocd-kind.md
+!/hack/serving-release.md
 !/hack/kueue-deployment-integration.md
 !/hack/kserve-queue-label-propagation.md
 !/hack/m5d-writeup.md
@@ -50,6 +57,7 @@ docs/superpowers/*
 !/hack/m5b-vllm-sizing.md
 !/hack/queue-drain-under-load.md
 !/hack/alert-firing-verification.md
+!/hack/gateway-alert-delivery.md
 !/hack/queuelab-reclaim-first-result.md
 !/hack/quota-bypass-guard.md
 !/hack/queue-load-under-concurrency.md
@@ -64,6 +72,13 @@ docs/superpowers/*
 # is invisible to `git status` and a commit simply leaves it behind -- which is what happened to this one.
 # A pattern rather than a name, because an experiment is expected to arrive with its own directory.
 !/experiments/**/README.md
+# The A10G capacity study's contract and attempt ledger are what its results are checked against, so they are published by name.
+!/experiments/a10g-capacity/CONTRACT.md
+!/experiments/a10g-capacity/attempts.md
+# Its results document is published by name for the same reason: it is what the README row and the issue cite.
+!/experiments/a10g-capacity/RESULTS.md
+# Upstream contribution work: its index and each item's write-up and run notes are what a reader of the thread checks.
+!/oss/**/*.md
 !/docs/0[0-7]*.md
 !/docs/09*.md
 # Numbered by pattern rather than by name, because naming each one is how docs/08 and docs/11 ended up
@@ -187,6 +202,10 @@ Thumbs.db
 # stray local build of cmd/queuelabrun, anchored so it cannot also swallow new files under cmd/queuelabrun/
 /queuelabrun
 
+# stray local builds of cmd/capacityrun, at the root or beside its source; one beside the source was committed once
+/capacityrun
+/cmd/capacityrun/capacityrun
+
 # Raw chaos-run records were excluded here, and queuelab inherited the rule without anyone asking whether it
 # fit. It does not. This lab's thesis is that the record outlives the terminal and that a conclusion nobody
 # can re-derive is prose -- and its records sat outside version control while committed documents told
@@ -287,3 +306,6 @@ infra/aws/bootstrap/.build/
 !/hack/drill/README.md
 # Each drill's result write-up, which the runbook cites as the source of its known-defects list.
 !/hack/drill/results-*/README.md
+# The vLLM #58420 session's working directory, so a refused attempt does not leave the tree dirty for the next one.
+# A run's evidence is committed under a directory of its own name, as the readiness preflight's are.
+/hack/vllm-58420-[0-9]*T[0-9]*Z/

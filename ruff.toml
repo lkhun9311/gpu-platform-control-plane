@@ -1,0 +1,11 @@
+# Lint for the Python experiment code hack/python-ci.sh checks.
+# The rule set is ruff's default (pyflakes and the pycodestyle errors), so it finds bugs and reformats nothing.
+target-version = "py312"
+
+# The scorer each GPU session ran is kept byte for byte beside its results as evidence, so it is never linted into a change.
+extend-exclude = ["experiments/a10g-capacity/runs"]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+# A named lambda and the name l (last content) are this code's style, and the deployed copies above cannot be edited to match.
+ignore = ["E731", "E741"]

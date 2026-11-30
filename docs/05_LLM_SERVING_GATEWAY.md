@@ -129,7 +129,34 @@ Known gaps *(corrected 2026-11-07: this line said none of them holds requests fo
 - Editing the object, `maxHold` included, moves its generation, so the backend gets the process-wide mode until the controller reports HoldCap again.
 - When HoldCap is turned off and the gateway's cache lags the new engine becoming ready, requests can be held briefly for the uncapped engine: no protection, and holds bounded by `maxHold`. The window is the cache lag plus up to `maxHold`, not the cache lag alone, because a request keeps the admission it was routed with while it waits. It has not been measured.
 - A plain deployment ahead of a HoldCap one for the same model no longer falls back into it, so if the plain one is down, its requests fail.
-- serial-prefill state lives in one gateway process. A gateway rollout under the default RollingUpdate briefly runs two, and each admits on its own.
+- serial-prefill state lives in one gateway process. Until 2026-11-21 a gateway rollout under the default RollingUpdate briefly ran two, each admitting on its own; the manifest now uses `strategy: Recreate`, which trades that overlap for a gap with no gateway during a rollout. Nothing stops a hand-scaled second replica (see "Running more than one replica").
+
+### Experimental engine profile
+
+`engine.vllm.profile: experimental-a10g` exists for an engine-version study: the same A10G settings as `v0.27.1-a10g`, on a vLLM release and an async-scheduling choice the spec states in `engine.vllm.experimental`.
+
+```yaml
+engine:
+  vllm:
+    profile: experimental-a10g
+    modelRevision: aa8e72537993ba99e69dfaafa59ed015b17504d1
+    experimental:
+      release: v0.27.1          # enum of reviewed releases
+      asyncScheduling: Enabled  # Enabled or Disabled, no default
+```
+
+- `release` is an enum of releases whose flags were reviewed in `experimentalReleases` (`internal/controller/inference_engine.go`), and a CEL rule pins `spec.image` to that release's digest from any registry. A newer vLLM may rename or drop a flag, so it is added by writing its argument list into a new row after checking it against that release's `vllm serve --help`, adding it to the enum, and adding its `release == '…' && self.image.endsWith('@sha256:…')` clause to the CEL rule. `TestEveryReleaseInTheCRDHasAReviewedRow` and `TestEveryReleaseDigestIsTheOneTheCRDPins` fail when the three disagree.
+- Two releases are reviewed. On `v0.27.1` with `asyncScheduling: Disabled` the profile renders exactly the `v0.27.1-a10g` arguments (`TestExperimentalV0271WithAsyncOffRendersTheValidatedEngine`). `Enabled` changes only `--no-async-scheduling` to `--async-scheduling`.
+- `v0.32.0` is pinned to `sha256:befccf0e…5b34` (`VLLMV0320Digest`), the manifest list Docker Hub's tag resolved to on 2026-11-15. Its image records the build commit the `v0.32.0` tag names, and its entrypoint is `vllm serve`, as in v0.27.1.
+  - Each flag was checked against the source at that commit. Every one kept its spelling, so the row equals v0.27.1's. The records are `hack/engine-flag-reviews/vllm-v0.32.0-async-off.json` and `hack/engine-flag-reviews/vllm-v0.32.0-async-on.json`, with each flag's source line and the hashes of the files read.
+  - `TestExperimentalV0320RendersItsReviewedRecord` holds the rendering to those records.
+  - The async flag is always rendered, because v0.32.0 turns async scheduling on when the flag is absent. An explicit `--async-scheduling` fails at startup on an incompatible configuration rather than being dropped.
+  - This is a source review, not a measurement: nothing has run v0.32.0 here.
+- The CRD refuses `experimental` on any other profile, the profile without it, an unreviewed release or async value, a digest other than the release's, and HoldCap. The controller refuses the same combinations itself rather than render guessed flags.
+- Routing rules are unchanged: `PrefixAffinity` still requires `replicas` at most 1, and the profile neither adds nor relaxes a routing rule.
+- Nothing about this profile's latency has been measured. It still schedules by priority, so the gateway binds tiers on it as on the validated profiles.
+
+Every rendered engine's Pod template carries `platform.lkhun9311.github.io/rendered-engine`, a JSON object with the `image` and the full `args` the container was rendered with, so a benchmark row read off a Pod can be traced to the exact flags it ran.
 
 ### Routing across the deployments serving one model
 
@@ -173,13 +200,30 @@ M5 adds the guard series (`gpuaas_gateway_admission_decisions_total`, backend pr
 Every series this component exposes carries the `gpuaas_gateway_` prefix (`internal/gateway/metrics.go`); this
 line named it `admission_guard_decisions_total`, which matches nothing a scrape would return.
 
+A response that had started and then ended before its upstream finished it is counted in `gpuaas_gateway_responses_cut_short_total{tenant,model,cause}`, with `cause` one of `upstream_aborted`, `client_gone` or `idle_timeout`, and the request record's done line carries the same value as `cutShort` (`internal/gateway/cutshort.go`).
+`requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
+Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
+
 ## Deployment
 
 `config/gateway/`: Deployment `replicas: 1` (in-memory bucket — scaling multiplies limits; documented ADR), Service, ServiceAccount, minimal RBAC (`get;list;watch` on the two CRDs + the api-keys Secret). Definition of done for M4-b includes the Makefile target, a gateway Dockerfile, and these manifests — `go run` is not a deployment story.
+
+### Running more than one replica
+
+`--rate-limit-store=redis` keeps each tenant's bucket in one Redis that every replica shares, so N replicas apply one limit rather than N (`internal/gateway/ratelimit_redis.go`; design: `docs/superpowers/specs/2026-11-21-gateway-shared-ratelimit-design.md`).
+The default, `memory`, is the store above, and the manifests in `config/gateway/` still run it at one replica.
+
+- One Lua script per request refills and spends the bucket on Redis's own `TIME`, so replicas neither race for the last token nor refill on their own clocks.
+- `--rate-limit-redis-failure-policy=local` (default) decides on each replica's own bucket while Redis cannot answer, up to N times the limit across N replicas; `closed` answers 503 `rate_limit_unavailable`. A failure keeps the replica off Redis for one second.
+- Two profiles are supported, and nothing else is claimed. **single-instance**: the memory store at one replica with `strategy: Recreate`, which is what `config/gateway/` ships and `TestGatewayManifestIsTheSingleInstanceProfile` checks; any admission mode and backend. **shared-limit**: the redis store, `--admission-mode=off`, and backends with default ordering, `RoundRobin` or `LeastQueue`.
+- Under the redis store the gateway refuses every `--admission-mode` but `off` at start, and answers 503 `single_gateway_required` for a HoldCap or `PrefixAffinity` backend, which can appear after start. Scaling the memory-store Deployment past one is not prevented: the gateway cannot read Deployments.
+- New series: `gpuaas_gateway_ratelimit_redis_seconds`, `gpuaas_gateway_ratelimit_redis_errors_total`, `gpuaas_gateway_ratelimit_degraded_decisions_total{policy}`, `gpuaas_gateway_ratelimit_redis_available` and `gpuaas_gateway_single_gateway_refusals_total{feature}`.
+
+The kind measurement at one and three replicas, with Redis stopped and with a gateway Pod deleted under load, is `hack/gateway-shared-ratelimit/2026-11-21-run1/README.md`.
 
 `--metrics-bearer-token-file` makes `/metrics` on `:8081` demand `Authorization: Bearer <token>` read from that file, answering 401 with no metric bytes otherwise; unset, `/metrics` stays open as before, and the gateway refuses to start if the flag names a missing or empty file (`internal/gateway/metricsauth.go`).
 `/readyz` on the same port stays open either way, because the kubelet's readiness and liveness probes call it without credentials; `config/prometheus/gateway_podmonitor.yaml` sends no token, so an operator who sets the flag also adds an `authorization` block referencing a Secret with the same token.
 
 ## Deferred
 
-`/v1/embeddings` · distributed token bucket (Redis) · per-model limits · Open WebUI wiring · `platformctl` · ServiceMonitor.
+`/v1/embeddings` · Redis high availability for the shared bucket · sharing HoldCap and the prefix index across replicas · per-model limits · Open WebUI wiring · `platformctl` · ServiceMonitor.

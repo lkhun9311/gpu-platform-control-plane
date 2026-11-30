@@ -91,6 +91,30 @@ spec:
                   vllm:
                     description: vllm renders the pinned vLLM profile.
                     properties:
+                      experimental:
+                        description: experimental names what the experimental-a10g
+                          profile varies, and is set exactly when profile is experimental-a10g.
+                        properties:
+                          asyncScheduling:
+                            description: asyncScheduling is Enabled or Disabled, and
+                              has no default so a study row cannot inherit a release's
+                              own default unnoticed.
+                            enum:
+                            - Enabled
+                            - Disabled
+                            type: string
+                          release:
+                            description: |-
+                              release is a vLLM release whose flags the controller has been reviewed against, and the CRD pins spec.image to that release's digest.
+                              A newer release may rename or drop flags, so it is added by reviewing its argument set in the controller, not by naming it here.
+                            enum:
+                            - v0.27.1
+                            - v0.32.0
+                            type: string
+                        required:
+                        - asyncScheduling
+                        - release
+                        type: object
                       modelRevision:
                         description: modelRevision pins the model and tokenizer to
                           a Hub commit, as the admission sessions' engine validator
@@ -101,14 +125,19 @@ spec:
                         description: |-
                           profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
                           v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
+                          experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
                         enum:
                         - v0.27.1-a10g
                         - v0.27.1-a10g-prefix-cache
+                        - experimental-a10g
                         type: string
                     required:
                     - modelRevision
                     - profile
                     type: object
+                    x-kubernetes-validations:
+                    - message: experimental is set exactly when profile is experimental-a10g
+                      rule: has(self.experimental) == (self.profile == 'experimental-a10g')
                 required:
                 - vllm
                 type: object
@@ -155,11 +184,21 @@ spec:
               replicas:
                 description: |-
                   replicas is the fixed number of serving replicas.
-
-                  Autoscaling lands in M4.
+                  When replicasOwner is External it is only the count the Deployment is created with.
                 format: int32
                 minimum: 0
                 type: integer
+              replicasOwner:
+                description: |-
+                  replicasOwner names the one writer of the rendered Deployment's spec.replicas: Controller or External.
+                  Absent is Controller, which writes spec.replicas on every reconcile and so undoes any autoscaler.
+                  External leaves spec.replicas to an autoscaler, which may patch the Deployment as an AIBrix PodAutoscaler does or use its scale subresource as an HPA does.
+                  Turning External back to Controller sets the Deployment to spec.replicas on the next reconcile, whatever the autoscaler had chosen.
+                  External refuses HoldCap and PrefixAffinity, which are correct only on one engine and so cannot let a writer outside this spec add a second.
+                enum:
+                - Controller
+                - External
+                type: string
               routing:
                 description: |-
                   routing selects how the gateway spreads this model's requests across the InferenceDeployments serving it.
@@ -205,6 +244,14 @@ spec:
                 the prefix the gateway remembers is cached on only one of them'
               rule: '!has(self.routing) || self.routing.policy != ''PrefixAffinity''
                 || self.replicas <= 1'
+            - message: 'replicasOwner External refuses admission.mode HoldCap: HoldCap
+                requires one engine, and an autoscaler may add a second'
+              rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
+                || !has(self.admission) || self.admission.mode != ''HoldCap'''
+            - message: 'replicasOwner External refuses routing.policy PrefixAffinity:
+                PrefixAffinity requires one engine, and an autoscaler may add a second'
+              rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
+                || !has(self.routing) || self.routing.policy != ''PrefixAffinity'''
             - message: 'spec.engine requires gpuCount 1: its only profile is one engine
                 on one A10G'
               rule: '!has(self.engine) || self.gpuCount == 1'
@@ -212,7 +259,13 @@ spec:
               rule: '!has(self.engine) || self.model.storageUri.matches(''^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'')'
             - message: spec.engine requires spec.image pinned to the vLLM v0.27.1
                 digest the profile was measured on, from any registry
-              rule: '!has(self.engine) || self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967'')'
+              rule: '!has(self.engine) || self.engine.vllm.profile == ''experimental-a10g''
+                || self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967'')'
+            - message: engine.vllm.experimental requires spec.image pinned to the
+                digest reviewed for its release, from any registry
+              rule: '!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release
+                == ''v0.27.1'' && self.image.endsWith(''@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967''))
+                || (self.engine.vllm.experimental.release == ''v0.32.0'' && self.image.endsWith(''@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34'')))'
             - message: 'admission.mode HoldCap requires engine profile v0.27.1-a10g:
                 HoldCap was measured with prefix caching off'
               rule: '!has(self.admission) || self.admission.mode != ''HoldCap'' ||

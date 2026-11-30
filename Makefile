@@ -400,7 +400,7 @@ infra-fmt: terraform ## Check Terraform formatting under infra/aws.
 	"$(TERRAFORM)" fmt -check -recursive infra/aws
 
 .PHONY: shell-check
-shell-check: ## Parse every shell script under hack/ and .githooks/.
+shell-check: ## Parse every shell script under hack/, oss/ and .githooks/.
 	@# Nothing checked these until 2026-09-22, and hack/gpu-session.sh is the one wrapper that spends money.
 	@# `bash -n` is a parse, not a lint -- it will not find an unquoted expansion -- but it does catch the
 	@# edit that leaves a block unterminated, which is the failure that would surface on a rented card.
@@ -427,13 +427,14 @@ shell-check: ## Parse every shell script under hack/ and .githooks/.
 		hack/test/spot-lifecycle/golden/*/user-data*.sh \
 		hack/test/teardown-replay/*.sh hack/test/teardown-replay/bin/aws \
 		hack/eks-serve/holdcap-study/*.sh hack/eks-serve/prefix-route-study/*.sh hack/slurm-ec2/*.sh hack/slurm-ec2/gpuhc-ec2.sh hack/slurm-ec2/rehearsal-nvidia-smi \
-		.githooks/*.sh .githooks/commit-msg .githooks/pre-push; do \
+		oss/*/*/*.sh .githooks/*.sh .githooks/commit-msg .githooks/pre-push; do \
 		[ -f "$$f" ] || continue; \
 		bash -n "$$f" || { echo "shell-check: $$f does not parse" >&2; fail=1; }; \
 	done; \
-	for f in hack/test/spot-lifecycle/*.py hack/serving-stub/*.py hack/eks-serve/holdcap-study/*.py hack/eks-serve/prefix-route-study/*.py \
+	for f in hack/test/spot-lifecycle/*.py hack/serving-stub/*.py hack/serving-release/*.py hack/eks-serve/holdcap-study/*.py hack/eks-serve/prefix-route-study/*.py \
 		experiments/distributed-partial-placement/*.py experiments/cpu-ddp/*.py \
-		experiments/multi-pod-ddp/*.py experiments/gateway-replica-limit/*.py experiments/mlops-lineage/*.py hack/slurm-ec2/*.py hack/test/slurm-ec2/aws; do \
+		experiments/multi-pod-ddp/*.py experiments/gateway-replica-limit/*.py experiments/mlops-lineage/*.py experiments/mlops-w2/*.py hack/slurm-ec2/*.py hack/test/slurm-ec2/aws \
+		oss/*/*/*.py; do \
 		[ -f "$$f" ] || continue; \
 		python3 -m py_compile "$$f" || { echo "shell-check: $$f does not compile" >&2; fail=1; }; \
 	done; \
@@ -450,6 +451,25 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	python3 -m unittest experiments/multi-gpu-throughput/test_analyze.py
 	python3 -m unittest experiments/gateway-replica-limit/test_score.py
 	python3 -m unittest experiments/mlops-lineage/test_score.py
+	python3 -m unittest hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
+	@# W2's split rules, parser, metrics and gate need no third-party package, so they run here with the rest.
+	python3 -m unittest experiments/mlops-w2/test_data.py experiments/mlops-w2/test_evaluate.py experiments/mlops-w2/test_prompt.py experiments/mlops-w2/test_gate.py
+
+.PHONY: w2-control
+w2-control: ## Run the W2 TF-IDF control's tests in a throwaway environment built from experiments/mlops-w2/requirements.txt.
+	@# The only W2 tests that need third-party packages; everything else in experiments/mlops-w2 runs under scorer-tests.
+	@# python3 -m venv where the system has it (CI), uv where it does not. A failed python3 -m venv leaves a half-made
+	@# environment with a python and no packages, and the first version of this target ran the tests in it; uv therefore
+	@# recreates the directory, and every step exits on failure instead of sitting inside an && chain set -e ignores.
+	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	if python3 -m venv "$$d" >/dev/null 2>&1; then \
+		"$$d/bin/pip" install -q -r experiments/mlops-w2/requirements.txt || { echo "w2-control: pip install failed" >&2; exit 1; }; \
+	else \
+		uv venv -q --clear "$$d" || { echo "w2-control: neither python3 -m venv nor uv could make an environment" >&2; exit 1; }; \
+		VIRTUAL_ENV="$$d" uv pip install -q -r experiments/mlops-w2/requirements.txt || { echo "w2-control: uv pip install failed" >&2; exit 1; }; \
+	fi; \
+	"$$d/bin/python" -c "import sklearn" || { echo "w2-control: the environment has no scikit-learn" >&2; exit 1; }; \
+	"$$d/bin/python" -m unittest experiments/mlops-w2/test_tfidf.py
 
 .PHONY: sweeper-tests
 sweeper-tests: ## Run the termination sweeper's tests, which pin what it terminates and that a refusal fails the invocation.
@@ -533,7 +553,7 @@ harness-check: terraform kustomize ## Run the self-contained test harnesses unde
 	@# library against stubs, and its scorer over generated runs, in about ten seconds.
 	@# check-tenant-boundary.sh re-scores the archived kind run of the tenant boundary and turns each of its checks into the
 	@# opposite outcome once; the run itself needs a cluster and is hack/tenant-boundary/run.sh, outside any gate.
-	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh; do \
+	@fail=0; for t in hack/test/check-phase-supervisor.sh hack/test/check-restart-session.sh hack/test/check-restart-kind-driver.sh hack/test/check-restart-directed-kind.sh hack/test/capture-evidence-test.sh hack/test/plot-device-observation-test.sh hack/test/check-matrix-plan-refusals.sh hack/test/check-token-unit-labels.sh hack/test/check-published-spreads.sh hack/test/check-cell-timing-record.sh hack/test/check-engine-metrics-scrape.sh hack/test/check-instrument-validation-harness.sh hack/test/check-tail-crossing-self-tests.sh hack/test/check-gpu-max-nodes-validation.sh hack/test/check-train-session-lib.sh hack/test/check-ddp-arms-lib.sh hack/test/check-allreduce-arms-lib.sh hack/test/check-train-session-refusals.sh hack/test/check-serve-sync.sh hack/test/check-fragmentation-collector.sh hack/test/check-stranded-v2-order.sh hack/test/check-mps-journal.sh hack/test/check-mps-capability-lib.sh hack/test/check-mps-capability-session.sh hack/test/check-mps-overlay.sh hack/test/check-gpu-fault-session.sh hack/test/check-holdcap-conformance-dryrun.sh hack/test/check-gpu-ttl.sh hack/test/check-cni-eni-sweep.sh hack/test/check-session-teardown.sh hack/test/check-session-lease.sh hack/test/check-rank-command-pid1.sh hack/test/check-webhook-live-logs.sh hack/test/check-slurm-lab-host.sh hack/test/check-linux-diag.sh hack/test/check-alert-receipts.sh hack/test/check-dcgm-diag-inspect-image.sh hack/test/check-spot-run-guards.sh hack/test/check-scp-eval.sh hack/test/teardown-replay/replay.sh hack/test/teardown-replay/tagcheck-replay.sh hack/test/check-net-diag.sh hack/test/check-tenant-boundary.sh hack/test/check-slurm-ec2-session.sh hack/test/check-slurm-ec2-score.sh hack/test/check-slurm-ec2-signals.sh hack/test/check-llmd-kv-lab-guards.sh hack/test/check-serving-release-cluster.sh; do \
 		TERRAFORM="$(TERRAFORM)" KUSTOMIZE="$(KUSTOMIZE)" bash "$$t" || { echo "harness-check: $$t failed" >&2; fail=1; }; \
 	done; \
 	if [ "$$fail" != "0" ]; then exit 1; fi
@@ -546,7 +566,7 @@ infra-offline: terraform ## Check that the Terraform validation step needs no AW
 	./hack/infra-validate-is-offline-test.sh
 
 .PHONY: infra-validate
-infra-validate: terraform kustomize actionlint shell-check scorer-tests sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
+infra-validate: terraform kustomize actionlint shell-check scorer-tests w2-control sweeper-tests workload-tests session-refusals session-manifest docs-check spot-lifecycle harness-check infra-offline ## Validate Terraform (offline), Argo manifests, shell, workflow YAML, the session refusals, the campaign manifest, the published docs' names, every paid runner's recorded behaviour, and the self-contained test harnesses.
 	@# Each root is validated in a throwaway TF_DATA_DIR, and the loop stops at the first failure.
 	@#
 	@# Two defects lived in the previous three lines. The first: `-backend=false` does not mean "no backend".

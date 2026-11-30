@@ -155,19 +155,21 @@ func servingPort(infd *platformv1.InferenceDeployment) int32 {
 }
 
 // servingQueue is the LocalQueue this namespace's serving Pods are charged against, or "" when no policy
-// governs it. The second return is the names of every training policy that claimed the namespace, so a
-// caller can tell "one answer" from "more than one answer" without re-listing.
+// governs it.
+// The second return is the names of every training policy that claimed the namespace, so a caller can
+// tell "one answer" from "more than one answer" without re-listing.
 //
 // A miss is not an error: a namespace with no GPUQuotaPolicy is one this platform makes no quota claim about,
 // and refusing to reconcile serving there would make the policy a prerequisite for running at all.
 //
-// More than one IS an error, and it used to be silent. This returned the first match from a List, whose
-// order the API server does not promise, and nothing forbids two policies naming the same targetNamespace --
-// the admission webhook's own quota-mode check collects them as a list and is written for exactly that case
-// (internal/webhook/v1/quota_mode.go). The value chosen here becomes the queue label on the serving
-// Deployment, so picking arbitrarily charges one tenant's serving to whichever policy the API server happened
-// to return first, and the same cluster could answer differently on the next reconcile. A quantity this
-// repository cannot establish is not one it should publish: the caller refuses instead.
+// More than one IS an error, and it used to be silent.
+// This returned the first match from a List, whose order the API server does not promise, and nothing forbids
+// two policies naming the same targetNamespace -- the admission webhook's own quota-mode check collects them
+// as a list and is written for exactly that case (internal/webhook/v1/quota_mode.go).
+// The value chosen here becomes the queue label on the serving Deployment, so picking arbitrarily charges one
+// tenant's serving to whichever policy the API server happened to return first, and the same cluster could
+// answer differently on the next reconcile.
+// A quantity this repository cannot establish is not one it should publish: the caller refuses instead.
 //
 // The names are sorted so a refusal message names the same policies in the same order every time.
 func (r *InferenceDeploymentReconciler) servingQueue(ctx context.Context, ns string) (string, []string, error) {
@@ -189,9 +191,11 @@ func (r *InferenceDeploymentReconciler) servingQueue(ctx context.Context, ns str
 	//
 	// This returned "" for an ambiguous namespace as well, which read as defence in depth and was not: the
 	// caller refuses between calling this and using the value, so the queue returned here is unreachable
-	// whenever there is more than one claimant. Mutating that early return changed no test, because there
-	// was nothing for a test to observe -- and a guard no test can reach is the kind this repository keeps
-	// finding after it has quietly stopped guarding anything. One refusal, in the place that can act on it.
+	// whenever there is more than one claimant.
+	// Mutating that early return changed no test, because there was nothing for a test to observe -- and a
+	// guard no test can reach is the kind this repository keeps finding after it has quietly stopped
+	// guarding anything.
+	// One refusal, in the place that can act on it.
 	return queue, claimants, nil
 }
 
@@ -215,7 +219,8 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	//
 	// It is derived from the namespace's GPUQuotaPolicy rather than taken from the InferenceDeployment spec,
 	// which is the point: a tenant naming its own queue could name another tenant's and be charged against
-	// somebody else's budget. Serving does not get to choose which budget it spends.
+	// somebody else's budget.
+	// Serving does not get to choose which budget it spends.
 	//
 	// Empty when no policy governs this namespace, in which case nothing is charged and nothing claims to be.
 	if queue != "" {
@@ -224,7 +229,11 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	port := servingPort(infd)
 
 	dep.Labels = labels
-	dep.Spec.Replicas = new(infd.Spec.Replicas)
+	// An autoscaler and this controller writing the same field would undo each other on every reconcile, so only the declared owner writes it.
+	// Replicas is nil only before the create, because the apiserver defaults it, so an externally owned Deployment still starts at spec.replicas.
+	if !replicasExternal(infd) || dep.Spec.Replicas == nil {
+		dep.Spec.Replicas = new(infd.Spec.Replicas)
+	}
 	dep.Spec.ProgressDeadlineSeconds = new(int32(600))
 	if dep.Spec.Selector == nil {
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{instanceLabel: infd.Name}}
@@ -232,9 +241,9 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	dep.Spec.Template.Labels = labels
 
 	if infd.Spec.Engine != nil {
-		// The enum admits only profiles with a rendering, so this is a code defect, and a panic is what a test sees.
+		// The CRD admits only combinations with a rendering, so this is a code defect, and a panic is what a test sees.
 		if !mutateEngineDeployment(infd, dep) {
-			panic(fmt.Sprintf("vLLM profile %q passed the CRD enum and has no rendering", infd.Spec.Engine.VLLM.Profile))
+			panic(fmt.Sprintf("vLLM profile %q passed the CRD validation and has no rendering", infd.Spec.Engine.VLLM.Profile))
 		}
 		return
 	}
@@ -258,6 +267,20 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 		}
 	}
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
+}
+
+// replicasExternal reports whether spec.replicasOwner hands the Deployment's replicas to an autoscaler.
+func replicasExternal(infd *platformv1.InferenceDeployment) bool {
+	return infd.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal
+}
+
+// replicaTarget is the replica count the serving status is judged against.
+// Under an external owner it is the Deployment's own spec.replicas, because that is the autoscaler's decision and spec.replicas is only the starting count.
+func replicaTarget(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) int32 {
+	if replicasExternal(infd) && dep.Spec.Replicas != nil {
+		return *dep.Spec.Replicas
+	}
+	return infd.Spec.Replicas
 }
 
 // mutateService sets only the fields this controller manages on the Service.
@@ -296,30 +319,33 @@ const (
 //
 // Precedence (top to bottom):
 //
-//  1. stale gate: when spec.Replicas > 0 and ObservedGeneration < Generation → Progressing.
+// The target is replicaTarget: spec.replicas, or the Deployment's own replicas when an autoscaler owns them.
+//
+//  1. stale gate: when the target > 0 and ObservedGeneration < Generation → Progressing.
 //     This ensures a scale-down to 0 not yet observed by the Deployment does not prematurely report Ready.
-//  2. ScaledToZero: Replicas == 0 → Ready (zero replicas is always authoritative from spec alone).
+//  2. ScaledToZero: target == 0 → Ready once nothing is running.
 //  3. Degraded: Deployment Progressing condition is False with ProgressDeadlineExceeded.
 //  4. Pending: ReadyReplicas == 0.
-//  5. Progressing: UpdatedReplicas or ReadyReplicas < spec.Replicas, old replicas not yet drained,
-//     or the three replica counts have not yet converged on spec.Replicas.
+//  5. Progressing: UpdatedReplicas or ReadyReplicas < target, old replicas not yet drained,
+//     or the three replica counts have not yet converged on the target.
 //  6. Ready: fully converged.
 func computeInfDPhase(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) (string, metav1.Condition) {
 	avail := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: infdCondAvailable, Status: status, Reason: reason, Message: msg, ObservedGeneration: infd.Generation}
 	}
+	want := replicaTarget(infd, dep)
 	// 1. Stale gate: block phase decisions until the Deployment controller has observed the current spec.
 	//
-	// The gate is skipped only when spec wants zero replicas and status already shows zero running replicas, because there is nothing to drain and the spec intent is authoritative.
+	// The gate is skipped only when the target is zero replicas and status already shows zero running replicas, because there is nothing to drain and the target is authoritative.
 	staleDep := dep.Status.ObservedGeneration < dep.Generation
-	zeroAndDrained := infd.Spec.Replicas == 0 && dep.Status.Replicas == 0
+	zeroAndDrained := want == 0 && dep.Status.Replicas == 0
 	if staleDep && !zeroAndDrained {
 		return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout, "deployment not yet observed")
 	}
 	// 2. ScaledToZero: intentional zero-replica state is Ready once the status shows no running replicas.
 	// Until then it is a drain in progress: an observed scale-down still counting replicas, ready ones included,
 	// is not yet the state this phase names (codex review r8).
-	if infd.Spec.Replicas == 0 {
+	if want == 0 {
 		if dep.Status.Replicas > 0 || dep.Status.ReadyReplicas > 0 {
 			return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout, "scaling down to zero replicas")
 		}
@@ -337,14 +363,14 @@ func computeInfDPhase(infd *platformv1.InferenceDeployment, dep *appsv1.Deployme
 		return infdPhasePending, avail(metav1.ConditionFalse, infdReasonRollout, "no replicas ready yet")
 	}
 	// 5. Progressing: replicas are not yet fully updated/ready, or old replicas have not been drained.
-	if dep.Status.UpdatedReplicas < infd.Spec.Replicas || dep.Status.ReadyReplicas < infd.Spec.Replicas {
+	if dep.Status.UpdatedReplicas < want || dep.Status.ReadyReplicas < want {
 		return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout, "rollout in progress")
 	}
 	if dep.Status.Replicas != dep.Status.UpdatedReplicas {
 		return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout, "waiting for old replicas to drain")
 	}
 	// Still Progressing: all three replica counts must equal the desired count to guard against a scale-down in progress where surplus replicas have not yet been removed.
-	if dep.Status.Replicas != infd.Spec.Replicas || dep.Status.UpdatedReplicas != infd.Spec.Replicas || dep.Status.ReadyReplicas != infd.Spec.Replicas {
+	if dep.Status.Replicas != want || dep.Status.UpdatedReplicas != want || dep.Status.ReadyReplicas != want {
 		return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout, "waiting for replica count to converge")
 	}
 	// 6. Ready: fully converged.
@@ -405,8 +431,8 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		// The queue label this controller writes comes from a GPUQuotaPolicy, so a policy change is a change
-		// to the Deployment — and nothing here was listening for one. For and the two Owns watches fire on the
-		// serving objects alone.
+		// to the Deployment — and nothing here was listening for one.
+		// For and the two Owns watches fire on the serving objects alone.
 		Watches(&platformv1.GPUQuotaPolicy{}, handler.EnqueueRequestsFromMapFunc(r.mapPolicyToInferenceDeployments)).
 		Named("inferencedeployment").
 		Complete(r)
@@ -415,10 +441,11 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 // mapPolicyToInferenceDeployments enqueues every InferenceDeployment whose queue label this policy decides.
 //
 // servingQueue reads the namespace's policies on every reconcile, but until this watch existed nothing
-// re-reconciled when one of them changed. Creating a policy after the serving workload, or turning
-// trainingQuota off, left the Deployment carrying a queue label the policy no longer justifies — or missing
-// one it now grants — until an unrelated event happened to requeue it. The reconciler was correct and simply
-// never ran.
+// re-reconciled when one of them changed.
+// Creating a policy after the serving workload, or turning trainingQuota off, left the Deployment carrying a
+// queue label the policy no longer justifies — or missing one it now grants — until an unrelated event
+// happened to requeue it.
+// The reconciler was correct and simply never ran.
 //
 // The namespace is the policy's TARGET rather than the policy's own: a GPUQuotaPolicy governs
 // spec.targetNamespace and may live somewhere else entirely.

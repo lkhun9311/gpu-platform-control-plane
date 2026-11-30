@@ -149,6 +149,83 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		Expect(k8sClient.Create(ctx, o)).To(Succeed())
 	})
 
+	experimental := func(name, async string) *platformv1.InferenceDeployment {
+		o := holdCap(name)
+		o.Spec.Admission = nil
+		o.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileExperimentalA10G
+		o.Spec.Engine.VLLM.Experimental = &platformv1.VLLMExperimental{
+			Release: platformv1.VLLMReleaseV0271, AsyncScheduling: async}
+		return o
+	}
+
+	// The engine-version study needs both async-scheduling arms on a reviewed release, from Docker Hub or the mirror.
+	It("accepts the experimental profile on a reviewed release with either async choice", func() {
+		Expect(k8sClient.Create(ctx, experimental("exp-on", platformv1.AsyncSchedulingEnabled))).To(Succeed())
+		Expect(k8sClient.Create(ctx, experimental("exp-off", platformv1.AsyncSchedulingDisabled))).To(Succeed())
+		o := experimental("exp-mirror", platformv1.AsyncSchedulingEnabled)
+		o.Spec.Image = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/mirror/vllm-openai@" + platformv1.VLLMV0271Digest
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+	})
+
+	// The version study's arms B and C run v0.32.0 with each async choice, on its own digest.
+	It("accepts v0.32.0 on its reviewed digest with either async choice", func() {
+		for _, async := range []string{platformv1.AsyncSchedulingEnabled, platformv1.AsyncSchedulingDisabled} {
+			o := experimental("exp-v0320-"+strings.ToLower(async), async)
+			o.Spec.Engine.VLLM.Experimental.Release = platformv1.VLLMReleaseV0320
+			o.Spec.Image = platformv1.VLLMV0320Image
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+		}
+	})
+
+	// Each release was reviewed against one image, so a release on the other release's digest would render flags nobody checked there.
+	It("refuses a reviewed release on the other reviewed release's digest", func() {
+		o := experimental("exp-v0320-on-v0271", platformv1.AsyncSchedulingEnabled)
+		o.Spec.Engine.VLLM.Experimental.Release = platformv1.VLLMReleaseV0320
+		refused(o, "digest reviewed for its release")
+		o = experimental("exp-v0271-on-v0320", platformv1.AsyncSchedulingEnabled)
+		o.Spec.Image = platformv1.VLLMV0320Image
+		refused(o, "digest reviewed for its release")
+	})
+
+	// A digest the release was not reviewed against may spell its flags differently, so the pair is pinned together.
+	It("refuses the experimental profile on any image but its release's digest", func() {
+		for _, img := range []string{"vllm/vllm-openai:v0.27.1", "vllm/vllm-openai@sha256:" + "00" + platformv1.VLLMV0271Digest[9:]} {
+			o := experimental("exp-image", platformv1.AsyncSchedulingEnabled)
+			o.Spec.Image = img
+			refused(o, "digest reviewed for its release")
+		}
+	})
+
+	It("refuses a release or an async choice nobody reviewed", func() {
+		o := experimental("exp-release", platformv1.AsyncSchedulingEnabled)
+		o.Spec.Engine.VLLM.Experimental.Release = "v0.28.0"
+		refused(o, "spec.engine.vllm.experimental.release")
+		o = experimental("exp-async", "")
+		refused(o, "spec.engine.vllm.experimental.asyncScheduling")
+		o = experimental("exp-async-true", "true")
+		refused(o, "spec.engine.vllm.experimental.asyncScheduling")
+	})
+
+	// A validated profile carrying experimental would read as measured while naming an unmeasured choice.
+	It("refuses experimental without the experimental profile, and the profile without it", func() {
+		o := experimental("exp-validated", platformv1.AsyncSchedulingEnabled)
+		o.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10G
+		refused(o, "experimental is set exactly when profile is experimental-a10g")
+		o = experimental("exp-missing", platformv1.AsyncSchedulingEnabled)
+		o.Spec.Engine.VLLM.Experimental = nil
+		refused(o, "experimental is set exactly when profile is experimental-a10g")
+	})
+
+	// HoldCap was measured on v0.27.1-a10g only, and async scheduling with the same release is still a different engine.
+	It("refuses HoldCap on the experimental profile, whatever its async choice", func() {
+		for _, async := range []string{platformv1.AsyncSchedulingEnabled, platformv1.AsyncSchedulingDisabled} {
+			o := experimental("exp-holdcap", async)
+			o.Spec.Admission = &platformv1.InferenceAdmission{
+				Mode: platformv1.AdmissionModeHoldCap, MaxHold: &metav1.Duration{Duration: 25 * time.Second}}
+			refused(o, "HoldCap requires engine profile v0.27.1-a10g")
+		}
+	})
+
 	It("accepts the three routing policies and refuses any other", func() {
 		for _, p := range []string{platformv1.RoutingPolicyRoundRobin, platformv1.RoutingPolicyLeastQueue, platformv1.RoutingPolicyPrefixAffinity} {
 			o := holdCap("routing-" + strings.ToLower(p))
@@ -176,6 +253,36 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 			o.Spec.Routing = &platformv1.InferenceRouting{Policy: p}
 			Expect(k8sClient.Create(ctx, o)).To(Succeed())
 		}
+	})
+
+	// The one-replica rules above bound spec.replicas, which an external owner no longer decides, so External refuses the modes they protect.
+	It("refuses an external replica owner with HoldCap or PrefixAffinity and accepts it otherwise", func() {
+		o := holdCap("external-holdcap")
+		o.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+		refused(o, "replicasOwner External refuses admission.mode HoldCap")
+
+		o = holdCap("external-affinity")
+		o.Spec.Admission = nil
+		o.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPrefixAffinity}
+		refused(o, "replicasOwner External refuses routing.policy PrefixAffinity")
+
+		o = holdCap("external-unknown")
+		o.Spec.Admission = nil
+		o.Spec.ReplicasOwner = "Autoscaler"
+		refused(o, "spec.replicasOwner")
+
+		for _, owner := range []string{platformv1.ReplicasOwnerController, platformv1.ReplicasOwnerExternal} {
+			o := holdCap("owner-" + strings.ToLower(owner))
+			o.Spec.Admission = nil
+			o.Spec.ReplicasOwner = owner
+			o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyLeastQueue}
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+		}
+		// HoldCap stays available to the controller as owner.
+		o = holdCap("controller-holdcap")
+		o.Spec.ReplicasOwner = platformv1.ReplicasOwnerController
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
 	})
 
 	It("still accepts the committed legacy sample unchanged", func() {

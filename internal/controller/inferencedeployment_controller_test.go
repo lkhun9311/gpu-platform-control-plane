@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -46,9 +48,10 @@ var _ = Describe("which policy charges this namespace", func() {
 	ctx := context.Background()
 
 	// The queue label decides whose quota this deployment's serving Pods are charged against, so choosing it
-	// arbitrarily bills one tenant for another. Nothing forbids two policies naming the same targetNamespace
-	// -- the admission webhook's quota-mode check is written for exactly that case -- and `servingQueue` used
-	// to return the first match from a List, whose order the API server does not promise.
+	// arbitrarily bills one tenant for another.
+	// Nothing forbids two policies naming the same targetNamespace -- the admission webhook's quota-mode
+	// check is written for exactly that case -- and `servingQueue` used to return the first match from a
+	// List, whose order the API server does not promise.
 	infdFor := func(name, ns string) *platformv1.InferenceDeployment {
 		return &platformv1.InferenceDeployment{
 			Name: name, Namespace: ns,
@@ -139,28 +142,32 @@ var _ = Describe("which policy charges this namespace", func() {
 // field is omitted. Nothing checked either claim. Every existing spec passes 8080 and 1/1 explicitly, so all
 // of them would stay green if the markers were deleted.
 //
-// What is at stake is the stored record, not the running workload. Both call sites defend themselves anyway
-// -- servingPort falls back to 8080 at router.go:59, defaultOne turns any non-positive value into 1 at
-// mltrainingjob_controller.go:239 -- so losing a CRD default would break neither serving nor training. It
-// would make the object the API hands back disagree with what actually runs, silently.
+// What is at stake is the stored record, not the running workload.
+// Both call sites defend themselves anyway -- servingPort falls back to 8080 at router.go:59, defaultOne
+// turns any non-positive value into 1 at mltrainingjob_controller.go:239 -- so losing a CRD default would
+// break neither serving nor training.
+// It would make the object the API hands back disagree with what actually runs, silently.
 //
 // Only omission is pinned, and the two cases left out are left out for different reasons.
 //
 // An "explicit zero" case is not written here because the TYPED client cannot express it: all three fields
 // carry omitempty, so a Go zero is absent from the request body and is indistinguishable from not setting the
-// field. Raw JSON or an unstructured object can express it, and doing so would test a different contract
-// worth its own change -- port: 0 must be REJECTED (Minimum=1), and so, since 2026-11-07, must parallelism: 0
-// and completions: 0. The schema used to admit zero while defaultOne silently ran 1, so a 0 written to pause a
-// job started a GPU Pod (codex review r8); the spec below this Describe pins the refusal.
+// field.
+// Raw JSON or an unstructured object can express it, and doing so would test a different contract worth its
+// own change -- port: 0 must be REJECTED (Minimum=1), and so, since 2026-11-07, must parallelism: 0 and
+// completions: 0.
+// The schema used to admit zero while defaultOne silently ran 1, so a 0 written to pause a job started a GPU
+// Pod (codex review r8); the spec below this Describe pins the refusal.
 //
 // An "explicit non-zero survives" case is not written because a CRD default never overwrites a present
-// value, so nothing in this tree today can redden it. A mutating or conversion webhook would change that;
-// none exists here yet.
+// value, so nothing in this tree today can redden it.
+// A mutating or conversion webhook would change that; none exists here yet.
 //
 // Mutation that turns these red: delete the `default:` lines from
 // config/crd/bases/platform.lkhun9311.github.io_{inferencedeployments,mltrainingjobs}.yaml, which is what
-// envtest installs (suite_test.go:90). Verified 2026-09-27: both specs fail, reading back 0 instead of 8080
-// and 1. That mutation proves less than deleting the markers and regenerating would -- it cannot catch
+// envtest installs (suite_test.go:90).
+// Verified 2026-09-27: both specs fail, reading back 0 instead of 8080 and 1.
+// That mutation proves less than deleting the markers and regenerating would -- it cannot catch
 // controller-gen failing to scan the package, or a later generation step restoring the default.
 var _ = Describe("the defaults the CRDs promise", func() {
 	ctx := context.Background()
@@ -218,9 +225,10 @@ var _ = Describe("mapPolicyToInferenceDeployments", func() {
 	ctx := context.Background()
 
 	// The queue label this controller writes is decided by a GPUQuotaPolicy, and until the watch existed
-	// nothing re-reconciled when one changed. These specs pin the mapper; the Watches wiring itself is not
-	// covered, because the suite runs reconcilers directly rather than through a manager — the same limit the
-	// NodeHealth mapper's specs work within.
+	// nothing re-reconciled when one changed.
+	// These specs pin the mapper; the Watches wiring itself is not covered, because the suite runs
+	// reconcilers directly rather than through a manager — the same limit the NodeHealth mapper's specs work
+	// within.
 	infd := func(name, ns string) *platformv1.InferenceDeployment {
 		return &platformv1.InferenceDeployment{
 			Name: name, Namespace: ns,
@@ -532,6 +540,76 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			Expect(mustGet(ctx, key).ResourceVersion).To(Equal(infdBefore.ResourceVersion))
 		})
 
+		// scaleDeployment resizes the Deployment the way an autoscaler does, through its scale subresource.
+		scaleDeployment := func(replicas int32) *appsv1.Deployment {
+			dep := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
+			scale := &autoscalingv1.Scale{}
+			Expect(k8sClient.SubResource("scale").Get(ctx, dep, scale)).To(Succeed())
+			scale.Spec.Replicas = replicas
+			Expect(k8sClient.SubResource("scale").Update(ctx, dep, client.WithSubResourceBody(scale))).To(Succeed())
+			Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
+			Expect(*dep.Spec.Replicas).To(Equal(replicas))
+			return dep
+		}
+
+		// Two writers of one field undo each other on every reconcile, and the reconcile after an autoscaler's write is the one that would.
+		// Mutation that must turn this red: write dep.Spec.Replicas unconditionally in mutateDeployment.
+		It("leaves the Deployment's replicas to the autoscaler when replicasOwner is External", func() {
+			infd := newInfD(1, 1)
+			infd.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+			Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+			r := reconciler()
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			dep := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
+			Expect(*dep.Spec.Replicas).To(Equal(int32(1)), "the Deployment starts at spec.replicas")
+
+			scaled := scaleDeployment(3)
+			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			after := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, key, after)).To(Succeed())
+			Expect(*after.Spec.Replicas).To(Equal(int32(3)))
+			Expect(after.ResourceVersion).To(Equal(scaled.ResourceVersion), "the reconcile wrote the Deployment")
+
+			// The phase is judged against the autoscaler's count, or three ready replicas would read as a scale-down in flight.
+			markDeploymentObserved(3)
+			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			got := mustGet(ctx, key)
+			Expect(got.Status.Phase).To(Equal("Ready"))
+			Expect(got.Status.ReadyReplicas).To(Equal(int32(3)))
+		})
+
+		// Without the field the controller stays the one writer, so the same scale is undone, and handing ownership back restores spec.replicas.
+		It("restores spec.replicas over a scale when the controller owns the replicas", func() {
+			infd := newInfD(1, 1)
+			infd.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+			Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+			r := reconciler()
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			scaleDeployment(3)
+
+			infd = mustGet(ctx, key)
+			infd.Spec.ReplicasOwner = ""
+			Expect(k8sClient.Update(ctx, infd)).To(Succeed())
+			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			dep := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
+			Expect(*dep.Spec.Replicas).To(Equal(int32(1)))
+
+			scaleDeployment(2)
+			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
+			Expect(*dep.Spec.Replicas).To(Equal(int32(1)))
+		})
+
 		It("restores a drifted Deployment image", func() {
 			Expect(k8sClient.Create(ctx, newInfD(1, 1))).To(Succeed())
 			r := reconciler()
@@ -655,6 +733,25 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			))
 		})
 
+		// The engine-version study's async arm is reconciled into a running template, not only admitted by the apiserver.
+		It("renders the experimental profile with the async-scheduling choice it names", func() {
+			o := newEngineInfD(platformv1.AdmissionModeOff)
+			o.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileExperimentalA10G
+			o.Spec.Engine.VLLM.Experimental = &platformv1.VLLMExperimental{
+				Release: platformv1.VLLMReleaseV0271, AsyncScheduling: platformv1.AsyncSchedulingEnabled}
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+			reconcileOK(reconciler())
+			dep := getDep()
+			c := dep.Spec.Template.Spec.Containers[0]
+			Expect(c.Image).To(Equal(platformv1.VLLMV0271Image))
+			Expect(c.Args).To(ContainElement("--async-scheduling"))
+			Expect(c.Args).NotTo(ContainElement("--no-async-scheduling"))
+			Expect(capArgs(c)).To(Equal(0))
+			var rendered renderedEngine
+			Expect(json.Unmarshal([]byte(dep.Spec.Template.Annotations[renderedEngineAnnotation]), &rendered)).To(Succeed())
+			Expect(rendered).To(Equal(renderedEngine{Image: c.Image, Args: c.Args}))
+		})
+
 		It("drops the cap and the annotation follows when HoldCap is turned off", func() {
 			Expect(k8sClient.Create(ctx, newEngineInfD(platformv1.AdmissionModeHoldCap))).To(Succeed())
 			r := reconciler()
@@ -681,6 +778,8 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			reconcileOK(r)
 			dep := getDep()
 			Expect(dep.Spec.Template.Annotations).NotTo(HaveKey(admissionAnnotation))
+			// A generic container left carrying it would trace a benchmark row to an engine that no longer runs.
+			Expect(dep.Spec.Template.Annotations).NotTo(HaveKey(renderedEngineAnnotation))
 			Expect(dep.Annotations).NotTo(HaveKey(renderedGenerationAnnotation))
 			Expect(dep.Spec.Strategy.Type).To(Equal(appsv1.RollingUpdateDeploymentStrategyType))
 			Expect(dep.Spec.Template.Spec.Volumes).To(BeEmpty())

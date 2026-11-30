@@ -249,7 +249,7 @@ class Identity(Base):
 
     def test_a_rank_with_no_transport_line(self):
         path = write_job(self.root, "a", "allreduce-1pod4gpu")
-        edit_log(path, "pod-uid-0", lambda lines: [x for x in lines if not x.startswith(f"c-a:202:")])
+        edit_log(path, "pod-uid-0", lambda lines: [x for x in lines if not x.startswith("c-a:202:")])
         self.assertFault(path, "rank 2's process logged no channel transport")
 
     def test_swapped_logs_with_one_pid_are_caught(self):

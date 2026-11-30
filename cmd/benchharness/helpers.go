@@ -87,10 +87,11 @@ func parseAPIKeys(s string) map[string]string {
 
 // parsePriorities turns "tenant=0,tenant2=5" into the per-tenant scheduling priority map.
 //
-// Unlike parseAPIKeys it refuses malformed input instead of skipping it. A dropped API key fails loudly on
-// the first request; a dropped priority does not fail at all -- the run completes, the rows look healthy,
-// and the arm that was supposed to carry the treatment silently replays the control. An arm whose whole
-// hypothesis is the priority field must not be able to lose it quietly.
+// Unlike parseAPIKeys it refuses malformed input instead of skipping it.
+// A dropped API key fails loudly on the first request; a dropped priority does not fail at all -- the run
+// completes, the rows look healthy, and the arm that was supposed to carry the treatment silently replays
+// the control.
+// An arm whose whole hypothesis is the priority field must not be able to lose it quietly.
 func parsePriorities(s string) (map[string]int, error) {
 	out := map[string]int{}
 	for pair := range strings.SplitSeq(s, ",") {
@@ -268,29 +269,35 @@ func (s *stubStats) reset() {
 type stubProfile struct {
 	// pilot, when set, makes each response produce exactly the request's own output cap and writes the
 	// prospective-admission pilot's step log (stubpilot.go); nil for every other caller.
-	pilot  *stubPilotLog
+	pilot *stubPilotLog
+	// model is the served model name each chunk carries, as vLLM's chunks do; empty leaves the field out.
+	// The serving release smoke reads it to tell the candidate's Pod from an old one that is still answering.
+	model  string
 	tokens int
 	ttft   time.Duration
 	itl    time.Duration
 	// readyAfter is how long after start /health reports healthy.
 	//
 	// A real engine loads weights and profiles memory before it serves; this stub is ready the instant it
-	// binds, and that difference is not cosmetic where readiness is the thing under observation. M7's
-	// pod-kill scenario was unobservable because of it: the replacement Pod went healthy inside a second,
-	// so the outage fell between polls and the evidence trail recorded a platform that never changed. Runs
-	// disagreed with each other about whether the failure had happened at all.
+	// binds, and that difference is not cosmetic where readiness is the thing under observation.
+	// M7's pod-kill scenario was unobservable because of it: the replacement Pod went healthy inside a
+	// second, so the outage fell between polls and the evidence trail recorded a platform that never
+	// changed.
+	// Runs disagreed with each other about whether the failure had happened at all.
 	//
 	// Zero keeps the old behaviour, which is what every other caller wants.
 	readyAfter time.Duration
 	// metrics serves /metrics with a completed-request counter in vLLM's name.
 	//
 	// It exists so the m5c rehearsal can drive the matrix's engine-metrics scrape down the path a real engine
-	// takes. It is off by default because the gateway's admission guard reads an engine's /metrics too, and
-	// every other rehearsal has always met a stub that answered 404 there.
+	// takes.
+	// It is off by default because the gateway's admission guard reads an engine's /metrics too, and every
+	// other rehearsal has always met a stub that answered 404 there.
 	metrics bool
 	// tokensFromRequest makes each response as long as the request's own max_tokens, as pilot mode does, without
-	// pilot mode's step log. A replay that scores output against a frozen cap reads a fixed-length stub as a
-	// failure on every row; the hold-cap product study's rehearsal needs the cap honoured and nothing else.
+	// pilot mode's step log.
+	// A replay that scores output against a frozen cap reads a fixed-length stub as a failure on every row; the
+	// hold-cap product study's rehearsal needs the cap honoured and nothing else.
 	tokensFromRequest bool
 	// iterLog, when set, prints vLLM v0.27.1's per-iteration log lines for every request the stub serves.
 	iterLog *stubIterLog
@@ -301,9 +308,16 @@ type stubProfile struct {
 	// cell read 0 tokens and refused it, so the check's passing path could not be rehearsed.
 	usage bool
 	// prefixCache, when set, models the engine's prefix cache and exports its counters; prefill charges the uncached
-	// part of each prompt. Both exist for the routing study's rehearsal, whose endpoints are those counters.
+	// part of each prompt.
+	// Both exist for the routing study's rehearsal, whose endpoints are those counters.
 	prefixCache *stubPrefixCache
 	prefill     *stubPrefill
+	// finishReasons puts vLLM's finish reason on each response's last content chunk: "length" when the response
+	// reached the request's max_tokens, "stop" otherwise.
+	// The version study refuses a completion without one.
+	finishReasons bool
+	// capacity, when set, lets only so many requests run at once and queues the rest, as an engine's batch does.
+	capacity *stubCapacity
 }
 
 // stubPromptTokens is the token count a stub reports for a prompt of n characters.
@@ -431,9 +445,10 @@ func (l *stubIterLog) request(promptTokens int64, tokens int) {
 // validate refuses a profile that would serve a backend other than the one declared.
 //
 // Neither bad value fails on its own: `for i := range p.tokens` with a negative count emits nothing at all,
-// and time.Sleep of a negative duration returns immediately. A mistyped flag or a stub:// URI therefore does
-// not crash the stub — it quietly stands up a different experiment, and the run's numbers describe that one
-// while the manifest describes the other. A refusal at startup is the only place this is cheap to catch.
+// and time.Sleep of a negative duration returns immediately.
+// A mistyped flag or a stub:// URI therefore does not crash the stub — it quietly stands up a different
+// experiment, and the run's numbers describe that one while the manifest describes the other.
+// A refusal at startup is the only place this is cheap to catch.
 func (p stubProfile) validate() error {
 	if p.tokens < 1 {
 		return fmt.Errorf("stub profile: tokens is %d; a response with no tokens measures nothing", p.tokens)
@@ -469,10 +484,11 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	u, err := url.Parse(modelPath)
 	if err != nil {
 		// A parse failure and "not a stub URI" were one condition, which meant a malformed stub:// URI ran the
-		// defaults while the CR described the profile the author intended. They are separated by intent: a
-		// string that announces itself as a stub URI and then does not parse is a typo in the one field this
-		// backend can be configured through, and guessing is how a run measures a backend nobody asked for. A
-		// real serving runtime's storage URI still passes through untouched, because it does not claim to be
+		// defaults while the CR described the profile the author intended.
+		// They are separated by intent: a string that announces itself as a stub URI and then does not parse
+		// is a typo in the one field this backend can be configured through, and guessing is how a run
+		// measures a backend nobody asked for.
+		// A real serving runtime's storage URI still passes through untouched, because it does not claim to be
 		// one of ours.
 		if strings.HasPrefix(modelPath, "stub:") {
 			return fmt.Errorf("model path %q announces the stub scheme but does not parse: %w", modelPath, err)
@@ -485,16 +501,19 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	// url.Values.Query() is not used, and that is the third way this function used to serve the defaults
 	// quietly: Query() DISCARDS anything it cannot parse and returns no error, so "tokens=%zz" arrives as no
 	// tokens parameter at all — past the unknown-key check below, because the key never appears — and the
-	// default stands. ParseQuery reports it.
+	// default stands.
+	// ParseQuery reports it.
 	q, qerr := url.ParseQuery(u.RawQuery)
 	if qerr != nil {
 		return fmt.Errorf("model path %q: its parameters do not parse: %w", modelPath, qerr)
 	}
 	// An unrecognised parameter is refused for the same reason an unparseable value is, and it is the likelier
 	// mistake of the two: "token=4" for "tokens=4" reads correctly to a human, is silently not a parameter this
-	// understands, and leaves the default in place. Nothing downstream can notice, because the default is a
-	// valid profile — the startup validation added beside this cannot catch it either. The refusal names what
-	// is accepted, since the whole point is that the author believed they had set something.
+	// understands, and leaves the default in place.
+	// Nothing downstream can notice, because the default is a valid profile — the startup validation added
+	// beside this cannot catch it either.
+	// The refusal names what is accepted, since the whole point is that the author believed they had set
+	// something.
 	for key := range q {
 		switch key {
 		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms":
@@ -561,9 +580,10 @@ func stubServe(args []string) error {
 	// serving container it builds, so a stub that did not accept them would fail to parse its own arguments
 	// and crash-loop the moment it is deployed as an InferenceDeployment.
 	//
-	// --model is accepted and ignored: the stub answers for whatever model is asked of it, and the gateway
-	// has already decided the routing by the time a request arrives here.
-	_ = fs.String("model", "", "model name; accepted for InferenceDeployment compatibility and ignored")
+	// The stub answers for whatever model is asked of it, because the gateway has already decided the routing by
+	// the time a request arrives here.
+	// It still names --model in each chunk, so a smoke can tell which rendered release produced the answer.
+	model := fs.String("model", "", "model name; named in each chunk's model field, as vLLM names its served model")
 	modelPath := fs.String("model-path", "", "storage URI; a \"stub://...\" URI overrides the response profile")
 	metrics := fs.Bool("metrics", false, "serve /metrics with a completed-request counter in vLLM's name")
 	tokensFromRequest := fs.Bool("tokens-from-request", false, "answer with the request's own max_tokens rather than --tokens")
@@ -589,8 +609,9 @@ func stubServe(args []string) error {
 		{"gpu-memory-utilization", "gpu_memory_utilization", "float"},
 		{"max-num-batched-tokens", "max_num_batched_tokens", "int"}, {"scheduling-policy", "scheduling_policy", "str"},
 		{"scheduler-cls", "scheduler_cls", "str"},
-		// The admission diagnostic's per-step prefill cap. The stub has no scheduler to apply it to; it only reports
-		// it, so the validator sees what the card's engine prints.
+		// The admission diagnostic's per-step prefill cap.
+		// The stub has no scheduler to apply it to; it only reports it, so the validator sees what the card's engine
+		// prints.
 		{"long-prefill-token-threshold", "long_prefill_token_threshold", "int"},
 	} {
 		pilotArgs = append(pilotArgs, stubArg{key: f.key, kind: f.kind, val: fs.String(f.name, "", "vLLM's flag; reported in the non-default args line")})
@@ -600,6 +621,8 @@ func stubServe(args []string) error {
 	kvTokens := fs.Int("stub-kv-capacity-tokens", 393232, "with --enable-prefix-caching: the modelled cache's capacity in tokens (default the A10G engine's measured capacity)")
 	prefillUs := fs.Int("stub-prefill-us-per-token", 0, "with --enable-prefix-caching: microseconds of prefill per uncached token, added before the first token")
 	serialPrefill := fs.Bool("stub-serial-prefill", false, "with --enable-prefix-caching: prefill one request at a time, as one engine's steps do")
+	finishReasons := fs.Bool("stub-finish-reasons", false, "end each response's last content chunk with vLLM's finish reason, as the version study requires")
+	maxRunning := fs.Int("stub-max-running", 0, "run at most this many requests at once and queue the rest, reported in vLLM's running and waiting gauges; 0 is unlimited")
 	stopStepLogAt := fs.String("stub-stop-step-log-at", "", "pilot mode: stop the step log at the first request whose ID contains this, to rehearse an ineligible arm")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -617,6 +640,7 @@ func stubServe(args []string) error {
 	}
 
 	profile := stubProfile{
+		model:             *model,
 		tokens:            *tokens,
 		ttft:              time.Duration(*ttftMs) * time.Millisecond,
 		itl:               time.Duration(*itlMs) * time.Millisecond,
@@ -661,6 +685,13 @@ func stubServe(args []string) error {
 		profile.prefixCache = newStubPrefixCache(*kvTokens)
 		profile.prefill = &stubPrefill{perToken: time.Duration(*prefillUs) * time.Microsecond, isSerial: *serialPrefill}
 	}
+	profile.finishReasons = *finishReasons
+	if *maxRunning < 0 {
+		return fmt.Errorf("--stub-max-running %d is negative", *maxRunning)
+	}
+	if *maxRunning > 0 {
+		profile.capacity = newStubCapacity(*maxRunning)
+	}
 	mux := stubMux(profile, stats)
 	fmt.Printf("stub backend listening on %s (tokens=%d ttft=%s itl=%s readyAfter=%s)\n", *addr, profile.tokens, profile.ttft, profile.itl, profile.readyAfter)
 	srv := &http.Server{
@@ -687,12 +718,51 @@ func stubResponseTokens(profile stubProfile, raw []byte) int {
 	return profile.tokens
 }
 
+// stubHealth answers 503 until readyAfter has passed since startedAt, then 200.
+func stubHealth(readyAfter time.Duration, startedAt time.Time) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if readyAfter > 0 && time.Since(startedAt) < readyAfter {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+// stubContentChunk is the i-th of tokens content chunks; with finish reasons on, the last one carries vLLM's reason.
+func stubContentChunk(profile stubProfile, raw []byte, i, tokens int) string {
+	if profile.finishReasons && i == tokens-1 {
+		return stubChunk(profile.model, fmt.Sprintf("{\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":%q}]}", stubFinishReason(raw, tokens)))
+	}
+	return stubChunk(profile.model, "{\"choices\":[{\"delta\":{\"content\":\"x\"}}]}")
+}
+
+// stubChunk frames one SSE data line from a JSON object, naming model first when there is one.
+// Without a model the bytes are exactly what every caller got before the field existed, so no archived rehearsal changes.
+func stubChunk(model, object string) string {
+	if model == "" {
+		return "data: " + object + "\n\n"
+	}
+	name, _ := json.Marshal(model)
+	return "data: {\"model\":" + string(name) + "," + strings.TrimPrefix(object, "{") + "\n\n"
+}
+
+// stubFinishReason is vLLM's reason for a response of tokens tokens: "length" when it reached the request's max_tokens.
+func stubFinishReason(raw []byte, tokens int) string {
+	var pr stubPilotRequest
+	if json.Unmarshal(raw, &pr) == nil && pr.MaxTokens > 0 && tokens >= pr.MaxTokens {
+		return "length"
+	}
+	return "stop"
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
 // The seam is not cosmetic: the streaming handler's obligation to abandon a request whose client has gone
 // away is a claim about what happens DURING a response, and nothing that only starts a listener can assert
-// it. It went unnoticed for exactly that reason.
+// it.
+// It went unnoticed for exactly that reason.
 func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
@@ -706,11 +776,11 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 		}
 		// Every wait and every write is abandoned the moment the client goes away.
 		//
-		// The bare time.Sleep this replaces ignored r.Context(), so a request the harness had already timed
-		// out kept its handler asleep for the whole configured response — and stats.begin/end counted it as
-		// in flight the entire time. peakInFlight is what PoolSizeForTrace is derived from, so the contamination
-		// landed in the instrument's own sizing, not merely in a log line. Ignoring write errors kept it
-		// writing into a closed connection for the same span.
+		// The bare time.Sleep this replaces ignored r.Context(), so a request the harness had already timed out
+		// kept its handler asleep for the whole configured response — and stats.begin/end counted it as in
+		// flight the entire time. peakInFlight is what PoolSizeForTrace is derived from, so the contamination
+		// landed in the instrument's own sizing, not merely in a log line.
+		// Ignoring write errors kept it writing into a closed connection for the same span.
 		wait := func(d time.Duration) bool {
 			if d <= 0 {
 				return true
@@ -768,6 +838,11 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			profile.pilot.add(id, pr.Priority, promptTokens)
 			profile.pilot.stepFor(id, max(promptTokens, 1), 0, true)
 		}
+		release, admitted := profile.capacity.admit(r.Context())
+		if !admitted {
+			return
+		}
+		defer release()
 		if !profile.prefill.run(profile.prefixCache, raw, wait) {
 			return
 		}
@@ -793,12 +868,12 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			if i > 0 && profile.pilot != nil {
 				profile.pilot.stepFor("chatcmpl-"+r.Header.Get("X-Request-Id"), 1, promptTokens+i, false)
 			}
-			if !emit("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n") {
+			if !emit(stubContentChunk(profile, raw, i, tokens)) {
 				return
 			}
 		}
-		if profile.usage && !emit(fmt.Sprintf("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}\n\n",
-			promptTokens, tokens)) {
+		if profile.usage && !emit(stubChunk(profile.model, fmt.Sprintf("{\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}",
+			promptTokens, tokens))) {
 			return
 		}
 		_ = emit("data: [DONE]\n\n")
@@ -808,17 +883,11 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	// becomes ready and the Service it backs never gets an endpoint.
 	//
 	// Before readyAfter has elapsed it reports 503, which is what a serving container looks like while it is
-	// still loading. Without that this stub is ready the instant it binds, and a scenario that kills a Pod
-	// has nothing observable to show: the replacement is healthy before the next poll, and the evidence
-	// trail records a platform that never changed.
-	startedAt := time.Now()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
-		if profile.readyAfter > 0 && time.Since(startedAt) < profile.readyAfter {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
+	// still loading.
+	// Without that this stub is ready the instant it binds, and a scenario that kills a Pod has nothing
+	// observable to show: the replacement is healthy before the next poll, and the evidence trail records a
+	// platform that never changed.
+	mux.HandleFunc("/health", stubHealth(profile.readyAfter, time.Now()))
 	if profile.metrics {
 		// One counter, in the name vLLM gives it, and nothing that would pass for a latency: a stub's timings
 		// are its configuration, and a histogram of them would look like a measurement in an archive.
@@ -830,7 +899,8 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			// The three series the hold-cap product study reads to decide an engine is idle and to count preemptions.
 			// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
 			// are zero by construction, which makes them a check of the reader, not of any engine.
-			_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting 0\nvllm:num_preemptions_total 0\n", snap.InFlight)
+			running, waiting := profile.capacity.gauges(snap.InFlight)
+			_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
 			profile.prefixCache.writeMetrics(w)
 		})
 	}
@@ -842,14 +912,17 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 		writeStats(w, stats.snapshot())
 	})
 	mux.HandleFunc("/stats/reset", func(w http.ResponseWriter, r *http.Request) {
-		// POST-only. This endpoint destroys the connection accounting an evidence run is in the middle of
+		// POST-only.
+		// This endpoint destroys the connection accounting an evidence run is in the middle of
 		// collecting, and a GET is what a probe, a link prefetch, a browser or a stray curl issues — the
-		// kubelet already GETs this port for /health. Requiring POST removes the accidental route.
+		// kubelet already GETs this port for /health.
+		// Requiring POST removes the accidental route.
 		//
 		// It is NOT authentication, and this comment says so rather than implying the hole is closed:
-		// anything that can reach the Service can still POST here. The stub exists only inside the evidence
-		// cluster, so the realistic failure is an accident rather than an adversary; a real fix is a separate
-		// administrative listener, which is more machinery than a measurement stub has earned.
+		// anything that can reach the Service can still POST here.
+		// The stub exists only inside the evidence cluster, so the realistic failure is an accident rather
+		// than an adversary; a real fix is a separate administrative listener, which is more machinery than a
+		// measurement stub has earned.
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "reset requires POST: a GET here would silently discard a run's counters",

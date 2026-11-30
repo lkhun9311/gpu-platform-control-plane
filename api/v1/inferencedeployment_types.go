@@ -33,9 +33,12 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || has(self.admission.maxHold) == (self.admission.mode == 'HoldCap')",message="admission.maxHold is set exactly when admission.mode is HoldCap"
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || self.replicas <= 1",message="admission.mode HoldCap requires replicas at most 1: serial-prefill keys on the Service, so two engines behind it would be serialized as one"
 // +kubebuilder:validation:XValidation:rule="!has(self.routing) || self.routing.policy != 'PrefixAffinity' || self.replicas <= 1",message="routing.policy PrefixAffinity requires replicas at most 1: the Service spreads a deployment's requests over its engines, so the prefix the gateway remembers is cached on only one of them"
+// +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="replicasOwner External refuses admission.mode HoldCap: HoldCap requires one engine, and an autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.routing) || self.routing.policy != 'PrefixAffinity'",message="replicasOwner External refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and an autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.gpuCount == 1",message="spec.engine requires gpuCount 1: its only profile is one engine on one A10G"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$')",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>"
-// +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release == 'v0.27.1' && self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')) || (self.engine.vllm.experimental.release == 'v0.32.0' && self.image.endsWith('@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34')))",message="engine.vllm.experimental requires spec.image pinned to the digest reviewed for its release, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
 type InferenceDeploymentSpec struct {
 	// model is the model to serve.
@@ -61,11 +64,19 @@ type InferenceDeploymentSpec struct {
 	GPUCount int32 `json:"gpuCount"`
 
 	// replicas is the fixed number of serving replicas.
-	//
-	// Autoscaling lands in M4.
+	// When replicasOwner is External it is only the count the Deployment is created with.
 	// +kubebuilder:validation:Minimum=0
 	// +required
 	Replicas int32 `json:"replicas"`
+
+	// replicasOwner names the one writer of the rendered Deployment's spec.replicas: Controller or External.
+	// Absent is Controller, which writes spec.replicas on every reconcile and so undoes any autoscaler.
+	// External leaves spec.replicas to an autoscaler, which may patch the Deployment as an AIBrix PodAutoscaler does or use its scale subresource as an HPA does.
+	// Turning External back to Controller sets the Deployment to spec.replicas on the next reconcile, whatever the autoscaler had chosen.
+	// External refuses HoldCap and PrefixAffinity, which are correct only on one engine and so cannot let a writer outside this spec add a second.
+	// +kubebuilder:validation:Enum=Controller;External
+	// +optional
+	ReplicasOwner string `json:"replicasOwner,omitempty"`
 
 	// port is the serving container port.
 	// +kubebuilder:validation:Minimum=1
@@ -110,6 +121,12 @@ type InferenceRouting struct {
 	Policy string `json:"policy"`
 }
 
+// The writers spec.replicasOwner can name.
+const (
+	ReplicasOwnerController = "Controller"
+	ReplicasOwnerExternal   = "External"
+)
+
 // The admission modes an InferenceDeployment can ask for.
 const (
 	AdmissionModeOff     = "Off"
@@ -117,8 +134,9 @@ const (
 )
 
 // ConditionEngineInForce is True when every Pod serving the Service runs a template rendered from spec.engine, for the
-// generation in its observedGeneration. The gateway binds a tenant's tier only on such a backend, because every engine
-// the controller renders schedules by priority and an engine it did not render may refuse a priority.
+// generation in its observedGeneration.
+// The gateway binds a tenant's tier only on such a backend, because every engine the controller renders schedules by
+// priority and an engine it did not render may refuse a priority.
 const ConditionEngineInForce = "EngineInForce"
 
 // VLLMProfileV0271A10G is the engine configuration the admission study measured.
@@ -128,11 +146,35 @@ const VLLMProfileV0271A10G = "v0.27.1-a10g"
 // It exists for the prefix-aware routing study, which needs the engines to keep shared prefixes; its latency has not been measured.
 const VLLMProfileV0271A10GPrefixCache = "v0.27.1-a10g-prefix-cache"
 
+// VLLMProfileExperimentalA10G renders a reviewed vLLM release with the measured A10G settings and an explicit async-scheduling choice.
+// It exists so an engine-version study can run engines nobody has measured, under a name that cannot be mistaken for a validated profile.
+// The CRD refuses HoldCap on it, because HoldCap was measured on v0.27.1-a10g only.
+const VLLMProfileExperimentalA10G = "experimental-a10g"
+
+// VLLMReleaseV0271 is the release the validated profiles run.
+const VLLMReleaseV0271 = "v0.27.1"
+
+// VLLMReleaseV0320 is the newer release of the version study's arms B and C, reviewed against its own source but never measured here.
+const VLLMReleaseV0320 = "v0.32.0"
+
+// The async-scheduling choices of the experimental profile.
+const (
+	AsyncSchedulingEnabled  = "Enabled"
+	AsyncSchedulingDisabled = "Disabled"
+)
+
 // VLLMV0271Digest is the image digest config/vllm/deployment.yaml pins; the CEL rule on the spec repeats it.
 const VLLMV0271Digest = "sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
 
 // VLLMV0271Image is that digest on Docker Hub; a mirror of the same digest is accepted too.
 const VLLMV0271Image = "vllm/vllm-openai@" + VLLMV0271Digest
+
+// VLLMV0320Digest is the manifest list Docker Hub's vllm/vllm-openai:v0.32.0 resolved to on 2026-11-15.
+// Its image records VLLM_BUILD_COMMIT 5df63a7203cdb9328d824a27b682e77c7b9928be, the commit the v0.32.0 tag names, so the reviewed source is the built one.
+const VLLMV0320Digest = "sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34"
+
+// VLLMV0320Image is that digest on Docker Hub; a mirror of the same digest is accepted too.
+const VLLMV0320Image = "vllm/vllm-openai@" + VLLMV0320Digest
 
 // InferenceEngine selects an engine the controller renders.
 type InferenceEngine struct {
@@ -143,10 +185,12 @@ type InferenceEngine struct {
 
 // VLLMEngine is a pinned vLLM configuration.
 // It has no free-form arguments: a list would let HoldCap run on an engine the evidence says nothing about.
+// +kubebuilder:validation:XValidation:rule="has(self.experimental) == (self.profile == 'experimental-a10g')",message="experimental is set exactly when profile is experimental-a10g"
 type VLLMEngine struct {
 	// profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
 	// v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
-	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache
+	// experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
+	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;experimental-a10g
 	// +required
 	Profile string `json:"profile"`
 
@@ -154,6 +198,24 @@ type VLLMEngine struct {
 	// +kubebuilder:validation:Pattern=`^[0-9a-f]{40}$`
 	// +required
 	ModelRevision string `json:"modelRevision"`
+
+	// experimental names what the experimental-a10g profile varies, and is set exactly when profile is experimental-a10g.
+	// +optional
+	Experimental *VLLMExperimental `json:"experimental,omitempty"`
+}
+
+// VLLMExperimental is the two inputs an engine-version study varies, each stated rather than defaulted.
+type VLLMExperimental struct {
+	// release is a vLLM release whose flags the controller has been reviewed against, and the CRD pins spec.image to that release's digest.
+	// A newer release may rename or drop flags, so it is added by reviewing its argument set in the controller, not by naming it here.
+	// +kubebuilder:validation:Enum=v0.27.1;v0.32.0
+	// +required
+	Release string `json:"release"`
+
+	// asyncScheduling is Enabled or Disabled, and has no default so a study row cannot inherit a release's own default unnoticed.
+	// +kubebuilder:validation:Enum=Enabled;Disabled
+	// +required
+	AsyncScheduling string `json:"asyncScheduling"`
 }
 
 // InferenceAdmission selects the gateway's admission for this deployment.

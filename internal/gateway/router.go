@@ -71,6 +71,7 @@ type BackendRef struct {
 	Routing string
 	// Engines is how many engines may answer behind this backend's Service: the larger of the replicas asked for and
 	// the replicas reported ready, so a scale-down still counts the engines that have not gone yet.
+	// It is at least 2 when an autoscaler owns the replicas, because then neither number bounds the engines serving.
 	// A guard that reads one engine's state through the Service reads whichever engine answered, not the one the
 	// request will reach, once this exceeds 1.
 	Engines int32
@@ -78,7 +79,13 @@ type BackendRef struct {
 
 // servingEngines is how many engines may be serving d right now.
 func servingEngines(d *platformv1.InferenceDeployment) int32 {
-	return max(d.Spec.Replicas, d.Status.ReadyReplicas)
+	n := max(d.Spec.Replicas, d.Status.ReadyReplicas)
+	// Under an external replica owner spec.replicas is only the starting count, and an autoscaler can add an engine before status reports it ready.
+	// So such a backend is never taken for one engine, and the guards that need exactly one stand aside.
+	if d.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
+		n = max(n, 2)
+	}
+	return n
 }
 
 // specRouting is the policy an InferenceDeployment asks for, or "".
@@ -93,7 +100,8 @@ func specRouting(d *platformv1.InferenceDeployment) string {
 //
 // Read from the EngineInForce condition, never from spec.engine alone, for the reason backendAdmission reads HoldCap
 // from status: adding spec.engine to a backend says what is wanted, and until the rollout completes the Pods serving it
-// are the old ones, which may not accept a priority. A condition from an older generation is not trusted.
+// are the old ones, which may not accept a priority.
+// A condition from an older generation is not trusted.
 func enginePriorityScheduled(d *platformv1.InferenceDeployment) bool {
 	if d.Spec.Engine == nil || d.Spec.Engine.VLLM == nil {
 		return false
@@ -184,9 +192,10 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	//
 	// A second deployment serving the same model used to be logged as an operator problem and then discarded.
 	// It is the ordinary shape of a served model — a rollout, a second replica set, a spare — and discarding it
-	// meant a request failed whenever the one chosen backend was down, while a healthy alternative sat one
-	// list entry away. The head stays exactly what it was, so a single-backend model routes identically and no
-	// existing behaviour moves; the tail is what fallback walks.
+	// meant a request failed whenever the one chosen backend was down, while a healthy alternative sat one list
+	// entry away.
+	// The head stays exactly what it was, so a single-backend model routes identically and no existing
+	// behaviour moves; the tail is what fallback walks.
 	//
 	// Oldest-first rather than newest, because a request must resolve deterministically across gateway
 	// replicas: two gateways picking different heads for the same model would make latency depend on which
