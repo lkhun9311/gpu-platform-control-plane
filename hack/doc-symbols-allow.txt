@@ -156,3 +156,16 @@ scheduler_profile.go	pkg/epp/scheduling/scheduler_profile.go in llm-d-router at 
 docs/discovery.md	a document in llm-d-router at 733d0e4e, not in this repository; the 1598 design says "llm-d-router's" of it on the same line
 test/perf	a directory in llm-d-router at 733d0e4e, not this repository's test/; the 1598 design says "the router's" of it on every line that names it
 optimized-baseline.yaml	test/perf/config/router-configs/optimized-baseline.yaml in llm-d-router at 733d0e4e, not in this repository; the 1598 design says "the router's" of it on the same line
+
+# --- upstream vLLM and llm-d names the #719 P/D design cites, 2026-11-29 ---------------------------------
+# Each was read in vllm-project/vllm at tag v0.34.0 (0c57b4195da4) or llm-d/llm-d at v1.0.0, as the entry says.
+NixlConnector	the vLLM KV connector class (vllm/distributed/kv_transfer/kv_connector/v1/nixl/) at v0.34.0; the #719 design names it as the connector under test, not code of this repository
+MooncakeConnector	a vLLM KV connector at v0.34.0 (docs/features/disagg_prefill.md); the #719 design names it as an alternative not taken
+DisaggregatedSet	an LWS resource llm-d v1.0.0's guides/pd-disaggregation deploys; the #719 design names it to explain why llm-d's P/D path is not used
+kv_buffer_device	a field of vLLM's --kv-transfer-config at v0.34.0 (docs/features/disagg_prefill.md, the NIXL compatibility matrix); the #719 design registers its cuda and cpu values
+kv_transfer_params	the request field vLLM's P/D flow passes from prefill to decode at v0.34.0 (toy_proxy_server.py, disagg_prefill.md); the #719 design says "vLLM's" flow on the lines that name it
+docs/features/disagg_prefill.md	a document in vllm-project/vllm at v0.34.0, not this repository; the #719 design says so on the same line
+docs/features/nixl_connector_usage.md	a document in vllm-project/vllm at v0.34.0, not this repository; the #719 design cites it in its facts table as vLLM's
+docs/architecture/disaggregation/pd-disaggregation.md	a document in llm-d/llm-d at v1.0.0, not this repository; the #719 design says "at llm-d v1.0.0" on the same line
+external_kv_transfer	a source label of vLLM's vllm:prompt_tokens_by_source counter at v0.34.0 (vllm/v1/metrics/stats.py); the #719 design gates on it as vLLM's
+LBHNC	the KV cache layout vLLM's NixlConnector requests for non-MLA models at v0.34.0 (nixl/connector.py get_required_kvcache_layout); the #719 design names it as vLLM's
