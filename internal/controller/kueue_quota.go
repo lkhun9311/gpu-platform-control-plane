@@ -209,35 +209,13 @@ func (r *GPUQuotaPolicyReconciler) syncKueueTrainingQuota(ctx context.Context, p
 func (r *GPUQuotaPolicyReconciler) deleteKueueQuota(ctx context.Context, policy *platformv1.GPUQuotaPolicy) error {
 	name := kueueQueueName(policy.Spec.Tenant)
 
+	// Each delete is conditioned on the copy whose ownership was just checked.
 	lqKey := types.NamespacedName{Name: name, Namespace: policy.Spec.TargetNamespace}
-	var lq kueuev1beta1.LocalQueue
-	switch err := r.Get(ctx, lqKey, &lq); {
-	case err == nil:
-		if metav1.IsControlledBy(&lq, policy) {
-			if err := r.Delete(ctx, &lq); err != nil && !apierrors.IsNotFound(err) {
-				return err
-			}
-		}
-	case apierrors.IsNotFound(err):
-		// already gone
-	default:
+	if _, err := deleteOwnedChild(ctx, r.Client, r.Scheme, policy, lqKey, &kueuev1beta1.LocalQueue{}); err != nil {
 		return err
 	}
-
-	cqKey := types.NamespacedName{Name: name}
-	var cq kueuev1beta1.ClusterQueue
-	switch err := r.Get(ctx, cqKey, &cq); {
-	case err == nil:
-		if metav1.IsControlledBy(&cq, policy) {
-			if err := r.Delete(ctx, &cq); err != nil && !apierrors.IsNotFound(err) {
-				return err
-			}
-		}
-	case apierrors.IsNotFound(err):
-		// already gone
-	default:
+	if _, err := deleteOwnedChild(ctx, r.Client, r.Scheme, policy, types.NamespacedName{Name: name}, &kueuev1beta1.ClusterQueue{}); err != nil {
 		return err
 	}
-
 	return nil
 }

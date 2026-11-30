@@ -111,8 +111,7 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if conflict, err := r.ownedConflict(ctx, &mltj, existing); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check job ownership %s/%s: %w", mltj.Namespace, mltj.Name, err)
 	} else if conflict {
-		log.Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
-		return r.markFailed(ctx, &mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
+		return r.refuseForeignJob(ctx, &mltj)
 	}
 	jobExists := !existing.CreationTimestamp.IsZero()
 
@@ -159,32 +158,17 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		}
 	}
 
-	desired := BuildJob(&mltj)
-	job := &batchv1.Job{Name: mltj.Name, Namespace: mltj.Namespace}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, job, func() error {
-		// Suspend and the pod template are set once, on create, and never touched again.
-		//
-		// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
-		//
-		// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
-		if job.CreationTimestamp.IsZero() {
-			job.Spec.Suspend = new(true)
-			job.Spec.Template = desired.Spec.Template
-			// Copied by name because this path copies only what it names: left behind, completionMode would default to NonIndexed and backoffLimit to 6, and a failed rank would be replaced by one that cannot rejoin.
-			// Both are nil for a job without distributed, which is what the API server defaulted before.
-			job.Spec.CompletionMode = desired.Spec.CompletionMode
-			job.Spec.BackoffLimit = desired.Spec.BackoffLimit
-		}
-		// Merge the desired labels in rather than replacing the map, so any label Kueue or the apiserver adds to the Job is preserved across reconciles.
-		if job.Labels == nil {
-			job.Labels = map[string]string{}
-		}
-		maps.Copy(job.Labels, desired.Labels)
-		job.Spec.Parallelism = desired.Spec.Parallelism
-		job.Spec.Completions = desired.Spec.Completions
-		return controllerutil.SetControllerReference(&mltj, job, r.Scheme)
-	}); err != nil {
+	// A rendezvousRequeue is set exactly when the Service is not ready, which is the other verdict a create needs.
+	job, conflict, err := r.syncPlainJob(ctx, &mltj, rendezvousRequeue == 0)
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync training job %s/%s: %w", mltj.Namespace, mltj.Name, err)
+	}
+	if conflict {
+		return r.refuseForeignJob(ctx, &mltj)
+	}
+	if job == nil {
+		// The Job went away after the first read, and creating one now would act on a verdict taken while it existed.
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	log.Info("Synced training job", "mlTrainingJob", req.String())
@@ -210,6 +194,56 @@ func (r *MLTrainingJobReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	return ctrl.Result{RequeueAfter: rendezvousRequeue}, nil
+}
+
+// refuseForeignJob reports a Job of the same name this MLTrainingJob does not own.
+//
+// A job that already finished keeps its finished status.
+// Marking it Failed would rewrite the phase mltjFinished reads, and once the foreign Job went away the job would be
+// created and run again.
+func (r *MLTrainingJobReconciler) refuseForeignJob(ctx context.Context, mltj *platformv1.MLTrainingJob) (ctrl.Result, error) {
+	logf.FromContext(ctx).Info("Job exists and is not owned by this MLTrainingJob; refusing to adopt", "name", mltj.Name)
+	// A restartable job keeps the behaviour it had: its attempts decide whether it finished, not this status.
+	if !restartable(mltj) && mltjFinished(mltj) {
+		return ctrl.Result{}, nil
+	}
+	return r.markFailed(ctx, mltj, mltjReasonConflict, "a Job of the same name is not owned by this MLTrainingJob")
+}
+
+// syncPlainJob creates the Job of a job that does not restart, or updates the one it owns, and reports a Job of the same name it does not own.
+//
+// A missing Job is created only when the job is not finished and rendezvousReady says its Service is ready.
+// Reconcile skips this call for a missing Job in either case, and the check is repeated here so a Job that disappears
+// after that first read is not recreated on a verdict taken while it existed.
+func (r *MLTrainingJobReconciler) syncPlainJob(ctx context.Context, mltj *platformv1.MLTrainingJob, rendezvousReady bool) (*batchv1.Job, bool, error) {
+	desired := BuildJob(mltj)
+	// A finished job is not run again, and a distributed one does not start before its rendezvous Service.
+	mayCreate := rendezvousReady && !mltjFinished(mltj)
+	// Ownership is decided again on the copy synced here, because the name can change hands after the check in Reconcile.
+	return syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, mltj, client.ObjectKeyFromObject(mltj), mayCreate,
+		func() *batchv1.Job { return &batchv1.Job{} },
+		func(job *batchv1.Job, create bool) {
+			// Suspend and the pod template are set once, on create, and never touched again.
+			//
+			// Suspend must stay untouched after that so Kueue can unsuspend to admit the workload.
+			//
+			// The template is immutable once the Job exists (its labels must keep matching the server-assigned selector), so re-sending our locally built copy on every reconcile would fail validation.
+			if create {
+				job.Spec.Suspend = new(true)
+				job.Spec.Template = desired.Spec.Template
+				// Copied by name because this path copies only what it names: left behind, completionMode would default to NonIndexed and backoffLimit to 6, and a failed rank would be replaced by one that cannot rejoin.
+				// Both are nil for a job without distributed, which is what the API server defaulted before.
+				job.Spec.CompletionMode = desired.Spec.CompletionMode
+				job.Spec.BackoffLimit = desired.Spec.BackoffLimit
+			}
+			// Merge the desired labels in rather than replacing the map, so any label Kueue or the apiserver adds to the Job is preserved across reconciles.
+			if job.Labels == nil {
+				job.Labels = map[string]string{}
+			}
+			maps.Copy(job.Labels, desired.Labels)
+			job.Spec.Parallelism = desired.Spec.Parallelism
+			job.Spec.Completions = desired.Spec.Completions
+		})
 }
 
 // rendezvousRetry is how often a distributed job blocked by a Service it does not own checks whether the name is free.
@@ -508,8 +542,19 @@ func mltjFinished(mltj *platformv1.MLTrainingJob) bool {
 	if c == nil {
 		return false
 	}
-	return (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == "JobComplete") ||
-		(mltj.Status.Phase == mltjPhaseFailed && c.Reason == "JobFailed")
+	if (mltj.Status.Phase == mltjPhaseSucceeded && c.Reason == "JobComplete") ||
+		(mltj.Status.Phase == mltjPhaseFailed && c.Reason == "JobFailed") {
+		return true
+	}
+	// A controller before #703 marked a finished job Failed on a later name conflict and left Admitted as it was.
+	// That job finished too, and reading it otherwise would run it again once the foreign Job went away.
+	// Only for a job without restarts, whose single Job is the whole run.
+	if restartable(mltj) {
+		return false
+	}
+	synced := meta.FindStatusCondition(mltj.Status.Conditions, mltjCondSynced)
+	return mltj.Status.Phase == mltjPhaseFailed && synced != nil && synced.Reason == mltjReasonConflict &&
+		(c.Reason == "JobComplete" || c.Reason == "JobFailed")
 }
 
 func admittedCondition(status metav1.ConditionStatus, reason string) metav1.Condition {
@@ -721,7 +766,8 @@ func (r *MLTrainingJobReconciler) ownedConflict(ctx context.Context, mltj *platf
 	case err != nil:
 		return false, err
 	default:
-		return !metav1.IsControlledBy(obj, mltj), nil
+		owned, err := controlledBy(obj, mltj, r.Scheme)
+		return !owned, err
 	}
 }
 

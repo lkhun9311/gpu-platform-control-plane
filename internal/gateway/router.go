@@ -167,6 +167,24 @@ func olderInfD(a, b *platformv1.InferenceDeployment) bool {
 	return a.CreationTimestamp.Before(&b.CreationTimestamp)
 }
 
+// serviceConflicted reports whether the controller last found the same-name Service owned by someone else.
+//
+// The condition's observedGeneration is deliberately not compared.
+// A spec edit bumps the generation without changing who owns the Service, so only the controller's next look may clear it.
+// Every other Available=False reason, a rollout among them, still routes: the Service is the platform's and old Pods serve.
+//
+// This blocks only a conflict the controller has observed.
+// Before the first reconcile, or right after the Service is replaced, nothing has been observed and the deployment still routes.
+//
+// A routing record that opted in with RouteToUnownedServiceAnnotation keeps routing, because its author chose that Service.
+func serviceConflicted(d *platformv1.InferenceDeployment) bool {
+	if d.Annotations[platformv1.RouteToUnownedServiceAnnotation] == "true" {
+		return false
+	}
+	c := meta.FindStatusCondition(d.Status.Conditions, platformv1.ConditionAvailable)
+	return c != nil && c.Status == metav1.ConditionFalse && c.Reason == platformv1.ReasonServiceConflict
+}
+
 // backendsFor resolves the requested model to every InferenceDeployment serving it, ordered head first, or ErrNoRoute if none does.
 //
 // Design rationale (design spec Components section): the lookup goes through the ModelNameIndex field index on the cache, so it needs no CR field selector and no per-request apiserver call.
@@ -205,7 +223,14 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	// order is the routing.
 	sorted := make([]*platformv1.InferenceDeployment, 0, len(list.Items))
 	for i := range list.Items {
+		// The same-name Service of a ServiceConflict deployment is not the platform's, so no request may reach it, as head or as fallback.
+		if serviceConflicted(&list.Items[i]) {
+			continue
+		}
 		sorted = append(sorted, &list.Items[i])
+	}
+	if len(sorted) == 0 {
+		return nil, ErrNoRoute
 	}
 	slices.SortFunc(sorted, func(a, b *platformv1.InferenceDeployment) int {
 		switch {

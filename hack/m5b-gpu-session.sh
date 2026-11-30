@@ -25,6 +25,16 @@ cd "$(dirname "$0")/.." || exit 1
 # into the output they compare byte for byte.
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
+# Refused since #703, before the log, the EXIT trap or any AWS call exists.
+# The trap's cleanup scales GPU node groups down, so refusing after it is armed could stop a group this run never touched.
+# The routing record below shares its name with an engine Deployment and Service the operator does not own.
+# This session requires the operator, which reports that as ServiceConflict, and the gateway drops such a backend,
+# so every benchmark request would answer 404 on a card already billing.
+# To run it again, add the platform.lkhun9311.github.io/route-to-unowned-service: "true" annotation to the routing
+# record below and remove this refusal, or move the engine to spec.engine.
+echo "SESSION REFUSED: since #703 the gateway drops a ServiceConflict backend, and this session's routing record is one" >&2
+exit 1
+
 NS="${NS:-m5b}"
 KCTX="${KCTX:-$(kubectl config current-context 2>/dev/null)}"
 ENGINE=vllm-qwen25-3b

@@ -880,14 +880,9 @@ func (r *MLTrainingJobReconciler) afterStopped(ctx context.Context, mltj *platfo
 // deleteAttemptService removes a stopped attempt's rendezvous Service, which nothing will resolve again.
 func (r *MLTrainingJobReconciler) deleteAttemptService(ctx context.Context, mltj *platformv1.MLTrainingJob, attempt int32) error {
 	key := types.NamespacedName{Name: rendezvousServiceNameFor(mltj, attempt), Namespace: mltj.Namespace}
-	var svc corev1.Service
-	if err := r.Get(ctx, key, &svc); err != nil {
-		return client.IgnoreNotFound(err)
-	}
-	if !metav1.IsControlledBy(&svc, mltj) {
-		return nil
-	}
-	return client.IgnoreNotFound(r.Delete(ctx, &svc))
+	// Conditioned on the copy whose ownership was checked, so a Service that took the name since is not the one deleted.
+	_, err := deleteOwnedChild(ctx, r.Client, r.Scheme, mltj, key, &corev1.Service{})
+	return err
 }
 
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;patch
