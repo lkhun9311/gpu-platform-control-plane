@@ -62,6 +62,7 @@ DATA=docs/13_PER_REPETITION_VALUES.md
 # that lost its block, which is the direction the defect actually travelled.
 PUBLICATIONS=(
 	README.md
+	docs/19_PROJECT_RECORD.md
 	docs/11_WHAT_THIS_MEASURED.md
 	docs/12_EVIDENCE_CHECKSUMS.md
 	docs/superpowers/specs/2026-09-10-does-splitting-the-card-buy-protection.md
