@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -153,9 +154,16 @@ type redisLimiter struct {
 	policy  RedisFailurePolicy
 	// local decides under the local policy while Redis cannot, with the memory store's own code.
 	local *bucketRegistry
-	// openUntil is the UnixNano before which this replica does not call Redis, the breaker after a failure.
-	openUntil atomic.Int64
-	// down records the last state logged, so an outage logs once on the way in and once on the way out rather than per request.
+	// mu guards the breaker's state, so Decide reads it whole and a call's result changes it whole.
+	mu sync.Mutex
+	// openUntil is the time before which this replica does not call Redis, the breaker after a failure.
+	openUntil time.Time
+	// gen counts the breaker's transitions: a failure that opens it, and a success that ends an outage.
+	// A call carries the gen it started under, and its result moves the state only if no transition came between.
+	// So a call that started before a failure cannot end the outage that failure began, and a call that started
+	// before a recovery cannot begin a new outage; the first result after a transition decides the next one.
+	gen uint64
+	// down is the state the gauge and the log report, written under mu and atomic so a test can read it without it.
 	down atomic.Bool
 	// cooldown is redisBreakerCooldown, a field so a test can prove the breaker without waiting a second per case.
 	cooldown time.Duration
@@ -186,6 +194,9 @@ func newRedisLimiter(cfg RedisRateLimitConfig) (*redisLimiter, error) {
 		ContextTimeoutEnabled: true,
 	})
 	redisAvailable.Set(1)
+	// The policy's series exists from start at 0, so a replica's first fallback is an increase a rate can see.
+	// Created on the first fallback instead, it would be first scraped already at 1, and rate over it reads 0.
+	redisDegraded.WithLabelValues(string(cfg.FailurePolicy))
 	return &redisLimiter{
 		client:   client,
 		prefix:   cfg.KeyPrefix,
@@ -205,7 +216,8 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 	if rl == nil {
 		return true, 0, nil
 	}
-	if time.Now().UnixNano() < l.openUntil.Load() {
+	gen, open := l.admit()
+	if open {
 		return l.degraded(tenant, rl)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, l.timeout)
@@ -220,16 +232,16 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 			return false, 0, ctx.Err()
 		}
 		redisErrors.Inc()
-		l.trip(ctx, err)
+		l.trip(ctx, gen, err)
 		return l.degraded(tenant, rl)
 	}
-	l.answered(ctx)
 	if len(res) != 2 {
 		// Only a different script could answer this, so it is a fault in this binary and is treated as Redis failing.
 		redisErrors.Inc()
-		l.trip(ctx, fmt.Errorf("token bucket script returned %d values, want 2", len(res)))
+		l.trip(ctx, gen, fmt.Errorf("token bucket script returned %d values, want 2", len(res)))
 		return l.degraded(tenant, rl)
 	}
+	l.answered(ctx, gen)
 	return res[0] == 1, time.Duration(res[1]) * time.Microsecond, nil
 }
 
@@ -243,20 +255,55 @@ func (l *redisLimiter) degraded(tenant string, rl *platformv1.GPUQuotaRateLimit)
 	return false, 0, ErrRateLimitUnavailable
 }
 
-// trip opens the breaker for the cooldown and logs the first failure of an outage.
-func (l *redisLimiter) trip(ctx context.Context, err error) {
-	l.openUntil.Store(time.Now().Add(l.cooldown).UnixNano())
-	redisAvailable.Set(0)
-	if !l.down.Swap(true) {
+// admit reads the breaker's state for one call: the gen the call starts under, and whether the breaker is open.
+func (l *redisLimiter) admit() (uint64, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.gen, time.Now().Before(l.openUntil)
+}
+
+// trip opens the breaker for the cooldown and logs the first failure of an outage, for a call that started under gen.
+// A failure from a call that started before the latest transition opens nothing new.
+// If the outage that transition began is still on, the failure extends its cooldown, since Redis is still failing.
+// If a newer call has since found Redis answering, the failure is older than that answer and changes nothing.
+func (l *redisLimiter) trip(ctx context.Context, gen uint64, err error) {
+	l.mu.Lock()
+	stale := gen != l.gen
+	first := false
+	switch {
+	case !stale:
+		l.gen++
+		l.openUntil = time.Now().Add(l.cooldown)
+		redisAvailable.Set(0)
+		first = !l.down.Swap(true)
+	case l.down.Load():
+		l.openUntil = time.Now().Add(l.cooldown)
+	}
+	l.mu.Unlock()
+	// The log is written outside the lock, so a slow log sink delays this request and not every request behind it.
+	if first {
 		log.FromContext(ctx).Error(err, "Redis rate limit store failed; deciding by the failure policy",
 			"policy", string(l.policy), "cooldown", l.cooldown.String())
 	}
 }
 
-// answered logs the end of an outage once.
-func (l *redisLimiter) answered(ctx context.Context) {
-	if l.down.Swap(false) {
+// answered ends an outage once, for a call that started under gen.
+// A call that started before the latest transition is ignored.
+// Before a failure, the breaker that failure opened still routes new requests to the failure policy, and the gauge
+// and the log must say what the request path does.
+func (l *redisLimiter) answered(ctx context.Context, gen uint64) {
+	l.mu.Lock()
+	ended := gen == l.gen && l.down.Load()
+	if ended {
+		l.gen++
+		// A late failure from this outage may have extended the cooldown while this call was in flight.
+		// The outage is over, so the breaker closes with it, or the gauge would read 1 while requests are turned away.
+		l.openUntil = time.Time{}
+		l.down.Store(false)
 		redisAvailable.Set(1)
+	}
+	l.mu.Unlock()
+	if ended {
 		log.FromContext(ctx).Info("Redis rate limit store answered again; the shared budget is in force")
 	}
 }
