@@ -35,7 +35,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -59,6 +58,18 @@ const (
 type InferenceDeploymentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+
+	// APIReader reads around the informer cache, for the re-read after a refused create or update of a child.
+	// Nil falls back to the client, which only tests that drive Reconcile by hand do.
+	APIReader client.Reader
+}
+
+// apiReader is the uncached reader for re-reads, or the client when none was given.
+func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments,verbs=get;list;watch
@@ -76,11 +87,35 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	if conflict, err := r.ownedConflict(ctx, &infd, &appsv1.Deployment{}); err != nil {
+	// The Service is read before anything else that can refuse, because the gateway routes by this name and drops
+	// only a deployment reporting ServiceConflict.
+	// A Deployment conflict or an ambiguous quota policy reported alone would overwrite that reason, and the gateway
+	// would start sending requests to the foreign Service again.
+	// It does not stop the owned Deployment from syncing, so a scale-down still lands while the Service is foreign.
+	svcConflict, err := r.ownedConflict(ctx, r.Client, &infd, &corev1.Service{})
+	if err == nil && !svcConflict && reportsServiceConflict(&infd) {
+		// A recorded conflict is cleared only by a read that can be trusted to see the foreign Service gone.
+		// The cache may not have seen the Service the API server already refused a create over.
+		svcConflict, err = r.ownedConflict(ctx, r.apiReader(), &infd, &corev1.Service{})
+	}
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	// Recorded before the Deployment is touched, so a Deployment sync that fails does not leave a Ready status
+	// routing to the foreign Service.
+	// Skipped when ServiceConflict is already on record, so a combined refusal below does not rewrite its message
+	// back and forth on every reconcile.
+	if svcConflict && !reportsServiceConflict(&infd) {
+		if _, err := r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	if conflict, err := r.ownedConflict(ctx, r.Client, &infd, &appsv1.Deployment{}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("check deployment ownership %s/%s: %w", infd.Namespace, infd.Name, err)
 	} else if conflict {
 		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+		return r.refuse(ctx, &infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
 	}
 
 	// Resolved before the mutation rather than inside it, because CreateOrUpdate's callback runs more than
@@ -95,33 +130,37 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	// are: an error requeues forever and says nothing an operator can read on the object, while this writes
 	// the reason and the offending names into status and retries in a minute.
 	if len(claimants) > 1 {
-		return r.markDegraded(ctx, &infd, infdReasonQuotaPolicyAmbiguous,
+		return r.refuse(ctx, &infd, svcConflict, infdReasonQuotaPolicyAmbiguous,
 			fmt.Sprintf("%d GPUQuotaPolicy objects claim namespace %s with trainingQuota: %s. "+
 				"Which LocalQueue this deployment's serving Pods are charged against would be decided by List order, so none is chosen",
 				len(claimants), infd.Namespace, strings.Join(claimants, ", ")))
 	}
 
-	dep := &appsv1.Deployment{Name: infd.Name, Namespace: infd.Namespace}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		r.mutateDeployment(&infd, dep, queue)
-		return controllerutil.SetControllerReference(&infd, dep, r.Scheme)
-	}); err != nil {
+	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
+	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
+		func() *appsv1.Deployment { return &appsv1.Deployment{} },
+		func(d *appsv1.Deployment, _ bool) { r.mutateDeployment(&infd, d, queue) })
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync deployment %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
-
-	if conflict, err := r.ownedConflict(ctx, &infd, &corev1.Service{}); err != nil {
-		return ctrl.Result{}, fmt.Errorf("check service ownership %s/%s: %w", infd.Namespace, infd.Name, err)
-	} else if conflict {
+	if conflict {
+		log.Info("Deployment exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
+		return r.refuse(ctx, &infd, svcConflict, infdReasonConflict, "a Deployment of the same name is not owned by this InferenceDeployment")
+	}
+	if svcConflict {
 		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
-		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, "a Service of the same name is not owned by this InferenceDeployment")
+		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
-	svc := &corev1.Service{Name: infd.Name, Namespace: infd.Namespace}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
-		r.mutateService(&infd, svc)
-		return controllerutil.SetControllerReference(&infd, svc, r.Scheme)
-	}); err != nil {
+	_, conflict, err = syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
+		func() *corev1.Service { return &corev1.Service{} },
+		func(svc *corev1.Service, _ bool) { r.mutateService(&infd, svc) })
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync service %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	if conflict {
+		log.Info("Service exists and is not owned by this InferenceDeployment; refusing to adopt", "name", infd.Name)
+		return r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
 	log.Info("Synced serving objects", "inferenceDeployment", req.String())
@@ -302,12 +341,12 @@ const (
 	infdPhaseReady       = "Ready"
 	infdPhaseDegraded    = "Degraded"
 
-	infdCondAvailable         = "Available"
+	infdCondAvailable         = platformv1.ConditionAvailable
 	infdReasonScaledZero      = "ScaledToZero"
 	infdReasonRollout         = "RolloutInProgress"
 	infdReasonAvailable       = "MinimumReplicasAvailable"
 	infdReasonConflict        = "DeploymentConflict"
-	infdReasonServiceConflict = "ServiceConflict"
+	infdReasonServiceConflict = platformv1.ReasonServiceConflict
 	// infdReasonQuotaPolicyAmbiguous is more than one training GPUQuotaPolicy claiming this namespace.
 	//
 	// Named as a conflict rather than a quota problem because that is what it is: the policies may each be
@@ -383,6 +422,9 @@ func computeInfDPhase(infd *platformv1.InferenceDeployment, dep *appsv1.Deployme
 //
 // It returns a RequeueAfter so the deployment recovers automatically once the blocking condition clears, since the conflicting Deployment or Service is by definition not owned and so does not trigger the Owns watch.
 func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *platformv1.InferenceDeployment, reason, msg string) (ctrl.Result, error) {
+	// Entering Degraded for this reason is what the metric counts; a message added to a standing refusal is not.
+	prev := meta.FindStatusCondition(infd.Status.Conditions, infdCondAvailable)
+	entered := infd.Status.Phase != infdPhaseDegraded || prev == nil || prev.Reason != reason
 	desired := infd.Status.DeepCopy()
 	desired.Phase = infdPhaseDegraded
 	desired.ReadyReplicas = 0
@@ -406,21 +448,44 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 		}
 
 		// Count the transition only after the status write succeeds, so a reconcile that finds the object already Degraded does not inflate the metric.
-		inferenceDeploymentDegradedTotal.WithLabelValues(reason).Inc()
+		if entered {
+			inferenceDeploymentDegradedTotal.WithLabelValues(reason).Inc()
+		}
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
 }
 
+// serviceConflictMessage is the status message of a ServiceConflict.
+const serviceConflictMessage = "a Service of the same name is not owned by this InferenceDeployment"
+
+// reportsServiceConflict reports whether the status already carries the ServiceConflict the gateway drops.
+func reportsServiceConflict(infd *platformv1.InferenceDeployment) bool {
+	c := meta.FindStatusCondition(infd.Status.Conditions, infdCondAvailable)
+	return c != nil && c.Status == metav1.ConditionFalse && c.Reason == infdReasonServiceConflict
+}
+
+// refuse reports reason, unless a foreign Service also holds the name.
+//
+// The gateway drops only a deployment reporting ServiceConflict, so that reason wins over any other refusal,
+// and the other one is kept in the message.
+func (r *InferenceDeploymentReconciler) refuse(ctx context.Context, infd *platformv1.InferenceDeployment, svcConflict bool, reason, msg string) (ctrl.Result, error) {
+	if svcConflict {
+		return r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage+"; also "+reason+": "+msg)
+	}
+	return r.markDegraded(ctx, infd, reason, msg)
+}
+
 // ownedConflict reports whether an object of the given name exists but is not controlled by infd.
-func (r *InferenceDeploymentReconciler) ownedConflict(ctx context.Context, infd *platformv1.InferenceDeployment, obj client.Object) (bool, error) {
-	err := r.Get(ctx, types.NamespacedName{Name: infd.Name, Namespace: infd.Namespace}, obj)
+func (r *InferenceDeploymentReconciler) ownedConflict(ctx context.Context, reader client.Reader, infd *platformv1.InferenceDeployment, obj client.Object) (bool, error) {
+	err := reader.Get(ctx, types.NamespacedName{Name: infd.Name, Namespace: infd.Namespace}, obj)
 	switch {
 	case apierrors.IsNotFound(err):
 		return false, nil
 	case err != nil:
 		return false, err
 	default:
-		return !metav1.IsControlledBy(obj, infd), nil
+		owned, err := controlledBy(obj, infd, r.Scheme)
+		return !owned, err
 	}
 }
 

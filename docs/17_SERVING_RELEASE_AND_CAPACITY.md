@@ -16,7 +16,7 @@ This document links that record at the pull request's head `b69771ce`, whose `ex
 
 ## Serving lifecycle this document covers
 
-The lifecycle is deploy, admission, observe and restore, as drawn in the README's [serving lifecycle](../README.md#serving-lifecycle).
+The lifecycle is deploy, admission, observe and restore, as drawn in the README's [serving lifecycle](../README.md#serving-lifecycle) and mapped to the code in the [project record](19_PROJECT_RECORD.md#serving-lifecycle).
 This document collects the evidence for the restore and observe steps and for the capacity of one card.
 
 ## Release verification and restore in CI (#674)

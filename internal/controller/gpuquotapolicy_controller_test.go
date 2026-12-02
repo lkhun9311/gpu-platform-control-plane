@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -253,6 +254,55 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 
 			Expect(errors.IsNotFound(k8sClient.Get(ctx, key, &platformv1.GPUQuotaPolicy{}))).To(BeTrue())
 			Expect(errors.IsNotFound(k8sClient.Get(ctx, rqKey, &corev1.ResourceQuota{}))).To(BeTrue())
+		})
+
+		// The finalizer checked ownership on one read and deleted by name, so whatever held the name at the delete went.
+		// Here the API server itself has to refuse: A is swapped for an unowned B between the read and the delete.
+		// Mutation that turns this red: drop the Preconditions option from the finalizer's ResourceQuota delete.
+		It("leaves a ResourceQuota swapped in before the finalizer's delete, and finishes on the next reconcile", func() {
+			reconcileUntilSteady()
+			a := &corev1.ResourceQuota{}
+			Expect(k8sClient.Get(ctx, rqKey, a)).To(Succeed())
+			toDelete := &platformv1.GPUQuotaPolicy{}
+			Expect(k8sClient.Get(ctx, key, toDelete)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, toDelete)).To(Succeed())
+
+			direct, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			var bUID types.UID
+			swapping := interceptor.NewClient(direct, interceptor.Funcs{
+				Delete: func(ctx context.Context, w client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+					if _, ok := obj.(*corev1.ResourceQuota); ok && client.ObjectKeyFromObject(obj) == rqKey && bUID == "" {
+						Expect(w.Delete(ctx, a.DeepCopy())).To(Succeed())
+						b := &corev1.ResourceQuota{
+							Name: rqKey.Name, Namespace: rqKey.Namespace,
+							Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{gpuResource: *resource.NewQuantity(3, resource.DecimalSI)}},
+						}
+						Expect(w.Create(ctx, b)).To(Succeed())
+						bUID = b.UID
+					}
+					return w.Delete(ctx, obj, opts...)
+				},
+			})
+			_, err = (&GPUQuotaPolicyReconciler{Client: swapping, Scheme: k8sClient.Scheme()}).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(bUID).NotTo(BeEmpty(), "the swap was never staged")
+			Expect(errors.IsConflict(err)).To(BeTrue(), "the API server did not refuse the delete: %v", err)
+
+			By("keeping B and the finalizer after the refused delete")
+			got := &corev1.ResourceQuota{}
+			Expect(k8sClient.Get(ctx, rqKey, got)).To(Succeed())
+			Expect(got.UID).To(Equal(bUID))
+			Expect(got.OwnerReferences).To(BeEmpty())
+			stuck := &platformv1.GPUQuotaPolicy{}
+			Expect(k8sClient.Get(ctx, key, stuck)).To(Succeed())
+			Expect(stuck.Finalizers).To(ContainElement(gpuQuotaFinalizer))
+
+			By("finishing the finalizer on the next reconcile, without touching B")
+			_, err = reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, key, &platformv1.GPUQuotaPolicy{}))).To(BeTrue())
+			Expect(k8sClient.Get(ctx, rqKey, got)).To(Succeed())
+			Expect(got.UID).To(Equal(bUID))
 		})
 
 		It("refuses to overwrite a ResourceQuota it does not own and reports Degraded", func() {

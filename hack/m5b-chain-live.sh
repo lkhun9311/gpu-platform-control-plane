@@ -37,6 +37,13 @@ k() { kubectl --context "$KCTX" "$@"; }
 say() { echo "== $*"; }
 fail() { echo "CHAIN FAILED: $*" >&2; exit 1; }
 
+# Retired by #703.
+# This chain routes through a Service the controller refuses to own, which is the same shape as a same-name Service
+# planted by someone else, and the gateway now drops a backend reporting ServiceConflict.
+# Run against an operator built from #703 or later, the first request would answer 404 rather than reach the engine.
+# The engine-backed path (spec.engine, hack/eks-serve) replaces it; the script is kept as the record of runs before #703.
+fail "retired by #703: the gateway no longer routes to a ServiceConflict backend, which this chain depends on"
+
 cleanup() {
   if [ -n "${KEEP:-}" ]; then
     say "KEEP set: leaving namespace $NS, the policies, and the engine in place for inspection"
@@ -123,6 +130,7 @@ EOF
 # Service it does not own (markDegraded, infdReasonServiceConflict) rather than overwriting it, so creating
 # it first is what keeps the engine's address pointing at the engine. The router does not filter on phase,
 # so a Degraded InferenceDeployment still routes -- which is the property this whole arrangement rests on.
+# That stopped being true with #703 for a ServiceConflict, which is why the script now stops at the top.
 k apply -f - >/dev/null <<EOF || fail "apply service"
 apiVersion: v1
 kind: Service

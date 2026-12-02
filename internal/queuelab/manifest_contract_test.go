@@ -538,8 +538,10 @@ func TestEveryGPUTaintedNodeGroupCarriesExactlyOneModeLabel(t *testing.T) {
 //
 // The magnitudes were removed from the README at the same time for the same reason -- a number restated in
 // two places drifts in one of them -- so the count is what is left to hold.
+//
+// The sentence moved with the full record to docs/19_PROJECT_RECORD.md when the README became a short front page (#716).
 func TestTheReadmeRunCountMatchesTheRecordsOnDisk(t *testing.T) {
-	readme := repoFile(t, "README.md")
+	readme := repoFile(t, "docs/19_PROJECT_RECORD.md")
 
 	m := regexp.MustCompile(`accept: ([a-z]+)\s*\n?runs,`).FindStringSubmatch(readme)
 	if m == nil {
