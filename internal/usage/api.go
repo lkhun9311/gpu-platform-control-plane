@@ -18,6 +18,7 @@ package usage
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"sort"
 	"time"
@@ -114,6 +115,11 @@ func Handler(s *Store, prices Prices, lost func() int64) http.Handler {
 			t, err := time.Parse(time.RFC3339, v)
 			if err != nil {
 				http.Error(w, b.key+" is not an RFC 3339 time: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			// The ledger stores Unix nanoseconds, and a bound outside their range would wrap and select the wrong rows.
+			if t.Before(time.Unix(0, 0)) || t.After(time.Unix(0, math.MaxInt64)) {
+				http.Error(w, b.key+" is outside 1970 to 2262, the range the ledger's timestamps can hold", http.StatusBadRequest)
 				return
 			}
 			*b.dst = t.UTC()

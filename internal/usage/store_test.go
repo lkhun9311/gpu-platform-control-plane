@@ -2,6 +2,8 @@ package usage
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,5 +196,18 @@ func TestShippedPriceTableLoads(t *testing.T) {
 	}
 	if _, ok := p["qwen2.5-3b-instruct"]; !ok {
 		t.Fatal("the shipped table does not price the model the A10G runs served")
+	}
+}
+
+// A bound past what Unix nanoseconds hold is refused rather than wrapped into a window that selects nothing.
+// Mutation that turns this red: drop the range check in Handler.
+func TestHandlerRefusesOutOfRangeBounds(t *testing.T) {
+	s := openTemp(t)
+	for _, q := range []string{"to=2300-01-01T00:00:00Z", "from=1900-01-01T00:00:00Z"} {
+		rr := httptest.NewRecorder()
+		Handler(s, nil, func() int64 { return 0 }).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage?"+q, nil))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d, want 400", q, rr.Code)
+		}
 	}
 }
