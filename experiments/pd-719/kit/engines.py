@@ -119,7 +119,8 @@ def log_facts(path):
     try:
         with open(path, errors="replace") as f:
             for ln in f:
-                if "KV cache layout" in ln:
+                # vLLM 0.34.0's NIXL worker logs "Detected kv cache layout %s" (nixl/base_worker.py), in lower case.
+                if "kv cache layout" in ln.lower():
                     facts["kv_layout_lines"].append(ln.strip()[:300])
                 if "ucp_" in ln or "UCX" in ln or "cuda_ipc" in ln or "cuda_copy" in ln:
                     if len(facts["ucx_lines"]) < 40:
