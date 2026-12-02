@@ -520,6 +520,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The latency series start here, at entry, and not where the proxy stage begins (issue #709).
 	// Starting later left authentication, the policy lookup, the rate-limit decision, the body read and routing out of a series whose panel said end-to-end.
 	entry := time.Now()
+	// Deferred first, so it runs last: after the request record's done line and every other deferred step, which is as close to the handler's return as the handler can observe.
+	lat := &returnLatency{entry: entry}
+	defer lat.observe()
 	ctx := r.Context()
 	tr, w := s.startTrace(w)
 	defer tr.finish()
@@ -859,18 +862,36 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
-	rec.settleFirstByte()
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	tr.outcome(rec.code, rec.answered)
 	if servedByFallback(advanced, rec.code) {
 		backendFallbacks.WithLabelValues(tenant, meta.Model).Inc()
 	}
 
-	// ServeHTTP returning means the response finished sending (for a stream, that the stream closed).
-	//
-	// This therefore measures the whole request rather than time-to-first-byte.
 	requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(rec.code)).Inc()
-	requestDuration.WithLabelValues(tenant, meta.Model).Observe(time.Since(entry).Seconds())
+	// Set here, so only a request handed to a backend is observed, the population backend_attempts_total counts.
+	lat.rec, lat.tenant, lat.model = rec, tenant, meta.Model
+}
+
+// returnLatency observes request_duration_seconds and time_to_first_byte_seconds when the handler returns.
+//
+// Observing them at the end of the proxy stage, as the handler once did, left out the deferred steps after it.
+// With request recording on, the done line's write can wait behind another request's sync, and a response never flushed is still sitting in net/http's buffer through that wait, so a first byte stamped before it was early (review of 232f86a).
+type returnLatency struct {
+	entry         time.Time
+	rec           *statusRecorder
+	tenant, model string
+}
+
+func (l *returnLatency) observe() {
+	if l.rec == nil {
+		return
+	}
+	// The handler returning means the response finished sending, for a stream that the stream closed.
+	// This therefore measures the whole request rather than time-to-first-byte.
+	requestDuration.WithLabelValues(l.tenant, l.model).Observe(time.Since(l.entry).Seconds())
+	// A response never flushed is sent by net/http as the handler returns, so it is stamped now.
+	l.rec.settleFirstByte()
 	// Observed only when a byte actually reached the client, because there is no such thing as the first-byte
 	// latency of a response that had none.
 	//
@@ -884,8 +905,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Since issue #709 the zero value is reached by one path: every write to the client returned an error, so
 	// the connection took no byte and there is no first-byte latency to report.
 	// A future ErrorHandler that declines to write a body would reach it too, through statusRecorder.answered.
-	if !rec.firstByteAt.IsZero() {
-		timeToFirstByte.WithLabelValues(tenant, meta.Model).Observe(rec.firstByteAt.Sub(entry).Seconds())
+	if !l.rec.firstByteAt.IsZero() {
+		timeToFirstByte.WithLabelValues(l.tenant, l.model).Observe(l.rec.firstByteAt.Sub(l.entry).Seconds())
 	}
 }
 

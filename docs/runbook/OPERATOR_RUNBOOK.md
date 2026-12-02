@@ -262,7 +262,7 @@ Read the dashboard's Gateway row first. Each panel answers one question, and two
 | Requests that ended in 5xx (final status) | requests, by the status the client got | not here: it is counted under the 2xx it had already sent |
 | Failed backend attempts and fallback rescues | attempts (a request tried twice counts twice), and requests a second backend rescued | not here either |
 | Responses cut short after starting | started responses ended early, by `cause`; no status label | here, as `upstream_aborted` |
-| Gateway entry to first client flush (TTFB) | handler entry to the first successful flush to the client, a lower bound on time to first token, not TTFT | |
+| Gateway entry to first client flush (TTFB) | handler entry to the first successful flush to the client (a response never flushed is stamped as the handler returns, a 1xx when net/http sends it), a lower bound on time to first token, not TTFT | |
 | Time before the hand-off to a backend, by stage | auth, policy, rate_limit, body, request_record, backend_lookup and routing, each on its own; admission is `admission_wait_seconds` | |
 
 A panel showing "no series" is not a measured zero: either the counter has never been incremented since the gateway started, or Prometheus is not scraping the gateway at all.
