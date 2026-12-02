@@ -175,7 +175,7 @@ var _ = Describe("gateway latency intervals", func() {
 		ttfb := watchHistogram("gpuaas_gateway_time_to_first_byte_seconds", labels)
 		duration := watchHistogram("gpuaas_gateway_request_duration_seconds", labels)
 		policy := watchHistogram("gpuaas_gateway_pre_proxy_seconds", map[string]string{"stage": "policy"})
-		auth := watchHistogram("gpuaas_gateway_pre_proxy_seconds", map[string]string{"stage": "auth"})
+		every := watchHistogram("gpuaas_gateway_pre_proxy_seconds", nil)
 
 		seen := clientCall(gw.URL)
 
@@ -193,9 +193,9 @@ var _ = Describe("gateway latency intervals", func() {
 		n, policyTime := policy.read()
 		Expect(n).To(Equal(uint64(1)), "the policy stage is observed once per request that reached it")
 		Expect(policyTime).To(BeNumerically(">=", injectedDelay.Seconds()))
-		_, authTime := auth.read()
-		Expect(authTime).To(BeNumerically("<", injectedDelay.Seconds()),
-			"the delay belongs to the policy stage, not the one before it")
+		_, allStages := every.read()
+		Expect(allStages-policyTime).To(BeNumerically("<", injectedDelay.Seconds()),
+			"the delay belongs to the policy stage alone, not to a stage before or after it")
 	})
 
 	It("counts a slow first client write in first-byte but in no pre-proxy stage", func() {
