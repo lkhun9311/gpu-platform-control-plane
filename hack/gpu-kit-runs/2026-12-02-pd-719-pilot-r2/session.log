@@ -1,0 +1,81 @@
+== gpu kit experiments/pd-719/kit at 17d6052adbd573a9facc91e4672a4827c6fa0a44, from 17d6052adbd573a9facc91e4672a4827c6fa0a44, into hack/gpu-kit-runs/2026-12-02-pd-719-pilot-r2
+== hard stop 3720 s after LaunchTime; worst case 4020 s at $3.5483/h all in, $3.9623, under $4.00
+== Spot g5.12xlarge under $3.48/h, cheapest first: ap-northeast-2c ap-northeast-2d (ap-northeast-2d	3.401300 ap-northeast-2a	3.488300 ap-northeast-2c	3.223600)
+== the termination sweeper: Active, ENABLED rate(5 minutes), 6 run(s) and 0 error(s) in the last 30 minutes
+== before the purchase checks: credentials expire in 575 minutes
+== before the purchase: credentials expire in 575 minutes
+== launching g5.12xlarge Spot (cap $3.48/h, $3.5483/h all in), study-deadline 2026-12-02T14:41:14Z -- the instance bills from here
+== launched i-0f984d8844d2b53a5 in ap-northeast-2d
+== LaunchTime 2026-12-02T13:40:21+00:00; the sweeper's deadline moved to 2026-12-02T14:41:51Z
+== the wait ended with status 0 ()
+== waiting up to 2084s for EC2 to report the instance terminated
+== terminating i-0f984d8844d2b53a5
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is shutting-down
+== i-0f984d8844d2b53a5 is terminated
+== evidence returned; termination confirmed; run.sh exit 0

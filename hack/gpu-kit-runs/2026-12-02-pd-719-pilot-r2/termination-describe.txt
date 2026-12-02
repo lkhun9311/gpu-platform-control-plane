@@ -1,0 +1,1 @@
+terminated	User initiated	Client.InstanceInitiatedShutdown	2026-12-02T13:40:21+00:00	ap-northeast-2d
