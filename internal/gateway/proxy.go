@@ -304,6 +304,11 @@ func (rec *statusRecorder) WriteHeader(c int) {
 	rec.code = c
 	rec.answered = true
 	rec.ResponseWriter.WriteHeader(c)
+	// An informational status such as 103 is the exception: net/http writes and flushes it at once, so it is a byte the client got.
+	// 101 is left out because net/http sends it on the final-header path, buffered like any other.
+	if c >= 100 && c < 200 && c != http.StatusSwitchingProtocols {
+		rec.markFirstByte()
+	}
 	if rec.onActivity != nil {
 		rec.onActivity()
 	}

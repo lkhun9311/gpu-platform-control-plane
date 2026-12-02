@@ -39,6 +39,26 @@ import (
 // It is large against everything else a request does in-process, so a histogram that missed it is told apart from one that caught it by the sum alone.
 const injectedDelay = 150 * time.Millisecond
 
+// clientSlack is how far a gateway stamp may trail what the client saw.
+// The client can read bytes while the gateway's flush is still returning, or before its goroutine records the stamp, so a strict bound would fail under load on correct code.
+// Half the injected delay still catches a delay counted twice.
+const clientSlack = injectedDelay / 2
+
+// handlerDone wraps a gateway handler so a spec can wait for it to return.
+// The client can finish reading before the handler observes its histograms, so reading them right after the call would race.
+func handlerDone(h http.Handler) (http.Handler, <-chan struct{}) {
+	done := make(chan struct{}, 1)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() { done <- struct{}{} }()
+		h.ServeHTTP(w, r)
+	}), done
+}
+
+// awaitHandler waits for the wrapped handler to return.
+func awaitHandler(done <-chan struct{}) {
+	Eventually(done).WithTimeout(5 * time.Second).Should(Receive())
+}
+
 // histogramReading sums the sample count and sum of every series of one family whose labels include want.
 //
 // It reads the family by name from the registry rather than through a Go variable, so the spec compiles on a tree where the family does not exist yet and fails there on the reading instead.
@@ -169,7 +189,8 @@ var _ = Describe("gateway latency intervals", func() {
 				return c.List(ctx, list, opts...)
 			},
 		})
-		gw := httptest.NewServer(s.Handler())
+		h, done := handlerDone(s.Handler())
+		gw := httptest.NewServer(h)
 		defer gw.Close()
 
 		ttfb := watchHistogram("gpuaas_gateway_time_to_first_byte_seconds", labels)
@@ -178,17 +199,18 @@ var _ = Describe("gateway latency intervals", func() {
 		every := watchHistogram("gpuaas_gateway_pre_proxy_seconds", nil)
 
 		seen := clientCall(gw.URL)
+		awaitHandler(done)
 
 		n, firstByte := ttfb.read()
 		Expect(n).To(Equal(uint64(1)))
 		Expect(firstByte).To(BeNumerically(">=", injectedDelay.Seconds()),
 			"the first-byte timer must start before the policy lookup, or a slow lookup is invisible to it")
-		Expect(firstByte).To(BeNumerically("<=", seen.firstByte.Seconds()),
-			"the gateway cannot have written a byte later than the client received it")
+		Expect(firstByte).To(BeNumerically("<=", (seen.firstByte+clientSlack).Seconds()),
+			"the gateway cannot have written a byte much later than the client received it")
 		n, whole := duration.read()
 		Expect(n).To(Equal(uint64(1)))
 		Expect(whole).To(BeNumerically(">=", injectedDelay.Seconds()))
-		Expect(whole).To(BeNumerically("<=", seen.total.Seconds()))
+		Expect(whole).To(BeNumerically("<=", (seen.total + clientSlack).Seconds()))
 
 		n, policyTime := policy.read()
 		Expect(n).To(Equal(uint64(1)), "the policy stage is observed once per request that reached it")
@@ -202,15 +224,17 @@ var _ = Describe("gateway latency intervals", func() {
 		upstream := streamingUpstream()
 		defer upstream.Close()
 		s := newProxyServer(upstream.URL, 6000)
-		gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, done := handlerDone(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.Handler().ServeHTTP(&slowFirstWriter{ResponseWriter: w}, r)
 		}))
+		gw := httptest.NewServer(h)
 		defer gw.Close()
 
 		ttfb := watchHistogram("gpuaas_gateway_time_to_first_byte_seconds", labels)
 		pre := watchHistogram("gpuaas_gateway_pre_proxy_seconds", nil)
 
 		seen := clientCall(gw.URL)
+		awaitHandler(done)
 
 		n, firstByte := ttfb.read()
 		Expect(n).To(Equal(uint64(1)))
@@ -218,7 +242,7 @@ var _ = Describe("gateway latency intervals", func() {
 			"the fixture must really have held the client's first byte")
 		Expect(firstByte).To(BeNumerically(">=", injectedDelay.Seconds()),
 			"first byte is stamped after the write reached the client's connection, not before it was attempted")
-		Expect(firstByte).To(BeNumerically("<=", seen.firstByte.Seconds()))
+		Expect(firstByte).To(BeNumerically("<=", (seen.firstByte + clientSlack).Seconds()))
 
 		n, preTime := pre.read()
 		Expect(n).To(BeNumerically(">=", uint64(5)), "every pre-proxy stage ran once")

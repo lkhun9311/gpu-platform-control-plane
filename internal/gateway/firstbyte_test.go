@@ -138,6 +138,13 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue())
 	})
 
+	It("stamps an informational status, which net/http sends at once", func() {
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
+
+		rec.WriteHeader(http.StatusEarlyHints)
+		Expect(rec.firstByteAt.IsZero()).To(BeFalse(), "a 103 reached the client before the final status did")
+	})
+
 	It("stamps the flush that puts a status line on the wire", func() {
 		// ReverseProxy flushes right after WriteHeader on a stream, before any token exists, and that flush is what the client receives first.
 		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
