@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -500,7 +502,8 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 		// For and the two Owns watches fire on the serving objects alone.
 		Watches(&platformv1.GPUQuotaPolicy{}, handler.EnqueueRequestsFromMapFunc(r.mapPolicyToInferenceDeployments)).
 		Named("inferencedeployment").
-		Complete(r)
+		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
+		Complete(tracing.Reconciler("inferencedeployment", r, nil))
 }
 
 // mapPolicyToInferenceDeployments enqueues every InferenceDeployment whose queue label this policy decides.
