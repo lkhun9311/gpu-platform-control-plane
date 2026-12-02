@@ -221,6 +221,19 @@ A response that had started and then ended before its upstream finished it is co
 `requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
 
+### Usage ledger
+
+`--usage-ledger-path` keeps one record per request of an identified tenant in a SQLite file (`internal/usage`, issue #718): tenant, model, status, outcome (`completed`, `cut_short`, `refused`, `failed`), input and output tokens, where the counts came from, and start and end time.
+
+- Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
+- A streaming request without `stream_options.include_usage` is rewritten after admission to ask for it, so the client gets one extra chunk with empty `choices` before `[DONE]`. A caller's explicit `false` is kept. The client's `Accept-Encoding` is dropped so the bytes stay readable.
+- A stream with no usage chunk, which includes every stream cut before its end, records the complete content events the client received as output tokens and input as 0, with source `counted`; that is a lower bound when an engine packs several tokens into one event.
+- Each record has its own entry id, so a write retried after an ambiguous commit is stored once, and a client that reuses its `X-Request-Id` is recorded for each time it was served.
+- Records are written by one goroutine; a record the queue cannot take, or a batch that fails three times, is counted in `gpuaas_gateway_usage_records_lost_total` and in `lostRecords` of the report.
+- `GET /usage?from=&to=` (RFC 3339) on `:8081`, behind the metrics token when set, answers per tenant, model and hour, with cost per hour and per tenant from `--usage-prices-path`. Each replica answers for its own file only.
+- Series: `gpuaas_gateway_usage_tokens_total{tenant,model,kind,source}`, `gpuaas_gateway_usage_requests_total{tenant,model,outcome}` and `gpuaas_gateway_usage_cost_usd_total{tenant,model}`; the model label is empty for a refused request.
+- `config/gateway/usage-prices.json` prices `qwen2.5-3b-instruct` at the #733 cost basis: $0.1661 per 1M output tokens at 8 req/s on a g5.xlarge Spot instance, and input at 0 because that method charges the whole instance-hour to output tokens. It is a cost, not a list price.
+
 ## Deployment
 
 `config/gateway/`: Deployment `replicas: 1` (in-memory bucket — scaling multiplies limits; documented ADR), Service, ServiceAccount, minimal RBAC (`get;list;watch` on the two CRDs + the api-keys Secret). Definition of done for M4-b includes the Makefile target, a gateway Dockerfile, and these manifests — `go run` is not a deployment story.
