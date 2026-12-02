@@ -96,6 +96,24 @@ func (r *Recorder) Close() {
 	r.wg.Wait()
 }
 
+// CloseWithin is Close bounded by d, and reports false when the writer had not finished by then.
+// The Pod is killed soon after shutdown, so a writer stuck on a locked database must not hold the exit past it.
+// The records still queued are counted lost before it returns, so the exit can say how many.
+func (r *Recorder) CloseWithin(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		r.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		r.lost.Add(int64(len(r.ch)))
+		return false
+	}
+}
+
 func (r *Recorder) run() {
 	defer r.wg.Done()
 	for rec := range r.ch {

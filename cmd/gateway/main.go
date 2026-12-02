@@ -97,6 +97,8 @@ const (
 	// usageDrain is how long exit waits for the handlers the shutdown deadline cut to submit their records.
 	// It fits in the 5s between shutdownGrace and the Pod's 30s terminationGracePeriodSeconds.
 	usageDrain = 3 * time.Second
+	// usageWriterClose bounds the writer's last flush after that, inside the same 5s.
+	usageWriterClose = 1500 * time.Millisecond
 )
 
 // newAPIServer is the OpenAI-compatible API server with its read limits.
@@ -419,16 +421,24 @@ func main() {
 			log.Error(err, "usage ledger write failed")
 		})
 		ledger := &gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices}
-		// Deferred in this order: the handlers still unwinding submit their records, the recorder writes its queue,
-		// then the store closes.
+		// In this order: the handlers still unwinding submit their records, the recorder writes its queue, then the
+		// store closes.
 		// Closing the recorder first would drop the records of every request the shutdown deadline cut.
-		defer func() { _ = store.Close() }()
-		defer rec.Close()
+		// Each wait is bounded so the whole exit fits in the 5s the Pod has left after shutdownGrace.
 		defer func() {
 			if n := ledger.Drain(usageDrain); n > 0 {
 				rec.AddLost(n)
 				log.Error(nil, "requests still running at exit were served and not recorded", "requests", n)
 			}
+			if !rec.CloseWithin(usageWriterClose) {
+				// The store is left open: the writer may still be inside a transaction on it.
+				log.Error(nil, "the usage ledger writer did not finish before exit", "lostRecords", rec.Lost())
+				return
+			}
+			if lost := rec.Lost(); lost > 0 {
+				log.Error(nil, "usage records were lost in this process", "lostRecords", lost)
+			}
+			_ = store.Close()
 		}()
 		s.RecordUsage(ledger)
 	}
