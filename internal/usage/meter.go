@@ -95,6 +95,8 @@ type Meter struct {
 	data      []byte
 	hasData   bool
 	lineLimit bool
+	// pendingCR is set when the last line ended in a CR, whose LF may arrive in the next write.
+	pendingCR bool
 
 	usage  *engineUsage
 	events int64
@@ -123,14 +125,24 @@ func (m *Meter) Write(b []byte) {
 		m.body = append(m.body, b...)
 		return
 	}
+	// An event stream's lines end in CRLF, LF or a bare CR, so a CR ends a line at once and an LF straight after it,
+	// even in the next write, is the rest of the same line end.
 	for len(b) > 0 {
-		j := bytes.IndexByte(b, '\n')
+		if m.pendingCR {
+			m.pendingCR = false
+			if b[0] == '\n' {
+				b = b[1:]
+				continue
+			}
+		}
+		j := bytes.IndexAny(b, "\r\n")
 		if j < 0 {
 			m.appendLine(b)
 			return
 		}
 		m.appendLine(b[:j])
 		m.endLine()
+		m.pendingCR = b[j] == '\r'
 		b = b[j+1:]
 	}
 }
@@ -157,7 +169,7 @@ func (m *Meter) appendLine(b []byte) {
 
 // endLine handles one complete line of the event stream.
 func (m *Meter) endLine() {
-	line := bytes.TrimSuffix(m.line, []byte{'\r'})
+	line := m.line
 	over := m.lineLimit
 	m.line, m.lineLimit = m.line[:0], false
 	if over {

@@ -102,3 +102,15 @@ func TestMeterCountsToolCallArguments(t *testing.T) {
 		t.Fatalf("got %+v, want 2 counted", got)
 	}
 }
+
+// Bare CR is a valid event-stream line end, and a CRLF split across writes is still one line end.
+// Mutation that turns this red: end lines only at LF.
+func TestMeterBareCRLineEnds(t *testing.T) {
+	cr := strings.ReplaceAll(strings.Repeat(contentFrame, 3)+"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":3}}\n\n", "\n", "\r")
+	if got := feed(cr); got != (Reading{InputTokens: 4, OutputTokens: 3, Source: SourceEngine}) {
+		t.Fatalf("bare CR: got %+v", got)
+	}
+	if got := feed("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\r", "\n\r", "\n"); got.OutputTokens != 1 {
+		t.Fatalf("split CRLF: got %+v, want 1", got)
+	}
+}
