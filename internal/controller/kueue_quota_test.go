@@ -257,6 +257,100 @@ var _ = Describe("GPUQuotaPolicy Kueue sync", func() {
 				"an active queue was still reported as not admitting, so the condition is a constant")
 		})
 
+		// Kueue's Active condition has three statuses, and Unknown is Kueue saying it cannot tell.
+		// It used to fall through to Admitting=False, a verdict Kueue never gave.
+		//
+		// Mutation that turns this red: map every non-True Active status to False.
+		It("says Unknown, not False, when the ClusterQueue itself reports Active=Unknown", func() {
+			policy := &platformv1.GPUQuotaPolicy{
+				Name: resourceName,
+				Spec: platformv1.GPUQuotaPolicySpec{
+					Tenant:          tenant,
+					TargetNamespace: targetNS,
+					Limits:          platformv1.GPUQuotaLimits{GPUCount: 4},
+					TrainingQuota:   true,
+				},
+			}
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcileUntilSteady()
+
+			cq := &kueuev1beta1.ClusterQueue{}
+			Expect(k8sClient.Get(ctx, cqKey, cq)).To(Succeed())
+			meta.SetStatusCondition(&cq.Status.Conditions, metav1.Condition{
+				Type: "Active", Status: metav1.ConditionUnknown, Reason: "QueueStateUnknown",
+				Message: "queue state could not be determined",
+			})
+			Expect(k8sClient.Status().Update(ctx, cq)).To(Succeed())
+
+			reconcileUntilSteady()
+
+			got := &platformv1.GPUQuotaPolicy{}
+			Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+			admitting := meta.FindStatusCondition(got.Status.Conditions, conditionAdmitting)
+			Expect(admitting).NotTo(BeNil())
+			Expect(admitting.Status).To(Equal(metav1.ConditionUnknown),
+				"Kueue said it could not tell, and the policy reported that the queue admits nothing")
+			Expect(admitting.Reason).To(Equal(reasonQueueActiveUnknown))
+			// Kueue's own reason is carried through, as it is for Active=False.
+			Expect(admitting.Message).To(ContainSubstring("QueueStateUnknown"))
+		})
+
+		// A degrade returns before the Admitting condition is recomputed.
+		// Without its own handling, an Admitting=True from the last healthy pass survived beside phase=Degraded.
+		// The LocalQueue is the object swapped here because a training policy has no namespace ResourceQuota to collide with.
+		//
+		// Mutation that turns this red: leave Admitting untouched in markDegraded.
+		It("stops reporting Admitting=True once a policy that was admitting degrades on a conflict", func() {
+			policy := &platformv1.GPUQuotaPolicy{
+				Name: resourceName,
+				Spec: platformv1.GPUQuotaPolicySpec{
+					Tenant:          tenant,
+					TargetNamespace: targetNS,
+					Limits:          platformv1.GPUQuotaLimits{GPUCount: 4},
+					TrainingQuota:   true,
+				},
+			}
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			reconcileUntilSteady()
+
+			cq := &kueuev1beta1.ClusterQueue{}
+			Expect(k8sClient.Get(ctx, cqKey, cq)).To(Succeed())
+			meta.SetStatusCondition(&cq.Status.Conditions, metav1.Condition{
+				Type: "Active", Status: metav1.ConditionTrue, Reason: "Ready", Message: "Can admit new workloads",
+			})
+			Expect(k8sClient.Status().Update(ctx, cq)).To(Succeed())
+			reconcileUntilSteady()
+
+			By("confirming the policy really was admitting, so the degrade below has a True to leave behind")
+			got := &platformv1.GPUQuotaPolicy{}
+			Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+			admitting := meta.FindStatusCondition(got.Status.Conditions, conditionAdmitting)
+			Expect(admitting).NotTo(BeNil())
+			Expect(admitting.Status).To(Equal(metav1.ConditionTrue))
+
+			By("replacing the policy's LocalQueue with one it does not own")
+			lq := &kueuev1beta1.LocalQueue{}
+			Expect(k8sClient.Get(ctx, lqKey, lq)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, lq)).To(Succeed())
+			foreign := &kueuev1beta1.LocalQueue{
+				Name: lqKey.Name, Namespace: lqKey.Namespace,
+				Spec: kueuev1beta1.LocalQueueSpec{ClusterQueue: "someone-else"},
+			}
+			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
+
+			_, err := reconciler().Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(k8sClient.Get(ctx, key, got)).To(Succeed())
+			Expect(got.Status.Phase).To(Equal(phaseDegraded))
+			admitting = meta.FindStatusCondition(got.Status.Conditions, conditionAdmitting)
+			Expect(admitting).NotTo(BeNil(), "a training policy stopped saying anything about admission")
+			Expect(admitting.Status).To(Equal(metav1.ConditionUnknown),
+				"a degraded policy still reported the Admitting=True of its last healthy pass")
+			Expect(admitting.Reason).To(Equal(reasonPolicyDegraded))
+			Expect(admitting.ObservedGeneration).To(Equal(got.Generation))
+		})
+
 		It("creates neither a ClusterQueue nor a LocalQueue when trainingQuota is false", func() {
 			policy := &platformv1.GPUQuotaPolicy{
 				Name: resourceName,
