@@ -153,6 +153,27 @@ type stubStats struct {
 	// byPriority counts chat requests by the priority their body carried, "none" when it carried none, so a
 	// rehearsal can see what a gateway that binds priority actually forwarded.
 	byPriority map[string]int64
+	// contentTokens counts content chunks the stub wrote and flushed, one token each, and usagePrompt and
+	// usageCompletion sum the usage chunks it wrote.
+	// They are the stub's own account of what it served, which a usage ledger in front of it must match.
+	contentTokens   int64
+	usagePrompt     int64
+	usageCompletion int64
+}
+
+// noteContent counts one content chunk written.
+func (s *stubStats) noteContent() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.contentTokens++
+}
+
+// noteUsage counts one usage chunk written.
+func (s *stubStats) noteUsage(prompt, completion int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usagePrompt += int64(prompt)
+	s.usageCompletion += int64(completion)
 }
 
 // newStubStats returns stats with the connection map ready, since inserting into a nil map panics.
@@ -223,6 +244,11 @@ type stubStatsSnapshot struct {
 	PeakOpenConnections        int64 `json:"peakOpenConnections"`
 	// RequestsByPriority is the window's chat requests by forwarded priority; "none" is a body without one.
 	RequestsByPriority map[string]int64 `json:"requestsByPriority"`
+	// ContentTokensSent is the window's content chunks written, one token each.
+	ContentTokensSent int64 `json:"contentTokensSent"`
+	// UsagePromptTokens and UsageCompletionTokens sum the usage chunks written in the window.
+	UsagePromptTokens     int64 `json:"usagePromptTokens"`
+	UsageCompletionTokens int64 `json:"usageCompletionTokens"`
 }
 
 // snapshot returns the current counters.
@@ -230,13 +256,16 @@ func (s *stubStats) snapshot() stubStatsSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := stubStatsSnapshot{
-		RequestsServed:      s.requestsServed,
-		ChatConnections:     len(s.chatConns),
-		InFlight:            s.inFlight,
-		PeakInFlight:        s.peakInFlight,
-		ConnectionsAccepted: s.accepted,
-		OpenConnections:     s.open,
-		PeakOpenConnections: s.peakOpen,
+		RequestsServed:        s.requestsServed,
+		ChatConnections:       len(s.chatConns),
+		InFlight:              s.inFlight,
+		PeakInFlight:          s.peakInFlight,
+		ConnectionsAccepted:   s.accepted,
+		OpenConnections:       s.open,
+		PeakOpenConnections:   s.peakOpen,
+		ContentTokensSent:     s.contentTokens,
+		UsagePromptTokens:     s.usagePrompt,
+		UsageCompletionTokens: s.usageCompletion,
 	}
 	for _, n := range s.chatConns {
 		snap.MaxRequestsOnOneConnection = max(snap.MaxRequestsOnOneConnection, n)
@@ -260,6 +289,7 @@ func (s *stubStats) reset() {
 	s.chatConns = make(map[int64]int)
 	s.byPriority = make(map[string]int64)
 	s.requestsServed = 0
+	s.contentTokens, s.usagePrompt, s.usageCompletion = 0, 0, 0
 	s.peakInFlight = s.inFlight
 	s.accepted = 0
 	s.peakOpen = s.open
@@ -307,6 +337,10 @@ type stubProfile struct {
 	// verification requests are not 2,048-token requests; a stub that sent no usage chunk made every rehearsal
 	// cell read 0 tokens and refused it, so the check's passing path could not be rehearsed.
 	usage bool
+	// usageOnRequest sends that usage chunk only when the request asked for it, as vLLM does.
+	// It is a separate switch because usage answers every request, which the instrument-validation rehearsals rely
+	// on, and the usage ledger's rehearsal needs the engine's real behaviour instead.
+	usageOnRequest bool
 	// prefixCache, when set, models the engine's prefix cache and exports its counters; prefill charges the uncached
 	// part of each prompt.
 	// Both exist for the routing study's rehearsal, whose endpoints are those counters.
@@ -517,8 +551,13 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	for key := range q {
 		switch key {
 		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms":
+		case "usage":
+			if v := q.Get(key); v != "request" {
+				return fmt.Errorf("model path %q: usage is %q; the only value is request", modelPath, v)
+			}
+			p.usageOnRequest = true
 		default:
-			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms and ready-after-ms",
+			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms and usage",
 				modelPath, key)
 		}
 	}
@@ -718,6 +757,16 @@ func stubResponseTokens(profile stubProfile, raw []byte) int {
 	return profile.tokens
 }
 
+// stubAsksUsage reports whether a request body asks for the usage chunk, as vLLM reads stream_options.include_usage.
+func stubAsksUsage(raw []byte) bool {
+	var body struct {
+		StreamOptions *struct {
+			IncludeUsage bool `json:"include_usage"`
+		} `json:"stream_options"`
+	}
+	return json.Unmarshal(raw, &body) == nil && body.StreamOptions != nil && body.StreamOptions.IncludeUsage
+}
+
 // stubHealth answers 503 until readyAfter has passed since startedAt, then 200.
 func stubHealth(readyAfter time.Duration, startedAt time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
@@ -817,9 +866,10 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			label = prio.Priority.String()
 		}
 		stats.notePriority(label)
+		sendUsage := profile.usage || profile.usageOnRequest && stubAsksUsage(raw)
 		// The pilot's step log records each request's prompt whether or not usage is reported, so it needs the
 		// count too; without it a length outside the frozen table logged a zero-token prompt (review of 60f3674).
-		if profile.usage || profile.pilot != nil {
+		if sendUsage || profile.pilot != nil {
 			n, err := stubRequestPromptTokens(raw, profile.pilot != nil)
 			if err != nil {
 				http.Error(w, "unreadable request body: "+err.Error(), http.StatusBadRequest)
@@ -871,10 +921,14 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			if !emit(stubContentChunk(profile, raw, i, tokens)) {
 				return
 			}
+			stats.noteContent()
 		}
-		if profile.usage && !emit(stubChunk(profile.model, fmt.Sprintf("{\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}",
-			promptTokens, tokens))) {
-			return
+		if sendUsage {
+			if !emit(stubChunk(profile.model, fmt.Sprintf("{\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}",
+				promptTokens, tokens))) {
+				return
+			}
+			stats.noteUsage(promptTokens, tokens)
 		}
 		_ = emit("data: [DONE]\n\n")
 	})

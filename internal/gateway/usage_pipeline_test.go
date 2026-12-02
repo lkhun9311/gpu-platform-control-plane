@@ -189,6 +189,7 @@ var _ = Describe("the usage ledger", func() {
 
 	// A client that retries with the same X-Request-Id was served twice, so it is recorded twice; keying the ledger on
 	// the caller's id would let a client be served for free by reusing one.
+	// Mutation that turns this red: take the entry id from the caller's X-Request-Id.
 	It("records a client's retry under the same request id as the second serving it was", func() {
 		gw := serve(nil, backend(vllmLike(4)))
 		send(gw, streamBody, "same-id")
