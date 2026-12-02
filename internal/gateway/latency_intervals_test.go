@@ -1,0 +1,228 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package gateway
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
+	"strings"
+	"sync"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+)
+
+// The delay each fixture injects.
+// It is large against everything else a request does in-process, so a histogram that missed it is told apart from one that caught it by the sum alone.
+const injectedDelay = 150 * time.Millisecond
+
+// histogramReading sums the sample count and sum of every series of one family whose labels include want.
+//
+// It reads the family by name from the registry rather than through a Go variable, so the spec compiles on a tree where the family does not exist yet and fails there on the reading instead.
+func histogramReading(name string, want map[string]string) (uint64, float64) {
+	families, err := metrics.Registry.Gather()
+	Expect(err).NotTo(HaveOccurred())
+	var count uint64
+	var sum float64
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			labels := map[string]string{}
+			for _, l := range m.GetLabel() {
+				labels[l.GetName()] = l.GetValue()
+			}
+			matched := true
+			for k, v := range want {
+				if labels[k] != v {
+					matched = false
+				}
+			}
+			if matched {
+				count += m.GetHistogram().GetSampleCount()
+				sum += m.GetHistogram().GetSampleSum()
+			}
+		}
+	}
+	return count, sum
+}
+
+// histogramDelta is what one request added to a family's series, read as the difference around it.
+type histogramDelta struct {
+	name  string
+	want  map[string]string
+	count uint64
+	sum   float64
+}
+
+func watchHistogram(name string, want map[string]string) *histogramDelta {
+	d := &histogramDelta{name: name, want: want}
+	d.count, d.sum = histogramReading(name, want)
+	return d
+}
+
+func (d *histogramDelta) read() (uint64, float64) {
+	c, s := histogramReading(d.name, d.want)
+	return c - d.count, s - d.sum
+}
+
+// clientTimes is what a real HTTP client observed: when the first response byte arrived and when the body ended, both from the moment it started sending.
+type clientTimes struct {
+	firstByte time.Duration
+	total     time.Duration
+}
+
+// clientCall sends one authenticated request to a live gateway and times it the way a client would.
+func clientCall(url string) clientTimes {
+	var mu sync.Mutex
+	var firstByteAt time.Time
+	trace := &httptrace.ClientTrace{GotFirstResponseByte: func() {
+		mu.Lock()
+		defer mu.Unlock()
+		firstByteAt = time.Now()
+	}}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace),
+		http.MethodPost, url+"/v1/chat/completions", strings.NewReader(`{"model":"`+testModel+`"}`))
+	Expect(err).NotTo(HaveOccurred())
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	start := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = io.Copy(io.Discard, resp.Body)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(resp.Body.Close()).To(Succeed())
+	total := time.Since(start)
+	Expect(resp.StatusCode).To(Equal(http.StatusOK))
+	mu.Lock()
+	defer mu.Unlock()
+	Expect(firstByteAt.IsZero()).To(BeFalse())
+	return clientTimes{firstByte: firstByteAt.Sub(start), total: total}
+}
+
+// slowFirstWriter holds the first byte that would reach the socket, as a slow client connection does.
+//
+// Both Write and Flush are held, because whichever comes first is what puts the status line on the wire.
+type slowFirstWriter struct {
+	http.ResponseWriter
+	once sync.Once
+}
+
+func (w *slowFirstWriter) hold() { w.once.Do(func() { time.Sleep(injectedDelay) }) }
+
+func (w *slowFirstWriter) Write(b []byte) (int, error) {
+	w.hold()
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *slowFirstWriter) Flush() {
+	w.hold()
+	w.ResponseWriter.(http.Flusher).Flush()
+}
+
+// streamingUpstream answers like an engine streaming one event, so the proxy flushes as it does in production.
+func streamingUpstream() *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {}\n\ndata: [DONE]\n\n")
+	}))
+}
+
+// Issue #709: the latency series must cover the interval their names claim, from the handler's entry to the first byte the client could receive.
+// Each fixture delays exactly one step and checks the delay lands in the histogram that owns it and nowhere it does not belong, against what a real client observed.
+var _ = Describe("gateway latency intervals", func() {
+	labels := map[string]string{"tenant": testTenant, "model": testModel}
+
+	It("counts a slow policy lookup in first-byte, duration and the policy stage", func() {
+		upstream := streamingUpstream()
+		defer upstream.Close()
+		s := newProxyServer(upstream.URL, 6000)
+		s.Client = interceptor.NewClient(s.Client.(client.WithWatch), interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, ok := list.(*platformv1.GPUQuotaPolicyList); ok {
+					time.Sleep(injectedDelay)
+				}
+				return c.List(ctx, list, opts...)
+			},
+		})
+		gw := httptest.NewServer(s.Handler())
+		defer gw.Close()
+
+		ttfb := watchHistogram("gpuaas_gateway_time_to_first_byte_seconds", labels)
+		duration := watchHistogram("gpuaas_gateway_request_duration_seconds", labels)
+		policy := watchHistogram("gpuaas_gateway_pre_proxy_seconds", map[string]string{"stage": "policy"})
+		auth := watchHistogram("gpuaas_gateway_pre_proxy_seconds", map[string]string{"stage": "auth"})
+
+		seen := clientCall(gw.URL)
+
+		n, firstByte := ttfb.read()
+		Expect(n).To(Equal(uint64(1)))
+		Expect(firstByte).To(BeNumerically(">=", injectedDelay.Seconds()),
+			"the first-byte timer must start before the policy lookup, or a slow lookup is invisible to it")
+		Expect(firstByte).To(BeNumerically("<=", seen.firstByte.Seconds()),
+			"the gateway cannot have written a byte later than the client received it")
+		n, whole := duration.read()
+		Expect(n).To(Equal(uint64(1)))
+		Expect(whole).To(BeNumerically(">=", injectedDelay.Seconds()))
+		Expect(whole).To(BeNumerically("<=", seen.total.Seconds()))
+
+		n, policyTime := policy.read()
+		Expect(n).To(Equal(uint64(1)), "the policy stage is observed once per request that reached it")
+		Expect(policyTime).To(BeNumerically(">=", injectedDelay.Seconds()))
+		_, authTime := auth.read()
+		Expect(authTime).To(BeNumerically("<", injectedDelay.Seconds()),
+			"the delay belongs to the policy stage, not the one before it")
+	})
+
+	It("counts a slow first client write in first-byte but in no pre-proxy stage", func() {
+		upstream := streamingUpstream()
+		defer upstream.Close()
+		s := newProxyServer(upstream.URL, 6000)
+		gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.Handler().ServeHTTP(&slowFirstWriter{ResponseWriter: w}, r)
+		}))
+		defer gw.Close()
+
+		ttfb := watchHistogram("gpuaas_gateway_time_to_first_byte_seconds", labels)
+		pre := watchHistogram("gpuaas_gateway_pre_proxy_seconds", nil)
+
+		seen := clientCall(gw.URL)
+
+		n, firstByte := ttfb.read()
+		Expect(n).To(Equal(uint64(1)))
+		Expect(seen.firstByte).To(BeNumerically(">=", injectedDelay),
+			"the fixture must really have held the client's first byte")
+		Expect(firstByte).To(BeNumerically(">=", injectedDelay.Seconds()),
+			"first byte is stamped after the write reached the client's connection, not before it was attempted")
+		Expect(firstByte).To(BeNumerically("<=", seen.firstByte.Seconds()))
+
+		n, preTime := pre.read()
+		Expect(n).To(BeNumerically(">=", uint64(5)), "every pre-proxy stage ran once")
+		Expect(preTime).To(BeNumerically("<", injectedDelay.Seconds()),
+			"a slow client write happens after the hand-off and must not inflate the time before it")
+	})
+})
