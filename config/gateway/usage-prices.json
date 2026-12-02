@@ -1,0 +1,9 @@
+{
+  "models": {
+    "qwen2.5-3b-instruct": {
+      "inputUSDPerMillion": 0,
+      "outputUSDPerMillion": 0.1661,
+      "source": "Cost basis, not a list price. experiments/a10g-capacity/cost/report.json (#733), step pilot/rung-05 (8 req/s, the highest load step that held the 2,000ms TTFT target in both S2 and S3): g5.xlarge Spot in ap-northeast-2d at $0.5895/h read before launch on 2026-11-23, over the 50s measured window, divided by the 49,280 output tokens of completed requests. That method charges the whole instance-hour to output tokens, so input tokens are priced at 0 because their cost is already inside the output figure, not because they are free."
+    }
+  }
+}
