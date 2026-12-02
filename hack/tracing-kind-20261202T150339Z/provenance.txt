@@ -1,3 +1,0 @@
-commit=35253e1346ce9901a515eaa096b32b0565b84f20
-dirty_tracked_files=0
-trace_id=3389ed6b59682ac936efb0a929fea49b
