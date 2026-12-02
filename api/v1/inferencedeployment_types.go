@@ -312,6 +312,9 @@ type InferenceDeploymentStatus struct {
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// The name is held to the Service's stricter rule at the CRD rather than left to the controller.
+// The API accepts any DNS-1123 subdomain for a custom resource, and a name like model.v1 would otherwise be admitted and then fail its Service create on every reconcile.
+// +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be a DNS-1035 label (start with a lowercase letter, only lowercase letters, digits and '-', no dots, at most 63 characters) because the controller names the Service after it"
 
 // InferenceDeployment is the Schema for the inferencedeployments API
 type InferenceDeployment struct {

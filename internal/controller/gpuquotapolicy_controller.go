@@ -78,8 +78,16 @@ const (
 	// and its first status pass.
 	// Reporting it as inactive turns a moment of not-yet into a verdict.
 	reasonQueueUnreported = "AwaitingQueueStatus"
-	reasonQuotaSynced     = "QuotaSynced"
-	reasonQuotaConflict   = "QuotaConflict"
+	// reasonQueueActiveUnknown is Kueue itself reporting Active=Unknown.
+	//
+	// It is not reasonQueueUnreported: the queue did answer, and its answer was that it cannot tell.
+	reasonQueueActiveUnknown = "ClusterQueueActiveUnknown"
+	// reasonPolicyDegraded replaces whatever Admitting said on the last healthy pass once the policy degrades.
+	//
+	// A degraded policy may not own the queue its tenant submits to, so the queue's answer is no longer this policy's answer.
+	reasonPolicyDegraded = "PolicyDegraded"
+	reasonQuotaSynced    = "QuotaSynced"
+	reasonQuotaConflict  = "QuotaConflict"
 
 	// phaseSynced is set once the ResourceQuota matches the policy ceiling.
 	//
@@ -327,6 +335,17 @@ func (r *GPUQuotaPolicyReconciler) markDegraded(ctx context.Context, policy *pla
 		Message:            msg,
 		ObservedGeneration: policy.Generation,
 	})
+	// A degrade returns before the healthy path recomputes Admitting, so it is settled here or it survives from the last healthy pass.
+	// It is not recomputed from the queue: the conflict may be that this policy does not own the queue or the LocalQueue, and a foreign queue's Active is not this policy's answer.
+	if policy.Spec.TrainingQuota {
+		meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
+			Type:               conditionAdmitting,
+			Status:             metav1.ConditionUnknown,
+			Reason:             reasonPolicyDegraded,
+			Message:            "admission is not evaluated while the policy is degraded: " + reason,
+			ObservedGeneration: policy.Generation,
+		})
+	}
 	if !equality.Semantic.DeepEqual(policy.Status, *desired) {
 		policy.Status = *desired
 		if err := r.Status().Update(ctx, policy); err != nil {
@@ -342,7 +361,7 @@ func (r *GPUQuotaPolicyReconciler) markDegraded(ctx context.Context, policy *pla
 // reworded: an operator searching for "FlavorNotFound" should find it here, and a reason this controller
 // invented would be one more string to correlate.
 //
-// An unreadable queue is reported as not admitting rather than as an error on the reconcile.
+// An unreadable queue is reported as Admitting=Unknown rather than as an error on the reconcile.
 // The policy's other guarantees still hold and failing the whole reconcile would hide them behind a read
 // that may recover on its own; what must not happen is the condition silently staying True from a previous
 // pass.
@@ -364,6 +383,13 @@ func (r *GPUQuotaPolicyReconciler) admittingCondition(ctx context.Context, polic
 		return metav1.Condition{
 			Type: conditionAdmitting, Status: metav1.ConditionUnknown, Reason: reasonQueueUnreported,
 			Message: fmt.Sprintf("ClusterQueue %s has not reported whether it is active", name),
+		}
+	}
+	if active.Status == metav1.ConditionUnknown {
+		// Kueue answered that it cannot tell, which is not the no that False would claim.
+		return metav1.Condition{
+			Type: conditionAdmitting, Status: metav1.ConditionUnknown, Reason: reasonQueueActiveUnknown,
+			Message: fmt.Sprintf("ClusterQueue %s reports Active=Unknown: %s: %s", name, active.Reason, active.Message),
 		}
 	}
 	if active.Status != metav1.ConditionTrue {
