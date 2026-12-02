@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -50,6 +51,26 @@ type UsageLedger struct {
 	Store    *usage.Store
 	Recorder *usage.Recorder
 	Prices   usage.Prices
+	// inflight counts handlers that have started a usage trace and not yet submitted it, so shutdown can wait for
+	// their records instead of closing the recorder under them.
+	inflight sync.WaitGroup
+	active   atomic.Int64
+}
+
+// Drain waits up to timeout for every started request to submit its record, and returns how many had not.
+// Those requests were served and will never be recorded, so the caller counts them lost.
+func (l *UsageLedger) Drain(timeout time.Duration) int64 {
+	done := make(chan struct{})
+	go func() {
+		l.inflight.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return 0
+	case <-time.After(timeout):
+		return l.active.Load()
+	}
 }
 
 // RecordUsage turns the usage ledger on.
@@ -95,6 +116,8 @@ func (s *Server) startUsage(w http.ResponseWriter) (*usageTrace, http.ResponseWr
 		return nil, w
 	}
 	cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
+	s.usage.inflight.Add(1)
+	s.usage.active.Add(1)
 	return &usageTrace{ledger: s.usage, status: cw,
 		rec: usage.Record{EntryID: newRequestID(), StartedAt: time.Now()}}, cw
 }
@@ -179,7 +202,12 @@ func (u *usageTrace) outcome(code int, cut string) {
 // finish submits the record; it runs on every way out of the handler, so a refused request is recorded too.
 // A request with no tenant is not recorded, because there is nobody to bill and the ledger's rows are per tenant.
 func (u *usageTrace) finish() {
-	if u == nil || u.rec.Tenant == "" {
+	if u == nil {
+		return
+	}
+	defer u.ledger.inflight.Done()
+	defer u.ledger.active.Add(-1)
+	if u.rec.Tenant == "" {
 		return
 	}
 	r := u.rec

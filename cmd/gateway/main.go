@@ -94,6 +94,9 @@ const (
 	// At 42 req/s, the highest rate hack/a10g-gateway-kind.sh replays, it holds about six minutes of a stalled disk.
 	// Past that a record is dropped and counted lost rather than holding the request.
 	usageQueue = 16384
+	// usageDrain is how long exit waits for the handlers the shutdown deadline cut to submit their records.
+	// It fits in the 5s between shutdownGrace and the Pod's 30s terminationGracePeriodSeconds.
+	usageDrain = 3 * time.Second
 )
 
 // newAPIServer is the OpenAI-compatible API server with its read limits.
@@ -415,10 +418,19 @@ func main() {
 		rec := usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(prices), func(err error) {
 			log.Error(err, "usage ledger write failed")
 		})
-		// Deferred in this order so the recorder drains its queue into the store before the store closes.
+		ledger := &gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices}
+		// Deferred in this order: the handlers still unwinding submit their records, the recorder writes its queue,
+		// then the store closes.
+		// Closing the recorder first would drop the records of every request the shutdown deadline cut.
 		defer func() { _ = store.Close() }()
 		defer rec.Close()
-		s.RecordUsage(&gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices})
+		defer func() {
+			if n := ledger.Drain(usageDrain); n > 0 {
+				rec.AddLost(n)
+				log.Error(nil, "requests still running at exit were served and not recorded", "requests", n)
+			}
+		}()
+		s.RecordUsage(ledger)
 	}
 
 	// Start the cache and flip readiness once it has synced.
@@ -536,6 +548,10 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 	}
 	if err := api.Shutdown(shutdownCtx); err != nil {
 		log.Error(err, "in-flight requests were cut short by the shutdown deadline")
+		// Shutdown gives up without closing what is still open, so those handlers would run on until the process
+		// exits under them.
+		// Closing the connections ends them now, as cut short, so they still reach their usage records.
+		_ = api.Close()
 	}
 	// Last, because until Shutdown returns there are requests being admitted, and admission reads what these
 	// scrapers publish.

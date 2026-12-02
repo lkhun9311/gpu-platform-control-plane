@@ -82,6 +82,9 @@ func (r *Recorder) Submit(rec Record) bool {
 // Lost is how many records this process failed to write.
 func (r *Recorder) Lost() int64 { return r.lost.Load() }
 
+// AddLost counts records lost before they reached the recorder, such as requests still running at shutdown.
+func (r *Recorder) AddLost(n int64) { r.lost.Add(n) }
+
 // Close stops taking records and returns once every queued one has been written or counted lost.
 func (r *Recorder) Close() {
 	r.closing.Do(func() {
