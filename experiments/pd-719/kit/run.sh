@@ -7,7 +7,8 @@
 # The main stage reads registration.json beside this script, the pilot's values committed as the design's amendment.
 # Every step's exit code goes to $OUT/status.txt; the exit status is plan.py's: 0 complete, 3 stopped with a reason.
 set -uo pipefail
-for v in VLLM_WHEEL VLLM_WHEEL_URL VLLM_SHA256 NIXL_WHEEL NIXL_WHEEL_URL NIXL_SHA256 MODEL MODEL_REV ROOT; do
+for v in VLLM_WHEEL VLLM_WHEEL_URL VLLM_SHA256 NIXL_WHEEL NIXL_WHEEL_URL NIXL_SHA256 NIXL_META_WHEEL NIXL_META_URL NIXL_META_SHA256 \
+  MODEL MODEL_REV ROOT; do
   [ -z "${!v+x}" ] || { echo "$v is set in the environment; the kit's pins are fixed" >&2; exit 1; }
 done
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -15,10 +16,10 @@ OUT=${OUT:-$HERE/results}
 VLLM_WHEEL=vllm-0.34.0-cp38-abi3-manylinux_2_28_x86_64.whl
 VLLM_WHEEL_URL=https://files.pythonhosted.org/packages/0b/2c/55f3b76ceadbfc6d515f16b1c17e2e69136c8e54d47be2a94b9f7326f9bb/$VLLM_WHEEL
 VLLM_SHA256=79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-# vLLM 0.34.0 pins nixl == 1.5.2 (requirements/kv_connectors.txt) and runs on CUDA 13 (torch 2.14.0, nvidia-cuda-runtime 13),
-# so the CUDA 13 build of the same version is pinned; run.sh refuses a torch whose CUDA is not 13.
-NIXL_WHEEL=nixl_cu13-1.5.2-cp312-cp312-manylinux_2_28_x86_64.whl
-NIXL_SHA256=591eda3f14b72769590cd71b6b46fc5e483ef1b5a90a29a8ff464310c9cf6af2
+# The NIXL pins and their install live in nixl.sh, which the offline install test sources too.
+# run.sh refuses a torch whose CUDA is not 13, since the pinned NIXL is the CUDA 13 build.
+# shellcheck source=experiments/pd-719/kit/nixl.sh
+. "$HERE/nixl.sh" || exit 1
 MODEL=Qwen/Qwen2.5-3B-Instruct
 MODEL_REV=aa8e72537993ba99e69dfaafa59ed015b17504d1
 BUDGET_S=${BUDGET_S:-3150}
@@ -47,7 +48,7 @@ case "$STAGE" in
   *) stop "STAGE='$STAGE': set STAGE=pilot or STAGE=main" ;;
 esac
 {
-  echo "vllm=$VLLM_WHEEL sha256=$VLLM_SHA256"; echo "nixl=$NIXL_WHEEL sha256=$NIXL_SHA256"; echo "model=$MODEL@$MODEL_REV"
+  echo "vllm=$VLLM_WHEEL sha256=$VLLM_SHA256"; echo "nixl=$NIXL_WHEEL sha256=$NIXL_SHA256"; echo "nixl_meta=$NIXL_META_WHEEL sha256=$NIXL_META_SHA256"; echo "model=$MODEL@$MODEL_REV"
   echo "stage=$STAGE seed=${SEED:-none} budget_s=$BUDGET_S"
   [ "$STAGE" = main ] && echo "registration_sha256=$(sha256sum "$HERE/registration.json" | cut -d' ' -f1)"
 } > "$OUT/settings.txt"
@@ -62,17 +63,17 @@ get_venv() {
   rm -rf "$ROOT/venv" && uv venv -q "$ROOT/venv" --python 3.12 &&
     curl -fsSL -o "$ROOT/$VLLM_WHEEL" "$VLLM_WHEEL_URL" &&
     [ "$(sha256sum "$ROOT/$VLLM_WHEEL" | cut -d' ' -f1)" = "$VLLM_SHA256" ] &&
-    curl -fsSL -o "$ROOT/$NIXL_WHEEL" "$(curl -fsSL https://pypi.org/pypi/nixl-cu13/1.5.2/json |
-      python3 -c "import json,sys;print([u['url'] for u in json.load(sys.stdin)['urls'] if u['filename']=='$NIXL_WHEEL'][0])")" &&
-    [ "$(sha256sum "$ROOT/$NIXL_WHEEL" | cut -d' ' -f1)" = "$NIXL_SHA256" ] &&
-    VIRTUAL_ENV=$ROOT/venv uv pip install -q "$ROOT/$VLLM_WHEEL" "$ROOT/$NIXL_WHEEL" &&
+    VIRTUAL_ENV=$ROOT/venv uv pip install -q "$ROOT/$VLLM_WHEEL" &&
+    install_nixl "$ROOT" "$ROOT/venv" &&
     VIRTUAL_ENV=$ROOT/venv uv pip freeze > "$OUT/venv-freeze.txt"
 }
 step venv get_venv > "$OUT/get-venv.log" 2>&1 || stop "vLLM or NIXL install failed; see get-venv.log"
 PY=$ROOT/venv/bin/python
-step torch-cuda "$PY" -I -c "import torch,sys; print(torch.__version__, torch.version.cuda); sys.exit(0 if str(torch.version.cuda).startswith('13') else 1)" \
-  > "$OUT/torch-cuda.txt" 2>&1 || stop "torch is not a CUDA 13 build; nixl-cu13 would not match"
-step nixl-import "$PY" -I -c "import nixl; print(nixl.__file__)" > "$OUT/nixl-import.txt" 2>&1 || stop "nixl does not import"
+# A CUDA 13 build alone is not enough: the driver must run it on all four GPUs.
+step torch-cuda "$PY" -I -c "import torch,sys; n=torch.cuda.device_count() if torch.cuda.is_available() else 0
+print(torch.__version__, torch.version.cuda, 'devices', n); sys.exit(0 if str(torch.version.cuda).startswith('13') and n == 4 else 1)" \
+  > "$OUT/torch-cuda.txt" 2>&1 || stop "torch is not a CUDA 13 build that sees four GPUs; nixl-cu13 would not match"
+step nixl-import "$PY" -I "$HERE/nixl_check.py" --vllm > "$OUT/nixl-import.txt" 2>&1 || stop "nixl does not import the way vLLM imports it"
 step model "$PY" -I -c "
 from huggingface_hub import snapshot_download
 print(snapshot_download('$MODEL', revision='$MODEL_REV', local_dir='$ROOT/model'))" > "$OUT/model.log" 2>&1 || stop "model download failed"
