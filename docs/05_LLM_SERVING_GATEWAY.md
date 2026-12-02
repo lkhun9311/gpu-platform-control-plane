@@ -227,7 +227,7 @@ Until issue #571 a cut stream was missing from `requests_total` altogether and r
 
 - Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
 - A streaming request without `stream_options.include_usage` is rewritten after admission to ask for it, so the client gets one extra chunk with empty `choices` before `[DONE]`. A caller's explicit `false` is kept. The client's `Accept-Encoding` is dropped so the bytes stay readable.
-- A stream with no usage chunk, which includes every stream cut before its end, records the complete content events the client received as output tokens and input as 0, with source `counted`; that is a lower bound when an engine packs several tokens into one event.
+- A stream with no usage chunk, which includes every stream cut before its end, records the complete events with content, reasoning or tool-call arguments the client received as output tokens and input as 0, with source `counted`; that is a lower bound when an engine packs several tokens into one event.
 - Each record has its own entry id, so a write retried after an ambiguous commit is stored once, and a client that reuses its `X-Request-Id` is recorded for each time it was served.
 - Records are written by one goroutine; a record the queue cannot take, or a batch that fails three times, is counted in `gpuaas_gateway_usage_records_lost_total` and in `lostRecords` of the report.
 - `GET /usage?from=&to=` (RFC 3339) on `:8081`, behind the metrics token when set, answers per tenant, model and hour, with cost per hour and per tenant from `--usage-prices-path`. Each replica answers for its own file only.
