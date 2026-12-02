@@ -40,8 +40,13 @@ type Price struct {
 type Prices map[string]Price
 
 // pricesFile is the configuration file's shape.
+// The prices are pointers so a missing or null one is told apart from an explicit zero.
 type pricesFile struct {
-	Models map[string]Price `json:"models"`
+	Models map[string]struct {
+		InputUSDPerMillion  *float64 `json:"inputUSDPerMillion"`
+		OutputUSDPerMillion *float64 `json:"outputUSDPerMillion"`
+		Source              string   `json:"source"`
+	} `json:"models"`
 }
 
 // LoadPrices reads a price table and refuses one that cannot be traced or cannot be a price.
@@ -60,6 +65,7 @@ func LoadPrices(path string) (Prices, error) {
 	if len(f.Models) == 0 {
 		return nil, fmt.Errorf("price table %s prices no model", path)
 	}
+	out := make(Prices, len(f.Models))
 	for model, p := range f.Models {
 		if strings.TrimSpace(model) == "" {
 			return nil, fmt.Errorf("price table %s has an entry with no model name", path)
@@ -67,13 +73,18 @@ func LoadPrices(path string) (Prices, error) {
 		if strings.TrimSpace(p.Source) == "" {
 			return nil, fmt.Errorf("price table %s: %s has no source", path, model)
 		}
-		for _, v := range []float64{p.InputUSDPerMillion, p.OutputUSDPerMillion} {
+		// A missing price would decode as zero and report the model as priced and free, where it is unpriced.
+		if p.InputUSDPerMillion == nil || p.OutputUSDPerMillion == nil {
+			return nil, fmt.Errorf("price table %s: %s must state both an input and an output price, 0 included", path, model)
+		}
+		for _, v := range []float64{*p.InputUSDPerMillion, *p.OutputUSDPerMillion} {
 			if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 				return nil, fmt.Errorf("price table %s: %s has price %v, which is not a price", path, model, v)
 			}
 		}
+		out[model] = Price{InputUSDPerMillion: *p.InputUSDPerMillion, OutputUSDPerMillion: *p.OutputUSDPerMillion, Source: p.Source}
 	}
-	return Prices(f.Models), nil
+	return out, nil
 }
 
 // Cost is the dollars the given tokens cost, and false when the model is unpriced.

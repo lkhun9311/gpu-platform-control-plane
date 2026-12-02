@@ -177,6 +177,8 @@ func TestLoadPrices(t *testing.T) {
 		"typo.json":     `{"models":{"m":{"inputUSDPerMilion":1,"outputUSDPerMillion":2,"source":"s"}}}`,
 		"neg.json":      `{"models":{"m":{"inputUSDPerMillion":-1,"outputUSDPerMillion":2,"source":"s"}}}`,
 		"empty.json":    `{"models":{}}`,
+		"noprice.json":  `{"models":{"m":{"source":"s"}}}`,
+		"nullin.json":   `{"models":{"m":{"inputUSDPerMillion":null,"outputUSDPerMillion":2,"source":"s"}}}`,
 	} {
 		if _, err := LoadPrices(write(name, body)); err == nil {
 			t.Fatalf("%s was accepted", name)
