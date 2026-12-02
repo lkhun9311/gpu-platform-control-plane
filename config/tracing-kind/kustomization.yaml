@@ -1,0 +1,13 @@
+# A collector and a trace backend for inspecting gateway and operator traces on kind (issue #717).
+#
+# Local inspection only: Jaeger keeps traces in memory, so a Pod restart loses them, and nothing here is sized or
+# secured for a shared cluster.
+# The gateway and the operator export to the collector rather than to Jaeger directly, so pointing them at a real
+# backend later changes the collector's exporter and nothing in either binary.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tracing
+resources:
+  - namespace.yaml
+  - collector.yaml
+  - jaeger.yaml
