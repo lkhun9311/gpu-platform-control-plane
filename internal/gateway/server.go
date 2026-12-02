@@ -36,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -106,6 +107,8 @@ type Server struct {
 	//
 	// nil (always so unless SetAdmitter is called) makes chatCompletions default to an offAdmitter, so a gateway that never configures admission control keeps its pre-admission-guard behavior exactly.
 	admitter Admitter
+	// usage is the per-tenant usage ledger; nil records nothing.
+	usage *UsageLedger
 	// backendOverride swaps out model-to-backend resolution in tests.
 	//
 	// nil (always so in production) makes resolveBackend use the real backendFor.
@@ -537,6 +540,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	ctx, span := rs.ctx, rs.span
 	tr, w := s.startTrace(w)
 	defer tr.finish()
+	ut, w := s.startUsage(w)
+	defer ut.finish()
 
 	// 1. request id: reuse a caller-supplied id when present.
 	//
@@ -556,6 +561,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	r.Header.Set("X-Request-Id", rid)
 	tr.identify(rid)
 	span.SetAttributes(boundedString("gateway.request_id", rid))
+	ut.identify(rid)
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)
@@ -578,6 +584,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	tr.tenant(tenant)
 	span.SetAttributes(boundedString("gateway.tenant", tenant))
+	ut.tenant(tenant)
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
@@ -678,6 +685,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	//
 	// It does not make the pool immune to a stale connection: once bytes are on the wire, Go refuses to replay a POST at all (see readRequestMeta).
 	r.GetBody = body
+	ut.model(meta.Model)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
@@ -816,9 +824,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}
+	// Rewritten after admission for the same reason as the priority: a refused request is never rewritten.
+	if err := ut.requestUsage(r, meta); err != nil {
+		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
+		return
+	}
 
 	// 8. From here the response is the upstream's, passed through rather than composed.
 	onFirstBody, onBody := responseHooks(r, tr, res)
+	onBody = ut.observe(onBody)
 	// The attempt runs under its own context so the idle bound can end it; cancelling it closes the upstream
 	// connection, the body copy fails, and every deferred release runs as for any other upstream failure.
 	clientCtx := r.Context()
@@ -887,6 +901,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	tr.outcome(rec.code, rec.answered)
+	ut.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {
 		backendFallbacks.WithLabelValues(tenant, meta.Model).Inc()
 	}
@@ -1096,6 +1111,14 @@ func (s *Server) MetricsHandler() http.Handler {
 		metricsH = requireBearer(s.metricsTokenDigest, metricsH)
 	}
 	mux.Handle("/metrics", metricsH)
+	// The usage report names every tenant, so it sits behind the same token as /metrics.
+	if s.usage != nil {
+		usageH := usage.Handler(s.usage.Store, s.usage.Prices, s.usage.Recorder.Lost)
+		if s.metricsTokenDigest != nil {
+			usageH = requireBearer(s.metricsTokenDigest, usageH)
+		}
+		mux.Handle("/usage", usageH)
+	}
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/go-logr/logr"
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -89,6 +90,10 @@ const (
 	// 17 KiB/s; a body still arriving is answered 408 rather than held open.
 	// It does not bound the response: a stream that outlives it is not cut, and a test pins that.
 	apiReadTimeout = 60 * time.Second
+	// usageQueue is how many usage records may wait for the ledger's writer.
+	// At 42 req/s, the highest rate hack/a10g-gateway-kind.sh replays, it holds about six minutes of a stalled disk.
+	// Past that a record is dropped and counted lost rather than holding the request.
+	usageQueue = 16384
 )
 
 // newAPIServer is the OpenAI-compatible API server with its read limits.
@@ -127,6 +132,10 @@ func main() {
 		trustClientTraceContext bool
 		// requestRecordPath is empty by default, and an empty path records nothing.
 		requestRecordPath string
+		// usageLedgerPath is empty by default, and an empty path keeps no usage ledger.
+		usageLedgerPath string
+		// usagePricesPath is optional: without it tokens are recorded and their cost is reported as unknown.
+		usagePricesPath string
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
 
@@ -200,6 +209,13 @@ func main() {
 		"append the gateway's per-request record (arrival, decision, forward, release, first content) to this file "+
 			"as JSON lines. For the benchmark only: each arrival is synced to disk before admission, which costs "+
 			"latency an ordinary deployment has no reason to pay.")
+	flag.StringVar(&usageLedgerPath, "usage-ledger-path", "",
+		"keep the per-tenant usage ledger (tokens served per request, from the engine's usage) in this SQLite file, "+
+			"and serve its hourly aggregate at /usage on the metrics port. Streaming requests are asked for the "+
+			"engine's usage chunk unless the caller set stream_options.include_usage.")
+	flag.StringVar(&usagePricesPath, "usage-prices-path", "",
+		"JSON price table per model, per 1M input and output tokens, each with its source; used with "+
+			"--usage-ledger-path to report cost. Models it does not name are reported unpriced.")
 	flag.BoolVar(&admissionReportBackendState, "admission-report-backend-state", false,
 		"report the pressure reading each admission decision was made from, on the response. "+
 			"For the benchmark only: a caller has no business knowing how full the engine's KV cache is.")
@@ -378,6 +394,31 @@ func main() {
 		// Closed on exit so the last done lines reach the file; the arrive lines are already synced.
 		defer func() { _ = rec.Close() }()
 		s.RecordRequests(rec)
+	}
+	if usagePricesPath != "" && usageLedgerPath == "" {
+		log.Error(nil, "--usage-prices-path needs --usage-ledger-path; a price table with no ledger prices nothing")
+		os.Exit(1)
+	}
+	if usageLedgerPath != "" {
+		store, err := usage.Open(usageLedgerPath)
+		if err != nil {
+			log.Error(err, "cannot open the usage ledger")
+			os.Exit(1)
+		}
+		var prices usage.Prices
+		if usagePricesPath != "" {
+			if prices, err = usage.LoadPrices(usagePricesPath); err != nil {
+				log.Error(err, "cannot load the usage price table")
+				os.Exit(1)
+			}
+		}
+		rec := usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(prices), func(err error) {
+			log.Error(err, "usage ledger write failed")
+		})
+		// Deferred in this order so the recorder drains its queue into the store before the store closes.
+		defer func() { _ = store.Close() }()
+		defer rec.Close()
+		s.RecordUsage(&gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices})
 	}
 
 	// Start the cache and flip readiness once it has synced.
