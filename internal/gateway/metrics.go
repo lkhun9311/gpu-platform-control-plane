@@ -100,7 +100,7 @@ var (
 	//
 	// Both ends were moved by issue #709.
 	// It starts at the handler's entry, as requestDuration does.
-	// It ends after the first client write or flush returned without error, not before it was attempted: a slow client socket used to be invisible here.
+	// It ends after the first flush to the client returned without error, or at the handler's return for a response never flushed; it used to end before the header was even sent, so a slow client socket was invisible here.
 	// The handler's entry is after net/http read the request headers, so a client still waits a little longer than this.
 	//
 	// requestDuration cannot stand in for it.
@@ -143,7 +143,7 @@ var (
 	timeToFirstByte = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "time_to_first_byte_seconds",
-			Help:    "Seconds from the gateway handler's entry to the first successful client write or flush, by tenant and model; a lower bound on time-to-first-token.",
+			Help:    "Seconds from the gateway handler's entry to the first successful flush to the client, by tenant and model; a lower bound on time-to-first-token.",
 			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30},
 		},
 		[]string{"tenant", "model"},
