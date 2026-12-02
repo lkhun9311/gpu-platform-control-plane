@@ -438,7 +438,7 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 | `gateway.body` | the client sent its body slowly | client side, not the gateway |
 | `gateway.backend_lookup`, `gateway.routing` | backend resolution or the routing policy is slow | `routing.head` names the backend chosen first |
 | `gateway.admission` | the request was held | `admission.mode`, `admission.reason`; a serial-prefill hold is expected to be long |
-| `gateway.upstream` | the engine is slow | one span per attempt, so two of them mean a fallback; `http.response.status_code` per attempt; the span lasts until the last streamed byte |
+| `gateway.upstream` | the engine is slow | one span per attempt, so two of them mean a fallback; `http.response.status_code` per attempt; the span lasts until the engine's response body ends or is closed |
 
    One request recorded on kind with a CPU stub engine (`hack/tracing-kind-20261202T150904Z/`), as the trace reads; the times are that run's and say nothing about a GPU engine:
 
