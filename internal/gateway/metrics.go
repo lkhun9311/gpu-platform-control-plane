@@ -100,7 +100,7 @@ var (
 	//
 	// Both ends were moved by issue #709.
 	// It starts at the handler's entry, as requestDuration does.
-	// It ends after the first flush to the client returned without error, or at the handler's return for a response never flushed; it used to end before the header was even sent, so a slow client socket was invisible here.
+	// It ends after the first flush to the client returned without error, or just before the handler returns for a response never flushed; it used to end before the header was even sent, so a slow client socket was invisible here.
 	// The handler's entry is after net/http read the request headers, so a client still waits a little longer than this.
 	//
 	// requestDuration cannot stand in for it.

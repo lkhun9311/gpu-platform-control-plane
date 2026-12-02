@@ -528,8 +528,8 @@
   },
   {
    "type": "timeseries",
-   "title": "Gateway entry to first client write p99 and p50 (TTFB, not TTFT)",
-   "description": "Seconds from the gateway handler's entry to the first flush to the client that returned without error (or the handler's return, for a response never flushed), over requests that produced one, including the 502 and 504 the gateway wrote itself. Issue #709 moved both ends: it used to start at admission and stamp the status line before it was sent. On a stream the status line and headers are flushed before the first token, so this is a lower bound on TTFT and is not TTFT. TPOT is not measured by the gateway and has no panel.",
+   "title": "Gateway entry to first client flush p99 and p50 (TTFB, not TTFT)",
+   "description": "Seconds from the gateway handler's entry to the first flush to the client that returned without error (or just before the handler returns, for a response never flushed), over requests that produced one, including the 502 and 504 the gateway wrote itself. Issue #709 moved both ends: it used to start at admission and stamp the status line before it was sent. On a stream the status line and headers are flushed before the first token, so this is a lower bound on TTFT and is not TTFT. TPOT is not measured by the gateway and has no panel.",
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"

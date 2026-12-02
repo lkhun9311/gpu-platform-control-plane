@@ -213,7 +213,7 @@ var _ = Describe("gateway latency intervals", func() {
 			"the delay belongs to the policy stage alone, not to a stage before or after it")
 	})
 
-	It("counts a slow first client write in first-byte but in no pre-proxy stage", func() {
+	It("counts a slow first client flush in first-byte but in no pre-proxy stage", func() {
 		upstream := streamingUpstream()
 		defer upstream.Close()
 		s := newProxyServer(upstream.URL, 6000)
