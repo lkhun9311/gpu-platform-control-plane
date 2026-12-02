@@ -517,6 +517,9 @@ func (s *Server) resolveBackend(ctx context.Context, policy *platformv1.GPUQuota
 //
 // So rejections happen before that cost is paid.
 func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	// The latency series start here, at entry, and not where the proxy stage begins (issue #709).
+	// Starting later left authentication, the policy lookup, the rate-limit decision, the body read and routing out of a series whose panel said end-to-end.
+	entry := time.Now()
 	ctx := r.Context()
 	tr, w := s.startTrace(w)
 	defer tr.finish()
@@ -540,7 +543,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tr.identify(rid)
 
 	// 2. Resolve the API key to a tenant.
+	began := time.Now()
 	tenant, ok, err := s.resolveTenant(ctx, r)
+	observeStage(stageAuth, began)
 	if err != nil {
 		// 503, not 401.
 		// The gateway could not establish whether this key is valid, and answering Unauthorized asserts
@@ -563,7 +568,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// errors.Is separates "no policy" (an ordinary outcome) from a broken read.
 	//
 	// Conflating them would show an apiserver outage as a 403 and send operators hunting through policy config.
+	began = time.Now()
 	policy, err := s.policyForTenant(ctx, tenant)
+	observeStage(stagePolicy, began)
 	if errors.Is(err, ErrNoPolicy) {
 		s.fail(w, tenant, "", http.StatusForbidden)
 		return
@@ -588,7 +595,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, tenant, "", http.StatusServiceUnavailable)
 		return
 	}
+	began = time.Now()
 	ok, wait, err := limiter.Decide(ctx, tenant, policy.Spec.RateLimit)
+	observeStage(stageRateLimit, began)
 	if err != nil {
 		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
 		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
@@ -614,7 +623,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Malformed JSON, a missing model, and an oversized body all land here.
 	//
 	// All three are the client's to fix.
+	began = time.Now()
 	body, meta, err := readRequestMeta(r, s.enforceBenchmarkProfile)
+	observeStage(stageBody, began)
 	if err != nil {
 		// A shape refusal is answered 422 rather than 400, because the body parsed: telling the caller their
 		// JSON is malformed sends them after a syntax bug that is not there. internal/bench/report.go reads
@@ -653,14 +664,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	r.Body, _ = r.GetBody()
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
-	if err := tr.arrived(); err != nil {
+	began = time.Now()
+	err = tr.arrived()
+	tr.observeRecordStage(began)
+	if err != nil {
 		log.FromContext(ctx).Error(err, "cannot write the request record", "request_id", rid)
 		s.fail(w, tenant, meta.Model, http.StatusServiceUnavailable)
 		return
 	}
 
 	// 6. Resolve the model to a backend.
+	began = time.Now()
 	targets, err := s.resolveBackend(ctx, policy, meta.Model)
+	observeStage(stageBackendLookup, began)
 	if errors.Is(err, ErrNoRoute) {
 		// An ordinary "no such model" outcome, so Info rather than Error.
 		//
@@ -697,6 +713,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// A routing policy chooses the head before anything else looks at the list, so admission, priority binding and the
 	// attempt cap all see the backend the request will actually be sent to first. routingPolicyFor returns none when
 	// any candidate is HoldCap, so the HoldCap step below is unchanged wherever it can matter.
+	began = time.Now()
 	targets, routed := s.route(w, targets, tenant, meta.Model, body)
 	// Released on every way out, refused requests included: an outstanding count that a refusal left raised would
 	// steer every later request away from a backend that is doing nothing.
@@ -704,6 +721,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// HoldCap backends are taken out of the tail before the cap, so the attempts the cap allows go to backends a fallback may enter.
 	// Capping first would spend the second attempt on a HoldCap backend that is then dropped, and a plain backend after it would never be tried.
 	targets = capBackendAttempts(holdCapTargets(targets))
+	observeStage(stageRouting, began)
 
 	// 7. Admission control: decide whether the request may proceed.
 	//
@@ -724,10 +742,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if holdCap && s.refuseHoldCapShape(w, tenant, meta, tier) {
 		return
 	}
-	// The latency metrics start here, before admission, because an admitter may hold the request: serial-prefill
-	// queues a standard request for its turn, and a timer started after it would report a request held 20 s before a
-	// fast backend as fast (review of 197bd12).
-	// The hold itself is observed on its own as admission_wait_seconds.
+	// The latency series started here until issue #709 moved them to entry; admission is still inside them, because
+	// an admitter may hold the request: serial-prefill queues a standard request for its turn, and a timer started
+	// after it would report a request held 20 s before a fast backend as fast (review of 197bd12).
+	// The hold itself is observed on its own as admission_wait_seconds, timed from here.
 	start := time.Now()
 	tr.deciding(start)
 	res, admit, reason := decideAdmission(ctx, admitter, meta, targets, tenant, tier)
@@ -841,6 +859,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
+	rec.settleFirstByte()
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	tr.outcome(rec.code, rec.answered)
 	if servedByFallback(advanced, rec.code) {
@@ -851,11 +870,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	//
 	// This therefore measures the whole request rather than time-to-first-byte.
 	requests.WithLabelValues(tenant, meta.Model, strconv.Itoa(rec.code)).Inc()
-	requestDuration.WithLabelValues(tenant, meta.Model).Observe(time.Since(start).Seconds())
+	requestDuration.WithLabelValues(tenant, meta.Model).Observe(time.Since(entry).Seconds())
 	// Observed only when a byte actually reached the client, because there is no such thing as the first-byte
 	// latency of a response that had none.
 	//
-	// MEASURED, not assumed: no request that gets this far currently fails this test.
 	// A refused dial, a header timeout and an already-cancelled context all end at proxy.go's ErrorHandler,
 	// which writes a 502 or 504 envelope -- and that envelope is itself the first byte.
 	// Probes for all three were run and each incremented the histogram.
@@ -863,12 +881,36 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// was a story about the code rather than a reading of it, and the probe that disproved it is the reason
 	// this paragraph exists.
 	//
-	// It stays because the zero value is reachable by construction even though no path reaches it today:
-	// statusRecorder.answered exists precisely because "nothing reached the client" is a distinct state
-	// (proxy.go:175), and a future ErrorHandler that declines to write a body would restore it.
-	// What it must not do is claim to be catching something it has never caught.
+	// Since issue #709 the zero value is reached by one path: every write to the client returned an error, so
+	// the connection took no byte and there is no first-byte latency to report.
+	// A future ErrorHandler that declines to write a body would reach it too, through statusRecorder.answered.
 	if !rec.firstByteAt.IsZero() {
-		timeToFirstByte.WithLabelValues(tenant, meta.Model).Observe(rec.firstByteAt.Sub(start).Seconds())
+		timeToFirstByte.WithLabelValues(tenant, meta.Model).Observe(rec.firstByteAt.Sub(entry).Seconds())
+	}
+}
+
+// The pre-proxy stages, as the stage label of pre_proxy_seconds.
+const (
+	stageAuth          = "auth"
+	stagePolicy        = "policy"
+	stageRateLimit     = "rate_limit"
+	stageBody          = "body"
+	stageRequestRecord = "request_record"
+	stageBackendLookup = "backend_lookup"
+	stageRouting       = "routing"
+)
+
+// observeStage records how long one pre-proxy stage took, from began until now.
+func observeStage(stage string, began time.Time) {
+	preProxy.WithLabelValues(stage).Observe(time.Since(began).Seconds())
+}
+
+// observeRecordStage records the arrival record's write as a pre-proxy stage, only when requests are recorded.
+//
+// Without a recorder there is no write, and a near-zero sample would pull the stage's quantiles toward a step that never ran.
+func (tr *requestTrace) observeRecordStage(began time.Time) {
+	if tr != nil {
+		observeStage(stageRequestRecord, began)
 	}
 }
 

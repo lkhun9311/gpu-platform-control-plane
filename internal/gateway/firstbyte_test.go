@@ -17,6 +17,7 @@ limitations under the License.
 package gateway
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 
@@ -51,6 +52,11 @@ func firstByteSamples(tenant, model string) uint64 {
 	}
 	return m.GetHistogram().GetSampleCount()
 }
+
+// failingWriter refuses every body write, as a connection the client already closed does.
+type failingWriter struct{ http.ResponseWriter }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("connection closed") }
 
 var _ = Describe("time_to_first_byte_seconds", func() {
 	It("is observed when a backend answers", func() {
@@ -115,12 +121,48 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
 
 		rec.WriteHeader(http.StatusOK)
+		_, _ = rec.Write([]byte("the first chunk"))
 		stamped := rec.firstByteAt
 		Expect(stamped.IsZero()).To(BeFalse())
 
 		_, _ = rec.Write([]byte("a later chunk"))
 		Expect(rec.firstByteAt).To(Equal(stamped),
 			"a second write must not move a timestamp that already means something")
+	})
+
+	It("does not stamp a status line that was only buffered", func() {
+		// net/http sends nothing on WriteHeader, so a stamp there reported a byte the client had not been sent (issue #709).
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
+
+		rec.WriteHeader(http.StatusOK)
+		Expect(rec.firstByteAt.IsZero()).To(BeTrue())
+	})
+
+	It("stamps the flush that puts a status line on the wire", func() {
+		// ReverseProxy flushes right after WriteHeader on a stream, before any token exists, and that flush is what the client receives first.
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
+
+		rec.WriteHeader(http.StatusOK)
+		rec.Flush()
+		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
+	})
+
+	It("does not stamp a write that failed", func() {
+		rec := &statusRecorder{ResponseWriter: failingWriter{httptest.NewRecorder()}, code: http.StatusOK}
+
+		_, _ = rec.Write([]byte("lost"))
+		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "a write that returned an error is not a byte the client got")
+		rec.settleFirstByte()
+		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "settling must not stamp what the connection refused")
+	})
+
+	It("stamps a header-only answer when the proxy stage settles it", func() {
+		// net/http sends such a response when the handler returns, so without the settle it would have no first byte at all.
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
+
+		rec.WriteHeader(http.StatusNoContent)
+		rec.settleFirstByte()
+		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
 	})
 
 	It("stamps a body write that never called WriteHeader", func() {
