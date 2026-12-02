@@ -93,3 +93,12 @@ func TestMeterNoUsage(t *testing.T) {
 		}
 	}
 }
+
+// A tool call's generated arguments are output, so a tool-only stream without usage is not billed as empty.
+// Mutation that turns this red: count only content and reasoning deltas.
+func TestMeterCountsToolCallArguments(t *testing.T) {
+	ev := "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"a\\\"\"}}]}}]}\n\n"
+	if got := feed(ev, ev); got.OutputTokens != 2 || got.Source != SourceCounted {
+		t.Fatalf("got %+v, want 2 counted", got)
+	}
+}

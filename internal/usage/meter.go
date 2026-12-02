@@ -68,6 +68,12 @@ type streamChunk struct {
 		Delta struct {
 			Content          *string `json:"content"`
 			ReasoningContent *string `json:"reasoning_content"`
+			// ToolCalls carries generated function arguments, which are output tokens like content.
+			ToolCalls []struct {
+				Function struct {
+					Arguments *string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
 		} `json:"delta"`
 	} `json:"choices"`
 	Usage *engineUsage `json:"usage"`
@@ -198,7 +204,11 @@ func (m *Meter) dispatch() {
 		return
 	}
 	for _, ch := range c.Choices {
-		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) {
+		toolArgs := false
+		for _, tc := range ch.Delta.ToolCalls {
+			toolArgs = toolArgs || nonEmpty(tc.Function.Arguments)
+		}
+		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
 		}
 	}
