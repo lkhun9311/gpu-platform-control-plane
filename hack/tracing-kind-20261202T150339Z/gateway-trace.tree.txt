@@ -1,0 +1,10 @@
+trace 3389ed6b59682ac936efb0a929fea49b
+gateway.request  [gpuaas-gateway]  12.534ms
+  gateway.auth  [gpuaas-gateway]  0.066ms
+  gateway.policy  [gpuaas-gateway]  0.019ms
+  gateway.rate_limit  [gpuaas-gateway]  0.001ms
+  gateway.body  [gpuaas-gateway]  0.023ms
+  gateway.backend_lookup  [gpuaas-gateway]  0.014ms
+  gateway.routing  [gpuaas-gateway]  0.001ms
+  gateway.admission  [gpuaas-gateway]  0.001ms
+  gateway.upstream  [gpuaas-gateway]  12.309ms

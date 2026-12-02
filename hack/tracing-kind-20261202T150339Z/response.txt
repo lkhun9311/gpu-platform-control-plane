@@ -1,0 +1,10 @@
+data: {"model":"demo-llm","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"demo-llm","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"demo-llm","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"demo-llm","choices":[{"delta":{"content":"x"}}]}
+
+data: [DONE]
+

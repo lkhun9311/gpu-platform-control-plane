@@ -1,0 +1,187 @@
+{
+ "data": [
+  {
+   "traceID": "bd7632f5812b403a7d56ac5341621162",
+   "spans": [
+    {
+     "traceID": "bd7632f5812b403a7d56ac5341621162",
+     "spanID": "560c882cc07d433b",
+     "operationName": "k8s.create Deployment",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "bd7632f5812b403a7d56ac5341621162",
+       "spanID": "4ea1a0027f1abc15"
+      }
+     ],
+     "startTime": 1796223922701878,
+     "duration": 19827,
+     "tags": [
+      {
+       "key": "k8s.namespace.name",
+       "type": "string",
+       "value": "serving"
+      },
+      {
+       "key": "k8s.object.name",
+       "type": "string",
+       "value": "demo-llm"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/controller"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "client"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    },
+    {
+     "traceID": "bd7632f5812b403a7d56ac5341621162",
+     "spanID": "7a6033e1dedf5e80",
+     "operationName": "k8s.create Service",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "bd7632f5812b403a7d56ac5341621162",
+       "spanID": "4ea1a0027f1abc15"
+      }
+     ],
+     "startTime": 1796223922721755,
+     "duration": 26576,
+     "tags": [
+      {
+       "key": "k8s.namespace.name",
+       "type": "string",
+       "value": "serving"
+      },
+      {
+       "key": "k8s.object.name",
+       "type": "string",
+       "value": "demo-llm"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/controller"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "client"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    },
+    {
+     "traceID": "bd7632f5812b403a7d56ac5341621162",
+     "spanID": "42e78973ab730518",
+     "operationName": "k8s.update_status InferenceDeployment",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "bd7632f5812b403a7d56ac5341621162",
+       "spanID": "4ea1a0027f1abc15"
+      }
+     ],
+     "startTime": 1796223922748390,
+     "duration": 27285,
+     "tags": [
+      {
+       "key": "k8s.namespace.name",
+       "type": "string",
+       "value": "serving"
+      },
+      {
+       "key": "k8s.object.name",
+       "type": "string",
+       "value": "demo-llm"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/controller"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "client"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    },
+    {
+     "traceID": "bd7632f5812b403a7d56ac5341621162",
+     "spanID": "4ea1a0027f1abc15",
+     "operationName": "reconcile.inferencedeployment",
+     "references": [],
+     "startTime": 1796223922701785,
+     "duration": 73915,
+     "tags": [
+      {
+       "key": "k8s.namespace.name",
+       "type": "string",
+       "value": "serving"
+      },
+      {
+       "key": "k8s.object.name",
+       "type": "string",
+       "value": "demo-llm"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/controller"
+      },
+      {
+       "key": "reconcile.requeue",
+       "type": "bool",
+       "value": false
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1",
+     "warnings": null
+    }
+   ],
+   "processes": {
+    "p1": {
+     "serviceName": "gpu-platform-operator",
+     "tags": [
+      {
+       "key": "telemetry.sdk.language",
+       "type": "string",
+       "value": "go"
+      },
+      {
+       "key": "telemetry.sdk.name",
+       "type": "string",
+       "value": "opentelemetry"
+      },
+      {
+       "key": "telemetry.sdk.version",
+       "type": "string",
+       "value": "1.47.0"
+      }
+     ]
+    }
+   },
+   "warnings": null
+  }
+ ]
+}
