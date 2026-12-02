@@ -440,18 +440,18 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 | `gateway.admission` | the request was held | `admission.mode`, `admission.reason`; a serial-prefill hold is expected to be long |
 | `gateway.upstream` | the engine is slow | one span per attempt, so two of them mean a fallback; `http.response.status_code` per attempt; the span lasts until the last streamed byte |
 
-   One request recorded on kind with a CPU stub engine (`hack/tracing-kind-20261202T150339Z/`), as the trace reads; the times are that run's and say nothing about a GPU engine:
+   One request recorded on kind with a CPU stub engine (`hack/tracing-kind-20261202T150904Z/`), as the trace reads; the times are that run's and say nothing about a GPU engine:
 
    ```
-   gateway.request          12.534ms
+   gateway.request          12.726ms
      gateway.auth            0.066ms
-     gateway.policy          0.019ms
+     gateway.policy          0.017ms
      gateway.rate_limit      0.001ms   ratelimit.store=memory ratelimit.decided_by=local
      gateway.body            0.023ms
-     gateway.backend_lookup  0.014ms
+     gateway.backend_lookup  0.015ms
      gateway.routing         0.001ms
-     gateway.admission       0.001ms
-     gateway.upstream       12.309ms   server.address=demo-llm.serving.svc:8090 status 200
+     gateway.admission       0.004ms
+     gateway.upstream       12.533ms   server.address=demo-llm.serving.svc:8090 status 200
    ```
 
 4. The engine receives the trace in `traceparent`, with the `gateway.upstream` span as its parent, so an engine that exports traces to the same backend appears under that span.
