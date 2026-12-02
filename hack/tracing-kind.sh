@@ -90,7 +90,9 @@ docker build -q -t "$STUB_IMG" -f Dockerfile.benchharness . >>"$LOG" 2>&1 || die
 log "== cluster $CLUSTER"
 kind create cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind create"
 CREATED=1
-for img in "$OP_IMG" "$GW_IMG" "$STUB_IMG" otel/opentelemetry-collector:0.140.0 jaegertracing/all-in-one:1.76.0 busybox:1.37.0; do
+# Only the images built here are side-loaded; the collector, Jaeger and busybox are pulled by the node, because kind
+# refuses to import a multi-platform public image whose other platforms' layers the local Docker never fetched.
+for img in "$OP_IMG" "$GW_IMG" "$STUB_IMG"; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"
 done
 
