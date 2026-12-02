@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
+
 	"github.com/go-logr/logr"
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
@@ -390,6 +392,13 @@ func main() {
 	// — some of them streaming for minutes — was cut at whatever byte it had reached, and the client saw a
 	// truncated response rather than a refused one.
 	// On a gateway whose whole job is proxying long generations that is the failure mode most worth having.
+	// Off unless OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set (issue #717).
+	// Installed before the server starts, so the first request already has a tracer to report to.
+	shutdownTracing, err := tracing.Setup(ctx, "gpuaas-gateway", os.Getenv)
+	if err != nil {
+		log.Error(err, "unable to set up tracing")
+		os.Exit(1)
+	}
 	api := newAPIServer(":8080", s.Handler(), apiReadHeaderTimeout, apiReadTimeout)
 	metrics := &http.Server{Addr: ":8081", Handler: s.MetricsHandler()}
 	apiLn, err := net.Listen("tcp", api.Addr)
@@ -403,8 +412,16 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("serving", "addr", api.Addr)
-	if err := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter); err != nil {
-		log.Error(err, "serving stopped")
+	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter)
+	// Flushed after the drain, so the spans of requests that finished during it are exported too.
+	// A fresh context, because ctx is already cancelled by the signal that started the drain.
+	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := shutdownTracing(flushCtx); err != nil {
+		log.Error(err, "unable to flush traces")
+	}
+	cancel()
+	if serveErr != nil {
+		log.Error(serveErr, "serving stopped")
 		os.Exit(1)
 	}
 	log.Info("stopped serving")
