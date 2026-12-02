@@ -355,6 +355,9 @@ func (c *codeWriter) Flush() {
 	}
 }
 
+// FlushError passes a failed flush back up, so the first-byte stamp above this writer can tell a flush that reached the client from one that did not.
+func (c *codeWriter) FlushError() error { return http.NewResponseController(c.ResponseWriter).Flush() }
+
 func (c *codeWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // contentKey is the JSON key of a chat-completion content delta.

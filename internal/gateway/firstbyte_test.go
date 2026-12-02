@@ -58,6 +58,11 @@ type failingWriter struct{ http.ResponseWriter }
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("connection closed") }
 
+// failingFlusher reports every flush as failed, as a connection the client already closed does.
+type failingFlusher struct{ http.ResponseWriter }
+
+func (failingFlusher) FlushError() error { return errors.New("connection closed") }
+
 var _ = Describe("time_to_first_byte_seconds", func() {
 	It("is observed when a backend answers", func() {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -122,10 +127,12 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 
 		rec.WriteHeader(http.StatusOK)
 		_, _ = rec.Write([]byte("the first chunk"))
+		rec.Flush()
 		stamped := rec.firstByteAt
 		Expect(stamped.IsZero()).To(BeFalse())
 
 		_, _ = rec.Write([]byte("a later chunk"))
+		rec.Flush()
 		Expect(rec.firstByteAt).To(Equal(stamped),
 			"a second write must not move a timestamp that already means something")
 	})
@@ -172,13 +179,33 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
 	})
 
-	It("stamps a body write that never called WriteHeader", func() {
+	It("stamps a flushed body write that never called WriteHeader", func() {
 		// A handler may write a body without a status line, which implicitly means 200.
 		// That byte reached the client exactly as a header would have, so it has to stamp too.
 		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
 
 		_, _ = rec.Write([]byte("body first"))
+		rec.Flush()
 		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
+	})
+
+	It("does not stamp a body write net/http may only have buffered", func() {
+		// A small Write fills net/http's buffer and sends nothing; the flush after it does (review of 5188d8d).
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
+
+		_, _ = rec.Write([]byte("buffered"))
+		Expect(rec.firstByteAt.IsZero()).To(BeTrue())
+	})
+
+	It("does not stamp a flush that failed", func() {
+		// http.Flusher has no error, so a flush to a client that has gone looked like a byte it received.
+		rec := &statusRecorder{ResponseWriter: failingFlusher{httptest.NewRecorder()}, code: http.StatusOK}
+
+		rec.WriteHeader(http.StatusOK)
+		rec.Flush()
+		Expect(rec.firstByteAt.IsZero()).To(BeTrue())
+		rec.settleFirstByte()
+		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "settling must not stamp what the connection refused")
 	})
 
 	It("leaves the stamp zero when nothing was written", func() {

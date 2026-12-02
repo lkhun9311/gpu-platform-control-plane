@@ -143,23 +143,16 @@ func clientCall(url string) clientTimes {
 	return clientTimes{firstByte: firstByteAt.Sub(start), total: total}
 }
 
-// slowFirstWriter holds the first byte that would reach the socket, as a slow client connection does.
+// slowFirstWriter holds the first flush, which is what puts bytes on the socket, as a slow client connection does.
 //
-// Both Write and Flush are held, because whichever comes first is what puts the status line on the wire.
+// Write is left fast on purpose: a small Write only fills net/http's buffer, so a stamp taken after it would miss the slow socket, and this fixture must catch that.
 type slowFirstWriter struct {
 	http.ResponseWriter
 	once sync.Once
 }
 
-func (w *slowFirstWriter) hold() { w.once.Do(func() { time.Sleep(injectedDelay) }) }
-
-func (w *slowFirstWriter) Write(b []byte) (int, error) {
-	w.hold()
-	return w.ResponseWriter.Write(b)
-}
-
 func (w *slowFirstWriter) Flush() {
-	w.hold()
+	w.once.Do(func() { time.Sleep(injectedDelay) })
 	w.ResponseWriter.(http.Flusher).Flush()
 }
 

@@ -266,10 +266,11 @@ type statusRecorder struct {
 	answered bool
 	// firstByteAt is when the first byte reached the CLIENT, and the zero value means none ever did.
 	//
-	// It is stamped after the first Write or Flush returned without error, not before the call (issue #709).
-	// net/http sends nothing on WriteHeader; the status line goes out with the first flush or body write, so stamping the header call reported a first byte the client had not been sent, and a slow client socket was invisible.
-	// ReverseProxy flushes right after WriteHeader and after every body write here (FlushInterval -1), so for a proxied response the stamp follows the bytes leaving for the socket.
-	// A gateway-authored error envelope is written without a flush, so its bytes may sit in net/http's buffer until the handler returns a moment later; that is the remaining slack.
+	// It is stamped after the first flush that returned no error, not before the header or body was attempted (issue #709).
+	// net/http sends nothing on WriteHeader, and a small Write only fills its buffer; the bytes reach the socket on a flush, so stamping either call reported a first byte the client had not been sent, and a slow client socket was invisible.
+	// ReverseProxy flushes right after WriteHeader and after every body write here (FlushInterval -1), so a proxied response is stamped as its first bytes leave for the socket.
+	// A response never flushed, such as a gateway-authored error envelope, goes out when the handler returns, and settleFirstByte stamps it then.
+	// An informational status is the one exception, because net/http writes and flushes it inside WriteHeader.
 	//
 	// It is recorded here rather than in attemptWriter because attemptWriter is per-attempt and suppresses a
 	// failed one entirely: WriteHeader and Write both return without forwarding while another candidate
@@ -282,7 +283,7 @@ type statusRecorder struct {
 	// docs/02_CONTROL_PLANE_API.md:75 advertises ttftP95Ms, and nothing here measures it; what this
 	// supports is the weaker, true statement that nothing had reached the client before this instant.
 	firstByteAt time.Time
-	// writeFailed records a body write that returned an error, so settleFirstByte does not stamp a response the client never got.
+	// writeFailed records a body write or flush that returned an error, so settleFirstByte does not stamp a response the client never got.
 	writeFailed bool
 	// onFirstBody runs once, when the first byte of response BODY reaches the client.
 	//
@@ -340,10 +341,7 @@ func (rec *statusRecorder) settleFirstByte() {
 func (rec *statusRecorder) Write(b []byte) (int, error) {
 	rec.answered = true
 	n, err := rec.ResponseWriter.Write(b)
-	// A failed write is not a byte the client got, so only a write that returned no error stamps.
-	if n > 0 && err == nil {
-		rec.markFirstByte()
-	}
+	// A Write is not stamped even when it succeeds, because net/http may only have buffered it; the flush after it is what sends it.
 	if err != nil {
 		rec.writeFailed = true
 	}
@@ -369,13 +367,17 @@ func (rec *statusRecorder) Write(b []byte) (int, error) {
 // Without this, the wrapper fails the http.Flusher check that ReverseProxy makes before streaming, and the proxy silently buffers regardless of FlushInterval.
 //
 // Wrapping the writer would kill streaming on its own.
+//
+// The flush goes through http.ResponseController so its error is seen: http.Flusher has none, and a flush to a client that has gone would otherwise be stamped as a byte it received.
 func (rec *statusRecorder) Flush() {
-	if f, ok := rec.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+	switch err := http.NewResponseController(rec.ResponseWriter).Flush(); {
+	case err == nil:
 		// A flush after WriteHeader is what puts the status line on the wire, so it is a first byte even with no body yet.
 		if rec.answered {
 			rec.markFirstByte()
 		}
+	case !errors.Is(err, http.ErrNotSupported):
+		rec.writeFailed = true
 	}
 	if rec.onFlush != nil {
 		rec.onFlush()
