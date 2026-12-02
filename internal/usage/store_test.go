@@ -212,7 +212,8 @@ func TestHandlerRefusesOutOfRangeBounds(t *testing.T) {
 	}
 }
 
-// A writer stuck on the store does not hold the exit, and the records it still had queued are counted lost.
+// A writer stuck on the store does not hold the exit, and both the batch it holds and the queue behind it are counted
+// lost.
 // Mutation that turns this red: wait for Close without a bound.
 func TestRecorderCloseWithinIsBounded(t *testing.T) {
 	block := make(chan struct{})
@@ -230,7 +231,7 @@ func TestRecorderCloseWithinIsBounded(t *testing.T) {
 	if waited := time.Since(start); waited > time.Second {
 		t.Fatalf("CloseWithin waited %s", waited)
 	}
-	if r.Lost() != 1 {
-		t.Fatalf("lost %d, want the 1 record still queued", r.Lost())
+	if r.Lost() != 2 {
+		t.Fatalf("lost %d, want 2: one in the unconfirmed batch and one queued", r.Lost())
 	}
 }

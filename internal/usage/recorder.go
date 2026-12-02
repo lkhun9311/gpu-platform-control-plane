@@ -42,6 +42,8 @@ type Recorder struct {
 	mu      sync.RWMutex
 	closed  bool
 	lost    atomic.Int64
+	// writing is the size of the batch the writer holds and has not confirmed, which a bounded close must count too.
+	writing atomic.Int64
 	// onWritten sees every record the store accepted as new, so the metrics count exactly what the ledger holds.
 	onWritten func(Record)
 	// onError sees each failed write, so the operator hears of it.
@@ -98,7 +100,8 @@ func (r *Recorder) Close() {
 
 // CloseWithin is Close bounded by d, and reports false when the writer had not finished by then.
 // The Pod is killed soon after shutdown, so a writer stuck on a locked database must not hold the exit past it.
-// The records still queued are counted lost before it returns, so the exit can say how many.
+// The records still queued, and the batch being written that has not been confirmed, are counted lost before it
+// returns, so the exit can say how many may be missing.
 func (r *Recorder) CloseWithin(d time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
@@ -109,7 +112,7 @@ func (r *Recorder) CloseWithin(d time.Duration) bool {
 	case <-done:
 		return true
 	case <-time.After(d):
-		r.lost.Add(int64(len(r.ch)))
+		r.lost.Add(int64(len(r.ch)) + r.writing.Load())
 		return false
 	}
 }
@@ -130,7 +133,9 @@ func (r *Recorder) run() {
 				break drain
 			}
 		}
+		r.writing.Store(int64(len(batch)))
 		r.write(batch)
+		r.writing.Store(0)
 	}
 }
 
