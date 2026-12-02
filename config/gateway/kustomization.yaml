@@ -23,7 +23,7 @@ resources:
 # ci.yml is written to update exactly this field in both kustomizations in one commit, so the operator and
 # the gateway can never be pinned from different builds.
 images:
-- digest: sha256:a3eca3aecd7f56c9cc953c11930aa5f9248f291ed59f43278284cde7e4a7627e
+- digest: sha256:8d2bb5fb2f7b647812de034cbebec7ebea10991d2303bef2622e5afcabaa467b
   name: gateway
   newName: 007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway
 apiVersion: kustomize.config.k8s.io/v1beta1
