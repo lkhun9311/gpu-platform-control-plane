@@ -467,8 +467,8 @@
   },
   {
    "type": "timeseries",
-   "title": "End-to-end request duration p99 and p50",
-   "description": "Whole-request duration, observed when the handler returns, over requests handed to a backend. For a stream it runs until the stream closes, so it is dominated by output length and is neither TTFB nor TTFT. Both quantiles, because a p99 alone cannot say whether a spike hit every request or only the tail.",
+   "title": "Gateway entry to handler return p99 and p50",
+   "description": "Seconds from the gateway handler's entry to its return, over requests handed to a backend. It starts before authentication, the policy lookup, the rate-limit decision, the body read and routing (issue #709; before that it started at admission), and it ends when the handler returns, which for a stream is when the stream closed. So for a stream it is dominated by output length and is neither TTFB nor TTFT. It starts after net/http has read the request headers, so a client waits a little longer than this. Both quantiles, because a p99 alone cannot say whether a spike hit every request or only the tail.",
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"
@@ -528,8 +528,8 @@
   },
   {
    "type": "timeseries",
-   "title": "Gateway time to first byte (TTFB) p99 and p50, not TTFT",
-   "description": "Time until the first response byte reached the client, over requests that produced one, including the 502 and 504 the gateway wrote itself. On a stream the status line and headers come before the first token, so this is a lower bound on TTFT and is not TTFT. TPOT is not measured by the gateway and has no panel.",
+   "title": "Gateway entry to first client flush p99 and p50 (TTFB, not TTFT)",
+   "description": "Seconds from the gateway handler's entry to the first flush to the client that returned without error (or just before the handler returns, for a response never flushed), over requests that produced one, including the 502 and 504 the gateway wrote itself. Issue #709 moved both ends: it used to start at admission and stamp the status line before it was sent. On a stream the status line and headers are flushed before the first token, so this is a lower bound on TTFT and is not TTFT. TPOT is not measured by the gateway and has no panel.",
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"
@@ -677,6 +677,34 @@
     {
      "expr": "sum by (job) (up{job=~\".*gateway-metrics.*\"})",
      "legendFormat": "{{job}}",
+     "refId": "A"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "title": "Time before the hand-off to a backend, p99 by stage",
+   "description": "pre_proxy_seconds, one series per step the gateway takes before it hands a request to a backend: auth (the API key Secret read), policy (the GPUQuotaPolicy list), rate_limit (the local bucket or the Redis call), body (reading and parsing the request), request_record (only when requests are recorded), backend_lookup (the InferenceDeployment lookup) and routing (the routing policy and the attempt cap). A stage is observed whenever it ran, refusals included. Admission is not a stage here: its hold is admission_wait_seconds. These steps are inside both latency panels above, and this is where a slow one shows which it was.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${datasource}"
+   },
+   "gridPos": {
+    "h": 6,
+    "w": 12,
+    "x": 0,
+    "y": 64
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "no series: no request reached the gateway, or the gateway is not scraped"
+    }
+   },
+   "targets": [
+    {
+     "expr": "histogram_quantile(0.99, sum by (stage, le) (rate(gpuaas_gateway_pre_proxy_seconds_bucket[2m])))",
+     "legendFormat": "{{stage}} p99",
      "refId": "A"
     }
    ]

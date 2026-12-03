@@ -212,6 +212,11 @@ M5 adds the guard series (`gpuaas_gateway_admission_decisions_total`, backend pr
 Every series this component exposes carries the `gpuaas_gateway_` prefix (`internal/gateway/metrics.go`); this
 line named it `admission_guard_decisions_total`, which matches nothing a scrape would return.
 
+`request_duration_seconds` and `time_to_first_byte_seconds` start at the handler's entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing, and the first byte is stamped after the first flush to the client returned without error, or just before the handler returns for a response never flushed (issue #709); before that both started at admission.
+The first byte is gateway-side: a flush that returned means the bytes left for the client's socket, not that the client read them, and for a response never flushed it is an estimate taken at the handler's return.
+Both metric names were kept across this change rather than versioned, so a panel or alert spanning it sees a step up by the pre-proxy time; compare only windows on one side of the deploy.
+Each of those earlier steps is observed on its own in `gpuaas_gateway_pre_proxy_seconds{stage}`, with `stage` one of `auth`, `policy`, `rate_limit`, `body`, `request_record`, `backend_lookup` and `routing`; admission's hold is `admission_wait_seconds`.
+
 A response that had started and then ended before its upstream finished it is counted in `gpuaas_gateway_responses_cut_short_total{tenant,model,cause}`, with `cause` one of `upstream_aborted`, `client_gone` or `idle_timeout`, and the request record's done line carries the same value as `cutShort` (`internal/gateway/cutshort.go`).
 `requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.

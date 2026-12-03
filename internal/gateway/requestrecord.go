@@ -339,8 +339,11 @@ type codeWriter struct {
 }
 
 func (c *codeWriter) WriteHeader(code int) {
-	c.code = code
-	c.wrote = true
+	// A 1xx is followed by the final status, so it is neither the done line's status nor proof the request was answered.
+	if !informational(code) {
+		c.code = code
+		c.wrote = true
+	}
 	c.ResponseWriter.WriteHeader(code)
 }
 
@@ -354,6 +357,9 @@ func (c *codeWriter) Flush() {
 		f.Flush()
 	}
 }
+
+// FlushError passes a failed flush back up, so the first-byte stamp above this writer can tell a flush that reached the client from one that did not.
+func (c *codeWriter) FlushError() error { return http.NewResponseController(c.ResponseWriter).Flush() }
 
 func (c *codeWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
