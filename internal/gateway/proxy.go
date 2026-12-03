@@ -373,15 +373,16 @@ func (rec *statusRecorder) Write(b []byte) (int, error) {
 func (rec *statusRecorder) Flush() {
 	switch err := http.NewResponseController(rec.ResponseWriter).Flush(); {
 	case err == nil:
-		// A flush after WriteHeader is what puts the status line on the wire, so it is a first byte even with no body yet.
-		if rec.answered {
-			rec.markFirstByte()
+		// A flush puts the status line on the wire, so it is a first byte even with no body yet.
+		// A flush before any WriteHeader or Write sends net/http's implicit 200, which is an answer like any other (review of #739).
+		rec.answered = true
+		rec.markFirstByte()
+		// Only a flush that succeeded tells the request record that content left, because a failed one delivered none.
+		if rec.onFlush != nil {
+			rec.onFlush()
 		}
 	case !errors.Is(err, http.ErrNotSupported):
 		rec.writeFailed = true
-	}
-	if rec.onFlush != nil {
-		rec.onFlush()
 	}
 }
 

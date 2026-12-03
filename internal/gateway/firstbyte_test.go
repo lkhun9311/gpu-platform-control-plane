@@ -208,6 +208,26 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "settling must not stamp what the connection refused")
 	})
 
+	It("records the implicit 200 a bare flush sends", func() {
+		// net/http answers a flush before any WriteHeader or Write with an implicit 200, so the client got a status line (review of #739, item 4).
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
+
+		rec.Flush()
+		Expect(rec.answered).To(BeTrue(), "the implicit 200 reached the client but the recorder still says nothing did")
+		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
+	})
+
+	It("does not run the flush hook after a flush that failed", func() {
+		// The hook stamps the request record's first content, and a failed flush delivered none (review of #739, item 6).
+		var hooked bool
+		rec := &statusRecorder{ResponseWriter: failingFlusher{httptest.NewRecorder()}, code: http.StatusOK,
+			onFlush: func() { hooked = true }}
+
+		rec.WriteHeader(http.StatusOK)
+		rec.Flush()
+		Expect(hooked).To(BeFalse(), "a failed flush was reported to the request record as delivered content")
+	})
+
 	It("leaves the stamp zero when nothing was written", func() {
 		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue(),
