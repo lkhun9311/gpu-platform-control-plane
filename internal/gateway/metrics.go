@@ -156,12 +156,13 @@ var (
 	// A stage is observed whenever it ran, including when it refused the request, because a slow refusal is still time the client waited.
 	// Admission is left out on purpose: admission_wait_seconds already covers it, and a hold there would otherwise be counted twice.
 	// There is no tenant label, because the auth stage runs before a tenant is known and a stage's cost is the gateway's, not the tenant's.
-	// The buckets start at half a millisecond because the in-memory stages normally finish in microseconds, and stop at 5s where an apiserver or Redis call has long since timed out.
+	// The buckets start at half a millisecond because the in-memory stages normally finish in microseconds.
+	// They run to 60s because the body stage is bounded only by the API server's ReadTimeout (apiReadTimeout in cmd/gateway), and a slow upload past a 5s top bucket fell into +Inf (review of #739).
 	preProxy = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "pre_proxy_seconds",
 			Help:    "Seconds each step before the hand-off to a backend took, by stage: auth, policy, rate_limit, body, request_record, backend_lookup, routing.",
-			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
 		},
 		[]string{"stage"},
 	)

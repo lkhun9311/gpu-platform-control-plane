@@ -213,6 +213,28 @@ var _ = Describe("gateway latency intervals", func() {
 			"the delay belongs to the policy stage alone, not to a stage before or after it")
 	})
 
+	It("keeps a body read the server still allows inside a finite pre-proxy bucket", func() {
+		// cmd/gateway's apiReadTimeout lets a request body take up to 60s, so the body stage can run that long (review of #739, item 8).
+		// A top bucket below it folds every slow upload into +Inf, where no quantile can say how slow.
+		const bodyReadBound = 60 * time.Second
+		preProxy.WithLabelValues(stageBody).Observe(bodyReadBound.Seconds())
+		families, err := metrics.Registry.Gather()
+		Expect(err).NotTo(HaveOccurred())
+		var top float64
+		for _, f := range families {
+			if f.GetName() != "gpuaas_gateway_pre_proxy_seconds" {
+				continue
+			}
+			for _, m := range f.GetMetric() {
+				for _, b := range m.GetHistogram().GetBucket() {
+					top = max(top, b.GetUpperBound())
+				}
+			}
+		}
+		Expect(top).To(BeNumerically(">=", bodyReadBound.Seconds()),
+			"the slowest body read the server allows lands only in +Inf")
+	})
+
 	It("never reports a first byte later than the request's end", func() {
 		// A response never flushed is stamped as the handler returns, and the duration ends there too.
 		// Reading the clock twice put that stamp after the duration's end, so the first byte came out later than the whole request (review of #739, item 5).
