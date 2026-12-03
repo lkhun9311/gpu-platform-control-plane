@@ -339,8 +339,11 @@ type codeWriter struct {
 }
 
 func (c *codeWriter) WriteHeader(code int) {
-	c.code = code
-	c.wrote = true
+	// A 1xx is followed by the final status, so it is neither the done line's status nor proof the request was answered.
+	if !informational(code) {
+		c.code = code
+		c.wrote = true
+	}
 	c.ResponseWriter.WriteHeader(code)
 }
 

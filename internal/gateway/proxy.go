@@ -302,13 +302,14 @@ type statusRecorder struct {
 
 // WriteHeader records the status code and forwards it to the wrapped writer.
 func (rec *statusRecorder) WriteHeader(c int) {
-	rec.code = c
-	rec.answered = true
 	rec.ResponseWriter.WriteHeader(c)
-	// An informational status such as 103 is the exception: net/http writes and flushes it at once, so it is a byte the client got.
-	// 101 is left out because net/http sends it on the final-header path, buffered like any other.
-	if c >= 100 && c < 200 && c != http.StatusSwitchingProtocols {
+	if informational(c) {
+		// net/http writes and flushes an informational status such as 103 at once, so it is a byte the client got.
+		// It is not the answer, though: a final status follows it, and recording 103 as the code would publish a request that later failed as a 103 (review of #739).
 		rec.markFirstByte()
+	} else {
+		rec.code = c
+		rec.answered = true
 	}
 	if rec.onActivity != nil {
 		rec.onActivity()
@@ -866,6 +867,10 @@ func (a *attemptWriter) promote() {
 }
 
 func (a *attemptWriter) WriteHeader(c int) {
+	if informational(c) {
+		a.writeInformational(c)
+		return
+	}
 	if a.failed && a.suppress {
 		a.heldCode = c
 		return
@@ -873,6 +878,30 @@ func (a *attemptWriter) WriteHeader(c int) {
 	a.promote()
 	a.wrote = true
 	a.ResponseWriter.WriteHeader(c)
+}
+
+// informational reports a 1xx status net/http sends ahead of the final one.
+//
+// 101 is excluded because it is the final status of a protocol switch, sent on the final-header path.
+func informational(c int) bool {
+	return c >= 100 && c < 200 && c != http.StatusSwitchingProtocols
+}
+
+// writeInformational forwards a 1xx without committing the attempt.
+//
+// A 1xx is not the answer, so latching wrote on it dropped the held error of an attempt that failed after a 103, and net/http then sent the client an empty 200 (review of #739).
+// Its headers go out with it and are then taken back off the real map.
+// ReverseProxy clears only the map it was handed, and committing used to hand it the scratch map while the 103's Link header stayed on the real one and reached the final response.
+func (a *attemptWriter) writeInformational(c int) {
+	if a.failed && a.suppress {
+		return
+	}
+	real := a.ResponseWriter.Header()
+	kept := real.Clone()
+	maps.Copy(real, a.scratch)
+	a.ResponseWriter.WriteHeader(c)
+	clear(real)
+	maps.Copy(real, kept)
 }
 
 func (a *attemptWriter) Write(b []byte) (int, error) {
