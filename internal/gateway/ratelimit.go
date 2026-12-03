@@ -22,6 +22,9 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	// Prefer Google's vetted token-bucket limiter over a hand-rolled one (design spec Components section).
 	"golang.org/x/time/rate"
 
@@ -127,7 +130,8 @@ func newBucketRegistry() *bucketRegistry {
 func (b *bucketRegistry) configured() bool { return b != nil }
 
 // Decide is Reserve as a RateLimiter; the memory store always decides, so it never returns an error.
-func (b *bucketRegistry) Decide(_ context.Context, tenant string, rl *platformv1.GPUQuotaRateLimit) (bool, time.Duration, error) {
+func (b *bucketRegistry) Decide(ctx context.Context, tenant string, rl *platformv1.GPUQuotaRateLimit) (bool, time.Duration, error) {
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("ratelimit.store", "memory"), attribute.String("ratelimit.decided_by", "local"))
 	ok, wait := b.Reserve(tenant, rl)
 	return ok, wait, nil
 }

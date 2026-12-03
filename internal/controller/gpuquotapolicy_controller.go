@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -422,7 +424,8 @@ func (r *GPUQuotaPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&kueuev1beta1.ClusterQueue{}).
 		Owns(&kueuev1beta1.LocalQueue{}).
 		Named("gpuquotapolicy").
-		Complete(r)
+		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
+		Complete(tracing.Reconciler("gpuquotapolicy", r, nil))
 }
 
 // ensureNamespaceEnforced stamps the guard's selector label on the policy's target namespace.

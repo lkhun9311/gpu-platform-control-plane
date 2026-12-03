@@ -32,6 +32,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -162,6 +165,11 @@ type Server struct {
 	routingConfig RoutingConfig
 	router        *router
 	routerOnce    sync.Once
+	// TracerProvider is where the gateway's spans go; nil means the global provider, which is a no-op unless tracing.Setup installed an exporter.
+	TracerProvider trace.TracerProvider
+	// TrustClientTraceContext makes a caller's traceparent the parent of the request span.
+	// Off by default, because the header arrives before authentication: an untrusted caller's request starts a new trace linked to its own (review of #741).
+	TrustClientTraceContext bool
 }
 
 // SetRoutingConfig replaces the registered routing sizes; it must be called before the first request.
@@ -523,7 +531,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Deferred first, so it runs last: after the request record's done line and every other deferred step, which is as close to the handler's return as the handler can observe.
 	lat := &returnLatency{entry: entry}
 	defer lat.observe()
-	ctx := r.Context()
+	// The root span is opened before anything else so every step below is its child.
+	rs, w := s.startRequestSpan(w, r)
+	defer rs.finish()
+	ctx, span := rs.ctx, rs.span
 	tr, w := s.startTrace(w)
 	defer tr.finish()
 
@@ -544,11 +555,12 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-Id", rid)
 	r.Header.Set("X-Request-Id", rid)
 	tr.identify(rid)
+	span.SetAttributes(boundedString("gateway.request_id", rid))
 
 	// 2. Resolve the API key to a tenant.
-	began := time.Now()
-	tenant, ok, err := s.resolveTenant(ctx, r)
-	observeStage(stageAuth, began)
+	st := rs.stage(stageAuth)
+	tenant, ok, err := s.resolveTenant(st.ctx, r)
+	st.endWith(err)
 	if err != nil {
 		// 503, not 401.
 		// The gateway could not establish whether this key is valid, and answering Unauthorized asserts
@@ -565,15 +577,16 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tr.tenant(tenant)
+	span.SetAttributes(boundedString("gateway.tenant", tenant))
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
 	// errors.Is separates "no policy" (an ordinary outcome) from a broken read.
 	//
 	// Conflating them would show an apiserver outage as a 403 and send operators hunting through policy config.
-	began = time.Now()
-	policy, err := s.policyForTenant(ctx, tenant)
-	observeStage(stagePolicy, began)
+	st = rs.stage(stagePolicy)
+	policy, err := s.policyForTenant(st.ctx, tenant)
+	st.endWith(err, ErrNoPolicy)
 	if errors.Is(err, ErrNoPolicy) {
 		s.fail(w, tenant, "", http.StatusForbidden)
 		return
@@ -598,9 +611,11 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, tenant, "", http.StatusServiceUnavailable)
 		return
 	}
-	began = time.Now()
-	ok, wait, err := limiter.Decide(ctx, tenant, policy.Spec.RateLimit)
-	observeStage(stageRateLimit, began)
+	st = rs.stage(stageRateLimit)
+	// The limiter annotates this span itself with which store decided and, for Redis, the breaker's state.
+	ok, wait, err := limiter.Decide(st.ctx, tenant, policy.Spec.RateLimit)
+	st.span.SetAttributes(attribute.Bool("ratelimit.allowed", ok))
+	st.endWith(err)
 	if err != nil {
 		// 503, not 429, for the same reason as an uninstalled limiter: nobody measured this tenant over its budget.
 		// Retry-After is a second, the breaker's cooldown, after which the replica asks Redis again.
@@ -626,9 +641,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Malformed JSON, a missing model, and an oversized body all land here.
 	//
 	// All three are the client's to fix.
-	began = time.Now()
+	st = rs.stage(stageBody)
 	body, meta, err := readRequestMeta(r, s.enforceBenchmarkProfile)
-	observeStage(stageBody, began)
+	st.end()
 	if err != nil {
 		// A shape refusal is answered 422 rather than 400, because the body parsed: telling the caller their
 		// JSON is malformed sends them after a syntax bug that is not there. internal/bench/report.go reads
@@ -667,7 +682,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	r.Body, _ = r.GetBody()
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
-	began = time.Now()
+	began := time.Now()
 	err = tr.arrived()
 	tr.observeRecordStage(began)
 	if err != nil {
@@ -677,9 +692,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. Resolve the model to a backend.
-	began = time.Now()
-	targets, err := s.resolveBackend(ctx, policy, meta.Model)
-	observeStage(stageBackendLookup, began)
+	span.SetAttributes(boundedString("gateway.model", meta.Model))
+	st = rs.stage(stageBackendLookup)
+	targets, err := s.resolveBackend(st.ctx, policy, meta.Model)
+	st.endWith(err, ErrNoRoute)
 	if errors.Is(err, ErrNoRoute) {
 		// An ordinary "no such model" outcome, so Info rather than Error.
 		//
@@ -716,7 +732,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// A routing policy chooses the head before anything else looks at the list, so admission, priority binding and the
 	// attempt cap all see the backend the request will actually be sent to first. routingPolicyFor returns none when
 	// any candidate is HoldCap, so the HoldCap step below is unchanged wherever it can matter.
-	began = time.Now()
+	st = rs.stage(stageRouting)
 	targets, routed := s.route(w, targets, tenant, meta.Model, body)
 	// Released on every way out, refused requests included: an outstanding count that a refusal left raised would
 	// steer every later request away from a backend that is doing nothing.
@@ -724,7 +740,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// HoldCap backends are taken out of the tail before the cap, so the attempts the cap allows go to backends a fallback may enter.
 	// Capping first would spend the second attempt on a HoldCap backend that is then dropped, and a plain backend after it would never be tried.
 	targets = capBackendAttempts(holdCapTargets(targets))
-	observeStage(stageRouting, began)
+	routingAttributes(st.span, targets)
+	st.end()
 
 	// 7. Admission control: decide whether the request may proceed.
 	//
@@ -751,7 +768,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The hold itself is observed on its own as admission_wait_seconds, timed from here.
 	start := time.Now()
 	tr.deciding(start)
-	res, admit, reason := decideAdmission(ctx, admitter, meta, targets, tenant, tier)
+	ad := rs.child(spanAdmission, "admission", attribute.String("admission.mode", string(mode)), attribute.String("admission.tier", tier))
+	res, admit, reason := decideAdmission(ad.ctx, admitter, meta, targets, tenant, tier)
+	ad.span.SetAttributes(attribute.Bool("admission.admitted", admit), attribute.String("admission.reason", reason))
+	ad.end()
 	admissionOutcome := "admit"
 	if !admit {
 		admissionOutcome = "refuse"
@@ -802,7 +822,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The attempt runs under its own context so the idle bound can end it; cancelling it closes the upstream
 	// connection, the body copy fails, and every deferred release runs as for any other upstream failure.
 	clientCtx := r.Context()
-	attemptCtx, cancelAttempt := context.WithCancel(clientCtx)
+	// Derived from ctx rather than from the client's context directly, so the upstream span is a child of the request span.
+	// ctx is itself derived from the client's context, so a client that leaves still cancels the attempt.
+	attemptCtx, cancelAttempt := context.WithCancel(ctx)
 	defer cancelAttempt()
 	r = r.WithContext(attemptCtx)
 	// Logged, because the client then sees its stream end with the 200 it already had, and nothing else says why.
@@ -851,7 +873,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The panic is caught here, the bookkeeping runs, and it is raised again at the end so the client still sees an
 	// aborted connection rather than a clean end that would pass a truncated answer off as whole.
 	cut := cutShortCause(func() {
-		advanced = tryBackendsObserved(rec, r, urls, s.sharedTransport(), func(code int, final bool) {
+		advanced = tryBackendsObserved(rec, r, urls, tracedTransport{base: s.sharedTransport(), tracer: s.tracer()}, func(code int, final bool) {
 			upstreamErrors.WithLabelValues(tenant, meta.Model).Inc()
 			lastFailure = code
 			if final {
@@ -861,6 +883,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}, clientCtx, &idleExpired)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
+	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	tr.outcome(rec.code, rec.answered)

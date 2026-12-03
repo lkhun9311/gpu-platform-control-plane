@@ -25,10 +25,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/redis/go-redis/v9"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 )
 
 // RedisFailurePolicy is what the shared limiter does with a request while Redis cannot answer.
@@ -217,7 +221,11 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 		return true, 0, nil
 	}
 	gen, open := l.admit()
+	// The span is the gateway's rate_limit stage, so a slow or refused decision says which store made it and whether the breaker had already given up on Redis.
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(attribute.String("ratelimit.store", "redis"), attribute.Bool("ratelimit.breaker_open", open))
 	if open {
+		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
 		return l.degraded(tenant, rl)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, l.timeout)
@@ -233,16 +241,29 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 		}
 		redisErrors.Inc()
 		l.trip(ctx, gen, err)
+		// The kind only, because a Redis error names the store's address (review of #741).
+		span.SetAttributes(attribute.String("error.type", tracing.ErrorType(err)))
+		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
 		return l.degraded(tenant, rl)
 	}
 	if len(res) != 2 {
 		// Only a different script could answer this, so it is a fault in this binary and is treated as Redis failing.
 		redisErrors.Inc()
 		l.trip(ctx, gen, fmt.Errorf("token bucket script returned %d values, want 2", len(res)))
+		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
 		return l.degraded(tenant, rl)
 	}
 	l.answered(ctx, gen)
+	span.SetAttributes(attribute.String("ratelimit.decided_by", "redis"))
 	return res[0] == 1, time.Duration(res[1]) * time.Microsecond, nil
+}
+
+// decidedWithoutRedis names what decides while Redis cannot: the replica's own bucket under local, or nothing under closed.
+func (l *redisLimiter) decidedWithoutRedis() string {
+	if l.policy == RedisFailureLocal {
+		return "local_fallback"
+	}
+	return "refused_closed"
 }
 
 // degraded decides without Redis, by the failure policy.

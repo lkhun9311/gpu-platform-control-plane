@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
+
 	"github.com/go-logr/logr"
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
@@ -74,7 +76,11 @@ const (
 	// shutdownGrace bounds how long in-flight requests are given after a signal.
 	// It sits under the 30s terminationGracePeriodSeconds config/gateway/deployment.yaml sets, so the decision
 	// to cut a request belongs to this program rather than to the kubelet's SIGKILL; a test pins the two.
-	shutdownGrace                   = 25 * time.Second
+	shutdownGrace = 25 * time.Second
+	// exitBudget is the one deadline every step after the drain shares, such as flushing traces.
+	// One deadline rather than a timeout per step, because per-step timeouts add up: a 5s trace flush after a multi-second usage drain ran past the pod's grace (review of #741).
+	// It fits in the 5s between shutdownGrace and the pod's 30s terminationGracePeriodSeconds with half a second left for the process to exit; a test pins it.
+	exitBudget                      = 4500 * time.Millisecond
 	defaultAdmissionKVScrapeTimeout = 1 * time.Second
 	// apiReadHeaderTimeout ends a connection whose request line and headers have not arrived, so a client that
 	// opens connections and trickles bytes cannot hold goroutines and file descriptors without ever sending a request.
@@ -117,6 +123,8 @@ func main() {
 		enforceBenchmarkProfile bool
 		// bindPriority reorders traffic on a priority-scheduling engine, so it too stays off unless asked for.
 		bindPriority bool
+		// trustClientTraceContext lets a caller's traceparent parent the gateway's span; the header arrives before authentication, so it stays off unless every caller is trusted.
+		trustClientTraceContext bool
 		// requestRecordPath is empty by default, and an empty path records nothing.
 		requestRecordPath string
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
@@ -184,6 +192,10 @@ func main() {
 	flag.BoolVar(&bindPriority, "bind-priority", false,
 		"write the tenant tier's engine priority into every forwarded request (premium 0, standard 1), overwriting "+
 			"any priority the caller sent. Only meaningful for an engine started with --scheduling-policy=priority.")
+	flag.BoolVar(&trustClientTraceContext, "trust-client-trace-context", false,
+		"make a caller's W3C traceparent the parent of the gateway's request span and pass it to the engine. Off by default: "+
+			"the header arrives before authentication, so an untrusted caller's request starts a new trace linked to its own, "+
+			"and its traceparent, tracestate and baggage are dropped before the engine. Turn it on only behind a proxy or mesh that sets the header itself.")
 	flag.StringVar(&requestRecordPath, "request-record-path", "",
 		"append the gateway's per-request record (arrival, decision, forward, release, first content) to this file "+
 			"as JSON lines. For the benchmark only: each arrival is synced to disk before admission, which costs "+
@@ -304,9 +316,10 @@ func main() {
 	}
 
 	s := &gateway.Server{
-		Client:       cl,
-		Namespace:    namespace,
-		APIKeySecret: apiKeySecret,
+		Client:                  cl,
+		Namespace:               namespace,
+		APIKeySecret:            apiKeySecret,
+		TrustClientTraceContext: trustClientTraceContext,
 	}
 	if err := s.SetRoutingConfig(routing); err != nil {
 		log.Error(err, "configure routing")
@@ -390,6 +403,13 @@ func main() {
 	// — some of them streaming for minutes — was cut at whatever byte it had reached, and the client saw a
 	// truncated response rather than a refused one.
 	// On a gateway whose whole job is proxying long generations that is the failure mode most worth having.
+	// Off unless OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set (issue #717).
+	// Installed before the server starts, so the first request already has a tracer to report to.
+	shutdownTracing, err := tracing.Setup(ctx, "gpuaas-gateway", os.Getenv)
+	if err != nil {
+		log.Error(err, "unable to set up tracing")
+		os.Exit(1)
+	}
 	api := newAPIServer(":8080", s.Handler(), apiReadHeaderTimeout, apiReadTimeout)
 	metrics := &http.Server{Addr: ":8081", Handler: s.MetricsHandler()}
 	apiLn, err := net.Listen("tcp", api.Addr)
@@ -403,11 +423,38 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("serving", "addr", api.Addr)
-	if err := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter); err != nil {
-		log.Error(err, "serving stopped")
+	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter)
+	// A fresh context, because ctx is already cancelled by the signal that started the drain.
+	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
+	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
+	// A usage ledger drain joins this list ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
+	runExitSteps(exitCtx, exitStep{name: "flush traces", run: shutdownTracing})
+	cancel()
+	if serveErr != nil {
+		log.Error(serveErr, "serving stopped")
 		os.Exit(1)
 	}
 	log.Info("stopped serving")
+}
+
+// exitStep is one step of the exit sequence after the drain.
+type exitStep struct {
+	name string
+	run  func(context.Context) error
+}
+
+// runExitSteps runs steps in the order given, all under ctx's one deadline.
+//
+// A step that overruns leaves the steps after it an expired context rather than a budget of their own, so the sequence as a whole cannot outlast the pod's grace.
+// Each still runs, so it can do what needs no waiting and log what it dropped.
+// The logger comes from ctx, as serve's does.
+func runExitSteps(ctx context.Context, steps ...exitStep) {
+	log := logr.FromContextOrDiscard(ctx)
+	for _, st := range steps {
+		if err := st.run(ctx); err != nil {
+			log.Error(err, "exit step did not finish", "step", st.name)
+		}
+	}
 }
 
 // serve answers on both listeners until ctx ends, then drains: it returns only once in-flight requests have
