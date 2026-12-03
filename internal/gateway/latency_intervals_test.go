@@ -37,12 +37,8 @@ import (
 
 // The delay each fixture injects.
 // It is large against everything else a request does in-process, so a histogram that missed it is told apart from one that caught it by the sum alone.
+// The specs hold it only as a lower bound; every upper bound is taken from the order of events, so a loaded runner slows them without failing them (review of #739, item 9).
 const injectedDelay = 150 * time.Millisecond
-
-// clientSlack is how far a gateway stamp may trail what the client saw.
-// The client can read bytes while the gateway's flush is still returning, or before its goroutine records the stamp, so a strict bound would fail under load on correct code.
-// Half the injected delay still catches a delay counted twice.
-const clientSlack = injectedDelay / 2
 
 // handlerDone wraps a gateway handler so a spec can wait for it to return.
 // The client can finish reading before the handler observes its histograms, so reading them right after the call would race.
@@ -110,11 +106,15 @@ func (d *histogramDelta) read() (uint64, float64) {
 	return c - d.count, s - d.sum
 }
 
-// clientTimes is what a real HTTP client observed: when the first response byte arrived and when the body ended, both from the moment it started sending.
+// clientTimes is what a real HTTP client observed: when it started sending and when the first response byte arrived.
 type clientTimes struct {
+	start     time.Time
 	firstByte time.Duration
-	total     time.Duration
 }
+
+// sinceStart is the causal upper bound on any interval the gateway measured for this request, read once the handler has returned.
+// The client started before the handler's entry, and the handler had returned before this is read, so no gateway interval can exceed it.
+func (c clientTimes) sinceStart() float64 { return time.Since(c.start).Seconds() }
 
 // clientCall sends one authenticated request to a live gateway and times it the way a client would.
 func clientCall(url string) clientTimes {
@@ -130,17 +130,17 @@ func clientCall(url string) clientTimes {
 	Expect(err).NotTo(HaveOccurred())
 	req.Header.Set("Authorization", "Bearer "+testKey)
 	start := time.Now()
-	resp, err := http.DefaultClient.Do(req)
+	// A client timeout, so a gateway that never answers fails the spec instead of hanging the suite.
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	Expect(err).NotTo(HaveOccurred())
 	_, err = io.Copy(io.Discard, resp.Body)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(resp.Body.Close()).To(Succeed())
-	total := time.Since(start)
 	Expect(resp.StatusCode).To(Equal(http.StatusOK))
 	mu.Lock()
 	defer mu.Unlock()
 	Expect(firstByteAt.IsZero()).To(BeFalse())
-	return clientTimes{firstByte: firstByteAt.Sub(start), total: total}
+	return clientTimes{start: start, firstByte: firstByteAt.Sub(start)}
 }
 
 // slowFirstWriter holds the first flush, which is what puts bytes on the socket, as a slow client connection does.
@@ -193,17 +193,17 @@ var _ = Describe("gateway latency intervals", func() {
 
 		seen := clientCall(gw.URL)
 		awaitHandler(done)
+		bound := seen.sinceStart()
 
 		n, firstByte := ttfb.read()
 		Expect(n).To(Equal(uint64(1)))
 		Expect(firstByte).To(BeNumerically(">=", injectedDelay.Seconds()),
 			"the first-byte timer must start before the policy lookup, or a slow lookup is invisible to it")
-		Expect(firstByte).To(BeNumerically("<=", (seen.firstByte+clientSlack).Seconds()),
-			"the gateway cannot have written a byte much later than the client received it")
 		n, whole := duration.read()
 		Expect(n).To(Equal(uint64(1)))
 		Expect(whole).To(BeNumerically(">=", injectedDelay.Seconds()))
-		Expect(whole).To(BeNumerically("<=", (seen.total + clientSlack).Seconds()))
+		Expect(firstByte).To(BeNumerically("<=", whole), "the first byte cannot come after the request's end")
+		Expect(whole).To(BeNumerically("<=", bound), "a delay counted twice would exceed the time the request really took")
 
 		n, policyTime := policy.read()
 		Expect(n).To(Equal(uint64(1)), "the policy stage is observed once per request that reached it")
@@ -270,6 +270,7 @@ var _ = Describe("gateway latency intervals", func() {
 
 		seen := clientCall(gw.URL)
 		awaitHandler(done)
+		bound := seen.sinceStart()
 
 		n, firstByte := ttfb.read()
 		Expect(n).To(Equal(uint64(1)))
@@ -277,7 +278,7 @@ var _ = Describe("gateway latency intervals", func() {
 			"the fixture must really have held the client's first byte")
 		Expect(firstByte).To(BeNumerically(">=", injectedDelay.Seconds()),
 			"first byte is stamped after the write reached the client's connection, not before it was attempted")
-		Expect(firstByte).To(BeNumerically("<=", (seen.firstByte + clientSlack).Seconds()))
+		Expect(firstByte).To(BeNumerically("<=", bound), "a delay counted twice would exceed the time the request really took")
 
 		n, preTime := pre.read()
 		Expect(n).To(BeNumerically(">=", uint64(5)), "every pre-proxy stage ran once")
