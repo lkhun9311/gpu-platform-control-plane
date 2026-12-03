@@ -55,11 +55,18 @@ type tracedReconciler struct {
 func (t tracedReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	ctx, span := t.tracer.Start(ctx, t.name, trace.WithAttributes(
 		attribute.String("k8s.namespace.name", req.Namespace), attribute.String("k8s.object.name", req.Name)))
-	defer span.End()
+	// controller-runtime recovers a reconcile that panics, so without this the span of a panicking reconcile ended as a success (review of #741).
+	returned := false
+	defer func() {
+		if !returned {
+			span.SetStatus(codes.Error, "reconcile panicked")
+		}
+		span.End()
+	}()
 	res, err := t.inner.Reconcile(ctx, req)
+	returned = true
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		MarkFailed(span, "reconcile failed", err)
 	}
 	span.SetAttributes(attribute.Bool("reconcile.requeue", res.RequeueAfter > 0))
 	return res, err
@@ -91,8 +98,7 @@ func (c *tracedClient) start(ctx context.Context, verb string, obj client.Object
 // done closes a write's span, marking it failed when the apiserver refused the write.
 func done(span trace.Span, err error) error {
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		MarkFailed(span, "write failed", err)
 	}
 	span.End()
 	return err

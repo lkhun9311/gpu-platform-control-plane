@@ -167,6 +167,9 @@ type Server struct {
 	routerOnce    sync.Once
 	// TracerProvider is where the gateway's spans go; nil means the global provider, which is a no-op unless tracing.Setup installed an exporter.
 	TracerProvider trace.TracerProvider
+	// TrustClientTraceContext makes a caller's traceparent the parent of the request span.
+	// Off by default, because the header arrives before authentication: an untrusted caller's request starts a new trace linked to its own (review of #741).
+	TrustClientTraceContext bool
 }
 
 // SetRoutingConfig replaces the registered routing sizes; it must be called before the first request.
@@ -529,8 +532,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	lat := &returnLatency{entry: entry}
 	defer lat.observe()
 	// The root span is opened before anything else so every step below is its child.
-	ctx, span, w, finishSpan := s.startRequestSpan(w, r)
-	defer finishSpan()
+	rs, w := s.startRequestSpan(w, r)
+	defer rs.finish()
+	ctx, span := rs.ctx, rs.span
 	tr, w := s.startTrace(w)
 	defer tr.finish()
 
@@ -551,10 +555,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-Id", rid)
 	r.Header.Set("X-Request-Id", rid)
 	tr.identify(rid)
-	span.SetAttributes(attribute.String("gateway.request_id", rid))
+	span.SetAttributes(boundedString("gateway.request_id", rid))
 
 	// 2. Resolve the API key to a tenant.
-	st := s.startStage(ctx, stageAuth)
+	st := rs.stage(stageAuth)
 	tenant, ok, err := s.resolveTenant(st.ctx, r)
 	st.endWith(err)
 	if err != nil {
@@ -573,14 +577,14 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tr.tenant(tenant)
-	span.SetAttributes(attribute.String("gateway.tenant", tenant))
+	span.SetAttributes(boundedString("gateway.tenant", tenant))
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
 	// errors.Is separates "no policy" (an ordinary outcome) from a broken read.
 	//
 	// Conflating them would show an apiserver outage as a 403 and send operators hunting through policy config.
-	st = s.startStage(ctx, stagePolicy)
+	st = rs.stage(stagePolicy)
 	policy, err := s.policyForTenant(st.ctx, tenant)
 	st.endWith(err, ErrNoPolicy)
 	if errors.Is(err, ErrNoPolicy) {
@@ -607,7 +611,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, tenant, "", http.StatusServiceUnavailable)
 		return
 	}
-	st = s.startStage(ctx, stageRateLimit)
+	st = rs.stage(stageRateLimit)
 	// The limiter annotates this span itself with which store decided and, for Redis, the breaker's state.
 	ok, wait, err := limiter.Decide(st.ctx, tenant, policy.Spec.RateLimit)
 	st.span.SetAttributes(attribute.Bool("ratelimit.allowed", ok))
@@ -637,7 +641,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// Malformed JSON, a missing model, and an oversized body all land here.
 	//
 	// All three are the client's to fix.
-	st = s.startStage(ctx, stageBody)
+	st = rs.stage(stageBody)
 	body, meta, err := readRequestMeta(r, s.enforceBenchmarkProfile)
 	st.end()
 	if err != nil {
@@ -688,8 +692,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. Resolve the model to a backend.
-	span.SetAttributes(attribute.String("gateway.model", meta.Model))
-	st = s.startStage(ctx, stageBackendLookup)
+	span.SetAttributes(boundedString("gateway.model", meta.Model))
+	st = rs.stage(stageBackendLookup)
 	targets, err := s.resolveBackend(st.ctx, policy, meta.Model)
 	st.endWith(err, ErrNoRoute)
 	if errors.Is(err, ErrNoRoute) {
@@ -728,7 +732,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// A routing policy chooses the head before anything else looks at the list, so admission, priority binding and the
 	// attempt cap all see the backend the request will actually be sent to first. routingPolicyFor returns none when
 	// any candidate is HoldCap, so the HoldCap step below is unchanged wherever it can matter.
-	st = s.startStage(ctx, stageRouting)
+	st = rs.stage(stageRouting)
 	targets, routed := s.route(w, targets, tenant, meta.Model, body)
 	// Released on every way out, refused requests included: an outstanding count that a refusal left raised would
 	// steer every later request away from a backend that is doing nothing.
@@ -764,11 +768,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The hold itself is observed on its own as admission_wait_seconds, timed from here.
 	start := time.Now()
 	tr.deciding(start)
-	admissionCtx, admissionSpan := s.tracer().Start(ctx, spanAdmission,
-		trace.WithAttributes(attribute.String("admission.mode", string(mode)), attribute.String("admission.tier", tier)))
-	res, admit, reason := decideAdmission(admissionCtx, admitter, meta, targets, tenant, tier)
-	admissionSpan.SetAttributes(attribute.Bool("admission.admitted", admit), attribute.String("admission.reason", reason))
-	admissionSpan.End()
+	ad := rs.child(spanAdmission, "admission", attribute.String("admission.mode", string(mode)), attribute.String("admission.tier", tier))
+	res, admit, reason := decideAdmission(ad.ctx, admitter, meta, targets, tenant, tier)
+	ad.span.SetAttributes(attribute.Bool("admission.admitted", admit), attribute.String("admission.reason", reason))
+	ad.end()
 	admissionOutcome := "admit"
 	if !admit {
 		admissionOutcome = "refuse"
@@ -880,6 +883,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}, clientCtx, &idleExpired)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
+	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	tr.outcome(rec.code, rec.answered)

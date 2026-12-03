@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 )
 
 // RedisFailurePolicy is what the shared limiter does with a request while Redis cannot answer.
@@ -240,7 +241,8 @@ func (l *redisLimiter) Decide(ctx context.Context, tenant string, rl *platformv1
 		}
 		redisErrors.Inc()
 		l.trip(ctx, gen, err)
-		span.RecordError(err)
+		// The kind only, because a Redis error names the store's address (review of #741).
+		span.SetAttributes(attribute.String("error.type", tracing.ErrorType(err)))
 		span.SetAttributes(attribute.String("ratelimit.decided_by", l.decidedWithoutRedis()))
 		return l.degraded(tenant, rl)
 	}

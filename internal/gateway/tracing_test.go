@@ -51,6 +51,8 @@ var _ = Describe("gateway tracing", func() {
 		tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 		s := newProxyServer(upstream.URL, 6000)
 		s.TracerProvider = tp
+		// Trusted, so the root joins the caller's trace; an untrusted caller's request is a new root (tracing_boundary_test.go).
+		s.TrustClientTraceContext = true
 
 		// The caller's own trace, so the spec also proves the root span joins it rather than starting a new one.
 		const callerTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -102,7 +104,7 @@ var _ = Describe("gateway tracing", func() {
 		Expect(engineTraceparent).To(Equal("00-" + callerTrace + "-" + up.SpanID().String() + "-01"))
 	})
 
-	It("passes a caller's traceparent through untouched when tracing is off", func() {
+	It("passes a trusted caller's traceparent through untouched when tracing is off", func() {
 		var got string
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			got = r.Header.Get("Traceparent")
@@ -111,6 +113,7 @@ var _ = Describe("gateway tracing", func() {
 		defer upstream.Close()
 		s := newProxyServer(upstream.URL, 6000)
 		s.TracerProvider = noop.NewTracerProvider()
+		s.TrustClientTraceContext = true
 
 		const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 		req := authedRequest(`{"model":"` + testModel + `"}`)

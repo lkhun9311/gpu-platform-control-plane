@@ -20,21 +20,59 @@ package tracing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
-// Propagator is W3C trace context plus baggage.
+// Propagator is W3C trace context only.
 //
-// The gateway uses it directly rather than the global one, because the global default propagates nothing and a gateway whose export is off must still pass a caller's traceparent on to the engine.
-var Propagator propagation.TextMapPropagator = propagation.NewCompositeTextMapPropagator(
-	propagation.TraceContext{}, propagation.Baggage{})
+// The gateway uses it directly rather than the global one, because the global default propagates nothing and a gateway whose export is off must still pass a trusted caller's traceparent on to the engine.
+// Baggage is left out: it is arbitrary key-value data a caller chooses, and carrying it unfiltered to every engine is a channel nothing here needs (review of #741).
+var Propagator propagation.TextMapPropagator = propagation.TraceContext{}
+
+// maxAttributeValueLen is the span attribute value length limit when OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT does not set one.
+// The SDK's own default is unlimited, and several gateway attributes carry values a caller chose.
+const maxAttributeValueLen = 256
+
+// spanLimits is the SDK's limits from the environment, with a finite attribute value length when the environment leaves it unlimited.
+func spanLimits() sdktrace.SpanLimits {
+	l := sdktrace.NewSpanLimits()
+	if l.AttributeValueLengthLimit < 0 {
+		l.AttributeValueLengthLimit = maxAttributeValueLen
+	}
+	return l
+}
+
+// MarkFailed sets span's status to error with a fixed description and the error's kind, and never the error's text.
+//
+// An error's text names what it failed to reach, such as a Pod IP, a Service name or a Redis address, and a trace backend is read by more people than the gateway's log (review of #741).
+// The text stays in the log beside the request id.
+func MarkFailed(span trace.Span, what string, err error) {
+	span.SetStatus(codes.Error, what)
+	if err != nil {
+		span.SetAttributes(attribute.String("error.type", ErrorType(err)))
+	}
+}
+
+// ErrorType is a short, address-free name for err's kind.
+func ErrorType(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return fmt.Sprintf("%T", err)
+}
 
 // Enabled reports whether the environment asks for traces to be exported.
 //
@@ -74,7 +112,8 @@ func Setup(ctx context.Context, service string, getenv func(string) string) (fun
 		return nil, errors.Join(err, exp.Shutdown(ctx))
 	}
 	// The sampler is left to the SDK, which reads OTEL_TRACES_SAMPLER and defaults to parent-based always-on.
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res))
+	// Parent-based is safe at the gateway because an external caller's request is a new root there, so the gateway's root sampler decides and not the caller's sampled flag.
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res), sdktrace.WithRawSpanLimits(spanLimits()))
 	otel.SetTracerProvider(tp)
 	return tp.Shutdown, nil
 }
