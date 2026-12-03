@@ -1,0 +1,1387 @@
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:23:33Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        1312      188585           2        1266      188337
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   192857928 kB
+CommitLimit:    97876264 kB
+Committed_AS:    1650728 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:24:03Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        3849      173909           2       13405      185649
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   190101876 kB
+CommitLimit:    97876264 kB
+Committed_AS:    2606196 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:24:33Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        4319      169334           2       17510      185179
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   189622516 kB
+CommitLimit:    97876264 kB
+Committed_AS:    6377768 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:25:03Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        7060      166497          38       17607      182366
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   186743456 kB
+CommitLimit:    97876264 kB
+Committed_AS:   14007472 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:25:33Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        7475      165986          38       17702      181951
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   186316744 kB
+CommitLimit:    97876264 kB
+Committed_AS:   14401408 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:26:03Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8337      165000         101       17826      181026
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185370884 kB
+CommitLimit:    97876264 kB
+Committed_AS:   15917572 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:26:33Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8219      165117         101       17826      181143
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185490528 kB
+CommitLimit:    97876264 kB
+Committed_AS:   15917964 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:27:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8275      165062         101       17826      181088
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185434428 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16498952 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:27:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8258      165078         101       17827      181105
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185451052 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16502476 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:28:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8261      165075         101       17828      181102
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185448908 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16504864 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:28:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8213      164987         101       17964      181150
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185496504 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16504572 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:29:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8176      165024         101       17964      181187
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185535812 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16260300 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:29:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8183      165016         101       17964      181180
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185528576 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16270844 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:30:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8194      165005         101       17964      181169
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185517484 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16270792 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:30:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8205      164993         101       17964      181157
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185505508 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16271288 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:31:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8201      164997         101       17965      181161
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185509080 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16271800 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:31:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8234      164773         101       18155      181128
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185475708 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16271644 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:32:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8188      164820         101       18155      181175
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185522780 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16033548 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:32:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8200      164807         101       18156      181162
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185502388 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16348564 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:33:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8203      164804         101       18156      181160
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185507188 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16348880 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:33:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8201      164806         101       18156      181161
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185508972 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16348888 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:34:04Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8209      164798         101       18156      181153
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185499352 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16349088 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:34:34Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        8191      164816         101       18156      181172
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   185519916 kB
+CommitLimit:    97876264 kB
+Committed_AS:   16045452 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:35:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       12474      160558          73       18131      176879
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   181124440 kB
+CommitLimit:    97876264 kB
+Committed_AS:   26470564 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:35:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13461      159379         201       18323      175766
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179984392 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29139944 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:36:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13409      159427         198       18327      175820
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180040564 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29826552 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:36:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13431      159405         198       18327      175798
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180017600 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30637192 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:37:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13441      159394         198       18327      175788
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180007264 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30639992 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:37:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13446      159390         198       18328      175784
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180005316 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30640312 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:38:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13414      159422         198       18328      175816
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180034120 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30640576 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:38:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13330      159505         198       18328      175900
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180120932 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29838560 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:39:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13411      159424         198       18329      175819
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180037348 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30978208 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:39:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13427      159407         198       18329      175803
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180020496 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30985372 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:40:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13433      159401         198       18329      175797
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180016480 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30985372 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:40:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13427      159407         198       18330      175803
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180021396 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30985504 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:41:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13478      159355         198       18331      175752
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179969496 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31589752 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:41:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13510      159322         198       18331      175719
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179924884 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31602872 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:42:05Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13513      159319         198       18331      175716
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179934008 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31605316 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:42:35Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13525      159307         198       18331      175705
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179921976 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31613148 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:43:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13615      159217         198       18331      175615
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179829904 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31654092 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:43:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        5041      167986           2       18136      184702
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   189133608 kB
+CommitLimit:    97876264 kB
+Committed_AS:   11090340 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:44:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       12312      160631          73       18220      177042
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   181291080 kB
+CommitLimit:    97876264 kB
+Committed_AS:   26886560 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:44:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13868      158971          73       18324      175486
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179697728 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29360492 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:45:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13501      159338          73       18324      175853
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180073748 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29885996 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:45:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13485      159354          73       18324      175869
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180088732 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29890516 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:46:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13495      159305          73       18363      175859
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180079788 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29895632 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:46:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13488      159293          73       18382      175866
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180086912 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29890816 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:47:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13472      159308          73       18382      175881
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180101224 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29639180 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:47:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13464      159316          73       18382      175890
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180110148 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29642824 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:48:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13471      159310          73       18383      175883
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180104804 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29643228 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:48:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13471      159310          73       18383      175883
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180103608 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29643692 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:49:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13464      159316          73       18383      175890
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180110528 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29643700 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:49:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13462      159318          73       18383      175891
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180117848 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29643700 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:50:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13464      159316          73       18383      175890
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180110624 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29643700 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:50:36Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13440      159340          73       18384      175914
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180135212 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29711124 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:51:06Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13449      159330          73       18384      175905
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180126284 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29711664 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:51:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13445      159334          73       18384      175908
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180130084 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29711664 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:52:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13432      159347          73       18384      175921
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180143564 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29711664 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:52:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13434      159345          73       18384      175920
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180142080 kB
+CommitLimit:    97876264 kB
+Committed_AS:   29711976 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:53:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13461      159317          73       18385      175893
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180113740 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30156768 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:53:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13465      159313          73       18385      175889
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180110160 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30158848 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:54:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13475      159303          73       18385      175879
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180098844 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30159456 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:54:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13476      159302          73       18385      175878
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180098660 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30159588 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:55:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13499      159278          73       18386      175854
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180075344 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30490152 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:55:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13502      159275          73       18386      175852
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180070728 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30499224 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:56:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13552      159225          73       18386      175802
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180021280 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30556752 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:56:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13507      159270          73       18386      175846
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180067164 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30504060 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:57:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13510      159267          73       18386      175844
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180063944 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30504192 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:57:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13549      159227          73       18387      175805
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180029372 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31115756 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:58:07Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13563      159213          73       18387      175791
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180008356 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31143256 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:58:37Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13564      159211          73       18387      175789
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180008296 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31150852 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:59:08Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13568      159208          73       18388      175786
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   180004832 kB
+CommitLimit:    97876264 kB
+Committed_AS:   31152008 kB
++ echo
+
++ mem
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-03T03:59:38Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164       13582      159193          73       18388      175772
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752528 kB
+MemAvailable:   179990048 kB
+CommitLimit:    97876264 kB
+Committed_AS:   30494388 kB
++ echo
+
