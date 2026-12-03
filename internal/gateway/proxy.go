@@ -264,7 +264,8 @@ type statusRecorder struct {
 	// Without it those two are the same value, and a request no backend ever answered is published as a
 	// success — which is exactly what happened to every cancelled request.
 	answered bool
-	// firstByteAt is when the first byte reached the CLIENT, and the zero value means none ever did.
+	// firstByteAt is when the gateway first handed a byte to the client's connection, and the zero value means it never did.
+	// It is a gateway-side instant: a flush that returned put the bytes on the socket, and when the client read them is not observable here.
 	//
 	// It is stamped after the first flush that returned no error, not before the header or body was attempted (issue #709).
 	// net/http sends nothing on WriteHeader, and a small Write only fills its buffer; the bytes reach the socket on a flush, so stamping either call reported a first byte the client had not been sent, and a slow client socket was invisible.

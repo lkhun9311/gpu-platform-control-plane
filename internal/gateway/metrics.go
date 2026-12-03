@@ -96,7 +96,10 @@ var (
 	// nothing.
 	// See docs/superpowers/specs/2026-09-21-the-five-decisions-settled.md.
 
-	// timeToFirstByte observes how long the client waited before ANY byte of the response arrived.
+	// timeToFirstByte observes how long the gateway took to hand ANY byte of the response to the client's connection.
+	//
+	// It is gateway-side: a flush that returned means the bytes left for the socket, not that the client read them, so network time to the client is not in it (review of #739).
+	// Its end is measured for a flushed response and estimated for one never flushed, which is stamped at the handler's return because that is when net/http sends it.
 	//
 	// Both ends were moved by issue #709.
 	// It starts at the handler's entry, as requestDuration does.
@@ -143,7 +146,7 @@ var (
 	timeToFirstByte = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "time_to_first_byte_seconds",
-			Help:    "Seconds from the gateway handler's entry to the first successful flush to the client, by tenant and model; a lower bound on time-to-first-token.",
+			Help:    "Seconds from the gateway handler's entry to its first successful flush toward the client (the handler's return for a response never flushed), by tenant and model; gateway-side, not client receipt; a lower bound on time-to-first-token.",
 			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30},
 		},
 		[]string{"tenant", "model"},

@@ -894,7 +894,7 @@ func (l *returnLatency) observe() {
 	requestDuration.WithLabelValues(l.tenant, l.model).Observe(end.Sub(l.entry).Seconds())
 	// A response never flushed is sent by net/http as the handler returns, so it is stamped at the same instant.
 	l.rec.settleFirstByte(end)
-	// Observed only when a byte actually reached the client, because there is no such thing as the first-byte
+	// Observed only when a byte actually left for the client, because there is no such thing as the first-byte
 	// latency of a response that had none.
 	//
 	// A refused dial, a header timeout and an already-cancelled context all end at proxy.go's ErrorHandler,
