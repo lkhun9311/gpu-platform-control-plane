@@ -2,12 +2,14 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -46,10 +48,12 @@ var _ = Describe("the usage ledger", func() {
 	}
 
 	var store *usage.Store
+	var dbPath string
 	// serve puts a gateway keeping a usage ledger in front of the given backends, tried in order.
 	serve := func(configure func(*Server), backends ...string) string {
 		var err error
-		store, err = usage.Open(filepath.Join(GinkgoT().TempDir(), "usage.db"))
+		dbPath = filepath.Join(GinkgoT().TempDir(), "usage.db")
+		store, err = usage.Open(dbPath)
 		Expect(err).NotTo(HaveOccurred())
 		rec := usage.NewRecorder(store, 64, nil, nil)
 		s := newAdmissionServer("", tierStandard, AdmissionOff, nil)
@@ -75,7 +79,8 @@ var _ = Describe("the usage ledger", func() {
 		DeferCleanup(up.Close)
 		return up.URL
 	}
-	send := func(gw, body, rid string) *http.Response {
+	// sendRead returns the response and the body the client received.
+	sendRead := func(gw, body, rid string) (*http.Response, string) {
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+testKey)
 		if rid != "" {
@@ -83,15 +88,19 @@ var _ = Describe("the usage ledger", func() {
 		}
 		resp, err := http.DefaultClient.Do(req)
 		Expect(err).NotTo(HaveOccurred())
-		_, _ = io.ReadAll(resp.Body)
+		got, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
+		return resp, string(got)
+	}
+	send := func(gw, body, rid string) *http.Response {
+		resp, _ := sendRead(gw, body, rid)
 		return resp
 	}
 	// rows waits until the ledger holds want requests and returns its rows, summed across hours.
 	rows := func(want int64) usage.HourlyRow {
 		var sum usage.HourlyRow
 		Eventually(func() int64 {
-			got, err := store.Hourly(time.Unix(0, 0), time.Now().Add(time.Hour))
+			got, err := store.Hourly(context.Background(), time.Unix(0, 0), time.Now().Add(time.Hour))
 			Expect(err).NotTo(HaveOccurred())
 			sum = usage.HourlyRow{}
 			for _, r := range got {
@@ -99,17 +108,22 @@ var _ = Describe("the usage ledger", func() {
 				sum.Requests += r.Requests
 				sum.Completed += r.Completed
 				sum.CutShort += r.CutShort
+				sum.Incomplete += r.Incomplete
 				sum.Refused += r.Refused
 				sum.Failed += r.Failed
-				sum.WithoutEngineUsage += r.WithoutEngineUsage
+				sum.EngineFinal += r.EngineFinal
+				sum.EnginePartial += r.EnginePartial
+				sum.Estimated += r.Estimated
+				sum.Unknown += r.Unknown
 				sum.InputTokens += r.InputTokens
 				sum.OutputTokens += r.OutputTokens
+				sum.ContentEvents += r.ContentEvents
 			}
 			return sum.Requests
 		}).Should(Equal(want))
 		// Nothing more arrives afterwards: a second record for the same request would land within this window.
 		Consistently(func() int64 {
-			got, _ := store.Hourly(time.Unix(0, 0), time.Now().Add(time.Hour))
+			got, _ := store.Hourly(context.Background(), time.Unix(0, 0), time.Now().Add(time.Hour))
 			var n int64
 			for _, r := range got {
 				n += r.Requests
@@ -130,22 +144,70 @@ var _ = Describe("the usage ledger", func() {
 		Expect(got.Completed).To(BeNumerically("==", 1))
 		Expect(got.InputTokens).To(BeNumerically("==", prompt))
 		Expect(got.OutputTokens).To(BeNumerically("==", 37))
-		Expect(got.WithoutEngineUsage).To(BeNumerically("==", 0))
+		Expect(got.EngineFinal).To(BeNumerically("==", 1))
 	})
 
-	// A caller that said include_usage false is not overridden; the gateway counts what it forwarded instead.
-	It("leaves a caller's include_usage false alone and counts the events", func() {
-		gw := serve(nil, backend(vllmLike(9)))
-		body := strings.Replace(streamBody, `"stream":true`, `"stream":true,"stream_options":{"include_usage":false}`, 1)
-		send(gw, body, "")
+	// The ledger's count must not depend on a client option, and a caller that did not ask for the usage chunk must not
+	// receive it, whether it said false or nothing.
+	// This replaces a spec that pinned the opposite: include_usage false left the engine unasked and the input unknown.
+	// Mutations that turn this red: leave a caller's false alone (no engine count), or skip clientWriter (the chunk
+	// leaks to the caller).
+	for _, opt := range []string{`,"stream_options":{"include_usage":false}`, ``, `,"stream_options":{}`} {
+		It("asks the engine for usage and keeps the chunk from a caller who did not ask: "+opt, func() {
+			gw := serve(nil, backend(vllmLike(9)))
+			body := strings.Replace(streamBody, `"stream":true`, `"stream":true`+opt, 1)
+			resp, client := sendRead(gw, body, "")
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			Expect(client).NotTo(ContainSubstring(`"usage"`))
+			Expect(strings.Count(client, frame)).To(Equal(9))
+			Expect(client).To(HaveSuffix("data: [DONE]\n\n"))
+			got := rows(1)
+			Expect(got.InputTokens).To(BeNumerically("==", prompt))
+			Expect(got.OutputTokens).To(BeNumerically("==", 9))
+			Expect(got.EngineFinal).To(BeNumerically("==", 1))
+		})
+	}
+
+	It("passes the usage chunk to a caller who asked for it", func() {
+		gw := serve(nil, backend(vllmLike(2)))
+		body := strings.Replace(streamBody, `"stream":true`, `"stream":true,"stream_options":{"include_usage":true}`, 1)
+		_, client := sendRead(gw, body, "")
+		Expect(client).To(ContainSubstring(`"usage":{"prompt_tokens":21`))
+		Expect(rows(1).InputTokens).To(BeNumerically("==", prompt))
+	})
+
+	// A success status goes out before the first token, so it cannot say the engine finished.
+	// Mutation that turns this red: call any 2xx response completed.
+	It("records a stream that ended with no [DONE] and no finish_reason as incomplete, with events and no tokens", func() {
+		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(strings.Repeat(frame, 5)))
+		}))
+		Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
 		got := rows(1)
-		Expect(got.OutputTokens).To(BeNumerically("==", 9))
-		Expect(got.InputTokens).To(BeNumerically("==", 0))
-		Expect(got.WithoutEngineUsage).To(BeNumerically("==", 1))
+		Expect(got.Incomplete).To(BeNumerically("==", 1))
+		Expect(got.Completed).To(BeNumerically("==", 0))
+		Expect(got.Estimated).To(BeNumerically("==", 1))
+		Expect(got.ContentEvents).To(BeNumerically("==", 5))
+		Expect(got.OutputTokens).To(BeNumerically("==", 0))
 	})
 
-	// Mutation that turns this red: meter nothing on a stream without a usage chunk, so a cut stream bills zero.
-	It("records a stream cut short with the tokens that reached the client and its real outcome", func() {
+	// The request id comes from a header and the model from the body, so both are bounded before they are stored.
+	// Mutation that turns this red: store the caller's request id as it came.
+	It("stores a caller's overlong request id cut to the bound", func() {
+		gw := serve(nil, backend(vllmLike(1)))
+		send(gw, streamBody, strings.Repeat("r", 4000))
+		rows(1)
+		db, err := sql.Open("sqlite", dbPath)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = db.Close() }()
+		var n int
+		Expect(db.QueryRow(`SELECT length(request_id) FROM usage_records`).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(usage.MaxIDBytes))
+	})
+
+	// Mutation that turns this red: meter nothing on a stream without a usage chunk, so a cut stream shows no events.
+	It("records a stream cut short with the events that reached the client and its real outcome", func() {
 		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte(strings.Repeat(frame, 6)))
@@ -156,7 +218,8 @@ var _ = Describe("the usage ledger", func() {
 		got := rows(1)
 		Expect(got.CutShort).To(BeNumerically("==", 1))
 		Expect(got.Completed).To(BeNumerically("==", 0))
-		Expect(got.OutputTokens).To(BeNumerically("==", 6))
+		Expect(got.ContentEvents).To(BeNumerically("==", 6))
+		Expect(got.OutputTokens).To(BeNumerically("==", 0))
 	})
 
 	// Mutation that turns this red: finish the usage trace only on the proxy path, so a refusal leaves no record.
@@ -198,19 +261,51 @@ var _ = Describe("the usage ledger", func() {
 		Expect(got.OutputTokens).To(BeNumerically("==", 8))
 	})
 
-	It("serves the hourly aggregate and the tenant's total at /usage", func() {
-		gw := serve(nil, backend(vllmLike(3)))
+	// The report names every tenant, so with no token configured it is refused, and with one it demands it.
+	// Mutation that turns this red: serve /usage open when no token is set, as /metrics is.
+	It("serves /usage only with a token, and the tenant's totals at the cost recorded", func() {
+		gw := serve(func(s *Server) {
+			s.usage.Prices = usage.Prices{testModel: {OutputUSDPerMillion: 2, Source: "test"}}
+		}, backend(vllmLike(3)))
 		send(gw, streamBody, "")
 		rows(1)
-		s := &Server{usage: &UsageLedger{Store: store, Recorder: usage.NewRecorder(store, 1, nil, nil),
-			Prices: usage.Prices{testModel: {OutputUSDPerMillion: 2, Source: "test"}}}}
-		rr := httptest.NewRecorder()
-		s.MetricsHandler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage", nil))
+		rec := usage.NewRecorder(store, 1, nil, nil)
+		DeferCleanup(rec.Close)
+		s := &Server{usage: &UsageLedger{Store: store, Recorder: rec}}
+		get := func(token string) *httptest.ResponseRecorder {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/usage", nil)
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			s.MetricsHandler().ServeHTTP(rr, req)
+			return rr
+		}
+		Expect(get("").Code).To(Equal(http.StatusServiceUnavailable))
+		tokenFile := filepath.Join(GinkgoT().TempDir(), "usage-token")
+		Expect(os.WriteFile(tokenFile, []byte("usage-secret\n"), 0o600)).To(Succeed())
+		Expect(s.RequireUsageBearerTokenFile(tokenFile)).To(Succeed())
+		Expect(get("").Code).To(Equal(http.StatusUnauthorized))
+		Expect(get("wrong").Code).To(Equal(http.StatusUnauthorized))
+		rr := get("usage-secret")
 		Expect(rr.Code).To(Equal(http.StatusOK))
 		var rep usage.Report
 		Expect(json.Unmarshal(rr.Body.Bytes(), &rep)).To(Succeed())
 		Expect(rep.Tenants).To(HaveLen(1))
 		Expect(rep.Tenants[0].OutputTokens).To(BeNumerically("==", 3))
-		Expect(rep.Tenants[0].CostUSD).To(BeNumerically("~", 3*2/1e6, 1e-12))
+		Expect(*rep.Tenants[0].CostUSD).To(BeNumerically("~", 3*2/1e6, 1e-12))
+	})
+
+	// The metrics token covers /usage when it has none of its own, so turning the ledger on never opens it.
+	It("falls back to the metrics token for /usage", func() {
+		rec := usage.NewRecorder(store, 1, nil, nil)
+		DeferCleanup(rec.Close)
+		s := &Server{usage: &UsageLedger{Store: store, Recorder: rec}}
+		tokenFile := filepath.Join(GinkgoT().TempDir(), "metrics-token")
+		Expect(os.WriteFile(tokenFile, []byte("metrics-secret"), 0o600)).To(Succeed())
+		Expect(s.RequireMetricsBearerTokenFile(tokenFile)).To(Succeed())
+		rr := httptest.NewRecorder()
+		s.MetricsHandler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage", nil))
+		Expect(rr.Code).To(Equal(http.StatusUnauthorized))
 	})
 })

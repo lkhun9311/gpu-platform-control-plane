@@ -17,6 +17,7 @@ limitations under the License.
 package usage
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -24,29 +25,62 @@ import (
 
 	// Registers the pure-Go "sqlite" driver, for the same reason internal/ledger uses it: the images build with
 	// CGO_ENABLED=0.
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Outcomes a record can have.
 const (
-	// OutcomeCompleted is a response a backend sent to its end.
+	// OutcomeCompleted is a response a backend sent to its end: a stream that reached [DONE] or a finish_reason, or a
+	// whole JSON body.
 	OutcomeCompleted = "completed"
 	// OutcomeCutShort is a response that started and ended before its upstream finished it.
 	OutcomeCutShort = "cut_short"
+	// OutcomeIncomplete is a stream that ended with a success status but without [DONE] or a finish_reason.
+	// The HTTP status went out before the first token, so it cannot say whether the engine finished.
+	OutcomeIncomplete = "incomplete"
 	// OutcomeRefused is a request the gateway answered itself without handing it to a backend.
 	OutcomeRefused = "refused"
 	// OutcomeFailed is a request handed to a backend that ended in an error status.
 	OutcomeFailed = "failed"
 )
 
-// schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
-const schemaVersion = 1
+// How far a record's token counts can be trusted.
+const (
+	// AccuracyEngineFinal is the engine's usage object on a response that ended properly.
+	AccuracyEngineFinal = "engine_final"
+	// AccuracyEnginePartial is the last running usage object of a stream that did not end properly.
+	// It is the engine's count of what it had produced by then, so it is a lower bound of what was served.
+	AccuracyEnginePartial = "engine_partial"
+	// AccuracyEstimated is a stream with no usage object: only its content events were counted, and they are kept
+	// apart from tokens because an engine may pack several tokens into one event.
+	AccuracyEstimated = "estimated"
+	// AccuracyUnknown is a response that carried nothing the meter could read.
+	AccuracyUnknown = "unknown"
+)
 
-// schema is version 1.
+// Limits on what one record may hold, enforced again by the schema.
+const (
+	// MaxIDBytes bounds the request id and model name, which come from the caller.
+	MaxIDBytes = 256
+	// MaxTokens bounds one request's token count.
+	// It is far above any context length served today and far below where a sum of them could overflow, so a count
+	// past it is a broken usage object rather than a big request.
+	MaxTokens = 100_000_000
+)
+
+// schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
+// Version 1 summed counted events into tokens and priced records at report time, so its rows cannot be read as
+// version 2's.
+const schemaVersion = 2
+
+// schema is version 2.
 //
 // entry_id is the primary key so that a write retried after an ambiguous commit leaves one row, not two.
 // The CHECK constraints encode what a record means, so a row that contradicts itself cannot be stored and later
 // summed as though something had reported it.
+// cost_usd is fixed when the record is written, with the price it was computed from, so a later price table does not
+// rewrite what an earlier request cost; NULL means unknown, which is not the same as 0.
 var schema = []string{
 	`CREATE TABLE schema_migrations (
 		version               INTEGER PRIMARY KEY,
@@ -60,21 +94,32 @@ var schema = []string{
 		status                INTEGER NOT NULL,
 		outcome               TEXT NOT NULL,
 		cut_short             TEXT NOT NULL,
+		accuracy              TEXT NOT NULL,
 		input_tokens          INTEGER NOT NULL,
 		output_tokens         INTEGER NOT NULL,
-		usage_source          TEXT NOT NULL,
+		content_events        INTEGER NOT NULL,
+		cost_usd              REAL,
+		price_source          TEXT NOT NULL,
 		started_at_unix_nanos INTEGER NOT NULL,
 		ended_at_unix_nanos   INTEGER NOT NULL,
 		CHECK (length(entry_id) > 0),
-		CHECK (length(tenant) > 0),
+		CHECK (length(tenant) BETWEEN 1 AND 256),
+		CHECK (length(CAST(request_id AS BLOB)) <= 256),
+		CHECK (length(CAST(model AS BLOB)) <= 256),
 		CHECK (status BETWEEN 100 AND 599),
-		CHECK (outcome IN ('completed', 'cut_short', 'refused', 'failed')),
+		CHECK (outcome IN ('completed', 'cut_short', 'incomplete', 'refused', 'failed')),
 		CHECK ((outcome = 'cut_short') = (cut_short <> '')),
-		CHECK (input_tokens >= 0),
-		CHECK (output_tokens >= 0),
-		CHECK (usage_source IN ('engine', 'counted', 'none')),
+		CHECK (accuracy IN ('engine_final', 'engine_partial', 'estimated', 'unknown')),
+		CHECK (input_tokens BETWEEN 0 AND 100000000),
+		CHECK (output_tokens BETWEEN 0 AND 100000000),
+		CHECK (content_events BETWEEN 0 AND 100000000),
+		-- Only the engine's own count is a token count.
+		CHECK (accuracy IN ('engine_final', 'engine_partial') OR (input_tokens = 0 AND output_tokens = 0)),
+		CHECK (accuracy = 'estimated' OR content_events = 0),
+		CHECK (cost_usd IS NULL OR (cost_usd >= 0 AND accuracy IN ('engine_final', 'engine_partial'))),
+		CHECK ((cost_usd IS NULL) = (price_source = '')),
 		-- A request the gateway refused never reached an engine, so it cannot have been served a token.
-		CHECK (outcome <> 'refused' OR (input_tokens = 0 AND output_tokens = 0)),
+		CHECK (outcome <> 'refused' OR (accuracy = 'unknown' AND cost_usd IS NULL)),
 		CHECK (started_at_unix_nanos > 0),
 		CHECK (ended_at_unix_nanos >= started_at_unix_nanos)
 	) STRICT`,
@@ -85,19 +130,26 @@ var schema = []string{
 type Record struct {
 	// EntryID identifies this handling of the request.
 	// It is minted by the gateway, not taken from the caller's X-Request-Id, because a client that reuses its id on a
-	// retry was served twice and must be billed twice.
-	EntryID      string
-	RequestID    string
-	Tenant       string
-	Model        string
-	Status       int
-	Outcome      string
-	CutShort     string
+	// retry was served twice and is recorded twice.
+	EntryID   string
+	RequestID string
+	Tenant    string
+	Model     string
+	Status    int
+	Outcome   string
+	CutShort  string
+	Accuracy  string
+	// InputTokens and OutputTokens are the engine's counts, and zero unless Accuracy is an engine one.
 	InputTokens  int64
 	OutputTokens int64
-	UsageSource  string
-	StartedAt    time.Time
-	EndedAt      time.Time
+	// ContentEvents is how many content events reached the client, kept only for an estimated record.
+	ContentEvents int64
+	// CostUSD is the cost at the price in force when the request was recorded; nil when unknown.
+	CostUSD *float64
+	// PriceSource is the price table entry's source, empty when CostUSD is nil.
+	PriceSource string
+	StartedAt   time.Time
+	EndedAt     time.Time
 }
 
 // Store is an open usage ledger.
@@ -106,6 +158,11 @@ type Store struct {
 	path string
 }
 
+// maxOpenConns bounds the connections the ledger holds: one writer, and a few report readers that WAL lets run beside
+// it.
+// Without a bound, a burst of report requests opens a connection each and they all contend for the same file.
+const maxOpenConns = 4
+
 // Open opens the usage ledger at path, creating it when absent, and refuses one at another schema version.
 func Open(path string) (*Store, error) {
 	// WAL lets the read endpoint query while the writer appends.
@@ -113,6 +170,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open usage ledger %s: %w", path, err)
 	}
+	db.SetMaxOpenConns(maxOpenConns)
 	s := &Store{db: db, path: path}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
@@ -162,71 +220,127 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-// Append writes records in one transaction and reports how many were new.
+// ErrCommitUnknown wraps a failed commit.
+// SQLite can report a commit failed after it reached the disk, so the rows the batch inserted may or may not be there.
+var ErrCommitUnknown = errors.New("usage append commit failed and may have landed")
+
+// RecordError is a failure to insert one record of a batch, which rolls the whole batch back.
+type RecordError struct {
+	// Index is the record's position in the batch.
+	Index int
+	// Permanent is true when the record itself is at fault, so writing it again can never succeed.
+	Permanent bool
+	Err       error
+}
+
+func (e *RecordError) Error() string { return fmt.Sprintf("usage record %d: %v", e.Index, e.Err) }
+func (e *RecordError) Unwrap() error { return e.Err }
+
+// permanent reports whether err is the record's own fault, a constraint it violates, rather than the database's.
+func permanent(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_CONSTRAINT
+}
+
+// Append writes records in one transaction and reports, per record, whether it was new.
 //
 // A record whose entry is already present is skipped, not added again.
 // The writer retries a batch whose commit failed, and a commit can fail after it reached the disk, so without this
-// the retry would count the same tokens twice.
-func (s *Store) Append(recs []Record) (int, error) {
+// the retry would store the same tokens twice.
+// On a failed commit the per-record result is still returned, wrapped in ErrCommitUnknown, so the writer knows which
+// records that attempt had inserted.
+func (s *Store) Append(recs []Record) ([]bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("begin usage append: %w", err)
+		return nil, fmt.Errorf("begin usage append: %w", err)
 	}
 	stmt, err := tx.Prepare(`INSERT INTO usage_records (entry_id, request_id, tenant, model, status, outcome, cut_short,
-		input_tokens, output_tokens, usage_source, started_at_unix_nanos, ended_at_unix_nanos)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
+		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
+		started_at_unix_nanos, ended_at_unix_nanos)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
 	if err != nil {
 		_ = tx.Rollback()
-		return 0, fmt.Errorf("prepare usage append: %w", err)
+		return nil, fmt.Errorf("prepare usage append: %w", err)
 	}
-	added := 0
-	for _, r := range recs {
+	inserted := make([]bool, len(recs))
+	for i, r := range recs {
+		var cost any
+		if r.CostUSD != nil {
+			cost = *r.CostUSD
+		}
 		res, err := stmt.Exec(r.EntryID, r.RequestID, r.Tenant, r.Model, r.Status, r.Outcome, r.CutShort,
-			r.InputTokens, r.OutputTokens, r.UsageSource, r.StartedAt.UnixNano(), r.EndedAt.UnixNano())
+			r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents, cost, r.PriceSource,
+			r.StartedAt.UnixNano(), r.EndedAt.UnixNano())
 		if err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
-			return 0, fmt.Errorf("append usage record %s: %w", r.EntryID, err)
+			return nil, &RecordError{Index: i, Permanent: permanent(err), Err: err}
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
-			return 0, fmt.Errorf("append usage record %s: %w", r.EntryID, err)
+			return nil, &RecordError{Index: i, Err: err}
 		}
-		added += int(n)
+		inserted[i] = n == 1
 	}
 	_ = stmt.Close()
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit usage append: %w", err)
+		return inserted, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
 	}
-	return added, nil
+	return inserted, nil
+}
+
+// Prune deletes the records that ended before before, and reports how many it deleted.
+func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?`, before.UnixNano())
+	if err != nil {
+		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
+	}
+	return n, nil
 }
 
 // HourlyRow is one tenant's use of one model in one hour.
 type HourlyRow struct {
-	Tenant    string    `json:"tenant"`
-	Model     string    `json:"model"`
-	HourStart time.Time `json:"hourStart"`
-	Requests  int64     `json:"requests"`
-	Completed int64     `json:"completed"`
-	CutShort  int64     `json:"cutShort"`
-	Refused   int64     `json:"refused"`
-	Failed    int64     `json:"failed"`
-	// WithoutEngineUsage counts records whose tokens were counted by the gateway or are unknown, so a reader can see
-	// how much of the total is not the engine's own count.
-	WithoutEngineUsage int64 `json:"withoutEngineUsage"`
-	InputTokens        int64 `json:"inputTokens"`
-	OutputTokens       int64 `json:"outputTokens"`
+	Tenant     string    `json:"tenant"`
+	Model      string    `json:"model"`
+	HourStart  time.Time `json:"hourStart"`
+	Requests   int64     `json:"requests"`
+	Completed  int64     `json:"completed"`
+	CutShort   int64     `json:"cutShort"`
+	Incomplete int64     `json:"incomplete"`
+	Refused    int64     `json:"refused"`
+	Failed     int64     `json:"failed"`
+	// The four accuracy counts say how much of the row the token totals cover: only engine records carry tokens.
+	EngineFinal   int64 `json:"engineFinal"`
+	EnginePartial int64 `json:"enginePartial"`
+	Estimated     int64 `json:"estimated"`
+	Unknown       int64 `json:"unknown"`
+	InputTokens   int64 `json:"inputTokens"`
+	OutputTokens  int64 `json:"outputTokens"`
+	// ContentEvents is the content events of the estimated records, which are not tokens and are not priced.
+	ContentEvents int64 `json:"contentEvents"`
+	// CostUSD is the sum of the priced records' costs, null when no record in the row was priced.
+	CostUSD *float64 `json:"costUSD"`
+	// Unpriced is how many engine records had no price, so CostUSD leaves their tokens out.
+	Unpriced int64 `json:"unpriced"`
 }
 
 // Hourly aggregates the records that ended in [from, to) by tenant, model and the hour they ended in.
-// A request is billed in the hour it ended, because that is when its tokens were all served.
-func (s *Store) Hourly(from, to time.Time) ([]HourlyRow, error) {
+// A request is counted in the hour it ended, because that is when its tokens were all served.
+func (s *Store) Hourly(ctx context.Context, from, to time.Time) ([]HourlyRow, error) {
 	const hour = int64(time.Hour)
-	rows, err := s.db.Query(`SELECT tenant, model, ended_at_unix_nanos / ? AS h, COUNT(*),
-		SUM(outcome = 'completed'), SUM(outcome = 'cut_short'), SUM(outcome = 'refused'), SUM(outcome = 'failed'),
-		SUM(usage_source <> 'engine'), SUM(input_tokens), SUM(output_tokens)
+	rows, err := s.db.QueryContext(ctx, `SELECT tenant, model, ended_at_unix_nanos / ? AS h, COUNT(*),
+		SUM(outcome = 'completed'), SUM(outcome = 'cut_short'), SUM(outcome = 'incomplete'), SUM(outcome = 'refused'),
+		SUM(outcome = 'failed'),
+		SUM(accuracy = 'engine_final'), SUM(accuracy = 'engine_partial'), SUM(accuracy = 'estimated'),
+		SUM(accuracy = 'unknown'),
+		SUM(input_tokens), SUM(output_tokens), SUM(content_events), SUM(cost_usd),
+		SUM(accuracy IN ('engine_final', 'engine_partial') AND cost_usd IS NULL)
 		FROM usage_records WHERE ended_at_unix_nanos >= ? AND ended_at_unix_nanos < ?
 		GROUP BY tenant, model, h ORDER BY h, tenant, model`, hour, from.UnixNano(), to.UnixNano())
 	if err != nil {
@@ -237,9 +351,15 @@ func (s *Store) Hourly(from, to time.Time) ([]HourlyRow, error) {
 	for rows.Next() {
 		var r HourlyRow
 		var h int64
-		if err := rows.Scan(&r.Tenant, &r.Model, &h, &r.Requests, &r.Completed, &r.CutShort, &r.Refused, &r.Failed,
-			&r.WithoutEngineUsage, &r.InputTokens, &r.OutputTokens); err != nil {
+		var cost sql.NullFloat64
+		if err := rows.Scan(&r.Tenant, &r.Model, &h, &r.Requests, &r.Completed, &r.CutShort, &r.Incomplete, &r.Refused,
+			&r.Failed, &r.EngineFinal, &r.EnginePartial, &r.Estimated, &r.Unknown,
+			&r.InputTokens, &r.OutputTokens, &r.ContentEvents, &cost, &r.Unpriced); err != nil {
 			return nil, fmt.Errorf("aggregate usage row: %w", err)
+		}
+		if cost.Valid {
+			c := cost.Float64
+			r.CostUSD = &c
 		}
 		r.HourStart = time.Unix(0, h*hour).UTC()
 		out = append(out, r)

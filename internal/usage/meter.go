@@ -16,6 +16,10 @@ limitations under the License.
 
 // Package usage keeps the per-tenant usage ledger: the tokens each request was served, and what they cost.
 //
+// It is best-effort usage telemetry, not a billing record.
+// A record can be lost to a full queue, a failed disk or a killed process, and every such loss is counted rather
+// than recovered.
+//
 // Unlike the operations ledger in internal/ledger, which is a projection that can be rebuilt from the cluster, these
 // records are the only account of what was served, so they live in their own file with their own schema.
 package usage
@@ -23,17 +27,6 @@ package usage
 import (
 	"bytes"
 	"encoding/json"
-)
-
-// Where the token counts of a record came from.
-const (
-	// SourceEngine is the engine's own usage object: prompt and completion tokens as the engine counted them.
-	SourceEngine = "engine"
-	// SourceCounted is a stream that ended without a usage object, so output tokens are the content events that reached
-	// the client and input tokens are unknown, recorded as zero.
-	SourceCounted = "counted"
-	// SourceNone is a response that carried no usage the meter could read, so both counts are zero.
-	SourceNone = "none"
 )
 
 // maxJSONBody bounds the non-streaming body the meter keeps until the response ends.
@@ -45,9 +38,14 @@ const maxEventBytes = 1 << 20
 
 // Reading is what the meter could establish about one response.
 type Reading struct {
+	// InputTokens and OutputTokens are the engine's counts, set only when Accuracy is an engine one.
 	InputTokens  int64
 	OutputTokens int64
-	Source       string
+	// ContentEvents is how many content events reached the client, set only when Accuracy is estimated.
+	ContentEvents int64
+	Accuracy      string
+	// Incomplete is an event stream that ended without [DONE] and without a finish_reason.
+	Incomplete bool
 }
 
 // engineUsage is the OpenAI usage object as vLLM and SGLang send it.
@@ -56,10 +54,12 @@ type engineUsage struct {
 	CompletionTokens *int64 `json:"completion_tokens"`
 }
 
-// valid reports whether the object carries both counts, non-negative.
-// A usage object missing either count is treated as absent, because a half-known pair would bill one side as zero.
+// valid reports whether the object carries both counts, each between 0 and MaxTokens.
+// A usage object missing either count is treated as absent, because a half-known pair would record one side as zero.
+// A count past MaxTokens is a broken object, and trusting it would swamp every total it is summed into.
 func (u *engineUsage) valid() bool {
-	return u != nil && u.PromptTokens != nil && u.CompletionTokens != nil && *u.PromptTokens >= 0 && *u.CompletionTokens >= 0
+	return u != nil && u.PromptTokens != nil && u.CompletionTokens != nil &&
+		*u.PromptTokens >= 0 && *u.CompletionTokens >= 0 && *u.PromptTokens <= MaxTokens && *u.CompletionTokens <= MaxTokens
 }
 
 // streamChunk is the part of a chat-completion stream chunk the meter reads.
@@ -75,6 +75,7 @@ type streamChunk struct {
 				} `json:"function"`
 			} `json:"tool_calls"`
 		} `json:"delta"`
+		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *engineUsage `json:"usage"`
 }
@@ -95,11 +96,16 @@ type Meter struct {
 	data      []byte
 	hasData   bool
 	lineLimit bool
+	// skipEvent is set when part of the current event was too long to keep, so the rest of it is skipped up to the
+	// blank line that ends it rather than read as an event of its own.
+	skipEvent bool
 	// pendingCR is set when the last line ended in a CR, whose LF may arrive in the next write.
 	pendingCR bool
 
 	usage  *engineUsage
 	events int64
+	// ended is set by [DONE] or a finish_reason: the engine said the response was over.
+	ended bool
 }
 
 // Write feeds the meter the next bytes that reached the client.
@@ -172,13 +178,20 @@ func (m *Meter) endLine() {
 	line := m.line
 	over := m.lineLimit
 	m.line, m.lineLimit = m.line[:0], false
-	if over {
-		// The line was too long to keep, so the event it belongs to is dropped whole rather than read in part.
-		m.data, m.hasData = nil, false
+	if len(line) == 0 && !over {
+		if m.skipEvent {
+			m.skipEvent, m.data, m.hasData = false, m.data[:0], false
+			return
+		}
+		m.dispatch()
 		return
 	}
-	if len(line) == 0 {
-		m.dispatch()
+	if over {
+		// The line was too long to keep, so the event it belongs to is dropped whole rather than read in part.
+		m.skipEvent, m.data, m.hasData = true, nil, false
+		return
+	}
+	if m.skipEvent {
 		return
 	}
 	rest, ok := bytes.CutPrefix(line, []byte("data:"))
@@ -191,7 +204,7 @@ func (m *Meter) endLine() {
 		m.data = append(m.data, '\n')
 	}
 	if len(m.data)+len(rest) > maxEventBytes {
-		m.data, m.hasData = nil, false
+		m.skipEvent, m.data, m.hasData = true, nil, false
 		return
 	}
 	m.data = append(m.data, rest...)
@@ -209,6 +222,7 @@ func (m *Meter) dispatch() {
 	data := m.data
 	m.data, m.hasData = m.data[:0], false
 	if bytes.Equal(data, []byte("[DONE]")) {
+		m.ended = true
 		return
 	}
 	var c streamChunk
@@ -222,6 +236,9 @@ func (m *Meter) dispatch() {
 		}
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
+		}
+		if nonEmpty(ch.FinishReason) {
+			m.ended = true
 		}
 	}
 	if c.Usage.valid() {
@@ -237,29 +254,34 @@ func nonEmpty(s *string) bool { return s != nil && *s != "" }
 
 // Reading reports what the bytes seen so far establish.
 //
-// The engine's usage object wins whenever one arrived.
-// A stream without one, which is every stream cut before its final chunk, falls back to counting the content events
-// the client received, one token per event, and leaves the input unknown.
-// That count is a lower bound when the engine packs several tokens into one event, which is why the record names
-// its source rather than passing it off as the engine's.
+// The engine's usage object wins whenever one arrived: final when the stream ended properly or the body was whole,
+// partial when a running total was the last thing a stream that did not end carried.
+// A stream without one, which is every stream cut before its final chunk, reports the content events the client
+// received and no tokens, because an engine can pack several tokens into one event and a count of events is not a
+// count of tokens.
 func (m *Meter) Reading() Reading {
-	if m.usage != nil {
-		return Reading{InputTokens: *m.usage.PromptTokens, OutputTokens: *m.usage.CompletionTokens, Source: SourceEngine}
-	}
 	if m.sse {
-		if m.events > 0 {
-			return Reading{OutputTokens: m.events, Source: SourceCounted}
+		r := Reading{Incomplete: !m.ended, Accuracy: AccuracyUnknown}
+		switch {
+		case m.usage != nil:
+			r.InputTokens, r.OutputTokens = *m.usage.PromptTokens, *m.usage.CompletionTokens
+			r.Accuracy = AccuracyEnginePartial
+			if m.ended {
+				r.Accuracy = AccuracyEngineFinal
+			}
+		case m.events > 0:
+			r.ContentEvents, r.Accuracy = m.events, AccuracyEstimated
 		}
-		return Reading{Source: SourceNone}
+		return r
 	}
 	if !m.decided || m.overflow {
-		return Reading{Source: SourceNone}
+		return Reading{Accuracy: AccuracyUnknown}
 	}
 	var body struct {
 		Usage *engineUsage `json:"usage"`
 	}
 	if json.Unmarshal(m.body, &body) != nil || !body.Usage.valid() {
-		return Reading{Source: SourceNone}
+		return Reading{Accuracy: AccuracyUnknown}
 	}
-	return Reading{InputTokens: *body.Usage.PromptTokens, OutputTokens: *body.Usage.CompletionTokens, Source: SourceEngine}
+	return Reading{InputTokens: *body.Usage.PromptTokens, OutputTokens: *body.Usage.CompletionTokens, Accuracy: AccuracyEngineFinal}
 }

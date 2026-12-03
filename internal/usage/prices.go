@@ -19,7 +19,9 @@ package usage
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -62,6 +64,11 @@ func LoadPrices(path string) (Prices, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("parse price table %s: %w", path, err)
 	}
+	// A second document after the first would otherwise be ignored, so a table edited by appending would load the old
+	// prices without a word.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse price table %s: content after the table", path)
+	}
 	if len(f.Models) == 0 {
 		return nil, fmt.Errorf("price table %s prices no model", path)
 	}
@@ -87,11 +94,11 @@ func LoadPrices(path string) (Prices, error) {
 	return out, nil
 }
 
-// Cost is the dollars the given tokens cost, and false when the model is unpriced.
-func (p Prices) Cost(model string, input, output int64) (float64, bool) {
+// Cost is the dollars the given tokens cost and the source of the price used, and false when the model is unpriced.
+func (p Prices) Cost(model string, input, output int64) (float64, string, bool) {
 	price, ok := p[model]
 	if !ok {
-		return 0, false
+		return 0, "", false
 	}
-	return float64(input)*price.InputUSDPerMillion/1e6 + float64(output)*price.OutputUSDPerMillion/1e6, true
+	return float64(input)*price.InputUSDPerMillion/1e6 + float64(output)*price.OutputUSDPerMillion/1e6, price.Source, true
 }

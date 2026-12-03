@@ -17,6 +17,7 @@ limitations under the License.
 package usage
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -24,65 +25,90 @@ import (
 	"time"
 )
 
+// Notice is what every report says about itself, so nobody reads it as an invoice.
+const Notice = "best-effort per-tenant usage telemetry, not a billing record: records can be lost (see lostRecords), " +
+	"only engine_final and engine_partial records carry tokens, and cost is the price in force when each request was recorded"
+
+// Window limits of the read endpoint.
+const (
+	// DefaultWindow is the window a request with no from answers: the day before to.
+	DefaultWindow = 24 * time.Hour
+	// MaxWindow is the longest window one request may ask for.
+	// The aggregate is grouped by tenant, model and hour, so its size grows with the window, and an unbounded one let a
+	// single GET scan the whole file.
+	MaxWindow = 31 * 24 * time.Hour
+	// queryTimeout bounds one report's query, so a report cannot hold a connection the writer needs.
+	queryTimeout = 10 * time.Second
+)
+
 // Report is what the read endpoint answers.
 type Report struct {
 	// Scope says whose records these are: one gateway process's ledger file, never the fleet's.
-	Scope string    `json:"scope"`
-	From  time.Time `json:"from"`
-	To    time.Time `json:"to"`
+	Scope  string    `json:"scope"`
+	Notice string    `json:"notice"`
+	From   time.Time `json:"from"`
+	To     time.Time `json:"to"`
 	// LostRecords is how many records this process failed to write since it started.
 	// Non-zero means every total below is short by those requests.
+	// It is not persisted, so it restarts at zero with the process.
 	LostRecords int64          `json:"lostRecords"`
-	Hours       []HourlyCost   `json:"hours"`
+	Hours       []HourlyRow    `json:"hours"`
 	Tenants     []TenantTotals `json:"tenants"`
-	Prices      Prices         `json:"prices"`
-}
-
-// HourlyCost is an hourly row with its cost; CostUSD is null when the model is unpriced.
-type HourlyCost struct {
-	HourlyRow
-	CostUSD *float64 `json:"costUSD"`
+	// Prices is the table new records are priced with now; each record's cost was fixed when it was written.
+	Prices Prices `json:"prices"`
 }
 
 // TenantTotals is one tenant's use over the whole window.
 type TenantTotals struct {
-	Tenant       string  `json:"tenant"`
-	Requests     int64   `json:"requests"`
-	InputTokens  int64   `json:"inputTokens"`
-	OutputTokens int64   `json:"outputTokens"`
-	CostUSD      float64 `json:"costUSD"`
-	// UnpricedOutputTokens are output tokens of models the price table does not name, which CostUSD leaves out.
-	UnpricedOutputTokens int64 `json:"unpricedOutputTokens"`
-	UnpricedInputTokens  int64 `json:"unpricedInputTokens"`
+	Tenant        string `json:"tenant"`
+	Requests      int64  `json:"requests"`
+	EngineFinal   int64  `json:"engineFinal"`
+	EnginePartial int64  `json:"enginePartial"`
+	Estimated     int64  `json:"estimated"`
+	Unknown       int64  `json:"unknown"`
+	InputTokens   int64  `json:"inputTokens"`
+	OutputTokens  int64  `json:"outputTokens"`
+	ContentEvents int64  `json:"contentEvents"`
+	// CostUSD is null when none of the tenant's records was priced, which is unknown and not free.
+	CostUSD *float64 `json:"costUSD"`
+	// Unpriced is how many engine records had no price, so CostUSD leaves their tokens out.
+	Unpriced int64 `json:"unpriced"`
 }
 
-// BuildReport aggregates the window and prices it.
-func BuildReport(s *Store, prices Prices, lost int64, from, to time.Time) (Report, error) {
-	rows, err := s.Hourly(from, to)
+// BuildReport aggregates the window.
+func BuildReport(ctx context.Context, s *Store, prices Prices, lost int64, from, to time.Time) (Report, error) {
+	rows, err := s.Hourly(ctx, from, to)
 	if err != nil {
 		return Report{}, err
 	}
-	rep := Report{Scope: "this gateway process's usage ledger", From: from, To: to, LostRecords: lost, Prices: prices,
-		Hours: make([]HourlyCost, 0, len(rows))}
+	rep := Report{Scope: "this gateway process's usage ledger", Notice: Notice, From: from, To: to, LostRecords: lost,
+		Prices: prices, Hours: rows, Tenants: []TenantTotals{}}
+	if rep.Hours == nil {
+		rep.Hours = []HourlyRow{}
+	}
 	byTenant := map[string]*TenantTotals{}
 	for _, r := range rows {
-		hc := HourlyCost{HourlyRow: r}
 		t := byTenant[r.Tenant]
 		if t == nil {
 			t = &TenantTotals{Tenant: r.Tenant}
 			byTenant[r.Tenant] = t
 		}
 		t.Requests += r.Requests
+		t.EngineFinal += r.EngineFinal
+		t.EnginePartial += r.EnginePartial
+		t.Estimated += r.Estimated
+		t.Unknown += r.Unknown
 		t.InputTokens += r.InputTokens
 		t.OutputTokens += r.OutputTokens
-		if c, ok := prices.Cost(r.Model, r.InputTokens, r.OutputTokens); ok {
-			hc.CostUSD = &c
-			t.CostUSD += c
-		} else {
-			t.UnpricedInputTokens += r.InputTokens
-			t.UnpricedOutputTokens += r.OutputTokens
+		t.ContentEvents += r.ContentEvents
+		t.Unpriced += r.Unpriced
+		if r.CostUSD != nil {
+			c := *r.CostUSD
+			if t.CostUSD != nil {
+				c += *t.CostUSD
+			}
+			t.CostUSD = &c
 		}
-		rep.Hours = append(rep.Hours, hc)
 	}
 	for _, t := range byTenant {
 		rep.Tenants = append(rep.Tenants, *t)
@@ -93,9 +119,9 @@ func BuildReport(s *Store, prices Prices, lost int64, from, to time.Time) (Repor
 
 // Handler serves GET /usage?from=RFC3339&to=RFC3339.
 //
-// Both bounds are optional: from defaults to the epoch and to to now, so a bare GET is everything recorded.
-// A bound that does not parse is refused rather than defaulted, because a misspelt window answered with all time
-// would read as that window's bill.
+// to defaults to now and from to DefaultWindow before to, and a window longer than MaxWindow is refused.
+// A bound that does not parse is refused rather than defaulted, because a misspelt window answered with another one
+// would read as the window asked for.
 func Handler(s *Store, prices Prices, lost func() int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -103,32 +129,14 @@ func Handler(s *Store, prices Prices, lost func() int64) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		from, to := time.Unix(0, 0).UTC(), time.Now().UTC()
-		for _, b := range []struct {
-			key string
-			dst *time.Time
-		}{{"from", &from}, {"to", &to}} {
-			v := r.URL.Query().Get(b.key)
-			if v == "" {
-				continue
-			}
-			t, err := time.Parse(time.RFC3339, v)
-			if err != nil {
-				http.Error(w, b.key+" is not an RFC 3339 time: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-			// The ledger stores Unix nanoseconds, and a bound outside their range would wrap and select the wrong rows.
-			if t.Before(time.Unix(0, 0)) || t.After(time.Unix(0, math.MaxInt64)) {
-				http.Error(w, b.key+" is outside 1970 to 2262, the range the ledger's timestamps can hold", http.StatusBadRequest)
-				return
-			}
-			*b.dst = t.UTC()
-		}
-		if !from.Before(to) {
-			http.Error(w, "from must be before to", http.StatusBadRequest)
+		from, to, msg := window(r, time.Now().UTC())
+		if msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
 			return
 		}
-		rep, err := BuildReport(s, prices, lost(), from, to)
+		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+		defer cancel()
+		rep, err := BuildReport(ctx, s, prices, lost(), from, to)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -138,4 +146,36 @@ func Handler(s *Store, prices Prices, lost func() int64) http.Handler {
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(rep)
 	})
+}
+
+// window reads the request's bounds, or says why they are refused.
+func window(r *http.Request, now time.Time) (from, to time.Time, refusal string) {
+	var set [2]bool
+	bounds := [2]time.Time{{}, now}
+	for i, key := range []string{"from", "to"} {
+		v := r.URL.Query().Get(key)
+		if v == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return from, to, key + " is not an RFC 3339 time: " + err.Error()
+		}
+		// The ledger stores Unix nanoseconds, and a bound outside their range would wrap and select the wrong rows.
+		if t.Before(time.Unix(0, 0)) || t.After(time.Unix(0, math.MaxInt64)) {
+			return from, to, key + " is outside 1970 to 2262, the range the ledger's timestamps can hold"
+		}
+		bounds[i], set[i] = t.UTC(), true
+	}
+	from, to = bounds[0], bounds[1]
+	if !set[0] {
+		from = to.Add(-DefaultWindow)
+	}
+	if !from.Before(to) {
+		return from, to, "from must be before to"
+	}
+	if to.Sub(from) > MaxWindow {
+		return from, to, "the window is longer than " + MaxWindow.String() + "; ask for it in parts"
+	}
+	return from, to, ""
 }

@@ -17,8 +17,9 @@ limitations under the License.
 package usage
 
 import (
+	"context"
+	"errors"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -34,75 +35,125 @@ const appendAttempts = 3
 // Writing it in the handler would put a disk sync between the engine's last token and the end of the client's
 // response, since a deferred write runs before net/http finishes the stream.
 // The price of that is that a record still queued when the process dies is lost, and Lost says how many were.
+// This is best-effort usage telemetry, not a billing record, and the queue is not durable on purpose.
 type Recorder struct {
-	store   *Store
 	ch      chan Record
 	wg      sync.WaitGroup
 	closing sync.Once
-	mu      sync.RWMutex
-	closed  bool
-	lost    atomic.Int64
-	// writing is the size of the batch the writer holds and has not confirmed, which a bounded close must count too.
-	writing atomic.Int64
-	// onWritten sees every record the store accepted as new, so the metrics count exactly what the ledger holds.
+	// mu orders Submit against the close of ch.
+	mu     sync.RWMutex
+	closed bool
+	// acct guards the accounting below, so each record is settled exactly once: written, skipped as already present,
+	// or lost.
+	acct sync.Mutex
+	// pending is how many records Submit took that are not settled yet.
+	pending int64
+	lost    int64
+	// abandoned is set when a bounded close gave up on the writer and counted every pending record lost.
+	// Whatever the writer does afterwards is not counted again.
+	abandoned bool
+	// onWritten sees every record the store inserted, so the metrics count exactly what the ledger holds.
 	onWritten func(Record)
 	// onError sees each failed write, so the operator hears of it.
 	onError func(error)
 	// append is the store's Append, replaceable in tests.
-	append func([]Record) (int, error)
+	append func([]Record) ([]bool, error)
+	// sleep waits between attempts, replaceable in tests.
+	sleep func(time.Duration)
 }
 
 // NewRecorder starts the writer; buffer is how many records may wait for it.
 func NewRecorder(store *Store, buffer int, onWritten func(Record), onError func(error)) *Recorder {
-	r := &Recorder{store: store, ch: make(chan Record, buffer), onWritten: onWritten, onError: onError, append: store.Append}
+	r := newRecorder(store.Append, buffer, onWritten, onError)
+	r.start()
+	return r
+}
+
+func newRecorder(appendFn func([]Record) ([]bool, error), buffer int, onWritten func(Record), onError func(error)) *Recorder {
+	return &Recorder{ch: make(chan Record, buffer), onWritten: onWritten, onError: onError, append: appendFn,
+		sleep: time.Sleep}
+}
+
+func (r *Recorder) start() {
 	r.wg.Add(1)
 	go r.run()
-	return r
 }
 
 // Submit queues a record and reports whether it was taken.
 //
 // A full queue drops the record and counts it lost rather than holding the request.
-// The ledger then reports fewer tokens than were served, and Lost is published beside every total so that shortfall
-// is visible rather than silent.
+// The ledger then reports fewer requests than were served, and Lost is published beside every total so that
+// shortfall is visible rather than silent.
 func (r *Recorder) Submit(rec Record) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.closed {
-		r.lost.Add(1)
+	r.acct.Lock()
+	if r.closed || r.abandoned {
+		r.lost++
+		r.acct.Unlock()
 		return false
 	}
+	r.pending++
+	r.acct.Unlock()
 	select {
 	case r.ch <- rec:
 		return true
 	default:
-		r.lost.Add(1)
+		r.settle(1, 1, nil)
 		return false
 	}
 }
 
+// settle accounts for n pending records, of which lost were lost and written were inserted.
+// The rest were already in the ledger, which a retry after an ambiguous commit or a resubmission can leave.
+// After a bounded close gave up, every pending record has been counted lost already, so nothing more is counted.
+func (r *Recorder) settle(n, lost int64, written []Record) {
+	r.acct.Lock()
+	defer r.acct.Unlock()
+	if r.abandoned {
+		return
+	}
+	r.pending -= n
+	r.lost += lost
+	if r.onWritten != nil {
+		for _, rec := range written {
+			r.onWritten(rec)
+		}
+	}
+}
+
 // Lost is how many records this process failed to write.
-func (r *Recorder) Lost() int64 { return r.lost.Load() }
+func (r *Recorder) Lost() int64 {
+	r.acct.Lock()
+	defer r.acct.Unlock()
+	return r.lost
+}
 
 // AddLost counts records lost before they reached the recorder, such as requests still running at shutdown.
-func (r *Recorder) AddLost(n int64) { r.lost.Add(n) }
+func (r *Recorder) AddLost(n int64) {
+	r.acct.Lock()
+	r.lost += n
+	r.acct.Unlock()
+}
 
 // Close stops taking records and returns once every queued one has been written or counted lost.
 func (r *Recorder) Close() {
 	r.closing.Do(func() {
 		r.mu.Lock()
+		r.acct.Lock()
 		r.closed = true
+		r.acct.Unlock()
 		close(r.ch)
 		r.mu.Unlock()
 	})
 	r.wg.Wait()
 }
 
-// CloseWithin is Close bounded by d, and reports false when the writer had not finished by then.
+// CloseContext is Close bounded by ctx, and reports false when the writer had not finished by then.
 // The Pod is killed soon after shutdown, so a writer stuck on a locked database must not hold the exit past it.
-// The records still queued, and the batch being written that has not been confirmed, are counted lost before it
-// returns, so the exit can say how many may be missing.
-func (r *Recorder) CloseWithin(d time.Duration) bool {
+// The records not yet settled, queued or in the batch being written, are counted lost once, before it returns.
+// Taking a context rather than a duration lets the caller spend one shutdown deadline across every step of exit.
+func (r *Recorder) CloseContext(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
 		r.Close()
@@ -111,8 +162,13 @@ func (r *Recorder) CloseWithin(d time.Duration) bool {
 	select {
 	case <-done:
 		return true
-	case <-time.After(d):
-		r.lost.Add(int64(len(r.ch)) + r.writing.Load())
+	case <-ctx.Done():
+		r.acct.Lock()
+		defer r.acct.Unlock()
+		// The writer may have finished in the same instant; then nothing is pending and nothing is counted.
+		r.abandoned = true
+		r.lost += r.pending
+		r.pending = 0
 		return false
 	}
 }
@@ -133,31 +189,50 @@ func (r *Recorder) run() {
 				break drain
 			}
 		}
-		r.writing.Store(int64(len(batch)))
 		r.write(batch)
-		r.writing.Store(0)
 	}
 }
 
-// write appends one batch, retrying a failure; the store skips an entry already present, so a retry after a commit
-// that did land adds nothing.
+// write appends one batch, retrying a failure, and settles every record in it exactly once.
+//
+// A record the store refuses for its own content is taken out and counted lost, and the rest is written again at once.
+// Retrying it would roll the whole batch back every time, and the good records with it.
+// After a commit whose outcome is unknown, a record that attempt inserted and the retry finds present is the
+// attempt's own, so it is counted written; a record no attempt inserted was there before, and is not counted again.
 func (r *Recorder) write(batch []Record) {
-	var err error
-	for attempt := range appendAttempts {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
-		}
-		if _, err = r.append(batch); err == nil {
-			if r.onWritten != nil {
-				for _, rec := range batch {
-					r.onWritten(rec)
+	mayHaveLanded := map[string]bool{}
+	for attempt := 0; len(batch) > 0; {
+		inserted, err := r.append(batch)
+		if err == nil {
+			var written []Record
+			for i, rec := range batch {
+				if inserted[i] || mayHaveLanded[rec.EntryID] {
+					written = append(written, rec)
 				}
 			}
+			r.settle(int64(len(batch)), 0, written)
 			return
 		}
 		if r.onError != nil {
 			r.onError(err)
 		}
+		if re, ok := errors.AsType[*RecordError](err); ok && re.Permanent && re.Index < len(batch) {
+			r.settle(1, 1, nil)
+			batch = append(batch[:re.Index:re.Index], batch[re.Index+1:]...)
+			continue
+		}
+		if errors.Is(err, ErrCommitUnknown) {
+			for i, rec := range batch {
+				if i < len(inserted) && inserted[i] {
+					mayHaveLanded[rec.EntryID] = true
+				}
+			}
+		}
+		attempt++
+		if attempt >= appendAttempts {
+			r.settle(int64(len(batch)), int64(len(batch)), nil)
+			return
+		}
+		r.sleep(time.Duration(attempt) * 100 * time.Millisecond)
 	}
-	r.lost.Add(int64(len(batch)))
 }

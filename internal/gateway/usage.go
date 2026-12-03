@@ -1,37 +1,43 @@
 package gateway
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
-// The usage series count what the ledger accepted, not what the handler submitted, so they agree with the ledger.
+// The usage series count what the ledger inserted, not what the handler submitted, so they agree with the ledger.
 // Only requests handed to a backend are labelled by model: a refused request's model is whatever its body named,
 // and labelling by it would let a caller mint series at will.
 var (
 	usageTokens = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: metricPrefix + "usage_tokens_total",
-		Help: "Tokens recorded in the usage ledger, by tenant, model, kind (input or output) and source of the count.",
-	}, []string{"tenant", "model", "kind", "source"})
+		Help: "Engine-counted tokens recorded in the usage ledger, by tenant, model, kind (input or output) and accuracy " +
+			"(engine_final or engine_partial).",
+	}, []string{"tenant", "model", "kind", "accuracy"})
 	usageRequests = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: metricPrefix + "usage_requests_total",
-		Help: "Requests recorded in the usage ledger, by tenant, model and outcome.",
-	}, []string{"tenant", "model", "outcome"})
+		Help: "Requests recorded in the usage ledger, by tenant, model, outcome and accuracy of the token count.",
+	}, []string{"tenant", "model", "outcome", "accuracy"})
 	usageCost = promauto.With(metrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: metricPrefix + "usage_cost_usd_total",
-		Help: "Cost in US dollars of the tokens recorded in the usage ledger, by tenant and model; unpriced models are absent.",
+		Help: "Cost in US dollars recorded in the usage ledger at the price in force when each request was recorded, " +
+			"by tenant and model; unpriced records are absent.",
 	}, []string{"tenant", "model"})
-	// usageLost reads the recorder's own count, because records are lost in two places, a full queue and a write
-	// that failed every attempt, and only the recorder sees both.
+	// usageLost reads the recorder's own count, because records are lost in several places, a full queue, a write
+	// that failed every attempt and an exit that could not wait, and only the recorder sees them all.
 	_ = promauto.With(metrics.Registry).NewCounterFunc(prometheus.CounterOpts{
 		Name: metricPrefix + "usage_records_lost_total",
 		Help: "Usage records this process could not write, so the ledger is short by these requests.",
@@ -50,16 +56,22 @@ var activeUsage atomic.Pointer[UsageLedger]
 type UsageLedger struct {
 	Store    *usage.Store
 	Recorder *usage.Recorder
-	Prices   usage.Prices
-	// inflight counts handlers that have started a usage trace and not yet submitted it, so shutdown can wait for
-	// their records instead of closing the recorder under them.
+	// Prices is the table a record is priced with when it is written.
+	Prices usage.Prices
+	// inflight counts handlers that have started a usage trace and not yet finished it, so shutdown can wait for their
+	// records instead of closing the recorder under them.
 	inflight sync.WaitGroup
-	active   atomic.Int64
+	// mu guards live, the traces not yet finished, so a trace that Drain gave up on and counted lost does not also
+	// submit its record when its handler finally returns.
+	mu   sync.Mutex
+	live map[*usageTrace]struct{}
 }
 
-// Drain waits up to timeout for every started request to submit its record, and returns how many had not.
-// Those requests were served and will never be recorded, so the caller counts them lost.
-func (l *UsageLedger) Drain(timeout time.Duration) int64 {
+// Drain waits until every started request has submitted its record or ctx is done.
+// The requests still running then were served and will not be recorded, so it counts them lost, once, and returns how
+// many there were.
+// It takes a context so exit can spend one shutdown deadline across every step that needs it.
+func (l *UsageLedger) Drain(ctx context.Context) int64 {
 	done := make(chan struct{})
 	go func() {
 		l.inflight.Wait()
@@ -68,8 +80,39 @@ func (l *UsageLedger) Drain(timeout time.Duration) int64 {
 	select {
 	case <-done:
 		return 0
-	case <-time.After(timeout):
-		return l.active.Load()
+	case <-ctx.Done():
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := int64(len(l.live))
+	for t := range l.live {
+		t.counted = true
+		delete(l.live, t)
+	}
+	l.Recorder.AddLost(n)
+	return n
+}
+
+// KeepFor deletes the records older than retention every interval until ctx is done.
+// The ledger otherwise grows by one row per request for as long as the volume lasts.
+func (l *UsageLedger) KeepFor(ctx context.Context, retention, interval time.Duration) {
+	prune := func() {
+		if n, err := l.Store.Prune(ctx, time.Now().Add(-retention)); err != nil {
+			log.FromContext(ctx).Error(err, "usage ledger retention failed")
+		} else if n > 0 {
+			log.FromContext(ctx).Info("usage ledger retention deleted old records", "records", n, "retention", retention.String())
+		}
+	}
+	prune()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			prune()
+		}
 	}
 }
 
@@ -79,22 +122,23 @@ func (s *Server) RecordUsage(l *UsageLedger) {
 	activeUsage.Store(l)
 }
 
-// ObserveUsageWritten is the recorder's onWritten hook: it moves the usage series by a record the ledger accepted.
-func ObserveUsageWritten(prices usage.Prices) func(usage.Record) {
+// ObserveUsageWritten is the recorder's onWritten hook: it moves the usage series by a record the ledger inserted.
+// The cost is the record's own, fixed when it was written, so the series and the ledger agree on every price.
+func ObserveUsageWritten() func(usage.Record) {
 	return func(r usage.Record) {
 		model := ""
 		if r.Outcome != usage.OutcomeRefused {
 			model = r.Model
 		}
-		usageRequests.WithLabelValues(r.Tenant, model, r.Outcome).Inc()
+		usageRequests.WithLabelValues(r.Tenant, model, r.Outcome, r.Accuracy).Inc()
 		if r.InputTokens > 0 {
-			usageTokens.WithLabelValues(r.Tenant, model, "input", r.UsageSource).Add(float64(r.InputTokens))
+			usageTokens.WithLabelValues(r.Tenant, model, "input", r.Accuracy).Add(float64(r.InputTokens))
 		}
 		if r.OutputTokens > 0 {
-			usageTokens.WithLabelValues(r.Tenant, model, "output", r.UsageSource).Add(float64(r.OutputTokens))
+			usageTokens.WithLabelValues(r.Tenant, model, "output", r.Accuracy).Add(float64(r.OutputTokens))
 		}
-		if c, ok := prices.Cost(r.Model, r.InputTokens, r.OutputTokens); ok && c > 0 {
-			usageCost.WithLabelValues(r.Tenant, model).Add(c)
+		if r.CostUSD != nil && *r.CostUSD > 0 {
+			usageCost.WithLabelValues(r.Tenant, model).Add(*r.CostUSD)
 		}
 	}
 }
@@ -107,6 +151,12 @@ type usageTrace struct {
 	status    *codeWriter
 	forwarded bool
 	final     int
+	// strip is set when the gateway asked the engine for a usage chunk the caller did not ask for, so the chunk is
+	// kept from the caller.
+	strip    bool
+	stripper *usageStripWriter
+	// counted is set by Drain when it counted this request lost, under the ledger's lock.
+	counted bool
 }
 
 // startUsage begins a usage trace at handler entry and returns the writer the handler must use from then on, so a
@@ -116,15 +166,29 @@ func (s *Server) startUsage(w http.ResponseWriter) (*usageTrace, http.ResponseWr
 		return nil, w
 	}
 	cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
+	t := &usageTrace{ledger: s.usage, status: cw, rec: usage.Record{EntryID: newRequestID(), StartedAt: time.Now()}}
 	s.usage.inflight.Add(1)
-	s.usage.active.Add(1)
-	return &usageTrace{ledger: s.usage, status: cw,
-		rec: usage.Record{EntryID: newRequestID(), StartedAt: time.Now()}}, cw
+	s.usage.mu.Lock()
+	if s.usage.live == nil {
+		s.usage.live = map[*usageTrace]struct{}{}
+	}
+	s.usage.live[t] = struct{}{}
+	s.usage.mu.Unlock()
+	return t, cw
+}
+
+// boundID keeps a caller-supplied string within what a record may hold.
+// The request id comes from a header and the model from the body, so either can be as long as the caller likes.
+func boundID(s string) string {
+	if len(s) <= usage.MaxIDBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:usage.MaxIDBytes], "")
 }
 
 func (u *usageTrace) identify(rid string) {
 	if u != nil {
-		u.rec.RequestID = rid
+		u.rec.RequestID = boundID(rid)
 	}
 }
 
@@ -136,17 +200,15 @@ func (u *usageTrace) tenant(t string) {
 
 func (u *usageTrace) model(m string) {
 	if u != nil {
-		u.rec.Model = m
+		u.rec.Model = boundID(m)
 	}
 }
 
-// requestUsage asks the engine to end a stream with its usage object, unless the caller already said either way.
+// requestUsage asks the engine to end a stream with its usage object, whatever the caller said.
 //
-// Without it a stream from vLLM or SGLang carries no usage at all, and every streamed request would be billed from a
-// count of content events.
-// The caller then receives one extra chunk with empty choices before [DONE], which is the OpenAI stream shape for
-// include_usage.
-// A caller that set include_usage false is left alone and metered by counting.
+// Without it a stream from vLLM or SGLang carries no usage at all, and the ledger would have no token count for it.
+// The ledger's count must not depend on a client option, so a caller's include_usage false is overridden upstream,
+// and the usage chunk the caller did not ask for is taken out of its stream: its contract is kept.
 // It also drops the caller's Accept-Encoding, because the meter reads the bytes as they pass and cannot read gzip.
 func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
 	if u == nil {
@@ -156,26 +218,44 @@ func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
 	if !meta.Stream {
 		return nil
 	}
-	var opts map[string]json.RawMessage
 	return rewritePriority(r, func(fields map[string]json.RawMessage) {
+		opts := map[string]json.RawMessage{}
 		if raw, ok := fields["stream_options"]; ok && string(raw) != jsonNull {
+			// A stream_options that is not an object is the engine's to refuse, so it is passed on as it came.
 			if json.Unmarshal(raw, &opts) != nil {
 				return
 			}
-			if _, set := opts["include_usage"]; set {
-				return
-			}
 		}
-		if opts == nil {
-			opts = map[string]json.RawMessage{}
+		var asked bool
+		if json.Unmarshal(opts["include_usage"], &asked) != nil || !asked {
+			u.strip = true
 		}
 		opts["include_usage"] = json.RawMessage("true")
 		b, err := json.Marshal(opts)
 		if err != nil {
+			u.strip = false
 			return
 		}
 		fields["stream_options"] = b
 	})
+}
+
+// clientWriter is the writer the response goes to the client through, which drops the usage chunk the caller did not
+// ask for.
+// It sits below the status recorder, so the meter, which reads what the recorder passes, still sees the chunk.
+func (u *usageTrace) clientWriter(w http.ResponseWriter) http.ResponseWriter {
+	if u == nil || !u.strip {
+		return w
+	}
+	u.stripper = &usageStripWriter{ResponseWriter: w}
+	return u.stripper
+}
+
+// endStream sends whatever the strip writer still holds, which is only ever a last event with no blank line after it.
+func (u *usageTrace) endStream() {
+	if u != nil && u.stripper != nil {
+		u.stripper.end()
+	}
 }
 
 // observe wraps the response body hook so the meter sees every byte that reaches the client.
@@ -200,14 +280,17 @@ func (u *usageTrace) outcome(code int, cut string) {
 }
 
 // finish submits the record; it runs on every way out of the handler, so a refused request is recorded too.
-// A request with no tenant is not recorded, because there is nobody to bill and the ledger's rows are per tenant.
+// A request with no tenant is not recorded, because the ledger's rows are per tenant.
 func (u *usageTrace) finish() {
 	if u == nil {
 		return
 	}
 	defer u.ledger.inflight.Done()
-	defer u.ledger.active.Add(-1)
-	if u.rec.Tenant == "" {
+	u.ledger.mu.Lock()
+	counted := u.counted
+	delete(u.ledger.live, u)
+	u.ledger.mu.Unlock()
+	if counted || u.rec.Tenant == "" {
 		return
 	}
 	r := u.rec
@@ -216,21 +299,175 @@ func (u *usageTrace) finish() {
 	if u.final != 0 {
 		r.Status = u.final
 	}
-	switch {
-	case !u.forwarded:
-		r.Outcome, r.UsageSource = usage.OutcomeRefused, usage.SourceNone
-	default:
-		reading := u.meter.Reading()
-		r.InputTokens, r.OutputTokens, r.UsageSource = reading.InputTokens, reading.OutputTokens, reading.Source
-		switch {
-		case r.CutShort != "":
-			r.Outcome = usage.OutcomeCutShort
-		case r.Status >= 200 && r.Status < 400:
-			r.Outcome = usage.OutcomeCompleted
-		default:
-			r.Outcome = usage.OutcomeFailed
+	if !u.forwarded {
+		r.Outcome, r.Accuracy = usage.OutcomeRefused, usage.AccuracyUnknown
+		_ = u.ledger.Recorder.Submit(r)
+		return
+	}
+	reading := u.meter.Reading()
+	r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents =
+		reading.Accuracy, reading.InputTokens, reading.OutputTokens, reading.ContentEvents
+	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.Incomplete)
+	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
+		if c, src, ok := u.ledger.Prices.Cost(r.Model, r.InputTokens, r.OutputTokens); ok {
+			r.CostUSD, r.PriceSource = &c, src
 		}
 	}
 	// A record the queue cannot take is counted lost by the recorder, which the lost-records series reports.
 	_ = u.ledger.Recorder.Submit(r)
+}
+
+// recordOutcome is what became of a request the gateway handed to a backend.
+// A stream's status went out before its first token, so a success status alone does not say the engine finished: a
+// stream is complete only when it reached [DONE] or a finish_reason.
+func recordOutcome(cut string, status int, incomplete bool) string {
+	switch {
+	case cut != "":
+		return usage.OutcomeCutShort
+	case status < 200 || status >= 400:
+		return usage.OutcomeFailed
+	case incomplete:
+		return usage.OutcomeIncomplete
+	default:
+		return usage.OutcomeCompleted
+	}
+}
+
+// maxHeldEvent bounds the bytes the strip writer holds while it waits for an event to end.
+// The usage chunk it removes is a few hundred bytes, so an event longer than this is passed on as it arrives.
+const maxHeldEvent = 64 << 10
+
+// usageStripWriter passes an event stream to the client and drops the one event the caller did not ask for: a chunk
+// with empty choices and a usage object.
+//
+// It holds the bytes of one event until the blank line that ends it, because whether to drop an event is known only
+// once it is whole.
+// A client cannot use half an event either, so holding it delays nothing the client could have read.
+// A response that is not an event stream, such as a JSON error, passes straight through.
+type usageStripWriter struct {
+	http.ResponseWriter
+	decided, sse bool
+	held         []byte
+	// passing is set when the current event outgrew maxHeldEvent, so it is written through to its end.
+	passing bool
+	// lineStart is true when the next byte begins a line; a line end right there is the blank line ending an event.
+	lineStart bool
+	// cr is set after a CR, so the LF of a CRLF is not read as a second line end.
+	cr bool
+}
+
+func (w *usageStripWriter) Write(b []byte) (int, error) {
+	if !w.decided {
+		i := bytes.IndexFunc(b, func(r rune) bool { return r != ' ' && r != '\t' && r != '\r' && r != '\n' })
+		if i < 0 {
+			return w.ResponseWriter.Write(b)
+		}
+		w.decided, w.sse, w.lineStart = true, b[i] != '{', true
+	}
+	if !w.sse {
+		return w.ResponseWriter.Write(b)
+	}
+	start := 0
+	for i, c := range b {
+		if c != '\r' && c != '\n' {
+			w.lineStart, w.cr = false, false
+			continue
+		}
+		if c == '\n' && w.cr {
+			w.cr = false
+			continue
+		}
+		w.cr = c == '\r'
+		if !w.lineStart {
+			w.lineStart = true
+			continue
+		}
+		// A blank line: the event that began at start ends here.
+		if err := w.emit(b[start : i+1]); err != nil {
+			return start, err
+		}
+		start = i + 1
+	}
+	w.hold(b[start:])
+	if w.passing {
+		if err := w.flushHeld(); err != nil {
+			return start, err
+		}
+	}
+	return len(b), nil
+}
+
+// hold keeps the start of an event that has not ended yet.
+func (w *usageStripWriter) hold(b []byte) {
+	w.held = append(w.held, b...)
+	if len(w.held) > maxHeldEvent {
+		w.passing = true
+	}
+}
+
+// emit writes one whole event unless it is the usage chunk.
+func (w *usageStripWriter) emit(tail []byte) error {
+	ev := append(w.held, tail...)
+	w.held = w.held[:0]
+	if w.passing {
+		w.passing = false
+		_, err := w.ResponseWriter.Write(tail)
+		return err
+	}
+	if isUsageOnlyEvent(ev) {
+		return nil
+	}
+	_, err := w.ResponseWriter.Write(ev)
+	return err
+}
+
+func (w *usageStripWriter) flushHeld() error {
+	if len(w.held) == 0 {
+		return nil
+	}
+	_, err := w.ResponseWriter.Write(w.held)
+	w.held = w.held[:0]
+	return err
+}
+
+// end sends a last event that never got its blank line.
+func (w *usageStripWriter) end() {
+	if len(w.held) > 0 && !isUsageOnlyEvent(w.held) {
+		_ = w.flushHeld()
+	}
+	w.held = w.held[:0]
+}
+
+// Flush forwards to the client, so the strip writer does not turn a stream into a buffered response.
+func (w *usageStripWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the connection underneath.
+func (w *usageStripWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// isUsageOnlyEvent reports whether ev is the chunk include_usage adds: empty choices and a usage object.
+func isUsageOnlyEvent(ev []byte) bool {
+	if !bytes.Contains(ev, []byte(`"usage"`)) {
+		return false
+	}
+	var data []byte
+	for _, line := range bytes.FieldsFunc(ev, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		if rest, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			if data != nil {
+				data = append(data, '\n')
+			}
+			data = append(data, bytes.TrimPrefix(rest, []byte{' '})...)
+		}
+	}
+	var c struct {
+		Choices *[]json.RawMessage `json:"choices"`
+		Usage   json.RawMessage    `json:"usage"`
+	}
+	if json.Unmarshal(data, &c) != nil {
+		return false
+	}
+	return c.Choices != nil && len(*c.Choices) == 0 && len(c.Usage) > 0 && string(c.Usage) != jsonNull
 }
