@@ -61,7 +61,11 @@ var (
 		[]string{"tenant", "model", "code"},
 	)
 
-	// requestDuration observes request latency in seconds.
+	// requestDuration observes request latency in seconds, from the handler's entry to its return.
+	//
+	// It starts at entry, before authentication, the policy lookup, the rate-limit decision, the body read and routing (issue #709).
+	// It used to start just before admission, so a slow policy lookup or Redis call was in no latency series at all, while the panel above it said end-to-end.
+	// The name is kept rather than versioned because the new interval is the one the name and the panels always claimed; series from before the change read low by the pre-proxy time.
 	//
 	// A histogram rather than a counter: an average hides "mostly fast, a few terrible", and latency SLOs are always stated as quantiles, which need the distribution.
 	//
@@ -71,7 +75,7 @@ var (
 	requestDuration = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "request_duration_seconds",
-			Help:    "Gateway request duration in seconds by tenant and model.",
+			Help:    "Seconds from the gateway handler's entry to its return, by tenant and model, over requests handed to a backend.",
 			Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120},
 		},
 		[]string{"tenant", "model"},
@@ -92,7 +96,15 @@ var (
 	// nothing.
 	// See docs/superpowers/specs/2026-09-21-the-five-decisions-settled.md.
 
-	// timeToFirstByte observes how long the client waited before ANY byte of the response arrived.
+	// timeToFirstByte observes how long the gateway took to hand ANY byte of the response to the client's connection.
+	//
+	// It is gateway-side: a flush that returned means the bytes left for the socket, not that the client read them, so network time to the client is not in it (review of #739).
+	// Its end is measured for a flushed response and estimated for one never flushed, which is stamped at the handler's return because that is when net/http sends it.
+	//
+	// Both ends were moved by issue #709.
+	// It starts at the handler's entry, as requestDuration does.
+	// It ends after the first flush to the client returned without error, or just before the handler returns for a response never flushed; it used to end before the header was even sent, so a slow client socket was invisible here.
+	// The handler's entry is after net/http read the request headers, so a client still waits a little longer than this.
 	//
 	// requestDuration cannot stand in for it.
 	// That one is observed after ServeHTTP returns, so for a stream it measures until the stream closed and is
@@ -121,6 +133,7 @@ var (
 	// no alert reads this series. admissionWait is how long the admission decision took, which for a holding
 	// admitter is how long the request was held; it is part of request_duration_seconds and
 	// time_to_first_byte_seconds too, which start before it.
+	// It is not a stage of pre_proxy_seconds, so the two never count the same hold twice.
 	admissionWait = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "admission_wait_seconds",
@@ -133,10 +146,28 @@ var (
 	timeToFirstByte = promauto.With(metrics.Registry).NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    metricPrefix + "time_to_first_byte_seconds",
-			Help:    "Seconds until the first response byte reached the client, by tenant and model; a lower bound on time-to-first-token.",
+			Help:    "Seconds from the gateway handler's entry to its first successful flush toward the client (the handler's return for a response never flushed), by tenant and model; gateway-side, not client receipt; a lower bound on time-to-first-token.",
 			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30},
 		},
 		[]string{"tenant", "model"},
+	)
+
+	// preProxy observes each step the gateway takes before it hands a request to a backend, by stage.
+	//
+	// Issue #709: these steps were in no latency series, so a slow policy lookup or Redis decision could not be seen at all.
+	// One series per stage rather than one total, because the question it answers is which step was slow.
+	// A stage is observed whenever it ran, including when it refused the request, because a slow refusal is still time the client waited.
+	// Admission is left out on purpose: admission_wait_seconds already covers it, and a hold there would otherwise be counted twice.
+	// There is no tenant label, because the auth stage runs before a tenant is known and a stage's cost is the gateway's, not the tenant's.
+	// The buckets start at half a millisecond because the in-memory stages normally finish in microseconds.
+	// They run to 60s because the body stage is bounded only by the API server's ReadTimeout (apiReadTimeout in cmd/gateway), and a slow upload past a 5s top bucket fell into +Inf (review of #739).
+	preProxy = promauto.With(metrics.Registry).NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    metricPrefix + "pre_proxy_seconds",
+			Help:    "Seconds each step before the hand-off to a backend took, by stage: auth, policy, rate_limit, body, request_record, backend_lookup, routing.",
+			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
+		},
+		[]string{"stage"},
 	)
 
 	// rateLimited counts requests rejected by the limiter, by tenant.

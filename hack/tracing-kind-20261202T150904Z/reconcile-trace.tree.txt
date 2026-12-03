@@ -1,0 +1,5 @@
+trace 995bc8df11283674af4ebb7ad7ed070c
+reconcile.inferencedeployment  [gpu-platform-operator]  28.629ms
+  k8s.create Deployment  [gpu-platform-operator]  7.963ms
+  k8s.create Service  [gpu-platform-operator]  12.277ms
+  k8s.update_status InferenceDeployment  [gpu-platform-operator]  8.266ms

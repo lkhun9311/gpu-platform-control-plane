@@ -1,0 +1,402 @@
+package usage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 12, 2, 10, 15, 0, 0, time.UTC)
+
+func openTemp(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func rec(id, tenant, outcome string, in, out int64, at time.Time) Record {
+	r := Record{EntryID: id, RequestID: "rid-" + id, Tenant: tenant, Model: "m", Status: 200, Outcome: outcome,
+		InputTokens: in, OutputTokens: out, Accuracy: AccuracyEngineFinal, StartedAt: at.Add(-time.Second), EndedAt: at}
+	switch outcome {
+	case OutcomeCutShort:
+		r.CutShort, r.Accuracy, r.ContentEvents, r.InputTokens, r.OutputTokens = "upstream_aborted", AccuracyEstimated, out, 0, 0
+	case OutcomeRefused:
+		r.Status, r.Accuracy = 429, AccuracyUnknown
+	}
+	return r
+}
+
+func priced(r Record, cost float64) Record {
+	r.CostUSD, r.PriceSource = &cost, "test"
+	return r
+}
+
+func totals(t *testing.T, s *Store) map[string]HourlyRow {
+	t.Helper()
+	rows, err := s.Hourly(context.Background(), time.Unix(0, 0), t0.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]HourlyRow{}
+	for _, r := range rows {
+		out[r.Tenant+"@"+r.HourStart.Format("15")] = r
+	}
+	return out
+}
+
+func mustAppend(t *testing.T, s *Store, recs ...Record) []bool {
+	t.Helper()
+	ins, err := s.Append(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ins
+}
+
+// Completed, cut-short and refused requests sum exactly, per tenant and per hour, and an estimated record's content
+// events are kept apart from tokens.
+func TestHourlySums(t *testing.T) {
+	s := openTemp(t)
+	mustAppend(t, s,
+		priced(rec("1", "a", OutcomeCompleted, 512, 128, t0), 0.5),
+		rec("2", "a", OutcomeCutShort, 0, 37, t0.Add(10*time.Minute)),
+		rec("3", "a", OutcomeRefused, 0, 0, t0.Add(20*time.Minute)),
+		rec("4", "a", OutcomeCompleted, 100, 10, t0.Add(time.Hour)),
+		rec("5", "b", OutcomeCompleted, 7, 3, t0),
+	)
+	got := totals(t, s)
+	a10 := got["a@10"]
+	if a10.Requests != 3 || a10.Completed != 1 || a10.CutShort != 1 || a10.Refused != 1 ||
+		a10.InputTokens != 512 || a10.OutputTokens != 128 || a10.ContentEvents != 37 ||
+		a10.EngineFinal != 1 || a10.Estimated != 1 || a10.Unknown != 1 || a10.CostUSD == nil || *a10.CostUSD != 0.5 {
+		t.Fatalf("tenant a, 10:00: %+v", a10)
+	}
+	if r := got["a@11"]; r.Requests != 1 || r.OutputTokens != 10 || r.CostUSD != nil || r.Unpriced != 1 {
+		t.Fatalf("tenant a, 11:00: %+v", r)
+	}
+	if r := got["b@10"]; r.InputTokens != 7 || r.OutputTokens != 3 {
+		t.Fatalf("tenant b: %+v", r)
+	}
+}
+
+// A write retried with entries already present adds nothing, and says so per record.
+// Mutation that turns this red: drop ON CONFLICT DO NOTHING from the insert.
+func TestAppendIsIdempotent(t *testing.T) {
+	s := openTemp(t)
+	batch := []Record{rec("1", "a", OutcomeCompleted, 512, 128, t0), rec("2", "a", OutcomeCompleted, 512, 128, t0)}
+	if ins := mustAppend(t, s, batch...); !ins[0] || !ins[1] {
+		t.Fatalf("first append: %v", ins)
+	}
+	if ins := mustAppend(t, s, batch...); ins[0] || ins[1] {
+		t.Fatalf("retried append inserted %v; want nothing", ins)
+	}
+	if r := totals(t, s)["a@10"]; r.Requests != 2 || r.OutputTokens != 256 {
+		t.Fatalf("after retry: %+v", r)
+	}
+}
+
+// Records that contradict themselves are refused by the schema, and the error says the record is at fault.
+func TestSchemaRefusesContradictions(t *testing.T) {
+	s := openTemp(t)
+	estimatedWithTokens := rec("2", "a", OutcomeCutShort, 0, 3, t0)
+	estimatedWithTokens.OutputTokens = 3
+	pricedUnknown := rec("3", "a", OutcomeCompleted, 0, 0, t0)
+	pricedUnknown.Accuracy = AccuracyUnknown
+	pricedUnknown = priced(pricedUnknown, 0)
+	overLimit := rec("4", "a", OutcomeCompleted, MaxTokens+1, 0, t0)
+	longID := rec("5", "a", OutcomeCompleted, 1, 1, t0)
+	longID.RequestID = strings.Repeat("r", MaxIDBytes+1)
+	for name, r := range map[string]Record{
+		"refused with tokens": rec("1", "a", OutcomeRefused, 0, 5, t0), "estimated with tokens": estimatedWithTokens,
+		"priced unknown": pricedUnknown, "over the token bound": overLimit, "overlong request id": longID,
+	} {
+		_, err := s.Append([]Record{r})
+		var re *RecordError
+		if !errors.As(err, &re) || !re.Permanent {
+			t.Fatalf("%s: got %v, want a permanent record error", name, err)
+		}
+	}
+}
+
+// A ledger at another schema version, version 1 included, is refused rather than read.
+func TestOpenRefusesOtherVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM schema_migrations; INSERT INTO schema_migrations VALUES (1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "schema version 1") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// testRecorder runs a recorder over append and counts what the metrics hook sees.
+func testRecorder(appendFn func([]Record) ([]bool, error)) (*Recorder, *int) {
+	var mu sync.Mutex
+	written := 0
+	r := newRecorder(appendFn, 8, func(Record) { mu.Lock(); written++; mu.Unlock() }, nil)
+	r.sleep = func(time.Duration) {}
+	r.start()
+	return r, &written
+}
+
+// The metrics hook sees each record the ledger holds exactly once, in each of the three ways a write can go.
+// Mutations that turn this red: call onWritten for every record of a successful batch (row 2), or count only what
+// the final attempt inserted (row 3).
+func TestRecorderCountsWhatTheLedgerInserted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// prior is already in the ledger before the record is submitted.
+		prior bool
+		// ambiguous makes the first commit land and still report failure.
+		ambiguous    bool
+		wantWritten  int
+		wantLost     int64
+		wantRequests int64
+	}{
+		{name: "new record, clean commit", wantWritten: 1, wantRequests: 1},
+		{name: "resubmitted record already present", prior: true, wantWritten: 0, wantRequests: 1},
+		{name: "commit landed and reported failure, then retried", ambiguous: true, wantWritten: 1, wantRequests: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTemp(t)
+			r0 := rec("1", "a", OutcomeCompleted, 512, 128, t0)
+			if tc.prior {
+				mustAppend(t, s, r0)
+			}
+			calls := 0
+			r, written := testRecorder(func(b []Record) ([]bool, error) {
+				calls++
+				ins, err := s.Append(b)
+				if tc.ambiguous && calls == 1 && err == nil {
+					return ins, errors.Join(ErrCommitUnknown, errors.New("disk I/O error reported after the commit"))
+				}
+				return ins, err
+			})
+			r.Submit(r0)
+			r.Close()
+			if got := totals(t, s)["a@10"]; got.Requests != tc.wantRequests {
+				t.Fatalf("ledger holds %d, want %d", got.Requests, tc.wantRequests)
+			}
+			if *written != tc.wantWritten || r.Lost() != tc.wantLost {
+				t.Fatalf("written %d, lost %d; want %d and %d", *written, r.Lost(), tc.wantWritten, tc.wantLost)
+			}
+		})
+	}
+}
+
+// A record the schema refuses is taken out of its batch, and the rest of the batch is written on the first retry.
+// Mutation that turns this red: retry a permanent record error like any other failure.
+func TestRecorderIsolatesAPoisonRecord(t *testing.T) {
+	s := openTemp(t)
+	attempts := 0
+	var written int
+	r := newRecorder(func(b []Record) ([]bool, error) { attempts++; return s.Append(b) }, 0, func(Record) { written++ }, nil)
+	r.sleep = func(time.Duration) { t.Fatal("a permanent record error was retried after a back-off") }
+	batch := []Record{rec("1", "a", OutcomeCompleted, 1, 1, t0), rec("2", "a", OutcomeRefused, 0, 5, t0),
+		rec("3", "a", OutcomeCompleted, 1, 1, t0)}
+	r.pending = int64(len(batch))
+	r.write(batch)
+	if got := totals(t, s)["a@10"]; got.Requests != 2 || r.Lost() != 1 || written != 2 || r.pending != 0 || attempts != 2 {
+		t.Fatalf("stored %d, written %d, lost %d, pending %d, attempts %d; want 2, 2, 1, 0, 2",
+			got.Requests, written, r.Lost(), r.pending, attempts)
+	}
+}
+
+// A record that cannot be queued is counted lost, not silently dropped.
+func TestRecorderCountsDropped(t *testing.T) {
+	r := newRecorder(nil, 0, nil, nil)
+	if r.Submit(rec("1", "a", OutcomeCompleted, 1, 1, t0)) {
+		t.Fatal("a full queue took the record")
+	}
+	if r.Lost() != 1 {
+		t.Fatalf("lost %d, want 1", r.Lost())
+	}
+}
+
+// A writer stuck on the store does not hold the exit, and the records it had not settled are counted lost once: when
+// it finally writes them, neither the lost count nor the metrics move again.
+// Mutations that turn this red: wait for Close without a bound, or let settle count after the close gave up.
+func TestRecorderCloseContextIsBoundedAndCountsOnce(t *testing.T) {
+	block := make(chan struct{})
+	r, written := testRecorder(func(b []Record) ([]bool, error) {
+		<-block
+		ins := make([]bool, len(b))
+		for i := range ins {
+			ins[i] = true
+		}
+		return ins, nil
+	})
+	r.Submit(rec("1", "a", OutcomeCompleted, 1, 1, t0))
+	time.Sleep(50 * time.Millisecond)
+	r.Submit(rec("2", "a", OutcomeCompleted, 1, 1, t0))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if r.CloseContext(ctx) {
+		t.Fatal("a blocked writer reported finishing")
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("CloseContext waited %s", waited)
+	}
+	if r.Lost() != 2 {
+		t.Fatalf("lost %d, want 2: one in the unconfirmed batch and one queued", r.Lost())
+	}
+	close(block)
+	r.wg.Wait()
+	if r.Lost() != 2 || *written != 0 {
+		t.Fatalf("after the writer finished: lost %d, written %d; want 2 and 0, each record counted once", r.Lost(), *written)
+	}
+}
+
+func TestLoadPrices(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p, err := LoadPrices(write("ok.json", `{"models":{"m":{"inputUSDPerMillion":1,"outputUSDPerMillion":2,"source":"s"}}}`+"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, src, ok := p.Cost("m", 1_000_000, 500_000); !ok || c != 2 || src != "s" {
+		t.Fatalf("cost %v %q %v, want 2 from s", c, src, ok)
+	}
+	if _, _, ok := p.Cost("other", 1, 1); ok {
+		t.Fatal("an unpriced model was priced")
+	}
+	for name, body := range map[string]string{
+		"nosource.json": `{"models":{"m":{"inputUSDPerMillion":1,"outputUSDPerMillion":2}}}`,
+		"typo.json":     `{"models":{"m":{"inputUSDPerMilion":1,"outputUSDPerMillion":2,"source":"s"}}}`,
+		"neg.json":      `{"models":{"m":{"inputUSDPerMillion":-1,"outputUSDPerMillion":2,"source":"s"}}}`,
+		"empty.json":    `{"models":{}}`,
+		"noprice.json":  `{"models":{"m":{"source":"s"}}}`,
+		"nullin.json":   `{"models":{"m":{"inputUSDPerMillion":null,"outputUSDPerMillion":2,"source":"s"}}}`,
+		// Mutation that turns this red: stop reading after the first document.
+		"trailing.json": `{"models":{"m":{"inputUSDPerMillion":1,"outputUSDPerMillion":2,"source":"s"}}} {"models":{}}`,
+	} {
+		if _, err := LoadPrices(write(name, body)); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+}
+
+// The shipped price table loads, so a deployment that points at it does not fail at start.
+func TestShippedPriceTableLoads(t *testing.T) {
+	p, err := LoadPrices("../../config/gateway/usage-prices.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p["qwen2.5-3b-instruct"]; !ok {
+		t.Fatal("the shipped table does not price the model the A10G runs served")
+	}
+}
+
+// A record's cost is the one it was written with, so a new price table does not rewrite history, and a tenant with
+// no priced record reports an unknown cost rather than zero.
+// Mutations that turn this red: price rows at report time, or report an unpriced tenant's cost as 0.
+func TestReportCostIsFixedAtRecordTimeAndUnknownIsNull(t *testing.T) {
+	s := openTemp(t)
+	mustAppend(t, s, priced(rec("1", "a", OutcomeCompleted, 0, 1_000_000, t0), 1), rec("2", "b", OutcomeCompleted, 1, 1, t0),
+		priced(rec("3", "c", OutcomeCompleted, 0, 5, t0), 0))
+	ctx := context.Background()
+	one, err := BuildReport(ctx, s, Prices{"m": {OutputUSDPerMillion: 1, Source: "s"}}, 0, time.Unix(0, 0), t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nine, _ := BuildReport(ctx, s, Prices{"m": {OutputUSDPerMillion: 9, Source: "s"}}, 0, time.Unix(0, 0), t0.Add(time.Hour))
+	if *one.Tenants[0].CostUSD != 1 || *nine.Tenants[0].CostUSD != 1 {
+		t.Fatalf("a past request's cost was %v then %v; want 1 both times", *one.Tenants[0].CostUSD, *nine.Tenants[0].CostUSD)
+	}
+	b, _ := json.Marshal(one.Tenants[1])
+	if !strings.Contains(string(b), `"costUSD":null`) || one.Tenants[1].Unpriced != 1 {
+		t.Fatalf("unpriced tenant: %s", b)
+	}
+	if c := one.Tenants[2].CostUSD; c == nil || *c != 0 {
+		t.Fatalf("a tenant priced at zero: %v, want 0 and not null", c)
+	}
+	if !strings.Contains(one.Notice, "not a billing record") {
+		t.Fatalf("notice %q", one.Notice)
+	}
+}
+
+func serveUsage(t *testing.T, s *Store, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	Handler(s, nil, func() int64 { return 0 }).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage"+query, nil))
+	return rr
+}
+
+// A bound past what Unix nanoseconds hold is refused rather than wrapped into a window that selects nothing.
+// Mutation that turns this red: drop the range check in window.
+func TestHandlerRefusesOutOfRangeBounds(t *testing.T) {
+	s := openTemp(t)
+	for _, q := range []string{"?to=2300-01-01T00:00:00Z", "?from=1900-01-01T00:00:00Z"} {
+		if rr := serveUsage(t, s, q); rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d, want 400", q, rr.Code)
+		}
+	}
+}
+
+// A bare GET answers the last day, not everything ever recorded, and a window past MaxWindow is refused.
+// Mutations that turn this red: default from to the epoch, or drop the MaxWindow check.
+func TestHandlerWindowIsBounded(t *testing.T) {
+	s := openTemp(t)
+	mustAppend(t, s, rec("1", "a", OutcomeCompleted, 1, 1, time.Now().Add(-48*time.Hour)),
+		rec("2", "a", OutcomeCompleted, 1, 1, time.Now().Add(-time.Hour)))
+	rr := serveUsage(t, s, "")
+	var rep Report
+	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || rr.Code != http.StatusOK {
+		t.Fatalf("%d %v", rr.Code, err)
+	}
+	if len(rep.Tenants) != 1 || rep.Tenants[0].Requests != 1 {
+		t.Fatalf("a bare GET answered %+v; want only the record from the last day", rep.Tenants)
+	}
+	if rr := serveUsage(t, s, "?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("a 59-day window answered %d, want 400", rr.Code)
+	}
+}
+
+// The report's query runs under the request's context, so a client that left stops it.
+// Mutation that turns this red: query with Query instead of QueryContext.
+func TestHourlyHonoursTheContext(t *testing.T) {
+	s := openTemp(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Hourly(ctx, time.Unix(0, 0), t0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+}
+
+// Prune deletes exactly the records that ended before the cut-off.
+func TestPruneDeletesOnlyOldRecords(t *testing.T) {
+	s := openTemp(t)
+	mustAppend(t, s, rec("1", "a", OutcomeCompleted, 1, 1, t0), rec("2", "a", OutcomeCompleted, 1, 1, t0.Add(2*time.Hour)))
+	n, err := s.Prune(context.Background(), t0.Add(time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d, %v; want 1", n, err)
+	}
+	got := totals(t, s)
+	if _, ok := got["a@10"]; ok || got["a@12"].Requests != 1 {
+		t.Fatalf("after prune: %+v", got)
+	}
+}

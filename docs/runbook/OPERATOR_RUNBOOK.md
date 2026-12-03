@@ -262,7 +262,8 @@ Read the dashboard's Gateway row first. Each panel answers one question, and two
 | Requests that ended in 5xx (final status) | requests, by the status the client got | not here: it is counted under the 2xx it had already sent |
 | Failed backend attempts and fallback rescues | attempts (a request tried twice counts twice), and requests a second backend rescued | not here either |
 | Responses cut short after starting | started responses ended early, by `cause`; no status label | here, as `upstream_aborted` |
-| Gateway TTFB | first byte, a lower bound on time to first token, not TTFT | |
+| Gateway entry to first client flush (TTFB) | handler entry to the first successful flush to the client (a response never flushed is stamped as the handler returns, a 1xx when net/http sends it), a lower bound on time to first token, not TTFT | |
+| Time before the hand-off to a backend, by stage | auth, policy, rate_limit, body, request_record, backend_lookup and routing, each on its own; admission is `admission_wait_seconds` | |
 
 A panel showing "no series" is not a measured zero: either the counter has never been incremented since the gateway started, or Prometheus is not scraping the gateway at all.
 The "Gateway scrape targets up" panel tells the two apart; read it before reading an empty panel as good news.
@@ -415,3 +416,51 @@ Follow step 1, then 2 or 3 by policy, then 4.
 - **TPOT in Grafana.** The gateway measures first byte and whole-request duration only; no series measures time per output token, so no panel shows it.
 - **HA.** The shipped gateway runs one replica (`config/gateway/deployment.yaml`, because the memory store's rate-limit buckets live in process memory), so a gateway Pod restart is an outage for every model; this section has no procedure for it.
   The shared store's Redis has no HA either (section 8.4).
+
+### 8.6 Finding a slow request from a trace
+
+Tracing is off by default.
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_EXPORTER_OTLP_INSECURE=true` for a plain-text collector) on the gateway and the operator Deployments to turn it on; `OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER=none` turns it off again, and `OTEL_TRACES_SAMPLER` sets the sampler (`internal/tracing/tracing.go`).
+On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/tracing-kind/` and sets both variables; `KEEP=1` keeps the cluster so the UI can be opened with `kubectl -n tracing port-forward svc/jaeger 16686`.
+
+1. Start from the latency panels.
+   "Time before the hand-off to a backend, p99 by stage" names the slow pre-proxy step when one is slow; if every stage is flat, the time is in admission or upstream.
+2. Find a slow trace: in Jaeger, service `gpuaas-gateway`, operation `gateway.request`, with a minimum duration near the panel's p99.
+   A caller's `traceparent` arrives before authentication, so by default the gateway starts a new trace for the request and keeps the caller's span as a link on `gateway.request`; a client's own trace id finds the request through that link.
+   The gateway's sampler decides whether the request records, not the caller's sampled flag, and the caller's `traceparent`, `tracestate` and `baggage` are dropped before the engine.
+   Only `--trust-client-trace-context`, for a gateway behind a proxy or mesh that sets the header itself, makes the caller's span the parent.
+   `gateway.request_id` on the root span is the `X-Request-Id` the client got, so a request quoted by id is searched with the tag `gateway.request_id=<id>`.
+3. Read the children of `gateway.request` in order:
+
+| span | slow means | look at |
+|---|---|---|
+| `gateway.auth` | the API key Secret read is slow | apiserver latency, the gateway's informer cache |
+| `gateway.policy` | the GPUQuotaPolicy list is slow | the same; an error status here is a broken read, a 403 is not |
+| `gateway.rate_limit` | the rate-limit decision is slow | `ratelimit.store` (`memory` or `redis`), `ratelimit.breaker_open`, `ratelimit.decided_by` (`redis`, `local_fallback`, `refused_closed`); a slow `redis` decision is section 8.4 |
+| `gateway.body` | the client sent its body slowly | client side, not the gateway |
+| `gateway.backend_lookup`, `gateway.routing` | backend resolution or the routing policy is slow | `routing.head` names the backend chosen first |
+| `gateway.admission` | the request was held | `admission.mode`, `admission.reason`; a serial-prefill hold is expected to be long |
+| `gateway.upstream` | the engine is slow | one span per attempt, so two of them mean a fallback; `http.response.status_code` per attempt; the span lasts until the engine's response body ends or is closed, and a close before the end marks it failed |
+
+   A failed span's status is a fixed sentence and `error.type` names the kind of error; the error's text, which names addresses, is in the gateway's log beside the request id.
+   A stream cut after its 200 marks `gateway.request` failed with `gateway.cut_short` set to the cause (`upstream_aborted`, `client_gone`, `idle_timeout`).
+   Attribute values a caller chose, such as `gateway.request_id` and `gateway.model`, are cut to 128 bytes.
+   On exit the trace flush shares one 4.5s deadline with any other step after the drain (`exitBudget` in `cmd/gateway/main.go`), so it cannot push the process past the pod's grace.
+
+   One request recorded on kind with a CPU stub engine (`hack/tracing-kind-20261202T150904Z/`), as the trace reads; the times are that run's and say nothing about a GPU engine:
+
+   ```
+   gateway.request          12.726ms
+     gateway.auth            0.066ms
+     gateway.policy          0.017ms
+     gateway.rate_limit      0.001ms   ratelimit.store=memory ratelimit.decided_by=local
+     gateway.body            0.023ms
+     gateway.backend_lookup  0.015ms
+     gateway.routing         0.001ms
+     gateway.admission       0.004ms
+     gateway.upstream       12.533ms   server.address=demo-llm.serving.svc:8090 status 200
+   ```
+
+4. The engine receives the trace in `traceparent`, with the `gateway.upstream` span as its parent, so an engine that exports traces to the same backend appears under that span.
+5. A slow serving or quota reconcile is `reconcile.inferencedeployment` or `reconcile.gpuquotapolicy` under service `gpu-platform-operator`; its children are the writes it made (`k8s.create Deployment`, `k8s.update ResourceQuota`, `k8s.update_status ...`), each with its error when the apiserver refused it.
+   Reads come from the informer cache and are not spans.

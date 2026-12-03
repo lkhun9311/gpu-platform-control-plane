@@ -17,9 +17,13 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
+	"time"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.).
 	//
@@ -97,6 +101,13 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	// Off unless OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set (issue #717).
+	shutdownTracing, err := tracing.Setup(context.Background(), "gpu-platform-operator", os.Getenv)
+	if err != nil {
+		setupLog.Error(err, "Failed to set up tracing")
+		os.Exit(1)
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled due to its vulnerabilities.
 	//
@@ -229,8 +240,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	// The serving and quota reconcilers write through a traced client, so each create or update is a child span of its reconcile (issue #717).
 	if err := (&controller.GPUQuotaPolicyReconciler{
-		Client: mgr.GetClient(),
+		Client: tracing.Client(mgr.GetClient(), nil),
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "gpuquotapolicy")
@@ -244,7 +256,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.InferenceDeploymentReconciler{
-		Client:    mgr.GetClient(),
+		Client:    tracing.Client(mgr.GetClient(), nil),
 		Scheme:    mgr.GetScheme(),
 		APIReader: mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {
@@ -301,8 +313,15 @@ func main() {
 	}
 
 	setupLog.Info("Starting manager")
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
-		setupLog.Error(err, "Failed to run manager")
+	runErr := mgr.Start(ctrl.SetupSignalHandler())
+	// Flushed before exiting, because os.Exit skips defers and the last batch of spans is the one around a shutdown.
+	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := shutdownTracing(flushCtx); err != nil {
+		setupLog.Error(err, "Failed to flush traces")
+	}
+	cancel()
+	if runErr != nil {
+		setupLog.Error(runErr, "Failed to run manager")
 		os.Exit(1)
 	}
 }

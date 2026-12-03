@@ -110,6 +110,9 @@ spec:
         - record: gateway:backend_attempts:rate5m
           expr: sum by (model) (rate(gpuaas_gateway_backend_attempts_total[5m]))
 
+        # Both histograms start at the handler's entry, before authentication, the policy lookup and the rate-limit
+        # decision, since #709; series recorded before that started at admission and read lower by that time.
+        #
         # The tail, for orientation only. Quoted with the caveat above: it is whole-request duration, so for a
         # streaming response it is dominated by how many tokens were asked for, not by how quickly serving
         # began. Two models with identical first-token behaviour and different output lengths differ here.

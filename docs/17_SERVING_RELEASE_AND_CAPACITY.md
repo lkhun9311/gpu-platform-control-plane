@@ -41,7 +41,7 @@ The dashboard's Gateway row in [`config/prometheus/operator_dashboard.json`](../
 | Requests that ended in 5xx (final status) | requests, by the status the client got; a stream cut after its 200 is not here |
 | Failed backend attempts and fallback rescues | failed attempts, so a request whose two attempts both failed counts twice; and, as a separate series, requests a second backend rescued |
 | Responses cut short after starting (no status label) | started responses that ended early, by cause |
-| Gateway time to first byte (TTFB) p99 and p50, not TTFT | first byte, a lower bound on time to first token |
+| Gateway entry to first client flush p99 and p50 (TTFB, not TTFT) | handler entry to the first successful flush to the client (a response never flushed is stamped as the handler returns, a 1xx when net/http sends it), a lower bound on time to first token (both ends moved by #709) |
 | Gateway scrape targets up | whether an empty panel means no events or no scrape |
 
 The runbook's section 8.4 is the Redis outage entry for the shared rate limit store from #670: the metrics and log lines that show it, what the `local` and `closed` failure policies do, and what the kind run measured.

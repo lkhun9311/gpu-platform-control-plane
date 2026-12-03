@@ -170,3 +170,49 @@ func TestShutdownGraceFitsThePodsGrace(t *testing.T) {
 		t.Fatalf("shutdownGrace %v is not under the pod's terminationGracePeriodSeconds %v", shutdownGrace, pod)
 	}
 }
+
+// TestExitBudgetFitsAfterTheDrain pins the exit steps' shared deadline inside the pod's grace.
+// The drain may use all of shutdownGrace, so whatever runs after it has only the rest before the kubelet's SIGKILL (review of #741).
+func TestExitBudgetFitsAfterTheDrain(t *testing.T) {
+	b, err := os.ReadFile("../../config/gateway/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d appsv1.Deployment
+	if err := yaml.Unmarshal(b, &d); err != nil {
+		t.Fatal(err)
+	}
+	p := d.Spec.Template.Spec.TerminationGracePeriodSeconds
+	if p == nil {
+		t.Fatal("config/gateway/deployment.yaml sets no terminationGracePeriodSeconds")
+	}
+	if pod := time.Duration(*p) * time.Second; shutdownGrace+exitBudget >= pod {
+		t.Fatalf("shutdownGrace %v plus exitBudget %v is not under the pod's grace %v", shutdownGrace, exitBudget, pod)
+	}
+}
+
+// TestExitStepsShareOneDeadline proves a slow step takes from the steps after it instead of each getting a budget of its own.
+func TestExitStepsShareOneDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var order []string
+	var laterErr error
+	runExitSteps(ctx,
+		exitStep{name: "usage", run: func(ctx context.Context) error {
+			order = append(order, "usage")
+			<-ctx.Done()
+			return ctx.Err()
+		}},
+		exitStep{name: "traces", run: func(ctx context.Context) error {
+			order = append(order, "traces")
+			laterErr = ctx.Err()
+			return nil
+		}},
+	)
+	if len(order) != 2 || order[0] != "usage" || order[1] != "traces" {
+		t.Fatalf("steps ran as %v, want usage then traces", order)
+	}
+	if laterErr == nil {
+		t.Fatal("the step after an overrun got a fresh budget, so the sequence can outlast the pod's grace")
+	}
+}
