@@ -331,9 +331,9 @@ func (rec *statusRecorder) markFirstByte() {
 // net/http sends such a response when the handler returns, which follows the proxy stage with no I/O in between, so now is the nearest honest instant.
 // Without it a header-only answer would have no first byte at all, although the client received one.
 // A response whose body write failed is left unstamped, because the connection refused the bytes and the client got nothing it could time.
-func (rec *statusRecorder) settleFirstByte() {
-	if rec.answered && !rec.writeFailed {
-		rec.markFirstByte()
+func (rec *statusRecorder) settleFirstByte(now time.Time) {
+	if rec.answered && !rec.writeFailed && rec.firstByteAt.IsZero() {
+		rec.firstByteAt = now
 	}
 }
 

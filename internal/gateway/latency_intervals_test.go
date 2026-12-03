@@ -213,6 +213,26 @@ var _ = Describe("gateway latency intervals", func() {
 			"the delay belongs to the policy stage alone, not to a stage before or after it")
 	})
 
+	It("never reports a first byte later than the request's end", func() {
+		// A response never flushed is stamped as the handler returns, and the duration ends there too.
+		// Reading the clock twice put that stamp after the duration's end, so the first byte came out later than the whole request (review of #739, item 5).
+		s := newProxyServer(refusedURL().String(), 6000)
+		ttfb := watchHistogram("gpuaas_gateway_time_to_first_byte_seconds", labels)
+		duration := watchHistogram("gpuaas_gateway_request_duration_seconds", labels)
+
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+testModel+`"}`))
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		s.Handler().ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusBadGateway), "the fixture must take the never-flushed error envelope path")
+		Expect(w.Flushed).To(BeFalse())
+
+		n, firstByte := ttfb.read()
+		Expect(n).To(Equal(uint64(1)))
+		_, whole := duration.read()
+		Expect(firstByte).To(BeNumerically("<=", whole), "the first byte was stamped after the request had ended")
+	})
+
 	It("counts a slow first client flush in first-byte but in no pre-proxy stage", func() {
 		upstream := streamingUpstream()
 		defer upstream.Close()

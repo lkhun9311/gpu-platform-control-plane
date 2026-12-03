@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -166,7 +167,7 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 
 		_, _ = rec.Write([]byte("lost"))
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "a write that returned an error is not a byte the client got")
-		rec.settleFirstByte()
+		rec.settleFirstByte(time.Now())
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "settling must not stamp what the connection refused")
 	})
 
@@ -175,7 +176,7 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), code: http.StatusOK}
 
 		rec.WriteHeader(http.StatusNoContent)
-		rec.settleFirstByte()
+		rec.settleFirstByte(time.Now())
 		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
 	})
 
@@ -204,7 +205,7 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		rec.WriteHeader(http.StatusOK)
 		rec.Flush()
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue())
-		rec.settleFirstByte()
+		rec.settleFirstByte(time.Now())
 		Expect(rec.firstByteAt.IsZero()).To(BeTrue(), "settling must not stamp what the connection refused")
 	})
 

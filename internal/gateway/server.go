@@ -887,11 +887,13 @@ func (l *returnLatency) observe() {
 	if l.rec == nil {
 		return
 	}
+	// One clock reading ends both series, so a first byte stamped at the return can never come out later than the request it belongs to (review of #739).
+	end := time.Now()
 	// The handler returning means the response finished sending, for a stream that the stream closed.
 	// This therefore measures the whole request rather than time-to-first-byte.
-	requestDuration.WithLabelValues(l.tenant, l.model).Observe(time.Since(l.entry).Seconds())
-	// A response never flushed is sent by net/http as the handler returns, so it is stamped now.
-	l.rec.settleFirstByte()
+	requestDuration.WithLabelValues(l.tenant, l.model).Observe(end.Sub(l.entry).Seconds())
+	// A response never flushed is sent by net/http as the handler returns, so it is stamped at the same instant.
+	l.rec.settleFirstByte(end)
 	// Observed only when a byte actually reached the client, because there is no such thing as the first-byte
 	// latency of a response that had none.
 	//
