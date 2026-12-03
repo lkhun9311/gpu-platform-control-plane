@@ -180,7 +180,7 @@ var _ = Describe("gateway tracing at the trust boundary", func() {
 			Expect(sp.Status().Description).NotTo(ContainSubstring("10.96.0.1"), "%s status leaked the address", sp.Name())
 			for _, ev := range sp.Events() {
 				for _, kv := range ev.Attributes {
-					Expect(kv.Value.Emit()).NotTo(ContainSubstring("10.96.0.1"), "%s event leaked the address", sp.Name())
+					Expect(kv.Value.String()).NotTo(ContainSubstring("10.96.0.1"), "%s event leaked the address", sp.Name())
 				}
 			}
 		}

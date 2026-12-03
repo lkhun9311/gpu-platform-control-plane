@@ -425,10 +425,10 @@ func main() {
 	log.Info("serving", "addr", api.Addr)
 	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter)
 	// A fresh context, because ctx is already cancelled by the signal that started the drain.
-	exitCtx, cancel := context.WithTimeout(context.Background(), exitBudget)
+	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
 	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
 	// A usage ledger drain joins this list ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
-	runExitSteps(exitCtx, log, exitStep{name: "flush traces", run: shutdownTracing})
+	runExitSteps(exitCtx, exitStep{name: "flush traces", run: shutdownTracing})
 	cancel()
 	if serveErr != nil {
 		log.Error(serveErr, "serving stopped")
@@ -447,7 +447,9 @@ type exitStep struct {
 //
 // A step that overruns leaves the steps after it an expired context rather than a budget of their own, so the sequence as a whole cannot outlast the pod's grace.
 // Each still runs, so it can do what needs no waiting and log what it dropped.
-func runExitSteps(ctx context.Context, log logr.Logger, steps ...exitStep) {
+// The logger comes from ctx, as serve's does.
+func runExitSteps(ctx context.Context, steps ...exitStep) {
+	log := logr.FromContextOrDiscard(ctx)
 	for _, st := range steps {
 		if err := st.run(ctx); err != nil {
 			log.Error(err, "exit step did not finish", "step", st.name)

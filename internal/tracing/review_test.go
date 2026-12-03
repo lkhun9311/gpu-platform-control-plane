@@ -72,7 +72,7 @@ func TestAFailedReconcileExportsNoErrorText(t *testing.T) {
 	}
 	for _, ev := range sp.Events() {
 		for _, kv := range ev.Attributes {
-			if strings.Contains(kv.Value.Emit(), "10.96.0.1") {
+			if strings.Contains(kv.Value.String(), "10.96.0.1") {
 				t.Fatalf("event %q leaked the address", ev.Name)
 			}
 		}

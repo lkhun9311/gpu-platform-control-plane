@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/yaml"
 )
@@ -198,7 +197,7 @@ func TestExitStepsShareOneDeadline(t *testing.T) {
 	defer cancel()
 	var order []string
 	var laterErr error
-	runExitSteps(ctx, logr.Discard(),
+	runExitSteps(ctx,
 		exitStep{name: "usage", run: func(ctx context.Context) error {
 			order = append(order, "usage")
 			<-ctx.Done()
