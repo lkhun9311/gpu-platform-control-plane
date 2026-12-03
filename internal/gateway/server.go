@@ -527,6 +527,28 @@ func (s *Server) resolveBackend(ctx context.Context, policy *platformv1.GPUQuota
 // Reading the body of a request destined for rejection would let a flooding client keep spending gateway memory.
 //
 // So rejections happen before that cost is paid.
+// requestMetaStatus is the status a request whose body readRequestMeta refused is answered with.
+func requestMetaStatus(err error) int {
+	// A shape refusal is answered 422 rather than 400, because the body parsed: telling the caller their
+	// JSON is malformed sends them after a syntax bug that is not there. internal/bench/report.go reads
+	// this status as a pre-admission refusal, so a profile violation is never counted as work the guard shed.
+	if errors.Is(err, ErrProfileViolation) {
+		return http.StatusUnprocessableEntity
+	}
+	// A body over the cap is not malformed, and 400 told the caller to fix their JSON when the JSON was
+	// fine.
+	// MaxBytesReader reports the case as a distinguishable type precisely so it can be separated.
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return http.StatusRequestEntityTooLarge
+	}
+	// A body still arriving at the server's read deadline is not malformed either; it never finished.
+	// 400 would send the caller after a syntax bug, where the fix is to send the body faster or smaller.
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return http.StatusRequestTimeout
+	}
+	return http.StatusBadRequest
+}
+
 func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// The latency series start here, at entry, and not where the proxy stage begins (issue #709).
 	// Starting later left authentication, the policy lookup, the rate-limit decision, the body read and routing out of a series whose panel said end-to-end.
@@ -652,27 +674,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	body, meta, err := readRequestMeta(r, s.enforceBenchmarkProfile)
 	st.end()
 	if err != nil {
-		// A shape refusal is answered 422 rather than 400, because the body parsed: telling the caller their
-		// JSON is malformed sends them after a syntax bug that is not there. internal/bench/report.go reads
-		// this status as a pre-admission refusal, so a profile violation is never counted as work the guard shed.
-		if errors.Is(err, ErrProfileViolation) {
-			s.fail(w, tenant, "", http.StatusUnprocessableEntity)
-			return
-		}
-		// A body over the cap is not malformed, and 400 told the caller to fix their JSON when the JSON was
-		// fine.
-		// MaxBytesReader reports the case as a distinguishable type precisely so it can be separated.
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			s.fail(w, tenant, "", http.StatusRequestEntityTooLarge)
-			return
-		}
-		// A body still arriving at the server's read deadline is not malformed either; it never finished.
-		// 400 would send the caller after a syntax bug, where the fix is to send the body faster or smaller.
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			s.fail(w, tenant, "", http.StatusRequestTimeout)
-			return
-		}
-		s.fail(w, tenant, "", http.StatusBadRequest)
+		s.fail(w, tenant, "", requestMetaStatus(err))
 		return
 	}
 	// Put the body back, or the upstream receives an empty one.

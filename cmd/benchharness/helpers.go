@@ -805,6 +805,17 @@ func stubFinishReason(raw []byte, tokens int) string {
 	return "stop"
 }
 
+// stubPriorityLabel is the request's priority as its JSON spelled it, or "none" when the body has no priority.
+func stubPriorityLabel(raw []byte) string {
+	var prio struct {
+		Priority *json.Number `json:"priority"`
+	}
+	if json.Unmarshal(raw, &prio) == nil && prio.Priority != nil {
+		return prio.Priority.String()
+	}
+	return "none"
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -858,14 +869,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			http.Error(w, "unreadable request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		var prio struct {
-			Priority *json.Number `json:"priority"`
-		}
-		label := "none"
-		if json.Unmarshal(raw, &prio) == nil && prio.Priority != nil {
-			label = prio.Priority.String()
-		}
-		stats.notePriority(label)
+		stats.notePriority(stubPriorityLabel(raw))
 		sendUsage := profile.usage || profile.usageOnRequest && stubAsksUsage(raw)
 		// The pilot's step log records each request's prompt whether or not usage is reported, so it needs the
 		// count too; without it a length outside the frozen table logged a zero-token prompt (review of 60f3674).
