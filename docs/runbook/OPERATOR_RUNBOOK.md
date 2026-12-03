@@ -426,7 +426,9 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 1. Start from the latency panels.
    "Time before the hand-off to a backend, p99 by stage" names the slow pre-proxy step when one is slow; if every stage is flat, the time is in admission or upstream.
 2. Find a slow trace: in Jaeger, service `gpuaas-gateway`, operation `gateway.request`, with a minimum duration near the panel's p99.
-   A client that sends `traceparent` can be found by its own trace id instead; the gateway joins the caller's trace rather than starting a new one.
+   A caller's `traceparent` arrives before authentication, so by default the gateway starts a new trace for the request and keeps the caller's span as a link on `gateway.request`; a client's own trace id finds the request through that link.
+   The gateway's sampler decides whether the request records, not the caller's sampled flag, and the caller's `traceparent`, `tracestate` and `baggage` are dropped before the engine.
+   Only `--trust-client-trace-context`, for a gateway behind a proxy or mesh that sets the header itself, makes the caller's span the parent.
    `gateway.request_id` on the root span is the `X-Request-Id` the client got, so a request quoted by id is searched with the tag `gateway.request_id=<id>`.
 3. Read the children of `gateway.request` in order:
 
@@ -438,7 +440,12 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 | `gateway.body` | the client sent its body slowly | client side, not the gateway |
 | `gateway.backend_lookup`, `gateway.routing` | backend resolution or the routing policy is slow | `routing.head` names the backend chosen first |
 | `gateway.admission` | the request was held | `admission.mode`, `admission.reason`; a serial-prefill hold is expected to be long |
-| `gateway.upstream` | the engine is slow | one span per attempt, so two of them mean a fallback; `http.response.status_code` per attempt; the span lasts until the engine's response body ends or is closed |
+| `gateway.upstream` | the engine is slow | one span per attempt, so two of them mean a fallback; `http.response.status_code` per attempt; the span lasts until the engine's response body ends or is closed, and a close before the end marks it failed |
+
+   A failed span's status is a fixed sentence and `error.type` names the kind of error; the error's text, which names addresses, is in the gateway's log beside the request id.
+   A stream cut after its 200 marks `gateway.request` failed with `gateway.cut_short` set to the cause (`upstream_aborted`, `client_gone`, `idle_timeout`).
+   Attribute values a caller chose, such as `gateway.request_id` and `gateway.model`, are cut to 128 bytes.
+   On exit the trace flush shares one 4.5s deadline with any other step after the drain (`exitBudget` in `cmd/gateway/main.go`), so it cannot push the process past the pod's grace.
 
    One request recorded on kind with a CPU stub engine (`hack/tracing-kind-20261202T150904Z/`), as the trace reads; the times are that run's and say nothing about a GPU engine:
 
