@@ -1,0 +1,8 @@
+The AWS account id is replaced by <account-id> in log.txt, run/instance.log, user-data.sh.
+evidence.tgz and partial.tgz are not committed: their contents are the extracted run/ directory, and evidence.tgz carried the account id.
+The unredacted originals are kept off-tree on the machine that ran the session; their sha256s:
+6ff06047d6bfa64d4b5f09ec531c19b8b6d8366c163e5dafd9920f037dacc46a  evidence.tgz
+ad2c83b2c0d4e627bb3d700a91361af29f80892d4b2250f4e87fffbbb53eba1d  partial.tgz
+90685f77d86318d7174d03141f85b6464440d5ddb263f5b7c252a364770ffb47  log.txt
+0253bfdd088687a5ff419a7aeb9d4ef6e7accf39667f25ef58ac39187002b96d  run/instance.log
+305b58334ba0e8b099360a225311428ad8cef885d883f74af6c04c65ffe5887a  user-data.sh
