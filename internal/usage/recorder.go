@@ -163,6 +163,12 @@ func (r *Recorder) CloseContext(ctx context.Context) bool {
 	case <-done:
 		return true
 	case <-ctx.Done():
+		// A writer that finished as the deadline passed is not abandoned.
+		select {
+		case <-done:
+			return true
+		default:
+		}
 		r.acct.Lock()
 		defer r.acct.Unlock()
 		// The writer may have finished in the same instant; then nothing is pending and nothing is counted.

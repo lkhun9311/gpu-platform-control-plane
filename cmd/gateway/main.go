@@ -94,11 +94,6 @@ const (
 	// At 42 req/s, the highest rate hack/a10g-gateway-kind.sh replays, it holds about six minutes of a stalled disk.
 	// Past that a record is dropped and counted lost rather than holding the request.
 	usageQueue = 16384
-	// usageDrain is how long exit waits for the handlers the shutdown deadline cut to submit their records.
-	// It fits in the 5s between shutdownGrace and the Pod's 30s terminationGracePeriodSeconds.
-	usageDrain = 3 * time.Second
-	// usageWriterClose bounds the writer's last flush after that, inside the same 5s.
-	usageWriterClose = 1500 * time.Millisecond
 	// usagePruneEvery is how often records past the retention are deleted.
 	usagePruneEvery = time.Hour
 )
@@ -412,13 +407,12 @@ func main() {
 		defer func() { _ = rec.Close() }()
 		s.RecordRequests(rec)
 	}
-	stopUsage, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
+	usageExit, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
 		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention})
 	if err != nil {
 		log.Error(err, "usage ledger")
 		os.Exit(1)
 	}
-	defer stopUsage()
 
 	// Start the cache and flip readiness once it has synced.
 	go func() {
@@ -467,8 +461,8 @@ func main() {
 	// A fresh context, because ctx is already cancelled by the signal that started the drain.
 	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
 	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
-	// A usage ledger drain joins this list ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
-	runExitSteps(exitCtx, exitStep{name: "flush traces", run: shutdownTracing})
+	// The usage ledger's steps come ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
+	runExitSteps(exitCtx, append(usageExit, exitStep{name: "flush traces", run: shutdownTracing})...)
 	cancel()
 	if serveErr != nil {
 		log.Error(serveErr, "serving stopped")
@@ -673,15 +667,15 @@ type usageFlags struct {
 	retention                         time.Duration
 }
 
-// startUsageLedger turns the usage ledger on when its path is set, and returns what exit must run to close it.
+// startUsageLedger turns the usage ledger on when its path is set, and returns the steps exit must run to close it.
 // A setting that cannot work is an error, so the process stops before it listens rather than run without what the
 // operator asked for.
-func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) (func(), error) {
+func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]exitStep, error) {
 	if f.ledgerPath == "" {
 		if f.pricesPath != "" || f.tokenFile != "" {
 			return nil, fmt.Errorf("--usage-prices-path and --usage-bearer-token-file need --usage-ledger-path")
 		}
-		return func() {}, nil
+		return nil, nil
 	}
 	if f.tokenFile != "" {
 		if err := s.RequireUsageBearerTokenFile(f.tokenFile); err != nil {
@@ -716,27 +710,34 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) (fun
 	if f.retention > 0 {
 		go ledger.KeepFor(ctx, f.retention, usagePruneEvery)
 	}
-	// In this order: the handlers still unwinding submit their records, the recorder writes its queue, then the store
-	// closes.
-	// Closing the recorder first would drop the records of every request the shutdown deadline cut.
-	// Each wait is bounded so the whole exit fits in the 5s the Pod has left after shutdownGrace.
-	// Each step takes a context, so the shared shutdown deadline can replace these two timeouts later.
-	return func() {
-		drainCtx, cancelDrain := context.WithTimeout(context.Background(), usageDrain)
-		defer cancelDrain()
-		if n := ledger.Drain(drainCtx); n > 0 {
-			log.Error(nil, "requests still running at exit were served and not recorded", "requests", n)
-		}
-		closeCtx, cancelClose := context.WithTimeout(context.Background(), usageWriterClose)
-		defer cancelClose()
-		if !rec.CloseContext(closeCtx) {
-			// The store is left open: the writer may still be inside a transaction on it.
-			log.Error(nil, "the usage ledger writer did not finish before exit", "lostRecords", rec.Lost())
-			return
-		}
-		if lost := rec.Lost(); lost > 0 {
-			log.Error(nil, "usage records were lost in this process", "lostRecords", lost)
-		}
-		_ = store.Close()
-	}, nil
+	return usageExitSteps(ledger), nil
+}
+
+// usageExitSteps are the ledger's part of exit, in this order: the handlers still unwinding submit their records, the
+// recorder writes its queue, then the store closes.
+// Closing the recorder first would drop the records of every request the shutdown deadline cut.
+// Both run under exit's one deadline; whatever is still unsettled when it passes is counted lost, once.
+func usageExitSteps(ledger *gateway.UsageLedger) []exitStep {
+	return []exitStep{
+		{name: "drain usage records", run: func(ctx context.Context) error {
+			if n := ledger.Drain(ctx); n > 0 {
+				return fmt.Errorf("%d requests still running at exit were served and not recorded", n)
+			}
+			return nil
+		}},
+		{name: "close usage ledger", run: func(ctx context.Context) error {
+			if !ledger.Recorder.CloseContext(ctx) {
+				// The store is left open: the writer may still be inside a transaction on it.
+				return fmt.Errorf("the usage ledger writer did not finish before exit; %d records lost in this process",
+					ledger.Recorder.Lost())
+			}
+			if err := ledger.Store.Close(); err != nil {
+				return err
+			}
+			if lost := ledger.Recorder.Lost(); lost > 0 {
+				return fmt.Errorf("%d usage records were lost in this process", lost)
+			}
+			return nil
+		}},
+	}
 }
