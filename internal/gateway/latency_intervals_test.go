@@ -252,7 +252,9 @@ var _ = Describe("gateway latency intervals", func() {
 		n, firstByte := ttfb.read()
 		Expect(n).To(Equal(uint64(1)))
 		_, whole := duration.read()
-		Expect(firstByte).To(BeNumerically("<=", whole), "the first byte was stamped after the request had ended")
+		// Each reading is the difference of two cumulative float sums, so equal intervals can differ in the last bits.
+		// A nanosecond is far above that rounding error and far below the tens of nanoseconds a second clock read adds, which the spec exists to catch.
+		Expect(firstByte).To(BeNumerically("<=", whole+1e-9), "the first byte was stamped after the request had ended")
 	})
 
 	It("counts a slow first client flush in first-byte but in no pre-proxy stage", func() {
