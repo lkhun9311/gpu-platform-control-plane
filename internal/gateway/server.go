@@ -78,6 +78,8 @@ type Server struct {
 	//
 	// Nil is the default so an existing deployment that sets no flag keeps scraping exactly as before.
 	metricsTokenDigest []byte
+	// usageTokenDigest is the SHA-256 of the bearer token /usage demands; nil falls back to metricsTokenDigest.
+	usageTokenDigest []byte
 	// Namespace and APIKeySecret locate the api-keys Secret used to resolve tenants.
 	Namespace    string
 	APIKeySecret string
@@ -106,6 +108,8 @@ type Server struct {
 	//
 	// nil (always so unless SetAdmitter is called) makes chatCompletions default to an offAdmitter, so a gateway that never configures admission control keeps its pre-admission-guard behavior exactly.
 	admitter Admitter
+	// usage is the per-tenant usage ledger; nil records nothing.
+	usage *UsageLedger
 	// backendOverride swaps out model-to-backend resolution in tests.
 	//
 	// nil (always so in production) makes resolveBackend use the real backendFor.
@@ -496,6 +500,28 @@ func (s *Server) resolveBackend(ctx context.Context, policy *platformv1.GPUQuota
 	return s.backendsFor(ctx, policy, model)
 }
 
+// requestMetaStatus is the status a request whose body readRequestMeta refused is answered with.
+func requestMetaStatus(err error) int {
+	// A shape refusal is answered 422 rather than 400, because the body parsed: telling the caller their
+	// JSON is malformed sends them after a syntax bug that is not there. internal/bench/report.go reads
+	// this status as a pre-admission refusal, so a profile violation is never counted as work the guard shed.
+	if errors.Is(err, ErrProfileViolation) {
+		return http.StatusUnprocessableEntity
+	}
+	// A body over the cap is not malformed, and 400 told the caller to fix their JSON when the JSON was
+	// fine.
+	// MaxBytesReader reports the case as a distinguishable type precisely so it can be separated.
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return http.StatusRequestEntityTooLarge
+	}
+	// A body still arriving at the server's read deadline is not malformed either; it never finished.
+	// 400 would send the caller after a syntax bug, where the fix is to send the body faster or smaller.
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return http.StatusRequestTimeout
+	}
+	return http.StatusBadRequest
+}
+
 // chatCompletions serves the OpenAI-compatible chat completions pipeline.
 //
 // The ordering is the point (design spec Request flow section).
@@ -537,6 +563,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	ctx, span := rs.ctx, rs.span
 	tr, w := s.startTrace(w)
 	defer tr.finish()
+	ut, w := s.startUsage(w)
+	defer ut.finish()
 
 	// 1. request id: reuse a caller-supplied id when present.
 	//
@@ -556,6 +584,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	r.Header.Set("X-Request-Id", rid)
 	tr.identify(rid)
 	span.SetAttributes(boundedString("gateway.request_id", rid))
+	ut.identify(rid)
 
 	// 2. Resolve the API key to a tenant.
 	st := rs.stage(stageAuth)
@@ -578,6 +607,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	tr.tenant(tenant)
 	span.SetAttributes(boundedString("gateway.tenant", tenant))
+	ut.tenant(tenant)
 
 	// 3. Find the tenant's GPUQuotaPolicy.
 	//
@@ -645,27 +675,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	body, meta, err := readRequestMeta(r, s.enforceBenchmarkProfile)
 	st.end()
 	if err != nil {
-		// A shape refusal is answered 422 rather than 400, because the body parsed: telling the caller their
-		// JSON is malformed sends them after a syntax bug that is not there. internal/bench/report.go reads
-		// this status as a pre-admission refusal, so a profile violation is never counted as work the guard shed.
-		if errors.Is(err, ErrProfileViolation) {
-			s.fail(w, tenant, "", http.StatusUnprocessableEntity)
-			return
-		}
-		// A body over the cap is not malformed, and 400 told the caller to fix their JSON when the JSON was
-		// fine.
-		// MaxBytesReader reports the case as a distinguishable type precisely so it can be separated.
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			s.fail(w, tenant, "", http.StatusRequestEntityTooLarge)
-			return
-		}
-		// A body still arriving at the server's read deadline is not malformed either; it never finished.
-		// 400 would send the caller after a syntax bug, where the fix is to send the body faster or smaller.
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			s.fail(w, tenant, "", http.StatusRequestTimeout)
-			return
-		}
-		s.fail(w, tenant, "", http.StatusBadRequest)
+		s.fail(w, tenant, "", requestMetaStatus(err))
 		return
 	}
 	// Put the body back, or the upstream receives an empty one.
@@ -678,6 +688,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	//
 	// It does not make the pool immune to a stale connection: once bytes are on the wire, Go refuses to replay a POST at all (see readRequestMeta).
 	r.GetBody = body
+	ut.model(meta.Model)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
@@ -816,9 +827,15 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
 		return
 	}
+	// Rewritten after admission for the same reason as the priority: a refused request is never rewritten.
+	if err := ut.requestUsage(r, meta); err != nil {
+		s.fail(w, tenant, meta.Model, http.StatusInternalServerError)
+		return
+	}
 
 	// 8. From here the response is the upstream's, passed through rather than composed.
 	onFirstBody, onBody := responseHooks(r, tr, res)
+	onBody = ut.observe(onBody)
 	// The attempt runs under its own context so the idle bound can end it; cancelling it closes the upstream
 	// connection, the body copy fails, and every deferred release runs as for any other upstream failure.
 	clientCtx := r.Context()
@@ -837,7 +854,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
-	rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onFlush: tr.flushed, onActivity: idle.touch}
+	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onFlush: tr.flushed, onActivity: idle.touch}
 	// Each candidate is tried until one answers, and the two conditions below are what make that safe rather
 	// than merely useful.
 	//
@@ -881,12 +898,14 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired)
+	ut.endStream()
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
 	rs.cutShort(cut)
 	countCutShort(tenant, meta.Model, cut)
 	rec.code = publishedCode(rec.answered, rec.code, lastFailure)
 	tr.outcome(rec.code, rec.answered)
+	ut.outcome(rec.code, cut)
 	if servedByFallback(advanced, rec.code) {
 		backendFallbacks.WithLabelValues(tenant, meta.Model).Inc()
 	}
@@ -1096,6 +1115,9 @@ func (s *Server) MetricsHandler() http.Handler {
 		metricsH = requireBearer(s.metricsTokenDigest, metricsH)
 	}
 	mux.Handle("/metrics", metricsH)
+	if s.usage != nil {
+		mux.Handle("/usage", s.usageHandler())
+	}
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
 }

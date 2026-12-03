@@ -1,0 +1,40 @@
+{
+  "scope": "this gateway process's usage ledger",
+  "from": "1970-01-01T00:00:00Z",
+  "to": "2026-12-02T14:37:42.096620624Z",
+  "lostRecords": 0,
+  "hours": [
+    {
+      "tenant": "usage",
+      "model": "qwen2.5-3b-instruct",
+      "hourStart": "2026-12-02T14:00:00Z",
+      "requests": 510,
+      "completed": 490,
+      "cutShort": 20,
+      "refused": 0,
+      "failed": 0,
+      "withoutEngineUsage": 20,
+      "inputTokens": 229929,
+      "outputTokens": 63660,
+      "costUSD": 0.010573925999999999
+    }
+  ],
+  "tenants": [
+    {
+      "tenant": "usage",
+      "requests": 510,
+      "inputTokens": 229929,
+      "outputTokens": 63660,
+      "costUSD": 0.010573925999999999,
+      "unpricedOutputTokens": 0,
+      "unpricedInputTokens": 0
+    }
+  ],
+  "prices": {
+    "qwen2.5-3b-instruct": {
+      "inputUSDPerMillion": 0,
+      "outputUSDPerMillion": 0.1661,
+      "source": "Cost basis, not a list price. experiments/a10g-capacity/cost/report.json (#733), step pilot/rung-05 (8 req/s, the highest load step that held the 2,000ms TTFT target in both S2 and S3): g5.xlarge Spot in ap-northeast-2d at $0.5895/h read before launch on 2026-11-23, over the 50s measured window, divided by the 49,280 output tokens of completed requests. That method charges the whole instance-hour to output tokens, so input tokens are priced at 0 because their cost is already inside the output figure, not because they are free."
+    }
+  }
+}

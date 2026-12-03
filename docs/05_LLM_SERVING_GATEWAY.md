@@ -221,6 +221,27 @@ A response that had started and then ended before its upstream finished it is co
 `requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
 
+### Usage ledger
+
+`--usage-ledger-path` keeps one record per request of an identified tenant in a SQLite file (`internal/usage`, issue #718).
+It is best-effort per-tenant usage telemetry, not a billing record: a record can be lost to a full queue, a failed disk or a killed process, every such loss is counted rather than recovered, and the queue is not durable on purpose.
+`/usage` says so in its `notice` field.
+
+A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomplete`, `refused`, `failed`), an accuracy, input and output tokens, content events, cost with the price source it came from, and start and end time.
+
+- Tokens are the engine's `usage` object, read from the bytes that reached the client, so a request the gateway retried on another backend is metered once, on the answer the client got.
+- Every streaming request is rewritten after admission to send `stream_options.include_usage: true`, whatever the caller set, so the count does not depend on a client option. A caller that did not ask for it (`false` or absent) does not receive the usage chunk: the gateway takes that one event, empty `choices` with a `usage` object, out of its stream. Other chunks may carry `"usage": null` as an engine sends them under `include_usage`. The client's `Accept-Encoding` is dropped so the bytes stay readable.
+- `accuracy` is `engine_final` (the engine's usage on a response that ended properly), `engine_partial` (the last running usage of a stream that did not end, a lower bound), `estimated` (no usage object, so only the content events the client received are kept, in `contentEvents`) or `unknown`. Only the two engine accuracies carry tokens and cost; events are never summed into tokens.
+- A stream is `completed` only when it reached `[DONE]` or a `finish_reason`. One that ended with a success status but neither is `incomplete`, because the status went out before the first token.
+- Cost is computed when the record is written, at the price in `--usage-prices-path` then, and stored with its `source`; a later price table does not change it. A record with no price has a null cost, which the report keeps apart from 0.
+- Each record has its own entry id, so a write retried after an ambiguous commit is stored once, and a client that reuses its `X-Request-Id` is recorded for each time it was served. The series count only records the ledger inserted, so a resubmitted record does not move them twice.
+- Records are written by one goroutine. A record the schema refuses is taken out of its batch and counted lost, and the rest is written at once. A record the queue cannot take, a batch that fails three times, a request still running when exit stops waiting, and a record still queued when the writer's close times out are each counted once in `gpuaas_gateway_usage_records_lost_total` and in `lostRecords` of the report. The count is per process and starts at 0 again after a restart.
+- `GET /usage?from=&to=` (RFC 3339) on `:8081` answers per tenant, model and hour. `to` defaults to now and `from` to 24 hours before it, and a window over 31 days is refused. It demands `--usage-bearer-token-file`, or the metrics token when that is not set, and the gateway refuses to start with `--usage-ledger-path` and neither, because the report names every tenant. Each replica answers for its own file only.
+- Series: `gpuaas_gateway_usage_tokens_total{tenant,model,kind,accuracy}`, `gpuaas_gateway_usage_requests_total{tenant,model,outcome,accuracy}` and `gpuaas_gateway_usage_cost_usd_total{tenant,model}`; the model label is empty for a refused request.
+- `--usage-retention` (default 30 days, 0 keeps everything) deletes older records hourly. Measured on 200,000 records: 272 bytes each with their indexes, so a day at 8 req/s is about 190 MB and at 42 req/s about 1 GB, and 30 days at those rates about 5.6 GB and 30 GB. SQLite reuses deleted pages without shrinking the file, so the volume must hold the peak.
+- `config/gateway/usage-prices.json` prices `qwen2.5-3b-instruct` at the #733 cost basis: $0.1661 per 1M output tokens at 8 req/s on a g5.xlarge Spot instance, and input at 0 because that method charges the whole instance-hour to output tokens. It is a cost, not a list price.
+- The capture in `hack/usage-ledger-kind/20261202T143311Z/` predates schema version 2: its counts are the version 1 fields, with counted events summed into output tokens.
+
 ## Deployment
 
 `config/gateway/`: Deployment `replicas: 1` (in-memory bucket — scaling multiplies limits; documented ADR), Service, ServiceAccount, minimal RBAC (`get;list;watch` on the two CRDs + the api-keys Secret). Definition of done for M4-b includes the Makefile target, a gateway Dockerfile, and these manifests — `go run` is not a deployment story.

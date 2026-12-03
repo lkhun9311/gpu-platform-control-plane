@@ -1,0 +1,24 @@
+{
+  "ledger": {
+    "requests": 510,
+    "completed": 490,
+    "cutShort": 20,
+    "refused": 0,
+    "failed": 0,
+    "withoutEngineUsage": 20,
+    "inputTokens": 229929,
+    "outputTokens": 63660,
+    "lostRecords": 0,
+    "costUSD": 0.010573925999999999
+  },
+  "stub": {
+    "requests": 510,
+    "contentTokensSent": 63660,
+    "usagePromptTokens": 229929,
+    "usageCompletionTokens": 62720
+  },
+  "input_equal": true,
+  "output_equal": true,
+  "requests_equal": true,
+  "output_gap": 0
+}

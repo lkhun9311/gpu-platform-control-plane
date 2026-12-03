@@ -33,6 +33,7 @@ import (
 	"github.com/go-logr/logr"
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -89,6 +90,12 @@ const (
 	// 17 KiB/s; a body still arriving is answered 408 rather than held open.
 	// It does not bound the response: a stream that outlives it is not cut, and a test pins that.
 	apiReadTimeout = 60 * time.Second
+	// usageQueue is how many usage records may wait for the ledger's writer.
+	// At 42 req/s, the highest rate hack/a10g-gateway-kind.sh replays, it holds about six minutes of a stalled disk.
+	// Past that a record is dropped and counted lost rather than holding the request.
+	usageQueue = 16384
+	// usagePruneEvery is how often records past the retention are deleted.
+	usagePruneEvery = time.Hour
 )
 
 // newAPIServer is the OpenAI-compatible API server with its read limits.
@@ -127,6 +134,14 @@ func main() {
 		trustClientTraceContext bool
 		// requestRecordPath is empty by default, and an empty path records nothing.
 		requestRecordPath string
+		// usageLedgerPath is empty by default, and an empty path keeps no usage ledger.
+		usageLedgerPath string
+		// usagePricesPath is optional: without it tokens are recorded and their cost is reported as unknown.
+		usagePricesPath string
+		// usageBearerTokenFile is the token /usage demands; without it /usage demands the metrics token.
+		usageBearerTokenFile string
+		// usageRetention is how long usage records are kept; 0 keeps them for as long as the volume lasts.
+		usageRetention time.Duration
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
 
@@ -200,6 +215,19 @@ func main() {
 		"append the gateway's per-request record (arrival, decision, forward, release, first content) to this file "+
 			"as JSON lines. For the benchmark only: each arrival is synced to disk before admission, which costs "+
 			"latency an ordinary deployment has no reason to pay.")
+	flag.StringVar(&usageLedgerPath, "usage-ledger-path", "",
+		"keep the per-tenant usage ledger (tokens served per request, from the engine's usage) in this SQLite file, "+
+			"and serve its hourly aggregate at /usage on the metrics port. Best-effort telemetry, not billing. "+
+			"Streaming requests are always asked for the engine's usage chunk, and a caller that did not ask for it "+
+			"does not receive it. Needs --usage-bearer-token-file or --metrics-bearer-token-file.")
+	flag.StringVar(&usageBearerTokenFile, "usage-bearer-token-file", "",
+		"file holding the bearer token /usage demands. Without it /usage demands the metrics token, and with neither "+
+			"the gateway refuses to start with --usage-ledger-path, because the report names every tenant.")
+	flag.DurationVar(&usageRetention, "usage-retention", 30*24*time.Hour,
+		"delete usage records that ended longer ago than this, checked hourly; 0 keeps every record")
+	flag.StringVar(&usagePricesPath, "usage-prices-path", "",
+		"JSON price table per model, per 1M input and output tokens, each with its source; used with "+
+			"--usage-ledger-path to report cost. Models it does not name are reported unpriced.")
 	flag.BoolVar(&admissionReportBackendState, "admission-report-backend-state", false,
 		"report the pressure reading each admission decision was made from, on the response. "+
 			"For the benchmark only: a caller has no business knowing how full the engine's KV cache is.")
@@ -379,6 +407,12 @@ func main() {
 		defer func() { _ = rec.Close() }()
 		s.RecordRequests(rec)
 	}
+	usageExit, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
+		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention})
+	if err != nil {
+		log.Error(err, "usage ledger")
+		os.Exit(1)
+	}
 
 	// Start the cache and flip readiness once it has synced.
 	go func() {
@@ -427,8 +461,8 @@ func main() {
 	// A fresh context, because ctx is already cancelled by the signal that started the drain.
 	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
 	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
-	// A usage ledger drain joins this list ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
-	runExitSteps(exitCtx, exitStep{name: "flush traces", run: shutdownTracing})
+	// The usage ledger's steps come ahead of the trace flush: what a tenant consumed is a record, a trace is diagnosis, and the record gets the budget first.
+	runExitSteps(exitCtx, append(usageExit, exitStep{name: "flush traces", run: shutdownTracing})...)
 	cancel()
 	if serveErr != nil {
 		log.Error(serveErr, "serving stopped")
@@ -495,6 +529,10 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 	}
 	if err := api.Shutdown(shutdownCtx); err != nil {
 		log.Error(err, "in-flight requests were cut short by the shutdown deadline")
+		// Shutdown gives up without closing what is still open, so those handlers would run on until the process
+		// exits under them.
+		// Closing the connections ends them now, as cut short, so they still reach their usage records.
+		_ = api.Close()
 	}
 	// Last, because until Shutdown returns there are requests being admitted, and admission reads what these
 	// scrapers publish.
@@ -620,5 +658,86 @@ func newAdmitter(mode gateway.AdmissionMode, f admitterFlags) (gateway.Admitter,
 		return gateway.NewFixedSpacingAdmitter(f.fixedSpacing, f.fixedMaxHold), noopStop, nil
 	default:
 		return nil, noopStop, fmt.Errorf("unknown admission mode %q", mode)
+	}
+}
+
+// usageFlags are the command-line settings of the usage ledger.
+type usageFlags struct {
+	ledgerPath, pricesPath, tokenFile string
+	retention                         time.Duration
+}
+
+// startUsageLedger turns the usage ledger on when its path is set, and returns the steps exit must run to close it.
+// A setting that cannot work is an error, so the process stops before it listens rather than run without what the
+// operator asked for.
+func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]exitStep, error) {
+	if f.ledgerPath == "" {
+		if f.pricesPath != "" || f.tokenFile != "" {
+			return nil, fmt.Errorf("--usage-prices-path and --usage-bearer-token-file need --usage-ledger-path")
+		}
+		return nil, nil
+	}
+	if f.tokenFile != "" {
+		if err := s.RequireUsageBearerTokenFile(f.tokenFile); err != nil {
+			return nil, err
+		}
+	}
+	// Refused rather than served open: the report names every tenant and what each was served.
+	if !s.UsageAuthenticated() {
+		return nil, fmt.Errorf("--usage-ledger-path needs --usage-bearer-token-file or --metrics-bearer-token-file; " +
+			"the usage report is never served unauthenticated")
+	}
+	if f.retention < 0 {
+		return nil, fmt.Errorf("--usage-retention must not be negative")
+	}
+	var prices usage.Prices
+	if f.pricesPath != "" {
+		var err error
+		if prices, err = usage.LoadPrices(f.pricesPath); err != nil {
+			return nil, err
+		}
+	}
+	store, err := usage.Open(f.ledgerPath)
+	if err != nil {
+		return nil, err
+	}
+	log := logr.FromContextOrDiscard(ctx)
+	rec := usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(), func(err error) {
+		log.Error(err, "usage ledger write failed")
+	})
+	ledger := &gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices}
+	s.RecordUsage(ledger)
+	if f.retention > 0 {
+		go ledger.KeepFor(ctx, f.retention, usagePruneEvery)
+	}
+	return usageExitSteps(ledger), nil
+}
+
+// usageExitSteps are the ledger's part of exit, in this order: the handlers still unwinding submit their records, the
+// recorder writes its queue, then the store closes.
+// Closing the recorder first would drop the records of every request the shutdown deadline cut.
+// Both run under exit's one deadline; whatever is still unsettled when it passes is counted lost, once.
+func usageExitSteps(ledger *gateway.UsageLedger) []exitStep {
+	return []exitStep{
+		{name: "drain usage records", run: func(ctx context.Context) error {
+			if n := ledger.Drain(ctx); n > 0 {
+				return fmt.Errorf("%d requests still running at exit were served and not recorded", n)
+			}
+			return nil
+		}},
+		{name: "close usage ledger", run: func(ctx context.Context) error {
+			if !ledger.Recorder.CloseContext(ctx) {
+				// The store is left open: the writer may still be inside a transaction on it.
+				return fmt.Errorf("the usage ledger writer did not finish before exit; %d records lost in this process",
+					ledger.Recorder.Lost())
+			}
+			if err := ledger.Store.Close(); err != nil {
+				return err
+			}
+			if lost := ledger.Recorder.Lost(); lost > 0 {
+				return fmt.Errorf("%d usage records were lost in this process", lost)
+			}
+			return nil
+		}},
 	}
 }

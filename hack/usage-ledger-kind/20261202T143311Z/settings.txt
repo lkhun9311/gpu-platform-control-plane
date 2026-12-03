@@ -1,0 +1,4 @@
+commit=4b7123a8fab16d4528cc2ca97c33f7ae53866088
+stub=stub://profile?tokens=128&ttft-ms=20&itl-ms=8&usage=request
+gateway=--admission-mode=off --usage-ledger-path=/var/lib/usage/usage.db --usage-prices-path=/etc/usage/usage-prices.json
+load=stage kind:8:60 (contract 7e2195988bcf310522379548f40e51faf32ad3e8743b61e8e02484e85742f553), 40 unasked, 20 cut at 0.4s

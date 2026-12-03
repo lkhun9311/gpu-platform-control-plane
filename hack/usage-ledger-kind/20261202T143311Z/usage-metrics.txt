@@ -1,0 +1,7 @@
+gpuaas_gateway_usage_cost_usd_total{model="qwen2.5-3b-instruct",tenant="usage"} 0.010573926000000015
+gpuaas_gateway_usage_records_lost_total 0
+gpuaas_gateway_usage_requests_total{model="qwen2.5-3b-instruct",outcome="completed",tenant="usage"} 490
+gpuaas_gateway_usage_requests_total{model="qwen2.5-3b-instruct",outcome="cut_short",tenant="usage"} 20
+gpuaas_gateway_usage_tokens_total{kind="input",model="qwen2.5-3b-instruct",source="engine",tenant="usage"} 229929
+gpuaas_gateway_usage_tokens_total{kind="output",model="qwen2.5-3b-instruct",source="counted",tenant="usage"} 940
+gpuaas_gateway_usage_tokens_total{kind="output",model="qwen2.5-3b-instruct",source="engine",tenant="usage"} 62720
