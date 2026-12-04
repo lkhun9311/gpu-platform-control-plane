@@ -55,7 +55,7 @@ kind: GPUQuotaPolicy
 metadata: {name: gpucase-team-b}
 spec: {tenant: team-b, targetNamespace: $NS, gpuClass: a10g, limits: {gpuCount: 2}, rateLimit: {requestsPerMinute: 1, burst: 2}}
 EOF
-k apply -f "$EXDIR/prefix-route-study/engines-applied.yaml" >>"$OUT/owui.log" 2>&1 || stop "re-create the engines"
+k apply -f "$EXDIR/gpu-case/engines-clean.json" >>"$OUT/owui.log" 2>&1 || stop "re-create the engines"
 for e in qwen-a qwen-b; do
   k -n "$NS" patch inferencedeployment "$e" --type merge -p '{"spec":{"routing":{"policy":"PrefixAffinity"}}}' >>"$OUT/owui.log" 2>&1 || stop "policy on $e"
 done

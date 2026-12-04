@@ -10,6 +10,8 @@
 #   - the engine settings are one list, rendered as vLLM flags for one and as model.json for the other;
 #   - one client, `vllm bench serve` from the plain vLLM image, sends the same random dataset (seed fixed) to both
 #     OpenAI-compatible endpoints, at concurrency 1, 4 and 16;
+#   - the client runs in its own Pod on the node of the engine not being measured, so it never shares a node with its
+#     target and always crosses the same network hop (codex review: inside the vLLM Pod it competed with one target only);
 #   - round 1 puts vLLM on node A and Triton on node B, round 2 swaps them, and the rounds are reported apart.
 # What it records as operational cost: image size, Pod creation to Ready, resident memory, and the files each needs.
 #
@@ -84,6 +86,15 @@ EOF
 EOF
 }
 
+# client NODE: the benchmark client's Pod on NODE, without a GPU, so it can sit beside the idle engine.
+client() {
+  k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF
+{"apiVersion":"v1","kind":"Pod","metadata":{"name":"client-$1"},
+ "spec":{"nodeName":"$1","restartPolicy":"Never","tolerations":[{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}],
+  "containers":[{"name":"client","image":"$VLLM_IMAGE","command":["sleep","infinity"],"resources":{"requests":{"cpu":"1","memory":"2Gi"}}}]}}
+EOF
+}
+
 ready_seconds() {
   k -n "$NS" get pod "$1" -o json | python3 -c '
 import json, sys, datetime
@@ -109,16 +120,21 @@ for round in 1 2; do
     echo "$p $(ready_seconds "$p")" >>"$OUT/round$round-ready-seconds.txt"
     k -n "$NS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].imageID}{"\n"}' >>"$OUT/round$round-image-ids.txt"
   done
+  for n in "${NODES[@]}"; do
+    client "$n" || stop "create the client on $n"
+    k -n "$NS" wait --for=condition=Ready "pod/client-$n" --timeout=900s >>"$OUT/triton.log" 2>&1 || stop "client on $n not Ready"
+  done
   for target in vllm triton; do
+    if [[ "$target" == vllm ]]; then cnode=$tnode; else cnode=$vnode; fi
     for c in $CONCURRENCY; do
-      log "round $round: $target at concurrency $c"
-      k -n "$NS" exec vllm -- vllm bench serve --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
+      log "round $round: $target at concurrency $c, client on $cnode"
+      k -n "$NS" exec "client-$cnode" -- vllm bench serve --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
         --endpoint /v1/chat/completions --model "$MODEL" --tokenizer "$MODEL" --dataset-name random \
         --random-input-len "$INPUT_LEN" --random-output-len "$OUTPUT_LEN" --num-prompts "$PROMPTS" --max-concurrency "$c" \
         --ignore-eos --seed "$SEED" --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \
         --save-result --result-dir /tmp/bench --result-filename "r$round-$target-c$c.json" \
         >"$OUT/round$round-$target-c$c.txt" 2>&1 || stop "round $round: the client against $target at $c failed"
-      k -n "$NS" exec vllm -- cat "/tmp/bench/r$round-$target-c$c.json" >"$OUT/round$round-$target-c$c.json" ||
+      k -n "$NS" exec "client-$cnode" -- cat "/tmp/bench/r$round-$target-c$c.json" >"$OUT/round$round-$target-c$c.json" ||
         stop "round $round: could not copy the result for $target at $c"
     done
   done
@@ -128,6 +144,6 @@ for round in 1 2; do
     k -n "$NS" logs "$p" >"$OUT/round$round-$p.log" 2>&1
   done
 done
-k -n "$NS" delete pod vllm triton --wait=true >>"$OUT/triton.log" 2>&1
+k -n "$NS" delete pod vllm triton "client-${NODES[0]}" "client-${NODES[1]}" --wait=true >>"$OUT/triton.log" 2>&1
 python3 -I "$(dirname "$0")/score_triton.py" "$OUT" >"$OUT/triton-table.txt" 2>"$OUT/score-triton.err" || stop "score_triton.py failed"
 log "triton phase complete"
