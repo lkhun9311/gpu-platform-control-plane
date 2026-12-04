@@ -1,1 +1,0 @@
-{"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T12:29:12Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true}

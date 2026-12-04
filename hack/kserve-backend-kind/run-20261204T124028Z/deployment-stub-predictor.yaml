@@ -5,7 +5,7 @@ metadata:
     deployment.kubernetes.io/revision: "1"
     serving.kserve.io/autoscalerClass: none
     serving.kserve.io/deploymentMode: Standard
-  creationTimestamp: "2026-12-04T12:29:11Z"
+  creationTimestamp: "2026-12-04T12:45:25Z"
   generation: 1
   labels:
     app: isvc.stub-predictor
@@ -23,9 +23,9 @@ metadata:
     controller: true
     kind: InferenceService
     name: stub
-    uid: b5d0d2e6-82e2-4b7a-a000-5d081c3bf1e5
-  resourceVersion: "1902"
-  uid: 272d7cf0-abc0-47ca-9c62-970e72b47b0b
+    uid: 4b0dc0a0-3e4c-4de9-b404-3134d0b80e9c
+  resourceVersion: "1890"
+  uid: b3d7299c-32df-4535-9381-b31160d52dd6
 spec:
   progressDeadlineSeconds: 600
   replicas: 1
@@ -106,14 +106,14 @@ spec:
 status:
   availableReplicas: 1
   conditions:
-  - lastTransitionTime: "2026-12-04T12:29:12Z"
-    lastUpdateTime: "2026-12-04T12:29:12Z"
+  - lastTransitionTime: "2026-12-04T12:45:26Z"
+    lastUpdateTime: "2026-12-04T12:45:26Z"
     message: Deployment has minimum availability.
     reason: MinimumReplicasAvailable
     status: "True"
     type: Available
-  - lastTransitionTime: "2026-12-04T12:29:11Z"
-    lastUpdateTime: "2026-12-04T12:29:12Z"
+  - lastTransitionTime: "2026-12-04T12:45:25Z"
+    lastUpdateTime: "2026-12-04T12:45:26Z"
     message: ReplicaSet "stub-predictor-cdf4b668f" has successfully progressed.
     reason: NewReplicaSetAvailable
     status: "True"

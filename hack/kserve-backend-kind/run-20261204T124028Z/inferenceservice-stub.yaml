@@ -4,7 +4,7 @@ metadata:
   annotations:
     serving.kserve.io/autoscalerClass: none
     serving.kserve.io/deploymentMode: Standard
-  creationTimestamp: "2026-12-04T12:29:11Z"
+  creationTimestamp: "2026-12-04T12:45:25Z"
   finalizers:
   - inferenceservice.finalizers
   generation: 1
@@ -21,9 +21,9 @@ metadata:
     controller: true
     kind: InferenceDeployment
     name: stub
-    uid: ee552dd5-6ff1-4d35-847e-61224d736dfb
-  resourceVersion: "1905"
-  uid: b5d0d2e6-82e2-4b7a-a000-5d081c3bf1e5
+    uid: c245967a-211c-48ba-a353-58edecd6cce9
+  resourceVersion: "1892"
+  uid: 4b0dc0a0-3e4c-4de9-b404-3134d0b80e9c
 spec:
   predictor:
     containers:
@@ -62,18 +62,18 @@ status:
     predictor:
       url: http://stub-predictor-serving.example.com
   conditions:
-  - lastTransitionTime: "2026-12-04T12:29:11Z"
+  - lastTransitionTime: "2026-12-04T12:45:25Z"
     status: "True"
     type: IngressReady
-  - lastTransitionTime: "2026-12-04T12:29:12Z"
+  - lastTransitionTime: "2026-12-04T12:45:26Z"
     message: ReplicaSet "stub-predictor-cdf4b668f" has successfully progressed.
     reason: NewReplicaSetAvailable
     status: "True"
     type: PredictorReady
-  - lastTransitionTime: "2026-12-04T12:29:12Z"
+  - lastTransitionTime: "2026-12-04T12:45:26Z"
     status: "True"
     type: Ready
-  - lastTransitionTime: "2026-12-04T12:29:11Z"
+  - lastTransitionTime: "2026-12-04T12:45:25Z"
     severity: Info
     status: "False"
     type: Stopped
