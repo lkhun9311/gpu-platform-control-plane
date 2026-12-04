@@ -456,13 +456,15 @@ func rankStopped(mltj *platformv1.MLTrainingJob, p *corev1.Pod, recorded bool, n
 	if n == "" {
 		return deleting
 	}
-	attempt, err := strconv.Atoi(p.Labels[mltjAttemptLabel])
+	// The label is read as a 32-bit number so a value past int32 is unparsable here, not wrapped onto another attempt.
+	attempt64, err := strconv.ParseInt(p.Labels[mltjAttemptLabel], 10, 32)
 	if err != nil {
 		return false
 	}
+	attempt := int32(attempt64)
 	var rec *platformv1.TrainingAttempt
 	for i := range mltj.Status.Attempts {
-		if mltj.Status.Attempts[i].Number == int32(attempt) {
+		if mltj.Status.Attempts[i].Number == attempt {
 			rec = &mltj.Status.Attempts[i]
 		}
 	}
@@ -475,8 +477,8 @@ func rankStopped(mltj *platformv1.MLTrainingJob, p *corev1.Pod, recorded bool, n
 	if !deleting {
 		return false
 	}
-	fenced := fenceEntries(strings.Split(mltj.Annotations[annFencedNodes], ","), mltj.Status.Attempts, int32(attempt))
-	vouched, _ := fenceVouches(fenced, mltj.Status.Attempts, int32(attempt), n)
+	fenced := fenceEntries(strings.Split(mltj.Annotations[annFencedNodes], ","), mltj.Status.Attempts, attempt)
+	vouched, _ := fenceVouches(fenced, mltj.Status.Attempts, attempt, n)
 	return vouched
 }
 
