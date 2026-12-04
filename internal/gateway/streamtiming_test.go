@@ -137,6 +137,12 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 		// Three content events give two gaps of about 100ms each.
 		Expect(n - gapN).To(BeEquivalentTo(2))
 		Expect(sum - gapSum).To(BeNumerically("~", 0.2, 0.1))
+
+		// The documented names are what a dashboard queries, so the scrape must carry them verbatim.
+		scrape := httptest.NewRecorder()
+		s.MetricsHandler().ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		Expect(scrape.Body.String()).To(ContainSubstring("gpuaas_gateway_time_to_first_content_seconds_bucket"))
+		Expect(scrape.Body.String()).To(ContainSubstring("gpuaas_gateway_inter_chunk_gap_seconds_bucket"))
 	})
 
 	It("observes a zero gap for content events one read delivered together", func() {
