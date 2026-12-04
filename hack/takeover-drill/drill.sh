@@ -201,7 +201,6 @@ standby_pass() {
   rc=$?; [ "$rc" = 0 ] || return $((rc == 5 ? 5 : 1))
   # jq's status is checked, so valid JSON followed by garbage is a failed read rather than the first document's answer.
   h=$(jq -r '.spec.holderIdentity // ""' <<<"$lease" 2>&1) || { read_failed "lease: unparseable: ${h:0:200}"; return 1; }
-  renew=$(jq -r '.spec.renewTime // ""' <<<"$lease" 2>&1) || { read_failed "lease: unparseable: ${renew:0:200}"; return 1; }
   # No holder is not ready, and nothing is deleted then: with no leader named, every Pod would look like a standby.
   [ -n "$h" ] || return 1
   h=${h%%_*}
@@ -220,7 +219,14 @@ standby_pass() {
     | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
     | select(.metadata.name == $h or .status.containerStatuses[0].restartCount == 0)] | length' <<<"$pods" 2>&1) ||
     { read_failed "manager pods: unparseable: ${ready:0:200}"; return 1; }
-  [ "$ready" -ge 2 ] && [ -n "$renew" ] || return 1
+  [ "$ready" -ge 2 ] || return 1
+  # The lease is read again for its renewal, after the Pod reads, so a slow list cannot make a live holder's renewal look stale.
+  lease=$(by_deadline "$d" kr lease -n "$SYS" get lease "$LEASE" -o json)
+  rc=$?; [ "$rc" = 0 ] || return $((rc == 5 ? 5 : 1))
+  renew=$(jq -r 'if (.spec.holderIdentity // "") | startswith($h + "_") then .spec.renewTime // "" else "" end' --arg h "$h" <<<"$lease" 2>&1) ||
+    { read_failed "lease: unparseable: ${renew:0:200}"; return 1; }
+  # Empty when the lease has no renewal or has moved to another holder since the first read: not ready, look again.
+  [ -n "$renew" ] || return 1
   renew_s=$(date -d "$renew" +%s.%N 2>&1) || { read_failed "lease: renewTime '$renew' is not a time"; return 1; }
   # The holder renews every 2s, so a renewal older than 5s is a dead holder the lease has not yet let go of.
   [ "$(secs "$renew_s" "$(now)" | cut -d. -f1)" -lt 5 ]
