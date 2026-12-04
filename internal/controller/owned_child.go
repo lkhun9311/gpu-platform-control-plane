@@ -77,6 +77,7 @@ func syncOwnedChild[T client.Object](
 			}
 			return zero, false, err
 		}
+		drillCrashAfterCreate(ctx, c, owner, fresh)
 		return fresh, false, nil
 	case err != nil:
 		return zero, false, err

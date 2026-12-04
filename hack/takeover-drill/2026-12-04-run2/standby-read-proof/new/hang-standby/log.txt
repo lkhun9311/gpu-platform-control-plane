@@ -1,0 +1,91 @@
+07:55:12.538 building takeover-drill-manager:dev from the worktree with -tags takeoverdrill
+sha256:14d2768b412b998511561ff47bcd1001329b23c546067352d3f2c97cf4665c81
+07:55:13.423 creating kind cluster takeover-drill (kindest/node:v1.35.8, one node)
+Creating cluster "takeover-drill" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 17s 💚
+Set kubectl context to "kind-takeover-drill"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-takeover-drill
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
+Image: "takeover-drill-manager:dev" with ID "sha256:14d2768b412b998511561ff47bcd1001329b23c546067352d3f2c97cf4665c81" not yet present on node "takeover-drill-control-plane", loading...
+Image: "takeover-drill-busybox:1.37.0" with ID "sha256:89b4eb2015fdf7682dd62cf50abab13791864a8b97f3bc33bd281404ca90a648" not yet present on node "takeover-drill-control-plane", loading...
+Image: "serving-stub:drill" with ID "sha256:df79d30ee26d62951fabb763b688c6bc7563ae6f520580b340630d94901b544f" not yet present on node "takeover-drill-control-plane", loading...
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+namespace/gpu-platform-control-plane-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+namespace/drill created
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 of 2 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+NAME                                                             READY   STATUS    RESTARTS   AGE   IP           NODE                           NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-controller-manager-65b654476d-8k86r   1/1     Running   0          12s   10.244.0.6   takeover-drill-control-plane   <none>           <none>
+gpu-platform-control-plane-controller-manager-65b654476d-bw4bk   1/1     Running   0          12s   10.244.0.5   takeover-drill-control-plane   <none>           <none>
+07:56:05.481   read failed: manager pods: exit 124 
+07:56:16.537   read failed: manager pods: exit 124 
+07:56:27.590   read failed: manager pods: exit 124 
+07:56:38.645   read failed: manager pods: exit 124 
+07:56:49.698   read failed: manager pods: exit 124 
+07:57:00.753   read failed: manager pods: exit 124 
+07:57:11.809   read failed: manager pods: exit 124 
+07:57:22.862   read failed: manager pods: exit 124 
+07:57:33.916   read failed: manager pods: exit 124 
+07:57:44.971   read failed: manager pods: exit 124 
+07:57:56.026   read failed: manager pods: exit 124 
+07:58:07.079   read failed: manager pods: exit 124 
+07:58:18.132   read failed: manager pods: exit 124 
+07:58:29.186   read failed: manager pods: exit 124 
+07:58:40.242   read failed: manager pods: exit 124 
+07:58:51.294   read failed: manager pods: exit 124 
+07:58:53.347   read failed: manager pods: exit 124 
+07:58:54.357   no live leader and standby within 180s
+07:58:54.359 VOID: no live leader and standby before mltj-job-1
+Deleting cluster "takeover-drill" ...
+Deleted nodes: ["takeover-drill-control-plane"]
+07:58:54.926 cleanup: kind clusters now: platform 

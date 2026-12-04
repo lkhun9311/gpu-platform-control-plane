@@ -48,8 +48,8 @@ A restore counts only when the restored spec passes the same check.
 
 | mode | candidates | green when |
 |---|---|---|
-| `self-test` (PRs touching serving paths) | `healthy`, `ttft-regression` (2.5 s TTFT), `never-ready` (`/health` 503 for an hour) | the healthy one passes, both bad ones fail, and every restore passes |
-| `self-test` with `CORRUPT_LKG=1` | the same, after the saved spec is rewritten to a 2.5 s TTFT profile | never; the workflow job asserts exit 1, then its own `check_summary.py --expect corrupted-lkg` must see the three candidates for their reasons and three restores that applied, became Ready and failed on TTFT alone |
+| `self-test` (PRs touching serving paths) | `healthy`, `ttft-regression` (the CPU stub delays its first content chunk 2.5 s), `never-ready` (`/health` 503 for an hour) | the healthy one passes, both bad ones fail, and every restore passes |
+| `self-test` with `CORRUPT_LKG=1` | the same, after the saved spec is rewritten to a stub profile that delays the first content chunk 2.5 s | never; the workflow job asserts exit 1, then its own `check_summary.py --expect corrupted-lkg` must see the three candidates for their reasons and three restores that applied, became Ready and failed on TTFT alone |
 | `gate` (`workflow_dispatch`, input `candidate`) | one spec file | the candidate passes; a failed candidate stays red even when its restore passes |
 
 In the self-test every candidate starts from v1, so a healthy candidate is reset to the saved spec too.

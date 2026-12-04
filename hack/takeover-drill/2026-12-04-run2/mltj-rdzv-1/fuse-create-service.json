@@ -1,0 +1,22 @@
+{
+    "apiVersion": "v1",
+    "data": {
+        "child": "drill/mltj-rdzv-1-ddp",
+        "childUID": "05b3e13e-dd6e-4299-83f2-bd795ba8c818",
+        "crashedAt": "2026-12-04T05:41:19.639205327Z",
+        "owner": "drill/mltj-rdzv-1",
+        "pod": "gpu-platform-control-plane-controller-manager-65b654476d-vcgrz",
+        "point": "create-service"
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+        "creationTimestamp": "2026-12-04T05:41:19Z",
+        "labels": {
+            "takeover-drill.lkhun9311.github.io/fuse": "true"
+        },
+        "name": "fuse-e887dfd4-1e4a-44f2-9158-677e65437771-create-service",
+        "namespace": "gpu-platform-control-plane-system",
+        "resourceVersion": "988",
+        "uid": "561de10f-d2df-497a-bd53-7ec3ddbd2de5"
+    }
+}

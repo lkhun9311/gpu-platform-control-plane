@@ -1,0 +1,82 @@
+07:54:09.302 building takeover-drill-manager:dev from the worktree with -tags takeoverdrill
+sha256:84293c15876bd5d08aedf0f07a57321ae8bbad2307348253986605f4cc185589
+07:54:09.786 creating kind cluster takeover-drill (kindest/node:v1.35.8, one node)
+Creating cluster "takeover-drill" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 17s 💚
+Set kubectl context to "kind-takeover-drill"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-takeover-drill
+
+Thanks for using kind! 😊
+Image: "takeover-drill-manager:dev" with ID "sha256:84293c15876bd5d08aedf0f07a57321ae8bbad2307348253986605f4cc185589" not yet present on node "takeover-drill-control-plane", loading...
+Image: "takeover-drill-busybox:1.37.0" with ID "sha256:89b4eb2015fdf7682dd62cf50abab13791864a8b97f3bc33bd281404ca90a648" not yet present on node "takeover-drill-control-plane", loading...
+Image: "serving-stub:drill" with ID "sha256:df79d30ee26d62951fabb763b688c6bc7563ae6f520580b340630d94901b544f" not yet present on node "takeover-drill-control-plane", loading...
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+namespace/gpu-platform-control-plane-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+namespace/drill created
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 of 2 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+NAME                                                             READY   STATUS    RESTARTS   AGE   IP           NODE                           NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-controller-manager-65b654476d-2nbq2   1/1     Running   0          13s   10.244.0.6   takeover-drill-control-plane   <none>           <none>
+gpu-platform-control-plane-controller-manager-65b654476d-r6mm4   1/1     Running   0          13s   10.244.0.5   takeover-drill-control-plane   <none>           <none>
+07:54:52.250   read failed: manager pods: unparseable: jq: parse error: Invalid literal at line 619, column 0
+07:54:53.373 run mltj-job-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-2nbq2_d26f7ca5-6eff-4737-8182-aeef3469df53
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-1 created
+07:55:07.728   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-2nbq2 died at 07:54:53.477, gpu-platform-control-plane-controller-manager-65b654476d-r6mm4 took the lease 14.1s later
+job.batch/mltj-job-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-1" deleted from drill namespace
+07:55:11.776   FAIL: 1 cluster reads failed, so what they would have shown is unknown: 07:54:52.248 manager pods: unparseable: jq: parse error: Invalid literal at line 619, column 0
+07:55:11.893 run mltj-job-1: FAIL
+scenario  run  image                       crash_point  crashed_pod                                                     new_leader_pod                                                  crash_to_lease_s  crash_to_converged_s  children_seen  verdict  reasons
+mltj-job  1    takeover-drill-manager:dev  create-job   gpu-platform-control-plane-controller-manager-65b654476d-2nbq2  gpu-platform-control-plane-controller-manager-65b654476d-r6mm4  14.1              14.7                  1              FAIL     1 cluster reads failed, so what they would have shown is unknown: 07:54:52.248 manager pods: unparseable: jq: parse error: Invalid literal at line 619, column 0
+07:55:11.921 DRILL FAIL
+Deleting cluster "takeover-drill" ...
+Deleted nodes: ["takeover-drill-control-plane"]
+07:55:12.478 cleanup: kind clusters now: platform 

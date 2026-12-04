@@ -1,0 +1,2 @@
+scenario	run	image	crash_point	crashed_pod	new_leader_pod	crash_to_lease_s	crash_to_converged_s	children_seen	verdict	reasons
+mltj-job	1	takeover-drill-manager:dev	create-job	gpu-platform-control-plane-controller-manager-65b654476d-mh55v	gpu-platform-control-plane-controller-manager-65b654476d-brh7g	16.3	16.5	1	PASS	
