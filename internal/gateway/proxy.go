@@ -281,8 +281,8 @@ type statusRecorder struct {
 	//
 	// It is NOT time to first TOKEN.
 	// For a streaming response the status line and headers go out first, so this closes on the header flush.
-	// docs/02_CONTROL_PLANE_API.md:75 advertises ttftP95Ms, and nothing here measures it; what this
-	// supports is the weaker, true statement that nothing had reached the client before this instant.
+	// What this supports is the weaker, true statement that nothing had reached the client before this instant.
+	// The first event carrying generated content is timed by streamTiming, for time_to_first_content_seconds.
 	firstByteAt time.Time
 	// writeFailed records a body write or flush that returned an error, so settleFirstByte does not stamp a response the client never got.
 	writeFailed bool
@@ -293,12 +293,12 @@ type statusRecorder struct {
 	// gateway can see to the engine having finished that request's prompt.
 	onFirstBody func()
 	bodySeen    bool
-	// onBody sees every body chunk written toward the client, and onFlush runs after each flush, for the request
-	// record's first-content stamp; both nil when the gateway records nothing.
-	onBody  func([]byte)
-	onFlush func()
+	// onBody sees every body chunk written toward the client, for the usage meter and the admitter's content release; nil when neither applies.
+	onBody func([]byte)
 	// onActivity runs when the headers or a body byte reach the client, for the idle bound; nil when none applies.
 	onActivity func()
+	// stream times content events for the histograms of time to first content and inter-chunk gap; nil records nothing.
+	stream *streamTiming
 }
 
 // WriteHeader records the status code and forwards it to the wrapped writer.
@@ -311,6 +311,8 @@ func (rec *statusRecorder) WriteHeader(c int) {
 	} else {
 		rec.code = c
 		rec.answered = true
+		// attemptWriter has promoted the committed attempt's headers by now, so the content type read here is the one the client gets.
+		rec.stream.start(c, rec.Header())
 	}
 	if rec.onActivity != nil {
 		rec.onActivity()
@@ -346,6 +348,9 @@ func (rec *statusRecorder) Write(b []byte) (int, error) {
 	// A Write is not stamped even when it succeeds, because net/http may only have buffered it; the flush after it is what sends it.
 	if err != nil {
 		rec.writeFailed = true
+		rec.stream.failed()
+	} else {
+		rec.stream.written(b[:n])
 	}
 	if n > 0 && !rec.bodySeen {
 		rec.bodySeen = true
@@ -378,12 +383,11 @@ func (rec *statusRecorder) Flush() {
 		// A flush before any WriteHeader or Write sends net/http's implicit 200, which is an answer like any other (review of #739).
 		rec.answered = true
 		rec.markFirstByte()
-		// Only a flush that succeeded tells the request record that content left, because a failed one delivered none.
-		if rec.onFlush != nil {
-			rec.onFlush()
-		}
+		// Only a flush that succeeded stamps content, for the histograms and the request record alike, because a failed one delivered none.
+		rec.stream.flushed(time.Now())
 	case !errors.Is(err, http.ErrNotSupported):
 		rec.writeFailed = true
+		rec.stream.failed()
 	}
 }
 

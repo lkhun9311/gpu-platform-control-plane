@@ -152,6 +152,44 @@ var (
 		[]string{"tenant", "model"},
 	)
 
+	// timeToFirstContent observes how long the gateway took to flush the first server-sent event that carries generated content.
+	//
+	// time_to_first_byte_seconds closes on the header flush, before any token exists, so it is only a lower bound on time to first token.
+	// This one closes on the first event with a non-empty choices[].delta.content or choices[].text, which a role-only first chunk does not have (streamtiming.go says exactly what counts).
+	// It starts at the handler's entry like time_to_first_byte_seconds, and the first content cannot leave before the first byte, so this one is never the smaller of the two for a request.
+	// It is still gateway-side: the flush returned, and network time to the client is not in it.
+	// It is observed only for a 2xx text/event-stream response, so a non-streaming completion, an upstream error and a request whose client left before the first content event add nothing.
+	//
+	// The buckets are time_to_first_byte_seconds' own, so the two can be compared at the same le without interpolating either.
+	// That keeps 1.5 as an edge, where docs/02_CONTROL_PLANE_API.md:75 puts its example ttftP95Ms: 1500, and it stops at 30s for the same reason: a first token that has not come in half a minute is a failure, not a slow success.
+	timeToFirstContent = promauto.With(metrics.Registry).NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    metricPrefix + "time_to_first_content_seconds",
+			Help:    "Seconds from the gateway handler's entry to the successful flush of the first server-sent event carrying non-empty content or text, by tenant and model; 2xx event streams only; gateway-side, not client receipt.",
+			Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30},
+		},
+		[]string{"tenant", "model"},
+	)
+
+	// interChunkGap observes the time between the flushes of consecutive content-bearing events of one streamed response.
+	//
+	// It is not time per output token.
+	// One event can carry several tokens when the engine batches its detokenized output or accepts several speculative tokens at once, so a gap can span more than one token.
+	// Events that one flush sent together are observed with a gap of zero, because the client received them at the same instant.
+	// With n > 1 the choices' events interleave, and a gap is taken between consecutive events whichever choice they belong to.
+	//
+	// The buckets are dense between 10ms and 150ms, where a decode step of a served model normally falls.
+	// 0.1 is an edge because docs/02_CONTROL_PLANE_API.md:75 puts its example tpotP95Ms: 100 there, so the fraction under it is counted rather than interpolated.
+	// The 1ms edge separates events that arrived together from real decode steps, and the edges up to 5s show stalls such as a preemption or a long prefill scheduled into the same batch.
+	interChunkGap = promauto.With(metrics.Registry).NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    metricPrefix + "inter_chunk_gap_seconds",
+			Help:    "Seconds between the successful flushes of consecutive server-sent events carrying non-empty content or text in one streamed response, by tenant and model; zero for events sent by the same flush; not time per output token.",
+			Buckets: []float64{0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5},
+		},
+		[]string{"tenant", "model"},
+	)
+
 	// preProxy observes each step the gateway takes before it hands a request to a backend, by stage.
 	//
 	// Issue #709: these steps were in no latency series, so a slow policy lookup or Redis decision could not be seen at all.

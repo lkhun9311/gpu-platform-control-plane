@@ -81,6 +81,14 @@ var _ = Describe("contentWatcher", func() {
 	})
 })
 
+// watchedStream hands the trace the content timing of a 2xx event stream, as the proxy stage does.
+func watchedStream(tr *requestTrace) *streamTiming {
+	st := newStreamTiming(time.Now(), "record-unit-tenant", "record-unit-model")
+	st.start(http.StatusOK, http.Header{"Content-Type": []string{"text/event-stream"}})
+	tr.watch(st)
+	return st
+}
+
 func readRecord(path string) []map[string]any {
 	f, err := os.Open(path)
 	Expect(err).NotTo(HaveOccurred())
@@ -218,17 +226,70 @@ var _ = Describe("the request record in the pipeline", func() {
 		Expect(d).NotTo(HaveKey("releasedAtEnd"))
 	})
 
-	// Mutation that turns this red: stamp first content in body() rather than in flushed().
+	// A client that left before the first content was flushed never received it.
+	// The record used to keep the content pending through the failed flush and stamp it at the handler's end, as if the client had got it then.
+	// Mutation that turns this red: keep pending content after a failed flush, so finish stamps it at the end.
+	DescribeTable("stamps no first content when the flush that would send it failed",
+		func(okFlushes int) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				time.Sleep(20 * time.Millisecond)
+				_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
+			}))
+			defer up.Close()
+			s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
+			read := record(s)
+			s.Handler().ServeHTTP(&flushesThenFails{ResponseWriter: httptest.NewRecorder(), ok: okFlushes}, authedRequest(body))
+			d := read()[1]
+			Expect(d).NotTo(HaveKey("firstContentUnixNanos"))
+			Expect(d).NotTo(HaveKey("firstContentAtEnd"))
+		},
+		Entry("every flush failed", 0),
+		Entry("the header flush succeeded and the content flush failed", 1),
+	)
+
+	// A writer that cannot flush sends the whole response when the handler returns, after the record's own end.
+	// The record stamps its end and says so, as it always has, while the histogram waits for the return that also settles the first byte.
+	// Mutation that turns this red: settle the histograms in finish, so first content is observed before the first byte it follows.
+	It("settles unflushed content at the handler's return, after the record's end", func() {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
+		}))
+		defer up.Close()
+		s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
+		read := record(s)
+		byteN, byteSum := histSample(timeToFirstByte, testTenant, testModel)
+		contentN, contentSum := histSample(timeToFirstContent, testTenant, testModel)
+
+		s.Handler().ServeHTTP(noFlushWriter{httptest.NewRecorder()}, authedRequest(body))
+
+		d := read()[1]
+		Expect(d["firstContentAtEnd"]).To(BeTrue())
+		Expect(d["firstContentUnixNanos"]).To(Equal(d["endedUnixNanos"]))
+		n, sum := histSample(timeToFirstByte, testTenant, testModel)
+		Expect(n - byteN).To(BeEquivalentTo(1))
+		firstByte := sum - byteSum
+		n, sum = histSample(timeToFirstContent, testTenant, testModel)
+		Expect(n - contentN).To(BeEquivalentTo(1))
+		// Both were settled at one instant, so they are equal up to the rounding of two running float sums; the record's write alone is microseconds.
+		Expect(sum - contentSum).To(BeNumerically(">=", firstByte-1e-9))
+	})
+
+	// Mutation that turns this red: stamp first content in streamTiming.written rather than in streamTiming.flushed.
 	It("stamps first content when it is flushed, not when it is written to the buffer", func() {
 		rec, err := OpenRequestRecorder(path)
 		Expect(err).NotTo(HaveOccurred())
 		s := &Server{recorder: rec}
 		tr, _ := s.startTrace(httptest.NewRecorder())
 		tr.identify("delayed-flush-1")
-		tr.body([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
+		st := watchedStream(tr)
+		st.written([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
 		written := time.Now()
 		time.Sleep(50 * time.Millisecond)
-		tr.flushed()
+		st.flushed(time.Now())
 		tr.finish()
 		Expect(rec.Close()).To(Succeed())
 		d := readRecord(path)[0]
@@ -243,12 +304,13 @@ var _ = Describe("the request record in the pipeline", func() {
 		s := &Server{recorder: rec}
 		tr, _ := s.startTrace(httptest.NewRecorder())
 		tr.identify("split-frame-1")
-		tr.body([]byte(`data: {"choices":[{"delta":{"content":"x`))
-		tr.flushed()
+		st := watchedStream(tr)
+		st.written([]byte(`data: {"choices":[{"delta":{"content":"x`))
+		st.flushed(time.Now())
 		cut := time.Now()
 		time.Sleep(50 * time.Millisecond)
-		tr.body([]byte(`yz"}}]}` + "\n\n"))
-		tr.flushed()
+		st.written([]byte(`yz"}}]}` + "\n\n"))
+		st.flushed(time.Now())
 		tr.finish()
 		Expect(rec.Close()).To(Succeed())
 		d := readRecord(path)[0]
@@ -261,7 +323,8 @@ var _ = Describe("the request record in the pipeline", func() {
 		s := &Server{recorder: rec}
 		tr, _ := s.startTrace(httptest.NewRecorder())
 		tr.identify("never-flushed-1")
-		tr.body([]byte(`data: {"delta":{"content":"Hi"}}` + "\n\n"))
+		st := watchedStream(tr)
+		st.written([]byte(`data: {"delta":{"content":"Hi"}}` + "\n\n"))
 		tr.finish()
 		Expect(rec.Close()).To(Succeed())
 		d := readRecord(path)[0]
