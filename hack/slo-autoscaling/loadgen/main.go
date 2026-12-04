@@ -130,12 +130,13 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	url := fs.String("url", "", "stream endpoint")
 	phasesFlag := fs.String("phases", "", "DURATION:RATE,... in requests per second")
+	keepAlive := fs.Bool("keepalive", true, "reuse connections; off dials one per request, so the Service spreads every request")
 	_ = fs.Parse(args)
 	phases, err := parsePhases(*phasesFlag)
 	if err != nil {
 		return err
 	}
-	tr := &http.Transport{MaxIdleConnsPerHost: 600, IdleConnTimeout: 90 * time.Second}
+	tr := &http.Transport{MaxIdleConnsPerHost: 600, IdleConnTimeout: 90 * time.Second, DisableKeepAlives: !*keepAlive}
 	client := &http.Client{Transport: tr, Timeout: 120 * time.Second}
 	out := json.NewEncoder(os.Stdout)
 	var mu sync.Mutex

@@ -5,6 +5,7 @@
 #   hack/slo-autoscaling.sh step          run A: load step up then down, autoscaling on
 #   hack/slo-autoscaling.sh outage        run B: metrics turned off on every engine while the load drops
 #   hack/slo-autoscaling.sh control       run C: the same step with autoscaling off, one fixed replica
+#   hack/slo-autoscaling.sh step-nokeepalive  run A without connection reuse, added after run A (not registered)
 #   hack/slo-autoscaling.sh down          delete the cluster
 #
 # No GPU and no cloud: the engines are hack/slo-autoscaling/engine, which sleeps instead of computing.
@@ -160,7 +161,10 @@ measure() {
 	local tl=$!
 	local reconciler_since
 	reconciler_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-	k -n "$NS" exec loadgen -- /loadgen run --url "http://chat.$NS.svc:8080/v1/completions" --phases "$phases" >"$dir/requests.jsonl" &
+	local keepalive=true
+	[[ $name == *nokeepalive ]] && keepalive=false
+	echo "keepalive $keepalive" >>"$dir/pins.txt"
+	k -n "$NS" exec loadgen -- /loadgen run --url "http://chat.$NS.svc:8080/v1/completions" --phases "$phases" --keepalive="$keepalive" >"$dir/requests.jsonl" &
 	local lg=$!
 	if [[ $name == outage ]]; then
 		# The load runs 90s at the step rate, then drops; the metrics go off at the drop and come back 150s later.
@@ -184,6 +188,8 @@ measure() {
 case ${1:-} in
 up) up ;;
 step) measure step on "60s:1,120s:6,150s:0.5" ;;
+# Added after run A, not registered: the same step with one connection per request, to test whether keep-alive pinning explains A's step violations.
+step-nokeepalive) measure step-nokeepalive on "60s:1,120s:6,150s:0.5" ;;
 outage) measure outage on "90s:6,240s:0.5" ;;
 control) measure control off "60s:1,120s:6" ;;
 down) kind delete cluster --name "$CLUSTER" ;;

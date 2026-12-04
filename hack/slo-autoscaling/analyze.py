@@ -107,7 +107,7 @@ def main(run):
     print(f"max terminating pods seen at once {max((r['terminating'] for r in tl), default=0)}")
 
     total_broken = sum(broken(r) for r in reqs)
-    if name == "step":
+    if name.startswith("step"):
         step, drop = phases[1]["start"], phases[2]["start"]
         ups = [(t, a, b) for t, a, b in dec if t >= step and b > a]
         if ups:

@@ -130,7 +130,9 @@ func main() {
 	// SIGTERM finishes the streams in flight rather than cutting them, so a stream that outlives the preStop drain is not the stub's fault.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-stop
 		log.Printf("shutdown: waiting=%d running=%d", e.waiting.Load(), e.running.Load())
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -141,5 +143,8 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	// ListenAndServe returns as soon as Shutdown begins, so exiting here would cut the streams Shutdown is still waiting for.
+	// The lab's first step run lost one stream that way (docs/20_SLO_AUTOSCALING.md).
+	<-drained
 	log.Printf("shutdown done")
 }
