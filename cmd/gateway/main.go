@@ -134,6 +134,8 @@ func main() {
 		trustClientTraceContext bool
 		// requestRecordPath is empty by default, and an empty path records nothing.
 		requestRecordPath string
+		// diagnosticsRequests is 0 by default, and 0 keeps nothing to read back.
+		diagnosticsRequests int
 		// usageLedgerPath is empty by default, and an empty path keeps no usage ledger.
 		usageLedgerPath string
 		// usagePricesPath is optional: without it tokens are recorded and their cost is reported as unknown.
@@ -215,6 +217,9 @@ func main() {
 		"append the gateway's per-request record (arrival, decision, forward, release, first content) to this file "+
 			"as JSON lines. For the benchmark only: each arrival is synced to disk before admission, which costs "+
 			"latency an ordinary deployment has no reason to pay.")
+	flag.IntVar(&diagnosticsRequests, "diagnostics-requests", 0,
+		"keep the last N finished requests (routing decision, admission wait, gateway first content, trace id) readable by "+
+			"their own tenant at GET "+gateway.DiagnosticsPath+"{request id or body user field} on the user port. 0, the default, keeps none.")
 	flag.StringVar(&usageLedgerPath, "usage-ledger-path", "",
 		"keep the per-tenant usage ledger (tokens served per request, from the engine's usage) in this SQLite file, "+
 			"and serve its hourly aggregate at /usage on the metrics port. Best-effort telemetry, not billing. "+
@@ -406,6 +411,10 @@ func main() {
 		// Closed on exit so the last done lines reach the file; the arrive lines are already synced.
 		defer func() { _ = rec.Close() }()
 		s.RecordRequests(rec)
+	}
+	if err := s.EnableDiagnostics(diagnosticsRequests); err != nil {
+		log.Error(err, "invalid --diagnostics-requests")
+		os.Exit(1)
 	}
 	usageExit, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
 		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention})

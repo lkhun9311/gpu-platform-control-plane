@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 // RequestRecorder writes the gateway's own account of every request it handled, one JSON line per event.
@@ -166,20 +168,38 @@ type requestTrace struct {
 	answered bool
 	// contentPending is set when the first content has been written but not yet flushed.
 	contentPending bool
+	// diag receives the finished request when diagnostics are on; rec is nil when only diagnostics are.
+	diag *diagnosticsRing
+	// correlation is the body's "user" field and traceID the request span's trace, both kept only for diagnostics.
+	correlation, traceID string
 }
 
 // startTrace begins a trace at handler entry and returns the writer the handler must use from then on.
 func (s *Server) startTrace(w http.ResponseWriter) (*requestTrace, http.ResponseWriter) {
-	if s.recorder == nil {
+	if s.recorder == nil && s.diagnostics == nil {
 		return nil, w
 	}
 	cw := &codeWriter{ResponseWriter: w, code: http.StatusOK}
-	return &requestTrace{rec: s.recorder, t: requestTimes{entered: time.Now()}, line: doneLine{Priority: -1}, status: cw}, cw
+	return &requestTrace{rec: s.recorder, diag: s.diagnostics, t: requestTimes{entered: time.Now()}, line: doneLine{Priority: -1}, status: cw}, cw
 }
 
 func (tr *requestTrace) identify(rid string) {
 	if tr != nil {
 		tr.line.RequestID = rid
+	}
+}
+
+// traceOf keeps the request span's trace id for diagnostics, when the span belongs to a real trace.
+func (tr *requestTrace) traceOf(span trace.Span) {
+	if tr != nil && tr.diag != nil && span.SpanContext().HasTraceID() {
+		tr.traceID = span.SpanContext().TraceID().String()
+	}
+}
+
+// correlate keeps the caller's correlation id, cut to a bound so a long one cannot pin memory in the ring.
+func (tr *requestTrace) correlate(id string) {
+	if tr != nil && tr.diag != nil && id != "" && len(id) <= maxCorrelationLen {
+		tr.correlation = id
 	}
 }
 
@@ -195,6 +215,10 @@ func (tr *requestTrace) arrived() error {
 		return nil
 	}
 	tr.t.arrived = time.Now()
+	if tr.rec == nil {
+		// Diagnostics alone write nothing at arrival, so there is no record stage to stamp.
+		return nil
+	}
 	if err := tr.rec.arrive(tr.line.RequestID, tr.line.Tenant, tr.t.arrived); err != nil {
 		return err
 	}
@@ -326,7 +350,13 @@ func (tr *requestTrace) finish() {
 	l.EndedUnixNanos = nanos(tr.t.ended)
 	// A failed write cannot be answered to a client that has already been served; the analysis finds the
 	// missing line by its join and treats the arm as ineligible, which is the outcome a lost line must have.
-	_ = tr.rec.done(l)
+	if tr.rec != nil {
+		_ = tr.rec.done(l)
+	}
+	if tr.diag != nil && l.RequestID != "" && l.Tenant != "" {
+		// Only an authenticated request is kept, since an entry is found by its tenant.
+		tr.diag.add(tr.diagnosticsEntry(l, tr.status.Header()))
+	}
 }
 
 // codeWriter records the status the handler wrote, for the done line.

@@ -74,6 +74,8 @@ type Server struct {
 	bindPriority bool
 	// recorder writes the per-request record the measurement pilot reads; nil, the default, records nothing.
 	recorder *RequestRecorder
+	// diagnostics keeps the last finished requests for their own tenant to read back; nil, the default, keeps nothing.
+	diagnostics *diagnosticsRing
 	// metricsTokenDigest is the SHA-256 of the bearer token /metrics demands, or nil for no authentication.
 	//
 	// Nil is the default so an existing deployment that sets no flag keeps scraping exactly as before.
@@ -583,6 +585,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-Id", rid)
 	r.Header.Set("X-Request-Id", rid)
 	tr.identify(rid)
+	tr.traceOf(span)
 	span.SetAttributes(boundedString("gateway.request_id", rid))
 	ut.identify(rid)
 
@@ -689,6 +692,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// It does not make the pool immune to a stale connection: once bytes are on the wire, Go refuses to replay a POST at all (see readRequestMeta).
 	r.GetBody = body
 	ut.model(meta.Model)
+	tr.correlate(meta.User)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
@@ -974,7 +978,7 @@ func observeStage(stage string, began time.Time) {
 //
 // Without a recorder there is no write, and a near-zero sample would pull the stage's quantiles toward a step that never ran.
 func (tr *requestTrace) observeRecordStage(began time.Time) {
-	if tr != nil {
+	if tr != nil && tr.rec != nil {
 		observeStage(stageRequestRecord, began)
 	}
 }
@@ -1094,6 +1098,7 @@ func servedByFallback(advanced bool, code int) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("GET "+DiagnosticsPath+"{id}", s.diagnosticsHandler)
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
 }

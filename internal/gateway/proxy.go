@@ -101,6 +101,8 @@ type RequestMeta struct {
 	CallerPriority bool
 	// BodyBytes is the length of the buffered body, which a held request keeps for as long as it waits.
 	BodyBytes int64
+	// User is the body's "user" string, or "" when it is absent or not a string; only diagnostics read it, so a bad one refuses nothing.
+	User string
 }
 
 // chatMessage is one entry in messages, keyed exactly as the body spells it.
@@ -189,6 +191,9 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 	_, callerPriority := keys["priority"]
 	meta := RequestMeta{Model: model, Stream: string(keys["stream"]) == "true", Choices: requestedChoices(keys["n"]), CallerPriority: callerPriority,
 		BodyBytes: int64(len(buf))}
+	if raw, ok := keys["user"]; ok {
+		_ = json.Unmarshal(raw, &meta.User)
+	}
 	var totalChars int
 	for _, m := range messages {
 		content := m["content"]
