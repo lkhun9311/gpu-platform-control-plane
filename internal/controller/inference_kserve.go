@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -22,7 +23,7 @@ import (
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
 
-// InferenceServiceGVK is the KServe kind the KServe backend renders, at the version docs/20_KSERVE_BACKEND.md pins.
+// InferenceServiceGVK is the KServe kind the KServe backend renders, at the version docs/18_KSERVE_BACKEND.md pins.
 var InferenceServiceGVK = schema.GroupVersionKind{Group: "serving.kserve.io", Version: "v1beta1", Kind: "InferenceService"}
 
 const (
@@ -162,9 +163,7 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 		labels = map[string]string{}
 	}
 	delete(labels, kueueQueueLabel)
-	for k, v := range tpl.Labels {
-		labels[k] = v
-	}
+	maps.Copy(labels, tpl.Labels)
 	u.SetLabels(labels)
 	annotations := u.GetAnnotations()
 	if annotations == nil {
@@ -235,9 +234,7 @@ func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements) ma
 	for _, side := range []string{"requests", "limits"} {
 		m := map[string]any{}
 		if s, ok := stored[side].(map[string]any); ok {
-			for k, v := range s {
-				m[k] = v
-			}
+			maps.Copy(m, s)
 		}
 		delete(m, string(nvidiaGPUResource))
 		var list corev1.ResourceList
@@ -347,22 +344,22 @@ func kserveFailure(isvc *unstructured.Unstructured) (string, string, bool) {
 // KServe's own Ready is required on top, because it also covers what KServe adds around the Deployment.
 // A Deployment KServe has not yet rewritten for the current generation is never judged, because its replicas belong to the previous spec.
 func kservePhase(infd *platformv1.InferenceDeployment, isvc *unstructured.Unstructured, dep *appsv1.Deployment) (string, metav1.Condition) {
-	avail := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
-		return metav1.Condition{Type: infdCondAvailable, Status: status, Reason: reason, Message: msg, ObservedGeneration: infd.Generation}
+	unavailable := func(reason, msg string) metav1.Condition {
+		return metav1.Condition{Type: infdCondAvailable, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation}
 	}
 	if !kserveObserved(isvc) {
-		return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout, "KServe has not observed the current InferenceService")
+		return infdPhaseProgressing, unavailable(infdReasonRollout, "KServe has not observed the current InferenceService")
 	}
 	if reason, msg, failed := kserveFailure(isvc); failed {
-		return infdPhaseDegraded, avail(metav1.ConditionFalse, reason, msg)
+		return infdPhaseDegraded, unavailable(reason, msg)
 	}
 	if dep == nil {
-		return infdPhasePending, avail(metav1.ConditionFalse, infdReasonRollout, "KServe has not created the predictor Deployment")
+		return infdPhasePending, unavailable(infdReasonRollout, "KServe has not created the predictor Deployment")
 	}
 	phase, cond := computeInfDPhase(infd, dep)
 	if phase == infdPhaseReady {
 		if status, reason, msg := kserveCondition(isvc, "Ready"); status != string(metav1.ConditionTrue) {
-			return infdPhaseProgressing, avail(metav1.ConditionFalse, infdReasonRollout,
+			return infdPhaseProgressing, unavailable(infdReasonRollout,
 				fmt.Sprintf("the predictor Deployment converged and KServe reports Ready=%q: %s %s", status, reason, msg))
 		}
 	}
@@ -381,5 +378,5 @@ func mapPredictorToInferenceDeployment(_ context.Context, obj client.Object) []r
 	if err != nil || gv.Group != InferenceServiceGVK.Group {
 		return nil
 	}
-	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: ref.Name}}}
+	return []reconcile.Request{{Namespace: obj.GetNamespace(), Name: ref.Name}}
 }

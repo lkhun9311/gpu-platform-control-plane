@@ -32,12 +32,12 @@ var _ = Describe("the KServe backend", func() {
 
 	newNS := func() string {
 		name := fmt.Sprintf("kserve-%d", nsSeq.Add(1))
-		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{Name: name})).To(Succeed())
 		return name
 	}
 	stubInfD := func(ns string) *platformv1.InferenceDeployment {
 		return &platformv1.InferenceDeployment{
-			ObjectMeta: metav1.ObjectMeta{Name: "stub", Namespace: ns},
+			Name: "stub", Namespace: ns,
 			Spec: platformv1.InferenceDeploymentSpec{
 				Backend: platformv1.BackendKServe,
 				Model:   platformv1.InferenceModel{Name: "stub-v1", StorageURI: "stub://profile?tokens=4"},
@@ -67,7 +67,7 @@ var _ = Describe("the KServe backend", func() {
 	}
 	trainingPolicy := func(name, ns string) *platformv1.GPUQuotaPolicy {
 		return &platformv1.GPUQuotaPolicy{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+			Name: name, Namespace: ns,
 			Spec: platformv1.GPUQuotaPolicySpec{
 				Tenant: ns, TargetNamespace: ns, TrainingQuota: true, Limits: platformv1.GPUQuotaLimits{GPUCount: 4},
 			},
@@ -95,7 +95,7 @@ var _ = Describe("the KServe backend", func() {
 	predictor := func(key types.NamespacedName, replicas, ready int32) {
 		GinkgoHelper()
 		isvc := getISVC(key)
-		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: key.Name + kservePredictorSuffix, Namespace: key.Namespace}}
+		dep := &appsv1.Deployment{Name: key.Name + kservePredictorSuffix, Namespace: key.Namespace}
 		dep.Spec.Replicas = &replicas
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "isvc." + dep.Name}}
 		dep.Spec.Template.Labels = map[string]string{"app": "isvc." + dep.Name}
@@ -257,7 +257,7 @@ var _ = Describe("the KServe backend", func() {
 		key := client.ObjectKeyFromObject(infd)
 		reconcileOnce(reconciler(), key)
 		setISVCStatus(key, getISVC(key).GetGeneration(), "True", nil)
-		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "stub" + kservePredictorSuffix, Namespace: ns}}
+		dep := &appsv1.Deployment{Name: "stub" + kservePredictorSuffix, Namespace: ns}
 		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"x": "y"}}
 		dep.Spec.Template.Labels = map[string]string{"x": "y"}
 		dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "c", Image: "x"}}
@@ -336,10 +336,10 @@ var _ = Describe("the KServe backend", func() {
 	})
 
 	It("maps a predictor Deployment event to the InferenceDeployment behind it", func() {
-		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "stub-predictor", Namespace: "ns", OwnerReferences: []metav1.OwnerReference{{
+		dep := &appsv1.Deployment{Name: "stub-predictor", Namespace: "ns", OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "serving.kserve.io/v1beta1", Kind: "InferenceService", Name: "stub", UID: "u", Controller: new(true),
-		}}}}
-		Expect(mapPredictorToInferenceDeployment(ctx, dep)).To(Equal([]reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: "ns", Name: "stub"}}}))
+		}}}
+		Expect(mapPredictorToInferenceDeployment(ctx, dep)).To(Equal([]reconcile.Request{{Namespace: "ns", Name: "stub"}}))
 		dep.OwnerReferences[0].APIVersion = "other.example.com/v1"
 		Expect(mapPredictorToInferenceDeployment(ctx, dep)).To(BeEmpty())
 	})
