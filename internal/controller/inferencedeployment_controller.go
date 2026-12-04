@@ -440,6 +440,8 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 	desired := infd.Status.DeepCopy()
 	desired.Phase = infdPhaseDegraded
 	desired.ReadyReplicas = 0
+	// A refused KServe deployment may no longer own the predictor its last address named; native never sets one.
+	desired.URL = ""
 	desired.ObservedGeneration = infd.Generation
 	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
 		Type: infdCondAvailable, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation,

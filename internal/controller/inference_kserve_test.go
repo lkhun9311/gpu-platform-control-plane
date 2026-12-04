@@ -146,6 +146,9 @@ var _ = Describe("the KServe backend", func() {
 		// KServe copies these onto the predictor's Pods: the Service selects the first, Kueue charges the second.
 		Expect(isvc.GetLabels()).To(HaveKeyWithValue(instanceLabel, "stub"))
 		Expect(isvc.GetLabels()).To(HaveKeyWithValue(kueueQueueLabel, kueueQueueName(ns)))
+		// Mutation that turns this red: drop the visibility label in mutateInferenceService.
+		Expect(isvc.GetLabels()).To(HaveKeyWithValue(kserveVisibilityLabel, kserveVisibilityClusterLocal),
+			"KServe would publish an external route around the gateway")
 		minR, _, _ := unstructured.NestedInt64(isvc.Object, "spec", "predictor", "minReplicas")
 		maxR, _, _ := unstructured.NestedInt64(isvc.Object, "spec", "predictor", "maxReplicas")
 		Expect([]int64{minR, maxR}).To(Equal([]int64{1, 1}))
@@ -328,11 +331,15 @@ var _ = Describe("the KServe backend", func() {
 		infd := stubInfD(ns)
 		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
 		key := client.ObjectKeyFromObject(infd)
+		// The address an earlier, owned InferenceService reported, before this foreign one took the name.
+		infd.Status.URL = "http://stub-predictor." + ns + ".svc.cluster.local"
+		Expect(k8sClient.Status().Update(ctx, infd)).To(Succeed())
 		reconcileOnce(reconciler(), key)
 
 		got := getInfD(key)
 		Expect(got.Status.Phase).To(Equal(infdPhaseDegraded))
 		Expect(meta.FindStatusCondition(got.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonInferenceServiceConflict))
+		Expect(got.Status.URL).To(BeEmpty(), "a refused deployment kept advertising a predictor it no longer owns")
 		cs, _, _ := unstructured.NestedSlice(getISVC(key).Object, "spec", "predictor", "containers")
 		Expect(cs[0].(map[string]any)["image"]).To(Equal("someone/else"), "a foreign InferenceService was adopted")
 	})

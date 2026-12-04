@@ -37,6 +37,10 @@ const (
 	kserveAutoscalerClassAnnotation = "serving.kserve.io/autoscalerClass"
 	kserveAutoscalerNone            = "none"
 
+	// kserveVisibilityLabel set to cluster-local is what KServe v0.21.0's raw Ingress and HTTPRoute reconcilers read to create no external route.
+	kserveVisibilityLabel        = "networking.kserve.io/visibility"
+	kserveVisibilityClusterLocal = "cluster-local"
+
 	// kserveContainerName is the name KServe requires of the predictor's serving container.
 	kserveContainerName = "kserve-container"
 
@@ -189,6 +193,9 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 	}
 	delete(labels, kueueQueueLabel)
 	maps.Copy(labels, tpl.Labels)
+	// cluster-local keeps KServe from creating an Ingress or HTTPRoute for the predictor whatever the cluster's ingress configuration says.
+	// An external route would reach the model around the gateway, and with it around authentication, rate limits and the usage ledger.
+	labels[kserveVisibilityLabel] = kserveVisibilityClusterLocal
 	u.SetLabels(labels)
 	annotations := u.GetAnnotations()
 	if annotations == nil {
