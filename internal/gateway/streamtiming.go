@@ -1,0 +1,200 @@
+package gateway
+
+import (
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// contentScanner finds the server-sent events in a stream that carry generated content, one byte at a time.
+//
+// An event carries content when it holds a "content" or "text" key whose value is a non-empty JSON string.
+// That covers choices[].delta.content on a chat stream and choices[].text on a completions stream.
+// It excludes the role-only first chunk (content ""), a null content, a tool-call-only delta, a usage-only chunk and [DONE].
+// A "reasoning_content" key is a different key and does not count, so reasoning tokens are not content here.
+//
+// It is a lexer, not a parser: it tracks JSON string boundaries and escapes, so a key name quoted inside a content value is not read as a key.
+// All of its state is fixed-size, so a chunk split anywhere, even inside a key or an escape, is scanned with no buffering and no allocation.
+// A raw line ending cannot occur inside a valid JSON string, so string state is reset at every line end and a malformed line cannot poison the next one.
+type contentScanner struct {
+	inString, escaped bool
+	// key holds the first bytes of the string being lexed, enough to compare against the two key names.
+	key    [len("content") + 1]byte
+	keyLen int
+	// expect is where a candidate key has got to: a colon after the key, then a quote opening the value, then the value's first byte.
+	expect scanStep
+	// hasContent is set once the current event has shown a non-empty content value.
+	hasContent bool
+	// atLineStart and pendingCR carry line-ending state across chunks.
+	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
+	atLineStart, pendingCR bool
+}
+
+type scanStep uint8
+
+const (
+	stepNone scanStep = iota
+	stepColon
+	stepQuote
+	stepFirstByte
+)
+
+// scan reads b and returns how many content-bearing events it completed.
+func (s *contentScanner) scan(b []byte) int {
+	done := 0
+	for _, ch := range b {
+		if s.pendingCR {
+			s.pendingCR = false
+			if ch == '\n' {
+				continue
+			}
+		}
+		if ch == '\r' || ch == '\n' {
+			if s.atLineStart {
+				if s.hasContent {
+					done++
+				}
+				s.hasContent = false
+			}
+			s.atLineStart, s.pendingCR = true, ch == '\r'
+			s.inString, s.escaped, s.expect = false, false, stepNone
+			continue
+		}
+		s.atLineStart = false
+		s.lex(ch)
+	}
+	return done
+}
+
+// lex advances the JSON lexer by one byte that is not a line ending.
+func (s *contentScanner) lex(ch byte) {
+	if s.inString {
+		if s.expect == stepFirstByte {
+			// The byte after the value's opening quote decides it: a closing quote is the empty string, anything else, an escape included, is content.
+			s.expect = stepNone
+			if ch != '"' {
+				s.hasContent = true
+			}
+		}
+		switch {
+		case s.escaped:
+			s.escaped = false
+			s.keyLen = len(s.key)
+		case ch == '\\':
+			s.escaped = true
+		case ch == '"':
+			s.inString = false
+			if s.isContentKey() {
+				s.expect = stepColon
+			}
+		default:
+			if s.keyLen < len(s.key) {
+				s.key[s.keyLen] = ch
+				s.keyLen++
+			} else {
+				// Marked as too long, so a longer string that merely starts with a key name is not taken for it.
+				s.keyLen = len(s.key)
+			}
+		}
+		return
+	}
+	if ch == ' ' || ch == '\t' {
+		return
+	}
+	switch {
+	case s.expect == stepColon && ch == ':':
+		s.expect = stepQuote
+	case s.expect == stepQuote && ch == '"':
+		s.inString, s.keyLen, s.expect = true, 0, stepFirstByte
+	case ch == '"':
+		s.inString, s.keyLen, s.expect = true, 0, stepNone
+	default:
+		s.expect = stepNone
+	}
+}
+
+// isContentKey reports whether the string just closed was exactly "content" or "text".
+func (s *contentScanner) isContentKey() bool {
+	if s.keyLen >= len(s.key) {
+		return false
+	}
+	// A switch on a converted byte slice compares in place, so this does not allocate.
+	switch string(s.key[:s.keyLen]) {
+	case "content", "text":
+		return true
+	}
+	return false
+}
+
+// streamTiming observes time to first content and the gaps between content events for one streamed response.
+//
+// It is fed by statusRecorder and observes only at a flush that returned without error.
+// A Write only fills net/http's buffer, so stamping there would report content the client had not been sent.
+// The observers are resolved once when the stream starts, so a chunk costs a scan and, at most, two histogram observations.
+type streamTiming struct {
+	entry       time.Time
+	first, gaps prometheus.Observer
+	scanner     contentScanner
+	// active is set when the committed response is a 2xx event stream; anything else is never scanned.
+	active bool
+	// pending counts content events written but not yet flushed.
+	pending int
+	// last is when the previous content event was flushed, zero before the first.
+	last time.Time
+}
+
+func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
+	return &streamTiming{
+		entry: entry,
+		first: timeToFirstContent.WithLabelValues(tenant, model),
+		gaps:  interChunkGap.WithLabelValues(tenant, model),
+	}
+}
+
+// start decides, from the committed status and headers, whether this response is a stream worth timing.
+//
+// A non-streaming JSON completion also holds a "content" key, so the content type is what keeps it out, not the body.
+// An upstream error is not a 2xx, so its body is never read as content even when it is an event stream.
+func (t *streamTiming) start(code int, h http.Header) {
+	if t == nil || code < 200 || code > 299 {
+		return
+	}
+	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	t.active = err == nil && mt == "text/event-stream"
+}
+
+// written scans bytes that the client's connection accepted.
+func (t *streamTiming) written(b []byte) {
+	if t != nil && t.active {
+		t.pending += t.scanner.scan(b)
+	}
+}
+
+// flushed observes every content event that the flush just sent.
+//
+// Events sent by the same flush reached the client together, so after the first of them each one is observed with a gap of zero.
+// That keeps one gap per content event after the first, which is how a client that timestamps each event it parses would count them.
+func (t *streamTiming) flushed(now time.Time) {
+	if t == nil || t.pending == 0 {
+		return
+	}
+	for ; t.pending > 0; t.pending-- {
+		if t.last.IsZero() {
+			t.first.Observe(now.Sub(t.entry).Seconds())
+		} else {
+			t.gaps.Observe(now.Sub(t.last).Seconds())
+		}
+		t.last = now
+	}
+}
+
+// failed stops timing after a write or flush to the client returned an error.
+//
+// Content still pending never reached the client, so it has no latency to report.
+func (t *streamTiming) failed() {
+	if t != nil {
+		t.active, t.pending = false, 0
+	}
+}

@@ -854,7 +854,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
-	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onFlush: tr.flushed, onActivity: idle.touch}
+	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onFlush: tr.flushed, onActivity: idle.touch,
+		stream: newStreamTiming(entry, tenant, meta.Model)}
 	// Each candidate is tried until one answers, and the two conditions below are what make that safe rather
 	// than merely useful.
 	//

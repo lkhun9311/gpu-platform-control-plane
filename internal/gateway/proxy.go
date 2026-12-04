@@ -299,6 +299,8 @@ type statusRecorder struct {
 	onFlush func()
 	// onActivity runs when the headers or a body byte reach the client, for the idle bound; nil when none applies.
 	onActivity func()
+	// stream times content events for the histograms of time to first content and inter-chunk gap; nil records nothing.
+	stream *streamTiming
 }
 
 // WriteHeader records the status code and forwards it to the wrapped writer.
@@ -311,6 +313,8 @@ func (rec *statusRecorder) WriteHeader(c int) {
 	} else {
 		rec.code = c
 		rec.answered = true
+		// attemptWriter has promoted the committed attempt's headers by now, so the content type read here is the one the client gets.
+		rec.stream.start(c, rec.Header())
 	}
 	if rec.onActivity != nil {
 		rec.onActivity()
@@ -346,6 +350,9 @@ func (rec *statusRecorder) Write(b []byte) (int, error) {
 	// A Write is not stamped even when it succeeds, because net/http may only have buffered it; the flush after it is what sends it.
 	if err != nil {
 		rec.writeFailed = true
+		rec.stream.failed()
+	} else {
+		rec.stream.written(b[:n])
 	}
 	if n > 0 && !rec.bodySeen {
 		rec.bodySeen = true
@@ -378,12 +385,14 @@ func (rec *statusRecorder) Flush() {
 		// A flush before any WriteHeader or Write sends net/http's implicit 200, which is an answer like any other (review of #739).
 		rec.answered = true
 		rec.markFirstByte()
+		rec.stream.flushed(time.Now())
 		// Only a flush that succeeded tells the request record that content left, because a failed one delivered none.
 		if rec.onFlush != nil {
 			rec.onFlush()
 		}
 	case !errors.Is(err, http.ErrNotSupported):
 		rec.writeFailed = true
+		rec.stream.failed()
 	}
 }
 
