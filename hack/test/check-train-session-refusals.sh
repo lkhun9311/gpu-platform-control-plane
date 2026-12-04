@@ -174,6 +174,16 @@ session "prefixroute: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=prefixrou
 session "prefixroute: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
+# --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
+# 305 minutes is the node waits, the first start, four cells, the Triton and Open WebUI phases, the scale-down and an hour.
+session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 305" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=304
+session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
+  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=330
+session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=330
+session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
+  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=330
+session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=330
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \

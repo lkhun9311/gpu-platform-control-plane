@@ -42,7 +42,10 @@
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
-#   PREFIX_MAX_PRICE  with STUDY=prefixroute, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
+#                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
+#                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions, and TTL_MINUTES of at least 305
+#   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
 #   TRAIN             set to `ddp` to buy two g5.xlarge in the `gpu` group and run the multi-Pod DDP arms on them with
@@ -83,7 +86,7 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 . hack/lib/phase-supervisor.sh || exit 1
 # STUDY=prefixroute buys GPUs too and ends them through train_down, whose scale-down is a paid phase (bare review of
 # a1c84414).
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute ]]; then
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -189,7 +192,13 @@ case "$STUDY" in
   prefixroute)
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 12 * 1500 + WAIT_GPU_GONE + 300))
     ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute)" ;;
+  # The GPU case on the same two cards: node join, plugin, setup, the engines' first start, four routing cells of
+  # 1,500 s, the Triton and vLLM comparison (hack/eks-serve/gpu-case/run.sh's TRITON_BUDGET, 3,000 s), Open WebUI
+  # (900 s) and the scale-down.
+  gpucase)
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 3000 + 900 + WAIT_GPU_GONE + 300))
+    ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase)" ;;
 esac
 if [[ "$SERVE" == yes ]]; then
   # The build, the baseline and the destroy are measured at 25 minutes for the whole 2026-09-25 cycle; an hour
@@ -373,13 +382,13 @@ esac
 # --- STUDY=prefixroute: what must hold before anything is built -------------------------------------------
 PREFIX_MAX_PRICE="${PREFIX_MAX_PRICE:-1.40}"
 PREFIX_NODES=2
-if [[ "$STUDY" == prefixroute ]]; then
-  [[ -z "$SERVE$TRAIN" ]] || die "STUDY=prefixroute with SERVE or TRAIN would buy GPUs in two groups under one deadline; run one"
+if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
+  [[ -z "$SERVE$TRAIN" ]] || die "STUDY=$STUDY with SERVE or TRAIN would buy GPUs in two groups under one deadline; run one"
   # The node gates are the training session's, tested by hack/test/check-train-session-lib.sh.
   # shellcheck source=hack/lib/train-session.sh
   . hack/lib/train-session.sh
   if ((TTL_MINUTES * 60 < PREFIX_GPU_BUDGET + 3600)); then
-    die "STUDY=prefixroute needs TTL_MINUTES of at least $(((PREFIX_GPU_BUDGET + 3600 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+    die "STUDY=$STUDY needs TTL_MINUTES of at least $(((PREFIX_GPU_BUDGET + 3600 + 59) / 60)) for its waits; it is $TTL_MINUTES"
   fi
   why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
   log "$why"
@@ -387,7 +396,7 @@ if [[ "$STUDY" == prefixroute ]]; then
   TF_TRAIN_VARS="-var=gpu_node_instance_type=$TRAIN_INSTANCE_TYPE -var=gpu_max_nodes=$PREFIX_NODES"
 fi
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1303,7 +1312,17 @@ print(f"the collector requests {need}m: {report}")
   }
   awk '{print $2}' <<<"$ids" >>"$GPU_INSTANCES_FILE"
   ok "P3: $(paste -sd';' <<<"$ids")"
-  log "study: prefixroute, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
+  log "study: $STUDY, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
+  # The GPU case buys exactly what the prefix study buys and differs only in what runs on the two nodes.
+  if [[ "$STUDY" == gpucase ]]; then
+    if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
+      hack/eks-serve/gpu-case/run.sh >>"$EXDIR/session.log" 2>&1; then
+      ok "gpu case: $(head -1 "$EXDIR/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict file')"
+    else
+      bad "gpu case stopped: $(cat "$EXDIR/gpu-case/STOPPED" 2>/dev/null || echo 'no reason recorded'); what was written is kept"
+    fi
+    return 0
+  fi
   if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
     hack/eks-serve/prefix-route-study/run.sh >>"$EXDIR/session.log" 2>&1; then
     ok "study: all twelve cells ran; $(head -1 "$EXDIR/prefix-route-study/verdict.txt" 2>/dev/null || echo 'no verdict file')"
@@ -1312,7 +1331,7 @@ print(f"the collector requests {need}m: {report}")
   fi
 }
 
-if [[ "$STUDY" == prefixroute ]]; then
+if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # train_down iterates the training collectors, which this mode never starts.
   DDP_COLLECTORS=()
   trap 'train_down' EXIT
