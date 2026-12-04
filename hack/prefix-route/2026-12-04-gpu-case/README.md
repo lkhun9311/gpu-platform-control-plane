@@ -37,7 +37,8 @@ That is a hypothesis about the cause, consistent with every row above; it is not
 ### (a) PrefixAffinity against LeastQueue, two vLLM replicas
 
 - Engines, model, profile, gateway defaults, sender and traces: as registered on 2026-10-27, unchanged (two g5.xlarge, Qwen2.5-3B-Instruct at `aa8e7253`, `v0.27.1-a10g-prefix-cache`).
-- Blocks: `shared-942` (the failed block, its frozen trace byte for byte) and one new shared seed, each with `LeastQueue` then `PrefixAffinity`, engines and gateway restarted per cell.
+- Blocks: `shared-942` (the failed block) and `shared-941`, both frozen traces byte for byte, each with `LeastQueue` then `PrefixAffinity` in the registered Latin-square order, engines and gateway restarted per cell.
+  A new seed would need a new registered study in `internal/bench/study.go`; reusing two frozen blocks keeps the traces checksummed and makes this a replication of run 2 on fresh cards.
 - Endpoints: H from `vllm:prefix_cache_hits_total` / `vllm:prefix_cache_queries_total` (both engines, deltas per cell); client TTFT p50/p99 over every row; the same p99 split into compulsory misses and the rest; goodput = requests that succeed **and** have TTFT at most 2,000 ms, per second of trace (2,000 ms is the a10g-capacity contract's p99 bound, borrowed, not derived).
 - Pre-registered predictions, each judged in both blocks:
   - P1: `PrefixAffinity`'s H exceeds `LeastQueue`'s by at least 0.2 (run 2: +0.27 to +0.29).
@@ -59,7 +60,7 @@ That is a hypothesis about the cause, consistent with every row above; it is not
 ### (c) Open WebUI, unmodified, through the gateway
 
 - One streamed chat end to end; the tenant key deleted from the api-keys Secret, then the same chat refused with 401; an engine killed mid-stream, expected by `docs/05_LLM_SERVING_GATEWAY.md` to close the client's stream and count `gpuaas_gateway_responses_cut_short_total{cause="upstream_aborted"}`.
-- Screen 1, the diagnostics footer: an Open WebUI Filter function sets the body's `user` field to a fresh id in its inlet, and its outlet reads `GET /v1/gpuaas/requests/{id}` with the same tenant key (this branch, commit "add a tenant-scoped request diagnostics route"); the footer shows tenant, replica, routing reason, **gateway first content** (never labelled TTFT), admission wait and trace id. Output tokens come from Open WebUI's own usage, not the gateway.
+- Screen 1, the diagnostics footer: an Open WebUI Filter function sets the body field `gpuaas_correlation_id` to the reply's message id in its inlet (the gateway strips it before the engine; the OpenAI `user` field is left alone), and its outlet reads `GET /v1/gpuaas/requests/{id}` with the same tenant key (this branch, commit "add a tenant-scoped request diagnostics route"); the footer shows tenant, replica, routing reason, **gateway first content** (never labelled TTFT), admission wait and trace id. Output tokens come from Open WebUI's own usage, not the gateway.
 - Screens 2 and 3 only if the cap allows; a cache hit is shown only from vLLM's aggregate counters, never per request.
 
 ### Extras the owner asked for on the same cluster, in priority order (dropped from the bottom first)
@@ -101,3 +102,38 @@ What would let it run: promote the routing-case tooling and the diagnostics rout
 
 Nothing was created. Checked at 2026-12-04T12:16:19Z with the read-only profile in ap-northeast-2 (`teardown-check.txt`): zero EKS clusters, EC2 instances not terminated, NAT gateways available or pending, load balancers (v2 and classic), EBS volumes, Elastic IPs and Auto Scaling groups.
 **Actual cost of this session: $0.**
+
+## 6. $0 preparation after the stop, 2026-12-04
+
+Nothing below bought anything; every run is on this machine, on kind or in a container.
+
+**What is ready on the branch** (each a commit of its own):
+
+| piece | where | state |
+|---|---|---|
+| diagnostics route, correlated by `gpuaas_correlation_id` (stripped before the engine; `user` passes through), request id reuse finds the newest, trace id filled only when tracing is on | `internal/gateway/diagnostics.go` | unit-tested, four mutations caught |
+| `STUDY=gpucase` session mode: the prefix study's gates P1 to P4, GPU deadline and scale-down, budget 14,700 s, so `TTL_MINUTES` at least 305 | `hack/eks-gitops-session.sh` | refusals tested offline (`check-train-session-refusals.sh`, five new cases) |
+| GPU case runner: routing, Triton, Open WebUI phases; a phase that does not complete fails the case | `hack/eks-serve/gpu-case/run.sh` | written, not rehearsed end to end (see the gate list) |
+| four frozen routing cells through the study's own runner | `PREFIX_CELLS` in `prefix-route-study/run.sh` | the registered twelve are unchanged without it; bad entries refused (shown) |
+| P1 to P5 scorer | `hack/eks-serve/gpu-case/score_routing.py` | run on run 2's archive as a self-check only: the predictions were written after seeing run 2, so run 2 holding them is not evidence |
+| Triton against vLLM phase | `triton.sh`, `score_triton.py` | written; client Pod on the idle engine's node (codex review) |
+| Open WebUI Filter and "View trace" Action | `hack/eks-serve/gpu-case/owui/` | rehearsed on kind (below), offline card tests |
+
+**Kind rehearsal of item (c)**, `rehearse-owui-kind.sh`, stub engines (`benchharness stub-serve`), unmodified Open WebUI v0.13.4: the first full run passed 22 of 23 checks.
+A streamed chat got its diagnostics card (gateway first content 188 ms, a stub's number); a repeated long prefix was routed `prefix_none` then `prefix_match` twice to one replica; team-b's third and fourth quick requests were refused 429 while team-a's concurrent chat completed; a deleted key was refused 401; killing both stub engines mid-stream incremented `gpuaas_gateway_responses_cut_short_total{cause="upstream_aborted"}` and the record said `upstream_aborted`.
+The one failure was the check's own expectation of what Open WebUI stores for a cut reply (it stored nothing), and the check was corrected to judge the stored length.
+That run used the earlier `user` correlation; the rerun with `gpuaas_correlation_id` and the screenshots is listed below with its status.
+
+**Not done, and why.** The machine is shared, and heavy work goes through a gate that waits for memory, load and a free kind slot.
+- The rerun of the kind rehearsal with `gpuaas_correlation_id`, and its screenshots marked "kind rehearsal, stub engines", waited 30 minutes at the gate and was stopped under the owner's rule; no screenshot exists yet.
+- The Triton runtime check (`triton-frontend-check.sh`) waited 30 minutes too and was stopped; only the static check in `triton-frontend-check.txt` was done.
+- The routing phase has not been rehearsed on kind with `PREFIX_CELLS` (`PREFIX_CELLS=... hack/eks-serve/prefix-route-study/rehearse-kind.sh`, about an hour and a third kind cluster).
+- The Triton and Open WebUI phases of `run.sh` cannot be rehearsed on kind as written (no GPU, no Argo); they run for the first time on the paid cluster unless a stub variant is added.
+- The owner's extras: usage ledger, tenant-boundary suite and takeover drill are not wired into `STUDY=gpucase` and were not rehearsed; the histograms of PR #758 stay dropped (not merged).
+
+**Gates before purchase**, in order:
+1. Owner approves the branch's merge to `dev` and promotion to `main` (Argo deploys only `main`).
+2. The kind rehearsal of item (c) passes every check on the promoted commit, with the screenshots taken there.
+3. The Triton runtime check passes.
+4. The routing subset passes on kind with stub engines.
+5. The worst case is recomputed at purchase time with the price gate's reading; at `TTL_MINUTES=330` it is about $23 (section 3), under the $25 cap.
