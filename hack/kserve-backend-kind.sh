@@ -13,6 +13,7 @@
 #   OUT=dir      where logs and objects go
 #   KEEP=1       leaves the cluster up
 #   CLUSTER=name the kind cluster to create; it must not exist yet, and only a cluster this run created is deleted
+#   KIND_CPUSET  CPUs to hold the kind node to, such as 16-31, on a machine whose other CPUs are reserved
 #
 # Exit 0 is all three checks passing, 1 a check that failed, 2 a setup failure.
 set -uo pipefail
@@ -82,6 +83,10 @@ nodes:
 EOF
 run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" || die "kind create"
 OWN_CLUSTER=1
+# A shared machine can reserve CPUs for other work, so the node can be held to a set of them.
+if [ -n "${KIND_CPUSET:-}" ]; then
+  run docker update --cpuset-cpus "$KIND_CPUSET" "$CLUSTER-control-plane" || die "pin the node to CPUs $KIND_CPUSET"
+fi
 for img in controller:$TAG gateway:$TAG benchharness:$TAG; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
