@@ -1,0 +1,12 @@
+run 20261204T123252Z-step
+requests 856, broken 0
+phase 0 rate 1/s 60s: requests 60, broken 0, first-byte wait > 1.0s or broken 0 (0.000), stub first-byte wait p95 0.001s
+phase 1 rate 6/s 120s: requests 721, broken 0, first-byte wait > 1.0s or broken 272 (0.377), stub first-byte wait p95 11.441s
+phase 2 rate 0.5/s 150s: requests 75, broken 0, first-byte wait > 1.0s or broken 1 (0.013), stub first-byte wait p95 0.000s
+decisions +63.0s 1->4, +253.2s 4->1
+max terminating pods seen at once 3
+A1 first scale-up decision 3.0s after the step (budget 20s): PASS
+   4 replicas ready 4.1s after the step (report only)
+A2 first scale-down decision 73.2s after the drop (window [60, 90]s): PASS
+   scale-downs during the step 0 (report only)
+A3 broken streams over the whole run 0: PASS
