@@ -126,6 +126,22 @@ func TestARankIsReleasedOnlyOnceItsNodeIsRecorded(t *testing.T) {
 	}
 }
 
+// An attempt label past int32 names no attempt, so it must not wrap onto a recorded one and release that attempt's rank.
+//
+// Mutation that turns this red: parse the label with strconv.Atoi and convert the result to int32.
+func TestAnAttemptLabelPastInt32ReleasesNoRank(t *testing.T) {
+	mltj := &platformv1.MLTrainingJob{Status: platformv1.MLTrainingJobStatus{Attempts: []platformv1.TrainingAttempt{{Number: 1, Nodes: []string{"n"}}}}}
+	node := readyNode("n", "u", time.Unix(1000, 0), corev1.ConditionTrue)
+	for _, label := range []string{"1", "4294967297", "-4294967295", "2147483648", "x", ""} {
+		p := &corev1.Pod{Labels: map[string]string{mltjAttemptLabel: label}, Spec: corev1.PodSpec{NodeName: "n"},
+			Status: corev1.PodStatus{Phase: corev1.PodFailed, Conditions: []corev1.PodCondition{
+				{Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Unix(2000, 0))}}}}
+		if got, want := rankStopped(mltj, p, true, node), label == "1"; got != want {
+			t.Errorf("label %q: rankStopped %v, want %v", label, got, want)
+		}
+	}
+}
+
 func readyNode(name, uid string, created time.Time, ready corev1.ConditionStatus) *corev1.Node {
 	return &corev1.Node{Name: name, UID: types.UID(uid), CreationTimestamp: metav1.NewTime(created),
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
