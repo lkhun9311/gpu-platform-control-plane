@@ -235,7 +235,7 @@ text should be able to tell which sentence moved.
 
 ## Review and drill records
 
-How the 2026-10-27 to 2026-11-08 results above were checked before publication, and how the runbook was exercised.
+How the 2026-10-27 to 2026-11-08 results above were checked, and how the runbook was exercised.
 
 | Area | Result | Record |
 |---|---|---|
