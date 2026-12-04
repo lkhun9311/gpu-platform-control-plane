@@ -77,6 +77,47 @@ var _ = Describe("resolveTenant", func() {
 	})
 })
 
+// The control API stores a key by its hash, and the hash must not itself be a credential.
+//
+// Mutation that turns the last case red: drop the prefix check, so the entry's name resolves as a plaintext key.
+var _ = Describe("resolveTenant with hashed entries", func() {
+	newServer := func() *Server {
+		c := fake.NewClientBuilder().WithObjects(&corev1.Secret{
+			Name: "gateway-api-keys", Namespace: "gw",
+			Data: map[string][]byte{
+				HashedKeyEntry("issued-key"): []byte("team-text"),
+				"k1":                         []byte("team-vision"),
+			},
+		}).Build()
+		return &Server{Client: c, Namespace: "gw", APIKeySecret: "gateway-api-keys"}
+	}
+	resolve := func(s *Server, key string) (string, bool) {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		tenant, ok, err := s.resolveTenant(context.Background(), r)
+		Expect(err).NotTo(HaveOccurred())
+		return tenant, ok
+	}
+
+	It("resolves a key stored by its hash", func() {
+		tenant, ok := resolve(newServer(), "issued-key")
+		Expect(ok).To(BeTrue())
+		Expect(tenant).To(Equal("team-text"))
+	})
+
+	It("still resolves a plaintext entry beside hashed ones", func() {
+		tenant, ok := resolve(newServer(), "k1")
+		Expect(ok).To(BeTrue())
+		Expect(tenant).To(Equal("team-vision"))
+	})
+
+	It("refuses the hashed entry's name presented as a key", func() {
+		tenant, ok := resolve(newServer(), HashedKeyEntry("issued-key"))
+		Expect(ok).To(BeFalse(), "the hash the Secret stores authenticated on its own")
+		Expect(tenant).To(BeEmpty())
+	})
+})
+
 // A Secret the gateway cannot read is not a caller whose key is wrong.
 //
 // Both used to collapse into ok=false and answer 401, so RBAC revoked, the object deleted or the apiserver
