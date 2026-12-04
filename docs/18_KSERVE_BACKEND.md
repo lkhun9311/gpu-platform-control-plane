@@ -20,7 +20,7 @@ release's kserve.yaml after checking its sha256.
 | Predictor Deployment, its Service, rollout, revision history | KServe | KServe writes `<name>-predictor`; this controller only reads it. |
 | Replica count | this controller pins it, KServe applies it | `minReplicas` = `maxReplicas` = `spec.replicas` with `serving.kserve.io/autoscalerClass: none`, so KServe creates no HPA. |
 | Scale to zero | off | No Knative, no autoscaler. An LLM engine takes minutes to load, so an idle scale-down turns the next request into a cold start. `spec.replicas: 0` still means zero, as on native. |
-| Ingress, canary split, transformers, explainers | not used | The gateway is the way in, and canary traffic is not something this CRD expresses. |
+| Ingress, canary split, transformers, explainers | not used | The gateway is the way in. Every `InferenceService` carries `networking.kserve.io/visibility: cluster-local`, which v0.21.0's raw Ingress and HTTPRoute reconcilers read to create no external route, whatever the cluster's ingress configuration; such a route would reach the model around authentication, rate limits and the usage ledger. Canary traffic is not something this CRD expresses. |
 
 ## Field mapping
 
@@ -66,7 +66,7 @@ That is KServe's custom-predictor form, and it needs no ServingRuntime.
 | a predictor whose template is not the current rendering (replicas; the container's image, args, ports, probes, mounts and GPU request; the instance and queue labels; the engine's annotations, volumes, tolerations and affinity) | `Progressing`, `RolloutInProgress`; its Pods are the previous spec's and are not judged |
 | predictor Deployment on the current rendering | judged by `computeInfDPhase`, the native ladder, so `Ready` means the same on both backends |
 | Deployment converged but KServe `Ready` not `True` | `Progressing`, with KServe's reason and message |
-| `status.address.url` | `status.url` |
+| `status.address.url` | `status.url`, cleared whenever the deployment is refused, because the address may then name a predictor it does not own |
 | predictor `readyReplicas` | `status.readyReplicas` |
 
 `lastFailureInfo` alone is not a failure: v0.21.0 fills it with `RuntimeNotRecognized` while it waits.
