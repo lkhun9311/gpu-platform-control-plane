@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -53,6 +54,20 @@ func sseUpstreamEncoded(code int, contentType, encoding string, steps []sseStep)
 			w.(http.Flusher).Flush()
 		}
 	}))
+}
+
+// flushesThenFails lets its first ok flushes through and fails every one after, as a client that leaves mid-stream does.
+type flushesThenFails struct {
+	http.ResponseWriter
+	ok int
+}
+
+func (f *flushesThenFails) FlushError() error {
+	if f.ok > 0 {
+		f.ok--
+		return http.NewResponseController(f.ResponseWriter).Flush()
+	}
+	return errors.New("connection closed")
 }
 
 // scanAll feeds the scanner the stream cut at the given offsets and returns how many content events it completed.
@@ -202,6 +217,21 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 		Entry("an upstream error sent as an event stream", http.StatusInternalServerError, "text/event-stream", ""),
 		Entry("a content-encoded event stream", http.StatusOK, "text/event-stream", "gzip"),
 	)
+
+	// Mutation that turns this red: keep pending content after a failed flush, so the handler's return settles it as delivered.
+	It("observes nothing when the header flush succeeded and the content flush failed", func() {
+		up := sseUpstream(http.StatusOK, "text/event-stream", []sseStep{
+			{20 * time.Millisecond, "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"},
+		})
+		defer up.Close()
+		s := newProxyServer(up.URL, 600)
+		firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
+
+		s.Handler().ServeHTTP(&flushesThenFails{ResponseWriter: httptest.NewRecorder(), ok: 1}, authedRequest(`{"model":"`+testModel+`","stream":true}`))
+
+		n, _ := histSample(timeToFirstContent, testTenant, testModel)
+		Expect(n).To(Equal(firstN))
+	})
 
 	It("observes nothing when every flush to the client fails", func() {
 		up := sseUpstream(http.StatusOK, "text/event-stream", []sseStep{

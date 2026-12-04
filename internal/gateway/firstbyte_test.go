@@ -218,15 +218,17 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		Expect(rec.firstByteAt.IsZero()).To(BeFalse())
 	})
 
-	It("does not run the flush hook after a flush that failed", func() {
-		// The hook stamps the request record's first content, and a failed flush delivered none (review of #739, item 6).
-		var hooked bool
+	It("does not stamp first content after a flush that failed", func() {
+		// The stamp is the request record's first content, and a failed flush delivered none (review of #739, item 6).
 		rec := &statusRecorder{ResponseWriter: failingFlusher{httptest.NewRecorder()}, code: http.StatusOK,
-			onFlush: func() { hooked = true }}
+			stream: newStreamTiming(time.Now(), "failed-flush-tenant", "failed-flush-model")}
 
+		rec.Header().Set("Content-Type", "text/event-stream")
 		rec.WriteHeader(http.StatusOK)
+		_, _ = rec.Write([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
 		rec.Flush()
-		Expect(hooked).To(BeFalse(), "a failed flush was reported to the request record as delivered content")
+		at, _ := rec.stream.firstContent()
+		Expect(at.IsZero()).To(BeTrue(), "a failed flush was reported to the request record as delivered content")
 	})
 
 	It("leaves the stamp zero when nothing was written", func() {

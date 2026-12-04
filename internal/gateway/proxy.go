@@ -293,10 +293,8 @@ type statusRecorder struct {
 	// gateway can see to the engine having finished that request's prompt.
 	onFirstBody func()
 	bodySeen    bool
-	// onBody sees every body chunk written toward the client, and onFlush runs after each flush, for the request
-	// record's first-content stamp; both nil when the gateway records nothing.
-	onBody  func([]byte)
-	onFlush func()
+	// onBody sees every body chunk written toward the client, for the usage meter and the admitter's content release; nil when neither applies.
+	onBody func([]byte)
 	// onActivity runs when the headers or a body byte reach the client, for the idle bound; nil when none applies.
 	onActivity func()
 	// stream times content events for the histograms of time to first content and inter-chunk gap; nil records nothing.
@@ -385,11 +383,8 @@ func (rec *statusRecorder) Flush() {
 		// A flush before any WriteHeader or Write sends net/http's implicit 200, which is an answer like any other (review of #739).
 		rec.answered = true
 		rec.markFirstByte()
+		// Only a flush that succeeded stamps content, for the histograms and the request record alike, because a failed one delivered none.
 		rec.stream.flushed(time.Now())
-		// Only a flush that succeeded tells the request record that content left, because a failed one delivered none.
-		if rec.onFlush != nil {
-			rec.onFlush()
-		}
 	case !errors.Is(err, http.ErrNotSupported):
 		rec.writeFailed = true
 		rec.stream.failed()

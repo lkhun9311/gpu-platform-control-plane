@@ -155,17 +155,16 @@ func (r *RequestRecorder) done(l doneLine) error {
 // requestTrace carries one request's stamps through the handler; a nil trace records nothing, so the handler
 // calls it unconditionally and a gateway started without a record path pays only the nil checks.
 type requestTrace struct {
-	rec      *RequestRecorder
-	t        requestTimes
-	line     doneLine
-	content  contentWatcher
+	rec  *RequestRecorder
+	t    requestTimes
+	line doneLine
+	// stream is the response's content timing, the one detector the histograms read too; nil until the proxy stage.
+	stream   *streamTiming
 	status   *codeWriter
 	released bool
 	// final is the status the proxy stage resolved, or 0 when the request never reached it.
 	final    int
 	answered bool
-	// contentPending is set when the first content has been written but not yet flushed.
-	contentPending bool
 }
 
 // startTrace begins a trace at handler entry and returns the writer the handler must use from then on.
@@ -277,21 +276,13 @@ func (tr *requestTrace) cutShort(cause string) {
 	}
 }
 
-// body watches the bytes written toward the client for the first non-empty content delta.
+// watch takes the response's content timing, whose first flushed content event is the record's first content.
 //
-// It does not stamp: a write lands in the server's buffer, and the client receives nothing until the flush.
-// The stamp is taken at the next flush (pilot scope review 10, finding 1).
-func (tr *requestTrace) body(b []byte) {
-	if tr != nil && tr.content.observe(b) {
-		tr.contentPending = true
-	}
-}
-
-// flushed stamps first content when the flush that sends it has returned.
-func (tr *requestTrace) flushed() {
-	if tr != nil && tr.contentPending && tr.t.firstContent.IsZero() {
-		tr.t.firstContent = time.Now()
-		tr.contentPending = false
+// A write is not the stamp: it lands in the server's buffer, and the client receives nothing until the flush (pilot scope review 10, finding 1).
+// streamTiming stamps at the flush that returned without error, as this record always did.
+func (tr *requestTrace) watch(st *streamTiming) {
+	if tr != nil {
+		tr.stream = st
 	}
 }
 
@@ -301,11 +292,9 @@ func (tr *requestTrace) finish() {
 		return
 	}
 	tr.t.ended = time.Now()
-	if tr.contentPending && tr.t.firstContent.IsZero() {
-		// Written and never flushed: it reached the client only when the handler returned and the server flushed.
-		tr.t.firstContent = tr.t.ended
-		tr.line.FirstContentAtEnd = true
-	}
+	// Written and never flushed, it reached the client only when the handler returned and the server flushed.
+	tr.stream.settle(tr.t.ended)
+	tr.t.firstContent, tr.line.FirstContentAtEnd = tr.stream.firstContent()
 	l := tr.line
 	l.Ev = "done"
 	l.Status = tr.status.code

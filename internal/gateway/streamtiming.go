@@ -152,6 +152,7 @@ func (s *contentScanner) isContentKey() bool {
 
 // streamTiming observes time to first content and the gaps between content events for one streamed response.
 //
+// It is the gateway's one first-content detector: the histograms and the request record's firstContentUnixNanos both read it, so the two cannot disagree on what content is or when it left.
 // It is fed by statusRecorder and observes only at a flush that returned without error.
 // A Write only fills net/http's buffer, so stamping there would report content the client had not been sent.
 // The observers are resolved once when the stream starts, so a chunk costs a scan and, at most, two histogram observations.
@@ -165,6 +166,9 @@ type streamTiming struct {
 	pending int
 	// last is when the previous content event was flushed, zero before the first.
 	last time.Time
+	// firstAt is when the first content event was flushed, and firstAtEnd says it was settled at the handler's end instead.
+	firstAt    time.Time
+	firstAtEnd bool
 }
 
 func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
@@ -210,11 +214,33 @@ func (t *streamTiming) flushed(now time.Time) {
 	for ; t.pending > 0; t.pending-- {
 		if t.last.IsZero() {
 			t.first.Observe(now.Sub(t.entry).Seconds())
+			t.firstAt = now
 		} else {
 			t.gaps.Observe(now.Sub(t.last).Seconds())
 		}
 		t.last = now
 	}
+}
+
+// settle sends what was written but never flushed at now, the handler's end, when net/http flushes the rest of the response.
+//
+// A response that went out without a successful flush is rare on this path, since the reverse proxy flushes after every write, but a writer that cannot flush is one.
+// Content left pending after a failed write or flush is not settled, because failed already dropped it.
+// It runs at most once in effect, because it empties pending.
+func (t *streamTiming) settle(now time.Time) {
+	if t == nil || t.pending == 0 {
+		return
+	}
+	t.firstAtEnd = t.last.IsZero()
+	t.flushed(now)
+}
+
+// firstContent returns when the first content event reached the client, zero when none did, and whether that instant is the handler's end rather than a flush.
+func (t *streamTiming) firstContent() (time.Time, bool) {
+	if t == nil {
+		return time.Time{}, false
+	}
+	return t.firstAt, t.firstAtEnd
 }
 
 // failed stops timing after a write or flush to the client returned an error.
