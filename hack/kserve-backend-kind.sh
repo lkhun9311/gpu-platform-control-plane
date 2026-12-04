@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs one InferenceDeployment with spec.backend KServe on kind, on the CPU benchharness stub, and records what happened.
 #
-# KServe v0.21.0 is installed in Standard (raw Deployment) mode with no Knative and no ingress.
-# The run checks three things, and each lands in summary.json as observed facts:
+# KServe v0.21.0 is installed in Standard (raw Deployment) mode with no Knative, and its ingress settings left as shipped.
+# The run checks four things, and each lands in summary.json as observed facts:
 #   ready    the InferenceDeployment reaches Ready at its own generation, with the KServe address in status.url
+#   private  KServe made no Ingress or HTTPRoute for the predictor, though its shipped configuration creates one
 #   stream   three streamed chat completions through the gateway answer 200, name the model and end with [DONE]
 #   cleanup  deleting the InferenceDeployment removes the InferenceService, the predictor Deployment, its Service and Pods, and the gateway's Service
 #
@@ -91,7 +92,7 @@ for img in controller:$TAG gateway:$TAG benchharness:$TAG; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
 
-log "== kserve $KSERVE_VERSION, standard mode, no knative, no ingress"
+log "== kserve $KSERVE_VERSION, standard mode, no knative, ingress settings as shipped"
 run curl -fsSL -o "$WORK/kserve.yaml" "https://github.com/kserve/kserve/releases/download/$KSERVE_VERSION/kserve.yaml" || die "download kserve.yaml"
 echo "$KSERVE_SHA256  $WORK/kserve.yaml" | sha256sum -c - >>"$LOG" 2>&1 || die "kserve.yaml is not the asset this run pins"
 run k apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" || die "cert-manager"
@@ -107,10 +108,10 @@ for i in $(seq 1 12); do
 done
 [ "$applied" = 1 ] || die "apply kserve.yaml"
 run k -n kserve wait --for=condition=Available deploy/kserve-controller-manager --timeout=600s || die "kserve Available"
-# Standard is the default mode here too, and ingress creation is off because kind has no ingress class; the gateway is the way in.
+# Standard is made the default mode too; ingress creation stays on as shipped, so the private check tests the renderer's cluster-local label and not this script.
 k -n kserve get configmap inferenceservice-config -o json \
-  | jq '.data.ingress |= (fromjson | .disableIngressCreation = true | tojson)
-        | .data.deploy |= (fromjson | .defaultDeploymentMode = "Standard" | tojson)
+  | jq '.data.deploy |= (fromjson | .defaultDeploymentMode = "Standard" | tojson)
+        | (.data.ingress | fromjson | .disableIngressCreation) as $off | if $off then error("shipped config already disables ingress") else . end
         | del(.metadata.resourceVersion, .metadata.managedFields)' >"$WORK/isvc-config.json" || die "read inferenceservice-config"
 run k replace -f "$WORK/isvc-config.json" || die "configure kserve"
 run k -n kserve rollout restart deploy/kserve-controller-manager || die "restart kserve"
@@ -197,6 +198,13 @@ k -n "$SERVING_NS" get inferencedeployment,inferenceservice,deployment,service,p
 k -n "$SERVING_NS" get endpointslices -l "kubernetes.io/service-name=$NAME" -o json \
   | jq -c '[.items[].endpoints[]? | {ready: .conditions.ready, pod: .targetRef.name}]' >"$OUT/endpoints.json" 2>>"$LOG"
 log "  same-name Service endpoints: $(cat "$OUT/endpoints.json")"
+# KServe's shipped configuration creates an Ingress for every InferenceService that is not cluster-local; an empty list is the renderer's label at work.
+private=fail
+if ingresses=$(k -n "$SERVING_NS" get ingress -o name 2>>"$LOG"); then
+  [ -z "$ingresses" ] && private=pass
+fi
+visibility=$(k -n "$SERVING_NS" get inferenceservice "$NAME" -o jsonpath='{.metadata.labels.networking\.kserve\.io/visibility}' 2>>"$LOG")
+log "  private $private: ingresses '${ingresses:-}', visibility label '$visibility'"
 
 log "== streamed requests through the gateway"
 stream=fail
@@ -217,9 +225,9 @@ done
 log "  cleanup $cleanup; left in $SERVING_NS: '${left:-}'"
 k -n "$SERVING_NS" get inferencedeployment,inferenceservice,deployment,service,pods -o wide >"$OUT/objects-after-delete.txt" 2>&1
 
-jq -n --arg ready "$ready" --arg stream "$stream" --arg cleanup "$cleanup" --arg kserve "$KSERVE_VERSION" \
+jq -n --arg ready "$ready" --arg private "$private" --arg stream "$stream" --arg cleanup "$cleanup" --arg kserve "$KSERVE_VERSION" \
   --argjson facts "$(cat "$OUT/ready.json" 2>/dev/null || echo null)" \
-  '{kserve: $kserve, ready: $ready, stream: $stream, cleanup: $cleanup, readyFacts: $facts,
-    verdict: (if $ready == "pass" and $stream == "pass" and $cleanup == "pass" then "pass" else "fail" end)}' >"$OUT/summary.json"
+  '{kserve: $kserve, ready: $ready, private: $private, stream: $stream, cleanup: $cleanup, readyFacts: $facts,
+    verdict: (if $ready == "pass" and $private == "pass" and $stream == "pass" and $cleanup == "pass" then "pass" else "fail" end)}' >"$OUT/summary.json"
 log "summary: $(jq -c . "$OUT/summary.json")"
 [ "$(jq -r .verdict "$OUT/summary.json")" = pass ] || exit 1
