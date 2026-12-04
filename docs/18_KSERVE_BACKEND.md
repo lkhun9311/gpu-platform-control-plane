@@ -7,7 +7,7 @@ controller tests pass unchanged.
 
 KServe is pinned to **v0.21.0** (released 2026-09-25), the newest stable release on the day this was written.
 envtest installs that release's own `InferenceService` CRD from `config/kserve-crds`, and the kind run installs that
-release's `kserve.yaml` after checking its sha256.
+release's kserve.yaml after checking its sha256.
 
 ## Who owns what
 
@@ -111,7 +111,7 @@ KServe's own `<name>-predictor` Service exists beside it and is recorded in `sta
 ## What this gains and loses against native
 
 Gains: KServe's rollout, revision and status machinery, a predictor Deployment that other KServe tooling recognises, and a
-path to its runtimes, `LLMInferenceService` and llm-d later without changing the tenant contract.
+path to its runtimes, LLMInferenceService and llm-d later without changing the tenant contract.
 
 Loses: HoldCap, which needs a rollout this controller owns; an external autoscaler; and directness: every serving change
 now passes two controllers, and a KServe outage blocks both rollout and deletion.
