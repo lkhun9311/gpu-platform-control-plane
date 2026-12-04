@@ -8,6 +8,8 @@
 set -uo pipefail
 IMAGE=nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
 MAIN=/opt/tritonserver/python/openai/openai_frontend/main.py
+# This machine is shared, so the check's containers stay on the CPUs it was given.
+CPUSET="${CPUSET:-16-31}"
 failed=0
 step() {
   echo "--- $1"
@@ -21,10 +23,10 @@ echo "image: $IMAGE (the amd64 manifest of 26.10-vllm-python-py3)"
 step "the image is present" docker image inspect --format 'size_bytes={{.Size}} entrypoint={{json .Config.Entrypoint}}' "$IMAGE"
 # Without the image every docker run below would pull it, about 20 GB, so the check stops here instead.
 [[ $failed == 0 ]] || { echo "result: FAIL, pull $IMAGE first"; exit 1; }
-step "the frontend's file" docker run --rm --entrypoint ls "$IMAGE" -la "$MAIN"
-step "the frontend's own --help, which imports its modules and parses its flags" docker run --rm --entrypoint python3 "$IMAGE" "$MAIN" --help
-step "vLLM as the backend sees it" docker run --rm --entrypoint python3 "$IMAGE" -c 'import vllm; print("vllm", vllm.__version__)'
-step "every model.json key triton.sh sets is an engine argument" docker run --rm --entrypoint python3 "$IMAGE" -c '
+step "the frontend's file" docker run --rm --cpuset-cpus "$CPUSET" --entrypoint ls "$IMAGE" -la "$MAIN"
+step "the frontend's own --help, which imports its modules and parses its flags" docker run --rm --cpuset-cpus "$CPUSET" --entrypoint python3 "$IMAGE" "$MAIN" --help
+step "vLLM as the backend sees it" docker run --rm --cpuset-cpus "$CPUSET" --entrypoint python3 "$IMAGE" -c 'import vllm; print("vllm", vllm.__version__)'
+step "every model.json key triton.sh sets is an engine argument" docker run --rm --cpuset-cpus "$CPUSET" --entrypoint python3 "$IMAGE" -c '
 import dataclasses, sys
 from vllm.engine.arg_utils import AsyncEngineArgs
 names = {f.name for f in dataclasses.fields(AsyncEngineArgs)}
