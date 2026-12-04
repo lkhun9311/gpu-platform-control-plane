@@ -36,6 +36,7 @@ docs/superpowers/*
 !/hack/holdcap-conformance/runs/*/README.md
 !/hack/eks-serve/runs/*/README.md
 !/hack/eks-serve/holdcap-study/runs/*/README.md
+!/hack/prefix-route/*/README.md
 # The kind rehearsal of the restart runner says what it substituted and what it does not show beside its evidence.
 !/hack/restart-lifecycle-kind-*/README.md
 # The restart trainer's directed kind runs say which trainer each ran and what each run does not show.
