@@ -1,0 +1,154 @@
+# The read contract the operations console is written against.
+# src/api/types.ts mirrors these schemas by hand, and src/api/client.ts names one method per operationId.
+# Today the console fills it from kubectl proxy, Prometheus, the gateway's /usage and a labelled mock; the Spring management API is expected to serve it directly.
+openapi: 3.0.3
+info:
+  title: gpuaas operations console read API
+  version: 0.1.0
+paths:
+  /api/v1/deployments:
+    get:
+      operationId: listDeployments
+      responses:
+        "200":
+          description: Every InferenceDeployment the caller may read, across namespaces.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Deployment" }
+  /api/v1/usage:
+    get:
+      operationId: getUsage
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Per-tenant totals from the usage ledger over the window.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageReport" }
+  /api/v1/slo:
+    get:
+      operationId: getSlo
+      parameters:
+        - { name: window, in: query, required: true, schema: { type: string, enum: ["15m", "1h", "6h", "24h"] } }
+      responses:
+        "200":
+          description: Gateway latency histograms over the window.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [window, histograms]
+                properties:
+                  window: { type: string }
+                  histograms:
+                    type: array
+                    items: { $ref: "#/components/schemas/Histogram" }
+  /api/v1/audit-events:
+    get:
+      operationId: listAuditEvents
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: Key issue and revoke events and deploy events, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditEvent" }
+components:
+  schemas:
+    Deployment:
+      type: object
+      required: [namespace, name, model, generation, observedGeneration, desiredReplicas, readyReplicas, phase, conditions]
+      properties:
+        namespace: { type: string }
+        name: { type: string }
+        model: { type: string }
+        generation: { type: integer }
+        observedGeneration: { type: integer }
+        desiredReplicas: { type: integer, nullable: true, description: "spec.replicas; null when spec.replicasOwner is External, because the controller then judges against the autoscaler's count, which the InferenceDeployment does not carry." }
+        readyReplicas: { type: integer }
+        phase: { type: string, description: "Pending, Progressing, Ready, Degraded, or empty before the first reconcile." }
+        lastTransitionTime: { type: string, format: date-time, nullable: true }
+        conditions:
+          type: array
+          items:
+            type: object
+            required: [type, status]
+            properties:
+              type: { type: string }
+              status: { type: string }
+              reason: { type: string }
+              message: { type: string }
+    UsageReport:
+      type: object
+      required: [scope, notice, from, to, lostRecords, tenants]
+      properties:
+        scope: { type: string }
+        notice: { type: string }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        lostRecords: { type: integer }
+        tenants:
+          type: array
+          items:
+            type: object
+            required: [tenant, requests, engineFinal, enginePartial, estimated, unknown, inputTokens, outputTokens, costUSD, unpriced]
+            properties:
+              tenant: { type: string }
+              requests: { type: integer }
+              engineFinal: { type: integer }
+              enginePartial: { type: integer }
+              estimated: { type: integer }
+              unknown: { type: integer }
+              inputTokens: { type: integer }
+              outputTokens: { type: integer }
+              costUSD: { type: number, nullable: true }
+              unpriced: { type: integer }
+    Histogram:
+      type: object
+      required: [metric, exported, count, buckets, quantiles]
+      properties:
+        metric: { type: string }
+        exported: { type: boolean, description: "False when Prometheus holds no series of this metric at all, which is not the same as zero observations." }
+        count: { type: number, description: "Observations in the window; zero means no quantile is reported." }
+        buckets:
+          type: array
+          description: "Observations per bucket in the window, cumulative by upper bound, as Prometheus stores them."
+          items:
+            type: object
+            required: [le, cumulative]
+            properties:
+              le: { type: string }
+              cumulative: { type: number }
+        quantiles:
+          type: array
+          items:
+            type: object
+            required: [q, seconds]
+            properties:
+              q: { type: number }
+              seconds: { type: number, nullable: true }
+    AuditEvent:
+      type: object
+      required: [id, at, type, actor, target]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        type: { type: string, enum: [key.issued, key.revoked, deployment.created, deployment.updated, deployment.deleted] }
+        actor: { type: string }
+        target: { type: string }
+        detail: { type: string }

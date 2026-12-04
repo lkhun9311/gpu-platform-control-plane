@@ -1,0 +1,91 @@
+// These types mirror components.schemas in openapi.yaml.
+// They are kept by hand because the contract is four read operations, and a generator would be the larger dependency.
+
+export interface Condition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface Deployment {
+  namespace: string;
+  name: string;
+  model: string;
+  generation: number;
+  observedGeneration: number;
+  // Null under an External replicas owner, whose target lives on the Deployment the autoscaler scales and not here.
+  desiredReplicas: number | null;
+  readyReplicas: number;
+  phase: string;
+  lastTransitionTime: string | null;
+  conditions: Condition[];
+}
+
+export interface TenantUsage {
+  tenant: string;
+  requests: number;
+  engineFinal: number;
+  enginePartial: number;
+  estimated: number;
+  unknown: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUSD: number | null;
+  unpriced: number;
+}
+
+export interface UsageReport {
+  scope: string;
+  notice: string;
+  from: string;
+  to: string;
+  lostRecords: number;
+  tenants: TenantUsage[];
+}
+
+export const SLO_WINDOWS = ["15m", "1h", "6h", "24h"] as const;
+export type SloWindow = (typeof SLO_WINDOWS)[number];
+
+export interface Histogram {
+  metric: string;
+  // False when Prometheus holds no series of the metric, which is not the same as zero observations.
+  exported: boolean;
+  // increase() extrapolates to the window edges, so this is an estimate and can be fractional.
+  count: number;
+  buckets: { le: string; cumulative: number }[];
+  quantiles: { q: number; seconds: number | null }[];
+}
+
+export interface SloSnapshot {
+  window: SloWindow;
+  histograms: Histogram[];
+}
+
+export type AuditEventType =
+  | "key.issued"
+  | "key.revoked"
+  | "deployment.created"
+  | "deployment.updated"
+  | "deployment.deleted";
+
+export interface AuditEvent {
+  id: string;
+  at: string;
+  type: AuditEventType;
+  actor: string;
+  target: string;
+  detail?: string;
+}
+
+// Where a screen's numbers came from.
+// It travels with every result so no screen can render data without being able to say whether it is real.
+export interface DataSource {
+  kind: "live" | "mock";
+  via: string;
+}
+
+export interface Sourced<T> {
+  data: T;
+  source: DataSource;
+}
