@@ -51,7 +51,9 @@ export async function readHistogram(
   signal?: AbortSignal,
 ): Promise<Histogram> {
   const buckets = `sum by (le) (increase(${metric}_bucket[${window}]))`;
-  const [countRes, bucketRes, ...quantileRes] = await Promise.all([
+  const [existsRes, countRes, bucketRes, ...quantileRes] = await Promise.all([
+    // Existence is asked separately because increase() needs two samples, so a series scraped once in the window would read as absent.
+    instant(fetchFn, base, `count(last_over_time(${metric}_count[${window}]))`, signal),
     instant(fetchFn, base, `sum(increase(${metric}_count[${window}]))`, signal),
     instant(fetchFn, base, buckets, signal),
     ...QUANTILES.map((q) => instant(fetchFn, base, `histogram_quantile(${q}, ${buckets})`, signal)),
@@ -59,8 +61,8 @@ export async function readHistogram(
   const count = parseValue(countRes?.[0]?.value[1]) ?? 0;
   return {
     metric,
-    // sum() over no series returns an empty vector rather than 0, which is how an absent metric is told apart.
-    exported: (countRes?.length ?? 0) > 0,
+    // count() over no series returns an empty vector rather than 0, which is how an absent metric is told apart.
+    exported: (existsRes?.length ?? 0) > 0,
     count,
     buckets: (bucketRes ?? [])
       .map((s) => ({ le: s.metric.le ?? "", cumulative: parseValue(s.value[1]) ?? 0 }))
