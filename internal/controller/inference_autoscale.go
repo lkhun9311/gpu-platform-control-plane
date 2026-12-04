@@ -95,7 +95,15 @@ type httpEngineSignalReader struct {
 	client *http.Client
 }
 
-var defaultEngineSignalReader EngineSignalReader = httpEngineSignalReader{client: &http.Client{Timeout: engineReadTimeout}}
+// errEngineRedirect refuses a redirect from an engine's /metrics.
+// The engine runs tenant code, so following its Location would send the manager's own requests wherever a tenant points them.
+// The gateway's scraper refuses redirects for the same reason (internal/gateway/kvguard.go).
+var errEngineRedirect = errors.New("engine metrics: redirects are not followed")
+
+var defaultEngineSignalReader EngineSignalReader = httpEngineSignalReader{client: &http.Client{
+	Timeout:       engineReadTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return errEngineRedirect },
+}}
 
 func (h httpEngineSignalReader) Read(ctx context.Context, pod *corev1.Pod, port int32) (EngineSample, error) {
 	url := "http://" + net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(int(port))) + "/metrics"
@@ -257,7 +265,19 @@ func recommend(engines int32, ratio float64) int32 {
 	if math.Abs(ratio-1) <= autoscaleTolerance {
 		return engines
 	}
-	return int32(math.Ceil(float64(engines) * ratio))
+	return saturatingInt32(math.Ceil(float64(engines) * ratio))
+}
+
+// saturatingInt32 converts without wrapping.
+// A finite gauge an engine reports can be any size, and a wrapped conversion would turn extreme overload into a negative count that the clamp then reads as minReplicas.
+func saturatingInt32(v float64) int32 {
+	if v >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if v <= 0 {
+		return 0
+	}
+	return int32(v)
 }
 
 // decideReplicas chooses the replicas from the current count, the previous status, and a reading or its error.
@@ -304,7 +324,7 @@ func decideReplicas(as *platformv1.InferenceAutoscaling, prev *platformv1.Infere
 	}
 
 	st.ReadEngines = rd.engines
-	st.WaitingRequests = int32(math.Round(rd.waiting))
+	st.WaitingRequests = saturatingInt32(math.Round(rd.waiting))
 	st.KVCacheUsagePercent = int32(math.Ceil(rd.kvMean * 100))
 	queueRatio := rd.waiting / float64(rd.engines) / float64(waitTarget)
 	kvRatio := rd.kvMean * 100 / float64(kvTarget)

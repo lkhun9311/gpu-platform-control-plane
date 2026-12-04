@@ -17,7 +17,12 @@ limitations under the License.
 package controller
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -221,5 +226,44 @@ func TestDrainIsRenderedWithinTheGPUPodGraceCapAndRemovedWithAutoscaling(t *test
 	}
 	if _, ok := dep.Spec.Template.Annotations[drainAnnotation]; ok {
 		t.Fatal("the drain annotation outlived autoscaling")
+	}
+}
+
+// A finite but enormous gauge must scale up to the ceiling, not wrap negative and fall to the floor (codex review).
+func TestAutoscaleSaturatesAnEnormousSignalAtTheCeiling(t *testing.T) {
+	d := decideReplicas(testScaling(), nil, 2, autoscaleReading{engines: 2, waiting: 1e15}, nil, t0, 1)
+	if d.replicas != 4 {
+		t.Fatalf("replicas = %d, want maxReplicas 4", d.replicas)
+	}
+	if d.status.WaitingRequests <= 0 {
+		t.Fatalf("waitingRequests = %d, want it saturated, not wrapped", d.status.WaitingRequests)
+	}
+}
+
+// An engine runs tenant code, so a redirect from its /metrics must not be followed with the manager's identity (codex review).
+func TestEngineReaderRefusesARedirect(t *testing.T) {
+	followed := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed = true
+		_, _ = w.Write([]byte("# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting 0\n" +
+			"# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc 0\n"))
+	}))
+	defer target.Close()
+	engine := httptest.NewServer(http.RedirectHandler(target.URL+"/metrics", http.StatusFound))
+	defer engine.Close()
+	u, err := url.Parse(engine.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{Status: corev1.PodStatus{PodIP: u.Hostname()}}
+	if _, err := defaultEngineSignalReader.Read(context.Background(), pod, int32(port)); err == nil {
+		t.Fatal("a redirecting engine was read as a signal")
+	}
+	if followed {
+		t.Fatal("the redirect was followed")
 	}
 }
