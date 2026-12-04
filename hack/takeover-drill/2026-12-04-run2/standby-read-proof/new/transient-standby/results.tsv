@@ -1,0 +1,2 @@
+scenario	run	image	crash_point	crashed_pod	new_leader_pod	crash_to_lease_s	crash_to_converged_s	children_seen	verdict	reasons
+mltj-job	1	takeover-drill-manager:dev	create-job	gpu-platform-control-plane-controller-manager-65b654476d-7lbj4	gpu-platform-control-plane-controller-manager-65b654476d-mp6bp	16.3	16.8	1	FAIL	1 cluster reads failed, so what they would have shown is unknown: 07:53:47.220 manager pods: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding

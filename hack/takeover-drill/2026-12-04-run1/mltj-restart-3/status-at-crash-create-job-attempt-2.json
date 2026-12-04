@@ -1,0 +1,52 @@
+{
+  "attempts": [
+    {
+      "allRanksReadyAt": "2026-12-04T04:21:01Z",
+      "createdAt": "2026-12-04T04:20:54Z",
+      "failureObservedAt": "2026-12-04T04:21:04Z",
+      "jobUID": "08a94c28-0720-47a5-a06a-ddb27f16c17f",
+      "nodeUIDs": {
+        "takeover-drill-control-plane": "50b061e2-e7a7-4887-be98-596b39112d98"
+      },
+      "nodes": [
+        "takeover-drill-control-plane"
+      ],
+      "number": 1,
+      "state": "Stopped",
+      "stopConfirmedAt": "2026-12-04T04:21:04Z",
+      "trigger": "RankFailed"
+    },
+    {
+      "number": 2,
+      "state": "Preparing"
+    }
+  ],
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-04T04:21:03Z",
+      "message": "",
+      "observedGeneration": 1,
+      "reason": "Restarting",
+      "status": "False",
+      "type": "Admitted"
+    },
+    {
+      "lastTransitionTime": "2026-12-04T04:20:54Z",
+      "message": "",
+      "observedGeneration": 1,
+      "reason": "ServiceOwned",
+      "status": "True",
+      "type": "RendezvousService"
+    },
+    {
+      "lastTransitionTime": "2026-12-04T04:21:01Z",
+      "message": "this job was already past admission when this controller first saw it, so the wait it reports would be a duration nobody watched; Kueue's stamp is still on the Workload and is deliberately not used here",
+      "reason": "AdmissionNotObserved",
+      "status": "False",
+      "type": "AdmitToRunningObserved"
+    }
+  ],
+  "lastTransitionTime": "2026-12-04T04:21:03Z",
+  "observedGeneration": 1,
+  "phase": "Pending"
+}

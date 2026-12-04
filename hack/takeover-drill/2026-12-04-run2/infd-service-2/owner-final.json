@@ -1,0 +1,41 @@
+{
+    "apiVersion": "platform.lkhun9311.github.io/v1",
+    "kind": "InferenceDeployment",
+    "metadata": {
+        "annotations": {
+            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"InferenceDeployment\",\"metadata\":{\"annotations\":{\"takeover-drill.lkhun9311.github.io/crash-after\":\"create-service\"},\"name\":\"infd-service-2\",\"namespace\":\"drill\"},\"spec\":{\"gpuCount\":0,\"image\":\"serving-stub:drill\",\"model\":{\"name\":\"drill-model\",\"storageUri\":\"s3://drill/none\"},\"port\":8080,\"replicas\":1}}\n",
+            "takeover-drill.lkhun9311.github.io/crash-after": "create-service"
+        },
+        "creationTimestamp": "2026-12-04T05:48:05Z",
+        "generation": 1,
+        "name": "infd-service-2",
+        "namespace": "drill",
+        "resourceVersion": "3038",
+        "uid": "fc155c08-418d-414d-bd54-9cb129d84b6f"
+    },
+    "spec": {
+        "gpuCount": 0,
+        "image": "serving-stub:drill",
+        "model": {
+            "name": "drill-model",
+            "storageUri": "s3://drill/none"
+        },
+        "port": 8080,
+        "replicas": 1
+    },
+    "status": {
+        "conditions": [
+            {
+                "lastTransitionTime": "2026-12-04T05:48:22Z",
+                "message": "all replicas ready",
+                "observedGeneration": 1,
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+            }
+        ],
+        "observedGeneration": 1,
+        "phase": "Ready",
+        "readyReplicas": 1
+    }
+}

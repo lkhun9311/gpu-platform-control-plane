@@ -1,0 +1,111 @@
+05:29:50.595 creating kind cluster takeover-drill (kindest/node:v1.35.8, one node)
+Creating cluster "takeover-drill" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 17s 💚
+Set kubectl context to "kind-takeover-drill"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-takeover-drill
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
+Image: "takeover-drill-manager:dev" with ID "sha256:4d733ad3fa5be80b07ff6e6ef02d2dfbdaa1be50fa0f4148cf747fac87640db5" not yet present on node "takeover-drill-control-plane", loading...
+Image: "takeover-drill-busybox:1.37.0" with ID "sha256:89b4eb2015fdf7682dd62cf50abab13791864a8b97f3bc33bd281404ca90a648" not yet present on node "takeover-drill-control-plane", loading...
+Image: "serving-stub:drill" with ID "sha256:df79d30ee26d62951fabb763b688c6bc7563ae6f520580b340630d94901b544f" not yet present on node "takeover-drill-control-plane", loading...
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+namespace/gpu-platform-control-plane-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+namespace/drill created
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 of 2 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+NAME                                                             READY   STATUS    RESTARTS   AGE   IP           NODE                           NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-controller-manager-65b654476d-6bx9j   1/1     Running   0          13s   10.244.0.5   takeover-drill-control-plane   <none>           <none>
+gpu-platform-control-plane-controller-manager-65b654476d-76f2q   1/1     Running   0          13s   10.244.0.6   takeover-drill-control-plane   <none>           <none>
+05:30:33.267 run mltj-job-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-6bx9j_6b694a10-bb34-42fd-9a19-b54bcee137aa
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-1 created
+05:30:52.382   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-6bx9j died at 05:30:33.337, gpu-platform-control-plane-controller-manager-65b654476d-6bx9j took the lease 18.6s later
+05:30:52.432   read failed: owner mltj-job-1: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding
+job.batch/mltj-job-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-1" deleted from drill namespace
+05:30:56.484   FAIL: 1 cluster reads failed, so what they would have shown is unknown: 05:30:52.431 owner mltj-job-1: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding
+05:30:56.596 run mltj-job-1: FAIL
+05:30:56.606 building takeover-drill-manager:mut-status-only-by-creator from /tmp/tmp.VmgHo5hCV8 with -tags takeoverdrill
+sha256:95bd0a98e34d6032aaa8b4c50b7a833bf4c0b15e04d385e622e8397b1bcbc8e4
+Image: "takeover-drill-manager:mut-status-only-by-creator" with ID "sha256:95bd0a98e34d6032aaa8b4c50b7a833bf4c0b15e04d385e622e8397b1bcbc8e4" not yet present on node "takeover-drill-control-plane", loading...
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+05:31:29.699 run mut-status-only-by-creator-1 (mut-status-only-by-creator): leader gpu-platform-control-plane-controller-manager-85767b6bd6-8q7t9_f2bc92b8-343a-4bfc-af42-d4482cb4b1e4
+inferencedeployment.platform.lkhun9311.github.io/mut-status-only-by-creator-1 created
+05:31:47.569   create-deployment: leader gpu-platform-control-plane-controller-manager-85767b6bd6-8q7t9 died at 05:31:29.765, gpu-platform-control-plane-controller-manager-85767b6bd6-mgn24 took the lease 17.4s later
+05:31:47.619   read failed: owner mut-status-only-by-creator-1: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding
+inferencedeployment.platform.lkhun9311.github.io "mut-status-only-by-creator-1" deleted from drill namespace
+05:31:48.208   FAIL: 1 cluster reads failed, so what they would have shown is unknown: 05:31:47.618 owner mut-status-only-by-creator-1: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding
+05:31:48.317 run mut-status-only-by-creator-1: FAIL
+05:31:48.320 mutation status-only-by-creator: the run failed on the drill's own reads or takeover, so it says nothing about the check
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+scenario         run  image                       crash_point        crashed_pod                                                     new_leader_pod                                                  crash_to_lease_s  crash_to_converged_s  children_seen  verdict  reasons
+mltj-job         1    takeover-drill-manager:dev  create-job         gpu-platform-control-plane-controller-manager-65b654476d-6bx9j  gpu-platform-control-plane-controller-manager-65b654476d-6bx9j  18.6              19.4                  1              FAIL     1 cluster reads failed, so what they would have shown is unknown: 05:30:52.431 owner mltj-job-1: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding
+infd-deployment  1    mut-status-only-by-creator  create-deployment  gpu-platform-control-plane-controller-manager-85767b6bd6-8q7t9  gpu-platform-control-plane-controller-manager-85767b6bd6-mgn24  17.4              18.2                  2              FAIL     1 cluster reads failed, so what they would have shown is unknown: 05:31:47.618 owner mut-status-only-by-creator-1: exit 1 Error from server (InternalError): an error on the server ("") has prevented the request from succeeding
+05:32:12.200 DRILL FAIL
+Deleting cluster "takeover-drill" ...
+Deleted nodes: ["takeover-drill-control-plane"]
+05:32:12.790 cleanup: kind clusters now: platform 
