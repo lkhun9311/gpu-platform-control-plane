@@ -157,7 +157,9 @@ EOF
 step "7. the tenants' policies and the stub"
 run k apply -f config/kueue/resourceflavor.yaml || die "resourceflavor"
 k create namespace "$SERVING_NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
+# Each tenant claims its own namespace; two policies claiming one namespace make the operator refuse to serve it.
 for t in load probe; do
+  k create namespace "$t-ns" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
   cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "policy $t"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
@@ -165,7 +167,7 @@ metadata:
   name: $t-quota
 spec:
   tenant: $t
-  targetNamespace: $SERVING_NS
+  targetNamespace: $t-ns
   gpuClass: l40s
   limits:
     gpuCount: 4
