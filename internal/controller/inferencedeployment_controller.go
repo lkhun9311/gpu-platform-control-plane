@@ -100,6 +100,10 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 
 	var infd platformv1.InferenceDeployment
 	if err := r.Get(ctx, req.NamespacedName, &infd); err != nil {
+		if apierrors.IsNotFound(err) {
+			// A deleted deployment's last reading time would otherwise stay in memory for the life of the process.
+			r.forgetAutoscale(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 

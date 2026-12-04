@@ -388,6 +388,12 @@ func (r *InferenceDeploymentReconciler) autoscaleDue(key types.NamespacedName, n
 	return true, autoscaleInterval
 }
 
+func (r *InferenceDeploymentReconciler) forgetAutoscale(key types.NamespacedName) {
+	r.autoscaleMu.Lock()
+	defer r.autoscaleMu.Unlock()
+	delete(r.lastAutoscale, key)
+}
+
 func (r *InferenceDeploymentReconciler) now() time.Time {
 	if r.Now != nil {
 		return r.Now()
