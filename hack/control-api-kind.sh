@@ -21,6 +21,8 @@ cd "$(dirname "$0")/.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
 CLUSTER=control-api
+# The CPUs this rehearsal's builds and cluster may use; the host is shared with other work.
+CPUSET=${CPUSET:-16-31}
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
 # The load tenant claims this namespace, and the gateway routes a tenant only to models in its own namespace.
@@ -85,7 +87,7 @@ cat "$REC/settings.txt" | tee -a "$LOG"
 
 step "1. build capacityrun and the control API jar"
 run go build -o "$CR" ./cmd/capacityrun || die "build capacityrun"
-(cd services/control-api && ./gradlew bootJar --console=plain) >>"$LOG" 2>&1 || die "bootJar"
+(cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
 
 step "2. create the kind cluster"
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then die "a kind cluster named $CLUSTER already exists; delete it yourself if it is yours"; fi
@@ -102,16 +104,20 @@ nodes:
 EOF
 CREATED=1
 run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+# Everything the cluster runs shares the node container's CPUs, so confining it confines the whole rehearsal.
+run docker update --cpuset-cpus "$CPUSET" "$CLUSTER-control-plane" || die "confine the kind node"
 
 step "3. install Kueue v0.18.3 (the operator's caches need its CRDs)"
 k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml >>"$LOG" 2>&1 || die "kueue apply"
 k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s >>"$LOG" 2>&1 || die "kueue not Available"
 
 step "4. build and load images (tag $TAG)"
-run make docker-build IMG=controller:$TAG || die "operator image"
-run make docker-build-gateway GATEWAY_IMG=gateway:$TAG || die "gateway image"
-run make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG || die "benchharness image"
-run docker build -t control-api:$TAG services/control-api || die "control API image"
+# The builds are confined to CPUSET because the host is shared; BuildKit cannot confine a build, the legacy builder can.
+build() { DOCKER_BUILDKIT=0 run docker build --cpuset-cpus "$CPUSET" --build-arg TARGETARCH=amd64 "$@"; }
+build -t controller:$TAG -f Dockerfile . || die "operator image"
+build -t gateway:$TAG -f Dockerfile.gateway . || die "gateway image"
+build -t benchharness:$TAG -f Dockerfile.benchharness . || die "benchharness image"
+build -t control-api:$TAG services/control-api || die "control API image"
 for i in controller:$TAG gateway:$TAG benchharness:$TAG control-api:$TAG; do
   run kind load docker-image "$i" --name "$CLUSTER" || die "kind load $i"
 done
