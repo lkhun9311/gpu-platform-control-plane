@@ -1,0 +1,6 @@
+fake-kubectl: dropped: kubectl --context kind-takeover-drill -n drill delete mltrainingjob mltj-job-1 --wait=false
+fake-kubectl: refused: kubectl --context kind-takeover-drill -n drill get jobs.batch,deployments.apps,services -o json
+fake-kubectl: refused: kubectl --context kind-takeover-drill -n drill get mltrainingjob mltj-job-1
+fake-kubectl: refused: kubectl --context kind-takeover-drill -n drill get jobs.batch,deployments.apps,services -o json
+fake-kubectl: refused: kubectl --context kind-takeover-drill -n drill get jobs.batch,deployments.apps,services -o json
+fake-kubectl: refused: kubectl --context kind-takeover-drill -n drill get pods -l platform.lkhun9311.github.io/mltrainingjob-uid=c22eb425-121f-4598-b14f-db57a3afb59b -o name

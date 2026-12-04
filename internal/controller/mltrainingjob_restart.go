@@ -158,7 +158,10 @@ func (r *MLTrainingJobReconciler) prepareAttempt(ctx context.Context, mltj *plat
 		if err := controllerutil.SetControllerReference(mltj, desired, r.Scheme); err != nil {
 			return ctrl.Result{}, fmt.Errorf("own attempt %d job: %w", cur.Number, err)
 		}
-		if err := r.Create(ctx, desired); err != nil && !apierrors.IsAlreadyExists(err) {
+		switch err := r.Create(ctx, desired); {
+		case err == nil:
+			drillCrashAfterCreate(ctx, r.Client, mltj, desired)
+		case !apierrors.IsAlreadyExists(err):
 			return ctrl.Result{}, fmt.Errorf("create attempt %d job %s/%s: %w", cur.Number, mltj.Namespace, mltj.Name, err)
 		}
 		// Whatever the create returned, the next pass reads the Job back and adopts it by token.

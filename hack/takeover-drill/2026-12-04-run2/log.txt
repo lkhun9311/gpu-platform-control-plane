@@ -1,0 +1,313 @@
+05:38:53.808 building takeover-drill-manager:dev from the worktree with -tags takeoverdrill
+sha256:7daeeee0528a7dac64b76bb5709008b7a555a8203646d1096ccdcef21a42ad6a
+05:38:55.463 creating kind cluster takeover-drill (kindest/node:v1.35.8, one node)
+Creating cluster "takeover-drill" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 16s 💚
+Set kubectl context to "kind-takeover-drill"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-takeover-drill
+
+Have a nice day! 👋
+Image: "takeover-drill-manager:dev" with ID "sha256:7daeeee0528a7dac64b76bb5709008b7a555a8203646d1096ccdcef21a42ad6a" not yet present on node "takeover-drill-control-plane", loading...
+Image: "takeover-drill-busybox:1.37.0" with ID "sha256:89b4eb2015fdf7682dd62cf50abab13791864a8b97f3bc33bd281404ca90a648" not yet present on node "takeover-drill-control-plane", loading...
+Image: "serving-stub:drill" with ID "sha256:df79d30ee26d62951fabb763b688c6bc7563ae6f520580b340630d94901b544f" not yet present on node "takeover-drill-control-plane", loading...
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+namespace/gpu-platform-control-plane-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+namespace/drill created
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 of 2 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+NAME                                                             READY   STATUS    RESTARTS   AGE   IP           NODE                           NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-controller-manager-65b654476d-p8l8d   1/1     Running   0          12s   10.244.0.5   takeover-drill-control-plane   <none>           <none>
+gpu-platform-control-plane-controller-manager-65b654476d-wm5s9   1/1     Running   0          12s   10.244.0.6   takeover-drill-control-plane   <none>           <none>
+05:39:36.845 run mltj-job-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-wm5s9_50280d17-f168-4885-b1c4-0857f4b55819
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-1 created
+05:39:54.196   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-wm5s9 died at 05:39:36.914, gpu-platform-control-plane-controller-manager-65b654476d-p8l8d took the lease 17.0s later
+job.batch/mltj-job-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-1" deleted from drill namespace
+05:39:58.334 run mltj-job-1: PASS
+05:39:58.432   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-wm5s9 (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-wm5s9" deleted from gpu-platform-control-plane-system namespace
+05:40:11.489 run mltj-job-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-p8l8d_885c0259-d9bf-4606-8816-28d2ac7c595e
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-2 created
+05:40:28.231   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-p8l8d died at 05:40:11.552, gpu-platform-control-plane-controller-manager-65b654476d-s6jk8 took the lease 16.4s later
+job.batch/mltj-job-2 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-2" deleted from drill namespace
+05:40:32.366 run mltj-job-2: PASS
+05:40:32.442   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-p8l8d (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-p8l8d" deleted from gpu-platform-control-plane-system namespace
+05:40:45.554 run mltj-job-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-s6jk8_ecdfe71f-fcc8-4d97-96e2-9d606ecc5221
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-3 created
+05:41:02.274   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-s6jk8 died at 05:40:45.620, gpu-platform-control-plane-controller-manager-65b654476d-vcgrz took the lease 16.3s later
+job.batch/mltj-job-3 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-3" deleted from drill namespace
+05:41:06.420 run mltj-job-3: PASS
+05:41:06.496   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-s6jk8 (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-s6jk8" deleted from gpu-platform-control-plane-system namespace
+05:41:19.572 run mltj-rdzv-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-vcgrz_e1ceb7d5-606e-481f-9482-0439ea599ad7
+mltrainingjob.platform.lkhun9311.github.io/mltj-rdzv-1 created
+05:41:34.982   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-vcgrz died at 05:41:19.639, gpu-platform-control-plane-controller-manager-65b654476d-6nkrv took the lease 15.0s later
+job.batch/mltj-rdzv-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-rdzv-1" deleted from drill namespace
+05:41:38.528 run mltj-rdzv-1: PASS
+05:41:38.624   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-vcgrz (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-vcgrz" deleted from gpu-platform-control-plane-system namespace
+05:41:51.681 run mltj-rdzv-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-6nkrv_a72f17d0-7991-4a3e-a229-a9315e4bc6de
+mltrainingjob.platform.lkhun9311.github.io/mltj-rdzv-2 created
+05:42:08.402   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-6nkrv died at 05:41:51.752, gpu-platform-control-plane-controller-manager-65b654476d-wtlqc took the lease 16.4s later
+job.batch/mltj-rdzv-2 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-rdzv-2" deleted from drill namespace
+05:42:12.625 run mltj-rdzv-2: PASS
+05:42:12.699   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-6nkrv (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-6nkrv" deleted from gpu-platform-control-plane-system namespace
+05:42:25.785 run mltj-rdzv-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-wtlqc_35069028-0a6d-4717-a8fc-e138dc18f250
+mltrainingjob.platform.lkhun9311.github.io/mltj-rdzv-3 created
+05:42:40.204   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-wtlqc died at 05:42:25.852, gpu-platform-control-plane-controller-manager-65b654476d-hb8t4 took the lease 14.1s later
+job.batch/mltj-rdzv-3 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-rdzv-3" deleted from drill namespace
+05:42:44.439 run mltj-rdzv-3: PASS
+05:42:44.538   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-wtlqc (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-wtlqc" deleted from gpu-platform-control-plane-system namespace
+05:42:57.586 run mltj-restart-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-hb8t4_cc4afd67-205b-4edd-b280-993742c2fa8f
+persistentvolumeclaim/mltj-restart-1-state created
+mltrainingjob.platform.lkhun9311.github.io/mltj-restart-1 created
+05:43:14.040   create-job-attempt-1: leader gpu-platform-control-plane-controller-manager-65b654476d-hb8t4 died at 05:42:57.716, gpu-platform-control-plane-controller-manager-65b654476d-2lrqz took the lease 16.0s later
+05:43:14.205   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-hb8t4 (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-hb8t4" deleted from gpu-platform-control-plane-system namespace
+job.batch/mltj-restart-1 patched
+05:43:52.035   create-job-attempt-2: leader gpu-platform-control-plane-controller-manager-65b654476d-2lrqz died at 05:43:35.302, gpu-platform-control-plane-controller-manager-65b654476d-2lrqz took the lease 16.3s later
+job.batch/mltj-restart-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-restart-1" deleted from drill namespace
+persistentvolumeclaim "mltj-restart-1-state" deleted from drill namespace
+05:43:57.965 run mltj-restart-1: PASS
+05:43:58.139 run mltj-restart-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-2lrqz_2afb7f38-8a04-485c-8a0b-b9cd38a6e962
+persistentvolumeclaim/mltj-restart-2-state created
+mltrainingjob.platform.lkhun9311.github.io/mltj-restart-2 created
+05:44:17.208   create-job-attempt-1: leader gpu-platform-control-plane-controller-manager-65b654476d-2lrqz died at 05:43:58.277, gpu-platform-control-plane-controller-manager-65b654476d-kvfxg took the lease 18.6s later
+05:44:17.350   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-2lrqz (restarts 2) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-2lrqz" deleted from gpu-platform-control-plane-system namespace
+job.batch/mltj-restart-2 patched
+05:44:56.352   create-job-attempt-2: leader gpu-platform-control-plane-controller-manager-65b654476d-kvfxg died at 05:44:37.506, gpu-platform-control-plane-controller-manager-65b654476d-kvfxg took the lease 18.6s later
+job.batch/mltj-restart-2 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-restart-2" deleted from drill namespace
+persistentvolumeclaim "mltj-restart-2-state" deleted from drill namespace
+05:45:02.655 run mltj-restart-2: PASS
+05:45:02.828 run mltj-restart-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-kvfxg_31cc6631-44ce-496a-9b8f-7133e1c1c473
+persistentvolumeclaim/mltj-restart-3-state created
+mltrainingjob.platform.lkhun9311.github.io/mltj-restart-3 created
+05:45:21.253   create-job-attempt-1: leader gpu-platform-control-plane-controller-manager-65b654476d-kvfxg died at 05:45:02.971, gpu-platform-control-plane-controller-manager-65b654476d-7swxz took the lease 18.1s later
+05:45:21.437   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-kvfxg (restarts 2) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-kvfxg" deleted from gpu-platform-control-plane-system namespace
+job.batch/mltj-restart-3 patched
+05:45:58.927   create-job-attempt-2: leader gpu-platform-control-plane-controller-manager-65b654476d-7swxz died at 05:45:41.522, gpu-platform-control-plane-controller-manager-65b654476d-lmn6b took the lease 17.0s later
+job.batch/mltj-restart-3 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-restart-3" deleted from drill namespace
+persistentvolumeclaim "mltj-restart-3-state" deleted from drill namespace
+05:46:05.163 run mltj-restart-3: PASS
+05:46:05.240   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-7swxz (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-7swxz" deleted from gpu-platform-control-plane-system namespace
+05:46:18.328 run infd-deployment-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-lmn6b_42e0dbdc-d54e-4631-a9b2-b774af764fc4
+inferencedeployment.platform.lkhun9311.github.io/infd-deployment-1 created
+05:46:34.687   create-deployment: leader gpu-platform-control-plane-controller-manager-65b654476d-lmn6b died at 05:46:18.388, gpu-platform-control-plane-controller-manager-65b654476d-m9ztq took the lease 16.0s later
+inferencedeployment.platform.lkhun9311.github.io "infd-deployment-1" deleted from drill namespace
+05:46:35.061 run infd-deployment-1: PASS
+05:46:35.142   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-lmn6b (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-lmn6b" deleted from gpu-platform-control-plane-system namespace
+05:46:48.243 run infd-deployment-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-m9ztq_f96799d2-2844-42ae-9124-832dfe0beb36
+inferencedeployment.platform.lkhun9311.github.io/infd-deployment-2 created
+05:47:03.246   create-deployment: leader gpu-platform-control-plane-controller-manager-65b654476d-m9ztq died at 05:46:48.310, gpu-platform-control-plane-controller-manager-65b654476d-lt5ht took the lease 14.6s later
+inferencedeployment.platform.lkhun9311.github.io "infd-deployment-2" deleted from drill namespace
+05:47:03.610 run infd-deployment-2: PASS
+05:47:03.708   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-m9ztq (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-m9ztq" deleted from gpu-platform-control-plane-system namespace
+05:47:15.561 run infd-deployment-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-lt5ht_17b612ee-190c-41c2-bf56-dd22533c5852
+inferencedeployment.platform.lkhun9311.github.io/infd-deployment-3 created
+05:47:35.862   create-deployment: leader gpu-platform-control-plane-controller-manager-65b654476d-lt5ht died at 05:47:15.619, gpu-platform-control-plane-controller-manager-65b654476d-lt5ht took the lease 19.9s later
+inferencedeployment.platform.lkhun9311.github.io "infd-deployment-3" deleted from drill namespace
+05:47:36.229 run infd-deployment-3: PASS
+05:47:36.401 run infd-service-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-lt5ht_b930ff41-c8a4-4cdc-8394-a77ca2fbde77
+inferencedeployment.platform.lkhun9311.github.io/infd-service-1 created
+05:47:52.122   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-lt5ht died at 05:47:36.477, gpu-platform-control-plane-controller-manager-65b654476d-thdrd took the lease 15.2s later
+inferencedeployment.platform.lkhun9311.github.io "infd-service-1" deleted from drill namespace
+05:47:52.485 run infd-service-1: PASS
+05:47:52.560   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-lt5ht (restarts 2) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-lt5ht" deleted from gpu-platform-control-plane-system namespace
+05:48:05.611 run infd-service-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-thdrd_371acd6c-518b-47be-b81f-1a12516639d4
+inferencedeployment.platform.lkhun9311.github.io/infd-service-2 created
+05:48:22.295   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-thdrd died at 05:48:05.677, gpu-platform-control-plane-controller-manager-65b654476d-xvl4w took the lease 16.4s later
+inferencedeployment.platform.lkhun9311.github.io "infd-service-2" deleted from drill namespace
+05:48:22.713 run infd-service-2: PASS
+05:48:22.788   replacing standby gpu-platform-control-plane-controller-manager-65b654476d-thdrd (restarts 1) so it has no back-off
+pod "gpu-platform-control-plane-controller-manager-65b654476d-thdrd" deleted from gpu-platform-control-plane-system namespace
+05:48:34.651 run infd-service-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-xvl4w_c363dfe8-97f5-47e1-be47-b6ef897b8c6f
+inferencedeployment.platform.lkhun9311.github.io/infd-service-3 created
+05:48:53.297   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-xvl4w died at 05:48:34.728, gpu-platform-control-plane-controller-manager-65b654476d-jnbhb took the lease 18.3s later
+inferencedeployment.platform.lkhun9311.github.io "infd-service-3" deleted from drill namespace
+05:48:53.698 run infd-service-3: PASS
+05:48:53.709 building takeover-drill-manager:mut-memory-idempotency from /tmp/tmp.yyhC2cgA4f with -tags takeoverdrill
+sha256:ba524ce67adcbac8b4fcad0ef4b3153dadb54803c3e4b04d3c720881130fb504
+Image: "takeover-drill-manager:mut-memory-idempotency" with ID "sha256:ba524ce67adcbac8b4fcad0ef4b3153dadb54803c3e4b04d3c720881130fb504" not yet present on node "takeover-drill-control-plane", loading...
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+05:49:37.782 run mut-memory-idempotency-1 (mut-memory-idempotency): leader gpu-platform-control-plane-controller-manager-c664484ff-b4ff6_b58cacd0-8158-4183-a885-d2c8751dfbd5
+inferencedeployment.platform.lkhun9311.github.io/mut-memory-idempotency-1 created
+05:49:54.839   create-deployment: leader gpu-platform-control-plane-controller-manager-c664484ff-b4ff6 died at 05:49:37.842, gpu-platform-control-plane-controller-manager-c664484ff-xp8j7 took the lease 16.8s later
+05:49:55.911   FAIL: the live Deployment is not the one the dead leader created (049b32b9-7afa-40fb-b758-2222942a7fa1)
+05:49:55.917   FAIL: 2 distinct Deployment - children over the run, not 1: mut-memory-idempotency-1-64z9r/2a0d3fab-011e-4176-ab99-10df60b41502 mut-memory-idempotency-1-fb54z/049b32b9-7afa-40fb-b758-2222942a7fa1 
+05:49:55.922   FAIL: two children of one kind at once: 1796363394.887470422 Deployment -;1796363395.209394536 Deployment -;1796363395.531359469 Deployment -;
+inferencedeployment.platform.lkhun9311.github.io "mut-memory-idempotency-1" deleted from drill namespace
+05:49:56.188 run mut-memory-idempotency-1: FAIL
+05:49:56.191 mutation memory-idempotency: caught by its intended check ('distinct Deployment - children over the run')
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+05:50:20.680 building takeover-drill-manager:mut-status-only-by-creator from /tmp/tmp.eXqK10DYSC with -tags takeoverdrill
+sha256:3f3d19faba604e8ed99d6cb749a6163b6583a90679ca9b6ef4a1c6a2d905e181
+Image: "takeover-drill-manager:mut-status-only-by-creator" with ID "sha256:3f3d19faba604e8ed99d6cb749a6163b6583a90679ca9b6ef4a1c6a2d905e181" not yet present on node "takeover-drill-control-plane", loading...
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+05:51:07.015 run mut-status-only-by-creator-1 (mut-status-only-by-creator): leader gpu-platform-control-plane-controller-manager-85767b6bd6-zgjl7_28dfc4f7-4d31-48db-890b-f30ec2d7d269
+mltrainingjob.platform.lkhun9311.github.io/mut-status-only-by-creator-1 created
+05:51:21.787   create-job: leader gpu-platform-control-plane-controller-manager-85767b6bd6-zgjl7 died at 05:51:07.077, gpu-platform-control-plane-controller-manager-85767b6bd6-vjkjx took the lease 14.6s later
+05:53:21.078   timed out after 120s waiting for: status Pending/QueuedForAdmission (waited 120s)
+05:53:21.081   FAIL: status never recorded the Job
+job.batch/mut-status-only-by-creator-1 patched
+05:56:21.096   timed out after 180s waiting for: Succeeded (waited 180s)
+05:56:21.099   FAIL: never Succeeded after admission
+mltrainingjob.platform.lkhun9311.github.io "mut-status-only-by-creator-1" deleted from drill namespace
+05:56:21.482 run mut-status-only-by-creator-1: FAIL
+05:56:21.485 mutation status-only-by-creator: caught by its intended check ('status never recorded the Job')
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+05:56:46.264 building takeover-drill-manager:mut-finalizer-kept from /tmp/tmp.5HFFFcUSKW with -tags takeoverdrill
+sha256:14d130ac1c6c43e3804219878728cff7699f0a25be0c5b7881aee491310b8c8d
+Image: "takeover-drill-manager:mut-finalizer-kept" with ID "sha256:14d130ac1c6c43e3804219878728cff7699f0a25be0c5b7881aee491310b8c8d" not yet present on node "takeover-drill-control-plane", loading...
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+05:57:18.922 run mut-finalizer-kept-1 (mut-finalizer-kept): leader gpu-platform-control-plane-controller-manager-cd74cb675-bgghq_81991b33-501f-4d64-8e7a-2f10dad8a948
+mltrainingjob.platform.lkhun9311.github.io/mut-finalizer-kept-1 created
+05:57:34.387   create-job: leader gpu-platform-control-plane-controller-manager-cd74cb675-bgghq died at 05:57:18.992, gpu-platform-control-plane-controller-manager-cd74cb675-xh5sf took the lease 15.2s later
+job.batch/mut-finalizer-kept-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mut-finalizer-kept-1" deleted from drill namespace
+05:59:08.304   timed out after 90s waiting for: owner gone (waited 90s)
+05:59:08.337   FAIL: owner still present 90s after delete (finalizers: ["mltrainingjob.platform.lkhun9311.github.io/finalizer"])
+06:00:38.076   timed out after 90s waiting for: children gone (waited 90s)
+06:00:38.081   FAIL: children left 90s after the owner was deleted: Job - mut-finalizer-kept-1 4304e6d0-5575-4ff9-804c-f87c90a3508e;
+06:00:38.284 run mut-finalizer-kept-1: FAIL
+06:00:38.288 mutation finalizer-kept: caught by its intended check ('owner still present 90s after delete|children left 90s after the owner was deleted')
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+scenario         run  image                       crash_point                                crashed_pod                                                     new_leader_pod                                                  crash_to_lease_s  crash_to_converged_s  children_seen  verdict  reasons
+mltj-job         1    takeover-drill-manager:dev  create-job                                 gpu-platform-control-plane-controller-manager-65b654476d-wm5s9  gpu-platform-control-plane-controller-manager-65b654476d-p8l8d  17.0              17.4                  1              PASS     
+mltj-job         2    takeover-drill-manager:dev  create-job                                 gpu-platform-control-plane-controller-manager-65b654476d-p8l8d  gpu-platform-control-plane-controller-manager-65b654476d-s6jk8  16.4              16.7                  1              PASS     
+mltj-job         3    takeover-drill-manager:dev  create-job                                 gpu-platform-control-plane-controller-manager-65b654476d-s6jk8  gpu-platform-control-plane-controller-manager-65b654476d-vcgrz  16.3              16.7                  1              PASS     
+mltj-rdzv        1    takeover-drill-manager:dev  create-service                             gpu-platform-control-plane-controller-manager-65b654476d-vcgrz  gpu-platform-control-plane-controller-manager-65b654476d-6nkrv  15.0              15.4                  2              PASS     
+mltj-rdzv        2    takeover-drill-manager:dev  create-service                             gpu-platform-control-plane-controller-manager-65b654476d-6nkrv  gpu-platform-control-plane-controller-manager-65b654476d-wtlqc  16.4              16.7                  2              PASS     
+mltj-rdzv        3    takeover-drill-manager:dev  create-service                             gpu-platform-control-plane-controller-manager-65b654476d-wtlqc  gpu-platform-control-plane-controller-manager-65b654476d-hb8t4  14.1              14.4                  2              PASS     
+mltj-restart     1    takeover-drill-manager:dev  create-job-attempt-1,create-job-attempt-2  gpu-platform-control-plane-controller-manager-65b654476d-2lrqz  gpu-platform-control-plane-controller-manager-65b654476d-2lrqz  16.3              16.8                  4              PASS     attempt1: gpu-platform-control-plane-controller-manager-65b654476d-hb8t4->gpu-platform-control-plane-controller-manager-65b654476d-2lrqz lease 16.0s converged 16.4s
+mltj-restart     2    takeover-drill-manager:dev  create-job-attempt-1,create-job-attempt-2  gpu-platform-control-plane-controller-manager-65b654476d-kvfxg  gpu-platform-control-plane-controller-manager-65b654476d-kvfxg  18.6              18.9                  4              PASS     attempt1: gpu-platform-control-plane-controller-manager-65b654476d-2lrqz->gpu-platform-control-plane-controller-manager-65b654476d-kvfxg lease 18.6s converged 19.0s
+mltj-restart     3    takeover-drill-manager:dev  create-job-attempt-1,create-job-attempt-2  gpu-platform-control-plane-controller-manager-65b654476d-7swxz  gpu-platform-control-plane-controller-manager-65b654476d-lmn6b  17.0              17.5                  4              PASS     attempt1: gpu-platform-control-plane-controller-manager-65b654476d-kvfxg->gpu-platform-control-plane-controller-manager-65b654476d-7swxz lease 18.1s converged 18.4s
+infd-deployment  1    takeover-drill-manager:dev  create-deployment                          gpu-platform-control-plane-controller-manager-65b654476d-lmn6b  gpu-platform-control-plane-controller-manager-65b654476d-m9ztq  16.0              16.4                  2              PASS     
+infd-deployment  2    takeover-drill-manager:dev  create-deployment                          gpu-platform-control-plane-controller-manager-65b654476d-m9ztq  gpu-platform-control-plane-controller-manager-65b654476d-lt5ht  14.6              15.0                  2              PASS     
+infd-deployment  3    takeover-drill-manager:dev  create-deployment                          gpu-platform-control-plane-controller-manager-65b654476d-lt5ht  gpu-platform-control-plane-controller-manager-65b654476d-lt5ht  19.9              20.3                  2              PASS     
+infd-service     1    takeover-drill-manager:dev  create-service                             gpu-platform-control-plane-controller-manager-65b654476d-lt5ht  gpu-platform-control-plane-controller-manager-65b654476d-thdrd  15.2              15.7                  2              PASS     
+infd-service     2    takeover-drill-manager:dev  create-service                             gpu-platform-control-plane-controller-manager-65b654476d-thdrd  gpu-platform-control-plane-controller-manager-65b654476d-xvl4w  16.4              16.7                  2              PASS     
+infd-service     3    takeover-drill-manager:dev  create-service                             gpu-platform-control-plane-controller-manager-65b654476d-xvl4w  gpu-platform-control-plane-controller-manager-65b654476d-jnbhb  18.3              18.6                  2              PASS     
+infd-deployment  1    mut-memory-idempotency      create-deployment                          gpu-platform-control-plane-controller-manager-c664484ff-b4ff6   gpu-platform-control-plane-controller-manager-c664484ff-xp8j7   16.8              18.0                  3              FAIL     the live Deployment is not the one the dead leader created (049b32b9-7afa-40fb-b758-2222942a7fa1)|2 distinct Deployment - children over the run, not 1: mut-memory-idempotency-1-64z9r/2a0d3fab-011e-4176-ab99-10df60b41502 mut-memory-idempotency-1-fb54z/049b32b9-7afa-40fb-b758-2222942a7fa1 |two children of one kind at once: 1796363394.887470422 Deployment -;1796363395.209394536 Deployment -;1796363395.531359469 Deployment -;
+mltj-job         1    mut-status-only-by-creator  create-job                                 gpu-platform-control-plane-controller-manager-85767b6bd6-zgjl7  gpu-platform-control-plane-controller-manager-85767b6bd6-vjkjx  14.6                                    1              FAIL     status never recorded the Job|never Succeeded after admission
+mltj-job         1    mut-finalizer-kept          create-job                                 gpu-platform-control-plane-controller-manager-cd74cb675-bgghq   gpu-platform-control-plane-controller-manager-cd74cb675-xh5sf   15.2              15.8                  1              FAIL     owner still present 90s after delete (finalizers: ["mltrainingjob.platform.lkhun9311.github.io/finalizer"])|children left 90s after the owner was deleted: Job - mut-finalizer-kept-1 4304e6d0-5575-4ff9-804c-f87c90a3508e;
+06:01:02.680 DRILL PASS
+Deleting cluster "takeover-drill" ...
+Deleted nodes: ["takeover-drill-control-plane"]
+06:01:03.345 cleanup: kind clusters now: platform 

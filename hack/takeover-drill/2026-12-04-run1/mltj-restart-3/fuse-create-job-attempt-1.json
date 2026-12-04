@@ -1,0 +1,22 @@
+{
+    "apiVersion": "v1",
+    "data": {
+        "child": "drill/mltj-restart-3",
+        "childUID": "08a94c28-0720-47a5-a06a-ddb27f16c17f",
+        "crashedAt": "2026-12-04T04:20:23.022213747Z",
+        "owner": "drill/mltj-restart-3",
+        "pod": "gpu-platform-control-plane-controller-manager-65b654476d-g76tz",
+        "point": "create-job-attempt-1"
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+        "creationTimestamp": "2026-12-04T04:20:23Z",
+        "labels": {
+            "takeover-drill.lkhun9311.github.io/fuse": "true"
+        },
+        "name": "fuse-06394ea0-4d61-4012-84f9-c235e0939084-create-job-attempt-1",
+        "namespace": "gpu-platform-control-plane-system",
+        "resourceVersion": "1825",
+        "uid": "473f0bc8-a358-4569-8e24-689e26f79d97"
+    }
+}
