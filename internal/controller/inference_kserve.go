@@ -45,6 +45,8 @@ const (
 
 	infdReasonKServeDisabled           = "KServeBackendDisabled"
 	infdReasonInferenceServiceConflict = "InferenceServiceConflict"
+	// infdReasonPredictorConflict is a Deployment or Service already holding the <name>-predictor name KServe derives, such as a native InferenceDeployment called that.
+	infdReasonPredictorConflict = "PredictorNameConflict"
 	// infdReasonKServeFailed prefixes the reason KServe gives in modelStatus.lastFailureInfo, so the cause stays readable on our object.
 	infdReasonKServeFailed = "KServe"
 )
@@ -76,6 +78,12 @@ func (r *InferenceDeploymentReconciler) reconcileKServe(ctx context.Context, inf
 	} else if conflict {
 		return r.refuse(ctx, infd, svcConflict, infdReasonInferenceServiceConflict,
 			"an InferenceService of the same name is not owned by this InferenceDeployment")
+	}
+	if conflict, err := r.predictorNameConflict(ctx, infd); err != nil {
+		return reconcile.Result{}, err
+	} else if conflict {
+		return r.refuse(ctx, infd, svcConflict, infdReasonPredictorConflict,
+			"a Deployment or Service named "+infd.Name+kservePredictorSuffix+" belongs to something other than this deployment's InferenceService, and KServe would write over it")
 	}
 	queue, claimants, err := r.servingQueue(ctx, infd.Namespace)
 	if err != nil {
@@ -130,7 +138,7 @@ func (r *InferenceDeploymentReconciler) reconcileKServe(ctx context.Context, inf
 		return reconcile.Result{}, err
 	}
 	// KServe's own observedGeneration cannot say whether the predictor runs the current spec, so the predictor's template is compared with the rendering itself.
-	rendered := dep != nil && predictorRendered(r, infd, dep)
+	rendered := dep != nil && predictorRendered(r, infd, dep, queue)
 	desired := infd.Status.DeepCopy()
 	phase, cond := kservePhase(infd, isvc, dep, rendered)
 	desired.Phase = phase
@@ -322,9 +330,11 @@ func (r *InferenceDeploymentReconciler) predictorDeployment(ctx context.Context,
 // The InferenceService's status.observedGeneration cannot answer this.
 // In Standard mode KServe v0.21.0 copies the predictor Deployment's observedGeneration into it, a counter of another object that drifts from the InferenceService's own generation.
 // Compared with the InferenceService's generation it could stay behind forever, or run ahead and certify a Deployment still on the previous spec.
-func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) bool {
+//
+// Every field the rendering sets on the Pod is compared, except what KServe adds around it: its own labels and annotations, and the cpu and memory its webhook defaults.
+func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, queue string) bool {
 	scratch := &appsv1.Deployment{}
-	r.mutateDeployment(infd, scratch, "")
+	r.mutateDeployment(infd, scratch, queue)
 	want := scratch.Spec.Template
 	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != infd.Spec.Replicas {
 		return false
@@ -335,8 +345,42 @@ func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.Infere
 			got = &dep.Spec.Template.Spec.Containers[i]
 		}
 	}
-	if got == nil || got.Image != want.Spec.Containers[0].Image || !slices.Equal(got.Args, want.Spec.Containers[0].Args) {
+	wc := want.Spec.Containers[0]
+	if got == nil || got.Image != wc.Image || !slices.Equal(got.Args, wc.Args) ||
+		!equality.Semantic.DeepEqual(got.VolumeMounts, wc.VolumeMounts) ||
+		!probeRendered(got.ReadinessProbe, wc.ReadinessProbe) ||
+		!probeRendered(got.LivenessProbe, wc.LivenessProbe) ||
+		!probeRendered(got.StartupProbe, wc.StartupProbe) {
 		return false
+	}
+	if len(got.Ports) != len(wc.Ports) {
+		return false
+	}
+	for i := range wc.Ports {
+		if got.Ports[i].Name != wc.Ports[i].Name || got.Ports[i].ContainerPort != wc.Ports[i].ContainerPort {
+			return false
+		}
+	}
+	for _, side := range []corev1.ResourceList{got.Resources.Requests, got.Resources.Limits} {
+		w := wc.Resources.Limits[nvidiaGPUResource]
+		if g := side[nvidiaGPUResource]; g.Cmp(w) != 0 {
+			return false
+		}
+	}
+	for _, k := range []string{instanceLabel, kueueQueueLabel} {
+		if want.Labels[k] != dep.Spec.Template.Labels[k] {
+			return false
+		}
+	}
+	gs := dep.Spec.Template.Spec
+	if !equality.Semantic.DeepEqual(gs.Tolerations, want.Spec.Tolerations) || !equality.Semantic.DeepEqual(gs.Affinity, want.Spec.Affinity) {
+		return false
+	}
+	// KServe adds volumes of its own, so each rendered volume must be present rather than the lists equal.
+	for _, v := range want.Spec.Volumes {
+		if !slices.ContainsFunc(gs.Volumes, func(g corev1.Volume) bool { return equality.Semantic.DeepEqual(g, v) }) {
+			return false
+		}
 	}
 	for _, k := range []string{admissionAnnotation, renderedEngineAnnotation} {
 		w, wok := want.Annotations[k]
@@ -346,6 +390,47 @@ func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.Infere
 		}
 	}
 	return true
+}
+
+// probeRendered reports whether a stored probe is the rendered one.
+// The API server fills in a probe's unset timings and scheme, so only what the rendering sets is compared.
+func probeRendered(got, want *corev1.Probe) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	if (got.HTTPGet == nil) != (want.HTTPGet == nil) {
+		return false
+	}
+	if want.HTTPGet != nil && (got.HTTPGet.Path != want.HTTPGet.Path || got.HTTPGet.Port != want.HTTPGet.Port) {
+		return false
+	}
+	return (want.PeriodSeconds == 0 || got.PeriodSeconds == want.PeriodSeconds) &&
+		(want.FailureThreshold == 0 || got.FailureThreshold == want.FailureThreshold)
+}
+
+// predictorNameConflict reports a Deployment or Service named <name>-predictor that is not controlled by this deployment's InferenceService.
+// KServe derives those names and writes to whatever holds them, so a native InferenceDeployment called <name>-predictor would be taken over.
+// Before the InferenceService exists any holder is foreign, including one left by a deleted InferenceService the collector has not reached yet; the refusal is retried.
+func (r *InferenceDeploymentReconciler) predictorNameConflict(ctx context.Context, infd *platformv1.InferenceDeployment) (bool, error) {
+	isvc := newInferenceService()
+	key := types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}
+	if err := r.apiReader().Get(ctx, key, isvc); err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("get inferenceservice %s: %w", key, err)
+	}
+	pkey := types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name + kservePredictorSuffix}
+	for _, obj := range []client.Object{&appsv1.Deployment{}, &corev1.Service{}} {
+		switch err := r.apiReader().Get(ctx, pkey, obj); {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			return false, fmt.Errorf("get %s %T: %w", pkey, obj, err)
+		}
+		ref := metav1.GetControllerOf(obj)
+		if ref == nil || ref.Kind != InferenceServiceGVK.Kind || ref.Name != infd.Name || isvc.GetUID() == "" || ref.UID != isvc.GetUID() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // kserveCondition returns the status, reason and message of one InferenceService condition, or empty strings when absent.

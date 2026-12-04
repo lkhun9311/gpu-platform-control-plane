@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"sync/atomic"
 
@@ -109,6 +110,15 @@ var _ = Describe("the KServe backend", func() {
 			pod.Containers[0].Image = image
 		}
 		dep.Spec.Template.Spec.Containers = pod.Containers
+		dep.Spec.Template.Spec.Volumes = pod.Volumes
+		dep.Spec.Template.Spec.Tolerations = pod.Tolerations
+		dep.Spec.Template.Spec.Affinity = pod.Affinity
+		// KServe carries the InferenceService's labels and the predictor's annotations onto the Pod template.
+		labels := map[string]string{"app": "isvc." + dep.Name}
+		maps.Copy(labels, isvc.GetLabels())
+		dep.Spec.Template.Labels = labels
+		ann, _, _ := unstructured.NestedStringMap(isvc.Object, "spec", "predictor", "annotations")
+		dep.Spec.Template.Annotations = ann
 		dep.Spec.Replicas = new(int32(1))
 		if dep.ResourceVersion == "" {
 			Expect(k8sClient.Create(ctx, dep)).To(Succeed())
@@ -267,20 +277,44 @@ var _ = Describe("the KServe backend", func() {
 		Expect(getInfD(key).Status.Phase).To(Equal(infdPhaseProgressing))
 	})
 
-	It("ignores a predictor-named Deployment the InferenceService does not control", func() {
+	// Mutation that turns this red: return false at the top of predictorNameConflict.
+	It("refuses a KServe deployment whose predictor name a native InferenceDeployment already holds", func() {
 		ns := newNS()
+		native := stubInfD(ns)
+		native.Name, native.Spec.Backend = "stub"+kservePredictorSuffix, ""
+		Expect(k8sClient.Create(ctx, native)).To(Succeed())
+		reconcileOnce(reconciler(), client.ObjectKeyFromObject(native))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(native), &appsv1.Deployment{})).To(Succeed())
+
 		infd := stubInfD(ns)
 		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
 		key := client.ObjectKeyFromObject(infd)
 		reconcileOnce(reconciler(), key)
+		got := getInfD(key)
+		Expect(got.Status.Phase).To(Equal(infdPhaseDegraded))
+		Expect(meta.FindStatusCondition(got.Status.Conditions, infdCondAvailable).Reason).To(Equal(infdReasonPredictorConflict))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, newInferenceService()))).To(BeTrue(),
+			"an InferenceService was created whose predictor KServe would write over the native deployment's children")
+	})
+
+	// Mutation that turns this red: compare only image and args in predictorRendered.
+	It("does not certify a predictor whose GPU request is the previous spec's", func() {
+		ns := newNS()
+		infd := stubInfD(ns)
+		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+		key := client.ObjectKeyFromObject(infd)
+		r := reconciler()
+		reconcileOnce(r, key)
 		setISVCStatus(key, getISVC(key).GetGeneration(), "True", nil)
-		dep := &appsv1.Deployment{Name: "stub" + kservePredictorSuffix, Namespace: ns}
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"x": "y"}}
-		dep.Spec.Template.Labels = map[string]string{"x": "y"}
-		dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "c", Image: "x"}}
-		Expect(k8sClient.Create(ctx, dep)).To(Succeed())
-		reconcileOnce(reconciler(), key)
-		Expect(getInfD(key).Status.Phase).To(Equal(infdPhasePending))
+		predictor(key, "")
+		reconcileOnce(r, key)
+		Expect(getInfD(key).Status.Phase).To(Equal(infdPhaseReady))
+
+		cur := getInfD(key)
+		cur.Spec.GPUCount = 2
+		Expect(k8sClient.Update(ctx, cur)).To(Succeed())
+		reconcileOnce(r, key)
+		Expect(getInfD(key).Status.Phase).To(Equal(infdPhaseProgressing), "a one-GPU predictor was certified for a two-GPU spec")
 	})
 
 	It("refuses an InferenceService of the same name it does not own", func() {
