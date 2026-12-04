@@ -63,6 +63,8 @@ The gateway never calls the API, so the API being down only delays its copy.
 | Issue and revoke keys | any tenant | own tenant | no |
 | Read keys (never the secret or hash), usage | any tenant | own tenant | own tenant |
 
+A 401 carries no `WWW-Authenticate: Basic` challenge, so a browser never caches the credential and a forged
+cross-site POST has nothing to ride on; that is why CSRF tokens are off on this stateless API.
 Authentication is HTTP Basic over a configured account list; every decision is made in `security/Access.java` on
 the resolved caller, so an OIDC resource server would replace only the lookup.
 
