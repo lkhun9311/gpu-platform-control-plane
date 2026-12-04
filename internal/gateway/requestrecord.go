@@ -293,8 +293,7 @@ func (tr *requestTrace) finish() {
 	}
 	tr.t.ended = time.Now()
 	// Written and never flushed, it reached the client only when the handler returned and the server flushed.
-	tr.stream.settle(tr.t.ended)
-	tr.t.firstContent, tr.line.FirstContentAtEnd = tr.stream.firstContent()
+	tr.t.firstContent, tr.line.FirstContentAtEnd = tr.stream.firstContent(tr.t.ended)
 	l := tr.line
 	l.Ev = "done"
 	l.Status = tr.status.code

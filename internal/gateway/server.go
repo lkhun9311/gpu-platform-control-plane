@@ -938,7 +938,7 @@ func (l *returnLatency) observe() {
 	requestDuration.WithLabelValues(l.tenant, l.model).Observe(end.Sub(l.entry).Seconds())
 	// A response never flushed is sent by net/http as the handler returns, so it is stamped at the same instant.
 	l.rec.settleFirstByte(end)
-	// The same instant settles content written and never flushed; with a request record it was already settled at the record's end, and this does nothing.
+	// The same instant settles content written and never flushed, so the histograms never see it before the first byte.
 	l.rec.stream.settle(end)
 	// Observed only when a byte actually left for the client, because there is no such thing as the first-byte
 	// latency of a response that had none.

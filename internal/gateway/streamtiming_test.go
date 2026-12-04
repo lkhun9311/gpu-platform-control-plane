@@ -70,6 +70,13 @@ func (f *flushesThenFails) FlushError() error {
 	return errors.New("connection closed")
 }
 
+// noFlushWriter hides every flush method of the writer it wraps, as a writer that cannot stream does.
+type noFlushWriter struct{ w http.ResponseWriter }
+
+func (n noFlushWriter) Header() http.Header         { return n.w.Header() }
+func (n noFlushWriter) Write(b []byte) (int, error) { return n.w.Write(b) }
+func (n noFlushWriter) WriteHeader(c int)           { n.w.WriteHeader(c) }
+
 // scanAll feeds the scanner the stream cut at the given offsets and returns how many content events it completed.
 func scanAll(stream string, cuts ...int) int {
 	var s contentScanner
@@ -110,6 +117,8 @@ var _ = Describe("contentScanner", func() {
 		Entry("usage chunk and DONE", "data: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n", 0),
 		Entry("CRLF events", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\r\n\r\n", 2),
 		Entry("CR-only events", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\rdata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\r\r", 2),
+		Entry("a key and its value on consecutive data lines", "data: {\"choices\":[{\"delta\":{\"content\"\ndata: : \"Hi\"}}]}\n\n", 1),
+		Entry("a key and its value split by a blank line", "data: {\"content\"\n\ndata: : \"Hi\"}\n\n", 0),
 		Entry("an event never ended", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n", 0),
 		Entry("content in a comment line", ": {\"choices\":[{\"delta\":{\"content\":\"ping\"}}]}\n\n", 0),
 		Entry("content in a field other than data", "id: {\"content\":\"x\"}\ndatum: {\"content\":\"x\"}\n\n", 0),

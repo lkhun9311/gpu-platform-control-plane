@@ -250,6 +250,34 @@ var _ = Describe("the request record in the pipeline", func() {
 		Entry("the header flush succeeded and the content flush failed", 1),
 	)
 
+	// A writer that cannot flush sends the whole response when the handler returns, after the record's own end.
+	// The record stamps its end and says so, as it always has, while the histogram waits for the return that also settles the first byte.
+	// Mutation that turns this red: settle the histograms in finish, so first content is observed before the first byte it follows.
+	It("settles unflushed content at the handler's return, after the record's end", func() {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
+		}))
+		defer up.Close()
+		s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
+		read := record(s)
+		byteN, byteSum := histSample(timeToFirstByte, testTenant, testModel)
+		contentN, contentSum := histSample(timeToFirstContent, testTenant, testModel)
+
+		s.Handler().ServeHTTP(noFlushWriter{httptest.NewRecorder()}, authedRequest(body))
+
+		d := read()[1]
+		Expect(d["firstContentAtEnd"]).To(BeTrue())
+		Expect(d["firstContentUnixNanos"]).To(Equal(d["endedUnixNanos"]))
+		n, sum := histSample(timeToFirstByte, testTenant, testModel)
+		Expect(n - byteN).To(BeEquivalentTo(1))
+		firstByte := sum - byteSum
+		n, sum = histSample(timeToFirstContent, testTenant, testModel)
+		Expect(n - contentN).To(BeEquivalentTo(1))
+		// Both were settled at one instant, so they are equal up to the rounding of two running float sums; the record's write alone is microseconds.
+		Expect(sum - contentSum).To(BeNumerically(">=", firstByte-1e-9))
+	})
+
 	// Mutation that turns this red: stamp first content in streamTiming.written rather than in streamTiming.flushed.
 	It("stamps first content when it is flushed, not when it is written to the buffer", func() {
 		rec, err := OpenRequestRecorder(path)

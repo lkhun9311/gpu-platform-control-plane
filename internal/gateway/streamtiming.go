@@ -20,6 +20,7 @@ import (
 // It is a lexer, not a parser: it tracks JSON string boundaries and escapes, so a key name quoted inside a content value is not read as a key.
 // All of its state is fixed-size, so a chunk split anywhere, even inside a key or an escape, is scanned with no buffering and no allocation.
 // A raw line ending cannot occur inside a valid JSON string, so string state is reset at every line end and a malformed line cannot poison the next one.
+// Between tokens it is JSON whitespace, though, and an SSE client joins an event's data lines with one, so a key on one data line and its value on the next are still read as a pair.
 type contentScanner struct {
 	inString, escaped bool
 	// key holds the first bytes of the string being lexed, enough to compare against the two key names.
@@ -70,9 +71,12 @@ func (s *contentScanner) scan(b []byte) int {
 					done++
 				}
 				s.hasContent = false
+				s.expect = stepNone
 			}
-			s.atLineStart, s.pendingCR = true, ch == '\r'
-			s.inString, s.escaped, s.expect, s.field = false, false, stepNone, 0
+			if s.inString {
+				s.inString, s.escaped, s.expect = false, false, stepNone
+			}
+			s.atLineStart, s.pendingCR, s.field = true, ch == '\r', 0
 			continue
 		}
 		s.atLineStart = false
@@ -166,9 +170,8 @@ type streamTiming struct {
 	pending int
 	// last is when the previous content event was flushed, zero before the first.
 	last time.Time
-	// firstAt is when the first content event was flushed, and firstAtEnd says it was settled at the handler's end instead.
-	firstAt    time.Time
-	firstAtEnd bool
+	// firstAt is when the first content event was flushed, zero when none was.
+	firstAt time.Time
 }
 
 func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
@@ -222,25 +225,31 @@ func (t *streamTiming) flushed(now time.Time) {
 	}
 }
 
-// settle sends what was written but never flushed at now, the handler's end, when net/http flushes the rest of the response.
+// settle observes what was written but never flushed at now, the handler's return, when net/http flushes the rest of the response.
 //
 // A response that went out without a successful flush is rare on this path, since the reverse proxy flushes after every write, but a writer that cannot flush is one.
 // Content left pending after a failed write or flush is not settled, because failed already dropped it.
-// It runs at most once in effect, because it empties pending.
+// Only returnLatency calls it, at the same instant that settles the first byte, so first content can never come out earlier than first byte.
 func (t *streamTiming) settle(now time.Time) {
-	if t == nil || t.pending == 0 {
-		return
+	if t != nil {
+		t.flushed(now)
 	}
-	t.firstAtEnd = t.last.IsZero()
-	t.flushed(now)
 }
 
-// firstContent returns when the first content event reached the client, zero when none did, and whether that instant is the handler's end rather than a flush.
-func (t *streamTiming) firstContent() (time.Time, bool) {
-	if t == nil {
+// firstContent returns when the first content event reached the client, or end and true when it was written and not yet flushed.
+//
+// The request record reads it before the handler returns, so it takes its own end instant rather than settling the histograms early.
+// A zero time means no content reached the client.
+func (t *streamTiming) firstContent(end time.Time) (time.Time, bool) {
+	switch {
+	case t == nil:
 		return time.Time{}, false
+	case !t.firstAt.IsZero():
+		return t.firstAt, false
+	case t.pending > 0:
+		return end, true
 	}
-	return t.firstAt, t.firstAtEnd
+	return time.Time{}, false
 }
 
 // failed stops timing after a write or flush to the client returned an error.

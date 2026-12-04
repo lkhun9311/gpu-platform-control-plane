@@ -227,7 +227,7 @@ var _ = Describe("time_to_first_byte_seconds", func() {
 		rec.WriteHeader(http.StatusOK)
 		_, _ = rec.Write([]byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"))
 		rec.Flush()
-		at, _ := rec.stream.firstContent()
+		at, _ := rec.stream.firstContent(time.Now())
 		Expect(at.IsZero()).To(BeTrue(), "a failed flush was reported to the request record as delivered content")
 	})
 
