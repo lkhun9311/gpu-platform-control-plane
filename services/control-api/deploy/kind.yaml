@@ -1,0 +1,153 @@
+# The control API and its Postgres for the kind rehearsal (hack/control-api-kind.sh).
+# The script fills the gateway namespace, the image tag and the account Secret; nothing here is a production setting.
+#
+# The control API writes the gateway's key Secret, so its Role is the gateway's read Role plus update, on that one
+# Secret by name.
+# create is absent because resourceNames cannot limit it, and the rehearsal creates the Secret before the API starts.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: control-api
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: control-api
+  namespace: control-api
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-api-key-writer
+  namespace: GATEWAY_NS
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [gateway-api-keys]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-api-key-writer
+  namespace: GATEWAY_NS
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-api-key-writer
+subjects:
+  - kind: ServiceAccount
+    name: control-api
+    namespace: control-api
+---
+# A PersistentVolumeClaim, not an emptyDir, so the rehearsal's Postgres restart keeps the ledger and the totals can be
+# compared across it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres
+  namespace: control-api
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: control-api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_DB, value: control_api}
+            - {name: POSTGRES_USER, value: control_api}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: control-api-db, key: password}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, control_api, -d, control_api]
+            periodSeconds: 2
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: postgres}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: control-api
+spec:
+  selector: {app: postgres}
+  ports:
+    - {port: 5432, targetPort: 5432}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-api
+  namespace: control-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: control-api}
+  template:
+    metadata:
+      labels: {app: control-api}
+    spec:
+      serviceAccountName: control-api
+      containers:
+        - name: control-api
+          image: control-api:TAG
+          imagePullPolicy: Never
+          env:
+            - {name: CONTROL_API_DB_URL, value: "jdbc:postgresql://postgres:5432/control_api"}
+            - {name: CONTROL_API_DB_USER, value: control_api}
+            - name: CONTROL_API_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: control-api-db, key: password}
+            - {name: CONTROL_API_KEY_SNAPSHOT_ENABLED, value: "true"}
+            - {name: CONTROL_API_KEY_SNAPSHOT_NAMESPACE, value: GATEWAY_NS}
+            - {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/control-api/"}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: config, mountPath: /etc/control-api, readOnly: true}
+            - {name: usage-token, mountPath: /etc/usage-token, readOnly: true}
+      volumes:
+        - name: config
+          secret: {secretName: control-api-config}
+        - name: usage-token
+          secret: {secretName: usage-token}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-api
+  namespace: control-api
+spec:
+  type: NodePort
+  selector: {app: control-api}
+  ports:
+    - {name: http, port: 8080, targetPort: http, nodePort: 30581}
