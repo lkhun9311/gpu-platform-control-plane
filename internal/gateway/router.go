@@ -85,6 +85,10 @@ func servingEngines(d *platformv1.InferenceDeployment) int32 {
 	if d.Spec.ReplicasOwner == platformv1.ReplicasOwnerExternal {
 		n = max(n, 2)
 	}
+	// Under spec.autoscaling the controller may add engines up to maxReplicas before status reports them, so that is the bound.
+	if d.Spec.Autoscaling != nil {
+		n = max(n, d.Spec.Autoscaling.MaxReplicas)
+	}
 	return n
 }
 
