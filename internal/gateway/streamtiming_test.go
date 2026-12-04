@@ -1,0 +1,203 @@
+package gateway
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+)
+
+// histSample reads one child's observation count and sum, so a spec can assert on the delta its request added.
+func histSample(vec *prometheus.HistogramVec, tenant, model string) (uint64, float64) {
+	m := &dto.Metric{}
+	o, err := vec.GetMetricWithLabelValues(tenant, model)
+	if err != nil {
+		return 0, 0
+	}
+	if err := o.(prometheus.Metric).Write(m); err != nil {
+		return 0, 0
+	}
+	return m.GetHistogram().GetSampleCount(), m.GetHistogram().GetSampleSum()
+}
+
+// sseStep is one write an upstream stub makes, after waiting its delay.
+type sseStep struct {
+	wait time.Duration
+	data string
+}
+
+// sseUpstream answers with the given status and content type and writes each step with a flush after it.
+func sseUpstream(code int, contentType string, steps []sseStep) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(code)
+		w.(http.Flusher).Flush()
+		for _, s := range steps {
+			time.Sleep(s.wait)
+			_, _ = w.Write([]byte(s.data))
+			w.(http.Flusher).Flush()
+		}
+	}))
+}
+
+// scanAll feeds the scanner the stream cut at the given offsets and returns how many content events it completed.
+func scanAll(stream string, cuts ...int) int {
+	var s contentScanner
+	n, prev := 0, 0
+	for _, c := range append(cuts, len(stream)) {
+		n += s.scan([]byte(stream[prev:c]))
+		prev = c
+	}
+	return n
+}
+
+var _ = Describe("contentScanner", func() {
+	DescribeTable("counts only events with a non-empty content or text value",
+		func(stream string, want int) {
+			Expect(scanAll(stream)).To(Equal(want))
+			// Every single cut point, so a key, a colon, an escape or a CRLF split across reads is covered.
+			for i := 1; i < len(stream); i++ {
+				Expect(scanAll(stream, i)).To(Equal(want), "cut at %d", i)
+			}
+			// And one byte per read, the worst split an upstream can produce.
+			cuts := make([]int, 0, len(stream))
+			for i := 1; i < len(stream); i++ {
+				cuts = append(cuts, i)
+			}
+			Expect(scanAll(stream, cuts...)).To(Equal(want))
+		},
+		Entry("role-only first chunk", "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n", 0),
+		Entry("chat content", "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n", 1),
+		Entry("spaced JSON", "data: {\"choices\": [{\"delta\": {\"content\" : \"Hi\"}}]}\n\n", 1),
+		Entry("completions text", "data: {\"choices\":[{\"text\":\"Hi\",\"index\":0}]}\n\n", 1),
+		Entry("empty text", "data: {\"choices\":[{\"text\":\"\"}]}\n\n", 0),
+		Entry("escaped first character", "data: {\"choices\":[{\"delta\":{\"content\":\"\\\"\"}}]}\n\n", 1),
+		Entry("null content", "data: {\"choices\":[{\"delta\":{\"content\":null,\"tool_calls\":[{\"index\":0}]}}]}\n\n", 0),
+		Entry("reasoning content only", "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\n\n", 0),
+		Entry("a key name quoted inside another value", "data: {\"choices\":[{\"delta\":{\"content\":\"\",\"x\":\"\\\"content\\\":\\\"y\"}}]}\n\n", 0),
+		Entry("text as a value, not a key", "data: {\"type\":\"text\"}\n\n", 0),
+		Entry("logprobs content is an array", "data: {\"choices\":[{\"delta\":{\"content\":\"\"},\"logprobs\":{\"content\":[]}}]}\n\n", 0),
+		Entry("usage chunk and DONE", "data: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n", 0),
+		Entry("CRLF events", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\r\n\r\n", 2),
+		Entry("CR-only events", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\rdata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\r\r", 2),
+		Entry("an event never ended", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n", 0),
+		Entry("a comment and an event field", ": ping\n\nevent: message\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n", 1),
+	)
+
+	It("does not allocate per chunk", func() {
+		var s contentScanner
+		chunk := []byte("data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n")
+		Expect(testing.AllocsPerRun(100, func() { s.scan(chunk) })).To(BeZero())
+	})
+})
+
+var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", func() {
+	It("time the first content event, not the role chunk, and the gaps between content events", func() {
+		up := sseUpstream(http.StatusOK, "text/event-stream", []sseStep{
+			{0, "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"},
+			// The first content event arrives in three reads: split inside its key, then held open before its blank line.
+			{100 * time.Millisecond, "data: {\"choices\":[{\"delta\":{\"con"},
+			{50 * time.Millisecond, "tent\":\"Hi\"}}]}\n"},
+			{100 * time.Millisecond, "\n"},
+			{100 * time.Millisecond, "data: {\"choices\":[{\"delta\":{\"content\":\" there\"}}]}\r\n\r\n"},
+			{100 * time.Millisecond, "data: {\"choices\":[{\"delta\":{\"content\":\"!\"},\"finish_reason\":\"stop\"}]}\n\n"},
+			{0, "data: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n"},
+		})
+		defer up.Close()
+		s := newProxyServer(up.URL, 600)
+
+		byteN, byteSum := histSample(timeToFirstByte, testTenant, testModel)
+		firstN, firstSum := histSample(timeToFirstContent, testTenant, testModel)
+		gapN, gapSum := histSample(interChunkGap, testTenant, testModel)
+
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true}`))
+		Expect(rr.Code).To(Equal(http.StatusOK))
+
+		n, sum := histSample(timeToFirstByte, testTenant, testModel)
+		Expect(n - byteN).To(BeEquivalentTo(1))
+		firstByte := sum - byteSum
+		n, sum = histSample(timeToFirstContent, testTenant, testModel)
+		Expect(n - firstN).To(BeEquivalentTo(1))
+		firstContent := sum - firstSum
+		// 100ms + 50ms + 100ms of upstream delay precede the blank line that completes the first content event.
+		Expect(firstContent).To(BeNumerically(">=", 0.25))
+		Expect(firstContent).To(BeNumerically("<", 1.0))
+		// The header flush is the first byte, so it comes well before the first content.
+		Expect(firstByte).To(BeNumerically("<", firstContent-0.2))
+
+		n, sum = histSample(interChunkGap, testTenant, testModel)
+		// Three content events give two gaps of about 100ms each.
+		Expect(n - gapN).To(BeEquivalentTo(2))
+		Expect(sum - gapSum).To(BeNumerically("~", 0.2, 0.1))
+	})
+
+	It("observes a zero gap for content events one read delivered together", func() {
+		up := sseUpstream(http.StatusOK, "text/event-stream; charset=utf-8", []sseStep{
+			{0, "data: {\"choices\":[{\"text\":\"a\"}]}\n\ndata: {\"choices\":[{\"text\":\"b\"}]}\n\ndata: {\"choices\":[{\"text\":\"c\"}]}\n\n"},
+		})
+		defer up.Close()
+		s := newProxyServer(up.URL, 600)
+		firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
+		gapN, gapSum := histSample(interChunkGap, testTenant, testModel)
+
+		s.Handler().ServeHTTP(httptest.NewRecorder(), authedRequest(`{"model":"`+testModel+`","stream":true}`))
+
+		n, _ := histSample(timeToFirstContent, testTenant, testModel)
+		Expect(n - firstN).To(BeEquivalentTo(1))
+		n, sum := histSample(interChunkGap, testTenant, testModel)
+		Expect(n - gapN).To(BeEquivalentTo(2))
+		Expect(sum - gapSum).To(BeNumerically("<", 0.01))
+	})
+
+	DescribeTable("observe nothing for a response that is not a successful event stream",
+		func(code int, contentType string) {
+			up := sseUpstream(code, contentType, []sseStep{
+				{0, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n"},
+				{0, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n"},
+			})
+			defer up.Close()
+			s := newProxyServer(up.URL, 600)
+			firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
+			gapN, _ := histSample(interChunkGap, testTenant, testModel)
+
+			s.Handler().ServeHTTP(httptest.NewRecorder(), authedRequest(`{"model":"`+testModel+`"}`))
+
+			n, _ := histSample(timeToFirstContent, testTenant, testModel)
+			Expect(n).To(Equal(firstN))
+			n, _ = histSample(interChunkGap, testTenant, testModel)
+			Expect(n).To(Equal(gapN))
+		},
+		Entry("a non-streaming JSON completion", http.StatusOK, "application/json"),
+		Entry("an upstream error sent as an event stream", http.StatusInternalServerError, "text/event-stream"),
+	)
+
+	It("observes nothing when every flush to the client fails", func() {
+		up := sseUpstream(http.StatusOK, "text/event-stream", []sseStep{
+			{0, "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"},
+			{0, "data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n"},
+		})
+		defer up.Close()
+		firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
+		gapN, _ := histSample(interChunkGap, testTenant, testModel)
+
+		rec := &statusRecorder{ResponseWriter: failingFlusher{httptest.NewRecorder()}, code: http.StatusOK,
+			stream: newStreamTiming(time.Now(), testTenant, testModel)}
+		u, err := url.Parse(up.URL)
+		Expect(err).NotTo(HaveOccurred())
+		newReverseProxy(u, http.DefaultTransport, func(int, error) {}).ServeHTTP(rec,
+			httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}")))
+
+		n, _ := histSample(timeToFirstContent, testTenant, testModel)
+		Expect(n).To(Equal(firstN))
+		n, _ = histSample(interChunkGap, testTenant, testModel)
+		Expect(n).To(Equal(gapN))
+	})
+})
