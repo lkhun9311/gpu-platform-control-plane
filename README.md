@@ -9,14 +9,14 @@ The fuller record, including negative results and corrections, is [docs/19_PROJE
 
 ## What it does
 
-- **Quota.** A `GPUQuotaPolicy` sets an aggregate GPU ceiling per tenant.
+- **Quota.** A `GPUQuotaPolicy` sets an aggregate GPU ceiling per tenant; `spec.gpuClass` is recorded but not enforced per class.
   The controller syncs it into a namespace `ResourceQuota` for serving or a Kueue `ClusterQueue` for training, and supplies the gateway's rate limits.
 - **Serving.** An `InferenceDeployment` is reconciled into an owned Deployment and Service, or into a pinned vLLM engine with `spec.engine.vllm`.
   A tenant-aware gateway maps an API key to a tenant, applies that tenant's token bucket and routes by model.
   It runs in one of two profiles: one replica with in-memory buckets, where HoldCap admission can hold contenders back, or several replicas sharing buckets through Redis, with admission off.
 - **Training.** An `MLTrainingJob` becomes a queued `batch/v1` Job admitted through [Kueue](https://kueue.sigs.k8s.io/); this project does not reimplement a scheduler.
-  With `distributed.maxRestarts` set, a failed distributed job is stopped whole, and a new attempt starts only after the old Job, Pods and Workload are gone and every node that held a rank is Ready or fenced.
-- **Operations.** `NodeHealth` taints a node on lost readiness and, opt-in with `--gpu-fault-source=dcgm`, on DCGM-reported Xid 79 or ECC DBE faults; `--gpu-fault-evict-workloads` also moves the node's Kueue workloads off it.
+  With `distributed.maxRestarts` set, a failed distributed job is stopped whole, and a new attempt starts only after the old Job, Pods and Workload are gone and every node that held a rank is Ready or recorded as fenced: an operator or the runner records in an annotation that the machine is already off, and the controller trusts that record; it does not fence machines itself.
+- **Operations.** `NodeHealth` taints a node on lost readiness and, opt-in with `--gpu-fault-source=dcgm`, on DCGM-reported Xid 79 or ECC DBE faults; `--gpu-fault-evict-workloads` also deactivates the Kueue Workloads of Job-owned GPU Pods on it, reactivating ordinary ones later while restartable distributed jobs follow the restart handoff; a GPU Pod with no Job owner, or whose Job has no Kueue Workload, is reported and left running.
   A per-tenant boundary bundle (RBAC, default-deny NetworkPolicy, Pod Security baseline, LimitRange) is rendered from one template for GitOps onboarding.
   Prometheus rules, dashboards and a [runbook](docs/runbook/OPERATOR_RUNBOOK.md) cover serving, and a CI script verifies a release and restores the last known good spec.
 
