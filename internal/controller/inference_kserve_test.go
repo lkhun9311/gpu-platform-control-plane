@@ -203,6 +203,26 @@ var _ = Describe("the KServe backend", func() {
 		Expect(res["limits"]).To(HaveKeyWithValue("memory", "2Gi"))
 	})
 
+	// Mutation that turns this red: write maxReplicas for zero replicas as well.
+	It("writes nothing more at zero replicas, where KServe's webhook drops maxReplicas", func() {
+		ns := newNS()
+		infd := stubInfD(ns)
+		infd.Spec.Replicas = 0
+		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
+		key := client.ObjectKeyFromObject(infd)
+		reconcileOnce(reconciler(), key)
+		isvc := getISVC(key)
+		minR, hasMin, _ := unstructured.NestedInt64(isvc.Object, "spec", "predictor", "minReplicas")
+		Expect(hasMin).To(BeTrue())
+		Expect(minR).To(BeZero())
+		// KServe v0.21.0 stores a zero maxReplicas as absent; envtest runs no webhook, so the spec stores it that way.
+		unstructured.RemoveNestedField(isvc.Object, "spec", "predictor", "maxReplicas")
+		Expect(k8sClient.Update(ctx, isvc)).To(Succeed())
+		before := getISVC(key).GetResourceVersion()
+		reconcileOnce(reconciler(), key)
+		Expect(getISVC(key).GetResourceVersion()).To(Equal(before), "every reconcile wrote back a maxReplicas KServe drops")
+	})
+
 	// Mutation that turns this red: drop delete(labels, kueueQueueLabel) in mutateInferenceService.
 	It("takes the queue label off when the policy stops charging the namespace", func() {
 		ns := newNS()

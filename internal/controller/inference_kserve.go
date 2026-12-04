@@ -211,7 +211,13 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 	}
 	// min equal to max with no autoscaler is a fixed count, so KServe never scales the engine to zero on its own.
 	pred["minReplicas"] = int64(infd.Spec.Replicas)
-	pred["maxReplicas"] = int64(infd.Spec.Replicas)
+	// KServe's webhook decodes maxReplicas into an int with omitempty, so a zero is stored as absent.
+	// Written back as zero it would differ from the stored copy on every reconcile, and with no autoscaler minReplicas alone sets the count.
+	if infd.Spec.Replicas > 0 {
+		pred["maxReplicas"] = int64(infd.Spec.Replicas)
+	} else {
+		delete(pred, "maxReplicas")
+	}
 	// The engine's template annotations reach the Pod, where engineInForce reads the admission it was rendered for.
 	if len(tpl.Annotations) > 0 {
 		ann := map[string]any{}
