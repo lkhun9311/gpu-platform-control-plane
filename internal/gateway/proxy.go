@@ -281,8 +281,8 @@ type statusRecorder struct {
 	//
 	// It is NOT time to first TOKEN.
 	// For a streaming response the status line and headers go out first, so this closes on the header flush.
-	// docs/02_CONTROL_PLANE_API.md:75 advertises ttftP95Ms, and nothing here measures it; what this
-	// supports is the weaker, true statement that nothing had reached the client before this instant.
+	// What this supports is the weaker, true statement that nothing had reached the client before this instant.
+	// The first event carrying generated content is timed by streamTiming, for time_to_first_content_seconds.
 	firstByteAt time.Time
 	// writeFailed records a body write or flush that returned an error, so settleFirstByte does not stamp a response the client never got.
 	writeFailed bool
