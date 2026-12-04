@@ -40,7 +40,20 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release == 'v0.27.1' && self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')) || (self.engine.vllm.experimental.release == 'v0.32.0' && self.image.endsWith('@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34')))",message="engine.vllm.experimental requires spec.image pinned to the digest reviewed for its release, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
+// +kubebuilder:validation:XValidation:rule="(has(self.backend) ? self.backend : 'Native') == (has(oldSelf.backend) ? oldSelf.backend : 'Native')",message="spec.backend cannot change: serve the model from a second InferenceDeployment on the other backend, then delete this one"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="backend KServe refuses admission.mode HoldCap: the cap is proven only on a Recreate rollout this controller writes, and KServe owns the rollout"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="backend KServe refuses replicasOwner External: KServe owns the predictor's autoscaler, and this controller pins it to spec.replicas"
 type InferenceDeploymentSpec struct {
+	// backend selects what renders the serving engine: Native or KServe.
+	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
+	// KServe renders a KServe InferenceService in Standard (raw Deployment) mode, and KServe owns the predictor Deployment, its rollout and its replicas.
+	// On either backend this controller keeps the tenant contract: the GPUQuotaPolicy queue label, the same-name Service the gateway routes to, and the status the gateway reads.
+	// It cannot change after create, because the two backends' children would serve behind the same Service during a switch.
+	// docs/20_KSERVE_BACKEND.md maps each field and says what KServe owns.
+	// +kubebuilder:validation:Enum=Native;KServe
+	// +optional
+	Backend string `json:"backend,omitempty"`
+
 	// model is the model to serve.
 	// +required
 	Model InferenceModel `json:"model"`
@@ -101,6 +114,12 @@ type InferenceDeploymentSpec struct {
 	// +optional
 	Routing *InferenceRouting `json:"routing,omitempty"`
 }
+
+// The serving backends spec.backend can name.
+const (
+	BackendNative = "Native"
+	BackendKServe = "KServe"
+)
 
 // The routing policies an InferenceDeployment can ask for.
 const (
@@ -297,6 +316,11 @@ type InferenceDeploymentStatus struct {
 	// +optional
 	Admission *InferenceAdmissionStatus `json:"admission,omitempty"`
 
+	// url is the in-cluster address KServe reports for the predictor, set only on the KServe backend.
+	// The gateway does not read it: it routes to the same-name Service on both backends.
+	// +optional
+	URL string `json:"url,omitempty"`
+
 	// conditions represent the current state of the InferenceDeployment resource.
 	//
 	// The status of each condition is one of True, False, or Unknown.
@@ -315,6 +339,8 @@ type InferenceDeploymentStatus struct {
 // The name is held to the Service's stricter rule at the CRD rather than left to the controller.
 // The API accepts any DNS-1123 subdomain for a custom resource, and a name like model.v1 would otherwise be admitted and then fail its Service create on every reconcile.
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be a DNS-1035 label (start with a lowercase letter, only lowercase letters, digits and '-', no dots, at most 63 characters) because the controller names the Service after it"
+// KServe names the predictor's Service <name>-predictor, and its own webhook does not check that this still fits a label.
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.backend) || self.spec.backend != 'KServe' || size(self.metadata.name) <= 53",message="backend KServe requires metadata.name of at most 53 characters, because KServe names the predictor Service <name>-predictor"
 
 // InferenceDeployment is the Schema for the inferencedeployments API
 type InferenceDeployment struct {
