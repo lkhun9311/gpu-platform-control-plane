@@ -116,11 +116,66 @@ Each run's raw files (`requests.jsonl`, `timeline.tsv`, `reconciler.log`, `pins.
 
 ## Lab: results
 
-Pending: filled in from the runs after this page is committed.
+Measured on 2026-12-04, with images built from commit 70c43738 (image IDs in each run's `pins.txt`).
+`pins.txt` reports `dirty 1` for each run, and that one path is the run's own output directory, created before the pins are written.
+Another session's workload shared the host, and the kind node was moved to CPUs 16-31 while runs were in progress; the stub engines sleep, so this bounds how far the decision times should be read, not the serving numbers.
+
+| Run | Requests | Broken | First scale-up decision | 4 replicas ready | Scale-down decision | Step requests over 1 s first-byte wait or broken |
+|---|---|---|---|---|---|---|
+| A step, first attempt `20261204T122551Z` | 856 | **1** | +2.9 s | +4.5 s | +73.2 s after the drop, 4→1 | 272 / 721 (0.377) |
+| A step `20261204T123252Z` | 856 | 0 | +3.0 s | +4.1 s | +73.2 s after the drop, 4→1 | 272 / 721 (0.377) |
+| B outage `20261204T123840Z` | 661 | 0 | +2.7 s | +6.0 s | +63.2 s after the metrics returned, 4→1 | 215 / 541 (0.397), first 90 s |
+| C control, 1 fixed replica `20261204T124429Z` | 781 | 338 | none | never | none | 717 / 721 (0.994) |
+| A without keep-alive, not registered `20261204T124947Z` | 856 | 0 | +2.9 s | +4.6 s | +63.1 s after the drop, 4→2, then 2→1 at +128.2 s | 130 / 721 (0.180) |
+
+Against the registered criteria:
+
+| Criterion | Result |
+|---|---|
+| A1 scale-up within 20 s | PASS: 3.0 s |
+| A2 scale-down between 60 s and 90 s after the drop | PASS: 73.2 s |
+| A3 zero broken streams | **FAIL on the first attempt, PASS on the second** |
+| A violation rate lower than C | PASS: 0.377 against 0.994 |
+| B1 replicas held through a 150 s outage | PASS: 4 throughout, no decision, reason `MetricsUnavailable` |
+| B3 zero broken streams | PASS |
+
+**The first A run broke one stream, and the cause was the stub, not the controller.**
+The request started 8.8 s after the 4→1 decision, inside the 10 s drain, on a keep-alive connection to a Pod already out of the endpoints, and it ended after 14 of 20 chunks with `unexpected EOF`.
+The stub's `main` returned as soon as `ListenAndServe` did, which is the moment `Shutdown` begins, so the process exited while `Shutdown` was still waiting for that stream.
+The fix waits for `Shutdown` to finish, and the rerun is a new run, not a replacement: both are kept.
+What it does show is codex's point below: a pooled connection can carry a new request into a Pod that is already draining.
+
+**The step violated the SLO for 38% of its requests even at four replicas, and the decision speed is not why.**
+Four replicas were ready 4 s after the step, yet violating requests start throughout the 120 s step, with a p95 first-byte wait of 11.4 s.
+The run without keep-alive, added after A and not registered, cuts the rate to 0.180 with a p95 of 4.1 s.
+So about half the violations come from connections opened to the first engine during the overload and then reused, which keeps sending it more than its share, since kube-proxy balances connections, not requests.
+The other half remain at four engines with random spreading and about 71% of the slots in use, under a ceiling of `maxReplicas: 4`.
+The gateway also pools keep-alive connections to the Service (`maxIdleConnsPerHost` in `internal/gateway/proxy.go`), so the first effect applies to it too, and adding engines does not by itself spread a step onto them.
+
+## Codex review
+
+`codex review --base origin/dev` (gpt-5.6-sol, high) returned three findings, and all three held up when checked against the code:
+
+| Finding | What was done |
+|---|---|
+| P1: the tenant bundle's default-deny blocks the manager from engine Pods, so every read would time out and the replicas would never move | `allow-manager-to-engines` in `config/tenant/bundle.yaml.tmpl`, rendered to both bundles, held to the manager's Pods and the `http` port; `hack/test/check-tenant-boundary.sh` passes |
+| P1: a preStop sleep does not stop new requests on a pooled connection, so a request accepted late in the drain gets less than `drainSeconds` | Not fixable in the controller: closing those connections needs the engine to answer `Connection: close` or the gateway to route by endpoint. Stated under Limits, and left as follow-up work |
+| P2: a bounds clamp during a metrics outage reported `ScalingActive=True` | The clamp still applies, and the condition now stays `False/MetricsUnavailable`; the unit test asserts it |
+
+The review was static; the tests and the lab runs above are separate.
 
 ## Tests and mutations
 
-Pending: filled in with the mutation runs.
+The rules are in one pure function, `decideReplicas`, so each rule has a unit test with an injected clock (`internal/controller/inference_autoscale_test.go`).
+The envtest specs (`inference_autoscale_envtest_test.go`) check the CRD's defaults and refusals against a real API server, and drive `Reconcile` with real ReplicaSet and Pod objects and a fake signal reader.
+None of them compiles without this change, because `spec.autoscaling` and `decideReplicas` do not exist before it.
+
+| Mutation | Caught by | Failure |
+|---|---|---|
+| M1: a failed reading returns `minReplicas` instead of the current count | `TestAutoscaleHoldsTheReplicasWhenTheEnginesCannotBeRead`, and the envtest spec "scales up on the queue, holds through a metrics outage…" | `replicas = 1, want the 3 it had`; envtest `Expected <int32>: 1 to equal <int32>: 4` |
+| M2: a scale-down goes to the latest reading instead of the highest in the window | `TestAutoscaleScalesDownOnlyAfterTheCooldownAndToTheHighestCountAskedFor` | `after the cooldown: replicas 1, want 2` |
+
+The gateway engine count and the WorkloadRun serving rule each carry a test that names the mutation it exists to catch.
 
 ## Limits
 
@@ -128,3 +183,6 @@ Pending: filled in with the mutation runs.
 - Load goes straight to the Service, not through the gateway; the gateway's own keep-alive pool and fallback were not in the path.
 - One node and CPU only: a real scale-up waits for a GPU node and minutes of weight loading, which the 15 s cooldown and the lab's seconds-long start say nothing about.
 - Scale-down picks Pods by the Deployment controller's own ranking; the controller does not steer it to the least busy engine.
+- The drain protects streams that start before the Pod leaves the endpoints. A request that arrives later on a pooled connection gets what is left of the sleep plus the 30 s shutdown margin, and only if the engine finishes in-flight requests on SIGTERM.
+- Keep-alive connections opened to one engine keep sending it more than its share after a scale-up (the lab measured 0.377 against 0.180 without keep-alive), so routing, not only replica count, decides how much a scale-up helps.
+- Engines are read one after another within a reconcile, so a hung engine costs up to 2 s of the single worker per Pod.
