@@ -113,9 +113,19 @@ class Owui:
             time.sleep(1)
         return last
 
-    def chat(self, model, messages, max_tokens=64, wait_s=90):
+    def streaming(self, aid):
+        """Whether the stored assistant message aid has content and is not done yet, which is a stream in progress."""
+        code, body = http("GET", f"{self.base}/api/v1/chats/?page=1", token=self.token)
+        for c in (json.loads(body) if code == 200 else [])[:5]:
+            code, cb = http("GET", f"{self.base}/api/v1/chats/{c['id']}", token=self.token)
+            m = (json.loads(cb)["chat"].get("history") or {}).get("messages", {}).get(aid) if code == 200 else None
+            if m and m.get("content") and not m.get("done"):
+                return True
+        return False
+
+    def chat(self, model, messages, max_tokens=64, wait_s=90, aid=None):
         """One new chat as the browser starts it; returns the HTTP status, the stored assistant message and its id."""
-        uid, aid = str(uuid.uuid4()), str(uuid.uuid4())
+        uid, aid = str(uuid.uuid4()), aid or str(uuid.uuid4())
         user = {"id": uid, "role": "user", "content": messages[-1]["content"]}
         body = {"model": model, "stream": True, "parent_id": None, "id": aid, "user_message": user,
                 "messages": messages, "params": {"max_tokens": max_tokens}, "max_tokens": max_tokens}
@@ -209,15 +219,25 @@ def main():
     # 5. Every engine Pod killed mid-stream: the gateway must record the stream as cut short by its upstream.
     before = metric(a.metrics, "gpuaas_gateway_responses_cut_short_total", 'cause="upstream_aborted"')
     killed = {}
+    kill_aid = str(uuid.uuid4())
+    # A real model can finish a short answer within seconds, so the prompt asks for 300 tokens of a long answer, about
+    # 9 s on an A10G, and the kill comes as soon as the stored reply shows content while not done, or at 3 s if Open WebUI
+    # stores nothing before the end.
+    # Whether the kill landed mid-stream is judged afterwards by the gateway's own upstream_aborted record, not by timing.
+    long_question = "Write a detailed, 600-word explanation of how an inference gateway schedules requests across GPU replicas."
 
     def kill_soon():
-        time.sleep(3.0)
+        start = time.time()
+        while time.time() - start < 3 and not ui.streaming(kill_aid):
+            time.sleep(0.25)
+        killed["after_s"] = round(time.time() - start, 1)
         killed["r"] = kubectl("-n", os.environ["NS"], "delete", "pod", "-l", os.environ.get("KILL_SELECTOR", "app in (stub-qwen-a,stub-qwen-b)"), "--grace-period=0", "--force", "--wait=false")
 
     t = threading.Thread(target=kill_soon)
     t.start()
-    code, m, aid = ui.chat(ma, [{"role": "user", "content": QUESTION}], max_tokens=300, wait_s=60)
+    code, m, aid = ui.chat(ma, [{"role": "user", "content": long_question}], max_tokens=300, wait_s=60, aid=kill_aid)
     t.join()
+    record["kill_after_s"] = killed.get("after_s")
     time.sleep(2)
     after = metric(a.metrics, "gpuaas_gateway_responses_cut_short_total", 'cause="upstream_aborted"')
     c, e = diag(a.gateway, key_a, f"owui-{aid}")

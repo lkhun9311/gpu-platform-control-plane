@@ -44,7 +44,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions, and TTL_MINUTES of at least 345, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions, and TTL_MINUTES of at least 350, and a passing Triton runtime check
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
@@ -193,10 +193,10 @@ case "$STUDY" in
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 12 * 1500 + WAIT_GPU_GONE + 300))
     ;;
   # The GPU case on the same two cards: node join, plugin, setup, the engines' first start, four routing cells of
-  # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the Triton and vLLM comparison (TRITON_BUDGET, 4,800 s)
+  # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the cards' release (RELEASE_BUDGET, 300 s), Triton (TRITON_BUDGET, 4,800 s)
   # and the scale-down.
   gpucase)
-    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 4800 + WAIT_GPU_GONE + 300))
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + WAIT_GPU_GONE + 300))
     ;;
   *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase)" ;;
 esac

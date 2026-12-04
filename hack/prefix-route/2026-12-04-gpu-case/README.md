@@ -154,3 +154,9 @@ That run used the earlier `user` correlation; the rerun with `gpuaas_correlation
 - Worst case: two g5.xlarge for 290 minutes, $11.96; the cluster for 350 minutes, $1.52; NAT data about 166.9 GB (adding the killed engines' model downloads), $9.85. **About $23.3**, under the $25 cap. An estimate, not a bill.
 
 **Gate attempts, 2026-12-04, third pass.** The Open WebUI kind rehearsal with `gpuaas_correlation_id` waited the full 30 minutes at the shared heavy-work gate and timed out with nothing started (exit 124); under the owner's rule the routing subset and the Triton runtime check were not attempted after it. No screenshot exists. No kind cluster or container of this case is left.
+
+**Amended after codex's eighth review (2026-12-04), before any purchase.**
+- Each phase now reserves only the budgets of the selected phases after it, and the cards' release before Triton has a budget of its own, 300 s, checked before the engines are deleted.
+- The kill scenario asks for a long answer and kills as soon as Open WebUI shows the reply streaming (at most 3 s); whether it landed mid-stream is judged by the gateway's `upstream_aborted` record.
+- Budget 17,400 s, so `TTL_MINUTES` at least 350; the plan buys with 355. GPU deadline 295 minutes.
+- Worst case: $12.17 for the cards, $1.54 for the cluster, $9.85 for NAT data: **about $23.6**, under the $25 cap.

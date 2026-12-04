@@ -26,6 +26,8 @@ PHASES="${GPUCASE_PHASES:-routing owui triton}"
 OWUI_BUDGET=1500
 # Triton: two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and 900 s of benchmarks.
 TRITON_BUDGET=4800
+# Releasing the cards before Triton: the routing engines' deletion and up to 300 s for their Pods to go.
+RELEASE_BUDGET=300
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
 OUT="$EXDIR/gpu-case"
 mkdir -p "$OUT"
@@ -35,6 +37,21 @@ git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt" 2>&1
 summary=()
 # Each phase sets this on any outcome short of complete, so the session never reports a partial case as done.
 failed=0
+
+# budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
+budget_after() {
+  local seen="" p total=0
+  for p in $PHASES; do
+    if [[ -n "$seen" ]]; then
+      case "$p" in
+        owui) total=$((total + OWUI_BUDGET)) ;;
+        triton) total=$((total + RELEASE_BUDGET + TRITON_BUDGET)) ;;
+      esac
+    fi
+    [[ "$p" == "$1" ]] && seen=1
+  done
+  echo "$total"
+}
 
 if [[ " $PHASES " == *" owui "* ]]; then
   CONTEXT="$CONTEXT" OUT="$OUT/owui" bash "$HERE/owui-eks.sh" prestart >>"$OUT/run.log" 2>&1 ||
@@ -46,7 +63,7 @@ for phase in $PHASES; do
     routing)
       log "routing: $CELLS"
       if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
-        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + TRITON_BUDGET + OWUI_BUDGET)) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
+        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
         >>"$OUT/run.log" 2>&1; then
         log "routing: the four cells ran"
       else
@@ -58,7 +75,7 @@ for phase in $PHASES; do
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
       ;;
     owui)
-      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - TRITON_BUDGET))
+      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))
       if (($(date +%s) + OWUI_BUDGET > end)); then
         summary+=("owui: not started, its ${OWUI_BUDGET}s budget no longer fits before the deadline")
         failed=1
@@ -72,6 +89,12 @@ for phase in $PHASES; do
       fi
       ;;
     triton)
+      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+      if (($(date +%s) + RELEASE_BUDGET + TRITON_BUDGET > end)); then
+        summary+=("triton: not started, its ${TRITON_BUDGET}s budget and the cards' release no longer fit before the deadline")
+        failed=1
+        continue
+      fi
       # The routing engines hold both cards until here.
       # A card still held by an engine would leave Triton unschedulable for its whole readiness wait, so this is checked.
       if ! k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true >>"$OUT/run.log" 2>&1; then
@@ -86,12 +109,6 @@ for phase in $PHASES; do
       done
       if [[ -z "$gone" ]]; then
         summary+=("triton: not started, the routing engines' Pods were still there after 300 s")
-        failed=1
-        continue
-      fi
-      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
-      if (($(date +%s) + TRITON_BUDGET > end)); then
-        summary+=("triton: not started, its ${TRITON_BUDGET}s budget no longer fits before the deadline")
         failed=1
         continue
       fi
