@@ -1,0 +1,16 @@
+NAMESPACE   NAME                                                QUEUE         PHASE     READY RANKS   AGE
+train-a     mltrainingjob.platform.lkhun9311.github.io/meta-a   gpu-train-a   Running                 11s
+
+NAMESPACE   NAME                                                          QUEUE         RESERVED IN   ADMITTED   FINISHED   AGE
+serve-a     workload.kueue.x-k8s.io/pod-private-b-78fbb868c-gwm7z-ec08e   gpu-serve-a   gpu-serve-a   True                  10m
+serve-a     workload.kueue.x-k8s.io/pod-shared-b-78879d6ffc-c8bxq-dcd72   gpu-serve-a   gpu-serve-a   True                  10m
+train-a     workload.kueue.x-k8s.io/job-meta-a-bea04                      gpu-train-a   gpu-train-a   True                  11s
+train-a     workload.kueue.x-k8s.io/pod-shared-a-b578c9c9-ss2hd-d0b13     gpu-train-a   gpu-train-a   True                  10m
+
+NAMESPACE   NAME                                    CLUSTERQUEUE   PENDING WORKLOADS   ADMITTED WORKLOADS
+serve-a     localqueue.kueue.x-k8s.io/gpu-serve-a   gpu-serve-a    0                   2
+train-a     localqueue.kueue.x-k8s.io/gpu-train-a   gpu-train-a    0                   2
+train-a     localqueue.kueue.x-k8s.io/to-serve-a    gpu-serve-a    0                   0
+
+NAMESPACE   NAME                            STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE     VOLUMEMODE
+serve-a     persistentvolumeclaim/state-b   Bound    pvc-bbbe10ae-9079-477c-90f5-5619266ad9a1   1Gi        RWO            standard       <unset>                 2m22s   Filesystem

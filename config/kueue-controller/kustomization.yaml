@@ -43,7 +43,7 @@ patches:
     patch: |-
       - op: add
         path: /spec/template/metadata/annotations/platform.lkhun9311.github.io~1kueue-config-sha256
-        value: 3703db20b8fee28a38ff8f481350a2ac290ad77399a2108ad1973410481d093e
+        value: 65632147cf8e9f9c7dbfc3ba4f7894a14d7bbbf09d9d8074b21d54a1e4091a27
   # Placement, on EKS only. Kueue copies a flavor's nodeLabels and tolerations into every Pod it admits on that
   # flavor, so a training Pod lands on a node of the gpu group and tolerates its taint, and BuildJob's template,
   # which the termination canary hashes, stays unchanged.

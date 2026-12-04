@@ -73,8 +73,14 @@ integrations:
 #    cpu: 0    # if you want to completely ignore cpu usage
 #    memory: 0 # ignore completely memory usage
 #    example.com/gpu: 100 # and you care only about GPUs usage
-#resources:
-#  excludeResourcePrefixes: []
+# Only nvidia.com/gpu is accounted.
+# The tenant bundle's LimitRange adds cpu, memory and ephemeral-storage requests to every Pod,
+# and a ClusterQueue that does not cover a requested resource refuses the workload.
+resources:
+  excludeResourcePrefixes:
+  - cpu
+  - memory
+  - ephemeral-storage
 #  quotaCheckStrategy: "BlockUndeclared"
 #  transformations:
 #  - input: nvidia.com/mig-4g.5gb
