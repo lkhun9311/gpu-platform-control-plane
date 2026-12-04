@@ -44,7 +44,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions, and TTL_MINUTES of at least 335, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions, and TTL_MINUTES of at least 345, and a passing Triton runtime check
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
@@ -193,10 +193,10 @@ case "$STUDY" in
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 12 * 1500 + WAIT_GPU_GONE + 300))
     ;;
   # The GPU case on the same two cards: node join, plugin, setup, the engines' first start, four routing cells of
-  # 1,500 s, the Triton and vLLM comparison (hack/eks-serve/gpu-case/run.sh's TRITON_BUDGET, 4,800 s), Open WebUI
-  # (900 s) and the scale-down.
+  # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the Triton and vLLM comparison (TRITON_BUDGET, 4,800 s)
+  # and the scale-down.
   gpucase)
-    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 4800 + 900 + WAIT_GPU_GONE + 300))
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 4800 + WAIT_GPU_GONE + 300))
     ;;
   *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase)" ;;
 esac
@@ -394,8 +394,12 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # passing record of that check for the image triton.sh pins.
   if [[ "$STUDY" == gpucase ]]; then
     TRITON_CHECK_FILE="${TRITON_CHECK_FILE:-hack/prefix-route/2026-12-04-gpu-case/triton-frontend-runtime.txt}"
-    triton_pin="$(grep -o 'tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton-frontend-check.sh 2>/dev/null | head -1 || true)"
-    [[ -n "$triton_pin" ]] || die "STUDY=gpucase cannot read the Triton pin from hack/eks-serve/gpu-case/triton-frontend-check.sh"
+    # The pin is the one the paid phase runs, and the check script must test that same image.
+    triton_pin="$(grep -o '^TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton.sh 2>/dev/null | head -1 || true)"
+    triton_pin="${triton_pin#TRITON_IMAGE=nvcr.io/nvidia/}"
+    [[ -n "$triton_pin" ]] || die "STUDY=gpucase cannot read TRITON_IMAGE from hack/eks-serve/gpu-case/triton.sh"
+    grep -qF "$triton_pin" hack/eks-serve/gpu-case/triton-frontend-check.sh 2>/dev/null ||
+      die "STUDY=gpucase: triton-frontend-check.sh does not test $triton_pin, the image triton.sh runs"
     if ! grep -qx 'result: PASS' "$TRITON_CHECK_FILE" 2>/dev/null || ! grep -qF "$triton_pin" "$TRITON_CHECK_FILE"; then
       die "STUDY=gpucase needs a passing Triton runtime check of $triton_pin in $TRITON_CHECK_FILE (hack/eks-serve/gpu-case/triton-frontend-check.sh)"
     fi

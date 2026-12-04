@@ -144,3 +144,13 @@ That run used the earlier `user` correlation; the rerun with `gpuaas_correlation
 - The session refuses `gpucase` unless a passing record of `triton-frontend-check.sh` for the pinned image exists (`triton-frontend-runtime.txt`); three offline cases show a missing, a failed and another image's record refused.
 - Triton is asked for its own served name, `qwen`; the tokenizer stays the Hugging Face id for both engines.
 - Worst case recomputed: two g5.xlarge for 280 minutes at $1.237, $11.55; the cluster for 340 minutes at $0.26, $1.47; NAT data for every download including both images on both nodes and the client image, about 154.5 GB at $0.059, $9.12. **About $22.1**, under the $25 cap. An estimate, not a bill.
+
+**Amended after codex's sixth review (2026-12-04), before any purchase.** This supersedes the numbers of the fifth.
+- The phases run routing, then Open WebUI, then Triton. Open WebUI uses the routing cells' engines, which are still up, so no engine starts for it, and its Pod is started before the routing cells, without a GPU.
+  Its budget, 1,500 s, covers the scenarios, up to 900 s for the killed engines to come back, and a 180 s hold for screenshots; every wait inside it is bounded by the phase's deadline.
+- Each phase starts only when its whole budget remains before the deadline.
+- The Triton gate reads the pin from `triton.sh`, the image the paid phase runs, and requires the check script to test that same image; `triton.sh` now pins the amd64 manifest the check tests.
+- Budget 17,100 s, so `TTL_MINUTES` at least 345; the plan buys with 350. GPU deadline: 290 minutes.
+- Worst case: two g5.xlarge for 290 minutes, $11.96; the cluster for 350 minutes, $1.52; NAT data about 166.9 GB (adding the killed engines' model downloads), $9.85. **About $23.3**, under the $25 cap. An estimate, not a bill.
+
+**Gate attempts, 2026-12-04, third pass.** The Open WebUI kind rehearsal with `gpuaas_correlation_id` waited the full 30 minutes at the shared heavy-work gate and timed out with nothing started (exit 124); under the owner's rule the routing subset and the Triton runtime check were not attempted after it. No screenshot exists. No kind cluster or container of this case is left.
