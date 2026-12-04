@@ -77,7 +77,7 @@ spec:
     spec:
       serviceAccountName: reconciler
       containers:
-      - {name: reconciler, image: $RECONCILER_IMAGE, imagePullPolicy: Never}
+      - {name: reconciler, image: $RECONCILER_IMAGE, imagePullPolicy: Never, args: [--zap-time-encoding=rfc3339nano]}
 ---
 apiVersion: v1
 kind: Pod

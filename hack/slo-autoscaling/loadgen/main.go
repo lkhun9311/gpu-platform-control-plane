@@ -34,9 +34,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -200,7 +202,10 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "idle":
-		select {}
+		// A bare select{} with no other goroutine is a deadlock the runtime aborts, so this waits on a signal instead.
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+		<-stop
 	case "run":
 		err = run(os.Args[2:])
 	case "admin":
