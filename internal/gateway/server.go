@@ -692,9 +692,16 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// It does not make the pool immune to a stale connection: once bytes are on the wire, Go refuses to replay a POST at all (see readRequestMeta).
 	r.GetBody = body
 	ut.model(meta.Model)
-	tr.correlate(meta.User)
+	tr.correlate(meta.Correlation)
 	// The factory reads from a buffer already in memory, so it has no failure mode and there is no error path to take here.
 	r.Body, _ = r.GetBody()
+	// The correlation field is the gateway's, so the engine never sees it, whether or not diagnostics are on.
+	if meta.HasCorrelation {
+		if err := stripCorrelation(r); err != nil {
+			s.fail(w, tenant, meta.Model, http.StatusBadRequest)
+			return
+		}
+	}
 	// The arrival record is synced before admission, so a request the gateway goes on to admit always has one.
 	// A record that cannot be written refuses the request: serving it would leave work the measurement cannot see.
 	began := time.Now()

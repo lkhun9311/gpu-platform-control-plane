@@ -9,12 +9,15 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
 // The diagnostics route lets a chat front end that holds only a tenant key read back what the gateway did with one request.
-// What must hold: the entry carries the gateway's own first-content stamp, it is found by the body's user field, and no
+// What must hold: the entry carries the gateway's own first-content stamp, it is found by the body's gpuaas_correlation_id, and no
 // tenant can read another's entry, by correlation id or by request id.
 var _ = Describe("request diagnostics", func() {
 	sse := func(w http.ResponseWriter, _ *http.Request) {
@@ -43,7 +46,7 @@ var _ = Describe("request diagnostics", func() {
 		Expect(s.EnableDiagnostics(16)).To(Succeed())
 
 		rr := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"user":"owui-1"}`))
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"gpuaas_correlation_id":"owui-1"}`))
 		Expect(rr.Code).To(Equal(http.StatusOK))
 		rid := rr.Header().Get("X-Request-Id")
 
@@ -72,7 +75,7 @@ var _ = Describe("request diagnostics", func() {
 		Expect(s.Client.Update(context.Background(), &sec)).To(Succeed())
 
 		rr := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"user":"owui-2"}`))
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"gpuaas_correlation_id":"owui-2"}`))
 		Expect(rr.Code).To(Equal(http.StatusOK))
 		rid := rr.Header().Get("X-Request-Id")
 
@@ -89,7 +92,7 @@ var _ = Describe("request diagnostics", func() {
 		defer upstream.Close()
 		s := newProxyServerWithBurst(upstream.URL, 600, 10)
 		rr := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"user":"owui-3"}`))
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"gpuaas_correlation_id":"owui-3"}`))
 		Expect(rr.Code).To(Equal(http.StatusOK))
 		code, _ := read(s, testKey, "owui-3")
 		Expect(code).To(Equal(http.StatusNotFound))
@@ -118,6 +121,83 @@ var _ = Describe("request diagnostics", func() {
 		s.Handler().ServeHTTP(rr, r)
 		Expect(rr.Code).To(Equal(http.StatusOK))
 		Expect(s.diagnostics.entries).To(BeEmpty())
+	})
+
+	It("strips the correlation field before the engine and passes the OpenAI user field through", func() {
+		var got map[string]json.RawMessage
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(json.NewDecoder(r.Body).Decode(&got)).To(Succeed())
+			sse(w, r)
+		}))
+		defer upstream.Close()
+		s := newProxyServerWithBurst(upstream.URL, 600, 10)
+		Expect(s.EnableDiagnostics(16)).To(Succeed())
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"user":"end-user-7","gpuaas_correlation_id":"owui-9"}`))
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		Expect(got).NotTo(HaveKey(CorrelationField))
+		Expect(string(got["user"])).To(Equal(`"end-user-7"`))
+		code, e := read(s, testKey, "owui-9")
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(e.Correlation).To(Equal("owui-9"))
+	})
+
+	It("strips the correlation field even when diagnostics are off", func() {
+		var got map[string]json.RawMessage
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(json.NewDecoder(r.Body).Decode(&got)).To(Succeed())
+			sse(w, r)
+		}))
+		defer upstream.Close()
+		s := newProxyServerWithBurst(upstream.URL, 600, 10)
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"gpuaas_correlation_id":"owui-10"}`))
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		Expect(got).NotTo(HaveKey(CorrelationField))
+	})
+
+	It("finds the newest finished request when a caller reuses its request id", func() {
+		upstream := httptest.NewServer(http.HandlerFunc(sse))
+		defer upstream.Close()
+		s := newProxyServerWithBurst(upstream.URL, 600, 10)
+		Expect(s.EnableDiagnostics(16)).To(Succeed())
+		for _, c := range []string{"first", "second"} {
+			r := authedRequest(`{"model":"` + testModel + `","stream":true,"gpuaas_correlation_id":"` + c + `"}`)
+			r.Header.Set("X-Request-Id", "reused-id")
+			rr := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rr, r)
+			Expect(rr.Code).To(Equal(http.StatusOK))
+		}
+		code, e := read(s, testKey, "reused-id")
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(e.Correlation).To(Equal("second"))
+	})
+
+	It("carries the request span's trace id when tracing is on, and none when it is off", func() {
+		upstream := httptest.NewServer(http.HandlerFunc(sse))
+		defer upstream.Close()
+		s := newProxyServerWithBurst(upstream.URL, 600, 10)
+		Expect(s.EnableDiagnostics(16)).To(Succeed())
+		spans := tracetest.NewSpanRecorder()
+		s.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"gpuaas_correlation_id":"traced"}`))
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		_, e := read(s, testKey, "traced")
+		var root string
+		for _, sp := range spans.Ended() {
+			if sp.Name() == spanRequest {
+				root = sp.SpanContext().TraceID().String()
+			}
+		}
+		Expect(root).NotTo(BeEmpty())
+		Expect(e.TraceID).To(Equal(root))
+
+		s.TracerProvider = noop.NewTracerProvider()
+		rr = httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(`{"model":"`+testModel+`","stream":true,"gpuaas_correlation_id":"untraced"}`))
+		_, e = read(s, testKey, "untraced")
+		Expect(e.TraceID).To(BeEmpty())
 	})
 
 	It("forgets the oldest entry once the ring is full", func() {

@@ -26,7 +26,7 @@ const maxDiagnosticsIDLen = 128
 // A field the request never reached is null rather than zero, so an unanswered request does not read as instant.
 type DiagnosticsEntry struct {
 	RequestID string `json:"requestId"`
-	// Correlation is the body's "user" field, which a chat front end can set from a filter that cannot set headers.
+	// Correlation is the body's CorrelationField, which a chat front end can set from a filter that cannot set headers.
 	Correlation   string `json:"correlation,omitempty"`
 	Tenant        string `json:"tenant"`
 	Status        int    `json:"status"`
@@ -97,7 +97,13 @@ func (d *diagnosticsRing) add(e DiagnosticsEntry) {
 	}
 }
 
+// stripCorrelation removes CorrelationField from the body the engine will receive and leaves every other field as it came.
+func stripCorrelation(r *http.Request) error {
+	return rewritePriority(r, func(f map[string]json.RawMessage) { delete(f, CorrelationField) })
+}
+
 // lookup finds the tenant's own entry by correlation id first, then by request id.
+// An id reused within the ring, by a caller that chose its own X-Request-Id or correlation id twice, finds the newest finished request.
 // An entry of another tenant is reported as absent, so the route cannot be used to learn that a request id exists.
 func (d *diagnosticsRing) lookup(tenant, id string) (DiagnosticsEntry, bool) {
 	d.mu.Lock()

@@ -219,7 +219,7 @@ func main() {
 			"latency an ordinary deployment has no reason to pay.")
 	flag.IntVar(&diagnosticsRequests, "diagnostics-requests", 0,
 		"keep the last N finished requests (routing decision, admission wait, gateway first content, trace id) readable by "+
-			"their own tenant at GET "+gateway.DiagnosticsPath+"{request id or body user field} on the user port. 0, the default, keeps none.")
+			"their own tenant at GET "+gateway.DiagnosticsPath+"{request id or body gpuaas_correlation_id} on the user port. 0, the default, keeps none.")
 	flag.StringVar(&usageLedgerPath, "usage-ledger-path", "",
 		"keep the per-tenant usage ledger (tokens served per request, from the engine's usage) in this SQLite file, "+
 			"and serve its hourly aggregate at /usage on the metrics port. Best-effort telemetry, not billing. "+
