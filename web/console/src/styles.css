@@ -1,0 +1,254 @@
+/* One stylesheet, system colours only: the scope excludes a theming system. */
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.app {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 16px 32px;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid GrayText;
+}
+
+h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+nav a {
+  display: inline-block;
+  padding: 8px 12px;
+  min-height: 44px;
+  border-radius: 6px;
+  color: LinkText;
+}
+
+nav a[aria-current="page"] {
+  font-weight: 700;
+  outline: 2px solid currentColor;
+}
+
+.token {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.token input {
+  min-width: 0;
+  width: 14rem;
+  max-width: 100%;
+}
+
+button,
+input {
+  font: inherit;
+  min-height: 36px;
+}
+
+:focus-visible {
+  outline: 3px solid Highlight;
+  outline-offset: 2px;
+}
+
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  border: 1px solid GrayText;
+  border-radius: 6px;
+  padding: 6px 12px;
+  margin: 8px 0;
+}
+
+.segmented label {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 36px;
+}
+
+.source {
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+
+.source-live {
+  border: 1px solid GrayText;
+}
+
+.source-mock {
+  border: 2px dashed #b45309;
+  background: color-mix(in srgb, #f59e0b 18%, Canvas);
+}
+
+.tag-mock {
+  font-weight: 700;
+  color: #b45309;
+}
+
+table.mock {
+  border: 2px dashed #b45309;
+}
+
+.updated {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.error,
+.warn {
+  border-left: 4px solid #dc2626;
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+
+.empty {
+  padding: 12px;
+  border: 1px dashed GrayText;
+  border-radius: 6px;
+}
+
+.mono {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  font-size: 0.85rem;
+  color: GrayText;
+}
+
+.ns {
+  color: GrayText;
+  font-weight: 400;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid color-mix(in srgb, GrayText 40%, transparent);
+  vertical-align: top;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.state {
+  font-weight: 600;
+}
+
+.state-degraded {
+  color: #dc2626;
+}
+
+.state-ready {
+  color: #15803d;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+
+.card {
+  border: 1px solid GrayText;
+  border-radius: 8px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.card h3 {
+  margin: 0 0 4px;
+}
+
+.quantiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 8px 0;
+}
+
+.quantiles dt {
+  font-size: 0.8rem;
+  color: GrayText;
+}
+
+.quantiles dd {
+  margin: 0;
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-cell {
+  width: 40%;
+}
+
+.bar {
+  display: block;
+  height: 10px;
+  background: LinkText;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* At phone width the header stacks, and wide tables scroll inside their own box so the page never scrolls sideways. */
+@media (max-width: 640px) {
+  header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
