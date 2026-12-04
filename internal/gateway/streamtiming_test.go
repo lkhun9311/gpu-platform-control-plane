@@ -35,8 +35,16 @@ type sseStep struct {
 
 // sseUpstream answers with the given status and content type and writes each step with a flush after it.
 func sseUpstream(code int, contentType string, steps []sseStep) *httptest.Server {
+	return sseUpstreamEncoded(code, contentType, "", steps)
+}
+
+// sseUpstreamEncoded is sseUpstream with a Content-Encoding header, when encoding is not empty.
+func sseUpstreamEncoded(code int, contentType, encoding string, steps []sseStep) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", contentType)
+		if encoding != "" {
+			w.Header().Set("Content-Encoding", encoding)
+		}
 		w.WriteHeader(code)
 		w.(http.Flusher).Flush()
 		for _, s := range steps {
@@ -164,8 +172,9 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 	})
 
 	DescribeTable("observe nothing for a response that is not a successful event stream",
-		func(code int, contentType string) {
-			up := sseUpstream(code, contentType, []sseStep{
+		func(code int, contentType, encoding string) {
+			// The body is plain text even when a Content-Encoding is declared, so only the header can keep it out.
+			up := sseUpstreamEncoded(code, contentType, encoding, []sseStep{
 				{0, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n"},
 				{0, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n"},
 			})
@@ -174,15 +183,21 @@ var _ = Describe("time_to_first_content_seconds and inter_chunk_gap_seconds", fu
 			firstN, _ := histSample(timeToFirstContent, testTenant, testModel)
 			gapN, _ := histSample(interChunkGap, testTenant, testModel)
 
-			s.Handler().ServeHTTP(httptest.NewRecorder(), authedRequest(`{"model":"`+testModel+`"}`))
+			req := authedRequest(`{"model":"` + testModel + `"}`)
+			if encoding != "" {
+				// The client asking for it is what makes Go's transport pass the encoded body through instead of decoding it itself.
+				req.Header.Set("Accept-Encoding", encoding)
+			}
+			s.Handler().ServeHTTP(httptest.NewRecorder(), req)
 
 			n, _ := histSample(timeToFirstContent, testTenant, testModel)
 			Expect(n).To(Equal(firstN))
 			n, _ = histSample(interChunkGap, testTenant, testModel)
 			Expect(n).To(Equal(gapN))
 		},
-		Entry("a non-streaming JSON completion", http.StatusOK, "application/json"),
-		Entry("an upstream error sent as an event stream", http.StatusInternalServerError, "text/event-stream"),
+		Entry("a non-streaming JSON completion", http.StatusOK, "application/json", ""),
+		Entry("an upstream error sent as an event stream", http.StatusInternalServerError, "text/event-stream", ""),
+		Entry("a content-encoded event stream", http.StatusOK, "text/event-stream", "gzip"),
 	)
 
 	It("observes nothing when every flush to the client fails", func() {

@@ -3,6 +3,7 @@ package gateway
 import (
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -157,8 +158,13 @@ func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
 //
 // A non-streaming JSON completion also holds a "content" key, so the content type is what keeps it out, not the body.
 // An upstream error is not a 2xx, so its body is never read as content even when it is an event stream.
+// A content-encoded stream is not timed at all, because its bytes are compressed and the scanner would find nothing or a false match in them.
+// That happens only when the client asked for compression and nothing else on the path removed its Accept-Encoding, and the series then leave the request out rather than mismeasure it.
 func (t *streamTiming) start(code int, h http.Header) {
 	if t == nil || code < 200 || code > 299 {
+		return
+	}
+	if ce := h.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
 		return
 	}
 	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
