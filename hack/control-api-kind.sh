@@ -111,8 +111,7 @@ run make docker-build IMG=controller:$TAG || die "operator image"
 run make docker-build-gateway GATEWAY_IMG=gateway:$TAG || die "gateway image"
 run make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG || die "benchharness image"
 run docker build -t control-api:$TAG services/control-api || die "control API image"
-run docker pull postgres:16-alpine || die "postgres image"
-for i in controller:$TAG gateway:$TAG benchharness:$TAG control-api:$TAG postgres:16-alpine; do
+for i in controller:$TAG gateway:$TAG benchharness:$TAG control-api:$TAG; do
   run kind load docker-image "$i" --name "$CLUSTER" || die "kind load $i"
 done
 
@@ -269,7 +268,10 @@ log "control API killed at $KILL_AT, Postgres at $PG_AT; health answered '$api_d
 wait "$STAGE_PID"
 stage_rc=$?
 log "stage exited $stage_rc"
-jq -s '{rows: length,
+# A load that died early leaves fewer rows than its trace scheduled, and every row it did write could still be a success.
+[ "$stage_rc" = 0 ] || die "capacityrun exited $stage_rc"
+scheduled=$(wc -l < "$REC/stage/trace.jsonl")
+jq -s --argjson scheduled "$scheduled" '{scheduled: $scheduled, rows: length,
   ok: map(select(.httpStatus == 200 and .disposition == "completed" and .streamTerminated == true)) | length,
   failed: map(select(.httpStatus != 200 or .disposition != "completed" or .streamTerminated != true)) | length,
   statuses: (group_by(.httpStatus) | map({key: (.[0].httpStatus | tostring), value: length}) | from_entries),
@@ -337,7 +339,7 @@ jq -n \
   | .replayDoubleCounted = (.replay.inserted)
   | .replayTotalsEqual = (.ledgerBeforeReplay == .ledgerAfterReplay)
   | .killFailedRequests = .killLoad.failed' | tee "$REC/result.json" | tee -a "$LOG"
-jq -e '.killFailedRequests == 0 and .killLoad.rows > 0 and .reconciledAfterRestart and .reconciledAfterReplay
+jq -e '.killFailedRequests == 0 and .killLoad.rows == .killLoad.scheduled and .killLoad.rows > 0 and .reconciledAfterRestart and .reconciledAfterReplay
   and .restartTotalsEqual and .replayDoubleCounted == 0 and .replayTotalsEqual
   and .propagation.failedRounds == 0' "$REC/result.json" >/dev/null \
   || die "a criterion is false: $(jq -c '{killFailedRequests, reconciledAfterRestart, reconciledAfterReplay, restartTotalsEqual, replayDoubleCounted, replayTotalsEqual}' "$REC/result.json")"
