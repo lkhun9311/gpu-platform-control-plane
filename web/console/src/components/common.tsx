@@ -3,7 +3,7 @@ import { ApiError } from "../api/client";
 import type { DataSource } from "../api/types";
 
 // SourceBadge names the origin of the numbers on a screen.
-// Mock data gets a banner role so assistive technology announces it, not only a colour.
+// Mock data gets a note role and the words MOCK DATA, so it is told apart by text and not only by colour.
 export function SourceBadge({ source }: { source: DataSource | undefined }) {
   if (!source) return null;
   if (source.kind === "mock") {
