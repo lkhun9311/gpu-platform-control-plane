@@ -136,4 +136,24 @@ class Filter:
         card = render_card(entry, tokens if isinstance(tokens, int) else None, self.valves.trace_url_template)
         if "Gateway diagnostics" not in (last.get("content") or ""):
             last["content"] = (last.get("content") or "") + "\n" + card
+            append_to_output(last, card)
         return body
+
+
+def append_to_output(message, text):
+    """Adds text to the message's structured output, which Open WebUI 0.13 renders in place of content when present.
+
+    The kind rehearsal showed the card stored in content and missing from the screen, because the reply also had output.
+    """
+    output = message.get("output")
+    if not isinstance(output, list):
+        return
+    for item in reversed(output):
+        if item.get("type") == "message" and isinstance(item.get("content"), list):
+            for part in reversed(item["content"]):
+                if part.get("type") == "output_text":
+                    part["text"] = (part.get("text") or "") + "\n" + text
+                    return
+            item["content"].append({"type": "output_text", "text": text})
+            return
+    output.append({"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": text}]})

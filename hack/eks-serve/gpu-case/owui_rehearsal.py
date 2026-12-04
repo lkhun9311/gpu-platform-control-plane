@@ -135,6 +135,15 @@ class Owui:
         return code, self.find(aid, time.time() + wait_s), aid
 
 
+def shown_text(m):
+    """The text Open WebUI renders for a stored reply: its output's text when it has output, else its content."""
+    output = m.get("output")
+    if isinstance(output, list) and output:
+        return "".join(p.get("text") or "" for item in output if item.get("type") == "message"
+                       for p in (item.get("content") or []) if p.get("type") == "output_text")
+    return m.get("content") or ""
+
+
 def error_text(m):
     e = m.get("error")
     if isinstance(e, dict):
@@ -162,7 +171,8 @@ def main():
 
     # 1. A streamed chat end to end, with the diagnostics card added by the filter's outlet.
     code, m, aid = ui.chat(ma, [{"role": "user", "content": QUESTION}], max_tokens=48)
-    content = m.get("content") or ""
+    # Open WebUI shows a reply's structured output when it has one, so the card is judged where the screen reads it.
+    content = shown_text(m)
     check("team-a chat answered through Open WebUI and the gateway", code == 200 and m.get("done") and not m.get("error"),
           f"HTTP {code}, done {m.get('done')}, error {error_text(m) or 'none'}")
     c, entry = diag(a.gateway, key_a, f"owui-{aid}")

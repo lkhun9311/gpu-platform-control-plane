@@ -54,6 +54,14 @@ class Card(unittest.TestCase):
         self.assertEqual(out["gpuaas_correlation_id"], "owui-abc")
         self.assertEqual(out["user"], "end-user")
 
+    def test_card_reaches_the_structured_output_the_screen_renders(self):
+        msg = {"content": "hi", "output": [{"type": "message", "content": [{"type": "output_text", "text": "hi"}]}]}
+        F.append_to_output(msg, "CARD")
+        self.assertEqual(msg["output"][0]["content"][0]["text"], "hi\nCARD")
+        plain = {"content": "hi"}
+        F.append_to_output(plain, "CARD")
+        self.assertNotIn("output", plain)
+
     def test_tenant_keys(self):
         self.assertEqual(F.tenant_keys("team-a=k1; team-b=k2;bad"), {"team-a": "k1", "team-b": "k2"})
 
