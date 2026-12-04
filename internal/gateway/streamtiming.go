@@ -16,6 +16,7 @@ import (
 // It excludes the role-only first chunk (content ""), a null content, a tool-call-only delta, a usage-only chunk and [DONE].
 // A "reasoning_content" key is a different key and does not count, so reasoning tokens are not content here.
 //
+// Only the value of a data field is lexed, because a comment line or another field is never part of the payload an SSE client builds.
 // It is a lexer, not a parser: it tracks JSON string boundaries and escapes, so a key name quoted inside a content value is not read as a key.
 // All of its state is fixed-size, so a chunk split anywhere, even inside a key or an escape, is scanned with no buffering and no allocation.
 // A raw line ending cannot occur inside a valid JSON string, so string state is reset at every line end and a malformed line cannot poison the next one.
@@ -31,7 +32,18 @@ type contentScanner struct {
 	// atLineStart and pendingCR carry line-ending state across chunks.
 	// An event ends at a blank line, and SSE lines end in CRLF, LF or CR, so a CRLF must count as one ending.
 	atLineStart, pendingCR bool
+	// field is how far the current line has matched "data:", fieldData once it has, and fieldSkip when it cannot.
+	// Its zero value is a line's start, so the first line of a stream is read like every other.
+	field int8
 }
+
+// dataPrefix is the field name, with its colon, whose value an SSE client hands on as the event's payload.
+const dataPrefix = "data:"
+
+const (
+	fieldData = int8(len(dataPrefix))
+	fieldSkip = int8(-1)
+)
 
 type scanStep uint8
 
@@ -60,11 +72,20 @@ func (s *contentScanner) scan(b []byte) int {
 				s.hasContent = false
 			}
 			s.atLineStart, s.pendingCR = true, ch == '\r'
-			s.inString, s.escaped, s.expect = false, false, stepNone
+			s.inString, s.escaped, s.expect, s.field = false, false, stepNone, 0
 			continue
 		}
 		s.atLineStart = false
-		s.lex(ch)
+		switch {
+		case s.field == fieldData:
+			s.lex(ch)
+		case s.field == fieldSkip:
+			// The rest of a comment or another field's line is not payload.
+		case ch == dataPrefix[s.field]:
+			s.field++
+		default:
+			s.field = fieldSkip
+		}
 	}
 	return done
 }

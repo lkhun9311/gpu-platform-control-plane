@@ -96,6 +96,9 @@ var _ = Describe("contentScanner", func() {
 		Entry("CRLF events", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\r\n\r\n", 2),
 		Entry("CR-only events", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\rdata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\r\r", 2),
 		Entry("an event never ended", "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n", 0),
+		Entry("content in a comment line", ": {\"choices\":[{\"delta\":{\"content\":\"ping\"}}]}\n\n", 0),
+		Entry("content in a field other than data", "id: {\"content\":\"x\"}\ndatum: {\"content\":\"x\"}\n\n", 0),
+		Entry("a data field with no space after its colon", "data:{\"choices\":[{\"text\":\"a\"}]}\n\n", 1),
 		Entry("a comment and an event field", ": ping\n\nevent: message\ndata: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n", 1),
 	)
 
