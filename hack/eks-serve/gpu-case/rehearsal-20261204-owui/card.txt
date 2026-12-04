@@ -1,0 +1,15 @@
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+<details>
+<summary>Gateway diagnostics</summary>
+
+| Request | | Timing | |
+|:--|:--|:--|:--|
+| Tenant | `team-a` | Gateway first content | 165 ms |
+| Replica | `qwen-a` | Admission wait | 0.0 ms |
+| Routing | Prefix affinity: new prefix, least busy replica | Output tokens | 48 |
+| Trace | not traced | Status | 200 |
+
+*Gateway first content is the time from the gateway receiving the request to it sending the first token on, measured at the gateway, not in your browser.*
+
+</details>
