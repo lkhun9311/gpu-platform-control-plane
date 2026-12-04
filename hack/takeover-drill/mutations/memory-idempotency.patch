@@ -1,0 +1,50 @@
+--- a/internal/controller/owned_child.go	2026-12-04 13:03:08.686425491 +0900
++++ b/internal/controller/owned_child.go	2026-12-04 13:03:08.693470125 +0900
+@@ -19,6 +19,7 @@
+ import (
+ 	"context"
+ 	"fmt"
++	"sync"
+ 
+ 	"k8s.io/apimachinery/pkg/api/equality"
+ 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+@@ -31,6 +32,8 @@
+ 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+ )
+ 
++var mutCreated sync.Map
++
+ // syncOwnedChild creates the child at key, or updates the one owner controls, deciding ownership on the copy it writes.
+ //
+ // controllerutil.CreateOrUpdate is not used because it reads the child again after any check made beforehand,
+@@ -58,13 +61,20 @@
+ ) (T, bool, error) {
+ 	var zero T
+ 	obj := newObj()
+-	err := c.Get(ctx, key, obj)
++	// MUTATION memory-idempotency: which child was created is remembered in this process, not found by its name.
++	memo := string(owner.GetUID()) + fmt.Sprintf("%T", obj)
++	var err error
++	if name, ok := mutCreated.Load(memo); ok {
++		err = c.Get(ctx, types.NamespacedName{Namespace: key.Namespace, Name: name.(string)}, obj)
++	} else {
++		err = apierrors.NewNotFound(schema.GroupResource{}, key.Name)
++	}
+ 	switch {
+ 	case apierrors.IsNotFound(err) && !mayCreate:
+ 		return zero, false, nil
+ 	case apierrors.IsNotFound(err):
+ 		fresh := newObj()
+-		fresh.SetName(key.Name)
++		fresh.SetGenerateName(key.Name + "-")
+ 		fresh.SetNamespace(key.Namespace)
+ 		mutate(fresh, true)
+ 		if err := controllerutil.SetControllerReference(owner, fresh, scheme); err != nil {
+@@ -77,6 +87,7 @@
+ 			}
+ 			return zero, false, err
+ 		}
++		mutCreated.Store(memo, fresh.GetName())
+ 		drillCrashAfterCreate(ctx, c, owner, fresh)
+ 		return fresh, false, nil
+ 	case err != nil:

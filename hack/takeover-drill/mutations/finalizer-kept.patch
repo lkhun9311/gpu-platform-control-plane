@@ -1,0 +1,11 @@
+--- a/internal/controller/mltrainingjob_controller.go	2026-12-04 13:13:58.859354178 +0900
++++ b/internal/controller/mltrainingjob_controller.go	2026-12-04 13:13:58.866101391 +0900
+@@ -90,7 +90,7 @@
+ 					return ctrl.Result{RequeueAfter: stopPoll}, nil
+ 				}
+ 			}
+-			controllerutil.RemoveFinalizer(&mltj, mlTrainingJobFinalizer)
++			// MUTATION finalizer-kept: the finalizer is never removed, so a deleted job stays.
+ 			if err := r.Update(ctx, &mltj); err != nil {
+ 				return ctrl.Result{}, fmt.Errorf("remove finalizer from mltrainingjob %s: %w", mltj.Name, err)
+ 			}

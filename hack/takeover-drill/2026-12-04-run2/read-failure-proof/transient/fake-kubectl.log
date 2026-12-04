@@ -1,0 +1,2 @@
+fake-kubectl: failed read 3 of mltj-job-1: kubectl --context kind-takeover-drill --request-timeout=10s -n drill get mltrainingjob mltj-job-1 -o json
+fake-kubectl: failed read 3 of mut-status-only-by-creator-1: kubectl --context kind-takeover-drill --request-timeout=10s -n drill get inferencedeployment mut-status-only-by-creator-1 -o json

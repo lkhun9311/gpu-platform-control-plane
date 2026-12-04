@@ -1,0 +1,14 @@
+--- a/internal/controller/mltrainingjob_controller.go	2026-12-04 13:13:58.870419313 +0900
++++ b/internal/controller/mltrainingjob_controller.go	2026-12-04 13:13:58.877754777 +0900
+@@ -189,6 +189,11 @@
+ 	if mltj.Spec.Distributed != nil && job.Status.Ready != nil {
+ 		readyRanks = new(*job.Status.Ready)
+ 	}
++	// MUTATION status-only-by-creator: only the pass that created the Job initialises status, so a leader that
++	// finds the Job already there with no status recorded leaves it that way.
++	if jobExists && mltj.Status.Phase == "" {
++		return ctrl.Result{}, nil
++	}
+ 	if err := r.setMLTJPhase(ctx, &mltj, phase, cond, admittedAt, readyRanks, rendezvous); err != nil {
+ 		return ctrl.Result{}, err
+ 	}

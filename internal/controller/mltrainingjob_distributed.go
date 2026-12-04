@@ -190,6 +190,7 @@ func (r *MLTrainingJobReconciler) ensureRendezvousServiceFor(
 			}
 			return false, nil, fmt.Errorf("create rendezvous service %s: %w", key, err)
 		}
+		drillCrashAfterCreate(ctx, r.Client, mltj, desired)
 		return true, rendezvousCondition(metav1.ConditionTrue, mltjReasonServiceReady, ""), nil
 	case err != nil:
 		return false, nil, fmt.Errorf("get rendezvous service %s: %w", key, err)

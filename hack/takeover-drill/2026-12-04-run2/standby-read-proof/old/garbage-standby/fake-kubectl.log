@@ -1,0 +1,1 @@
+fake-kubectl: garbage after list 1 of manager pods: kubectl --context kind-takeover-drill -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json

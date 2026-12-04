@@ -1,0 +1,362 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  data:
+    child: drill/mltj-job-2
+    childUID: 802325f1-d309-476b-b5b8-6c513ff06890
+    crashedAt: "2026-12-04T05:40:11.552305832Z"
+    owner: drill/mltj-job-2
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-p8l8d
+    point: create-job
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:40:11Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-041827b8-8a25-4c27-934e-46e02f51f70f-create-job
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "728"
+    uid: 4bcd5ac7-ce58-41c4-b10c-231092eb02e6
+- apiVersion: v1
+  data:
+    child: drill/mltj-restart-1
+    childUID: a62d0285-df7d-4c07-83dd-7c75503939bc
+    crashedAt: "2026-12-04T05:42:57.716879005Z"
+    owner: drill/mltj-restart-1
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-hb8t4
+    point: create-job-attempt-1
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:42:57Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-1a1f2b6d-a60d-4ba2-a5e3-face576ab765-create-job-attempt-1
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "1452"
+    uid: ddff8f43-dd22-40fa-8cfd-e8a541ccc685
+- apiVersion: v1
+  data:
+    child: drill/mltj-restart-1
+    childUID: baa69749-f08f-4819-80a4-09ed7bc927e0
+    crashedAt: "2026-12-04T05:43:35.302204732Z"
+    owner: drill/mltj-restart-1
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-2lrqz
+    point: create-job-attempt-2
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:43:35Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-1a1f2b6d-a60d-4ba2-a5e3-face576ab765-create-job-attempt-2
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "1652"
+    uid: c6dd7c64-43ff-483c-95d7-2f1332be4496
+- apiVersion: v1
+  data:
+    child: drill/mltj-rdzv-2-ddp
+    childUID: 365a5f2b-c130-41bf-8bec-08f8905c71c4
+    crashedAt: "2026-12-04T05:41:51.752166788Z"
+    owner: drill/mltj-rdzv-2
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-6nkrv
+    point: create-service
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:41:51Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-30352bf9-300f-4414-b961-094169219f50-create-service
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "1142"
+    uid: 7df12196-4f27-407b-a478-fecbe980ccbe
+- apiVersion: v1
+  data:
+    child: drill/infd-deployment-1
+    childUID: 79c896d8-62d0-4963-becc-1caa58cd4618
+    crashedAt: "2026-12-04T05:46:18.388898343Z"
+    owner: drill/infd-deployment-1
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-lmn6b
+    point: create-deployment
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:46:18Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-329e1559-a164-4bd6-92b3-ad5e8d107b60-create-deployment
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2498"
+    uid: 24719541-93db-4204-8768-0643580f5b41
+- apiVersion: v1
+  data:
+    child: drill/mut-finalizer-kept-1
+    childUID: 4304e6d0-5575-4ff9-804c-f87c90a3508e
+    crashedAt: "2026-12-04T05:57:18.992404427Z"
+    owner: drill/mut-finalizer-kept-1
+    pod: gpu-platform-control-plane-controller-manager-cd74cb675-bgghq
+    point: create-job
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:57:18Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-45477dee-49a7-4d5f-b897-586ebce74772-create-job
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "4589"
+    uid: c17fd523-054a-4c49-90b2-172efc0b24a3
+- apiVersion: v1
+  data:
+    child: drill/mltj-job-1
+    childUID: ca331dc5-07c6-4b49-be58-b04ca9944da1
+    crashedAt: "2026-12-04T05:39:36.914261156Z"
+    owner: drill/mltj-job-1
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-wm5s9
+    point: create-job
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:39:36Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-5a57d044-6b28-484f-97b8-1b4a67e6fa85-create-job
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "598"
+    uid: 12c4cfcd-12c6-4d4c-a318-a84678498e6f
+- apiVersion: v1
+  data:
+    child: drill/mltj-restart-2
+    childUID: 90304fca-4e54-4ccd-bcc7-27aa58b3232d
+    crashedAt: "2026-12-04T05:43:58.27797985Z"
+    owner: drill/mltj-restart-2
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-2lrqz
+    point: create-job-attempt-1
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:43:58Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-5fdaa815-5c74-4a64-b9ae-b34c30959da4-create-job-attempt-1
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "1770"
+    uid: 1e6c2784-c4b2-4678-aeb3-5c19b1530725
+- apiVersion: v1
+  data:
+    child: drill/mltj-restart-2
+    childUID: 57a2ac2d-ca71-4105-9f25-0432245254c7
+    crashedAt: "2026-12-04T05:44:37.506226664Z"
+    owner: drill/mltj-restart-2
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-kvfxg
+    point: create-job-attempt-2
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:44:37Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-5fdaa815-5c74-4a64-b9ae-b34c30959da4-create-job-attempt-2
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "1985"
+    uid: dc49d649-d752-4e3c-b6dc-a58c3f45440c
+- apiVersion: v1
+  data:
+    child: drill/mut-memory-idempotency-1-fb54z
+    childUID: 049b32b9-7afa-40fb-b758-2222942a7fa1
+    crashedAt: "2026-12-04T05:49:37.842713572Z"
+    owner: drill/mut-memory-idempotency-1
+    pod: gpu-platform-control-plane-controller-manager-c664484ff-b4ff6
+    point: create-deployment
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:49:37Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-80ce5e30-ad9e-459d-b96e-71d572126fe0-create-deployment
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "3348"
+    uid: 19931a0d-c6c0-417e-b1e8-4688fe22621d
+- apiVersion: v1
+  data:
+    child: drill/mut-status-only-by-creator-1
+    childUID: 18a66326-b48a-4856-b783-cacd02136907
+    crashedAt: "2026-12-04T05:51:07.077628071Z"
+    owner: drill/mut-status-only-by-creator-1
+    pod: gpu-platform-control-plane-controller-manager-85767b6bd6-zgjl7
+    point: create-job
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:51:07Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-8dac662c-cbef-4470-bc6c-f1a021cd2730-create-job
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "3736"
+    uid: 648cc26b-20c6-4cbc-893b-cb77bda835e3
+- apiVersion: v1
+  data:
+    child: drill/infd-service-3
+    childUID: 0021175b-e7ac-4afa-adf4-5d2fce3a045b
+    crashedAt: "2026-12-04T05:48:34.728848752Z"
+    owner: drill/infd-service-3
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-xvl4w
+    point: create-service
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:48:34Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-8f21ceb6-a425-4d82-b6da-5b78133461d7-create-service
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "3117"
+    uid: d4a9ef27-23b4-4065-bf1b-274d35208e44
+- apiVersion: v1
+  data:
+    child: drill/mltj-job-3
+    childUID: 3616376a-e92a-49d2-ab1f-68bf391705a8
+    crashedAt: "2026-12-04T05:40:45.620891609Z"
+    owner: drill/mltj-job-3
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-s6jk8
+    point: create-job
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:40:45Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-991668bb-434c-4471-ac57-016b88d4054c-create-job
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "860"
+    uid: fe05f0a4-f76e-4317-bae4-20d548b0ba50
+- apiVersion: v1
+  data:
+    child: drill/infd-service-1
+    childUID: bcb7cec5-5ef9-44dc-90bf-3316753c5592
+    crashedAt: "2026-12-04T05:47:36.477595025Z"
+    owner: drill/infd-service-1
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-lt5ht
+    point: create-service
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:47:36Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-a080a381-05b8-4431-bc97-2f7bb72f1820-create-service
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2850"
+    uid: 1050ad88-5d87-420c-87e3-d69a9a9cbdaa
+- apiVersion: v1
+  data:
+    child: drill/mltj-rdzv-3-ddp
+    childUID: 94411d57-5276-4a57-b24f-02bfcdd62900
+    crashedAt: "2026-12-04T05:42:25.852240577Z"
+    owner: drill/mltj-rdzv-3
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-wtlqc
+    point: create-service
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:42:25Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-bb223437-a74f-421b-ae93-e297f0361fec-create-service
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "1295"
+    uid: fbc2e1d4-7ef9-4bd9-8623-eec4840d654c
+- apiVersion: v1
+  data:
+    child: drill/mltj-restart-3
+    childUID: 3f1a1619-2b4f-486d-b637-eb98a53e3659
+    crashedAt: "2026-12-04T05:45:02.971298608Z"
+    owner: drill/mltj-restart-3
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-kvfxg
+    point: create-job-attempt-1
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:45:02Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-c1e4912c-7f8e-47f7-995f-0ef532e95501-create-job-attempt-1
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2113"
+    uid: 2e239444-8c33-465c-8299-bf30b30ac615
+- apiVersion: v1
+  data:
+    child: drill/mltj-restart-3
+    childUID: eb7c3f66-4db7-46ca-9eed-81eddd7f592c
+    crashedAt: "2026-12-04T05:45:41.52234701Z"
+    owner: drill/mltj-restart-3
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-7swxz
+    point: create-job-attempt-2
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:45:41Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-c1e4912c-7f8e-47f7-995f-0ef532e95501-create-job-attempt-2
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2325"
+    uid: 05bbbc44-60bf-45d1-b5c6-238d83e332e0
+- apiVersion: v1
+  data:
+    child: drill/infd-deployment-3
+    childUID: 4095afb3-3222-4f08-85f1-9a8dba0b95a3
+    crashedAt: "2026-12-04T05:47:15.619635759Z"
+    owner: drill/infd-deployment-3
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-lt5ht
+    point: create-deployment
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:47:15Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-c4bb8ed2-f7a5-4d53-b7c4-f4d9ea0c7402-create-deployment
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2757"
+    uid: eef9ea92-8ce3-4b8c-b174-03688e8a9614
+- apiVersion: v1
+  data:
+    child: drill/mltj-rdzv-1-ddp
+    childUID: 05b3e13e-dd6e-4299-83f2-bd795ba8c818
+    crashedAt: "2026-12-04T05:41:19.639205327Z"
+    owner: drill/mltj-rdzv-1
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-vcgrz
+    point: create-service
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:41:19Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-e887dfd4-1e4a-44f2-9158-677e65437771-create-service
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "988"
+    uid: 561de10f-d2df-497a-bd53-7ec3ddbd2de5
+- apiVersion: v1
+  data:
+    child: drill/infd-deployment-2
+    childUID: 7a090b2c-afea-4b9c-9af8-0a288c0f7e7a
+    crashedAt: "2026-12-04T05:46:48.310300708Z"
+    owner: drill/infd-deployment-2
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-m9ztq
+    point: create-deployment
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:46:48Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-f854f81d-eac9-46e0-8109-2f643971cd8e-create-deployment
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2628"
+    uid: 6df2e8e8-1480-4416-943b-73d019f6d0fb
+- apiVersion: v1
+  data:
+    child: drill/infd-service-2
+    childUID: 1fd10029-460f-474c-b787-5bf368b7aafb
+    crashedAt: "2026-12-04T05:48:05.677316729Z"
+    owner: drill/infd-service-2
+    pod: gpu-platform-control-plane-controller-manager-65b654476d-thdrd
+    point: create-service
+  kind: ConfigMap
+  metadata:
+    creationTimestamp: "2026-12-04T05:48:05Z"
+    labels:
+      takeover-drill.lkhun9311.github.io/fuse: "true"
+    name: fuse-fc155c08-418d-414d-bd54-9cb129d84b6f-create-service
+    namespace: gpu-platform-control-plane-system
+    resourceVersion: "2980"
+    uid: 50e4dad0-2a4f-4190-b321-ade9400effd9
+kind: List
+metadata:
+  resourceVersion: ""

@@ -1,0 +1,66 @@
+{
+    "apiVersion": "platform.lkhun9311.github.io/v1",
+    "kind": "MLTrainingJob",
+    "metadata": {
+        "annotations": {
+            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"MLTrainingJob\",\"metadata\":{\"annotations\":{\"takeover-drill.lkhun9311.github.io/crash-after\":\"create-service\"},\"name\":\"mltj-rdzv-1\",\"namespace\":\"drill\"},\"spec\":{\"command\":[\"sh\",\"-c\",\"echo rank $RANK\"],\"distributed\":{\"worldSize\":2},\"gpuCount\":0,\"image\":\"takeover-drill-busybox:1.37.0\",\"queue\":\"drill\"}}\n",
+            "takeover-drill.lkhun9311.github.io/crash-after": "create-service"
+        },
+        "creationTimestamp": "2026-12-04T05:41:19Z",
+        "finalizers": [
+            "mltrainingjob.platform.lkhun9311.github.io/finalizer"
+        ],
+        "generation": 1,
+        "name": "mltj-rdzv-1",
+        "namespace": "drill",
+        "resourceVersion": "1071",
+        "uid": "e887dfd4-1e4a-44f2-9158-677e65437771"
+    },
+    "spec": {
+        "command": [
+            "sh",
+            "-c",
+            "echo rank $RANK"
+        ],
+        "completions": 1,
+        "distributed": {
+            "maxRestarts": 0,
+            "worldSize": 2
+        },
+        "gpuCount": 0,
+        "image": "takeover-drill-busybox:1.37.0",
+        "parallelism": 1,
+        "queue": "drill"
+    },
+    "status": {
+        "conditions": [
+            {
+                "lastTransitionTime": "2026-12-04T05:41:37Z",
+                "message": "",
+                "observedGeneration": 1,
+                "reason": "JobComplete",
+                "status": "True",
+                "type": "Admitted"
+            },
+            {
+                "lastTransitionTime": "2026-12-04T05:41:34Z",
+                "message": "",
+                "observedGeneration": 1,
+                "reason": "ServiceOwned",
+                "status": "True",
+                "type": "RendezvousService"
+            },
+            {
+                "lastTransitionTime": "2026-12-04T05:41:37Z",
+                "message": "this job reached a terminal phase without this controller ever seeing a ready Pod, so the running end of the window was never observed; the phase reads .status.ready, which a Pod behind a failing readiness probe never satisfies and a short-lived Pod can pass through between two reconciles",
+                "reason": "RunningNotObserved",
+                "status": "False",
+                "type": "AdmitToRunningObserved"
+            }
+        ],
+        "lastTransitionTime": "2026-12-04T05:41:37Z",
+        "observedGeneration": 1,
+        "phase": "Succeeded",
+        "readyRanks": 0
+    }
+}
