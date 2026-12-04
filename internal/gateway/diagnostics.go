@@ -15,8 +15,9 @@ const DiagnosticsPath = "/v1/gpuaas/requests/"
 // maxDiagnosticsEntries bounds the ring, so the memory a burst can pin is fixed whatever the request rate.
 const maxDiagnosticsEntries = 100000
 
-// maxCorrelationLen bounds the caller-chosen correlation id the ring indexes, so one request cannot pin a large key.
-const maxCorrelationLen = 128
+// maxDiagnosticsIDLen bounds the caller-chosen ids the ring keeps, the request id and the correlation id alike.
+// Both can come from the caller, so without it an entry-count bound would not bound memory.
+const maxDiagnosticsIDLen = 128
 
 // DiagnosticsEntry is what the gateway knows about one finished request, as the diagnostics route returns it.
 //
@@ -42,7 +43,8 @@ type DiagnosticsEntry struct {
 	EndedUnixNanos  int64    `json:"endedUnixNanos"`
 }
 
-// diagnosticsRing keeps the last finished requests, indexed by request id and by tenant-scoped correlation id.
+// diagnosticsRing keeps the last finished requests, indexed by tenant-scoped request id and correlation id.
+// A request id is tenant-scoped too, because a caller may choose its own and two tenants may choose the same one.
 type diagnosticsRing struct {
 	mu      sync.Mutex
 	size    int
@@ -66,7 +68,7 @@ func (s *Server) EnableDiagnostics(size int) error {
 	return nil
 }
 
-// corrKey scopes a correlation id to its tenant, so one tenant's id can never find another's entry.
+// corrKey scopes an id to its tenant, so one tenant's id can never find or displace another's entry.
 func corrKey(tenant, corr string) string { return tenant + "\x00" + corr }
 
 func (d *diagnosticsRing) add(e DiagnosticsEntry) {
@@ -80,8 +82,8 @@ func (d *diagnosticsRing) add(e DiagnosticsEntry) {
 		slot = d.next
 		old := d.entries[slot]
 		// An index entry is removed only when it still points at the slot being overwritten, since a later request may have reused the id.
-		if d.byID[old.RequestID] == slot {
-			delete(d.byID, old.RequestID)
+		if d.byID[corrKey(old.Tenant, old.RequestID)] == slot {
+			delete(d.byID, corrKey(old.Tenant, old.RequestID))
 		}
 		if old.Correlation != "" && d.byCorr[corrKey(old.Tenant, old.Correlation)] == slot {
 			delete(d.byCorr, corrKey(old.Tenant, old.Correlation))
@@ -89,7 +91,7 @@ func (d *diagnosticsRing) add(e DiagnosticsEntry) {
 		d.entries[slot] = e
 	}
 	d.next = (slot + 1) % d.size
-	d.byID[e.RequestID] = slot
+	d.byID[corrKey(e.Tenant, e.RequestID)] = slot
 	if e.Correlation != "" {
 		d.byCorr[corrKey(e.Tenant, e.Correlation)] = slot
 	}
@@ -103,7 +105,7 @@ func (d *diagnosticsRing) lookup(tenant, id string) (DiagnosticsEntry, bool) {
 	if slot, ok := d.byCorr[corrKey(tenant, id)]; ok {
 		return d.entries[slot], true
 	}
-	if slot, ok := d.byID[id]; ok && d.entries[slot].Tenant == tenant {
+	if slot, ok := d.byID[corrKey(tenant, id)]; ok {
 		return d.entries[slot], true
 	}
 	return DiagnosticsEntry{}, false

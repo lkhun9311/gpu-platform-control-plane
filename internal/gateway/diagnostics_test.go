@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -92,6 +93,31 @@ var _ = Describe("request diagnostics", func() {
 		Expect(rr.Code).To(Equal(http.StatusOK))
 		code, _ := read(s, testKey, "owui-3")
 		Expect(code).To(Equal(http.StatusNotFound))
+	})
+
+	It("keeps two tenants' entries apart when they chose the same request id", func() {
+		d := &diagnosticsRing{size: 4, byID: map[string]int{}, byCorr: map[string]int{}}
+		d.add(DiagnosticsEntry{RequestID: "same", Tenant: "t1"})
+		d.add(DiagnosticsEntry{RequestID: "same", Tenant: "t2"})
+		e, ok := d.lookup("t1", "same")
+		Expect(ok).To(BeTrue())
+		Expect(e.Tenant).To(Equal("t1"))
+		e, ok = d.lookup("t2", "same")
+		Expect(ok).To(BeTrue())
+		Expect(e.Tenant).To(Equal("t2"))
+	})
+
+	It("does not keep a request whose caller-chosen id is over the bound", func() {
+		upstream := httptest.NewServer(http.HandlerFunc(sse))
+		defer upstream.Close()
+		s := newProxyServerWithBurst(upstream.URL, 600, 10)
+		Expect(s.EnableDiagnostics(16)).To(Succeed())
+		r := authedRequest(`{"model":"` + testModel + `","stream":true}`)
+		r.Header.Set("X-Request-Id", strings.Repeat("x", maxDiagnosticsIDLen+1))
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, r)
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		Expect(s.diagnostics.entries).To(BeEmpty())
 	})
 
 	It("forgets the oldest entry once the ring is full", func() {

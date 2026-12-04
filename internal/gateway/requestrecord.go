@@ -198,7 +198,7 @@ func (tr *requestTrace) traceOf(span trace.Span) {
 
 // correlate keeps the caller's correlation id, cut to a bound so a long one cannot pin memory in the ring.
 func (tr *requestTrace) correlate(id string) {
-	if tr != nil && tr.diag != nil && id != "" && len(id) <= maxCorrelationLen {
+	if tr != nil && tr.diag != nil && id != "" && len(id) <= maxDiagnosticsIDLen {
 		tr.correlation = id
 	}
 }
@@ -353,8 +353,9 @@ func (tr *requestTrace) finish() {
 	if tr.rec != nil {
 		_ = tr.rec.done(l)
 	}
-	if tr.diag != nil && l.RequestID != "" && l.Tenant != "" {
+	if tr.diag != nil && l.RequestID != "" && len(l.RequestID) <= maxDiagnosticsIDLen && l.Tenant != "" {
 		// Only an authenticated request is kept, since an entry is found by its tenant.
+		// A caller-chosen request id over the bound is not kept at all, so the ring's memory stays bounded.
 		tr.diag.add(tr.diagnosticsEntry(l, tr.status.Header()))
 	}
 }
