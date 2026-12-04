@@ -100,6 +100,25 @@ class UsageLedgerTest extends PostgresTest {
         assertThat(a.duplicates()).isEqualTo(1);
         assertThat(ledger.totals("conf-t", T0.minusHours(1), T0.plusHours(1)).outputTokens()).isEqualTo(20);
         assertThat(ledger.conflicts(source)).isEqualTo(1);
+
+        // Only the end time moved, which would move the row between reconciliation windows.
+        GatewayLedger.Row moved = new GatewayLedger.Row(1, first.entryId(), first.requestId(), first.tenant(),
+                first.model(), first.status(), first.outcome(), first.cutShort(), first.accuracy(), 10, 20, 0, null,
+                "", first.startedAt(), T0.plusHours(3).toString());
+        assertThat(ledger.append(source, "L", List.of(moved)).conflicts()).isEqualTo(1);
+    }
+
+    /** A replay of a row with nanosecond times, as the gateway writes them, is a duplicate and not a conflict. */
+    @Test
+    void aNanosecondRowReplayedIsADuplicate() {
+        String source = "ns-" + UUID.randomUUID();
+        GatewayLedger.Row r = new GatewayLedger.Row(1, UUID.randomUUID().toString(), "rid", "ns-t", "m", 200,
+                "completed", "", "engine_final", 1, 2, 0, new java.math.BigDecimal("0.000123456789012"), "test",
+                "2026-12-04T10:00:00.123456789Z", "2026-12-04T10:00:01.987654321Z");
+        ledger.append(source, "L", List.of(r));
+        UsageLedger.Appended a = ledger.append(source, "L", List.of(r));
+        assertThat(a.duplicates()).isEqualTo(1);
+        assertThat(a.conflicts()).isZero();
     }
 
     /** The database itself refuses a rewrite, whatever code path tries it. */

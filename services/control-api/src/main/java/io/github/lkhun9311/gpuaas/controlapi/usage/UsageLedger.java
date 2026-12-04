@@ -142,14 +142,21 @@ public class UsageLedger {
         return jdbc.sql("SELECT COUNT(*) FROM usage_conflicts WHERE source = ?").param(source).query(Long.class).single();
     }
 
+    /**
+     * Compares every content field; only where the row was read from (source, ledger id, seq) may differ.
+     * A copy that moved its timestamps would land in another reconciliation window, so it is a conflict too.
+     * The times are compared after the same microsecond rounding the stored copy went through.
+     */
     private boolean sameAsStored(GatewayLedger.Row r) {
         return jdbc.sql("""
-                SELECT tenant_id = ? AND model = ? AND status = ? AND outcome = ? AND accuracy = ?
-                    AND input_tokens = ? AND output_tokens = ? AND content_events = ?
-                    AND cost_usd IS NOT DISTINCT FROM CAST(? AS numeric(20, 12))
+                SELECT request_id = ? AND tenant_id = ? AND model = ? AND status = ? AND outcome = ?
+                    AND cut_short = ? AND accuracy = ? AND input_tokens = ? AND output_tokens = ?
+                    AND content_events = ? AND cost_usd IS NOT DISTINCT FROM CAST(? AS numeric(20, 12))
+                    AND price_source = ? AND started_at = CAST(? AS timestamptz) AND ended_at = CAST(? AS timestamptz)
                 FROM usage_ledger WHERE entry_id = ?""")
-                .params(r.tenant(), r.model(), r.status(), r.outcome(), r.accuracy(), r.inputTokens(),
-                        r.outputTokens(), r.contentEvents(), r.costUSD(), r.entryId())
+                .params(r.requestId(), r.tenant(), r.model(), r.status(), r.outcome(), r.cutShort(), r.accuracy(),
+                        r.inputTokens(), r.outputTokens(), r.contentEvents(), r.costUSD(), r.priceSource(),
+                        OffsetDateTime.parse(r.startedAt()), OffsetDateTime.parse(r.endedAt()), r.entryId())
                 .query(Boolean.class)
                 .single();
     }
