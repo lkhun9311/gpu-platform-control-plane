@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" role="img" aria-labelledby="t d">
+<title id="t">One A10G held 8 req/s in the pilot and broke at 10</title>
+<desc id="d">g5.xlarge Spot, vLLM v0.27.1, Qwen2.5-3B, 512 in / 128 out; two sessions. Source: experiments/a10g-capacity/RESULTS.md, pilot ladder</desc>
+<style>
+.bg{fill:#ffffff}.t{fill:#191919}.t2{fill:#666666}.grid{stroke:#e6e6e6;stroke-width:1}
+.axis{stroke:#8c8c8c;stroke-width:1}.s1{fill:#257de0}.s2{fill:#f47230}.ref{stroke:#191919;stroke-width:1.5;stroke-dasharray:5 4;fill:none}
+.wh{stroke:#191919;stroke-width:1.5}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+@media (prefers-color-scheme: dark){.bg{fill:#191919}.t{fill:#efefef}.t2{fill:#9c9c9c}.grid{stroke:#333333}
+.axis{stroke:#777777}.s1{fill:#338ced}.s2{fill:#e76624}.ref{stroke:#efefef}.wh{stroke:#efefef}}
+</style>
+<rect class="bg" x="0" y="0" width="760" height="420" rx="8"/>
+<text class="t" x="20" y="30" font-size="18" font-weight="600">One A10G held 8 req/s in the pilot and broke at 10</text>
+<text class="t2" x="20" y="52" font-size="13">g5.xlarge Spot, vLLM v0.27.1, Qwen2.5-3B, 512 in / 128 out; two sessions</text>
+<rect class="s1" x="20" y="66" width="12" height="12" rx="2"/>
+<text class="t" x="38" y="77" font-size="12">Session 2</text>
+<rect class="s2" x="126.8" y="66" width="12" height="12" rx="2"/>
+<text class="t" x="144.8" y="77" font-size="12">Session 3</text>
+<line class="grid" x1="80" y1="350.0" x2="730" y2="350.0"/>
+<text class="t2" x="72" y="354.0" font-size="12" text-anchor="end">0</text>
+<line class="grid" x1="80" y1="286.5" x2="730" y2="286.5"/>
+<text class="t2" x="72" y="290.5" font-size="12" text-anchor="end">4,000</text>
+<line class="grid" x1="80" y1="223.0" x2="730" y2="223.0"/>
+<text class="t2" x="72" y="227.0" font-size="12" text-anchor="end">8,000</text>
+<line class="grid" x1="80" y1="159.5" x2="730" y2="159.5"/>
+<text class="t2" x="72" y="163.5" font-size="12" text-anchor="end">12,000</text>
+<line class="grid" x1="80" y1="96.0" x2="730" y2="96.0"/>
+<text class="t2" x="72" y="100.0" font-size="12" text-anchor="end">16,000</text>
+<text class="t2" transform="translate(18,223) rotate(-90)" font-size="12" text-anchor="middle">TTFT p99 (ms)</text>
+<rect class="s1" x="97.0" y="346.3" width="32.2" height="3.7" rx="3"/>
+<text class="t" x="113.1" y="340.3" font-size="10" text-anchor="middle">230.5</text>
+<rect class="s2" x="139.2" y="346.4" width="32.2" height="3.6" rx="3"/>
+<text class="t" x="155.2" y="340.4" font-size="10" text-anchor="middle">228.0</text>
+<text class="t" x="134.2" y="370" font-size="13" text-anchor="middle">3</text>
+<rect class="s1" x="205.3" y="345.6" width="32.2" height="4.4" rx="3"/>
+<text class="t" x="221.4" y="339.6" font-size="10" text-anchor="middle">279.0</text>
+<rect class="s2" x="247.5" y="345.6" width="32.2" height="4.4" rx="3"/>
+<text class="t" x="263.6" y="339.6" font-size="10" text-anchor="middle">276.5</text>
+<text class="t" x="242.5" y="370" font-size="13" text-anchor="middle">4</text>
+<rect class="s1" x="313.7" y="346.3" width="32.2" height="3.7" rx="3"/>
+<text class="t" x="329.7" y="340.3" font-size="10" text-anchor="middle">232.5</text>
+<rect class="s2" x="355.8" y="346.3" width="32.2" height="3.7" rx="3"/>
+<text class="t" x="371.9" y="340.3" font-size="10" text-anchor="middle">230.4</text>
+<text class="t" x="350.8" y="370" font-size="13" text-anchor="middle">5</text>
+<rect class="s1" x="422.0" y="345.4" width="32.2" height="4.6" rx="3"/>
+<text class="t" x="438.1" y="339.4" font-size="10" text-anchor="middle">292.2</text>
+<rect class="s2" x="464.2" y="345.3" width="32.2" height="4.7" rx="3"/>
+<text class="t" x="480.2" y="339.3" font-size="10" text-anchor="middle">297.5</text>
+<text class="t" x="459.2" y="370" font-size="13" text-anchor="middle">6</text>
+<rect class="s1" x="530.3" y="323.2" width="32.2" height="26.8" rx="3"/>
+<text class="t" x="546.4" y="317.2" font-size="10" text-anchor="middle">1,688.9</text>
+<rect class="s2" x="572.5" y="323.9" width="32.2" height="26.1" rx="3"/>
+<text class="t" x="588.6" y="317.9" font-size="10" text-anchor="middle">1,643.6</text>
+<text class="t" x="567.5" y="370" font-size="13" text-anchor="middle">8</text>
+<rect class="s1" x="638.7" y="109.6" width="32.2" height="240.4" rx="3"/>
+<text class="t" x="654.8" y="103.6" font-size="10" text-anchor="middle">15,142.3</text>
+<rect class="s2" x="680.8" y="108.1" width="32.2" height="241.9" rx="3"/>
+<text class="t" x="696.9" y="102.1" font-size="10" text-anchor="middle">15,239.9</text>
+<text class="t" x="675.8" y="370" font-size="13" text-anchor="middle">10 req/s</text>
+<line class="axis" x1="80" y1="350" x2="730" y2="350"/>
+<line class="ref" x1="80" y1="318.2" x2="730" y2="318.2"/>
+<text class="t" x="86" y="312.2" font-size="12">stability limit 2,000 ms</text>
+<text class="t2" x="20" y="410" font-size="11">Source: experiments/a10g-capacity/RESULTS.md, pilot ladder</text>
+</svg>
