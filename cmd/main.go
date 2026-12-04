@@ -97,7 +97,7 @@ func main() {
 	var enableKServeBackend bool
 	flag.BoolVar(&enableKServeBackend, "enable-kserve-backend", false,
 		"Render InferenceDeployments with spec.backend KServe as KServe InferenceServices. "+
-			"Needs KServe's CRDs on the cluster (docs/20_KSERVE_BACKEND.md pins the version); without the flag such deployments report KServeBackendDisabled.")
+			"Needs KServe's CRDs on the cluster (docs/18_KSERVE_BACKEND.md pins the version); without the flag such deployments report KServeBackendDisabled.")
 	opts := zap.Options{
 		Development: true,
 	}

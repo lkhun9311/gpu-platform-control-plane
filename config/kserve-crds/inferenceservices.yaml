@@ -1,7 +1,7 @@
 # inferenceservices.serving.kserve.io as KServe v0.21.0 ships it, copied verbatim from the release asset kserve-crds.yaml
 # (https://github.com/kserve/kserve/releases/download/v0.21.0/kserve-crds.yaml, sha256 a89e68c158fa56fed94c6fbfd1b83e16c44c027e7dc24b5fb01a988570ded013).
 # envtest installs it so the KServe backend's renderer is checked against the real schema, pruning and defaults included.
-# Replace it only together with the version pinned in docs/20_KSERVE_BACKEND.md.
+# Replace it only together with the version pinned in docs/18_KSERVE_BACKEND.md.
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition

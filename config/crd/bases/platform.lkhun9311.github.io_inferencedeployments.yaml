@@ -90,7 +90,7 @@ spec:
                   KServe renders a KServe InferenceService in Standard (raw Deployment) mode, and KServe owns the predictor Deployment, its rollout and its replicas.
                   On either backend this controller keeps the tenant contract: the GPUQuotaPolicy queue label, the same-name Service the gateway routes to, and the status the gateway reads.
                   It cannot change after create, because the two backends' children would serve behind the same Service during a switch.
-                  docs/20_KSERVE_BACKEND.md maps each field and says what KServe owns.
+                  docs/18_KSERVE_BACKEND.md maps each field and says what KServe owns.
                 enum:
                 - Native
                 - KServe
