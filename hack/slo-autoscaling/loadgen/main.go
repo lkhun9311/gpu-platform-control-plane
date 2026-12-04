@@ -21,7 +21,8 @@ limitations under the License.
 //	loadgen admin --ips a,b --port 8080 --metrics down|up
 //
 // Arrivals are evenly spaced within a phase, so two runs of one profile offer the same requests.
-// It sends through one pooled Transport with keep-alive, as the gateway does, so a drain is tested against reused connections too.
+// It sends through one pooled Transport with keep-alive, as the gateway does.
+// So a drain is tested against reused connections too.
 package main
 
 import (
@@ -68,7 +69,8 @@ func parsePhases(s string) ([]phase, error) {
 }
 
 // record is one request's outcome.
-// broken is a request that did not end with the stream's [DONE]: a refused connection, a non-200, or a stream cut short.
+// broken is a request that did not end with the stream's [DONE].
+// That is a refused connection, a non-200, or a stream cut short.
 type record struct {
 	ID        int     `json:"id"`
 	Phase     int     `json:"phase"`
@@ -130,7 +132,8 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	url := fs.String("url", "", "stream endpoint")
 	phasesFlag := fs.String("phases", "", "DURATION:RATE,... in requests per second")
-	keepAlive := fs.Bool("keepalive", true, "reuse connections; off dials one per request, so the Service spreads every request")
+	keepAlive := fs.Bool("keepalive", true,
+		"reuse connections; off dials one per request, so the Service spreads every request")
 	_ = fs.Parse(args)
 	phases, err := parsePhases(*phasesFlag)
 	if err != nil {

@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 // Command reconciler runs only the InferenceDeployment reconciler, in the cluster, for the SLO autoscaling lab.
-// It runs in a Pod rather than on the host because the autoscaler reads each engine at its Pod IP, which kind does not route to the host.
+// It runs in a Pod rather than on the host because the autoscaler reads each engine at its Pod IP.
+// kind does not route Pod IPs to the host.
 // The full manager also starts the admission webhooks and the Kueue controllers, which this lab does not exercise.
 package main
 
@@ -54,7 +55,9 @@ func main() {
 		log.Error(err, "create manager")
 		os.Exit(1)
 	}
-	r := &controller.InferenceDeploymentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), APIReader: mgr.GetAPIReader()}
+	r := &controller.InferenceDeploymentReconciler{
+		Client: mgr.GetClient(), Scheme: mgr.GetScheme(), APIReader: mgr.GetAPIReader(),
+	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		log.Error(err, "set up InferenceDeployment reconciler")
 		os.Exit(1)

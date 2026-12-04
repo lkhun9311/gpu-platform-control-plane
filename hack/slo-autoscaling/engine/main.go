@@ -16,7 +16,8 @@ limitations under the License.
 
 // Command engine is a CPU stand-in for a serving engine, for the SLO autoscaling lab.
 // It runs no model.
-// It holds at most --capacity streams at once and queues the rest, and it reports that queue and that occupancy under the two vLLM series the autoscaler reads.
+// It holds at most --capacity streams at once and queues the rest.
+// It reports that queue and that occupancy under the two vLLM series the autoscaler reads.
 // Its delays are fixed sleeps, so nothing it reports says how fast any engine serves.
 package main
 
@@ -45,7 +46,8 @@ type engine struct {
 }
 
 // stream answers one request: it waits for a slot, sends a first chunk at once, and then one chunk per delay.
-// The first byte therefore leaves when the request leaves the queue, so the client's first-byte wait is this stub's queue wait.
+// The first byte therefore leaves when the request leaves the queue.
+// So the client's first-byte wait is this stub's queue wait.
 func (e *engine) stream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -88,13 +90,17 @@ func (e *engine) metrics(w http.ResponseWriter, _ *http.Request) {
 	}
 	capacity := float64(cap(e.slots))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	_, _ = fmt.Fprintf(w, "# TYPE vllm:num_requests_waiting gauge\nvllm:num_requests_waiting{model_name=\"stub\"} %d\n", e.waiting.Load())
-	_, _ = fmt.Fprintf(w, "# TYPE vllm:num_requests_running gauge\nvllm:num_requests_running{model_name=\"stub\"} %d\n", e.running.Load())
+	gauge := func(name string, v float64) {
+		_, _ = fmt.Fprintf(w, "# TYPE %s gauge\n%s{model_name=\"stub\"} %g\n", name, name, v)
+	}
+	gauge("vllm:num_requests_waiting", float64(e.waiting.Load()))
+	gauge("vllm:num_requests_running", float64(e.running.Load()))
 	// Occupied slots stand in for KV-cache blocks: a running stream holds its share until it ends.
-	_, _ = fmt.Fprintf(w, "# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc{model_name=\"stub\"} %g\n", float64(e.running.Load())/capacity)
+	gauge("vllm:kv_cache_usage_perc", float64(e.running.Load())/capacity)
 }
 
-// admin turns the metrics endpoint off and on, so the lab can take the autoscaler's signal away while serving continues.
+// admin turns the metrics endpoint off and on.
+// The lab uses it to take the autoscaler's signal away while serving continues.
 func (e *engine) admin(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Query().Get("metrics") {
 	case "down":
@@ -127,7 +133,8 @@ func main() {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, "ok") })
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", *port), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
-	// SIGTERM finishes the streams in flight rather than cutting them, so a stream that outlives the preStop drain is not the stub's fault.
+	// SIGTERM finishes the streams in flight rather than cutting them.
+	// So a stream that outlives the preStop drain is not the stub's fault.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	drained := make(chan struct{})
@@ -143,7 +150,8 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
-	// ListenAndServe returns as soon as Shutdown begins, so exiting here would cut the streams Shutdown is still waiting for.
+	// ListenAndServe returns as soon as Shutdown begins.
+	// Exiting here would cut the streams Shutdown is still waiting for.
 	// The lab's first step run lost one stream that way (docs/20_SLO_AUTOSCALING.md).
 	<-drained
 	log.Printf("shutdown done")

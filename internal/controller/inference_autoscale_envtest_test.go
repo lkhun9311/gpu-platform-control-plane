@@ -67,7 +67,7 @@ var _ = Describe("InferenceDeployment autoscaling", func() {
 
 	scaled := func(name string) *platformv1.InferenceDeployment {
 		return &platformv1.InferenceDeployment{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+			Name: name, Namespace: ns,
 			Spec: platformv1.InferenceDeploymentSpec{
 				Model:       platformv1.InferenceModel{Name: "m", StorageURI: "s3://m"},
 				Image:       "stub:test",
@@ -155,15 +155,15 @@ var _ = Describe("InferenceDeployment autoscaling", func() {
 			rs := &appsv1.ReplicaSet{}
 			if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: "served-rs"}, rs); err != nil {
 				rs = &appsv1.ReplicaSet{
-					ObjectMeta: metav1.ObjectMeta{Name: "served-rs", Namespace: ns, Labels: dep.Spec.Template.Labels},
-					Spec:       appsv1.ReplicaSetSpec{Selector: dep.Spec.Selector, Template: dep.Spec.Template},
+					Name: "served-rs", Namespace: ns, Labels: dep.Spec.Template.Labels,
+					Spec: appsv1.ReplicaSetSpec{Selector: dep.Spec.Selector, Template: dep.Spec.Template},
 				}
 				Expect(controllerutil.SetControllerReference(dep, rs, k8sClient.Scheme())).To(Succeed())
 				Expect(k8sClient.Create(ctx, rs)).To(Succeed())
 			}
 			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: dep.Spec.Template.Labels},
-				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "server", Image: "stub:test"}}},
+				Name: name, Namespace: ns, Labels: dep.Spec.Template.Labels,
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "server", Image: "stub:test"}}},
 			}
 			Expect(controllerutil.SetControllerReference(rs, pod, k8sClient.Scheme())).To(Succeed())
 			Expect(k8sClient.Create(ctx, pod)).To(Succeed())
@@ -182,8 +182,8 @@ var _ = Describe("InferenceDeployment autoscaling", func() {
 			readyEngine("served-a")
 			// A Pod that only carries the label, as any Pod in the namespace could, must not feed the decision.
 			impostor := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "impostor", Namespace: ns, Labels: map[string]string{instanceLabel: "served"}},
-				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Image: "x"}}},
+				Name: "impostor", Namespace: ns, Labels: map[string]string{instanceLabel: "served"},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Image: "x"}}},
 			}
 			Expect(k8sClient.Create(ctx, impostor)).To(Succeed())
 			impostor.Status.PodIP = "10.0.0.9"
