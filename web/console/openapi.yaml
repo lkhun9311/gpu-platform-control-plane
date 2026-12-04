@@ -82,7 +82,7 @@ components:
         desiredReplicas: { type: integer, nullable: true, description: "spec.replicas; null when spec.replicasOwner is External, because the controller then judges against the autoscaler's count, which the InferenceDeployment does not carry." }
         readyReplicas: { type: integer }
         phase: { type: string, description: "Pending, Progressing, Ready, Degraded, or empty before the first reconcile." }
-        lastTransitionTime: { type: string, format: date-time, nullable: true }
+        lastTransitionTime: { type: string, format: date-time, nullable: true, description: "When the Available condition last changed status." }
         conditions:
           type: array
           items:
@@ -93,6 +93,7 @@ components:
               status: { type: string }
               reason: { type: string }
               message: { type: string }
+              lastTransitionTime: { type: string, format: date-time }
     UsageReport:
       type: object
       required: [scope, notice, from, to, lostRecords, tenants]

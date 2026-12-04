@@ -29,7 +29,9 @@ export function toDeployment(raw: RawInferenceDeployment): Deployment {
     desiredReplicas: raw.spec?.replicasOwner === "External" ? null : (raw.spec?.replicas ?? 0),
     readyReplicas: status.readyReplicas ?? 0,
     phase: status.phase ?? "",
-    lastTransitionTime: status.lastTransitionTime ?? null,
+    // The reconciler never writes status.lastTransitionTime, while meta.SetStatusCondition stamps the Available condition on every status change.
+    lastTransitionTime:
+      status.conditions?.find((c) => c.type === "Available")?.lastTransitionTime ?? status.lastTransitionTime ?? null,
     conditions: status.conditions ?? [],
   };
 }

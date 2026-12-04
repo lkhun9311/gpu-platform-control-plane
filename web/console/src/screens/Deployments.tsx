@@ -112,7 +112,7 @@ export function Deployments({ api }: { api: ConsoleApi }) {
                   <th scope="col">Ready / desired</th>
                   <th scope="col">Observed / generation</th>
                   <th scope="col">Available</th>
-                  <th scope="col">Last transition</th>
+                  <th scope="col">Available changed</th>
                 </tr>
               </thead>
               <tbody>

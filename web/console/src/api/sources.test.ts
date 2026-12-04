@@ -17,6 +17,13 @@ describe("toDeployment", () => {
     const d = toDeployment({ metadata: { name: "x" }, spec: { replicas: 1, replicasOwner: "External" } });
     expect(d.desiredReplicas).toBeNull();
   });
+  it("takes the transition time from the Available condition the controller stamps", () => {
+    const d = toDeployment({
+      metadata: { name: "x" },
+      status: { conditions: [{ type: "Available", status: "True", lastTransitionTime: "2026-12-04T09:00:00Z" }] },
+    });
+    expect(d.lastTransitionTime).toBe("2026-12-04T09:00:00Z");
+  });
   it("treats a missing status as never observed", () => {
     const d = toDeployment({ metadata: { name: "x", generation: 1 }, spec: { replicas: 2 } });
     expect(d.observedGeneration).toBe(0);
@@ -38,6 +45,16 @@ describe("readHistogram", () => {
     const h = await readHistogram(fetchFn, "/prom", "m", "1h");
     expect(h.exported).toBe(false);
     expect(h.quantiles.every((q) => q.seconds === null)).toBe(true);
+  });
+
+  it("keeps a series scraped once in the window as exported with no observations", async () => {
+    // increase() answers an empty vector for a single sample, while last_over_time() still finds the series.
+    const fetchFn = vi.fn(async (url: string | URL | Request) =>
+      decodeURIComponent(String(url)).includes("last_over_time") ? json(vector([{ value: "1" }])) : json(vector([])),
+    );
+    const h = await readHistogram(fetchFn, "/prom", "m", "1h");
+    expect(h.exported).toBe(true);
+    expect(h.count).toBe(0);
   });
 
   it("orders buckets by bound and reports no quantile for zero observations", async () => {
