@@ -28,7 +28,7 @@ release's kserve.yaml after checking its sha256.
 |---|---|
 | `metadata.name`, namespace | same name and namespace; KServe derives `<name>-predictor` |
 | `spec.image`, `spec.model`, `spec.port`, `spec.gpuCount` | `spec.predictor.containers[0]`, named `kserve-container`, with the native args (`--model <name> --model-path <storageUri>`, or the vLLM profile), port, probes and `nvidia.com/gpu` request |
-| `spec.replicas` | `spec.predictor.minReplicas` and `maxReplicas` |
+| `spec.replicas` | `spec.predictor.minReplicas` and `maxReplicas`; at zero only `minReplicas`, because the v0.21.0 webhook stores a zero `maxReplicas` as absent and writing it back would update the object on every reconcile |
 | `spec.engine` | the vLLM profile's args, plus `deploymentStrategy: Recreate`, the volumes, tolerations and node affinity the native renderer sets |
 | labels from `infdLabels` and the policy's queue | `metadata.labels` |
 | the engine's template annotations | `spec.predictor.annotations`, which KServe puts on the Pod |
