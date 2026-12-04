@@ -9,6 +9,12 @@
 #                          so a run can pass only by letting a later good read hide the failed one
 #   hang-owner             from the FAKE_N-th JSON read of each owner on, the read hangs and never answers,
 #                          so a wait can end at its deadline only if each request is bounded
+#   transient-standby      the FAKE_N-th list of the manager Pods fails once,
+#                          so the readiness gate before a run can pass only by letting a later good list hide it
+#   garbage-standby        the FAKE_N-th list of the manager Pods is the real answer followed by a broken document,
+#                          so the gate can pass only by reading the first document and ignoring jq's error
+#   hang-standby           from the FAKE_N-th list of the manager Pods on, the list hangs and never answers,
+#                          so the gate can end at its 180s only if each request is bounded
 set -u
 state=${FAKE_KUBECTL_STATE:?FAKE_KUBECTL_STATE names a directory for the state files}
 mode=${FAKE_KUBECTL_MODE:-drop-delete}
@@ -41,6 +47,27 @@ case $mode in
       if [ "$mode" = hang-owner ] && [ "$n" -ge "${FAKE_N:-3}" ]; then
         echo "fake-kubectl: hung read $n of $name at $(date -u +%T): kubectl $*" >>"$state/log"
         # exec, so the process a timeout kills is the one holding the drill's pipe open.
+        exec sleep 3600
+      fi
+    fi
+    ;;
+  transient-standby | garbage-standby | hang-standby)
+    if [[ $args == *" get pods -l control-plane=controller-manager -o json "* ]]; then
+      n=$(($(cat "$state/count-standby" 2>/dev/null || echo 0) + 1))
+      echo "$n" >"$state/count-standby"
+      if [ "$mode" = transient-standby ] && [ "$n" = "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: failed list $n of manager pods: kubectl $*" >>"$state/log"
+        echo "Error from server (InternalError): an error on the server (\"\") has prevented the request from succeeding" >&2
+        exit 1
+      fi
+      if [ "$mode" = garbage-standby ] && [ "$n" = "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: garbage after list $n of manager pods: kubectl $*" >>"$state/log"
+        "$REAL_KUBECTL" "$@" || exit
+        echo '{"items": [trunc'
+        exit 0
+      fi
+      if [ "$mode" = hang-standby ] && [ "$n" -ge "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: hung list $n of manager pods at $(date -u +%T): kubectl $*" >>"$state/log"
         exec sleep 3600
       fi
     fi

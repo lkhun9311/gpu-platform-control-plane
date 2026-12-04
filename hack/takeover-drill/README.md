@@ -45,7 +45,11 @@ one reconcile, a few milliseconds, and an outside kill lands before or after it 
 "Gone" means the API server answered NotFound, and "no children" or "no Pods" means a list that succeeded came back
 empty; a failed read is never taken for either.
 Inside a wait every request is bounded by the time left (`--request-timeout` and `timeout`), and a condition that only
-holds after the deadline is a timeout; a read outside a wait is bounded at 30s.
+holds after the deadline is a timeout; a read outside a wait is bounded at 30s, and any other kubectl call at 240s.
+
+Before every run the drill waits up to 180s for a live leader and a standby with no restarts (`ready_standby`).
+Its reads are bounded by what is left of the 180s and recorded when they fail or return a document jq cannot parse,
+so a run that starts after a failed readiness read can no longer PASS; running out of time makes the drill VOID (exit 2).
 
 `crash_to_lease_s` is the dead leader's fuse time to the new holder's `acquireTime`; `crash_to_converged_s` is the
 fuse time to the first sample where status records the child.
@@ -69,6 +73,10 @@ A FAIL with a failed read, a missing takeover or another reason is reported as a
 `test/fake-kubectl/kubectl` breaks the drill's own reads instead; put first on PATH, every mode must end DRILL FAIL.
 `FAKE_KUBECTL_MODE=drop-delete` drops the owner's delete and refuses every later read; `transient-owner` fails one owner
 read and lets the rest succeed; `hang-owner` makes owner reads hang from the `FAKE_N`-th on.
+`transient-standby`, `garbage-standby` and `hang-standby` do the same to the readiness gate's list of manager Pods
+(garbage is the real answer followed by a broken document); hang must end VOID within the gate's 180s rather than FAIL.
+`2026-12-04-run2/standby-read-proof/` has the three modes with `FAKE_N=1` against the fixed drill and the one before it:
+the old drill passed the first two and never returned from the third (killed by a 900s watchdog).
 
 ```
 REAL_KUBECTL=$(command -v kubectl) FAKE_KUBECTL_STATE=$(mktemp -d) PATH=$PWD/hack/takeover-drill/test/fake-kubectl:$PATH \
@@ -79,5 +87,3 @@ REAL_KUBECTL=$(command -v kubectl) FAKE_KUBECTL_STATE=$(mktemp -d) PATH=$PWD/hac
 
 - Kueue is installed as CRDs only; the drill un-suspends Jobs itself.
 - Crashes are injected after creates only: not after the restart stop barrier's Job delete, and not in the NodeHealth or GPUQuotaPolicy controllers.
-- The standby readiness reads in `ready_standby` use plain `kubectl` without a request timeout or failure recording.
-  They feed no verdict, but a hung API server there can stall the drill past its 180 s readiness deadline.

@@ -56,7 +56,7 @@ declare -A MUT_EXPECT=(
   [finalizer-kept]='owner still present 90s after delete|children left 90s after the owner was deleted'
 )
 # Reasons that say the drill could not see the cluster or the crash, which never count as detection.
-INFRA_RE='cluster reads failed|no new leader|the crash was in|could not be read|failpoint never fired'
+INFRA_RE='cluster reads failed|no new leader|the crash was in|could not be read|failpoint never fired|owner delete was refused'
 
 if [ -z "${OUT:-}" ]; then
   n=1
@@ -71,14 +71,14 @@ printf 'scenario\trun\timage\tcrash_point\tcrashed_pod\tnew_leader_pod\tcrash_to
 # Milliseconds are cut from %N because this host's date (uutils 0.10.0) prints %3N wrongly below .100: .024 came out as .247.
 hms() { local t; t=$(date -u "$@" +%H:%M:%S.%N); echo "${t:0:12}"; }
 log() { echo "$(hms) $*" | tee -a "$LOG"; }
-# KREQ, set by wait_for, bounds one request by the time its deadline has left.
+# KREQ, set by wait_for and by_deadline, bounds one request by the time its deadline has left.
 # --request-timeout bounds the HTTP request, and timeout bounds the process, which also covers a connection that never opens.
+# With no KREQ a call still gets K_MAX, so no call can hang the drill forever.
+# K_MAX is above the longest --timeout the script passes (rollout status, 180s), so it never cuts a wait kubectl bounds itself.
+K_MAX=240
 k() {
-  if [ -n "${KREQ:-}" ]; then
-    timeout -k 2 "$KREQ" kubectl --context "$CTX" --request-timeout="${KREQ}s" "$@"
-  else
-    kubectl --context "$CTX" "$@"
-  fi
+  local t=${KREQ:-$K_MAX}
+  timeout -k 2 "$t" kubectl --context "$CTX" --request-timeout="${t}s" "$@"
 }
 now() { date +%s.%N; }
 secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
@@ -149,10 +149,25 @@ kr() {
   return 1
 }
 
+# by_deadline <deadline> <command...>: runs the command with each request bounded by what is left of the deadline.
+# timeout -k gives a request 2s more to die after its bound, so that grace is reserved, and a request that cannot fit is not started.
+# It returns 5 without running anything when the deadline has no room left, so a caller can tell "out of time" from "failed".
+by_deadline() {
+  local left=$(($1 - $(date +%s) - 2))
+  shift
+  [ "$left" -ge 1 ] || return 5
+  [ "$left" -gt 10 ] && left=10
+  KREQ=$left "$@"
+}
+
 holder() { kr --absent-ok lease -n "$SYS" get lease "$LEASE" -o jsonpath='{.spec.holderIdentity}'; }
+# A deadline rather than a count of tries: 120 tries of a read bounded at 30s could take an hour.
 wait_holder() {
-  local h
-  for _ in $(seq 1 120); do h=$(holder); [ -n "$h" ] && { echo "$h"; return 0; }; sleep 1; done
+  local deadline=$(($(date +%s) + 120)) h
+  while h=$(by_deadline "$deadline" holder) || [ $? != 5 ]; do
+    [ -n "$h" ] && { echo "$h"; return 0; }
+    sleep 1
+  done
   return 1
 }
 wait_holder >/dev/null || die "no leader after 120 s"
@@ -161,30 +176,54 @@ wait_holder >/dev/null || die "no leader after 120 s"
 # Run 1 (2026-12-04-run1) showed why: after four or five crashes per Pod the standby was itself in CrashLoopBackOff,
 # the lease named a dead process, and the next leader came 40 to 75s later or not within 120s.
 # A Pod that has crashed and is not the leader is replaced, so the standby is a fresh process with no back-off history.
+#
+# Every request inside is bounded by what is left of the 180s, and a read that fails or answers garbage is recorded like any
+# other, so a later pass that looks healthy cannot hide it: the run may start, but it can no longer PASS.
+# Running out of time is the callers' VOID, as before, because no takeover was measured.
 ready_standby() {
-  local deadline=$(($(date +%s) + 180)) h p rc renew pods ready
+  local deadline=$(($(date +%s) + 180)) rc
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    h=$(holder); h=${h%%_*}
-    for p in $(k -n "$SYS" get pods -l control-plane=controller-manager -o name); do
-      p=${p#pod/}
-      rc=$(k -n "$SYS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null)
-      if [ "$p" != "$h" ] && [ "${rc:-0}" -gt 0 ]; then
-        log "  replacing standby $p (restarts $rc) so it has no back-off"
-        k -n "$SYS" delete pod "$p" --wait=false >>"$LOG" 2>&1
-      fi
-    done
-    pods=$(k -n "$SYS" get pods -l control-plane=controller-manager -o json)
-    ready=$(jq --arg h "$h" '[.items[] | select(.metadata.deletionTimestamp == null)
-      | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
-      | select(.metadata.name == $h or .status.containerStatuses[0].restartCount == 0)] | length' <<<"$pods")
-    renew=$(k -n "$SYS" get lease "$LEASE" -o jsonpath='{.spec.renewTime}')
-    # The holder renews every 2s, so a renewal older than 5s is a dead holder the lease has not yet let go of.
-    if [ "$ready" -ge 2 ] && [ -n "$renew" ] && [ "$(secs "$(date -d "$renew" +%s.%N)" "$(now)" | cut -d. -f1)" -lt 5 ]; then
-      return 0
-    fi
+    standby_pass "$deadline"
+    rc=$?
+    # A pass that saw everything ready only counts if it finished in time.
+    [ "$rc" = 0 ] && [ "$(date +%s)" -le "$deadline" ] && return 0
+    [ "$rc" = 5 ] && break
     sleep 1
   done
+  log "  no live leader and standby within 180s"
   return 1
+}
+# standby_pass <deadline>: one look at the lease and the manager Pods; 0 when ready, 1 to look again, 5 when out of time.
+# One list of the Pods, not a get per Pod: a Pod deleted between a list and its own get used to read as zero restarts.
+standby_pass() {
+  local d=$1 lease pods h renew renew_s p stale ready rc
+  lease=$(by_deadline "$d" kr lease -n "$SYS" get lease "$LEASE" -o json)
+  rc=$?; [ "$rc" = 0 ] || return $((rc == 5 ? 5 : 1))
+  # jq's status is checked, so valid JSON followed by garbage is a failed read rather than the first document's answer.
+  h=$(jq -r '.spec.holderIdentity // ""' <<<"$lease" 2>&1) || { read_failed "lease: unparseable: ${h:0:200}"; return 1; }
+  renew=$(jq -r '.spec.renewTime // ""' <<<"$lease" 2>&1) || { read_failed "lease: unparseable: ${renew:0:200}"; return 1; }
+  # No holder is not ready, and nothing is deleted then: with no leader named, every Pod would look like a standby.
+  [ -n "$h" ] || return 1
+  h=${h%%_*}
+  pods=$(by_deadline "$d" kr "manager pods" -n "$SYS" get pods -l control-plane=controller-manager -o json)
+  rc=$?; [ "$rc" = 0 ] || return $((rc == 5 ? 5 : 1))
+  stale=$(jq -r --arg h "$h" '.items[] | select(.metadata.deletionTimestamp == null)
+    | select(.metadata.name != $h and (.status.containerStatuses[0].restartCount // 0) > 0) | .metadata.name' <<<"$pods" 2>&1) ||
+    { read_failed "manager pods: unparseable: ${stale:0:200}"; return 1; }
+  for p in $stale; do
+    log "  replacing standby $p so it has no back-off"
+    # A delete that fails is retried by the next pass, and the Pod it left is still not counted below, so it cannot make a false ready.
+    # It is a write, so it is logged rather than recorded as a failed read.
+    by_deadline "$d" k -n "$SYS" delete pod "$p" --wait=false >>"$LOG" 2>&1 || log "  delete of standby $p failed; the next pass retries it"
+  done
+  ready=$(jq --arg h "$h" '[.items[] | select(.metadata.deletionTimestamp == null)
+    | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
+    | select(.metadata.name == $h or .status.containerStatuses[0].restartCount == 0)] | length' <<<"$pods" 2>&1) ||
+    { read_failed "manager pods: unparseable: ${ready:0:200}"; return 1; }
+  [ "$ready" -ge 2 ] && [ -n "$renew" ] || return 1
+  renew_s=$(date -d "$renew" +%s.%N 2>&1) || { read_failed "lease: renewTime '$renew' is not a time"; return 1; }
+  # The holder renews every 2s, so a renewal older than 5s is a dead holder the lease has not yet let go of.
+  [ "$(secs "$renew_s" "$(now)" | cut -d. -f1)" -lt 5 ]
 }
 k -n "$SYS" get pods -o wide >>"$LOG" 2>&1
 
@@ -201,11 +240,14 @@ ATTEMPT_JQ='def attempt: .metadata.labels["platform.lkhun9311.github.io/mltraini
 sample() {
   local raw="" rows=""
   # stderr apart from the JSON, so a warning kubectl prints cannot make a good read unparseable.
+  # A list must carry an items array: kubectl exiting 0 with nothing on stdout would otherwise read as no children.
   if ! raw=$(k -n "$NS" get jobs.batch,deployments.apps,services -o json 2>"$RUN/sample-stderr.txt") ||
     ! rows=$(jq -r --arg u "$OWNER_UID" "$ATTEMPT_JQ"'
-      .items[] | select(any(.metadata.ownerReferences[]?; .uid == $u))
+      if (.items | type) != "array" then error("no items array") else . end
+      | .items[] | select(any(.metadata.ownerReferences[]?; .uid == $u))
       | "\(.kind) \(attempt) \(.metadata.name) \(.metadata.uid)"' <<<"$raw" 2>&1); then
     rm -f "$RUN/now.txt"
+    [ -n "$raw" ] || rows="empty answer"
     read_failed "children: $(head -c 200 "$RUN/sample-stderr.txt" | iconv -f UTF-8 -t UTF-8 -c) ${rows:0:200}"
     return 1
   fi
@@ -302,7 +344,11 @@ no_rank_pods() {
 
 finish_delete() {
   owner_json "$RUN_NAME" >"$RUN/owner-final.json"
-  k -n "$NS" delete "$OWNER_KIND" "$RUN_NAME" --wait=false >>"$LOG" 2>&1
+  # A refused delete would leave the owner and its children in place and read exactly like a stuck finalizer.
+  if ! KREQ=30 k -n "$NS" delete "$OWNER_KIND" "$RUN_NAME" --wait=false >>"$LOG" 2>&1; then
+    fail "owner delete was refused, so the finalizer checks below say nothing"
+    return
+  fi
   if ! wait_for 90 "owner gone" gone >/dev/null; then
     fail "owner still present 90s after delete (finalizers: $(owner_json "$RUN_NAME" | jq -c .metadata.finalizers))"
     owner_json "$RUN_NAME" >"$RUN/owner-stuck.json"
@@ -327,8 +373,11 @@ check_children() { # <expected "kind attempt" lines...>
 
 unsuspend() { k -n "$NS" patch job.batch "$1" --type merge -p '{"spec":{"suspend":false}}' >>"$LOG" 2>&1; }
 owner_is() { # <jq predicate on the owner>
-  local j; j=$(owner_json "$RUN_NAME") || return 1
-  [ "$(jq -r "$1" <<<"$j")" = true ]
+  local j v
+  j=$(owner_json "$RUN_NAME") || return 1
+  # A predicate jq could not evaluate is a read that said nothing, not a "not yet".
+  v=$(jq -r "$1" <<<"$j" 2>&1) || { read_failed "owner: unparseable: ${v:0:200}"; return 1; }
+  [ "$v" = true ]
 }
 
 # ---------- scenarios ----------
@@ -501,6 +550,8 @@ run_one() { # <scenario> <index> <image label>
     "$(sort -u "$SEEN" | wc -l)" "$verdict" "$reasons" >>"$RESULTS"
   log "run $RUN_NAME: $verdict"
   VERDICT=$verdict LAST_REASONS=$reasons
+  # Reads between runs go to the drill's own error file: left set, they landed in a run already judged and were never seen.
+  RUN=""
 }
 
 ALL_OK=1
@@ -523,13 +574,18 @@ for m in $MUTATIONS; do
   build_manager "takeover-drill-manager:mut-$MUT" "$src" || die "mutation $MUT build failed"
   rm -rf "$src"
   kind load docker-image --name "$CLUSTER" "takeover-drill-manager:mut-$MUT" >>"$LOG" 2>&1 || die "kind load mutation failed"
-  k -n "$SYS" set image deploy/"$DEP" manager="takeover-drill-manager:mut-$MUT" >>"$LOG" 2>&1
+  k -n "$SYS" set image deploy/"$DEP" manager="takeover-drill-manager:mut-$MUT" >>"$LOG" 2>&1 || die "mutation $MUT image not set"
   k -n "$SYS" rollout status deploy/"$DEP" --timeout=180s >>"$LOG" 2>&1 || die "mutated manager not ready"
   # The old leader's lease outlives its Pod; the first run waits for a holder from the mutated build.
-  for _ in $(seq 1 60); do
-    h=$(holder); k -n "$SYS" get pod "${h%%_*}" -o jsonpath='{.spec.containers[0].image}' 2>/dev/null | grep -q "mut-$MUT" && break
+  # Without one the run would test the unmutated build, and a PASS would read as a blind check.
+  deadline=$(($(date +%s) + 60)) mutated=""
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    h=$(by_deadline "$deadline" holder) &&
+      img=$(by_deadline "$deadline" kr --absent-ok "leader image" -n "$SYS" get pod "${h%%_*}" -o jsonpath='{.spec.containers[0].image}') &&
+      [[ $img == *"mut-$MUT"* ]] && { mutated=1; break; }
     sleep 1
   done
+  [ -n "$mutated" ] || die "no leader from the mutated build $MUT within 60s"
   [ -n "${MUT_EXPECT[$MUT]:-}" ] || die "mutation $MUT has no expected failure in MUT_EXPECT"
   run_one "$mscn" 1 "mut-$MUT"
   caught=1
