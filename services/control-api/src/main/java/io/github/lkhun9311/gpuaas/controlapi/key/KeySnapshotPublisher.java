@@ -12,4 +12,22 @@ public interface KeySnapshotPublisher {
      * @return the version now in the target, which is higher than version when a newer writer got there first
      */
     long publish(long version, Map<String, String> entries);
+
+    /** False when nothing is written anywhere, so no version may be recorded as published. */
+    default boolean enabled() {
+        return true;
+    }
+
+    /** The publisher used when publishing is switched off. */
+    KeySnapshotPublisher DISABLED = new KeySnapshotPublisher() {
+        @Override
+        public long publish(long version, Map<String, String> entries) {
+            throw new IllegalStateException("key snapshot publishing is off");
+        }
+
+        @Override
+        public boolean enabled() {
+            return false;
+        }
+    };
 }

@@ -48,6 +48,7 @@ class KeySnapshotSyncTest extends PostgresTest {
     @Autowired TenantService tenants;
     @Autowired KeySnapshotSync sync;
     @Autowired TransactionTemplate tx;
+    @Autowired JdbcClient jdbc;
 
     @Test
     void publishesActiveKeysByHashAndDropsRevokedOnes() {
@@ -67,6 +68,16 @@ class KeySnapshotSyncTest extends PostgresTest {
                 .containsKey(KeyMaterial.hash(b.secret()));
         KeySnapshotSync.Status st = sync.status();
         assertThat(st.publishedVersion()).isEqualTo(st.databaseVersion());
+    }
+
+    /** With publishing off nothing reaches the gateway, so no version may be recorded as published. */
+    @Test
+    void aDisabledPublisherRecordsNothingAsPublished() {
+        KeySnapshotSync off = new KeySnapshotSync(jdbc, KeySnapshotPublisher.DISABLED, tx);
+        long before = off.status().publishedVersion();
+        assertThat(off.publish()).isFalse();
+        assertThat(off.status().publishedVersion()).isEqualTo(before);
+        assertThat(off.status().lastError()).isEqualTo("publishing is off");
     }
 
     /**

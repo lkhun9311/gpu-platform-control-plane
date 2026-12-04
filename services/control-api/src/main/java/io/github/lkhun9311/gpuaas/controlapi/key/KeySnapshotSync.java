@@ -51,6 +51,10 @@ public class KeySnapshotSync {
      * @return true when the Secret holds this pass's version or a newer one
      */
     public synchronized boolean publish() {
+        if (!publisher.enabled()) {
+            lastError = "publishing is off";
+            return false;
+        }
         Snapshot s;
         try {
             s = snapshotTx.execute(st -> read());

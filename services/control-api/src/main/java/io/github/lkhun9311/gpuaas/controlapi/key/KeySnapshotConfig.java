@@ -24,7 +24,7 @@ public class KeySnapshotConfig {
         ControlApiProperties.KeySnapshot ks = props.keySnapshot();
         if (!ks.enabled()) {
             LoggerFactory.getLogger(KeySnapshotConfig.class).warn("key snapshot publishing is off; the gateway gets no keys");
-            return (version, entries) -> version;
+            return KeySnapshotPublisher.DISABLED;
         }
         return new KubernetesSecretPublisher(client, ks.namespace(), ks.secretName());
     }
