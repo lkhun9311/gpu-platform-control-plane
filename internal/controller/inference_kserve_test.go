@@ -91,19 +91,33 @@ var _ = Describe("the KServe backend", func() {
 		u.Object["status"] = status
 		Expect(k8sClient.Status().Update(ctx, u)).To(Succeed())
 	}
-	// predictor creates the Deployment KServe would, controlled by the InferenceService, with the given ready count.
-	predictor := func(key types.NamespacedName, replicas, ready int32) {
+	// predictor writes the Deployment KServe would, controlled by the InferenceService, converged on one ready replica.
+	// Its container is the InferenceService's own, with image replaced when one is given, as a Deployment still on an earlier spec would be.
+	predictor := func(key types.NamespacedName, image string) *appsv1.Deployment {
 		GinkgoHelper()
 		isvc := getISVC(key)
 		dep := &appsv1.Deployment{Name: key.Name + kservePredictorSuffix, Namespace: key.Namespace}
-		dep.Spec.Replicas = &replicas
-		dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "isvc." + dep.Name}}
-		dep.Spec.Template.Labels = map[string]string{"app": "isvc." + dep.Name}
-		dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: kserveContainerName, Image: "x"}}
-		Expect(controllerutil.SetControllerReference(isvc, dep, k8sClient.Scheme())).To(Succeed())
-		Expect(k8sClient.Create(ctx, dep)).To(Succeed())
-		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: ready, UpdatedReplicas: ready, ReadyReplicas: ready, AvailableReplicas: ready}
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(dep), dep); apierrors.IsNotFound(err) {
+			dep.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "isvc." + dep.Name}}
+			dep.Spec.Template.Labels = map[string]string{"app": "isvc." + dep.Name}
+			Expect(controllerutil.SetControllerReference(isvc, dep, k8sClient.Scheme())).To(Succeed())
+		}
+		var pod corev1.PodSpec
+		pred, _, _ := unstructured.NestedMap(isvc.Object, "spec", "predictor")
+		Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(pred, &pod)).To(Succeed())
+		if image != "" {
+			pod.Containers[0].Image = image
+		}
+		dep.Spec.Template.Spec.Containers = pod.Containers
+		dep.Spec.Replicas = new(int32(1))
+		if dep.ResourceVersion == "" {
+			Expect(k8sClient.Create(ctx, dep)).To(Succeed())
+		} else {
+			Expect(k8sClient.Update(ctx, dep)).To(Succeed())
+		}
+		dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1}
 		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		return dep
 	}
 
 	It("renders the native Pod into a Standard-mode InferenceService and no native Deployment", func() {
@@ -193,7 +207,7 @@ var _ = Describe("the KServe backend", func() {
 			"KServe's Pods would keep spending a budget no policy grants any more")
 	})
 
-	It("maps KServe's status back: not observed, converged and Ready, Ready withheld, failed", func() {
+	It("maps KServe's status back: no predictor, previous rendering, Ready withheld, Ready, failed", func() {
 		ns := newNS()
 		infd := stubInfD(ns)
 		Expect(k8sClient.Create(ctx, infd)).To(Succeed())
@@ -202,18 +216,21 @@ var _ = Describe("the KServe backend", func() {
 		reconcileOnce(r, key)
 		gen := getISVC(key).GetGeneration()
 
-		By("a generation KServe has not observed")
-		got := getInfD(key)
-		Expect(got.Status.Phase).To(Equal(infdPhaseProgressing))
-		Expect(meta.FindStatusCondition(got.Status.Conditions, infdCondAvailable).Message).To(ContainSubstring("not observed"))
-
-		By("observed with no predictor Deployment yet")
-		setISVCStatus(key, gen, "False", nil)
-		reconcileOnce(r, key)
+		By("no predictor Deployment yet")
 		Expect(getInfD(key).Status.Phase).To(Equal(infdPhasePending))
 
-		By("a converged predictor Deployment that KServe has not yet called Ready")
-		predictor(key, 1, 1)
+		// Mutation that turns this red: drop the predictorRendered check in reconcileKServe.
+		By("a converged predictor on the previous image, while KServe reports Ready and an observedGeneration ahead of ours")
+		setISVCStatus(key, gen+5, "True", nil)
+		predictor(key, "benchharness:previous")
+		reconcileOnce(r, key)
+		got := getInfD(key)
+		Expect(got.Status.Phase).To(Equal(infdPhaseProgressing), "old Pods were certified at the new generation")
+		Expect(meta.FindStatusCondition(got.Status.Conditions, infdCondAvailable).Message).To(ContainSubstring("current rendering"))
+
+		By("a converged predictor Deployment on the current rendering that KServe has not yet called Ready")
+		setISVCStatus(key, gen, "False", nil)
+		predictor(key, "")
 		reconcileOnce(r, key)
 		got = getInfD(key)
 		Expect(got.Status.Phase).To(Equal(infdPhaseProgressing), "the native ladder alone would say Ready here")

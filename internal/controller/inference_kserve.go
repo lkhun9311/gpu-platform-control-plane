@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -113,19 +114,35 @@ func (r *InferenceDeploymentReconciler) reconcileKServe(ctx context.Context, inf
 		return r.markDegraded(ctx, infd, infdReasonServiceConflict, serviceConflictMessage)
 	}
 
+	// Both are read around the cache, the InferenceService first.
+	// KServe writes the predictor Deployment before it records the generation it observed, so a Deployment read after that status is at least as new as what the status describes.
+	// Through two informers the cache could pair a current status with the previous spec's converged Deployment, and certify old Pods at the new generation.
+	fresh := newInferenceService()
+	if err := r.apiReader().Get(ctx, req.NamespacedName, fresh); err != nil {
+		return reconcile.Result{}, fmt.Errorf("re-read inferenceservice %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	if fresh.GetUID() != isvc.GetUID() {
+		return reconcile.Result{}, fmt.Errorf("inferenceservice %s/%s was replaced during the reconcile", infd.Namespace, infd.Name)
+	}
+	isvc = fresh
 	dep, err := r.predictorDeployment(ctx, isvc)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	// KServe's own observedGeneration cannot say whether the predictor runs the current spec, so the predictor's template is compared with the rendering itself.
+	rendered := dep != nil && predictorRendered(r, infd, dep)
 	desired := infd.Status.DeepCopy()
-	phase, cond := kservePhase(infd, isvc, dep)
+	phase, cond := kservePhase(infd, isvc, dep, rendered)
 	desired.Phase = phase
 	desired.ObservedGeneration = infd.Generation
 	desired.ReadyReplicas = 0
+	if dep != nil {
+		// Old Pods still serve during a rollout, so their count is reported as on native.
+		desired.ReadyReplicas = dep.Status.ReadyReplicas
+	}
 	desired.URL, _, _ = unstructured.NestedString(isvc.Object, "status", "address", "url")
 	meta.SetStatusCondition(&desired.Conditions, cond)
-	if dep != nil && kserveObserved(isvc) {
-		desired.ReadyReplicas = dep.Status.ReadyReplicas
+	if rendered {
 		mode, admitCond := admissionInForce(infd, dep)
 		setAdmissionStatus(desired, infd, mode, admitCond)
 		setEngineStatus(desired, infd, engineInForce(infd, dep))
@@ -287,7 +304,7 @@ func toUnstructuredList[T any](in []T) []any {
 func (r *InferenceDeploymentReconciler) predictorDeployment(ctx context.Context, isvc *unstructured.Unstructured) (*appsv1.Deployment, error) {
 	var dep appsv1.Deployment
 	key := types.NamespacedName{Namespace: isvc.GetNamespace(), Name: isvc.GetName() + kservePredictorSuffix}
-	switch err := r.Get(ctx, key, &dep); {
+	switch err := r.apiReader().Get(ctx, key, &dep); {
 	case apierrors.IsNotFound(err):
 		return nil, nil
 	case err != nil:
@@ -300,10 +317,35 @@ func (r *InferenceDeploymentReconciler) predictorDeployment(ctx context.Context,
 	return &dep, nil
 }
 
-// kserveObserved reports whether KServe has reconciled the InferenceService's current generation.
-func kserveObserved(isvc *unstructured.Unstructured) bool {
-	obs, _, _ := unstructured.NestedInt64(isvc.Object, "status", "observedGeneration")
-	return obs >= isvc.GetGeneration()
+// predictorRendered reports whether the predictor Deployment's template is the current rendering: its replicas, the container's image and arguments, and the template annotations the engine sets.
+//
+// The InferenceService's status.observedGeneration cannot answer this.
+// In Standard mode KServe v0.21.0 copies the predictor Deployment's observedGeneration into it, a counter of another object that drifts from the InferenceService's own generation.
+// Compared with the InferenceService's generation it could stay behind forever, or run ahead and certify a Deployment still on the previous spec.
+func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) bool {
+	scratch := &appsv1.Deployment{}
+	r.mutateDeployment(infd, scratch, "")
+	want := scratch.Spec.Template
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != infd.Spec.Replicas {
+		return false
+	}
+	var got *corev1.Container
+	for i := range dep.Spec.Template.Spec.Containers {
+		if dep.Spec.Template.Spec.Containers[i].Name == kserveContainerName {
+			got = &dep.Spec.Template.Spec.Containers[i]
+		}
+	}
+	if got == nil || got.Image != want.Spec.Containers[0].Image || !slices.Equal(got.Args, want.Spec.Containers[0].Args) {
+		return false
+	}
+	for _, k := range []string{admissionAnnotation, renderedEngineAnnotation} {
+		w, wok := want.Annotations[k]
+		g, gok := dep.Spec.Template.Annotations[k]
+		if wok != gok || w != g {
+			return false
+		}
+	}
+	return true
 }
 
 // kserveCondition returns the status, reason and message of one InferenceService condition, or empty strings when absent.
@@ -342,19 +384,19 @@ func kserveFailure(isvc *unstructured.Unstructured) (string, string, bool) {
 //
 // The predictor Deployment is judged by computeInfDPhase, the native ladder, so Ready means the same on both backends: every replica updated and ready, none left over.
 // KServe's own Ready is required on top, because it also covers what KServe adds around the Deployment.
-// A Deployment KServe has not yet rewritten for the current generation is never judged, because its replicas belong to the previous spec.
-func kservePhase(infd *platformv1.InferenceDeployment, isvc *unstructured.Unstructured, dep *appsv1.Deployment) (string, metav1.Condition) {
+// A Deployment whose template is not the current rendering is never judged, because its replicas belong to the previous spec.
+func kservePhase(infd *platformv1.InferenceDeployment, isvc *unstructured.Unstructured, dep *appsv1.Deployment, rendered bool) (string, metav1.Condition) {
 	unavailable := func(reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: infdCondAvailable, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation}
-	}
-	if !kserveObserved(isvc) {
-		return infdPhaseProgressing, unavailable(infdReasonRollout, "KServe has not observed the current InferenceService")
 	}
 	if reason, msg, failed := kserveFailure(isvc); failed {
 		return infdPhaseDegraded, unavailable(reason, msg)
 	}
 	if dep == nil {
 		return infdPhasePending, unavailable(infdReasonRollout, "KServe has not created the predictor Deployment")
+	}
+	if !rendered {
+		return infdPhaseProgressing, unavailable(infdReasonRollout, "KServe has not yet written the current rendering into the predictor Deployment")
 	}
 	phase, cond := computeInfDPhase(infd, dep)
 	if phase == infdPhaseReady {
