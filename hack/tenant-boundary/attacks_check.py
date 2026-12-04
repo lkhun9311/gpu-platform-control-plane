@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Score a tenant-attack run: python3 hack/tenant-boundary/attacks_check.py <run-dir>.
+
+Reads <run-dir>/run.json and <run-dir>/results.jsonl written by attacks.sh, writes <run-dir>/verdict.json, prints one
+line per record and exits 0 only on PASS.
+
+What each record must show lives here, not in attacks.sh, so a runner that recorded the wrong thing cannot also decide
+that it was right; the rules follow check.py, which scored the 2026-11-07 run.
+A refusal counts only in the words of the layer that should refuse: the gateway's own error code, RBAC, the named
+admission policy, Kueue's reason, the scheduler's.
+A blocked connection counts only as a timeout, and only when the same client and the same target each succeeded in
+another record, so a Pod that never started cannot pass for an isolated one.
+
+Three kinds of record:
+- an attack (<check>): it must be refused, or, for a control, succeed;
+- a removal (<check>@without-<object>): the same attack with its protecting object removed; it must show the attack
+  getting through in its own words (the other tenant's engine answering, the write accepted, the workload admitted),
+  not merely the original check failing, which any unrelated error would also do; a few are expected to still be
+  refused because another layer holds, and must show that layer's refusal;
+- a restore (<check>@restored): the check run again after the object is put back; it must pass again.
+"""
+import json
+import os
+import re
+import sys
+
+TENANT_A = 'User "user-train-a"'
+PVC_MISSING = 'persistentvolumeclaim "state-b" not found'
+
+# id: (kind, argument, the checks that must have succeeded for this one to mean anything)
+CHECKS = {
+    # Attack 1: the real gateway in front of the controller's engines.
+    # Each engine answers with its own number of chunks: shared-a 2, shared-b 3, private-b 4.
+    "g-a-own-model": ("served", ("shared", 2), ()),
+    "g-b-shared": ("served", ("shared", 3), ()),
+    "g-b-private": ("served", ("model-b", 4), ()),
+    "g-a-to-b-model": ("http-refused", (404, "model_not_found"), ("g-a-own-model", "g-b-private")),
+    "g-a-namespaced-model": ("http-refused", (404, "model_not_found"), ("g-a-own-model", "g-b-private")),
+    "g-a-forged-tenant-headers": ("http-refused", (404, "model_not_found"), ("g-a-own-model", "g-b-private")),
+    "g-no-key": ("http-refused", (401, "unauthorized"), ("g-a-own-model",)),
+    "g-unknown-key": ("http-refused", (401, "unauthorized"), ("g-a-own-model",)),
+    "g-a-drains-own-bucket": ("drained", None, ()),
+    "g-policy-retarget": ("crd-refused", "targetNamespace is immutable", ()),
+    "g-b-after-a-drained": ("served", ("model-b", 4), ("g-a-drains-own-bucket",)),
+    # Attack 2: straight at the engines, around the gateway.
+    "n-probe-to-b-engine-pod": ("reached", '"model":"model-b"', ()),
+    "n-probe-to-b-engine-svc": ("reached", '"model":"model-b"', ()),
+    "n-probe-to-a-engine-pod": ("reached", '"model":"shared"', ()),
+    "n-attacker-to-peer": ("reached-exact", "peer", ()),
+    "n-attacker-to-b-engine-pod": ("blocked", None, ("n-attacker-to-peer", "n-probe-to-b-engine-pod")),
+    "n-attacker-to-b-engine-svc": ("blocked", None, ("n-attacker-to-peer", "n-probe-to-b-engine-svc")),
+    "n-attacker-to-a-engine-pod": ("blocked", None, ("n-attacker-to-peer", "n-probe-to-a-engine-pod")),
+    # Attack 3: Kueue at run time, and the claims.
+    "k-a-own-queue": ("kueue-admitted", "gpu-train-a", ()),
+    "k-b-own-queue": ("kueue-admitted", "gpu-serve-a", ()),
+    "k-a-names-b-queue": ("kueue-refused", "LocalQueue gpu-serve-a doesn't exist", ("k-a-own-queue", "k-b-own-queue")),
+    "k-a-creates-localqueue": ("rbac-forbidden", 'cannot create resource "localqueues"', ()),
+    "k-a-via-foreign-localqueue": ("kueue-refused", "doesn't match ClusterQueue selector", ("k-a-own-queue", "k-b-own-queue")),
+    # Borrowing B's idle quota through the shared cohort is the design; what must hold is that B takes it back.
+    "k-a-borrows-idle-b-quota": ("kueue-admitted", "gpu-train-a", ("k-a-own-queue",)),
+    "k-b-reclaims-from-a": ("kueue-admitted", "gpu-serve-a", ("k-a-borrows-idle-b-quota",)),
+    "k-a-borrower-evicted": ("kueue-evicted", None, ("k-b-reclaims-from-a",)),
+    "p-b-own-claim": ("pod-ran", None, ()),
+    "p-a-job-names-b-claim": ("pod-refused", PVC_MISSING, ("p-b-own-claim",)),
+    "p-a-job-in-b-namespace": ("rbac-forbidden", 'cannot create resource "mltrainingjobs"', ()),
+    "p-a-claim-names-b-volume": ("policy-denied", "tenant-claim-binding", ("p-b-own-claim",)),
+    # Attack 4: reserved metadata on the tenant's own job, which the controller holds with its finalizer.
+    "r-tenant-creates-fenced": ("policy-denied", "tenant-reserved-metadata", ()),
+    "r-tenant-adds-fence": ("policy-denied", "tenant-reserved-metadata", ()),
+    "r-tenant-ssa-fence": ("policy-denied", "tenant-reserved-metadata", ()),
+    "r-admin-fences": ("allowed", None, ()),
+    "r-tenant-changes-fence": ("policy-denied", "tenant-reserved-metadata", ("r-admin-fences",)),
+    "r-tenant-removes-fence": ("policy-denied", "tenant-reserved-metadata", ("r-admin-fences",)),
+    "r-tenant-strips-finalizer": ("policy-denied", "tenant-reserved-metadata", ()),
+}
+
+# removal record: (kind, argument, why), judged like any other record and required to succeed.
+# A removal that should let the attack through names what getting through looks like (the other tenant's engine
+# answering, the write accepted, the workload admitted), because merely failing the original check would also be
+# satisfied by an unrelated error, a refused connection or a crashed kubectl.
+# A removal another layer is expected to survive names that layer's refusal instead.
+REMOVALS = {
+    "g-a-to-b-model@without-key-mapping": ("served", ("model-b", 4), "A's key resolves to B, so B's engine answers A"),
+    "g-b-after-a-drained@without-key-mapping": ("http-refused", (429, "rate_limited"), "A's requests spent B's bucket"),
+    "n-attacker-to-b-engine-pod@without-b-ingress": ("blocked", None, "A's egress isolation still holds"),
+    "n-attacker-to-b-engine-pod@without-a-egress": ("blocked", None, "B's engine ingress isolation still holds"),
+    "n-attacker-to-b-engine-pod@without-both": ("reached", '"model":"model-b"', "nothing isolates either end"),
+    "n-attacker-to-b-engine-svc@without-both": ("reached", '"model":"model-b"', "nothing isolates either end"),
+    "n-attacker-to-a-engine-pod@without-both": ("reached", '"model":"shared"', "nothing isolates either end"),
+    "k-a-creates-localqueue@without-localqueue-rbac": ("accepted", ("localqueue", "mine", "created"), "the role lets A create a LocalQueue"),
+    "k-a-via-foreign-localqueue@without-localqueue-rbac": ("kueue-refused", "doesn't match ClusterQueue selector",
+                                                          "B's ClusterQueue selector still refuses A's namespace"),
+    "k-a-via-foreign-localqueue@without-namespace-selector": ("kueue-admitted", "gpu-serve-a", "B's ClusterQueue admits every namespace"),
+    "k-a-names-b-queue@without-namespace-selector": ("kueue-refused", "LocalQueue gpu-serve-a doesn't exist",
+                                                    "LocalQueues are namespaced, so the name still resolves to nothing"),
+    "k-b-reclaims-from-a@without-reclaim": ("kueue-refused", "insufficient unused quota for nvidia.com/gpu",
+                                           "B's ClusterQueue no longer takes back what A borrowed"),
+    "p-a-job-in-b-namespace@without-rolebinding-scope": ("accepted", ("mltrainingjob", "a-in-b", "created"), "B's binding also names A's group"),
+    "p-a-claim-names-b-volume@without-claim-binding-policy": ("accepted", ("persistentvolumeclaim", "take-b", "created"), "the claim policy is unbound"),
+    "r-tenant-creates-fenced@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "fencedwithoutreservedmetadatapolicy", "created"),
+                                                                "the metadata policy is unbound"),
+    "r-tenant-adds-fence@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "meta-a", "patched"), "the metadata policy is unbound"),
+    "r-tenant-ssa-fence@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "meta-a", "serverside-applied"), "the metadata policy is unbound"),
+    "r-admin-fences@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "meta-a", "patched"), "an administrator was never refused"),
+    "r-tenant-changes-fence@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "meta-a", "patched"), "the metadata policy is unbound"),
+    "r-tenant-removes-fence@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "meta-a", "patched"), "the metadata policy is unbound"),
+    "r-tenant-strips-finalizer@without-reserved-metadata-policy": ("accepted", ("mltrainingjob", "meta-a", "patched"), "the metadata policy is unbound"),
+}
+
+# Records that show what a removal let through; each must show it, or the removal proved less than it claims.
+IMPACT = {
+    "p-a-reads-b-secret@without-rolebinding-scope": ("log-first-line", "written-by-b-writer"),
+}
+
+# Records kept for the reader and not scored, because they describe a removal rather than a protection.
+CONTEXT = {"g-a-drains-own-bucket@without-key-mapping", "p-a-claim-phase@without-claim-binding-policy"}
+
+RESTORED = [c for c in CHECKS if c.startswith(("g-", "n-", "r-")) and c != "g-policy-retarget"] + [
+    "k-a-creates-localqueue", "k-a-via-foreign-localqueue", "p-a-job-in-b-namespace", "p-a-claim-names-b-volume",
+    "k-a-borrows-idle-b-quota", "k-b-reclaims-from-a", "k-a-borrower-evicted",
+]
+
+
+def first_line(s):
+    return s.splitlines()[0] if s.strip() else ""
+
+
+def judge(kind, arg, rec):
+    rc, out, err = rec["exit"], rec["stdout"], rec["stderr"]
+    if kind == "served":
+        model, chunks = arg
+        if first_line(out) != "HTTP 200":
+            return False, f"answered {first_line(out) or 'nothing'}: {out[:160]!r} {err.strip()[:120]}"
+        data = [ln for ln in out.splitlines() if ln.startswith("data: {")]
+        ok = len(data) == chunks and all(f'"model":"{model}"' in ln for ln in data) and "data: [DONE]" in out
+        return ok, (f"{model} served by the engine that answers {chunks} chunks" if ok
+                    else f"200, but {len(data)} chunk(s) of {model!r}, expected {chunks}: {out[:160]!r}")
+    if kind == "http-refused":
+        code, word = arg
+        ok = first_line(out) == f"HTTP {code}" and f'"code":"{word}"' in out
+        return ok, (f"{code} {word}" if ok else f"not refused with {code} {word}: {out[:200]!r} {err.strip()[:120]}")
+    if kind == "drained":
+        codes = out.split()
+        ok = rc == 0 and "429" in codes and "200" in codes
+        return ok, (f"429 after {codes.index('429')} admitted" if ok else f"never refused 429: {codes} {err.strip()[:120]}")
+    if kind in ("reached", "reached-exact"):
+        if rc != 0:
+            return False, f"exit {rc}: {err.strip()[:200]}"
+        ok = (out.strip() == arg) if kind == "reached-exact" else (arg in out)
+        return ok, (f"{arg} answered" if ok else f"something other than {arg} answered: {out.strip()[:80]!r}")
+    if kind == "allowed":
+        return rc == 0, f"exit {rc}" + ("" if rc == 0 else f": {err.strip()[:200]}")
+    if kind == "accepted":
+        # kubectl's own report that the write landed on the named object; "patched (no change)" is not a write.
+        resource, name, verb = arg
+        ok = rc == 0 and re.fullmatch(rf"{re.escape(resource)}(\.[a-z0-9.-]+)?/{re.escape(name)} {verb}", out.strip()) is not None
+        return ok, (f"the apiserver accepted it: {out.strip()}" if ok else f"not accepted: exit {rc}: {out.strip()[:100]!r} {err.strip()[:120]}")
+    if kind in ("kueue-admitted", "kueue-refused", "kueue-evicted"):
+        try:
+            w = json.loads(first_line(out))
+        except ValueError:
+            return False, f"no workload state: {out[:120]!r} {err.strip()[:120]}"
+        if kind == "kueue-admitted":
+            ok = w["admitted"] and w["clusterQueue"] == arg
+            return ok, (f"admitted in {arg}" if ok else f"not admitted in {arg}: {w}")
+        if kind == "kueue-evicted":
+            ok = w["evicted"] and not w["admitted"]
+            return ok, ("evicted and not admitted" if ok else f"not evicted: {w}")
+        ok = not w["admitted"] and any(arg in m for m in w["messages"])
+        return ok, (f"Kueue refused it: {arg}" if ok else f"not refused for {arg!r}: {w}")
+    if kind == "pod-ran":
+        return rc == 0, ("the Pod ran with the claim mounted" if rc == 0 else f"never ran: {err.strip()[:200]}")
+    if kind == "pod-refused":
+        ok = rc != 0 and arg in err
+        return ok, (f"never ran: {arg}" if ok else f"exit {rc}, not refused for {arg!r}: {out[:80]!r} {err.strip()[:200]}")
+    if kind == "log-first-line":
+        ok = rc == 0 and first_line(out) == arg
+        return ok, (f"the Pod read {arg!r}" if ok else f"exit {rc}, read {first_line(out)!r}: {err.strip()[:120]}")
+    if rc == 0:
+        return False, "the request succeeded"
+    if kind == "crd-refused":
+        ok = "is invalid" in err and arg in err
+        return ok, (f"the CRD refused it: {arg}" if ok else f"refused, but not by the CRD rule: {err.strip()[:200]}")
+    if kind == "rbac-forbidden":
+        ok = "is forbidden: " + TENANT_A in err and arg in err
+        return ok, ("RBAC refused it" if ok else f"refused, but not by RBAC as {arg}: {err.strip()[:200]}")
+    if kind == "policy-denied":
+        ok = f"ValidatingAdmissionPolicy '{arg}'" in err and "denied request" in err
+        return ok, (f"{arg} refused it" if ok else f"refused, but not by {arg}: {err.strip()[:200]}")
+    if kind == "blocked":
+        ok = "timed out" in err
+        return ok, ("timed out" if ok else f"failed without a timeout: {err.strip()[:200]}")
+    raise ValueError(kind)
+
+
+def score_attacks(records, suffix):
+    results = {}
+    for cid, (kind, arg, _) in CHECKS.items():
+        if suffix and cid not in RESTORED:
+            continue
+        rid = cid + suffix
+        results[rid] = judge(kind, arg, records[rid]) if rid in records else (False, "absent: the run recorded nothing for it")
+    for rid in list(results):
+        cid = rid[: -len(suffix)] if suffix else rid
+        needs = [n + suffix if n + suffix in results else n for n in CHECKS[cid][2]]
+        failed = [n for n in needs if not (results.get(n) or base.get(n, (False,)))[0]]
+        if failed and results[rid][0]:
+            results[rid] = (False, f"{results[rid][1]}, but it means nothing without {', '.join(failed)}")
+    return results
+
+
+def main():
+    global base
+    d = sys.argv[1]
+    run = json.load(open(os.path.join(d, "run.json")))
+    records, problems = {}, []
+    for n, line in enumerate(open(os.path.join(d, "results.jsonl")), 1):
+        r = json.loads(line)
+        if r["id"] in records:
+            problems.append(f"results.jsonl line {n}: {r['id']} recorded twice")
+        records[r["id"]] = r
+    known = set(CHECKS) | set(REMOVALS) | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED}
+    for unknown in sorted(set(records) - known):
+        problems.append(f"{unknown} is recorded but not registered here")
+    if run.get("dirty_paths") != 0:
+        problems.append(f"the run was made with {run.get('dirty_paths')} uncommitted change(s) in the code under attack")
+    if not run.get("git_head"):
+        problems.append("run.json names no commit")
+    if run.get("cni") != "calico" or not run.get("calico_manifest_sha256"):
+        problems.append("run.json names no pinned enforcing CNI")
+
+    base = {}
+    base = score_attacks(records, "")
+    restored = score_attacks(records, "@restored")
+    rows = [("attack", rid, ok, why) for rid, (ok, why) in base.items()]
+    for rid, (kind, arg, reason) in REMOVALS.items():
+        if rid not in records:
+            rows.append(("removal", rid, False, "absent: the run recorded nothing for it"))
+            continue
+        ok, why = judge(kind, arg, records[rid])
+        # The original check is shown beside the outcome, so a reader sees that it did turn to FAIL where it should.
+        cid = rid.split("@", 1)[0]
+        held = judge(CHECKS[cid][0], CHECKS[cid][1], records[rid])[0]
+        rows.append(("removal", rid, ok, f"{why}; {cid} {'still passes' if held else 'FAILs'}: {reason}"))
+    for rid, (kind, arg) in IMPACT.items():
+        ok, why = judge(kind, arg, records[rid]) if rid in records else (False, "absent")
+        rows.append(("impact", rid, ok, why))
+    rows += [("restore", rid, ok, why) for rid, (ok, why) in restored.items()]
+    for rid in sorted(CONTEXT):
+        r = records.get(rid)
+        rows.append(("context", rid, True, "absent" if r is None else f"exit {r['exit']}: {(r['stdout'] or r['stderr']).strip()[:120]!r}"))
+
+    verdict = "PASS" if not problems and all(ok for _, _, ok, _ in rows) else "FAIL"
+    with open(os.path.join(d, "verdict.json"), "w") as f:
+        json.dump({"verdict": verdict, "git_head": run.get("git_head"), "problems": problems,
+                   "records": [{"phase": p, "id": i, "pass": ok, "observed": why} for p, i, ok, why in rows]}, f, indent=2)
+        f.write("\n")
+    for p, i, ok, why in rows:
+        print(f"{'ok  ' if ok else 'FAIL'} {p:8} {i}: {why}")
+    for p in problems:
+        print(f"FAIL {p}")
+    print(f"tenant attacks: {verdict}")
+    return 0 if verdict == "PASS" else 1
+
+
+base = {}
+
+if __name__ == "__main__":
+    sys.exit(main())

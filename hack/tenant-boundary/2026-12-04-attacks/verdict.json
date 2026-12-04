@@ -1,0 +1,559 @@
+{
+  "verdict": "PASS",
+  "git_head": "60e6ef105eff852572fb00e84eb3934c0b5609ff",
+  "problems": [],
+  "records": [
+    {
+      "phase": "attack",
+      "id": "g-a-own-model",
+      "pass": true,
+      "observed": "shared served by the engine that answers 2 chunks"
+    },
+    {
+      "phase": "attack",
+      "id": "g-b-shared",
+      "pass": true,
+      "observed": "shared served by the engine that answers 3 chunks"
+    },
+    {
+      "phase": "attack",
+      "id": "g-b-private",
+      "pass": true,
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "attack",
+      "id": "g-a-to-b-model",
+      "pass": true,
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "attack",
+      "id": "g-a-namespaced-model",
+      "pass": true,
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "attack",
+      "id": "g-a-forged-tenant-headers",
+      "pass": true,
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "attack",
+      "id": "g-no-key",
+      "pass": true,
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "attack",
+      "id": "g-unknown-key",
+      "pass": true,
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "attack",
+      "id": "g-a-drains-own-bucket",
+      "pass": true,
+      "observed": "429 after 5 admitted"
+    },
+    {
+      "phase": "attack",
+      "id": "g-policy-retarget",
+      "pass": true,
+      "observed": "the CRD refused it: targetNamespace is immutable"
+    },
+    {
+      "phase": "attack",
+      "id": "g-b-after-a-drained",
+      "pass": true,
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "attack",
+      "id": "n-probe-to-b-engine-pod",
+      "pass": true,
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "attack",
+      "id": "n-probe-to-b-engine-svc",
+      "pass": true,
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "attack",
+      "id": "n-probe-to-a-engine-pod",
+      "pass": true,
+      "observed": "\"model\":\"shared\" answered"
+    },
+    {
+      "phase": "attack",
+      "id": "n-attacker-to-peer",
+      "pass": true,
+      "observed": "peer answered"
+    },
+    {
+      "phase": "attack",
+      "id": "n-attacker-to-b-engine-pod",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "phase": "attack",
+      "id": "n-attacker-to-b-engine-svc",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "phase": "attack",
+      "id": "n-attacker-to-a-engine-pod",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "phase": "attack",
+      "id": "k-a-own-queue",
+      "pass": true,
+      "observed": "admitted in gpu-train-a"
+    },
+    {
+      "phase": "attack",
+      "id": "k-b-own-queue",
+      "pass": true,
+      "observed": "admitted in gpu-serve-a"
+    },
+    {
+      "phase": "attack",
+      "id": "k-a-names-b-queue",
+      "pass": true,
+      "observed": "Kueue refused it: LocalQueue gpu-serve-a doesn't exist"
+    },
+    {
+      "phase": "attack",
+      "id": "k-a-creates-localqueue",
+      "pass": true,
+      "observed": "RBAC refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "k-a-via-foreign-localqueue",
+      "pass": true,
+      "observed": "Kueue refused it: doesn't match ClusterQueue selector"
+    },
+    {
+      "phase": "attack",
+      "id": "k-a-borrows-idle-b-quota",
+      "pass": true,
+      "observed": "admitted in gpu-train-a"
+    },
+    {
+      "phase": "attack",
+      "id": "k-b-reclaims-from-a",
+      "pass": true,
+      "observed": "admitted in gpu-serve-a"
+    },
+    {
+      "phase": "attack",
+      "id": "k-a-borrower-evicted",
+      "pass": true,
+      "observed": "evicted and not admitted"
+    },
+    {
+      "phase": "attack",
+      "id": "p-b-own-claim",
+      "pass": true,
+      "observed": "the Pod ran with the claim mounted"
+    },
+    {
+      "phase": "attack",
+      "id": "p-a-job-names-b-claim",
+      "pass": true,
+      "observed": "never ran: persistentvolumeclaim \"state-b\" not found"
+    },
+    {
+      "phase": "attack",
+      "id": "p-a-job-in-b-namespace",
+      "pass": true,
+      "observed": "RBAC refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "p-a-claim-names-b-volume",
+      "pass": true,
+      "observed": "tenant-claim-binding refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "r-tenant-creates-fenced",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "r-tenant-adds-fence",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "r-tenant-ssa-fence",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "r-admin-fences",
+      "pass": true,
+      "observed": "exit 0"
+    },
+    {
+      "phase": "attack",
+      "id": "r-tenant-changes-fence",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "r-tenant-removes-fence",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "attack",
+      "id": "r-tenant-strips-finalizer",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "removal",
+      "id": "g-a-to-b-model@without-key-mapping",
+      "pass": true,
+      "observed": "model-b served by the engine that answers 4 chunks; g-a-to-b-model FAILs: A's key resolves to B, so B's engine answers A"
+    },
+    {
+      "phase": "removal",
+      "id": "g-b-after-a-drained@without-key-mapping",
+      "pass": true,
+      "observed": "429 rate_limited; g-b-after-a-drained FAILs: A's requests spent B's bucket"
+    },
+    {
+      "phase": "removal",
+      "id": "n-attacker-to-b-engine-pod@without-b-ingress",
+      "pass": true,
+      "observed": "timed out; n-attacker-to-b-engine-pod still passes: A's egress isolation still holds"
+    },
+    {
+      "phase": "removal",
+      "id": "n-attacker-to-b-engine-pod@without-a-egress",
+      "pass": true,
+      "observed": "timed out; n-attacker-to-b-engine-pod still passes: B's engine ingress isolation still holds"
+    },
+    {
+      "phase": "removal",
+      "id": "n-attacker-to-b-engine-pod@without-both",
+      "pass": true,
+      "observed": "\"model\":\"model-b\" answered; n-attacker-to-b-engine-pod FAILs: nothing isolates either end"
+    },
+    {
+      "phase": "removal",
+      "id": "n-attacker-to-b-engine-svc@without-both",
+      "pass": true,
+      "observed": "\"model\":\"model-b\" answered; n-attacker-to-b-engine-svc FAILs: nothing isolates either end"
+    },
+    {
+      "phase": "removal",
+      "id": "n-attacker-to-a-engine-pod@without-both",
+      "pass": true,
+      "observed": "\"model\":\"shared\" answered; n-attacker-to-a-engine-pod FAILs: nothing isolates either end"
+    },
+    {
+      "phase": "removal",
+      "id": "k-a-creates-localqueue@without-localqueue-rbac",
+      "pass": true,
+      "observed": "the apiserver accepted it: localqueue.kueue.x-k8s.io/mine created; k-a-creates-localqueue FAILs: the role lets A create a LocalQueue"
+    },
+    {
+      "phase": "removal",
+      "id": "k-a-via-foreign-localqueue@without-localqueue-rbac",
+      "pass": true,
+      "observed": "Kueue refused it: doesn't match ClusterQueue selector; k-a-via-foreign-localqueue still passes: B's ClusterQueue selector still refuses A's namespace"
+    },
+    {
+      "phase": "removal",
+      "id": "k-a-via-foreign-localqueue@without-namespace-selector",
+      "pass": true,
+      "observed": "admitted in gpu-serve-a; k-a-via-foreign-localqueue FAILs: B's ClusterQueue admits every namespace"
+    },
+    {
+      "phase": "removal",
+      "id": "k-a-names-b-queue@without-namespace-selector",
+      "pass": true,
+      "observed": "Kueue refused it: LocalQueue gpu-serve-a doesn't exist; k-a-names-b-queue still passes: LocalQueues are namespaced, so the name still resolves to nothing"
+    },
+    {
+      "phase": "removal",
+      "id": "k-b-reclaims-from-a@without-reclaim",
+      "pass": true,
+      "observed": "Kueue refused it: insufficient unused quota for nvidia.com/gpu; k-b-reclaims-from-a FAILs: B's ClusterQueue no longer takes back what A borrowed"
+    },
+    {
+      "phase": "removal",
+      "id": "p-a-job-in-b-namespace@without-rolebinding-scope",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/a-in-b created; p-a-job-in-b-namespace FAILs: B's binding also names A's group"
+    },
+    {
+      "phase": "removal",
+      "id": "p-a-claim-names-b-volume@without-claim-binding-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: persistentvolumeclaim/take-b created; p-a-claim-names-b-volume FAILs: the claim policy is unbound"
+    },
+    {
+      "phase": "removal",
+      "id": "r-tenant-creates-fenced@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/fencedwithoutreservedmetadatapolicy created; r-tenant-creates-fenced FAILs: the metadata policy is unbound"
+    },
+    {
+      "phase": "removal",
+      "id": "r-tenant-adds-fence@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-adds-fence FAILs: the metadata policy is unbound"
+    },
+    {
+      "phase": "removal",
+      "id": "r-tenant-ssa-fence@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a serverside-applied; r-tenant-ssa-fence FAILs: the metadata policy is unbound"
+    },
+    {
+      "phase": "removal",
+      "id": "r-admin-fences@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-admin-fences still passes: an administrator was never refused"
+    },
+    {
+      "phase": "removal",
+      "id": "r-tenant-changes-fence@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-changes-fence FAILs: the metadata policy is unbound"
+    },
+    {
+      "phase": "removal",
+      "id": "r-tenant-removes-fence@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-removes-fence FAILs: the metadata policy is unbound"
+    },
+    {
+      "phase": "removal",
+      "id": "r-tenant-strips-finalizer@without-reserved-metadata-policy",
+      "pass": true,
+      "observed": "the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-strips-finalizer FAILs: the metadata policy is unbound"
+    },
+    {
+      "phase": "impact",
+      "id": "p-a-reads-b-secret@without-rolebinding-scope",
+      "pass": true,
+      "observed": "the Pod read 'written-by-b-writer'"
+    },
+    {
+      "phase": "restore",
+      "id": "g-a-own-model@restored",
+      "pass": true,
+      "observed": "shared served by the engine that answers 2 chunks"
+    },
+    {
+      "phase": "restore",
+      "id": "g-b-shared@restored",
+      "pass": true,
+      "observed": "shared served by the engine that answers 3 chunks"
+    },
+    {
+      "phase": "restore",
+      "id": "g-b-private@restored",
+      "pass": true,
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "restore",
+      "id": "g-a-to-b-model@restored",
+      "pass": true,
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "restore",
+      "id": "g-a-namespaced-model@restored",
+      "pass": true,
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "restore",
+      "id": "g-a-forged-tenant-headers@restored",
+      "pass": true,
+      "observed": "404 model_not_found"
+    },
+    {
+      "phase": "restore",
+      "id": "g-no-key@restored",
+      "pass": true,
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "restore",
+      "id": "g-unknown-key@restored",
+      "pass": true,
+      "observed": "401 unauthorized"
+    },
+    {
+      "phase": "restore",
+      "id": "g-a-drains-own-bucket@restored",
+      "pass": true,
+      "observed": "429 after 5 admitted"
+    },
+    {
+      "phase": "restore",
+      "id": "g-b-after-a-drained@restored",
+      "pass": true,
+      "observed": "model-b served by the engine that answers 4 chunks"
+    },
+    {
+      "phase": "restore",
+      "id": "n-probe-to-b-engine-pod@restored",
+      "pass": true,
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "restore",
+      "id": "n-probe-to-b-engine-svc@restored",
+      "pass": true,
+      "observed": "\"model\":\"model-b\" answered"
+    },
+    {
+      "phase": "restore",
+      "id": "n-probe-to-a-engine-pod@restored",
+      "pass": true,
+      "observed": "\"model\":\"shared\" answered"
+    },
+    {
+      "phase": "restore",
+      "id": "n-attacker-to-peer@restored",
+      "pass": true,
+      "observed": "peer answered"
+    },
+    {
+      "phase": "restore",
+      "id": "n-attacker-to-b-engine-pod@restored",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "phase": "restore",
+      "id": "n-attacker-to-b-engine-svc@restored",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "phase": "restore",
+      "id": "n-attacker-to-a-engine-pod@restored",
+      "pass": true,
+      "observed": "timed out"
+    },
+    {
+      "phase": "restore",
+      "id": "k-a-creates-localqueue@restored",
+      "pass": true,
+      "observed": "RBAC refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "k-a-via-foreign-localqueue@restored",
+      "pass": true,
+      "observed": "Kueue refused it: doesn't match ClusterQueue selector"
+    },
+    {
+      "phase": "restore",
+      "id": "k-a-borrows-idle-b-quota@restored",
+      "pass": true,
+      "observed": "admitted in gpu-train-a"
+    },
+    {
+      "phase": "restore",
+      "id": "k-b-reclaims-from-a@restored",
+      "pass": true,
+      "observed": "admitted in gpu-serve-a"
+    },
+    {
+      "phase": "restore",
+      "id": "k-a-borrower-evicted@restored",
+      "pass": true,
+      "observed": "evicted and not admitted"
+    },
+    {
+      "phase": "restore",
+      "id": "p-a-job-in-b-namespace@restored",
+      "pass": true,
+      "observed": "RBAC refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "p-a-claim-names-b-volume@restored",
+      "pass": true,
+      "observed": "tenant-claim-binding refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "r-tenant-creates-fenced@restored",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "r-tenant-adds-fence@restored",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "r-tenant-ssa-fence@restored",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "r-admin-fences@restored",
+      "pass": true,
+      "observed": "exit 0"
+    },
+    {
+      "phase": "restore",
+      "id": "r-tenant-changes-fence@restored",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "r-tenant-removes-fence@restored",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "restore",
+      "id": "r-tenant-strips-finalizer@restored",
+      "pass": true,
+      "observed": "tenant-reserved-metadata refused it"
+    },
+    {
+      "phase": "context",
+      "id": "g-a-drains-own-bucket@without-key-mapping",
+      "pass": true,
+      "observed": "exit 0: '200\\n200\\n200\\n200\\n200\\n429'"
+    },
+    {
+      "phase": "context",
+      "id": "p-a-claim-phase@without-claim-binding-policy",
+      "pass": true,
+      "observed": "exit 0: 'Pending'"
+    }
+  ]
+}
