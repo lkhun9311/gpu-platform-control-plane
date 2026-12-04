@@ -23,7 +23,8 @@ if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mo
 CLUSTER=control-api
 KCTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
-SERVING_NS=serving
+# The load tenant claims this namespace, and the gateway routes a tenant only to models in its own namespace.
+SERVING_NS=load-ns
 CNS=control-api
 TAG=control-api-kind
 GW_PORT=30580
