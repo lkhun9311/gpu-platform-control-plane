@@ -1,0 +1,204 @@
+package io.github.lkhun9311.gpuaas.controlapi;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
+import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/**
+ * The ledger's counting guarantees, measured on a real Postgres.
+ *
+ * <p>Mutation that turns the first test red: drop ON CONFLICT (entry_id) DO NOTHING, so a duplicate either fails the
+ * batch or, keyed differently, is summed twice.
+ */
+class UsageLedgerTest extends PostgresTest {
+
+    static final OffsetDateTime T0 = OffsetDateTime.of(2026, 12, 4, 10, 0, 0, 0, ZoneOffset.UTC);
+
+    @Autowired UsageLedger ledger;
+    @Autowired GatewayUsageClient client;
+    @Autowired JdbcClient jdbc;
+    @TempDir Path tmp;
+
+    /**
+     * 2000 distinct requests delivered with 1000 duplicates in a shuffled order and in uneven batches: the totals are
+     * the distinct requests' totals exactly.
+     */
+    @Test
+    void duplicatesAndReorderingCountEachRequestOnce() {
+        String source = "dup-" + UUID.randomUUID();
+        Random rnd = new Random(718);
+        List<GatewayLedger.Row> distinct = new ArrayList<>();
+        Map<String, long[]> want = new HashMap<>();
+        for (int i = 0; i < 2000; i++) {
+            String tenant = "dup-t" + (i % 3);
+            long in = 1 + rnd.nextInt(4000);
+            long out = 1 + rnd.nextInt(800);
+            distinct.add(row(i + 1, tenant, in, out, T0.plusSeconds(rnd.nextInt(3600))));
+            long[] w = want.computeIfAbsent(tenant, k -> new long[3]);
+            w[0]++;
+            w[1] += in;
+            w[2] += out;
+        }
+        List<GatewayLedger.Row> stream = new ArrayList<>(distinct);
+        for (int i = 0; i < 1000; i++) {
+            stream.add(distinct.get(rnd.nextInt(distinct.size())));
+        }
+        Collections.shuffle(stream, rnd);
+        int inserted = 0;
+        int duplicates = 0;
+        int conflicts = 0;
+        for (int i = 0; i < stream.size(); ) {
+            int n = Math.min(stream.size() - i, 1 + rnd.nextInt(300));
+            UsageLedger.Appended a = ledger.append(source, "L", stream.subList(i, i + n));
+            inserted += a.inserted();
+            duplicates += a.duplicates();
+            conflicts += a.conflicts();
+            i += n;
+        }
+        assertThat(inserted).isEqualTo(2000);
+        assertThat(duplicates).isEqualTo(1000);
+        assertThat(conflicts).isZero();
+        for (var e : want.entrySet()) {
+            UsageLedger.Totals got = ledger.totals(e.getKey(), T0.minusHours(1), T0.plusHours(2));
+            assertThat(new long[] {got.requests(), got.inputTokens(), got.outputTokens()})
+                    .as("double counting for %s", e.getKey())
+                    .containsExactly(e.getValue());
+        }
+    }
+
+    /** A second copy that disagrees is kept aside; the first copy is what totals count. */
+    @Test
+    void aConflictingCopyIsKeptAsideNotSummed() {
+        String source = "conflict-" + UUID.randomUUID();
+        GatewayLedger.Row first = row(1, "conf-t", 10, 20, T0);
+        GatewayLedger.Row altered = new GatewayLedger.Row(1, first.entryId(), first.requestId(), first.tenant(),
+                first.model(), first.status(), first.outcome(), first.cutShort(), first.accuracy(), 10, 999, 0, null,
+                "", first.startedAt(), first.endedAt());
+        ledger.append(source, "L", List.of(first));
+        UsageLedger.Appended a = ledger.append(source, "L", List.of(altered, first));
+        assertThat(a.conflicts()).isEqualTo(1);
+        assertThat(a.duplicates()).isEqualTo(1);
+        assertThat(ledger.totals("conf-t", T0.minusHours(1), T0.plusHours(1)).outputTokens()).isEqualTo(20);
+        assertThat(ledger.conflicts(source)).isEqualTo(1);
+    }
+
+    /** The database itself refuses a rewrite, whatever code path tries it. */
+    @Test
+    void ledgerAndAuditAreAppendOnly() {
+        ledger.append("ao-" + UUID.randomUUID(), "L", List.of(row(1, "ao-t", 1, 1, T0)));
+        // Row triggers fire only on rows, so each table needs one for UPDATE and DELETE to be refused rather than empty.
+        jdbc.sql("""
+                INSERT INTO audit_log (actor, actor_role, action, target_type, target_id)
+                VALUES ('t', 'ADMIN', 'test', 'test', 'test')""").update();
+        for (String table : new String[] {"usage_ledger", "audit_log"}) {
+            assertThatThrownBy(() -> jdbc.sql("UPDATE " + table + " SET " + (table.equals("usage_ledger")
+                            ? "output_tokens = 0" : "actor = 'x'")).update())
+                    .hasMessageContaining("append-only");
+            assertThatThrownBy(() -> jdbc.sql("DELETE FROM " + table).update()).hasMessageContaining("append-only");
+            assertThatThrownBy(() -> jdbc.sql("TRUNCATE " + table).update()).hasMessageContaining("append-only");
+        }
+    }
+
+    /**
+     * Pages served reversed and with every row twice still land each row once, and the cursor still advances.
+     */
+    @Test
+    void scrambledPagesLandEachRowOnce() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "scr-" + UUID.randomUUID();
+            for (int i = 0; i < 1500; i++) {
+                gw.add("scr-t", 3, 5, T0.plusSeconds(i));
+            }
+            gw.scramble = true;
+            UsagePuller.Pass p = puller(gw, name, 200).pull(gw.source(name, tmp));
+            assertThat(p.inserted()).isEqualTo(1500);
+            assertThat(p.duplicates()).isEqualTo(1500);
+            assertThat(ledger.totals("scr-t", T0.minusHours(1), T0.plusHours(2)).outputTokens()).isEqualTo(7500);
+        }
+    }
+
+    /**
+     * A pull that dies between pages and a fresh puller (the restart) resume from the committed cursor, and the
+     * totals then equal the gateway's.
+     */
+    @Test
+    void aRestartResumesFromTheCursorAndTotalsMatch() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "rs-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            for (int i = 0; i < 950; i++) {
+                gw.add("rs-t", 7, 11, T0.plusSeconds(i));
+            }
+            puller(gw, name, 100).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(950);
+            for (int i = 0; i < 450; i++) {
+                gw.add("rs-t", 7, 11, T0.plusSeconds(1000 + i));
+            }
+            // Two more pages are served and the third fails, so the pass dies with two pages committed.
+            gw.failAfterPages = gw.pageRequests.get() + 2;
+            assertThatThrownBy(() -> puller(gw, name, 100).pull(src)).isInstanceOf(RuntimeException.class);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(1150);
+            gw.failAfterPages = -1;
+            UsagePuller.Pass p = puller(gw, name, 100).pull(src);
+            assertThat(p.inserted()).isEqualTo(250);
+            assertThat(p.duplicates()).isZero();
+            UsageLedger.Totals t = ledger.totals("rs-t", T0.minusHours(1), T0.plusHours(2));
+            assertThat(new long[] {t.requests(), t.inputTokens(), t.outputTokens()})
+                    .containsExactly(1400, 1400 * 7, 1400 * 11);
+        }
+    }
+
+    /** A replaced ledger file is read from 0, and rows it shares with the old file are not counted again. */
+    @Test
+    void aReplacedLedgerIsReadAgainWithoutDoubleCounting() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "rep-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<GatewayLedger.Row> old = new ArrayList<>();
+            for (int i = 0; i < 300; i++) {
+                old.add(gw.add("rep-t", 1, 2, T0.plusSeconds(i)));
+            }
+            puller(gw, name, 100).pull(src);
+            gw.replaceLedger(old.subList(250, 300));
+            gw.add("rep-t", 1, 2, T0.plusSeconds(400));
+            UsagePuller.Pass p = puller(gw, name, 100).pull(src);
+            assertThat(p.resets()).isEqualTo(1);
+            assertThat(p.inserted()).isEqualTo(1);
+            assertThat(p.duplicates()).isEqualTo(50);
+            assertThat(ledger.totals("rep-t", T0.minusHours(1), T0.plusHours(2)).requests()).isEqualTo(301);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(51);
+        }
+    }
+
+    private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
+        ControlApiProperties props = new ControlApiProperties(List.of(),
+                new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
+                new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
+        return new UsagePuller(props, client, ledger);
+    }
+
+    static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {
+        return new GatewayLedger.Row(seq, UUID.randomUUID().toString(), "rid-" + seq, tenant, "m", 200, "completed", "",
+                "engine_final", in, out, 0, null, "", ended.minusSeconds(1).toString(), ended.toString());
+    }
+}
