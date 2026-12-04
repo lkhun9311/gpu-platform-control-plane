@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Service
+metadata:
+  annotations:
+    serving.kserve.io/autoscalerClass: none
+    serving.kserve.io/deploymentMode: Standard
+  creationTimestamp: "2026-12-04T12:29:11Z"
+  labels:
+    app: isvc.stub-predictor
+    app.kubernetes.io/instance: stub
+    app.kubernetes.io/managed-by: gpu-platform-control-plane
+    app.kubernetes.io/name: inferencedeployment
+    component: predictor
+    platform.lkhun9311.github.io/tenant: serving
+    serving.kserve.io/inferenceservice: stub
+  name: stub-predictor
+  namespace: serving
+  ownerReferences:
+  - apiVersion: serving.kserve.io/v1beta1
+    blockOwnerDeletion: true
+    controller: true
+    kind: InferenceService
+    name: stub
+    uid: b5d0d2e6-82e2-4b7a-a000-5d081c3bf1e5
+  resourceVersion: "1862"
+  uid: db419070-6ee0-45a8-83d5-4041a66357d7
+spec:
+  clusterIP: 10.96.213.123
+  clusterIPs:
+  - 10.96.213.123
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+  - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: 8090
+  selector:
+    app: isvc.stub-predictor
+  sessionAffinity: None
+  type: ClusterIP
+status:
+  loadBalancer: {}
