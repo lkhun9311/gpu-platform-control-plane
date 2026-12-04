@@ -1,0 +1,69 @@
+package io.github.lkhun9311.gpuaas.controlapi.config;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * Settings of the control API.
+ *
+ * @param users the accounts allowed to call the API, each with one role and, unless admin, one tenant
+ * @param keySnapshot where the gateway's key Secret lives and how often it is rewritten from the database
+ * @param usage the gateway ledgers to copy and how often
+ */
+@Validated
+@ConfigurationProperties(prefix = "control-api")
+public record ControlApiProperties(
+        @Valid List<User> users,
+        @Valid @NotNull KeySnapshot keySnapshot,
+        @Valid @NotNull Usage usage) {
+
+    public ControlApiProperties {
+        users = users == null ? List.of() : List.copyOf(users);
+    }
+
+    /**
+     * One account.
+     *
+     * @param password a Spring Security encoded password, such as {bcrypt}..., never a plain one
+     * @param tenant the one tenant a tenant-admin or viewer acts on; empty for an admin
+     */
+    public record User(@NotBlank String name, @NotBlank String password, @NotNull Role role, String tenant) {}
+
+    /**
+     * The gateway's key Secret.
+     *
+     * @param enabled false leaves the Secret alone, for tests and for a database-only deployment
+     * @param resync how often the Secret is rewritten from the database even with no change, which repairs a write that
+     *     failed or was overwritten by hand
+     */
+    public record KeySnapshot(
+            boolean enabled, @NotBlank String namespace, @NotBlank String secretName, @NotNull Duration resync) {}
+
+    /**
+     * The gateway ledgers to copy.
+     *
+     * @param pageSize how many rows one pull asks for
+     */
+    public record Usage(@Valid List<Source> sources, @NotNull Duration pullInterval, int pageSize) {
+        public Usage {
+            sources = sources == null ? List.of() : List.copyOf(sources);
+            if (pageSize <= 0) {
+                pageSize = 1000;
+            }
+        }
+    }
+
+    /**
+     * One gateway ledger.
+     *
+     * @param name what the copied rows are labelled with; it must stay the same for the same gateway
+     * @param url the gateway's metrics port, which serves /usage and /usage/records
+     * @param tokenFile the file holding the bearer token those endpoints demand
+     */
+    public record Source(@NotBlank String name, @NotBlank String url, @NotBlank String tokenFile) {}
+}
