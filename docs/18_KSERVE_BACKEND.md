@@ -61,17 +61,26 @@ That is KServe's custom-predictor form, and it needs no ServingRuntime.
 
 | KServe | `InferenceDeployment` |
 |---|---|
-| `status.observedGeneration` below `metadata.generation` | `Progressing`, `RolloutInProgress`; the predictor Deployment is not judged, because it is the previous spec's |
 | `modelStatus.transitionStatus` `BlockedByFailedLoad` or `InvalidSpec`, or `activeModelState` `FailedToLoad` | `Degraded`, reason `KServe` + `lastFailureInfo.reason` (for example `KServeModelLoadFailed`), message from `lastFailureInfo.message` |
 | no predictor Deployment controlled by the `InferenceService` | `Pending` |
-| predictor Deployment | judged by `computeInfDPhase`, the native ladder, so `Ready` means the same on both backends |
+| a predictor whose template is not the current rendering (replicas, image, args, the engine's annotations) | `Progressing`, `RolloutInProgress`; its Pods are the previous spec's and are not judged |
+| predictor Deployment on the current rendering | judged by `computeInfDPhase`, the native ladder, so `Ready` means the same on both backends |
 | Deployment converged but KServe `Ready` not `True` | `Progressing`, with KServe's reason and message |
 | `status.address.url` | `status.url` |
 | predictor `readyReplicas` | `status.readyReplicas` |
 
 `lastFailureInfo` alone is not a failure: v0.21.0 fills it with `RuntimeNotRecognized` while it waits.
-`EngineInForce` and `AdmissionInForce` are computed by the native functions on the predictor Deployment, after KServe has
-observed the current generation.
+`EngineInForce` and `AdmissionInForce` are computed by the native functions on the predictor Deployment, and only once its
+template is the current rendering.
+
+The `InferenceService`'s own `status.observedGeneration` is not used.
+In Standard mode v0.21.0 copies the predictor Deployment's observedGeneration into it (pkg/apis/serving/v1beta1,
+inference_service_status.go, line 456), so it counts another object's generations and cannot be compared with the
+`InferenceService`'s.
+The first version of this mapping compared them; the codex review of the branch flagged the stale-predictor case, and the
+source showed the counter was the wrong one to begin with.
+Both objects are read around the informer cache, the `InferenceService` first, so a current status is never paired with a
+cached Deployment from the previous spec.
 
 ## Refused combinations
 
