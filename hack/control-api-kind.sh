@@ -48,7 +48,7 @@ WORK=$(mktemp -d)
 CR=$WORK/capacityrun
 
 log()  { echo -e "$*" | tee -a "$LOG"; }
-step() { echo -e "\n===== $* =====" | tee -a "$LOG"; }
+step() { echo -e "\n===== $* ($(date -u +%H:%M:%S)) =====" | tee -a "$LOG"; }
 run()  { echo "+ $*" | tee -a "$LOG"; "$@" >>"$LOG" 2>&1; }
 k() { kubectl --context "$KCTX" "$@"; }
 teardown() {
@@ -58,7 +58,9 @@ teardown() {
 die() {
   log "FAILED at: $*"
   if [ -n "$CREATED" ]; then
-    { k -n "$NS" logs deploy/gateway --tail=100; k -n "$CNS" logs deploy/control-api --tail=200; k get pods -A -o wide; } \
+    # SIGQUIT makes the JVM print every thread's stack to its log, which says what a hung call was waiting on.
+    k -n "$CNS" exec deploy/control-api -- kill -3 1 >/dev/null 2>&1 && sleep 2
+    { k -n "$NS" logs deploy/gateway --tail=100; k -n "$CNS" logs deploy/control-api --tail=2000; k get pods -A -o wide; } \
       > "$REC/failure-cluster.txt" 2>&1
   fi
   teardown
@@ -305,8 +307,12 @@ log "reconciliation: $(jq -c '{matched, gatewayLostRecords, conflicts, tenants}'
 api GET "/api/v1/tenants/load/usage?from=$FROM&to=$TO" > "$REC/load-usage-1.json" || die "load usage"
 
 step "13. restart the control API once more; the totals must not move"
+OLD_PODS=$(k -n "$CNS" get pods -l app=control-api -o name)
 k -n "$CNS" rollout restart deploy/control-api >>"$LOG" 2>&1
 k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API restart"
+# rollout status returns once the new Pod is ready, while the old one may still be in the NodePort's path, so the old
+# Pod must be gone before the next call.
+for p in $OLD_PODS; do k -n "$CNS" wait --for=delete "$p" --timeout=120s >>"$LOG" 2>&1; done
 for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
 api GET "/api/v1/tenants/load/usage?from=$FROM&to=$TO" > "$REC/load-usage-2.json" || die "load usage after restart"
 
