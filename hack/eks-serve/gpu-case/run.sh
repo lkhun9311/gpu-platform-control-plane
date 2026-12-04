@@ -20,7 +20,8 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
 PHASES="${GPUCASE_PHASES:-routing triton owui}"
 # The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts these two, so they are kept free while the routing cells run.
-TRITON_BUDGET=3000
+# Two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and 900 s of benchmarks.
+TRITON_BUDGET=4800
 OWUI_BUDGET=900
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
 OUT="$EXDIR/gpu-case"

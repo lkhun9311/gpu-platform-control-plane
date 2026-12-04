@@ -69,6 +69,9 @@ sha="$(sha256sum experiments/cpu-ddp/train.py | cut -d' ' -f1)"
 repo="$work/repo"
 mkdir -p "$repo/hack/lib" "$repo/experiments/cpu-ddp"
 cp hack/eks-gitops-session.sh "$repo/hack/"
+# STUDY=gpucase reads the Triton pin from its check script before anything is built.
+mkdir -p "$repo/hack/eks-serve/gpu-case"
+cp hack/eks-serve/gpu-case/triton-frontend-check.sh "$repo/hack/eks-serve/gpu-case/"
 cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh "$repo/hack/lib/"
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 mkdir -p "$repo/experiments/multi-gpu-throughput"
@@ -175,15 +178,26 @@ session "prefixroute: an existing cluster" "cluster gpu-platform already exists 
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
 # --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
-# 305 minutes is the node waits, the first start, four cells, the Triton and Open WebUI phases, the scale-down and an hour.
-session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 305" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=304
+# 335 minutes is the node waits, the first start, four cells, the Triton and Open WebUI phases, the scale-down and an hour.
+session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 335" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=334
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
-  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=330
-session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=330
+  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=340
+# A record of the Triton runtime check that passed for the pinned image, and two that must not count.
+pin="$(grep -o 'tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton-frontend-check.sh | head -1)"
+printf 'image: nvcr.io/nvidia/%s\nresult: PASS\n' "$pin" >"$work/triton-pass.txt"
+printf 'image: nvcr.io/nvidia/%s\nresult: FAIL\n' "$pin" >"$work/triton-fail.txt"
+printf 'image: nvcr.io/nvidia/tritonserver@sha256:%064d\nresult: PASS\n' 0 >"$work/triton-other.txt"
+session "gpucase: no Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=340 TRITON_CHECK_FILE="$work/no-such-file"
+session "gpucase: a failed Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=340 TRITON_CHECK_FILE="$work/triton-fail.txt"
+session "gpucase: a Triton check of another image" "STUDY=gpucase needs a passing Triton runtime check" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=340 TRITON_CHECK_FILE="$work/triton-other.txt"
+session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=340 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
-  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=330
-session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=330
+  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=340 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=340 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \

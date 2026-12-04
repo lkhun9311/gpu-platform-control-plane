@@ -132,10 +132,13 @@ for round in 1 2; do
   done
   for target in vllm triton; do
     if [[ "$target" == vllm ]]; then cnode=$tnode; else cnode=$vnode; fi
+    # Each server names the model its own way: vLLM by its Hugging Face id, Triton by its repository directory.
+    # The tokenizer is the same Hugging Face id for both, so the prompts are tokenized alike.
+    if [[ "$target" == triton ]]; then served=qwen; else served=$MODEL; fi
     for c in $CONCURRENCY; do
       log "round $round: $target at concurrency $c, client on $cnode"
       k -n "$NS" exec "client-$cnode" -- vllm bench serve --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
-        --endpoint /v1/chat/completions --model "$MODEL" --tokenizer "$MODEL" --dataset-name random \
+        --endpoint /v1/chat/completions --model "$served" --tokenizer "$MODEL" --dataset-name random \
         --random-input-len "$INPUT_LEN" --random-output-len "$OUTPUT_LEN" --num-prompts "$PROMPTS" --max-concurrency "$c" \
         --ignore-eos --seed "$SEED" --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \
         --save-result --result-dir /tmp/bench --result-filename "r$round-$target-c$c.json" \

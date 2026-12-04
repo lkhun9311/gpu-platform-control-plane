@@ -137,3 +137,10 @@ That run used the earlier `user` correlation; the rerun with `gpuaas_correlation
 3. The Triton runtime check passes.
 4. The routing subset passes on kind with stub engines.
 5. The worst case is recomputed at purchase time with the price gate's reading; at `TTL_MINUTES=330` it is about $23 (section 3), under the $25 cap.
+
+**Amended after codex's fifth review (2026-12-04), before any purchase.**
+- The Triton phase is budgeted for both rounds at their worst, 4,800 s, so the case's GPU budget is 16,500 s and the session refuses `TTL_MINUTES` below 335; the plan buys with 340.
+- In `STUDY=gpucase` the AWS-side GPU deadline is the budget plus five minutes, 280 minutes, instead of the watchdog less ten, so the cards' worst case no longer grows with the TTL.
+- The session refuses `gpucase` unless a passing record of `triton-frontend-check.sh` for the pinned image exists (`triton-frontend-runtime.txt`); three offline cases show a missing, a failed and another image's record refused.
+- Triton is asked for its own served name, `qwen`; the tokenizer stays the Hugging Face id for both engines.
+- Worst case recomputed: two g5.xlarge for 280 minutes at $1.237, $11.55; the cluster for 340 minutes at $0.26, $1.47; NAT data for every download including both images on both nodes and the client image, about 154.5 GB at $0.059, $9.12. **About $22.1**, under the $25 cap. An estimate, not a bill.
