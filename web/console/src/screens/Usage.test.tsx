@@ -70,7 +70,15 @@ describe("Usage screen", () => {
     render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
     const kpis = await screen.findByRole("list", { name: "Key figures" });
     expect(kpis).toHaveTextContent("Requests20");
-    expect(kpis).toHaveTextContent("1 tenant has no price set");
+    expect(kpis).toHaveTextContent("leaves out 4 requests with no price set");
+  });
+
+  it("marks cost partial when a priced tenant still has unpriced records", async () => {
+    const data = report({ tenants: [tenant({ costUSD: 1.5, unpriced: 2 })] });
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
+    const kpis = await screen.findByRole("list", { name: "Key figures" });
+    expect(kpis).toHaveTextContent("Cost, partial");
+    expect(kpis).toHaveTextContent("leaves out 2 requests with no price set");
     const legend = screen.getByRole("list", { name: "Legend" });
     expect(legend).toHaveTextContent("Input tokens");
     expect(legend).toHaveTextContent("Output tokens");

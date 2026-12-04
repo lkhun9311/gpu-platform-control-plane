@@ -92,7 +92,8 @@ function totals(r: UsageReport) {
     output: sum((t) => t.outputTokens),
     covered: requests === 0 ? null : sum((t) => t.engineFinal + t.enginePartial) / requests,
     cost: priced.length === 0 ? null : priced.reduce((a, t) => a + (t.costUSD ?? 0), 0),
-    unpricedTenants: r.tenants.length - priced.length,
+    // Counted per record, because a tenant with some priced records has a non-null cost that still leaves the rest out.
+    unpricedRecords: sum((t) => t.unpriced),
   };
 }
 
@@ -130,12 +131,13 @@ function Report({ api, token, windowMs, windowLabel }: { api: ConsoleApi; token:
                 hint: "requests with exact token counts",
               },
               {
-                label: "Cost",
+                label: t.unpricedRecords > 0 ? "Cost, partial" : "Cost",
                 value: t.cost === null ? "unknown" : usd.format(t.cost),
+                tone: t.unpricedRecords > 0 ? "warn" : undefined,
                 hint:
-                  t.unpricedTenants === 0
+                  t.unpricedRecords === 0
                     ? "at the configured model prices"
-                    : `${t.unpricedTenants} tenant${t.unpricedTenants === 1 ? " has" : "s have"} no price set`,
+                    : `leaves out ${fmtInt(t.unpricedRecords)} request${t.unpricedRecords === 1 ? "" : "s"} with no price set`,
               },
             ]}
           />
