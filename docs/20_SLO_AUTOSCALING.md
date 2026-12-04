@@ -162,7 +162,15 @@ The gateway also pools keep-alive connections to the Service (`maxIdleConnsPerHo
 | P1: a preStop sleep does not stop new requests on a pooled connection, so a request accepted late in the drain gets less than `drainSeconds` | Not fixable in the controller: closing those connections needs the engine to answer `Connection: close` or the gateway to route by endpoint. Stated under Limits, and left as follow-up work |
 | P2: a bounds clamp during a metrics outage reported `ScalingActive=True` | The clamp still applies, and the condition now stays `False/MetricsUnavailable`; the unit test asserts it |
 
-The review was static; the tests and the lab runs above are separate.
+A second pass over the fixed diff returned two more, and both held up:
+
+| Finding | What was done |
+|---|---|
+| P1: the manager followed a redirect from an engine's `/metrics`, so tenant code could aim the manager's requests anywhere it can reach | Redirects are refused, as the gateway's scraper already does; `TestEngineReaderRefusesARedirect` fails without it |
+| P2: a huge finite gauge could wrap `int32` negative, and the clamp would read extreme overload as `minReplicas` | Counts saturate before conversion; `TestAutoscaleSaturatesAnEnormousSignalAtTheCeiling` fails without it |
+
+The reviews were static; the tests and the lab runs above are separate.
+The lab ran images from commit 70c43738, before all five fixes; none of them changes a decision for the readings the stub produces.
 
 ## Tests and mutations
 
