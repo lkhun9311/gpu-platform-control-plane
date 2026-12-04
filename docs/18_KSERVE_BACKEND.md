@@ -14,7 +14,7 @@ release's kserve.yaml after checking its sha256.
 | Concern | Owner on the KServe backend | Why |
 |---|---|---|
 | Tenant queue label (`kueue.x-k8s.io/queue-name`) | this controller | It comes from the namespace's `GPUQuotaPolicy`, never from the tenant's spec, so a tenant cannot name another tenant's budget. KServe copies the `InferenceService` labels onto the predictor Deployment and its Pods. |
-| Refusing an ambiguous quota claim, a foreign object of the same name | this controller | Same rules and reasons as native, plus `InferenceServiceConflict`. |
+| Refusing an ambiguous quota claim, a foreign object of the same name | this controller | Same rules and reasons as native, plus `InferenceServiceConflict`, and `PredictorNameConflict` when a Deployment or Service named `<name>-predictor` belongs to anything but this deployment's `InferenceService`, such as a native deployment called that, which KServe would otherwise write over. |
 | The Service the gateway routes to | this controller | The same-name ClusterIP Service, selecting `app.kubernetes.io/instance`, which the predictor Pods carry. |
 | The serving container, its args and probes, the vLLM profile | this controller | Rendered by the native renderer onto a scratch Deployment and moved into the predictor, so both backends run the same container. |
 | Predictor Deployment, its Service, rollout, revision history | KServe | KServe writes `<name>-predictor`; this controller only reads it. |
@@ -63,7 +63,7 @@ That is KServe's custom-predictor form, and it needs no ServingRuntime.
 |---|---|
 | `modelStatus.transitionStatus` `BlockedByFailedLoad` or `InvalidSpec`, or `activeModelState` `FailedToLoad` | `Degraded`, reason `KServe` + `lastFailureInfo.reason` (for example `KServeModelLoadFailed`), message from `lastFailureInfo.message` |
 | no predictor Deployment controlled by the `InferenceService` | `Pending` |
-| a predictor whose template is not the current rendering (replicas, image, args, the engine's annotations) | `Progressing`, `RolloutInProgress`; its Pods are the previous spec's and are not judged |
+| a predictor whose template is not the current rendering (replicas; the container's image, args, ports, probes, mounts and GPU request; the instance and queue labels; the engine's annotations, volumes, tolerations and affinity) | `Progressing`, `RolloutInProgress`; its Pods are the previous spec's and are not judged |
 | predictor Deployment on the current rendering | judged by `computeInfDPhase`, the native ladder, so `Ready` means the same on both backends |
 | Deployment converged but KServe `Ready` not `True` | `Progressing`, with KServe's reason and message |
 | `status.address.url` | `status.url` |
@@ -77,8 +77,8 @@ The `InferenceService`'s own `status.observedGeneration` is not used.
 In Standard mode v0.21.0 copies the predictor Deployment's observedGeneration into it (pkg/apis/serving/v1beta1,
 inference_service_status.go, line 456), so it counts another object's generations and cannot be compared with the
 `InferenceService`'s.
-The first version of this mapping compared them; the codex review of the branch flagged the stale-predictor case, and the
-source showed the counter was the wrong one to begin with.
+The first version of this mapping compared them; two codex reviews of the branch flagged the stale-predictor case and a
+comparison too narrow to catch a GPU or port change, and the source showed the counter was the wrong one to begin with.
 Both objects are read around the informer cache, the `InferenceService` first, so a current status is never paired with a
 cached Deployment from the previous spec.
 
