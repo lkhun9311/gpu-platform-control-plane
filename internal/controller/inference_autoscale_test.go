@@ -161,6 +161,10 @@ func TestAutoscaleMovesACountOutsideTheBoundsEvenWithoutSignals(t *testing.T) {
 	if d.replicas != 4 {
 		t.Fatalf("replicas %d, want maxReplicas 4", d.replicas)
 	}
+	// The clamp needs no reading, but the condition must not claim one was taken (codex review).
+	if d.condition.Status != metav1.ConditionFalse || d.condition.Reason != reasonMetricsUnavailable {
+		t.Fatalf("condition = %s/%s, want False/%s", d.condition.Status, d.condition.Reason, reasonMetricsUnavailable)
+	}
 }
 
 func TestParseEngineSample(t *testing.T) {

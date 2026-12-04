@@ -287,9 +287,14 @@ func decideReplicas(as *platformv1.InferenceAutoscaling, prev *platformv1.Infere
 	}
 
 	// Bounds are not a signal, so a count outside them is corrected whether or not the engines can be read.
+	// The condition still says whether the engines were read, because ScalingActive True promises a reading.
 	if bounded := min(max(current, minR), maxR); bounded != current {
 		scaled(bounded)
-		return autoscaleDecision{replicas: bounded, status: st, condition: cond(metav1.ConditionTrue, reasonSignalsRead, "replicas moved into [minReplicas, maxReplicas]")}
+		c := cond(metav1.ConditionTrue, reasonSignalsRead, "replicas moved into [minReplicas, maxReplicas]")
+		if readErr != nil {
+			c = cond(metav1.ConditionFalse, reasonMetricsUnavailable, "replicas moved into [minReplicas, maxReplicas]; "+readErr.Error())
+		}
+		return autoscaleDecision{replicas: bounded, status: st, condition: c}
 	}
 	// Fail safe: an unreadable engine is not an idle one, so the count stays and no scale-down keeps counting toward its cooldown.
 	if readErr != nil {
