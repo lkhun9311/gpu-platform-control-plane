@@ -1316,7 +1316,7 @@ print(f"the collector requests {need}m: {report}")
   # The GPU case buys exactly what the prefix study buys and differs only in what runs on the two nodes.
   if [[ "$STUDY" == gpucase ]]; then
     if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
-      hack/eks-serve/gpu-case/run.sh >>"$EXDIR/session.log" 2>&1; then
+      bash hack/eks-serve/gpu-case/run.sh >>"$EXDIR/session.log" 2>&1; then
       ok "gpu case: $(head -1 "$EXDIR/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict file')"
     else
       bad "gpu case stopped: $(cat "$EXDIR/gpu-case/STOPPED" 2>/dev/null || echo 'no reason recorded'); what was written is kept"

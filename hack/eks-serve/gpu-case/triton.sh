@@ -32,7 +32,13 @@ WAIT_READY=1500
 mkdir -p "$OUT"
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
-stop() { log "STOP: $*"; printf '%s\n' "$*" >"$OUT/STOPPED"; exit 1; }
+# A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.
+stop() {
+  log "STOP: $*"
+  printf '%s\n' "$*" >"$OUT/STOPPED"
+  k -n "$NS" delete pod --all --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1
+  exit 1
+}
 left() { echo $((DEADLINE - $(date +%s))); }
 
 mapfile -t NODES < <(k get nodes -o json | python3 -c '
