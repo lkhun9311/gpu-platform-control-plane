@@ -23,6 +23,8 @@ On the real product path (EKS, Argo CD, the gateway and a vLLM engine on an A10G
 
 Registered verdict: **observed on these traces**. Every cell was valid and every contender completed.
 
+![The three ratios, 0.280 to 0.305, against the registered limit of 0.85](charts/premium-ratio.svg)
+
 ## What this does not show
 
 - A rate: one run of one card on three traces is one observation.
