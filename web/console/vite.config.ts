@@ -20,7 +20,8 @@ function readOnlyGuard(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? "").split("?")[0] ?? "";
-        if (!PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) return next();
+        // A bare prefix match, not a path-segment match, because Vite's proxy matches contexts with startsWith and would forward /k8sapis/... after stripping /k8s.
+        if (!PREFIXES.some((p) => path.startsWith(p))) return next();
         if (req.method === "GET" && ALLOWED_READS.some((re) => re.test(path))) return next();
         res.statusCode = 403;
         res.end("the console proxy forwards only GET of the paths the console reads");
