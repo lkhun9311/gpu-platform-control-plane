@@ -1,0 +1,53 @@
+// Saves a 1440x900 PNG of each console screen, in light and dark, to docs/screens/.
+// It serves the console in sample mode, so every capture carries the Sample data badge and shows no live system.
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const out = join(root, "docs", "screens");
+const SCREENS = ["deployments", "usage", "slo", "audit"];
+const THEMES = ["light", "dark"];
+
+process.env.VITE_CONSOLE_DATA = "sample";
+const server = await createServer({ root, configFile: join(root, "vite.config.ts"), server: { port: 0, host: "127.0.0.1" }, logLevel: "error" });
+await server.listen();
+const base = server.resolvedUrls?.local[0];
+if (!base) throw new Error("vite did not report a local URL");
+
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch();
+let failed = 0;
+try {
+  for (const theme of THEMES) {
+    // deviceScaleFactor 2 keeps text sharp in a blog post while the layout stays exactly 1440x900 CSS pixels.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    for (const id of SCREENS) {
+      await page.goto(`${base}#/${id}`);
+      await page.waitForSelector('[data-state="ready"]', { timeout: 15000 });
+      // A page wider than the viewport would show a horizontal scrollbar in the capture.
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (overflow > 0) {
+        console.error(`${id} ${theme}: page is ${overflow}px wider than the viewport`);
+        failed++;
+      }
+      const file = join(out, `${id}-${theme}.png`);
+      await page.screenshot({ path: file, animations: "disabled" });
+      console.log(`saved ${file}`);
+    }
+    if (errors.length > 0) {
+      console.error(`page errors in ${theme}:\n${errors.join("\n")}`);
+      failed++;
+    }
+    await context.close();
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+process.exit(failed > 0 ? 1 : 0);
