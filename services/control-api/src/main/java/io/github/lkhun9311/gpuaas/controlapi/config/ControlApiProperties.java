@@ -50,10 +50,19 @@ public record ControlApiProperties(
      * @param pageSize how many rows one pull asks for
      */
     public record Usage(@Valid List<Source> sources, @NotNull Duration pullInterval, int pageSize) {
+
+        /** The gateway refuses a page above this (MaxExportLimit in internal/usage/export.go). */
+        public static final int MAX_PAGE_SIZE = 5000;
+
         public Usage {
             sources = sources == null ? List.of() : List.copyOf(sources);
             if (pageSize <= 0) {
                 pageSize = 1000;
+            }
+            // A larger page would be refused on every pull, and the copy would stop for good while looking configured.
+            if (pageSize > MAX_PAGE_SIZE) {
+                throw new IllegalArgumentException(
+                        "control-api.usage.page-size is " + pageSize + "; the gateway serves at most " + MAX_PAGE_SIZE);
             }
         }
     }

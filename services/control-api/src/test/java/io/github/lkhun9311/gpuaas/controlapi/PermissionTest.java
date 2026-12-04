@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -96,6 +97,27 @@ class PermissionTest extends PostgresTest {
         mvc.perform(get("/api/v1/tenants")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/tenants").with(httpBasic("alice", "wrong"))).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/tenants").with(httpBasic("nobody", "x"))).andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * No Basic challenge, so a browser never caches a credential that a forged cross-site POST could ride on.
+     * Mutation that turns this red: restore httpBasic's default entry point.
+     */
+    @Test
+    void aRefusalCarriesNoBasicChallenge() throws Exception {
+        mvc.perform(post("/api/v1/key-snapshot/publish"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("WWW-Authenticate"));
+        mvc.perform(post("/api/v1/key-snapshot/publish").with(httpBasic("root", "wrong")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("WWW-Authenticate"));
+    }
+
+    @Test
+    void aPageSizeTheGatewayRefusesIsRefusedAtStartup() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new io.github.lkhun9311.gpuaas.controlapi.config
+                        .ControlApiProperties.Usage(java.util.List.of(), java.time.Duration.ofSeconds(1), 5001))
+                .hasMessageContaining("at most 5000");
     }
 
     /** A key id from another tenant is as absent as one that never existed, and the key stays active. */
