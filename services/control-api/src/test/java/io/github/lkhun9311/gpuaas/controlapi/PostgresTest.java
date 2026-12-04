@@ -16,7 +16,14 @@ import org.testcontainers.containers.PostgreSQLContainer;
 public abstract class PostgresTest {
 
     @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withCreateContainerCmdModifier(cmd -> {
+                // On a shared host the database may be confined to some CPUs; unset, it may use them all.
+                String cpus = System.getenv("TESTCONTAINERS_CPUSET");
+                if (cpus != null && !cpus.isBlank()) {
+                    cmd.getHostConfig().withCpusetCpus(cpus);
+                }
+            });
 
     static {
         POSTGRES.start();
