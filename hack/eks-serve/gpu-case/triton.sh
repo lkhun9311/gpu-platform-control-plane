@@ -126,6 +126,20 @@ for round in 1 2; do
     echo "$p $(ready_seconds "$p")" >>"$OUT/round$round-ready-seconds.txt"
     k -n "$NS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].imageID}{"\n"}' >>"$OUT/round$round-image-ids.txt"
   done
+  # Image size is an operational cost the comparison reports, so it is read from the kubelet's own list on each node.
+  for p in vllm triton; do
+    node=$(k -n "$NS" get pod "$p" -o jsonpath='{.spec.nodeName}')
+    id=$(k -n "$NS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].imageID}')
+    k get node "$node" -o json | python3 -c '
+import json, sys
+want = sys.argv[1].split("@")[-1]
+for im in json.load(sys.stdin)["status"].get("images", []):
+    if any(want in n for n in im.get("names", [])):
+        print(sys.argv[2], im["sizeBytes"])
+        break
+else:
+    print(sys.argv[2], "not-listed")' "$id" "$p" >>"$OUT/round$round-image-bytes.txt"
+  done
   for n in "${NODES[@]}"; do
     client "$n" || stop "create the client on $n"
     k -n "$NS" wait --for=condition=Ready "pod/client-$n" --timeout=900s >>"$OUT/triton.log" 2>&1 || stop "client on $n not Ready"
@@ -137,7 +151,10 @@ for round in 1 2; do
     if [[ "$target" == triton ]]; then served=qwen; else served=$MODEL; fi
     for c in $CONCURRENCY; do
       log "round $round: $target at concurrency $c, client on $cnode"
-      k -n "$NS" exec "client-$cnode" -- vllm bench serve --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
+      # No benchmark may outlive the phase: it gets what is left, less a minute for copying its result.
+      budget=$(($(left) - 60))
+      ((budget > 60)) || stop "round $round: no time left for $target at $c"
+      timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- vllm bench serve --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
         --endpoint /v1/chat/completions --model "$served" --tokenizer "$MODEL" --dataset-name random \
         --random-input-len "$INPUT_LEN" --random-output-len "$OUTPUT_LEN" --num-prompts "$PROMPTS" --max-concurrency "$c" \
         --ignore-eos --seed "$SEED" --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \

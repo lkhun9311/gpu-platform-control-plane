@@ -95,9 +95,47 @@ def cell(study_dir, block, arm):
     }
 
 
+def validate(study_dir, capacity, pin_engine):
+    """Runs the prefix study's own completeness and validity lines on every selected cell; returns the failures."""
+    failures = []
+    try:
+        with open(os.path.join(study_dir, "study-id.txt")) as f:
+            sid = f.read().strip()
+        if sid != study.STUDY:
+            return [f"study-id.txt names {sid!r}, not {study.STUDY}"]
+        identity = study.read_json(os.path.join(study_dir, "identity-start.json"))
+        if identity.get("gatewayArgs") != study.REGISTERED_GATEWAY_ARGS:
+            return [f"the gateway ran {identity.get('gatewayArgs')}, not {study.REGISTERED_GATEWAY_ARGS}"]
+        frozen = study.frozen_checksums()
+    except (OSError, ValueError, study.Unscorable) as e:
+        return [str(e)]
+    for b in BLOCKS:
+        try:
+            trace, checksum = study.load_trace(study_dir, b, frozen)
+        except (OSError, ValueError, study.Unscorable) as e:
+            failures.append(f"{b}: {e}")
+            continue
+        for a in ARMS:
+            try:
+                study.score_cell(study_dir, sid, b, a, trace, checksum, capacity, identity, pin_engine)
+            except (OSError, ValueError, KeyError, study.Unscorable, study.Invalid) as e:
+                failures.append(f"{b}-{a}: {e}")
+    return failures
+
+
 def main(argv):
-    study_dir = argv[0]
-    cells, missing = {}, []
+    args = list(argv)
+    pin_engine = "--engine-unpinned" not in args
+    args = [x for x in args if x != "--engine-unpinned"]
+    capacity = study.CAPACITY_TOKENS
+    if "--capacity-tokens" in args:
+        i = args.index("--capacity-tokens")
+        capacity = int(args[i + 1])
+        del args[i:i + 2]
+    study_dir = args[0]
+    cells = {}
+    # A cell the prefix study would call unscorable or invalid makes this verdict incomplete, whatever its numbers say.
+    missing = validate(study_dir, capacity, pin_engine)
     for b in BLOCKS:
         for a in ARMS:
             try:

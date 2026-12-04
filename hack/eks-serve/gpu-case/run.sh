@@ -73,8 +73,22 @@ for phase in $PHASES; do
       ;;
     triton)
       # The routing engines hold both cards until here.
-      k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true >>"$OUT/run.log" 2>&1
-      k -n prefix-route wait --for=delete pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' --timeout=300s >>"$OUT/run.log" 2>&1
+      # A card still held by an engine would leave Triton unschedulable for its whole readiness wait, so this is checked.
+      if ! k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true >>"$OUT/run.log" 2>&1; then
+        summary+=("triton: not started, the routing engines could not be deleted")
+        failed=1
+        continue
+      fi
+      gone=""
+      for _ in $(seq 1 60); do
+        n=$(k -n prefix-route get pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' -o name 2>>"$OUT/run.log") && [[ -z "$n" ]] && { gone=1; break; }
+        sleep 5
+      done
+      if [[ -z "$gone" ]]; then
+        summary+=("triton: not started, the routing engines' Pods were still there after 300 s")
+        failed=1
+        continue
+      fi
       end=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
       if (($(date +%s) + TRITON_BUDGET > end)); then
         summary+=("triton: not started, its ${TRITON_BUDGET}s budget no longer fits before the deadline")
