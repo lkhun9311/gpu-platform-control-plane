@@ -67,13 +67,14 @@ def render_card(entry, output_tokens=None, trace_url=""):
         ("Routing", routing, "Output tokens", tokens),
         ("Trace", trace, "Status", str(entry.get("status", ""))),
     ]
-    lines = ["", "<details open>", "<summary>Gateway diagnostics</summary>", ""]
-    lines.append(f"| {rows[0][0]} | {rows[0][1]} | {rows[0][2]} | {rows[0][3]} |")
-    lines.append("|:--|:--|:--|:--|")
-    for r in rows[1:]:
+    # Open WebUI renders a table's first row as a styled header, so the header names the two halves of the card.
+    # It shows details collapsed whatever the open attribute says, and prints sub tags literally, so neither is used.
+    lines = ["", "<details>", "<summary>Gateway diagnostics</summary>", "",
+             "| Request | | Timing | |", "|:--|:--|:--|:--|"]
+    for r in rows:
         lines.append(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} |")
-    lines += ["", "<sub>Gateway first content: from the gateway receiving the request to it sending the first token on. "
-              "It is measured at the gateway, not in your browser.</sub>", "", "</details>"]
+    lines += ["", "*Gateway first content is the time from the gateway receiving the request to it sending the first "
+              "token on, measured at the gateway, not in your browser.*", "", "</details>"]
     return "\n".join(lines)
 
 
