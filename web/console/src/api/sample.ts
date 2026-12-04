@@ -1,0 +1,144 @@
+import type { ConsoleApi } from "./client";
+import { mockAuditEvents } from "./mock";
+import { QUANTILES, SLO_METRICS } from "./prometheus";
+import type { DataSource, Deployment, Histogram, SloWindow, UsageReport } from "./types";
+
+// Sample mode feeds every screen from these fixtures, for screenshots and for a demo with no cluster behind it.
+// Every result carries kind "mock", so each screen shows the Sample data badge and nothing here can pass for a measurement.
+export const SAMPLE_SOURCE: DataSource = {
+  kind: "mock",
+  via: "Fixed example values for screenshots and demos (VITE_CONSOLE_DATA=sample), not read from any cluster.",
+};
+
+const DEPLOYMENTS: Deployment[] = [
+  {
+    namespace: "tenant-a",
+    name: "chat-8b",
+    model: "llama-3.1-8b-instruct",
+    generation: 7,
+    observedGeneration: 7,
+    desiredReplicas: 3,
+    readyReplicas: 3,
+    engineProfile: "v0.27.1-a10g-prefix-cache",
+    routingPolicy: "PrefixAffinity",
+    phase: "Ready",
+    lastTransitionTime: "2026-12-04T08:12:00Z",
+    conditions: [{ type: "Available", status: "True", reason: "MinimumReplicasAvailable" }],
+  },
+  {
+    namespace: "tenant-a",
+    name: "summarize-8b",
+    model: "llama-3.1-8b-instruct",
+    generation: 4,
+    observedGeneration: 4,
+    desiredReplicas: 3,
+    readyReplicas: 2,
+    engineProfile: "v0.27.1-a10g",
+    routingPolicy: "LeastQueue",
+    phase: "Progressing",
+    lastTransitionTime: "2026-12-04T09:41:00Z",
+    conditions: [{ type: "Available", status: "True", reason: "MinimumReplicasAvailable" }],
+  },
+  {
+    namespace: "tenant-b",
+    name: "code-7b",
+    model: "qwen2.5-coder-7b",
+    generation: 2,
+    observedGeneration: 2,
+    desiredReplicas: 1,
+    readyReplicas: 0,
+    engineProfile: "v0.27.1-a10g",
+    routingPolicy: "RoundRobin",
+    phase: "Degraded",
+    lastTransitionTime: "2026-12-04T09:05:00Z",
+    conditions: [
+      { type: "Available", status: "False", reason: "ProgressDeadlineExceeded", message: "no replica became ready in 10m" },
+    ],
+  },
+  {
+    namespace: "tenant-c",
+    name: "embed-small",
+    model: "bge-small-en",
+    generation: 3,
+    observedGeneration: 3,
+    desiredReplicas: null,
+    readyReplicas: 2,
+    engineProfile: null,
+    routingPolicy: null,
+    phase: "Ready",
+    lastTransitionTime: "2026-12-03T22:30:00Z",
+    conditions: [{ type: "Available", status: "True", reason: "MinimumReplicasAvailable" }],
+  },
+];
+
+const USAGE: UsageReport = {
+  scope: "sample ledger",
+  notice: "best-effort per-tenant usage telemetry, not a billing record",
+  from: "2026-12-03T10:00:00Z",
+  to: "2026-12-04T10:00:00Z",
+  lostRecords: 0,
+  tenants: [
+    { tenant: "tenant-a", requests: 18420, engineFinal: 17890, enginePartial: 310, estimated: 160, unknown: 60, inputTokens: 21450000, outputTokens: 6120000, costUSD: 4.82, unpriced: 0 },
+    { tenant: "tenant-b", requests: 6210, engineFinal: 5480, enginePartial: 120, estimated: 540, unknown: 70, inputTokens: 5830000, outputTokens: 2970000, costUSD: 1.61, unpriced: 0 },
+    { tenant: "tenant-c", requests: 2950, engineFinal: 2950, enginePartial: 0, estimated: 0, unknown: 0, inputTokens: 1180000, outputTokens: 0, costUSD: null, unpriced: 2950 },
+  ],
+};
+
+// interpolate applies histogram_quantile's linear rule, so the fixture's percentiles agree with its own buckets.
+function interpolate(edges: number[], counts: number[], q: number): number | null {
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (total === 0) return null;
+  const rank = q * total;
+  let cum = 0;
+  for (let i = 0; i < counts.length; i++) {
+    const c = counts[i] ?? 0;
+    if (cum + c >= rank) {
+      const lower = i === 0 ? 0 : (edges[i - 1] ?? 0);
+      const upper = edges[i] ?? lower;
+      if (!Number.isFinite(upper)) return lower;
+      return lower + (upper - lower) * ((rank - cum) / (c || 1));
+    }
+    cum += c;
+  }
+  return null;
+}
+
+function histogram(metric: string, edges: number[], counts: number[]): Histogram {
+  let cum = 0;
+  return {
+    metric,
+    sampled: true,
+    count: counts.reduce((a, b) => a + b, 0),
+    buckets: edges.map((e, i) => {
+      cum += counts[i] ?? 0;
+      return { le: Number.isFinite(e) ? String(e) : "+Inf", cumulative: cum };
+    }),
+    quantiles: QUANTILES.map((q) => ({ q, seconds: interpolate(edges, counts, q) })),
+  };
+}
+
+const INF = Number.POSITIVE_INFINITY;
+
+// Bucket edges are the gateway's own, from internal/gateway/metrics.go.
+const SLO = [
+  histogram(SLO_METRICS[0], [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30, INF], [0, 0, 12, 160, 2410, 3920, 1260, 310, 120, 40, 9, 2, 0]),
+  histogram(SLO_METRICS[1], [0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5, INF], [9200, 1800, 2400, 31000, 52000, 18400, 4100, 1300, 620, 240, 80, 22, 4, 1, 0]),
+  histogram(SLO_METRICS[2], [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25, 30, INF], [7300, 420, 260, 190, 150, 96, 41, 12, 3, 0, 0, 0, 0]),
+];
+
+export function createSampleApi(): ConsoleApi {
+  return {
+    async listDeployments() {
+      return { data: DEPLOYMENTS, source: SAMPLE_SOURCE };
+    },
+    async getUsage() {
+      return { data: USAGE, source: SAMPLE_SOURCE };
+    },
+    async getSlo(window: SloWindow) {
+      return { data: { window, histograms: SLO }, source: SAMPLE_SOURCE };
+    },
+    async listAuditEvents(limit) {
+      return { data: mockAuditEvents(limit), source: SAMPLE_SOURCE };
+    },
+  };
+}

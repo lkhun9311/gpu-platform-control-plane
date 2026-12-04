@@ -17,7 +17,7 @@ const EVENT: AuditEvent = {
 describe("Audit screen", () => {
   it("shows a loading state", () => {
     render(<Audit api={fakeApi({ listAuditEvents: () => never() })} />);
-    expect(screen.getByText("Loading audit events…")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading audit events" })).toBeInTheDocument();
   });
 
   it("shows an error", async () => {
@@ -27,23 +27,24 @@ describe("Audit screen", () => {
 
   it("shows an empty state", async () => {
     render(<Audit api={fakeApi({ listAuditEvents: () => Promise.resolve({ data: [], source: LIVE }) })} />);
-    expect(await screen.findByText("No key or deploy event has been recorded.")).toBeInTheDocument();
+    expect(await screen.findByText("No key or deployment events yet")).toBeInTheDocument();
   });
 
-  it("labels mock data on the screen and on every row", async () => {
+  it("labels sample data with a badge on the screen and on every row", async () => {
     const data = mockAuditEvents(100);
     render(<Audit api={fakeApi({ listAuditEvents: () => Promise.resolve({ data, source: MOCK_AUDIT_SOURCE }) })} />);
     const note = await screen.findByRole("note", { name: "data source" });
-    expect(note).toHaveTextContent("MOCK DATA");
-    expect(note).toHaveTextContent("no audit store exists yet");
+    expect(note).toHaveTextContent("Sample data");
+    expect(note).toHaveTextContent("No audit store exists yet");
     const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(data.length);
-    for (const row of rows) expect(row).toHaveTextContent(/^MOCK /);
+    for (const row of rows) expect(row).toHaveTextContent(/^Sample /);
   });
 
-  it("does not label live rows as mock", async () => {
+  it("counts key events in the KPI tiles and does not label live rows", async () => {
     render(<Audit api={fakeApi({ listAuditEvents: () => Promise.resolve({ data: [EVENT], source: LIVE }) })} />);
-    expect(await screen.findByText("key.revoked")).toBeInTheDocument();
-    expect(screen.queryByText(/MOCK/)).toBeNull();
+    expect(await screen.findByText("API key revoked")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Key figures" })).toHaveTextContent("Keys revoked1");
+    expect(screen.queryByText(/Sample/)).toBeNull();
   });
 });

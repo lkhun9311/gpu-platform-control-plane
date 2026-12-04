@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./client";
 import { toDeployment } from "./kubernetes";
 import { parseValue, readHistogram } from "./prometheus";
+import { createSampleApi } from "./sample";
 import { DEFAULT_BASES, createSourcesApi } from "./sources";
 
 function json(body: unknown, status = 200): Response {
@@ -40,20 +41,20 @@ describe("parseValue", () => {
 });
 
 describe("readHistogram", () => {
-  it("marks a metric with no series as not exported", async () => {
+  it("marks a metric with no samples in the window as not sampled", async () => {
     const fetchFn = vi.fn(async () => json(vector([])));
     const h = await readHistogram(fetchFn, "/prom", "m", "1h");
-    expect(h.exported).toBe(false);
+    expect(h.sampled).toBe(false);
     expect(h.quantiles.every((q) => q.seconds === null)).toBe(true);
   });
 
-  it("keeps a series scraped once in the window as exported with no observations", async () => {
+  it("keeps a series scraped once in the window as sampled with no observations", async () => {
     // increase() answers an empty vector for a single sample, while last_over_time() still finds the series.
     const fetchFn = vi.fn(async (url: string | URL | Request) =>
       decodeURIComponent(String(url)).includes("last_over_time") ? json(vector([{ value: "1" }])) : json(vector([])),
     );
     const h = await readHistogram(fetchFn, "/prom", "m", "1h");
-    expect(h.exported).toBe(true);
+    expect(h.sampled).toBe(true);
     expect(h.count).toBe(0);
   });
 
@@ -65,9 +66,33 @@ describe("readHistogram", () => {
       return json(vector([{ metric: { le: "+Inf" }, value: "0" }, { metric: { le: "0.5" }, value: "0" }]));
     });
     const h = await readHistogram(fetchFn, "/prom", "m", "1h");
-    expect(h.exported).toBe(true);
+    expect(h.sampled).toBe(true);
     expect(h.buckets.map((b) => b.le)).toEqual(["0.5", "+Inf"]);
     expect(h.quantiles.every((q) => q.seconds === null)).toBe(true);
+  });
+});
+
+describe("createSampleApi", () => {
+  it("labels every result as not measured", async () => {
+    const api = createSampleApi();
+    const results = await Promise.all([
+      api.listDeployments(),
+      api.getUsage(new Date(0), new Date(1)),
+      api.getSlo("1h"),
+      api.listAuditEvents(10),
+    ]);
+    for (const r of results) expect(r.source.kind).toBe("mock");
+  });
+
+  it("keeps its percentiles consistent with its own buckets", async () => {
+    const { data } = await createSampleApi().getSlo("1h");
+    for (const h of data.histograms) {
+      const last = h.buckets[h.buckets.length - 1];
+      expect(last?.cumulative).toBe(h.count);
+      const [p50, p95, p99] = h.quantiles.map((q) => q.seconds ?? Number.NaN);
+      expect(p50).toBeLessThanOrEqual(p95 ?? Number.NaN);
+      expect(p95).toBeLessThanOrEqual(p99 ?? Number.NaN);
+    }
   });
 });
 

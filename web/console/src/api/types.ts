@@ -18,6 +18,8 @@ export interface Deployment {
   // Null under an External replicas owner, whose target lives on the Deployment the autoscaler scales and not here.
   desiredReplicas: number | null;
   readyReplicas: number;
+  engineProfile: string | null;
+  routingPolicy: string | null;
   phase: string;
   lastTransitionTime: string | null;
   conditions: Condition[];
@@ -50,8 +52,9 @@ export type SloWindow = (typeof SLO_WINDOWS)[number];
 
 export interface Histogram {
   metric: string;
-  // False when Prometheus holds no series of the metric, which is not the same as zero observations.
-  exported: boolean;
+  // False when Prometheus holds no sample of the metric in the window, which is not the same as zero observations.
+  // It cannot say why: the gateway may not export the metric, or Prometheus may not have scraped it in that time.
+  sampled: boolean;
   // increase() extrapolates to the window edges, so this is an estimate and can be fractional.
   count: number;
   buckets: { le: string; cumulative: number }[];

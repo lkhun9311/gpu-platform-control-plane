@@ -4,7 +4,13 @@ import type { Condition, Deployment } from "./types";
 // The subset of api/v1/inferencedeployment_types.go the console reads.
 interface RawInferenceDeployment {
   metadata: { namespace?: string; name?: string; generation?: number };
-  spec?: { model?: { name?: string }; replicas?: number; replicasOwner?: string };
+  spec?: {
+    model?: { name?: string };
+    replicas?: number;
+    replicasOwner?: string;
+    engine?: { vllm?: { profile?: string } };
+    routing?: { policy?: string };
+  };
   status?: {
     phase?: string;
     observedGeneration?: number;
@@ -28,6 +34,8 @@ export function toDeployment(raw: RawInferenceDeployment): Deployment {
     // Under an External owner spec.replicas is only the starting count, so showing it as the target would misstate the rollout.
     desiredReplicas: raw.spec?.replicasOwner === "External" ? null : (raw.spec?.replicas ?? 0),
     readyReplicas: status.readyReplicas ?? 0,
+    engineProfile: raw.spec?.engine?.vllm?.profile ?? null,
+    routingPolicy: raw.spec?.routing?.policy ?? null,
     phase: status.phase ?? "",
     // The reconciler never writes status.lastTransitionTime, while meta.SetStatusCondition stamps the Available condition on every status change.
     lastTransitionTime:

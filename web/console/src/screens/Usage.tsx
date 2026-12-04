@@ -1,7 +1,21 @@
 import { useState } from "react";
 import type { ConsoleApi } from "../api/client";
-import type { TenantUsage } from "../api/types";
-import { Empty, ErrorNotice, SourceBadge, Updated, fmtInt } from "../components/common";
+import type { TenantUsage, UsageReport } from "../api/types";
+import {
+  EmptyState,
+  ErrorState,
+  KpiRow,
+  LoadingState,
+  PageHeader,
+  SourceBadge,
+  StatusPill,
+  Term,
+  Updated,
+  fmtCompact,
+  fmtInt,
+  useViewToggle,
+} from "../components/common";
+import { TokenChart } from "../components/TokenChart";
 import { usePoll } from "../usePoll";
 
 export const USAGE_POLL_MS = 60000;
@@ -12,7 +26,7 @@ const WINDOWS = [
   { label: "7d", ms: 7 * 24 * 3600e3 },
 ] as const;
 
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 
 // tokenCoverage says how many of a tenant's requests carry engine-reported tokens.
 // Only engine_final and engine_partial records carry tokens, so the token columns undercount by the rest.
@@ -21,50 +35,69 @@ export function tokenCoverage(t: TenantUsage): number | null {
   return (t.engineFinal + t.enginePartial) / t.requests;
 }
 
+function pct(v: number | null): string {
+  return v === null ? "—" : `${(v * 100).toFixed(1)}%`;
+}
+
 function Table({ tenants }: { tenants: TenantUsage[] }) {
   return (
     <div className="table-wrap">
       <table>
+        <caption className="visually-hidden">Usage per tenant</caption>
         <thead>
           <tr>
             <th scope="col">Tenant</th>
             <th scope="col">Requests</th>
             <th scope="col">Input tokens</th>
             <th scope="col">Output tokens</th>
-            <th scope="col">Token coverage</th>
+            <th scope="col">
+              <Term k="tokenCoverage" />
+            </th>
             <th scope="col">Cost (USD)</th>
           </tr>
         </thead>
         <tbody>
-          {tenants.map((t) => {
-            const cov = tokenCoverage(t);
-            return (
-              <tr key={t.tenant}>
-                <th scope="row">{t.tenant}</th>
-                <td className="num">{fmtInt(t.requests)}</td>
-                <td className="num">{fmtInt(t.inputTokens)}</td>
-                <td className="num">{fmtInt(t.outputTokens)}</td>
-                <td className="num">
-                  {cov === null ? "—" : `${(cov * 100).toFixed(1)}%`}
-                  <div className="sub">
-                    {fmtInt(t.engineFinal)} final, {fmtInt(t.enginePartial)} partial, {fmtInt(t.estimated)} estimated,{" "}
-                    {fmtInt(t.unknown)} unknown
-                  </div>
-                </td>
-                <td className="num">
-                  {t.costUSD === null ? "unknown" : usd.format(t.costUSD)}
-                  {t.unpriced > 0 && <div className="sub">{fmtInt(t.unpriced)} unpriced records left out</div>}
-                </td>
-              </tr>
-            );
-          })}
+          {tenants.map((t) => (
+            <tr key={t.tenant}>
+              <th scope="row">{t.tenant}</th>
+              <td className="num">{fmtInt(t.requests)}</td>
+              <td className="num">{fmtInt(t.inputTokens)}</td>
+              <td className="num">{fmtInt(t.outputTokens)}</td>
+              <td className="num">
+                {pct(tokenCoverage(t))}
+                <div className="sub">
+                  {fmtInt(t.engineFinal)} final, {fmtInt(t.enginePartial)} partial, {fmtInt(t.estimated)} estimated,{" "}
+                  {fmtInt(t.unknown)} unknown
+                </div>
+              </td>
+              <td className="num">
+                {t.costUSD === null ? "unknown" : usd.format(t.costUSD)}
+                {t.unpriced > 0 && <div className="sub">{fmtInt(t.unpriced)} unpriced records left out</div>}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
   );
 }
 
-function Report({ api, token, windowMs }: { api: ConsoleApi; token: string; windowMs: number }) {
+function totals(r: UsageReport) {
+  const sum = (f: (t: TenantUsage) => number) => r.tenants.reduce((a, t) => a + f(t), 0);
+  const requests = sum((t) => t.requests);
+  const priced = r.tenants.filter((t) => t.costUSD !== null);
+  return {
+    requests,
+    tokens: sum((t) => t.inputTokens + t.outputTokens),
+    output: sum((t) => t.outputTokens),
+    covered: requests === 0 ? null : sum((t) => t.engineFinal + t.enginePartial) / requests,
+    cost: priced.length === 0 ? null : priced.reduce((a, t) => a + (t.costUSD ?? 0), 0),
+    unpricedTenants: r.tenants.length - priced.length,
+  };
+}
+
+function Report({ api, token, windowMs, windowLabel }: { api: ConsoleApi; token: string; windowMs: number; windowLabel: string }) {
+  const [asTable, toggle] = useViewToggle();
   const poll = usePoll(
     (signal) => {
       const to = new Date();
@@ -75,60 +108,88 @@ function Report({ api, token, windowMs }: { api: ConsoleApi; token: string; wind
     `usage:${windowMs}:${token}`,
   );
   const report = poll.data?.data;
+  const t = report ? totals(report) : undefined;
   return (
-    <>
-      <SourceBadge source={poll.data?.source} />
-      <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
-      {poll.error && <ErrorNotice error={poll.error} stale={report !== undefined} />}
-      {report === undefined && poll.loading && <p role="status">Loading the usage report…</p>}
-      {report && (
+    <div className="stack" data-state={report ? "ready" : "loading"}>
+      <div className="toolbar">
+        <SourceBadge source={poll.data?.source} />
+        <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
+      </div>
+      {poll.error && <ErrorState error={poll.error} stale={report !== undefined} onRetry={poll.refresh} />}
+      {report === undefined && poll.loading && <LoadingState label="Loading the usage report" />}
+      {report && t && (
         <>
-          <p className="summary">
-            {new Date(report.from).toLocaleString()} to {new Date(report.to).toLocaleString()}; scope: {report.scope}
-          </p>
+          <KpiRow
+            items={[
+              { label: "Requests", value: fmtCompact(t.requests), hint: `in the last ${windowLabel}` },
+              { label: "Tokens processed", value: fmtCompact(t.tokens), unit: "tokens", hint: `${fmtCompact(t.output)} of them generated` },
+              {
+                label: <Term k="tokenCoverage" />,
+                value: pct(t.covered),
+                tone: t.covered !== null && t.covered < 0.9 ? "warn" : undefined,
+                hint: "requests with exact token counts",
+              },
+              {
+                label: "Cost",
+                value: t.cost === null ? "unknown" : usd.format(t.cost),
+                hint:
+                  t.unpricedTenants === 0
+                    ? "at the configured model prices"
+                    : `${t.unpricedTenants} tenant${t.unpricedTenants === 1 ? " has" : "s have"} no price set`,
+              },
+            ]}
+          />
           {report.lostRecords > 0 && (
-            <p className="warn" role="alert">
-              {fmtInt(report.lostRecords)} records failed to write since the gateway started, so every total below is short.
+            <p className="banner banner-warn" role="alert">
+              <StatusPill tone="warn">Incomplete</StatusPill> {fmtInt(report.lostRecords)} records failed to write since the
+              gateway started, so every total here is short by those requests.
             </p>
           )}
-          <p className="notice">{report.notice}</p>
           {report.tenants.length === 0 ? (
-            <Empty>The ledger holds no request in this window.</Empty>
+            <EmptyState title="No requests in this window">
+              The ledger recorded no request between {new Date(report.from).toLocaleString()} and{" "}
+              {new Date(report.to).toLocaleString()}.
+            </EmptyState>
           ) : (
-            <Table tenants={report.tenants} />
+            <div className="panel">
+              <div className="panel-head">
+                <h3>Tokens per tenant</h3>
+                {toggle}
+              </div>
+              {asTable ? <Table tenants={report.tenants} /> : <TokenChart tenants={report.tenants} />}
+              <p className="footnote">
+                {report.notice}. Scope: {report.scope}.
+              </p>
+            </div>
           )}
         </>
       )}
-    </>
+    </div>
   );
 }
 
 export function Usage({ api, token }: { api: ConsoleApi; token: string }) {
-  const [windowMs, setWindowMs] = useState<number>(WINDOWS[1].ms);
+  const [win, setWin] = useState<(typeof WINDOWS)[number]>(WINDOWS[1]);
   return (
     <section aria-labelledby="usage-h">
-      <h2 id="usage-h">Usage</h2>
-      <fieldset className="segmented">
-        <legend>Window</legend>
-        {WINDOWS.map((w) => (
-          <label key={w.label}>
-            <input
-              type="radio"
-              name="usage-window"
-              checked={windowMs === w.ms}
-              onChange={() => setWindowMs(w.ms)}
-            />
-            {w.label}
-          </label>
-        ))}
-      </fieldset>
+      <PageHeader title="Usage" headline="How much each tenant used, counted request by request at the gateway.">
+        <fieldset className="segmented">
+          <legend className="visually-hidden">Window</legend>
+          {WINDOWS.map((w) => (
+            <label key={w.label}>
+              <input type="radio" name="usage-window" checked={win.ms === w.ms} onChange={() => setWin(w)} />
+              {w.label}
+            </label>
+          ))}
+        </fieldset>
+      </PageHeader>
       {token ? (
-        <Report api={api} token={token} windowMs={windowMs} />
+        <Report api={api} token={token} windowMs={win.ms} windowLabel={win.label} />
       ) : (
-        <Empty>
-          The gateway serves the usage report only to a bearer token. Enter it in the token field above; it is kept in
-          this tab&apos;s memory only.
-        </Empty>
+        <EmptyState title="Enter the usage token to see this report">
+          The gateway serves per-tenant usage only to a bearer token. Paste it in the token field at the top; it is kept in
+          this tab&apos;s memory and never stored.
+        </EmptyState>
       )}
     </section>
   );

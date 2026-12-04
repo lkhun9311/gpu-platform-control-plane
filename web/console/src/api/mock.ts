@@ -5,7 +5,7 @@ import type { AuditEvent, DataSource } from "./types";
 // So the Audit screen has nothing real to read until the Spring management API serves GET /api/v1/audit-events.
 export const MOCK_AUDIT_SOURCE: DataSource = {
   kind: "mock",
-  via: "mock adapter: no audit store exists yet; planned source is GET /api/v1/audit-events on the Spring management API",
+  via: "No audit store exists yet. These example rows stand in until the management API serves GET /api/v1/audit-events.",
 };
 
 // Fixed timestamps keep the fixture from looking like it changes, which a live feed would.

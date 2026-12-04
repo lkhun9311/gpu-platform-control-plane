@@ -2,7 +2,7 @@ import { ApiError, getJson, type Fetch } from "./client";
 import type { Histogram, SloSnapshot, SloWindow } from "./types";
 
 // The gateway histograms the SLO screen reads, by their full Prometheus names.
-// time_to_first_content and inter_chunk_gap come from feat/stream-content-latency-metrics, so a Prometheus scraping an older gateway has no series for them and the screen says so.
+// time_to_first_content and inter_chunk_gap come from feat/stream-content-latency-metrics, so a Prometheus scraping an older gateway has no samples of them and the screen says so.
 export const SLO_METRICS = [
   "gpuaas_gateway_time_to_first_content_seconds",
   "gpuaas_gateway_inter_chunk_gap_seconds",
@@ -61,8 +61,8 @@ export async function readHistogram(
   const count = parseValue(countRes?.[0]?.value[1]) ?? 0;
   return {
     metric,
-    // count() over no series returns an empty vector rather than 0, which is how an absent metric is told apart.
-    exported: (existsRes?.length ?? 0) > 0,
+    // count() over no samples returns an empty vector rather than 0, which is how a window without the metric is told apart.
+    sampled: (existsRes?.length ?? 0) > 0,
     count,
     buckets: (bucketRes ?? [])
       .map((s) => ({ le: s.metric.le ?? "", cumulative: parseValue(s.value[1]) ?? 0 }))

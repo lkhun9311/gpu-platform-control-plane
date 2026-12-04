@@ -45,30 +45,43 @@ describe("Usage screen", () => {
   it("asks for a token and calls nothing without one", () => {
     const getUsage = vi.fn();
     render(<Usage api={fakeApi({ getUsage })} token="" />);
-    expect(screen.getByRole("status")).toHaveTextContent("only to a bearer token");
+    expect(screen.getByText("Enter the usage token to see this report")).toBeInTheDocument();
     expect(getUsage).not.toHaveBeenCalled();
   });
 
   it("shows a loading state", () => {
     render(<Usage api={fakeApi({ getUsage: () => never() })} token="t" />);
-    expect(screen.getByText("Loading the usage report…")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading the usage report" })).toBeInTheDocument();
   });
 
   it("tells a refused token apart from other failures", async () => {
     const api = fakeApi({ getUsage: () => Promise.reject(new ApiError(401, "/gateway/usage answered 401")) });
     render(<Usage api={api} token="wrong" />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("check the token");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the token");
   });
 
   it("shows an empty window", async () => {
     render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data: report({}), source: LIVE }) })} token="t" />);
-    expect(await screen.findByText("The ledger holds no request in this window.")).toBeInTheDocument();
+    expect(await screen.findByText("No requests in this window")).toBeInTheDocument();
   });
 
-  it("shows per-tenant tokens, coverage, unknown cost and lost records", async () => {
+  it("shows KPI totals and a two-series chart with a legend", async () => {
+    const data = report({ tenants: [tenant({}), tenant({ tenant: "tenant-b", costUSD: null, unpriced: 4 })] });
+    render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
+    const kpis = await screen.findByRole("list", { name: "Key figures" });
+    expect(kpis).toHaveTextContent("Requests20");
+    expect(kpis).toHaveTextContent("1 tenant has no price set");
+    const legend = screen.getByRole("list", { name: "Legend" });
+    expect(legend).toHaveTextContent("Input tokens");
+    expect(legend).toHaveTextContent("Output tokens");
+    expect(screen.getByRole("img", { name: /tenant-a 12,345 input, 6,789 output/ })).toBeInTheDocument();
+  });
+
+  it("shows the same numbers as a table, with coverage, unknown cost and lost records", async () => {
     const data = report({ lostRecords: 3, tenants: [tenant({}), tenant({ tenant: "tenant-b", costUSD: null, unpriced: 4 })] });
     render(<Usage api={fakeApi({ getUsage: () => Promise.resolve({ data, source: LIVE }) })} token="t" />);
-    const rowA = (await screen.findByRole("rowheader", { name: "tenant-a" })).closest("tr");
+    await userEvent.click(await screen.findByRole("button", { name: "Table" }));
+    const rowA = screen.getByRole("rowheader", { name: "tenant-a" }).closest("tr");
     if (!rowA) throw new Error("no row for tenant-a");
     expect(within(rowA).getByText("12,345")).toBeInTheDocument();
     expect(within(rowA).getByText("90.0%")).toBeInTheDocument();
@@ -83,7 +96,7 @@ describe("Usage screen", () => {
     const getUsage = vi.fn(() => Promise.resolve({ data: report({}), source: LIVE }));
     render(<Usage api={fakeApi({ getUsage })} token="t" />);
     await userEvent.click(screen.getByLabelText("1h"));
-    await screen.findByText("The ledger holds no request in this window.");
+    await screen.findByText("No requests in this window");
     const calls = getUsage.mock.calls as unknown as [Date, Date][];
     const [from, to] = calls[calls.length - 1] ?? [];
     expect(to && from && to.getTime() - from.getTime()).toBe(3600e3);

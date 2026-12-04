@@ -81,6 +81,8 @@ components:
         observedGeneration: { type: integer }
         desiredReplicas: { type: integer, nullable: true, description: "spec.replicas; null when spec.replicasOwner is External, because the controller then judges against the autoscaler's count, which the InferenceDeployment does not carry." }
         readyReplicas: { type: integer }
+        engineProfile: { type: string, nullable: true, description: "spec.engine.vllm.profile." }
+        routingPolicy: { type: string, nullable: true, description: "spec.routing.policy." }
         phase: { type: string, description: "Pending, Progressing, Ready, Degraded, or empty before the first reconcile." }
         lastTransitionTime: { type: string, format: date-time, nullable: true, description: "When the Available condition last changed status." }
         conditions:
@@ -121,10 +123,10 @@ components:
               unpriced: { type: integer }
     Histogram:
       type: object
-      required: [metric, exported, count, buckets, quantiles]
+      required: [metric, sampled, count, buckets, quantiles]
       properties:
         metric: { type: string }
-        exported: { type: boolean, description: "False when Prometheus holds no series of this metric at all, which is not the same as zero observations." }
+        sampled: { type: boolean, description: "False when Prometheus holds no sample of this metric in the window: the gateway does not export it, or it was not scraped in that time. Not the same as zero observations." }
         count: { type: number, description: "Observations in the window; zero means no quantile is reported." }
         buckets:
           type: array

@@ -1,7 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import type { Histogram, SloSnapshot } from "../api/types";
+import { markerX } from "../components/HistogramChart";
 import { LIVE, fakeApi, never } from "../test-helpers";
 import { Slo, perBucket } from "./Slo";
 
@@ -12,7 +14,7 @@ const WAIT = "gpuaas_gateway_admission_wait_seconds";
 function hist(metric: string, over: Partial<Histogram>): Histogram {
   return {
     metric,
-    exported: true,
+    sampled: true,
     count: 100,
     buckets: [
       { le: "0.1", cumulative: 40 },
@@ -38,10 +40,20 @@ describe("perBucket", () => {
   });
 });
 
+describe("markerX", () => {
+  it("places a quantile inside its bucket in proportion to its bounds", () => {
+    const rows = perBucket(hist(TTFC, {}));
+    // 0.3s is halfway between 0.1 and 0.5, so it sits halfway through the second band.
+    const left = markerX(rows, 0.1, 100);
+    const mid = markerX(rows, 0.3, 100);
+    expect(mid !== null && left !== null && mid - left).toBeCloseTo(50);
+  });
+});
+
 describe("SLO screen", () => {
   it("shows a loading state", () => {
     render(<Slo api={fakeApi({ getSlo: () => never() })} />);
-    expect(screen.getByText("Querying Prometheus…")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Querying Prometheus" })).toBeInTheDocument();
   });
 
   it("shows an error", async () => {
@@ -49,30 +61,41 @@ describe("SLO screen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("/prom answered 502");
   });
 
-  it("separates a metric that is not exported from one with no observations", async () => {
+  it("separates a metric with no samples from one with no traffic", async () => {
     const data = snap([
-      hist(TTFC, { exported: false, count: 0, buckets: [] }),
+      hist(TTFC, { sampled: false, count: 0, buckets: [] }),
       hist(GAP, { count: 0, buckets: [], quantiles: [{ q: 0.5, seconds: null }] }),
       hist(WAIT, {}),
     ]);
     render(<Slo api={fakeApi({ getSlo: () => Promise.resolve({ data, source: LIVE }) })} />);
-    const ttfc = await screen.findByRole("article", { name: "Time to first content" });
-    expect(ttfc).toHaveTextContent("Prometheus has no series named");
-    const gap = screen.getByRole("article", { name: "Inter-event gap" });
-    expect(gap).toHaveTextContent("No observations in this window.");
+    const ttfc = await screen.findByRole("article", { name: /Time to first content/ });
+    expect(ttfc).toHaveTextContent("No samples in this window");
+    expect(ttfc).toHaveTextContent("or it was not scraped in that time");
+    const gap = screen.getByRole("article", { name: /Inter-event gap/ });
+    expect(gap).toHaveTextContent("No traffic in this window");
     expect(within(gap).queryByText("p50")).toBeNull();
   });
 
-  it("shows measured quantiles and per-bucket counts", async () => {
+  it("shows p95 KPI tiles with units and labelled percentile markers", async () => {
     const data = snap([hist(TTFC, {}), hist(GAP, {}), hist(WAIT, {})]);
     render(<Slo api={fakeApi({ getSlo: () => Promise.resolve({ data, source: LIVE }) })} />);
-    const ttfc = await screen.findByRole("article", { name: "Time to first content" });
-    expect(within(ttfc).getByText("180ms")).toBeInTheDocument();
-    expect(within(ttfc).getByText("700ms")).toBeInTheDocument();
-    expect(within(ttfc).getByText("1.25s")).toBeInTheDocument();
-    const row = within(ttfc).getByRole("rowheader", { name: "0.1–0.5s" }).closest("tr");
+    const kpis = await screen.findByRole("list", { name: "Key figures" });
+    const first = within(kpis).getAllByRole("listitem")[0];
+    expect(first).toHaveTextContent(/^p95 time to first content/);
+    expect(first?.querySelector(".kpi-value")).toHaveTextContent(/^700\s*ms$/);
+    const ttfc = screen.getByRole("article", { name: /Time to first content/ });
+    expect(within(ttfc).getByRole("img", { name: /p50 180ms, p95 700ms, p99 1.25s/ })).toBeInTheDocument();
+    expect(within(ttfc).getByText("Latency bucket (upper bound)")).toBeInTheDocument();
+  });
+
+  it("shows per-bucket counts in the table view", async () => {
+    const data = snap([hist(TTFC, {}), hist(GAP, {}), hist(WAIT, {})]);
+    render(<Slo api={fakeApi({ getSlo: () => Promise.resolve({ data, source: LIVE }) })} />);
+    const ttfc = await screen.findByRole("article", { name: /Time to first content/ });
+    await userEvent.click(within(ttfc).getByRole("button", { name: "Table" }));
+    const row = within(ttfc).getByRole("rowheader", { name: "≤ 500ms" }).closest("tr");
     if (!row) throw new Error("no bucket row");
     expect(within(row).getByText("50")).toBeInTheDocument();
-    expect(screen.getByLabelText("data source")).toHaveTextContent("Live");
+    expect(within(row).getByText("50.0%")).toBeInTheDocument();
   });
 });

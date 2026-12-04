@@ -1,6 +1,17 @@
 import type { ConsoleApi } from "../api/client";
 import type { Deployment } from "../api/types";
-import { Empty, ErrorNotice, SourceBadge, Updated } from "../components/common";
+import {
+  EmptyState,
+  ErrorState,
+  KpiRow,
+  LoadingState,
+  PageHeader,
+  SourceBadge,
+  StatusPill,
+  Term,
+  Updated,
+  type Tone,
+} from "../components/common";
 import { usePoll } from "../usePoll";
 
 // A rollout is watched closely and a settled fleet loosely, so an operator sees a replica come Ready within seconds without the console hammering the apiserver the rest of the time.
@@ -20,60 +31,81 @@ export function rolloutState(d: Deployment): RolloutState {
   return "pending";
 }
 
-const LABEL: Record<RolloutState, string> = {
-  "not-observed": "Spec change not yet observed",
-  "rolling-out": "Rolling out",
-  degraded: "Degraded",
-  ready: "Ready",
-  pending: "Pending",
+const STATE: Record<RolloutState, { label: string; tone: Tone }> = {
+  "not-observed": { label: "Change not yet picked up", tone: "progress" },
+  "rolling-out": { label: "Rolling out", tone: "progress" },
+  degraded: { label: "Degraded", tone: "bad" },
+  ready: { label: "Ready", tone: "ok" },
+  pending: { label: "Pending", tone: "neutral" },
 };
 
 function available(d: Deployment) {
   return d.conditions.find((c) => c.type === "Available");
 }
 
+function Replicas({ d }: { d: Deployment }) {
+  if (d.desiredReplicas === null) {
+    return (
+      <>
+        <span className="num-strong">{d.readyReplicas}</span> ready
+        <div className="sub">target set by an autoscaler</div>
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="num-strong">
+        {d.readyReplicas} / {d.desiredReplicas}
+      </span>
+      <progress max={Math.max(d.desiredReplicas, 1)} value={d.readyReplicas} aria-label={`${d.name} ready replicas`} />
+    </>
+  );
+}
+
+function Engine({ d }: { d: Deployment }) {
+  if (!d.engineProfile && !d.routingPolicy) return <>—</>;
+  return (
+    <>
+      {d.engineProfile && <div className="mono">{d.engineProfile}</div>}
+      <div className="sub">
+        {d.engineProfile?.includes("prefix-cache") && (
+          <>
+            <Term k="prefixCache" /> on{d.routingPolicy ? ", " : ""}
+          </>
+        )}
+        {d.routingPolicy === "PrefixAffinity" ? (
+          <>
+            routed by <Term k="prefixAffinity" />
+          </>
+        ) : (
+          d.routingPolicy && `routed by ${d.routingPolicy}`
+        )}
+      </div>
+    </>
+  );
+}
+
 function Row({ d }: { d: Deployment }) {
-  const state = rolloutState(d);
+  const state = STATE[rolloutState(d)];
   const cond = available(d);
   return (
     <tr>
       <th scope="row">
-        <span className="ns">{d.namespace}/</span>
-        {d.name}
+        <span className="ns">{d.namespace} /</span> {d.name}
+        <div className="sub">{d.model || "—"}</div>
       </th>
-      <td>{d.model || "—"}</td>
       <td>
-        <span className={`state state-${state}`}>{LABEL[state]}</span>
-        {d.phase && <span className="sub"> phase {d.phase}</span>}
+        <StatusPill tone={state.tone}>{state.label}</StatusPill>
+        {cond?.status === "False" && cond.message && <div className="sub">{cond.message}</div>}
       </td>
       <td className="num">
-        {d.desiredReplicas === null ? (
-          <>
-            {d.readyReplicas} ready <div className="sub">target set by external autoscaler</div>
-          </>
-        ) : (
-          <>
-            <progress
-              max={Math.max(d.desiredReplicas, 1)}
-              value={d.readyReplicas}
-              aria-label={`${d.name} ready replicas`}
-            />{" "}
-            {d.readyReplicas}/{d.desiredReplicas}
-          </>
-        )}
-      </td>
-      <td className="num">
-        {d.observedGeneration}/{d.generation}
+        <Replicas d={d} />
       </td>
       <td>
-        {cond ? (
-          <>
-            {cond.status} {cond.reason && <span className="mono">{cond.reason}</span>}
-            {cond.message && <div className="sub">{cond.message}</div>}
-          </>
-        ) : (
-          "—"
-        )}
+        <Engine d={d} />
+      </td>
+      <td className="num">
+        {d.observedGeneration} / {d.generation}
       </td>
       <td>{d.lastTransitionTime ? new Date(d.lastTransitionTime).toLocaleString() : "—"}</td>
     </tr>
@@ -87,42 +119,75 @@ export function Deployments({ api }: { api: ConsoleApi }) {
     "deployments",
   );
   const items = poll.data?.data;
-  const active = items?.filter((d) => rolloutState(d) !== "ready").length ?? 0;
+  const counts = { ready: 0, moving: 0, bad: 0 };
+  let ready = 0;
+  let desired = 0;
+  for (const d of items ?? []) {
+    const s = rolloutState(d);
+    if (s === "ready") counts.ready++;
+    else if (s === "degraded") counts.bad++;
+    else counts.moving++;
+    ready += d.readyReplicas;
+    // An autoscaled deployment's target is not on the InferenceDeployment, so its ready count stands in rather than a guess.
+    desired += d.desiredReplicas ?? d.readyReplicas;
+  }
   return (
-    <section aria-labelledby="deployments-h">
-      <h2 id="deployments-h">Deployments</h2>
+    <section aria-labelledby="deployments-h" data-state={items ? "ready" : "loading"}>
+      <PageHeader title="Deployments" headline="Every model deployment, and whether its rollout has finished.">
+        <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
+      </PageHeader>
       <SourceBadge source={poll.data?.source} />
-      <Updated at={poll.updatedAt} loading={poll.loading} onRefresh={poll.refresh} />
-      {poll.error && <ErrorNotice error={poll.error} stale={items !== undefined} />}
-      {items === undefined && poll.loading && <p role="status">Loading InferenceDeployments…</p>}
-      {items !== undefined && items.length === 0 && <Empty>No InferenceDeployment exists in any namespace you can read.</Empty>}
+      {poll.error && <ErrorState error={poll.error} stale={items !== undefined} onRetry={poll.refresh} />}
+      {items === undefined && poll.loading && <LoadingState label="Loading deployments" />}
+      {items !== undefined && (
+        <KpiRow
+          items={[
+            { label: "Model deployments", value: String(items.length), hint: "across all namespaces you can read" },
+            { label: "Ready", value: `${counts.ready}`, unit: `of ${items.length}`, tone: "ok" },
+            {
+              label: <Term k="rollout">Rolling out</Term>,
+              value: String(counts.moving),
+              tone: counts.moving > 0 ? "progress" : undefined,
+              hint: counts.moving > 0 ? `refreshing every ${ROLLOUT_POLL_MS / 1000}s` : "nothing in flight",
+            },
+            {
+              label: "Ready replicas",
+              value: `${ready}`,
+              unit: `of ${desired}`,
+              tone: counts.bad > 0 ? "bad" : undefined,
+              hint: counts.bad > 0 ? `${counts.bad} degraded` : "model server copies serving traffic",
+            },
+          ]}
+        />
+      )}
+      {items !== undefined && items.length === 0 && (
+        <EmptyState title="No model deployments yet">
+          No InferenceDeployment exists in any namespace you can read. Once one is applied it appears here with its rollout.
+        </EmptyState>
+      )}
       {items !== undefined && items.length > 0 && (
-        <>
-          <p className="summary">
-            {items.length} InferenceDeployment{items.length === 1 ? "" : "s"}, {active} not Ready
-            {active > 0 && ` (polling every ${ROLLOUT_POLL_MS / 1000}s)`}
-          </p>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Model</th>
-                  <th scope="col">Rollout</th>
-                  <th scope="col">Ready / desired</th>
-                  <th scope="col">Observed / generation</th>
-                  <th scope="col">Available</th>
-                  <th scope="col">Available changed</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((d) => (
-                  <Row key={`${d.namespace}/${d.name}`} d={d} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        <div className="panel table-wrap">
+          <table>
+            <caption className="visually-hidden">Model deployments and their rollout state</caption>
+            <thead>
+              <tr>
+                <th scope="col">Deployment</th>
+                <th scope="col">Status</th>
+                <th scope="col">Ready / wanted</th>
+                <th scope="col">Engine</th>
+                <th scope="col">
+                  <Term k="generation">Seen / spec</Term>
+                </th>
+                <th scope="col">Available changed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((d) => (
+                <Row key={`${d.namespace}/${d.name}`} d={d} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

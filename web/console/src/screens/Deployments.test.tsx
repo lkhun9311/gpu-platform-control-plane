@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import type { Deployment } from "../api/types";
@@ -14,11 +14,21 @@ function dep(over: Partial<Deployment>): Deployment {
     observedGeneration: 2,
     desiredReplicas: 2,
     readyReplicas: 2,
+    engineProfile: null,
+    routingPolicy: null,
     phase: "Ready",
     lastTransitionTime: "2026-12-04T09:00:00Z",
     conditions: [{ type: "Available", status: "True", reason: "MinimumReplicasAvailable" }],
     ...over,
   };
+}
+
+function kpi(label: string): HTMLElement {
+  const tile = within(screen.getByRole("list", { name: "Key figures" }))
+    .getAllByRole("listitem")
+    .find((li) => li.textContent?.startsWith(label));
+  if (!tile) throw new Error(`no KPI tile ${label}`);
+  return tile;
 }
 
 afterEach(() => {
@@ -41,35 +51,44 @@ describe("rolloutState", () => {
 });
 
 describe("Deployments screen", () => {
-  it("shows a loading state", () => {
+  it("opens with a plain-English headline", () => {
     render(<Deployments api={fakeApi({ listDeployments: () => never() })} />);
-    expect(screen.getByText("Loading InferenceDeployments…")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("whether its rollout has finished");
   });
 
-  it("shows an unreachable source as an error with a hint", async () => {
+  it("shows a loading state", () => {
+    render(<Deployments api={fakeApi({ listDeployments: () => never() })} />);
+    expect(screen.getByRole("status", { name: "Loading deployments" })).toBeInTheDocument();
+  });
+
+  it("shows an unreachable source as an error with a hint and a retry", async () => {
     const api = fakeApi({ listDeployments: () => Promise.reject(new ApiError(0, "could not reach /k8s")) });
     render(<Deployments api={api} />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("unreachable");
     expect(alert).toHaveTextContent("could not reach /k8s");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("shows an empty state", async () => {
     render(<Deployments api={fakeApi({ listDeployments: () => Promise.resolve({ data: [], source: LIVE }) })} />);
-    expect(await screen.findByText(/No InferenceDeployment exists/)).toHaveAttribute("role", "status");
+    expect(await screen.findByText("No model deployments yet")).toBeInTheDocument();
   });
 
-  it("lists deployments with their measured replica counts and source", async () => {
+  it("shows KPI tiles and rows with measured replica counts and source", async () => {
     const data = [
       dep({ name: "a" }),
       dep({ name: "b", phase: "Progressing", readyReplicas: 1, generation: 4, observedGeneration: 4 }),
     ];
     render(<Deployments api={fakeApi({ listDeployments: () => Promise.resolve({ data, source: LIVE }) })} />);
-    expect(await screen.findByText("2 InferenceDeployments, 1 not Ready (polling every 3s)")).toBeInTheDocument();
-    expect(screen.getByText("1/2")).toBeInTheDocument();
-    expect(screen.getByText("4/4")).toBeInTheDocument();
-    expect(screen.getByText("Rolling out")).toBeInTheDocument();
-    expect(screen.getByLabelText("data source")).toHaveTextContent("Live: test source");
+    await screen.findByRole("table");
+    expect(kpi("Model deployments")).toHaveTextContent("2");
+    expect(kpi("Ready")).toHaveTextContent(/^Ready\s*1\s*of 2/);
+    expect(kpi("Ready replicas")).toHaveTextContent(/3\s*of 4/);
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByText("4 / 4")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("Rolling out")).toBeInTheDocument();
+    expect(screen.getByLabelText("data source")).toHaveTextContent("Live");
   });
 
   it("polls fast while a rollout is in progress and picks up the finished state", async () => {
@@ -80,10 +99,10 @@ describe("Deployments screen", () => {
       .mockResolvedValue({ data: [dep({})], source: LIVE });
     render(<Deployments api={fakeApi({ listDeployments: list })} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByText("Rolling out")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("Rolling out")).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(ROLLOUT_POLL_MS));
     expect(list).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("Ready")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("Ready")).toBeInTheDocument();
     // Once settled, the next poll waits the long interval.
     await act(() => vi.advanceTimersByTimeAsync(ROLLOUT_POLL_MS));
     expect(list).toHaveBeenCalledTimes(2);
@@ -100,6 +119,13 @@ describe("Deployments screen", () => {
     render(<Deployments api={fakeApi({ listDeployments: list })} />);
     await act(() => vi.advanceTimersByTimeAsync(ROLLOUT_POLL_MS));
     expect(screen.getByRole("alert")).toHaveTextContent("may be out of date");
-    expect(screen.getByText("1/2")).toBeInTheDocument();
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+  });
+
+  it("explains prefix cache with a glossary tooltip", async () => {
+    const data = [dep({ engineProfile: "v0.27.1-a10g-prefix-cache", routingPolicy: "PrefixAffinity" })];
+    render(<Deployments api={fakeApi({ listDeployments: () => Promise.resolve({ data, source: LIVE }) })} />);
+    const trigger = await screen.findByRole("button", { name: "Prefix cache" });
+    expect(trigger).toHaveAccessibleDescription(/computed start of recent prompts/);
   });
 });

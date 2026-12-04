@@ -6,10 +6,10 @@ import { Slo } from "./screens/Slo";
 import { Usage } from "./screens/Usage";
 
 const SCREENS = [
-  { id: "deployments", label: "Deployments" },
-  { id: "usage", label: "Usage" },
-  { id: "slo", label: "SLO" },
-  { id: "audit", label: "Audit" },
+  { id: "deployments", label: "Deployments", blurb: "Rollouts and replicas" },
+  { id: "usage", label: "Usage", blurb: "Tokens per tenant" },
+  { id: "slo", label: "SLO", blurb: "Latency at the gateway" },
+  { id: "audit", label: "Audit", blurb: "Keys and changes" },
 ] as const;
 
 type ScreenId = (typeof SCREENS)[number]["id"];
@@ -21,7 +21,14 @@ function fromHash(hash: string): ScreenId {
 
 // App takes a factory rather than a client so the token stays in React state and never in storage.
 // A bearer token in localStorage would outlive the tab and be readable by any script on the origin.
-export function App({ makeApi }: { makeApi: (token: () => string) => ConsoleApi }) {
+// needsToken is false only in sample mode, where no request leaves the page.
+export function App({
+  makeApi,
+  needsToken = true,
+}: {
+  makeApi: (token: () => string) => ConsoleApi;
+  needsToken?: boolean;
+}) {
   const [screen, setScreen] = useState<ScreenId>(() => fromHash(window.location.hash));
   const [token, setToken] = useState("");
   const [draft, setDraft] = useState("");
@@ -36,46 +43,61 @@ export function App({ makeApi }: { makeApi: (token: () => string) => ConsoleApi 
 
   return (
     <div className="app">
-      <header>
-        <h1>gpuaas operations</h1>
-        <form
-          className="token"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setToken(draft.trim());
-          }}
-        >
-          <label htmlFor="token">Usage token</label>
-          <input
-            id="token"
-            type="password"
-            autoComplete="off"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <button type="submit">Use</button>
-          <span className="sub" aria-live="polite">
-            {token ? "token set" : "no token"}
-          </span>
-        </form>
+      <aside className="sidebar">
+        <p className="product">
+          GPU platform
+          <span>operations console</span>
+        </p>
         <nav aria-label="Screens">
           <ul>
             {SCREENS.map((s) => (
               <li key={s.id}>
                 <a href={`#/${s.id}`} aria-current={screen === s.id ? "page" : undefined}>
-                  {s.label}
+                  <span className="nav-label">{s.label}</span>
+                  <span className="nav-blurb">{s.blurb}</span>
                 </a>
               </li>
             ))}
           </ul>
         </nav>
-      </header>
-      <main>
-        {screen === "deployments" && <Deployments api={api} />}
-        {screen === "usage" && <Usage api={api} token={token} />}
-        {screen === "slo" && <Slo api={api} />}
-        {screen === "audit" && <Audit api={api} />}
-      </main>
+      </aside>
+      <div className="main-col">
+        <header className="topbar">
+          {needsToken ? (
+            <form
+              className="token"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setToken(draft.trim());
+              }}
+            >
+              <label htmlFor="token">Usage token</label>
+              <input
+                id="token"
+                type="password"
+                autoComplete="off"
+                placeholder="Bearer token for /usage"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <button type="submit" className="btn">
+                Use
+              </button>
+              <span className="sub" aria-live="polite">
+                {token ? "Token set for this tab" : "No token"}
+              </span>
+            </form>
+          ) : (
+            <p className="sub">Sample mode: no request leaves this page.</p>
+          )}
+        </header>
+        <main>
+          {screen === "deployments" && <Deployments api={api} />}
+          {screen === "usage" && <Usage api={api} token={needsToken ? token : "sample"} />}
+          {screen === "slo" && <Slo api={api} />}
+          {screen === "audit" && <Audit api={api} />}
+        </main>
+      </div>
     </div>
   );
 }
