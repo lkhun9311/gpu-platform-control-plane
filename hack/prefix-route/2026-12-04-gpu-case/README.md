@@ -160,3 +160,11 @@ That run used the earlier `user` correlation; the rerun with `gpuaas_correlation
 - The kill scenario asks for a long answer and kills as soon as Open WebUI shows the reply streaming (at most 3 s); whether it landed mid-stream is judged by the gateway's `upstream_aborted` record.
 - Budget 17,400 s, so `TTL_MINUTES` at least 350; the plan buys with 355. GPU deadline 295 minutes.
 - Worst case: $12.17 for the cards, $1.54 for the cluster, $9.85 for NAT data: **about $23.6**, under the $25 cap.
+
+**Gate status at the end of 2026-12-04 (the night stop).**
+- Done, gate 2: the Open WebUI kind rehearsal passed 23 of 23 checks from commit `3710b9d5` with nothing uncommitted, and the three screenshots marked "kind rehearsal, stub engines" are in `hack/eks-serve/gpu-case/rehearsal-20261204-owui/screens/` with `CAPTIONS.txt` tying each number to `scenarios.json`.
+  An earlier pass of the same rehearsal also passed 23 of 23 while the card was invisible on screen: Open WebUI 0.13 renders a reply's structured output, not its content. The filter now writes the card into both, and the check reads what the screen reads.
+- Open, gate 1: promotion of `dev` to `main` (approved by the owner; the owner's step).
+- Open, gate 3: the Triton runtime check. Its image pull was cancelled at the night stop before the check ran, so `triton-frontend-runtime.txt` does not exist and the session refuses `STUDY=gpucase` until it does.
+- Open, gate 4: the routing subset on kind (`CPUSET=16-31 PREFIX_CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity" hack/eks-serve/prefix-route-study/rehearse-kind.sh`, then `score_routing.py <EXDIR>/prefix-route-study --capacity-tokens 513000 --engine-unpinned`); not run.
+- codex reviewed through round 8; the round-8 fixes and everything after (the card's output path, the CPU pinning) have not been reviewed.
