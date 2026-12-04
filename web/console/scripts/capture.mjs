@@ -23,7 +23,16 @@ let failed = 0;
 try {
   for (const theme of THEMES) {
     // deviceScaleFactor 2 keeps text sharp in a blog post while the layout stays exactly 1440x900 CSS pixels.
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
+    // A fixed clock, time zone and locale keep the "Updated" time and the event times identical between runs, so a re-capture only changes when the screen does.
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      timezoneId: "UTC",
+      locale: "en-US",
+    });
+    await context.clock.setFixedTime(new Date("2026-12-04T10:00:00Z"));
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
