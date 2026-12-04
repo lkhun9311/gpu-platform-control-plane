@@ -298,8 +298,14 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 }
 
 // Prune deletes the records that ended before before, and reports how many it deleted.
+//
+// It always keeps the row with the highest rowid.
+// SQLite numbers a new row one past the highest rowid present, so deleting that row would let the next rows reuse
+// numbers an export reader's cursor has already passed, and the reader would skip them.
+// Keeping it makes rowid strictly increasing for the life of the file, at the price of one row outliving the retention.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?`, before.UnixNano())
+	res, err := s.db.ExecContext(ctx, `DELETE FROM usage_records WHERE ended_at_unix_nanos < ?
+		AND rowid < (SELECT MAX(rowid) FROM usage_records)`, before.UnixNano())
 	if err != nil {
 		return 0, fmt.Errorf("prune usage ledger %s: %w", s.path, err)
 	}

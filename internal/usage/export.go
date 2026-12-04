@@ -108,7 +108,8 @@ type ExportedRecord struct {
 type ExportPage struct {
 	LedgerID string `json:"ledgerId"`
 	// MaxSeq is the highest Seq in the file when the page was read.
-	// A reader whose cursor is above it is reading a file whose rows were renumbered, and must start over.
+	// Prune never deletes the highest row, so within one LedgerID it never goes down.
+	// A reader whose cursor is above it is reading some other file, and must start over.
 	MaxSeq  int64            `json:"maxSeq"`
 	Records []ExportedRecord `json:"records"`
 }

@@ -59,6 +59,25 @@ func TestAfterPagesEveryRowOnce(t *testing.T) {
 	}
 }
 
+// A prune that would empty the file keeps its newest row, so the next row is numbered past every Seq a reader saw.
+// Mutation that turns this red: drop the MAX(rowid) guard from Prune, and the new row is numbered 1 again.
+func TestPruneNeverLetsSeqGoBackwards(t *testing.T) {
+	s := openTemp(t)
+	mustAppend(t, s, rec("1", "t", OutcomeCompleted, 1, 1, t0), rec("2", "t", OutcomeCompleted, 1, 1, t0))
+	n, err := s.Prune(context.Background(), t0.Add(time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d, %v; want 1, the newest row kept", n, err)
+	}
+	mustAppend(t, s, rec("3", "t", OutcomeCompleted, 1, 1, t0.Add(2*time.Hour)))
+	page, err := s.After(context.Background(), 2, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Records) != 1 || page.Records[0].EntryID != "3" || page.Records[0].Seq != 3 {
+		t.Fatalf("a reader at seq 2 got %+v, want entry 3 at seq 3", page.Records)
+	}
+}
+
 // The identity survives a reopen and differs between files, which is what lets a reader tell a renumbered file apart.
 func TestLedgerIdentityIsStablePerFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.db")
