@@ -25,6 +25,40 @@ COLD_WINDOW_S = 15.0
 COLD_TAIL_MIN = 4
 # P4: the a10g-capacity contract's p99 bound, borrowed as the per-request goodput limit.
 GOODPUT_TTFT_MS = 2000.0
+# Extra 4: the gateway's own first-content histogram (PR #758), read from the cell's gateway scrapes.
+# Its buckets are coarse (1, 1.5, 2.5, 5 s), so it is reported as the bucket bound a quantile falls under and judged by nothing.
+FIRST_CONTENT = "gpuaas_gateway_time_to_first_content_seconds_bucket"
+
+
+def bucket_counts(path):
+    """Cumulative counts by bucket bound, summed over every label set, from one Prometheus text scrape."""
+    out = {}
+    with open(path) as f:
+        for line in f:
+            if not line.startswith(FIRST_CONTENT + "{"):
+                continue
+            labels, value = line.rsplit(" ", 1)
+            le = labels.split('le="', 1)[1].split('"', 1)[0]
+            bound = float("inf") if le == "+Inf" else float(le)
+            out[bound] = out.get(bound, 0.0) + float(value)
+    return out
+
+
+def histogram_bound(d, q):
+    """The smallest bucket bound holding the q quantile of the cell's gateway first content, or None without the series."""
+    try:
+        before = bucket_counts(os.path.join(d, "metrics-gateway-before.prom"))
+        after = bucket_counts(os.path.join(d, "metrics-gateway-after.prom"))
+    except OSError:
+        return None
+    delta = {b: after[b] - before.get(b, 0.0) for b in after}
+    total = delta.get(float("inf"), 0.0)
+    if total <= 0:
+        return None
+    for b in sorted(delta):
+        if delta[b] >= q * total:
+            return b
+    return None
 
 
 def cell(study_dir, block, arm):
@@ -56,6 +90,8 @@ def cell(study_dir, block, arm):
         "tail": len(tail),
         "goodput": sum(1 for v in ttft.values() if v <= GOODPUT_TTFT_MS) / span_s,
         "n": len(rows),
+        "gw_p50": histogram_bound(d, 0.50),
+        "gw_p99": histogram_bound(d, 0.99),
     }
 
 
@@ -96,9 +132,10 @@ def main(argv):
         print("verdict: not met, " + ", ".join(l.split(":")[0] for l in lines if ": FAIL" in l))
     for l in lines:
         print(l)
-    print("arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s")
+    print("arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s")
     for (b, a), c in sorted(cells.items()):
-        print(f"{a} | {b} | {c['n']} | {c['H']:.4f} | {c['p50']:.1f} | {c['p99']:.1f} | {c['warm_p99']:.1f} | {c['goodput']:.3f}")
+        gw = "not scraped" if c["gw_p50"] is None else f"{c['gw_p50']:g}, {c['gw_p99']:g}"
+        print(f"{a} | {b} | {c['n']} | {c['H']:.4f} | {c['p50']:.1f} | {c['p99']:.1f} | {c['warm_p99']:.1f} | {c['goodput']:.3f} | {gw}")
     return 2 if missing else 0
 
 
