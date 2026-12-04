@@ -111,6 +111,11 @@ var _ = Describe("resolveTenant with hashed entries", func() {
 		Expect(tenant).To(Equal("team-vision"))
 	})
 
+	// services/control-api pins the same vector, so the two sides cannot drift apart on how an entry is named.
+	It("names an entry by the lowercase hex SHA-256 of the key", func() {
+		Expect(HashedKeyEntry("issued-key")).To(Equal("sha256-70b93791334a4d9aa4e2e802434d2cbda5e29ac493325875c93c596a971c690f"))
+	})
+
 	It("refuses the hashed entry's name presented as a key", func() {
 		tenant, ok := resolve(newServer(), HashedKeyEntry("issued-key"))
 		Expect(ok).To(BeFalse(), "the hash the Secret stores authenticated on its own")
