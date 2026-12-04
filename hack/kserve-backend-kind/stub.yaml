@@ -1,0 +1,16 @@
+# One InferenceDeployment on the KServe backend, serving the CPU benchharness stub.
+# Port 8090 is the stub's own listen address; the image tag is the one hack/kserve-backend-kind.sh builds and loads.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: stub
+  namespace: serving
+spec:
+  backend: KServe
+  model:
+    name: stub-kserve
+    storageUri: "stub://profile?tokens=4&ttft-ms=5&itl-ms=2"
+  image: benchharness:kserve-backend
+  gpuCount: 0
+  replicas: 1
+  port: 8090
