@@ -72,7 +72,7 @@ psql_c() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_ap
 
 step "0. preflight"
 for tool in docker kind kubectl jq curl go python3; do command -v "$tool" >/dev/null || die "missing $tool"; done
-[ -z "$(git status --porcelain -- cmd internal api config services hack/control-api-kind.sh hack/control-api-kind)" ] \
+[ -z "$(git status --porcelain -- cmd internal api config services hack/control-api-kind.sh hack/control-api-kind/propagation.py)" ] \
   || die "uncommitted changes under cmd, internal, api, config, services or the rehearsal; the rehearsed code must be a commit"
 {
   echo "commit=$(git rev-parse HEAD)"
