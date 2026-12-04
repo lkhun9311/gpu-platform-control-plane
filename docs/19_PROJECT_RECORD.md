@@ -239,8 +239,8 @@ How the 2026-10-27 to 2026-11-08 results above were checked before publication, 
 
 | Area | Result | Record |
 |---|---|---|
-| Runbook and drill | A fresh AI agent given only the runbook acted as the on-call engineer for three incidents (pending job, GPU fault, lost node) and resolved all three safely with no intervention. The drill found the re-admission loop above and gaps in the runbook, which were then fixed | [runbook](runbook/OPERATOR_RUNBOOK.md), [drill](../hack/drill/README.md) |
-| Review | Before each result was published, gpt-6-astra reviewed it adversarially, area by area. A finding was fixed only after it was checked against the code and the raw records, and fixes were mutated to confirm a test fails without them | [r1](superpowers/specs/2026-11-07-review-r1-restart-controller.md) to [r9](superpowers/specs/2026-11-07-review-r9-public-docs.md), [architecture](superpowers/specs/2026-11-07-architecture-review-design.md) |
+| Runbook and drill | The on-call role was played by a participant given only the runbook, not by a human operator; the scenarios were injected and scored outside it. The participant acted as the on-call engineer for three incidents (pending job, GPU fault, lost node) and resolved all three safely with no intervention. The drill found the re-admission loop above and gaps in the runbook, which were then fixed | [runbook](runbook/OPERATOR_RUNBOOK.md), [drill](../hack/drill/README.md) |
+| Review | Nine area reviews on 2026-11-07 covered the controllers, the safety mechanisms and the results published by then; they are not independent peer review. A finding was fixed only after it was checked against the code and the raw records, and fixes were mutated to confirm a test fails without them | [r1](superpowers/specs/2026-11-07-review-r1-restart-controller.md) to [r9](superpowers/specs/2026-11-07-review-r9-public-docs.md), [architecture](superpowers/specs/2026-11-07-architecture-review-design.md) |
 
 ## Scope
 
