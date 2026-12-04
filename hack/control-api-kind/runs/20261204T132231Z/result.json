@@ -1,0 +1,64 @@
+{
+  "propagation": {
+    "summary": true,
+    "rounds": 100,
+    "failedRounds": 0,
+    "revokeToRefusedMs": {
+      "n": 100,
+      "p50": 19.4,
+      "p90": 24.7,
+      "p99": 29.0,
+      "max": 32.2
+    },
+    "issueToAcceptedMs": {
+      "n": 100,
+      "p50": 0.6,
+      "p90": 0.9,
+      "p99": 1.1,
+      "max": 1.2
+    }
+  },
+  "killLoad": {
+    "scheduled": 658,
+    "rows": 658,
+    "ok": 658,
+    "failed": 0,
+    "statuses": {
+      "200": 658
+    },
+    "dispositions": {
+      "completed": 658
+    }
+  },
+  "reconciledAfterRestart": true,
+  "reconciledAfterReplay": true,
+  "loadTotalsBeforeRestart": {
+    "requests": 659,
+    "inputTokens": 336897,
+    "outputTokens": 84352,
+    "costUsd": 0.014010867200
+  },
+  "loadTotalsAfterRestart": {
+    "requests": 659,
+    "inputTokens": 336897,
+    "outputTokens": 84352,
+    "costUsd": 0.014010867200
+  },
+  "replay": {
+    "pages": 1,
+    "inserted": 0,
+    "duplicates": 759,
+    "conflicts": 0,
+    "resets": 0
+  },
+  "ledgerBeforeReplay": "759 336897 84352",
+  "ledgerAfterReplay": "759 336897 84352",
+  "stub": {
+    "requests": 659,
+    "usageCompletionTokens": 84352
+  },
+  "restartTotalsEqual": true,
+  "replayDoubleCounted": 0,
+  "replayTotalsEqual": true,
+  "killFailedRequests": 0
+}

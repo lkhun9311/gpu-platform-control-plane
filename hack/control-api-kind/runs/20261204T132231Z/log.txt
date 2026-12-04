@@ -1,0 +1,513 @@
+
+===== 0. preflight (13:22:31) =====
+commit=3a3ed20c57ce0ffb33772e307d42a1d569ec294d
+stub=stub://profile?tokens=128&ttft-ms=20&itl-ms=8&usage=request
+load=stage kind:8:90 (contract 7e2195988bcf310522379548f40e51faf32ad3e8743b61e8e02484e85742f553), control API killed at 20s, Postgres at 35s
+propagation=100 rounds, poll gap 2ms
+
+===== 1. build capacityrun and the control API jar (13:22:31) =====
++ go build -o /home/lkhun9311/.cache/control-api-kind/tmp/tmp.52ZnfrznKS/capacityrun ./cmd/capacityrun
+> Task :compileJava UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :resolveMainClassName UP-TO-DATE
+> Task :bootJar UP-TO-DATE
+
+[Incubating] Problems report is available at: file:///home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a82db7279179de479/services/control-api/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1s
+4 actionable tasks: 4 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+
+===== 2. create the kind cluster (13:22:33) =====
++ kind create cluster --name control-api --config /home/lkhun9311/.cache/control-api-kind/tmp/tmp.52ZnfrznKS/kind.yaml
+Creating cluster "control-api" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-control-api"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-control-api
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
++ docker update --cpuset-cpus 16-31 control-api-control-plane
+control-api-control-plane
+
+===== 3. install Kueue v0.18.3 (the operator's caches need its CRDs) (13:22:44) =====
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+deployment.apps/kueue-controller-manager condition met
+
+===== 4. build and load images (tag control-api-kind) (13:23:17) =====
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t controller:control-api-kind -f Dockerfile .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  3.949MB
+Step 1/14 : FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS builder
+ ---> 205c7636d74e
+Step 2/14 : ARG TARGETOS
+ ---> Using cache
+ ---> a432a4a29db1
+Step 3/14 : ARG TARGETARCH
+ ---> Using cache
+ ---> 4309c59b8e53
+Step 4/14 : WORKDIR /workspace
+ ---> Using cache
+ ---> 9df2450bf1d2
+Step 5/14 : COPY go.mod go.mod
+ ---> Using cache
+ ---> be454f54c44d
+Step 6/14 : COPY go.sum go.sum
+ ---> Using cache
+ ---> e7f714e12ffe
+Step 7/14 : RUN go mod download
+ ---> Using cache
+ ---> 552b76de1205
+Step 8/14 : COPY . .
+ ---> Using cache
+ ---> d1269cdebef6
+Step 9/14 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o manager cmd/main.go
+ ---> Using cache
+ ---> dd5f5e6b19e2
+Step 10/14 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 11/14 : WORKDIR /
+ ---> Using cache
+ ---> d5fce849490c
+Step 12/14 : COPY --from=builder /workspace/manager .
+ ---> Using cache
+ ---> a6e5ab4b2215
+Step 13/14 : USER 65532:65532
+ ---> Using cache
+ ---> 799fc025603d
+Step 14/14 : ENTRYPOINT ["/manager"]
+ ---> Using cache
+ ---> d9b8ca5d7d24
+Successfully built d9b8ca5d7d24
+Successfully tagged controller:control-api-kind
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t gateway:control-api-kind -f Dockerfile.gateway .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  3.949MB
+Step 1/14 : FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS builder
+ ---> 205c7636d74e
+Step 2/14 : ARG TARGETOS
+ ---> Using cache
+ ---> a432a4a29db1
+Step 3/14 : ARG TARGETARCH
+ ---> Using cache
+ ---> 4309c59b8e53
+Step 4/14 : WORKDIR /workspace
+ ---> Using cache
+ ---> 9df2450bf1d2
+Step 5/14 : COPY go.mod go.mod
+ ---> Using cache
+ ---> be454f54c44d
+Step 6/14 : COPY go.sum go.sum
+ ---> Using cache
+ ---> e7f714e12ffe
+Step 7/14 : RUN go mod download
+ ---> Using cache
+ ---> 552b76de1205
+Step 8/14 : COPY . .
+ ---> Using cache
+ ---> d1269cdebef6
+Step 9/14 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o gateway cmd/gateway/main.go
+ ---> Using cache
+ ---> ec8d94f1ee46
+Step 10/14 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 11/14 : WORKDIR /
+ ---> Using cache
+ ---> d5fce849490c
+Step 12/14 : COPY --from=builder /workspace/gateway .
+ ---> Using cache
+ ---> 10f54b832acf
+Step 13/14 : USER 65532:65532
+ ---> Using cache
+ ---> 1b21606c94d4
+Step 14/14 : ENTRYPOINT ["/gateway"]
+ ---> Using cache
+ ---> 8b246cc7e029
+Successfully built 8b246cc7e029
+Successfully tagged gateway:control-api-kind
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t benchharness:control-api-kind -f Dockerfile.benchharness .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  3.949MB
+Step 1/14 : FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS builder
+ ---> 205c7636d74e
+Step 2/14 : ARG TARGETOS
+ ---> Using cache
+ ---> a432a4a29db1
+Step 3/14 : ARG TARGETARCH
+ ---> Using cache
+ ---> 4309c59b8e53
+Step 4/14 : WORKDIR /workspace
+ ---> Using cache
+ ---> 9df2450bf1d2
+Step 5/14 : COPY go.mod go.mod
+ ---> Using cache
+ ---> be454f54c44d
+Step 6/14 : COPY go.sum go.sum
+ ---> Using cache
+ ---> e7f714e12ffe
+Step 7/14 : RUN go mod download
+ ---> Using cache
+ ---> 552b76de1205
+Step 8/14 : COPY . .
+ ---> Using cache
+ ---> d1269cdebef6
+Step 9/14 : RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o benchharness ./cmd/benchharness
+ ---> Using cache
+ ---> fc6a064642c8
+Step 10/14 : FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ ---> 8ce6dd87e982
+Step 11/14 : WORKDIR /
+ ---> Using cache
+ ---> d5fce849490c
+Step 12/14 : COPY --from=builder /workspace/benchharness .
+ ---> Using cache
+ ---> 2a97d00685c4
+Step 13/14 : USER 65532:65532
+ ---> Using cache
+ ---> 03eba796683c
+Step 14/14 : ENTRYPOINT ["/benchharness", "stub-serve"]
+ ---> Using cache
+ ---> f48525a5cea5
+Successfully built f48525a5cea5
+Successfully tagged benchharness:control-api-kind
++ docker build --cpuset-cpus 16-31 --build-arg TARGETARCH=amd64 -t control-api:control-api-kind services/control-api
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+Sending build context to Docker daemon  57.55MB
+Step 1/6 : FROM eclipse-temurin:21-jre
+ ---> 6685f53f44eb
+Step 2/6 : RUN useradd --system --uid 65532 control-api
+ ---> Using cache
+ ---> 4207640710fc
+Step 3/6 : COPY build/libs/control-api-0.1.0.jar /app/control-api.jar
+ ---> Using cache
+ ---> b7151f84fc38
+Step 4/6 : USER 65532
+ ---> Using cache
+ ---> eeb4dd671db4
+Step 5/6 : EXPOSE 8080
+ ---> Using cache
+ ---> 1c4edb6f0b90
+Step 6/6 : ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/control-api.jar"]
+ ---> Using cache
+ ---> f92f9bd5bbc2
+[Warning] One or more build-args [TARGETARCH] were not consumed
+Successfully built f92f9bd5bbc2
+Successfully tagged control-api:control-api-kind
++ kind load docker-image controller:control-api-kind --name control-api
+Image: "controller:control-api-kind" with ID "sha256:d9b8ca5d7d24ceb5e55acb59061fffcb7de3997025e283ee895582ac9fc566a6" not yet present on node "control-api-control-plane", loading...
++ kind load docker-image gateway:control-api-kind --name control-api
+Image: "gateway:control-api-kind" with ID "sha256:8b246cc7e0291d9a9b4fcb2fbf3cce4f4338b3527384eaffd0cece39ed9ff820" not yet present on node "control-api-control-plane", loading...
++ kind load docker-image benchharness:control-api-kind --name control-api
+Image: "benchharness:control-api-kind" with ID "sha256:f48525a5cea51274a285591980159cf6f5e553922cdcabe5862df427908c6741" not yet present on node "control-api-control-plane", loading...
++ kind load docker-image control-api:control-api-kind --name control-api
+Image: "control-api:control-api-kind" with ID "sha256:f92f9bd5bbc2201b530e5298c35eaa7eb9590a4369365befbe4ea21a76d753d3" not yet present on node "control-api-control-plane", loading...
+
+===== 5. CRDs and the operator (13:23:26) =====
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+
+===== 6. the gateway with the usage ledger, and an api-keys Secret that starts empty (13:23:38) =====
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+configmap/usage-prices created
+secret/usage-token created
+deployment.apps/gateway image updated
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+service/gateway-usage created
+service/gateway-evidence created
+
+===== 7. the tenants' policies and the stub (13:23:51) =====
++ k apply -f config/kueue/resourceflavor.yaml
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu created
+namespace/load-ns created
+namespace/load-ns unchanged
+gpuquotapolicy.platform.lkhun9311.github.io/load-quota created
+namespace/probe-ns created
+gpuquotapolicy.platform.lkhun9311.github.io/probe-quota created
+inferencedeployment.platform.lkhun9311.github.io/qwen-control created
+Waiting for deployment "qwen-control" rollout to finish: 0 of 1 updated replicas are available...
+deployment "qwen-control" successfully rolled out
+service/stub-evidence created
+
+===== 8. the control API and Postgres (13:23:53) =====
+namespace/control-api created
+secret/control-api-db created
+secret/usage-token created
+secret/control-api-config created
+namespace/control-api configured
+serviceaccount/control-api created
+role.rbac.authorization.k8s.io/control-api-key-writer created
+rolebinding.rbac.authorization.k8s.io/control-api-key-writer created
+persistentvolumeclaim/postgres created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+
+===== 9. tenants and a key for the load, issued through the control API (13:24:26) =====
+{"id":"load","displayName":"Load","createdAt":"2026-12-04T13:24:26.247619Z","createdBy":"root"}{"id":"probe","displayName":"Probe","createdAt":"2026-12-04T13:24:26.270126Z","createdBy":"root"}Secret after issue: {"annotations":{"control-api.gpuaas.io/key-snapshot-version":"1"},"entries":["sha256-34f03fd9bb4f333b327bb7330eda5eeacc93eb008530c349e2056f96f3720405"]}
+smoke with the issued key: 200
+
+===== 10. revoke propagation, 100 rounds (13:24:27) =====
+{"summary": true, "rounds": 100, "failedRounds": 0, "revokeToRefusedMs": {"n": 100, "p50": 19.4, "p90": 24.7, "p99": 29.0, "max": 32.2}, "issueToAcceptedMs": {"n": 100, "p50": 0.6, "p90": 0.9, "p99": 1.1, "max": 1.2}}
+
+===== 11. streamed load with the control API and then Postgres killed (13:24:31) =====
+deployment.apps/control-api scaled
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "control-api-7fc5db5b9f-2mh9b" force deleted from control-api namespace
+deployment.apps/postgres scaled
+control API killed at 13:24:51.536473221, Postgres at 13:25:06.650426865; health answered '000', pods in control-api: 0
+stage ctl: 658 rows over 1 segment(s) to hack/control-api-kind/runs/20261204T132231Z/stage
+stage exited 0
+load: {"scheduled":658,"rows":658,"ok":658,"failed":0,"statuses":{"200":658},"dispositions":{"completed":658}}
+
+===== 12. bring both back; the ledger is pulled and reconciled against the gateway (13:26:02) =====
+deployment.apps/postgres scaled
+Waiting for deployment "postgres" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+deployment.apps/control-api scaled
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+reconciliation: {"matched":true,"gatewayLostRecords":0,"conflicts":0,"tenants":[{"tenant":"load","gatewayRequests":659,"ledgerRequests":659,"gatewayInputTokens":336897,"ledgerInputTokens":336897,"gatewayOutputTokens":84352,"ledgerOutputTokens":84352,"matched":true},{"tenant":"probe","gatewayRequests":100,"ledgerRequests":100,"gatewayInputTokens":0,"ledgerInputTokens":0,"gatewayOutputTokens":0,"ledgerOutputTokens":0,"matched":true}]}
+
+===== 13. restart the control API once more; the totals must not move (13:26:17) =====
+deployment.apps/control-api restarted
+Waiting for deployment "control-api" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+deployment "control-api" successfully rolled out
+pod/control-api-7fc5db5b9f-5tfxd condition met
+
+===== 14. replay the whole gateway ledger: every row is a duplicate (13:28:38) =====
+UPDATE 1
+ledger rows/input/output before replay: 759 336897 84352, after: 759 336897 84352; replay pass: {"pages":1,"inserted":0,"duplicates":759,"conflicts":0,"resets":0}
+
+===== 15. compare (13:28:38) =====
+{
+  "propagation": {
+    "summary": true,
+    "rounds": 100,
+    "failedRounds": 0,
+    "revokeToRefusedMs": {
+      "n": 100,
+      "p50": 19.4,
+      "p90": 24.7,
+      "p99": 29.0,
+      "max": 32.2
+    },
+    "issueToAcceptedMs": {
+      "n": 100,
+      "p50": 0.6,
+      "p90": 0.9,
+      "p99": 1.1,
+      "max": 1.2
+    }
+  },
+  "killLoad": {
+    "scheduled": 658,
+    "rows": 658,
+    "ok": 658,
+    "failed": 0,
+    "statuses": {
+      "200": 658
+    },
+    "dispositions": {
+      "completed": 658
+    }
+  },
+  "reconciledAfterRestart": true,
+  "reconciledAfterReplay": true,
+  "loadTotalsBeforeRestart": {
+    "requests": 659,
+    "inputTokens": 336897,
+    "outputTokens": 84352,
+    "costUsd": 0.014010867200
+  },
+  "loadTotalsAfterRestart": {
+    "requests": 659,
+    "inputTokens": 336897,
+    "outputTokens": 84352,
+    "costUsd": 0.014010867200
+  },
+  "replay": {
+    "pages": 1,
+    "inserted": 0,
+    "duplicates": 759,
+    "conflicts": 0,
+    "resets": 0
+  },
+  "ledgerBeforeReplay": "759 336897 84352",
+  "ledgerAfterReplay": "759 336897 84352",
+  "stub": {
+    "requests": 659,
+    "usageCompletionTokens": 84352
+  },
+  "restartTotalsEqual": true,
+  "replayDoubleCounted": 0,
+  "replayTotalsEqual": true,
+  "killFailedRequests": 0
+}
++ kind delete cluster --name control-api
+Deleting cluster "control-api" ...
+Deleted nodes: ["control-api-control-plane"]
+record: hack/control-api-kind/runs/20261204T132231Z

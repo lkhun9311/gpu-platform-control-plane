@@ -1,0 +1,22 @@
+{
+  "contract": "a10g-capacity-673-v1",
+  "seed": 7190,
+  "target": "http://127.0.0.1:30580",
+  "outputTokens": 128,
+  "timeoutS": 60,
+  "poolSize": 439,
+  "segments": [
+    {
+      "name": "kind",
+      "rateRps": 8,
+      "durationS": 90,
+      "startMs": 0,
+      "endMs": 90000,
+      "planned": 658
+    }
+  ],
+  "startedUtc": "2026-12-04T13:24:31.541073512Z",
+  "endedUtc": "2026-12-04T13:26:02.614631485Z",
+  "rows": 658,
+  "reconciled": true
+}
