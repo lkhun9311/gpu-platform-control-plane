@@ -1,7 +1,7 @@
 import type { ConsoleApi } from "./client";
 import { mockAuditEvents } from "./mock";
-import { QUANTILES, SLO_METRICS } from "./prometheus";
-import type { DataSource, Deployment, Histogram, SloWindow, UsageReport } from "./types";
+import { QUANTILES, LATENCY_METRICS } from "./prometheus";
+import type { DataSource, Deployment, Histogram, LatencyWindow, UsageReport } from "./types";
 
 // Sample mode feeds every screen from these fixtures, for screenshots and for a demo with no cluster behind it.
 // Every result carries kind "mock", so each screen shows the Sample data badge and nothing here can pass for a measurement.
@@ -120,10 +120,10 @@ function histogram(metric: string, edges: number[], counts: number[]): Histogram
 const INF = Number.POSITIVE_INFINITY;
 
 // Bucket edges are the gateway's own, from internal/gateway/metrics.go.
-const SLO = [
-  histogram(SLO_METRICS[0], [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30, INF], [0, 0, 12, 160, 2410, 3920, 1260, 310, 120, 40, 9, 2, 0]),
-  histogram(SLO_METRICS[1], [0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5, INF], [9200, 1800, 2400, 31000, 52000, 18400, 4100, 1300, 620, 240, 80, 22, 4, 1, 0]),
-  histogram(SLO_METRICS[2], [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25, 30, INF], [7300, 420, 260, 190, 150, 96, 41, 12, 3, 0, 0, 0, 0]),
+const LATENCY = [
+  histogram(LATENCY_METRICS[0], [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2.5, 5, 10, 30, INF], [0, 0, 12, 160, 2410, 3920, 1260, 310, 120, 40, 9, 2, 0]),
+  histogram(LATENCY_METRICS[1], [0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5, INF], [9200, 1800, 2400, 31000, 52000, 18400, 4100, 1300, 620, 240, 80, 22, 4, 1, 0]),
+  histogram(LATENCY_METRICS[2], [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25, 30, INF], [7300, 420, 260, 190, 150, 96, 41, 12, 3, 0, 0, 0, 0]),
 ];
 
 export function createSampleApi(): ConsoleApi {
@@ -134,8 +134,8 @@ export function createSampleApi(): ConsoleApi {
     async getUsage() {
       return { data: USAGE, source: SAMPLE_SOURCE };
     },
-    async getSlo(window: SloWindow) {
-      return { data: { window, histograms: SLO }, source: SAMPLE_SOURCE };
+    async getLatency(window: LatencyWindow) {
+      return { data: { window, histograms: LATENCY }, source: SAMPLE_SOURCE };
     },
     async listAuditEvents(limit) {
       return { data: mockAuditEvents(limit), source: SAMPLE_SOURCE };

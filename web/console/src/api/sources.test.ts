@@ -78,14 +78,14 @@ describe("createSampleApi", () => {
     const results = await Promise.all([
       api.listDeployments(),
       api.getUsage(new Date(0), new Date(1)),
-      api.getSlo("1h"),
+      api.getLatency("1h"),
       api.listAuditEvents(10),
     ]);
     for (const r of results) expect(r.source.kind).toBe("mock");
   });
 
   it("keeps its percentiles consistent with its own buckets", async () => {
-    const { data } = await createSampleApi().getSlo("1h");
+    const { data } = await createSampleApi().getLatency("1h");
     for (const h of data.histograms) {
       const last = h.buckets[h.buckets.length - 1];
       expect(last?.cumulative).toBe(h.count);
@@ -113,7 +113,7 @@ describe("createSourcesApi", () => {
     );
     const api = createSourcesApi({ ...DEFAULT_BASES, fetch: fetchFn, token: () => "secret" });
     await api.listDeployments();
-    await api.getSlo("1h");
+    await api.getLatency("1h");
     for (const call of fetchFn.mock.calls as unknown as [string, RequestInit][]) {
       expect((call[1].headers as Record<string, string>).Authorization).toBeUndefined();
     }

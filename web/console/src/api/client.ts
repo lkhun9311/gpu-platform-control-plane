@@ -1,11 +1,11 @@
-import type { AuditEvent, Deployment, Sourced, SloSnapshot, SloWindow, UsageReport } from "./types";
+import type { AuditEvent, Deployment, Sourced, LatencySnapshot, LatencyWindow, UsageReport } from "./types";
 
 // ConsoleApi has one method per operationId in openapi.yaml.
 // Screens depend on this interface only, so swapping the per-source adapters for the Spring management API changes one constructor.
 export interface ConsoleApi {
   listDeployments(signal?: AbortSignal): Promise<Sourced<Deployment[]>>;
   getUsage(from: Date, to: Date, signal?: AbortSignal): Promise<Sourced<UsageReport>>;
-  getSlo(window: SloWindow, signal?: AbortSignal): Promise<Sourced<SloSnapshot>>;
+  getLatency(window: LatencyWindow, signal?: AbortSignal): Promise<Sourced<LatencySnapshot>>;
   listAuditEvents(limit: number, signal?: AbortSignal): Promise<Sourced<AuditEvent[]>>;
 }
 

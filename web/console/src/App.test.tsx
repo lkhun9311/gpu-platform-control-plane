@@ -10,7 +10,7 @@ describe("App", () => {
     const makeApi = () => fakeApi({ listDeployments: () => Promise.resolve({ data: [], source: LIVE }) });
     render(<App makeApi={makeApi} />);
     const links = screen.getAllByRole("link").map((a) => a.querySelector(".nav-label")?.textContent);
-    expect(links).toEqual(["Deployments", "Usage", "SLO", "Audit"]);
+    expect(links).toEqual(["Deployments", "Usage", "Latency", "Audit"]);
   });
 
   it("hands the typed token to the client and keeps it out of storage", async () => {

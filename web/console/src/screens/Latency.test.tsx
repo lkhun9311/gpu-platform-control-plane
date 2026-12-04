@@ -2,10 +2,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
-import type { Histogram, SloSnapshot } from "../api/types";
+import type { Histogram, LatencySnapshot } from "../api/types";
 import { markerX } from "../components/HistogramChart";
 import { LIVE, fakeApi, never } from "../test-helpers";
-import { Slo, perBucket } from "./Slo";
+import { Latency, perBucket } from "./Latency";
 
 const TTFC = "gpuaas_gateway_time_to_first_content_seconds";
 const GAP = "gpuaas_gateway_inter_chunk_gap_seconds";
@@ -30,7 +30,7 @@ function hist(metric: string, over: Partial<Histogram>): Histogram {
   };
 }
 
-function snap(histograms: Histogram[]): SloSnapshot {
+function snap(histograms: Histogram[]): LatencySnapshot {
   return { window: "1h", histograms };
 }
 
@@ -50,14 +50,22 @@ describe("markerX", () => {
   });
 });
 
-describe("SLO screen", () => {
+describe("Latency screen", () => {
+  it("states what it measures without claiming an objective", () => {
+    render(<Latency api={fakeApi({ getLatency: () => never() })} />);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "p50/p95/p99 of gateway first content, inter-event gap and admission wait",
+    );
+    expect(screen.queryByText(/SLO/)).toBeNull();
+  });
+
   it("shows a loading state", () => {
-    render(<Slo api={fakeApi({ getSlo: () => never() })} />);
+    render(<Latency api={fakeApi({ getLatency: () => never() })} />);
     expect(screen.getByRole("status", { name: "Querying Prometheus" })).toBeInTheDocument();
   });
 
   it("shows an error", async () => {
-    render(<Slo api={fakeApi({ getSlo: () => Promise.reject(new ApiError(502, "/prom answered 502")) })} />);
+    render(<Latency api={fakeApi({ getLatency: () => Promise.reject(new ApiError(502, "/prom answered 502")) })} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("/prom answered 502");
   });
 
@@ -67,7 +75,7 @@ describe("SLO screen", () => {
       hist(GAP, { count: 0, buckets: [], quantiles: [{ q: 0.5, seconds: null }] }),
       hist(WAIT, {}),
     ]);
-    render(<Slo api={fakeApi({ getSlo: () => Promise.resolve({ data, source: LIVE }) })} />);
+    render(<Latency api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
     const ttfc = await screen.findByRole("article", { name: /Time to first content/ });
     expect(ttfc).toHaveTextContent("No samples in this window");
     expect(ttfc).toHaveTextContent("or it was not scraped in that time");
@@ -78,7 +86,7 @@ describe("SLO screen", () => {
 
   it("shows p95 KPI tiles with units and labelled percentile markers", async () => {
     const data = snap([hist(TTFC, {}), hist(GAP, {}), hist(WAIT, {})]);
-    render(<Slo api={fakeApi({ getSlo: () => Promise.resolve({ data, source: LIVE }) })} />);
+    render(<Latency api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
     const kpis = await screen.findByRole("list", { name: "Key figures" });
     const first = within(kpis).getAllByRole("listitem")[0];
     expect(first).toHaveTextContent(/^p95 time to first content/);
@@ -90,7 +98,7 @@ describe("SLO screen", () => {
 
   it("shows per-bucket counts in the table view", async () => {
     const data = snap([hist(TTFC, {}), hist(GAP, {}), hist(WAIT, {})]);
-    render(<Slo api={fakeApi({ getSlo: () => Promise.resolve({ data, source: LIVE }) })} />);
+    render(<Latency api={fakeApi({ getLatency: () => Promise.resolve({ data, source: LIVE }) })} />);
     const ttfc = await screen.findByRole("article", { name: /Time to first content/ });
     await userEvent.click(within(ttfc).getByRole("button", { name: "Table" }));
     const row = within(ttfc).getByRole("rowheader", { name: "≤ 500ms" }).closest("tr");

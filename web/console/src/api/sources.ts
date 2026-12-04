@@ -1,7 +1,7 @@
 import { getJson, type ConsoleApi, type Fetch } from "./client";
 import { listInferenceDeployments } from "./kubernetes";
 import { MOCK_AUDIT_SOURCE, mockAuditEvents } from "./mock";
-import { readSlo } from "./prometheus";
+import { readLatency } from "./prometheus";
 import type { UsageReport } from "./types";
 
 export interface SourcesConfig {
@@ -31,8 +31,8 @@ export function createSourcesApi(cfg: SourcesConfig): ConsoleApi {
       });
       return { data, source: { kind: "live", via: `gateway usage ledger (${cfg.gatewayBase}/usage)` } };
     },
-    async getSlo(window, signal) {
-      const data = await readSlo(cfg.fetch, cfg.promBase, window, signal);
+    async getLatency(window, signal) {
+      const data = await readLatency(cfg.fetch, cfg.promBase, window, signal);
       return { data, source: { kind: "live", via: `Prometheus HTTP API (${cfg.promBase}/api/v1/query)` } };
     },
     async listAuditEvents(limit) {

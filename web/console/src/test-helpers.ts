@@ -10,7 +10,7 @@ export function fakeApi(overrides: Partial<ConsoleApi>): ConsoleApi {
   return {
     listDeployments: unexpected("listDeployments"),
     getUsage: unexpected("getUsage"),
-    getSlo: unexpected("getSlo"),
+    getLatency: unexpected("getLatency"),
     listAuditEvents: unexpected("listAuditEvents"),
     ...overrides,
   };

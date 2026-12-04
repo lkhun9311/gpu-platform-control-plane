@@ -33,9 +33,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UsageReport" }
-  /api/v1/slo:
+  /api/v1/latency:
     get:
-      operationId: getSlo
+      operationId: getLatency
       parameters:
         - { name: window, in: query, required: true, schema: { type: string, enum: ["15m", "1h", "6h", "24h"] } }
       responses:

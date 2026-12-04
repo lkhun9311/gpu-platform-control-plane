@@ -1,9 +1,9 @@
 import { ApiError, getJson, type Fetch } from "./client";
-import type { Histogram, SloSnapshot, SloWindow } from "./types";
+import type { Histogram, LatencySnapshot, LatencyWindow } from "./types";
 
-// The gateway histograms the SLO screen reads, by their full Prometheus names.
-// time_to_first_content and inter_chunk_gap come from feat/stream-content-latency-metrics, so a Prometheus scraping an older gateway has no samples of them and the screen says so.
-export const SLO_METRICS = [
+// The gateway histograms the Latency screen reads, by their full Prometheus names as internal/gateway/metrics.go registers them.
+// time_to_first_content and inter_chunk_gap arrived with PR #758, so a Prometheus scraping an older gateway has no samples of them and the screen says so.
+export const LATENCY_METRICS = [
   "gpuaas_gateway_time_to_first_content_seconds",
   "gpuaas_gateway_inter_chunk_gap_seconds",
   "gpuaas_gateway_admission_wait_seconds",
@@ -47,7 +47,7 @@ export async function readHistogram(
   fetchFn: Fetch,
   base: string,
   metric: string,
-  window: SloWindow,
+  window: LatencyWindow,
   signal?: AbortSignal,
 ): Promise<Histogram> {
   const buckets = `sum by (le) (increase(${metric}_bucket[${window}]))`;
@@ -75,7 +75,7 @@ export async function readHistogram(
   };
 }
 
-export async function readSlo(fetchFn: Fetch, base: string, window: SloWindow, signal?: AbortSignal): Promise<SloSnapshot> {
-  const histograms = await Promise.all(SLO_METRICS.map((m) => readHistogram(fetchFn, base, m, window, signal)));
+export async function readLatency(fetchFn: Fetch, base: string, window: LatencyWindow, signal?: AbortSignal): Promise<LatencySnapshot> {
+  const histograms = await Promise.all(LATENCY_METRICS.map((m) => readHistogram(fetchFn, base, m, window, signal)));
   return { window, histograms };
 }

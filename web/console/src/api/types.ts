@@ -47,8 +47,8 @@ export interface UsageReport {
   tenants: TenantUsage[];
 }
 
-export const SLO_WINDOWS = ["15m", "1h", "6h", "24h"] as const;
-export type SloWindow = (typeof SLO_WINDOWS)[number];
+export const LATENCY_WINDOWS = ["15m", "1h", "6h", "24h"] as const;
+export type LatencyWindow = (typeof LATENCY_WINDOWS)[number];
 
 export interface Histogram {
   metric: string;
@@ -61,8 +61,8 @@ export interface Histogram {
   quantiles: { q: number; seconds: number | null }[];
 }
 
-export interface SloSnapshot {
-  window: SloWindow;
+export interface LatencySnapshot {
+  window: LatencyWindow;
   histograms: Histogram[];
 }
 

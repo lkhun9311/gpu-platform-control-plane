@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import type { ConsoleApi } from "./api/client";
 import { Audit } from "./screens/Audit";
 import { Deployments } from "./screens/Deployments";
-import { Slo } from "./screens/Slo";
+import { Latency } from "./screens/Latency";
 import { Usage } from "./screens/Usage";
 
 const SCREENS = [
   { id: "deployments", label: "Deployments", blurb: "Rollouts and replicas" },
   { id: "usage", label: "Usage", blurb: "Tokens per tenant" },
-  { id: "slo", label: "SLO", blurb: "Latency at the gateway" },
+  { id: "latency", label: "Latency", blurb: "Percentiles at the gateway" },
   { id: "audit", label: "Audit", blurb: "Keys and changes" },
 ] as const;
 
@@ -94,7 +94,7 @@ export function App({
         <main>
           {screen === "deployments" && <Deployments api={api} />}
           {screen === "usage" && <Usage api={api} token={needsToken ? token : "sample"} />}
-          {screen === "slo" && <Slo api={api} />}
+          {screen === "latency" && <Latency api={api} />}
           {screen === "audit" && <Audit api={api} />}
         </main>
       </div>

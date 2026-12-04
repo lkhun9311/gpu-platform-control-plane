@@ -8,7 +8,7 @@ import { createServer } from "vite";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "docs", "screens");
-const SCREENS = ["deployments", "usage", "slo", "audit"];
+const SCREENS = ["deployments", "usage", "latency", "audit"];
 const THEMES = ["light", "dark"];
 
 process.env.VITE_CONSOLE_DATA = "sample";

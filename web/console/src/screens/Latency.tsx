@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ConsoleApi } from "../api/client";
-import { SLO_METRICS } from "../api/prometheus";
-import { SLO_WINDOWS, type Histogram, type SloWindow } from "../api/types";
+import { LATENCY_METRICS } from "../api/prometheus";
+import { LATENCY_WINDOWS, type Histogram, type LatencyWindow } from "../api/types";
 import {
   EmptyState,
   ErrorState,
@@ -24,12 +24,12 @@ import { usePoll } from "../usePoll";
 
 export { perBucket };
 
-export const SLO_POLL_MS = 30000;
+export const LATENCY_POLL_MS = 30000;
 
 const META: Record<string, { title: string; term: GlossaryKey; counts: string; short: string }> = {
-  [SLO_METRICS[0]]: { title: "Time to first content", term: "firstContent", counts: "Streams", short: "First content" },
-  [SLO_METRICS[1]]: { title: "Inter-event gap", term: "gap", counts: "Gaps", short: "Inter-event gap" },
-  [SLO_METRICS[2]]: { title: "Admission wait", term: "admissionWait", counts: "Requests", short: "Admission wait" },
+  [LATENCY_METRICS[0]]: { title: "Time to first content", term: "firstContent", counts: "Streams", short: "First content" },
+  [LATENCY_METRICS[1]]: { title: "Inter-event gap", term: "gap", counts: "Gaps", short: "Inter-event gap" },
+  [LATENCY_METRICS[2]]: { title: "Admission wait", term: "admissionWait", counts: "Requests", short: "Admission wait" },
 };
 
 function meta(metric: string) {
@@ -124,11 +124,11 @@ function kpis(hs: Histogram[]): Kpi[] {
     const v = splitSeconds(p(by(metric), 0.95));
     return { label, value: v.value, unit: v.unit, hint };
   };
-  const streams = by(SLO_METRICS[0]);
+  const streams = by(LATENCY_METRICS[0]);
   return [
-    tile(SLO_METRICS[0], <>p95 <Term k="ttft">time to first content</Term></>, "95 in 100 streams started faster"),
-    tile(SLO_METRICS[1], <>p95 <Term k="gap">inter-event gap</Term></>, "how smoothly text keeps flowing"),
-    tile(SLO_METRICS[2], <>p95 <Term k="admission">admission</Term> wait</>, "time held before reaching a model"),
+    tile(LATENCY_METRICS[0], <>p95 <Term k="ttft">time to first content</Term></>, "95 in 100 streams started faster"),
+    tile(LATENCY_METRICS[1], <>p95 <Term k="gap">inter-event gap</Term></>, "how smoothly text keeps flowing"),
+    tile(LATENCY_METRICS[2], <>p95 <Term k="admission">admission</Term> wait</>, "time held before reaching a model"),
     {
       label: "Streams measured",
       value: streams && streams.count > 0 ? fmtCompact(streams.count) : "—",
@@ -137,18 +137,19 @@ function kpis(hs: Histogram[]): Kpi[] {
   ];
 }
 
-export function Slo({ api }: { api: ConsoleApi }) {
-  const [window, setWindow] = useState<SloWindow>("1h");
-  const poll = usePoll((signal) => api.getSlo(window, signal), SLO_POLL_MS, `slo:${window}`);
+export function Latency({ api }: { api: ConsoleApi }) {
+  const [window, setWindow] = useState<LatencyWindow>("1h");
+  const poll = usePoll((signal) => api.getLatency(window, signal), LATENCY_POLL_MS, `latency:${window}`);
   const snap = poll.data?.data;
   return (
-    <section aria-labelledby="slo-h" data-state={snap ? "ready" : "loading"}>
-      <PageHeader title="SLO" headline="How fast answers start and keep flowing, measured at the gateway.">
+    <section aria-labelledby="latency-h" data-state={snap ? "ready" : "loading"}>
+      {/* The repository defines no objective, so the screen reports percentiles and does not call them an SLO. */}
+      <PageHeader title="Latency" headline="p50/p95/p99 of gateway first content, inter-event gap and admission wait.">
         <fieldset className="segmented">
           <legend className="visually-hidden">Window</legend>
-          {SLO_WINDOWS.map((w) => (
+          {LATENCY_WINDOWS.map((w) => (
             <label key={w}>
-              <input type="radio" name="slo-window" checked={window === w} onChange={() => setWindow(w)} />
+              <input type="radio" name="latency-window" checked={window === w} onChange={() => setWindow(w)} />
               {w}
             </label>
           ))}
