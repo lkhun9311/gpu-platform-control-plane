@@ -156,6 +156,8 @@ type Record struct {
 type Store struct {
 	db   *sql.DB
 	path string
+	// id is the file's identity, which an export reader keys its cursor by.
+	id string
 }
 
 // maxOpenConns bounds the connections the ledger holds: one writer, and a few report readers that WAL lets run beside
@@ -173,6 +175,10 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(maxOpenConns)
 	s := &Store{db: db, path: path}
 	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.ensureIdentity(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

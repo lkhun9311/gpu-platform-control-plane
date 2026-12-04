@@ -81,6 +81,16 @@ func tokenDigest(path, endpoint string) ([]byte, error) {
 // With no token configured it refuses every request rather than falling back to an open endpoint: the process also
 // refuses to start that way, and this keeps a Server built some other way from serving it open.
 func (s *Server) usageHandler() http.Handler {
+	return s.requireUsageToken(usage.Handler(s.usage.Store, s.usage.Prices, s.usage.Recorder.Lost))
+}
+
+// usageExportHandler serves the ledger's rows by cursor behind the same token as the report.
+// The rows carry every tenant's requests, which is more than the report reveals, so they are never served open either.
+func (s *Server) usageExportHandler() http.Handler {
+	return s.requireUsageToken(usage.ExportHandler(s.usage.Store))
+}
+
+func (s *Server) requireUsageToken(next http.Handler) http.Handler {
 	digest := s.usageTokenDigest
 	if digest == nil {
 		digest = s.metricsTokenDigest
@@ -90,7 +100,7 @@ func (s *Server) usageHandler() http.Handler {
 			http.Error(w, "the usage report needs a bearer token and none is configured", http.StatusServiceUnavailable)
 		})
 	}
-	return requireBearer(digest, usage.Handler(s.usage.Store, s.usage.Prices, s.usage.Recorder.Lost))
+	return requireBearer(digest, next)
 }
 
 // requireBearer wraps next so that only a request carrying the configured token reaches it.

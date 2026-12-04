@@ -1117,6 +1117,7 @@ func (s *Server) MetricsHandler() http.Handler {
 	mux.Handle("/metrics", metricsH)
 	if s.usage != nil {
 		mux.Handle("/usage", s.usageHandler())
+		mux.Handle("/usage/records", s.usageExportHandler())
 	}
 	mux.HandleFunc("/readyz", s.readyz)
 	return mux
