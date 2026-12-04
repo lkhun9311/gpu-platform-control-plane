@@ -4,12 +4,12 @@ metadata:
   annotations:
     kubectl.kubernetes.io/last-applied-configuration: |
       {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"InferenceDeployment","metadata":{"annotations":{},"name":"stub","namespace":"serving"},"spec":{"backend":"KServe","gpuCount":0,"image":"benchharness:kserve-backend","model":{"name":"stub-kserve","storageUri":"stub://profile?tokens=4\u0026ttft-ms=5\u0026itl-ms=2"},"port":8090,"replicas":1}}
-  creationTimestamp: "2026-12-04T12:45:19Z"
+  creationTimestamp: "2026-12-04T13:14:48Z"
   generation: 1
   name: stub
   namespace: serving
-  resourceVersion: "1895"
-  uid: c245967a-211c-48ba-a353-58edecd6cce9
+  resourceVersion: "1806"
+  uid: 27a53cdf-53c1-4798-9a15-fda209abc2e2
 spec:
   backend: KServe
   gpuCount: 0
@@ -21,7 +21,7 @@ spec:
   replicas: 1
 status:
   conditions:
-  - lastTransitionTime: "2026-12-04T12:45:26Z"
+  - lastTransitionTime: "2026-12-04T13:14:49Z"
     message: all replicas ready
     observedGeneration: 1
     reason: MinimumReplicasAvailable

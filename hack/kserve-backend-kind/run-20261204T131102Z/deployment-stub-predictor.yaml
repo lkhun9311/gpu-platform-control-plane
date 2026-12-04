@@ -5,7 +5,7 @@ metadata:
     deployment.kubernetes.io/revision: "1"
     serving.kserve.io/autoscalerClass: none
     serving.kserve.io/deploymentMode: Standard
-  creationTimestamp: "2026-12-04T12:45:25Z"
+  creationTimestamp: "2026-12-04T13:14:48Z"
   generation: 1
   labels:
     app: isvc.stub-predictor
@@ -13,6 +13,7 @@ metadata:
     app.kubernetes.io/managed-by: gpu-platform-control-plane
     app.kubernetes.io/name: inferencedeployment
     component: predictor
+    networking.kserve.io/visibility: cluster-local
     platform.lkhun9311.github.io/tenant: serving
     serving.kserve.io/inferenceservice: stub
   name: stub-predictor
@@ -23,9 +24,9 @@ metadata:
     controller: true
     kind: InferenceService
     name: stub
-    uid: 4b0dc0a0-3e4c-4de9-b404-3134d0b80e9c
-  resourceVersion: "1890"
-  uid: b3d7299c-32df-4535-9381-b31160d52dd6
+    uid: fb6da823-2fa3-44e3-98d6-a3720a111993
+  resourceVersion: "1801"
+  uid: 2ef4ae1a-2be0-4051-aa89-af918a52710e
 spec:
   progressDeadlineSeconds: 600
   replicas: 1
@@ -50,6 +51,7 @@ spec:
         app.kubernetes.io/managed-by: gpu-platform-control-plane
         app.kubernetes.io/name: inferencedeployment
         component: predictor
+        networking.kserve.io/visibility: cluster-local
         platform.lkhun9311.github.io/tenant: serving
         serving.kserve.io/inferenceservice: stub
       name: stub-predictor
@@ -106,15 +108,15 @@ spec:
 status:
   availableReplicas: 1
   conditions:
-  - lastTransitionTime: "2026-12-04T12:45:26Z"
-    lastUpdateTime: "2026-12-04T12:45:26Z"
+  - lastTransitionTime: "2026-12-04T13:14:49Z"
+    lastUpdateTime: "2026-12-04T13:14:49Z"
     message: Deployment has minimum availability.
     reason: MinimumReplicasAvailable
     status: "True"
     type: Available
-  - lastTransitionTime: "2026-12-04T12:45:25Z"
-    lastUpdateTime: "2026-12-04T12:45:26Z"
-    message: ReplicaSet "stub-predictor-cdf4b668f" has successfully progressed.
+  - lastTransitionTime: "2026-12-04T13:14:48Z"
+    lastUpdateTime: "2026-12-04T13:14:49Z"
+    message: ReplicaSet "stub-predictor-bbf65d6b6" has successfully progressed.
     reason: NewReplicaSetAvailable
     status: "True"
     type: Progressing

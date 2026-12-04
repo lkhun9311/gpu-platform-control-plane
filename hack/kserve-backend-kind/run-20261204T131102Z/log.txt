@@ -1,4 +1,4 @@
-commit 19d4782093f2ac803eeb93c1e530608a47c6c404, dirty files: 1, kserve v0.21.0, cluster kserve-backend-124028-2581215
+commit 4fefca64fed452d13b9acf86e6181e0a57e63a5d, dirty files: 1, kserve v0.21.0, cluster kserve-backend-131102-2952483
 == build
 + make docker-build IMG=controller:kserve-backend
 docker build -t controller:kserve-backend .
@@ -8,30 +8,30 @@ docker build -t controller:kserve-backend .
 #1 transferring dockerfile: 1.61kB done
 #1 DONE 0.0s
 
-#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#2 DONE 0.1s
+#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 ...
 
-#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
-#3 DONE 0.1s
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.4s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 DONE 1.1s
 
 #4 [internal] load .dockerignore
 #4 transferring context: 643B done
 #4 DONE 0.0s
 
-#5 [internal] load build context
+#5 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#5 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
 #5 DONE 0.0s
 
 #6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
-#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.1s done
-#6 DONE 0.1s
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
 
-#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
-#7 DONE 0.1s
-
-#5 [internal] load build context
-#5 transferring context: 63.11kB done
-#5 DONE 0.0s
+#7 [internal] load build context
+#7 transferring context: 66.29kB done
+#7 DONE 0.0s
 
 #8 [builder 2/7] WORKDIR /workspace
 #8 CACHED
@@ -46,29 +46,29 @@ docker build -t controller:kserve-backend .
 #11 CACHED
 
 #12 [builder 6/7] COPY . .
-#12 DONE 0.5s
+#12 DONE 0.1s
 
 #13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
-#13 DONE 20.6s
+#13 DONE 17.5s
 
-#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#7 CACHED
+#5 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#5 CACHED
 
 #14 [stage-1 2/3] COPY --from=builder /workspace/manager .
 #14 DONE 0.1s
 
 #15 exporting to image
 #15 exporting layers
-#15 exporting layers 1.8s done
-#15 exporting manifest sha256:a80a53615042b9df7739a5fb0f6b5c050ab101469c7a00120348c29ba85b4f02 0.0s done
-#15 exporting config sha256:b210e1742c5472ee021e9c5b000c96f56aed5fb564de237f1f18327f3f06b45f 0.0s done
-#15 exporting attestation manifest sha256:7ce2040e4b81b45f6f942de917ac5dd4f41179a13d200d973dc4d69c9c88b8dd 0.1s done
-#15 exporting manifest list sha256:80978cc2bd505f0f037891ed5d734bb74316addefe8e80f81b7363c9cd8fd7c0
-#15 exporting manifest list sha256:80978cc2bd505f0f037891ed5d734bb74316addefe8e80f81b7363c9cd8fd7c0 0.0s done
+#15 exporting layers 2.0s done
+#15 exporting manifest sha256:96efc94f58cb2ea92e7f57e91737ec37c36edb91f05cb17191c331b8129fa0a2 0.0s done
+#15 exporting config sha256:acf08020dbcf15f58008acf1a626253e2b1442f53ace200b14008f7c0cb3ad4f 0.0s done
+#15 exporting attestation manifest sha256:8b82e315876e302dca2971c7925b9e7809f89eed81c7d736ca40b5108d74a96b 0.1s done
+#15 exporting manifest list sha256:9d6f1a65838d177e182ac9bb4edfa03d94d294850669ba266ce45334c436a336
+#15 exporting manifest list sha256:9d6f1a65838d177e182ac9bb4edfa03d94d294850669ba266ce45334c436a336 0.0s done
 #15 naming to docker.io/library/controller:kserve-backend done
 #15 unpacking to docker.io/library/controller:kserve-backend
 #15 unpacking to docker.io/library/controller:kserve-backend 0.2s done
-#15 DONE 2.2s
+#15 DONE 2.3s
 + make docker-build-gateway GATEWAY_IMG=gateway:kserve-backend
 docker build -t gateway:kserve-backend -f Dockerfile.gateway .
 #0 building with "default" instance using docker driver
@@ -77,10 +77,10 @@ docker build -t gateway:kserve-backend -f Dockerfile.gateway .
 #1 transferring dockerfile: 1.65kB done
 #1 DONE 0.0s
 
-#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 #2 DONE 0.0s
 
-#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
 #3 DONE 0.0s
 
 #4 [internal] load .dockerignore
@@ -102,23 +102,23 @@ docker build -t gateway:kserve-backend -f Dockerfile.gateway .
 #5 transferring context: 12.57kB done
 #5 DONE 0.0s
 
-#8 [builder 3/7] COPY go.mod go.mod
+#8 [builder 5/7] RUN go mod download
 #8 CACHED
 
-#9 [builder 5/7] RUN go mod download
+#9 [builder 2/7] WORKDIR /workspace
 #9 CACHED
 
-#10 [builder 4/7] COPY go.sum go.sum
+#10 [builder 3/7] COPY go.mod go.mod
 #10 CACHED
 
-#11 [builder 2/7] WORKDIR /workspace
+#11 [builder 4/7] COPY go.sum go.sum
 #11 CACHED
 
 #12 [builder 6/7] COPY . .
 #12 CACHED
 
 #13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway cmd/gateway/main.go
-#13 DONE 16.5s
+#13 DONE 16.4s
 
 #14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
 #14 CACHED
@@ -127,12 +127,11 @@ docker build -t gateway:kserve-backend -f Dockerfile.gateway .
 #15 exporting layers done
 #15 exporting manifest sha256:4d5dbe09e597dc936004d418abd4cb29f6b6001d7598016b3a2c096bbacf8627 done
 #15 exporting config sha256:e73538ecbceee1a398bd63bb7edf72f2fd71560ac1e5f0567cc9207531ffecd6 done
-#15 exporting attestation manifest sha256:bcf280ee6d9fb35eebb03d257189e456e192a4d79eb1cd233280c427c757259b
-#15 exporting attestation manifest sha256:bcf280ee6d9fb35eebb03d257189e456e192a4d79eb1cd233280c427c757259b 0.1s done
-#15 exporting manifest list sha256:b8b9a595d6cb90ac8ed2b82de128e03d73283b9147e1ef874af58eaab7444112 0.0s done
-#15 naming to docker.io/library/gateway:kserve-backend
+#15 exporting attestation manifest sha256:f0988d8a542f51547134bfd60d71be1722d6a0aff50c1172e85c3cead3a21ae2
+#15 exporting attestation manifest sha256:f0988d8a542f51547134bfd60d71be1722d6a0aff50c1172e85c3cead3a21ae2 0.1s done
+#15 exporting manifest list sha256:f5acde41747365c1d0f4fc158598c1af6ed7a39c72881d1c934971d5f7d53583 0.0s done
 #15 naming to docker.io/library/gateway:kserve-backend done
-#15 unpacking to docker.io/library/gateway:kserve-backend done
+#15 unpacking to docker.io/library/gateway:kserve-backend 0.0s done
 #15 DONE 0.2s
 + make docker-build-benchharness BENCHHARNESS_IMG=benchharness:kserve-backend
 docker build -t benchharness:kserve-backend -f Dockerfile.benchharness .
@@ -143,10 +142,10 @@ docker build -t benchharness:kserve-backend -f Dockerfile.benchharness .
 #1 DONE 0.0s
 
 #2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#2 DONE 0.1s
+#2 DONE 0.0s
 
 #3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
-#3 DONE 0.1s
+#3 DONE 0.0s
 
 #4 [internal] load .dockerignore
 #4 transferring context: 643B done
@@ -155,25 +154,26 @@ docker build -t benchharness:kserve-backend -f Dockerfile.benchharness .
 #5 [internal] load build context
 #5 DONE 0.0s
 
-#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
-#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
-#6 DONE 0.1s
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.3s done
+#6 DONE 0.3s
 
-#7 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
-#7 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.1s done
-#7 DONE 0.1s
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.3s done
+#7 DONE 0.3s
 
 #5 [internal] load build context
 #5 transferring context: 12.57kB done
 #5 DONE 0.0s
 
-#8 [builder 2/7] WORKDIR /workspace
+#8 [builder 4/7] COPY go.sum go.sum
 #8 CACHED
 
-#9 [builder 3/7] COPY go.mod go.mod
+#9 [builder 2/7] WORKDIR /workspace
 #9 CACHED
 
-#10 [builder 4/7] COPY go.sum go.sum
+#10 [builder 3/7] COPY go.mod go.mod
 #10 CACHED
 
 #11 [builder 5/7] RUN go mod download
@@ -183,7 +183,7 @@ docker build -t benchharness:kserve-backend -f Dockerfile.benchharness .
 #12 CACHED
 
 #13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
-#13 DONE 17.5s
+#13 DONE 17.1s
 
 #14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
 #14 CACHED
@@ -192,16 +192,15 @@ docker build -t benchharness:kserve-backend -f Dockerfile.benchharness .
 #15 exporting layers done
 #15 exporting manifest sha256:528649a0dab0fc502f15c84a0a0ccbce99c83b1a3f908f536187c4b7d296de5e done
 #15 exporting config sha256:0c46dab780bc3f08cec849e90a8ddc253163e8fa4f0a56b9ec25215d06606dc3 done
-#15 exporting attestation manifest sha256:2191d4f15172edde92759d6c0cae96ac75d64ed413db8f80fc7c7c06a2806809
-#15 exporting attestation manifest sha256:2191d4f15172edde92759d6c0cae96ac75d64ed413db8f80fc7c7c06a2806809 0.1s done
-#15 exporting manifest list sha256:d4bd888d8bfba7349b25063e2407e5ed346fbabdf2552e0b643be9c5b57c6a2e 0.0s done
-#15 naming to docker.io/library/benchharness:kserve-backend
+#15 exporting attestation manifest sha256:a813df471fd309d3b9dc5b80fd16d7772c1f3d031d902e3b995e48ff0c79cf8a 0.1s done
+#15 exporting manifest list sha256:99020ae1269324260daeb58d35fa3f250b86e57929f2ae7810b189c3eea9ed4a
+#15 exporting manifest list sha256:99020ae1269324260daeb58d35fa3f250b86e57929f2ae7810b189c3eea9ed4a 0.0s done
 #15 naming to docker.io/library/benchharness:kserve-backend done
-#15 unpacking to docker.io/library/benchharness:kserve-backend 0.0s done
-#15 DONE 0.2s
+#15 unpacking to docker.io/library/benchharness:kserve-backend done
+#15 DONE 0.1s
 == cluster
-+ kind create cluster --name kserve-backend-124028-2581215 --config /tmp/tmp.FMFxxnx8fG/kind.yaml --kubeconfig $OUT/kubeconfig
-Creating cluster "kserve-backend-124028-2581215" ...
++ kind create cluster --name kserve-backend-131102-2952483 --config /tmp/tmp.0f5XYTOk09/kind.yaml --kubeconfig $OUT/kubeconfig
+Creating cluster "kserve-backend-131102-2952483" ...
  • Ensuring node image (kindest/node:v1.31.0) 🖼  ...
  ✓ Ensuring node image (kindest/node:v1.31.0) 🖼
  • Preparing nodes 📦   ...
@@ -214,21 +213,23 @@ Creating cluster "kserve-backend-124028-2581215" ...
  ✓ Installing CNI 🔌
  • Installing StorageClass 💾  ...
  ✓ Installing StorageClass 💾
-Set kubectl context to "kind-kserve-backend-124028-2581215"
+Set kubectl context to "kind-kserve-backend-131102-2952483"
 You can now use your cluster with:
 
-kubectl cluster-info --context kind-kserve-backend-124028-2581215 --kubeconfig $OUT/kubeconfig
+kubectl cluster-info --context kind-kserve-backend-131102-2952483 --kubeconfig $OUT/kubeconfig
 
-Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
-+ kind load docker-image controller:kserve-backend --name kserve-backend-124028-2581215
-Image: "controller:kserve-backend" with ID "sha256:80978cc2bd505f0f037891ed5d734bb74316addefe8e80f81b7363c9cd8fd7c0" not yet present on node "kserve-backend-124028-2581215-control-plane", loading...
-+ kind load docker-image gateway:kserve-backend --name kserve-backend-124028-2581215
-Image: "gateway:kserve-backend" with ID "sha256:b8b9a595d6cb90ac8ed2b82de128e03d73283b9147e1ef874af58eaab7444112" not yet present on node "kserve-backend-124028-2581215-control-plane", loading...
-+ kind load docker-image benchharness:kserve-backend --name kserve-backend-124028-2581215
-Image: "benchharness:kserve-backend" with ID "sha256:d4bd888d8bfba7349b25063e2407e5ed346fbabdf2552e0b643be9c5b57c6a2e" not yet present on node "kserve-backend-124028-2581215-control-plane", loading...
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
++ docker update --cpuset-cpus 16-31 kserve-backend-131102-2952483-control-plane
+kserve-backend-131102-2952483-control-plane
++ kind load docker-image controller:kserve-backend --name kserve-backend-131102-2952483
+Image: "controller:kserve-backend" with ID "sha256:9d6f1a65838d177e182ac9bb4edfa03d94d294850669ba266ce45334c436a336" not yet present on node "kserve-backend-131102-2952483-control-plane", loading...
++ kind load docker-image gateway:kserve-backend --name kserve-backend-131102-2952483
+Image: "gateway:kserve-backend" with ID "sha256:f5acde41747365c1d0f4fc158598c1af6ed7a39c72881d1c934971d5f7d53583" not yet present on node "kserve-backend-131102-2952483-control-plane", loading...
++ kind load docker-image benchharness:kserve-backend --name kserve-backend-131102-2952483
+Image: "benchharness:kserve-backend" with ID "sha256:99020ae1269324260daeb58d35fa3f250b86e57929f2ae7810b189c3eea9ed4a" not yet present on node "kserve-backend-131102-2952483-control-plane", loading...
 == kserve v0.21.0, standard mode, no knative, no ingress
-+ curl -fsSL -o /tmp/tmp.FMFxxnx8fG/kserve.yaml https://github.com/kserve/kserve/releases/download/v0.21.0/kserve.yaml
-/tmp/tmp.FMFxxnx8fG/kserve.yaml: OK
++ curl -fsSL -o /tmp/tmp.0f5XYTOk09/kserve.yaml https://github.com/kserve/kserve/releases/download/v0.21.0/kserve.yaml
+/tmp/tmp.0f5XYTOk09/kserve.yaml: OK
 + k apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
 namespace/cert-manager created
 customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
@@ -284,7 +285,7 @@ deployment.apps/cert-manager condition met
 deployment.apps/cert-manager-cainjector condition met
 deployment.apps/cert-manager-webhook condition met
 namespace/kserve created
-+ k apply --server-side -f /tmp/tmp.FMFxxnx8fG/kserve.yaml
++ k apply --server-side -f /tmp/tmp.0f5XYTOk09/kserve.yaml
 customresourcedefinition.apiextensions.k8s.io/clusterservingruntimes.serving.kserve.io serverside-applied
 customresourcedefinition.apiextensions.k8s.io/clusterstoragecontainers.serving.kserve.io serverside-applied
 customresourcedefinition.apiextensions.k8s.io/inferencegraphs.serving.kserve.io serverside-applied
@@ -357,10 +358,10 @@ validatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceservicec
 validatingwebhookconfiguration.admissionregistration.k8s.io/localmodelcache.serving.kserve.io serverside-applied
 validatingwebhookconfiguration.admissionregistration.k8s.io/servingruntime.serving.kserve.io serverside-applied
 validatingwebhookconfiguration.admissionregistration.k8s.io/trainedmodel.serving.kserve.io serverside-applied
-error: resource mapping not found for name: "default" namespace: "kserve" from "/tmp/tmp.FMFxxnx8fG/kserve.yaml": no matches for kind "ClusterStorageContainer" in version "serving.kserve.io/v1alpha1"
+error: resource mapping not found for name: "default" namespace: "kserve" from "/tmp/tmp.0f5XYTOk09/kserve.yaml": no matches for kind "ClusterStorageContainer" in version "serving.kserve.io/v1alpha1"
 ensure CRDs are installed first
   apply kserve.yaml failed (attempt 1), retrying
-+ k apply --server-side -f /tmp/tmp.FMFxxnx8fG/kserve.yaml
++ k apply --server-side -f /tmp/tmp.0f5XYTOk09/kserve.yaml
 customresourcedefinition.apiextensions.k8s.io/clusterservingruntimes.serving.kserve.io serverside-applied
 customresourcedefinition.apiextensions.k8s.io/clusterstoragecontainers.serving.kserve.io serverside-applied
 customresourcedefinition.apiextensions.k8s.io/inferencegraphs.serving.kserve.io serverside-applied
@@ -436,12 +437,11 @@ validatingwebhookconfiguration.admissionregistration.k8s.io/servingruntime.servi
 validatingwebhookconfiguration.admissionregistration.k8s.io/trainedmodel.serving.kserve.io serverside-applied
 + k -n kserve wait --for=condition=Available deploy/kserve-controller-manager --timeout=600s
 deployment.apps/kserve-controller-manager condition met
-+ k replace -f /tmp/tmp.FMFxxnx8fG/isvc-config.json
++ k replace -f /tmp/tmp.0f5XYTOk09/isvc-config.json
 configmap/inferenceservice-config replaced
 + k -n kserve rollout restart deploy/kserve-controller-manager
 deployment.apps/kserve-controller-manager restarted
 + k -n kserve rollout status deploy/kserve-controller-manager --timeout=300s
-Waiting for deployment spec update to be observed...
 Waiting for deployment "kserve-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "kserve-controller-manager" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "kserve-controller-manager" rollout to finish: 1 old replicas are pending termination...
@@ -567,7 +567,6 @@ Waiting for deployment spec update to be observed...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
-Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
@@ -587,7 +586,6 @@ Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have
 Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
-Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
 deployment "gateway" successfully rolled out
 == tenant
@@ -597,14 +595,14 @@ service/gateway-kserve-backend created
 == the KServe-backed InferenceDeployment
 + k apply -f hack/kserve-backend-kind/stub.yaml
 inferencedeployment.platform.lkhun9311.github.io/stub created
-  ready pass: {"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T12:45:26Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true}
-  same-name Service endpoints: [{"ready":true,"pod":"stub-predictor-cdf4b668f-vjrv7"}]
+  ready pass: {"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T13:14:49Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true}
+  same-name Service endpoints: [{"ready":true,"pod":"stub-predictor-bbf65d6b6-kw7br"}]
 == streamed requests through the gateway
-  stream pass: [{"status":200,"ttft_ms":16.4,"chunks":4,"done":true,"causes":[]},{"status":200,"ttft_ms":5.9,"chunks":4,"done":true,"causes":[]},{"status":200,"ttft_ms":6.0,"chunks":4,"done":true,"causes":[]}]
+  stream pass: [{"status":200,"ttft_ms":9.0,"chunks":4,"done":true,"causes":[]},{"status":200,"ttft_ms":5.9,"chunks":4,"done":true,"causes":[]},{"status":200,"ttft_ms":5.6,"chunks":4,"done":true,"causes":[]}]
 == delete, and every child goes with it
 + k -n serving delete inferencedeployment stub --wait=true --timeout=60s
 inferencedeployment.platform.lkhun9311.github.io "stub" deleted from serving namespace
   cleanup pass; left in serving: ''
-summary: {"kserve":"v0.21.0","ready":"pass","stream":"pass","cleanup":"pass","readyFacts":{"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T12:45:26Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true},"verdict":"pass"}
-Deleting cluster "kserve-backend-124028-2581215" ...
-Deleted nodes: ["kserve-backend-124028-2581215-control-plane"]
+summary: {"kserve":"v0.21.0","ready":"pass","stream":"pass","cleanup":"pass","readyFacts":{"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T13:14:49Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true},"verdict":"pass"}
+Deleting cluster "kserve-backend-131102-2952483" ...
+Deleted nodes: ["kserve-backend-131102-2952483-control-plane"]

@@ -129,22 +129,28 @@ not.
 
 ## The kind run
 
-`hack/kserve-backend-kind.sh` creates its own kind cluster, installs cert-manager v1.17.0, KServe v0.21.0 (Standard mode,
-ingress creation off), Kueue v0.18.3, the operator with `--enable-kserve-backend`, the gateway and one tenant, applies
-`hack/kserve-backend-kind/stub.yaml`, and records three checks.
+`hack/kserve-backend-kind.sh` creates its own kind cluster, installs cert-manager v1.17.0, KServe v0.21.0 (Standard mode),
+Kueue v0.18.3, the operator with `--enable-kserve-backend`, the gateway and one tenant, applies
+`hack/kserve-backend-kind/stub.yaml`, and records its checks.
 
 ```
 hack/kserve-backend-kind.sh        # exit 0
 ```
 
-One run on 2026-12-04, at commit 19d47820 with no tracked file changed; the files are in
-`hack/kserve-backend-kind/run-20261204T124028Z`.
+The recorded run is from 2026-12-04 at commit 4fefca64, whose Go code, CRDs and RBAC are those of the branch head; the
+files are in `hack/kserve-backend-kind/run-20261204T131102Z`.
+That run still turned KServe's ingress creation off globally.
+The script now leaves KServe's ingress settings as shipped and adds a fourth check, that no Ingress is made, so the
+cluster-local label is what keeps the predictor private; that version has not run yet, because the shared machine's
+heavy-work queue held it past the 30 minutes this work allows for waiting.
+The label itself is asserted in envtest, and KServe's raw Ingress and HTTPRoute reconcilers are the ones that read it
+(reconcilers/factory.go, lines 124 to 140, picks them for Standard mode).
 
 | Check | Observed |
 |---|---|
 | ready | generation 1, observedGeneration 1, phase `Ready`, readyReplicas 1, `Available` reason `MinimumReplicasAvailable`, `status.url` `http://stub-predictor.serving.svc.cluster.local`; KServe `Ready` True |
 | children | `InferenceService` stub, Deployment `stub-predictor` 1/1, Service `stub` (ours, selector `app.kubernetes.io/instance=stub`, 8090), Service `stub-predictor` (KServe's, 80); the same-name Service's one endpoint is the predictor Pod, ready |
-| stream | three streamed requests as `tenant-a` through the gateway: HTTP 200 each, 4 chunks each naming `stub-kserve`, `[DONE]` each, first content at 16.4, 5.9 and 6.0 ms |
+| stream | three streamed requests as `tenant-a` through the gateway: HTTP 200 each, 4 chunks each naming `stub-kserve`, `[DONE]` each, first content at 9.0, 5.9 and 5.6 ms |
 | cleanup | `kubectl delete inferencedeployment stub`, then nothing left in the namespace: no `InferenceService`, Deployment, Service or Pod |
 
 The latencies are a CPU stub's and say nothing about an engine.
@@ -156,3 +162,6 @@ The latencies are a CPU stub's and say nothing about an engine.
   `trainingQuota`, as in `hack/serving-release.sh`. `hack/kserve-queue-label-propagation.md` showed the label survives on
   the generated Deployment.
 - A rollout under load, a takeover drill, or a KServe controller failure.
+- A race-free predictor name. `PredictorNameConflict` is checked before the `InferenceService` is written, so a
+  `<name>-predictor` Deployment or Service created between that check and KServe's own create is not caught, and what
+  KServe then does with it was not tested. Closing it needs the name reserved at admission.

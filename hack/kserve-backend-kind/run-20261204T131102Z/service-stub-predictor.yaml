@@ -4,13 +4,14 @@ metadata:
   annotations:
     serving.kserve.io/autoscalerClass: none
     serving.kserve.io/deploymentMode: Standard
-  creationTimestamp: "2026-12-04T12:45:25Z"
+  creationTimestamp: "2026-12-04T13:14:48Z"
   labels:
     app: isvc.stub-predictor
     app.kubernetes.io/instance: stub
     app.kubernetes.io/managed-by: gpu-platform-control-plane
     app.kubernetes.io/name: inferencedeployment
     component: predictor
+    networking.kserve.io/visibility: cluster-local
     platform.lkhun9311.github.io/tenant: serving
     serving.kserve.io/inferenceservice: stub
   name: stub-predictor
@@ -21,13 +22,13 @@ metadata:
     controller: true
     kind: InferenceService
     name: stub
-    uid: 4b0dc0a0-3e4c-4de9-b404-3134d0b80e9c
-  resourceVersion: "1845"
-  uid: fd45f6f4-995a-42f5-b7d0-c7386d09ee6a
+    uid: fb6da823-2fa3-44e3-98d6-a3720a111993
+  resourceVersion: "1756"
+  uid: 7e845fa9-30ad-4581-ac56-be4feb791f90
 spec:
-  clusterIP: 10.96.3.201
+  clusterIP: 10.96.63.117
   clusterIPs:
-  - 10.96.3.201
+  - 10.96.63.117
   internalTrafficPolicy: Cluster
   ipFamilies:
   - IPv4
