@@ -137,20 +137,19 @@ Kueue v0.18.3, the operator with `--enable-kserve-backend`, the gateway and one 
 hack/kserve-backend-kind.sh        # exit 0
 ```
 
-The recorded run is from 2026-12-04 at commit 4fefca64, whose Go code, CRDs and RBAC are those of the branch head; the
-files are in `hack/kserve-backend-kind/run-20261204T131102Z`.
-That run still turned KServe's ingress creation off globally.
-The script now leaves KServe's ingress settings as shipped and adds a fourth check, that no Ingress is made, so the
-cluster-local label is what keeps the predictor private; that version has not run yet, because the shared machine's
-heavy-work queue held it past the 30 minutes this work allows for waiting.
-The label itself is asserted in envtest, and KServe's raw Ingress and HTTPRoute reconcilers are the ones that read it
-(reconcilers/factory.go, lines 124 to 140, picks them for Standard mode).
+The recorded run is from 2026-12-04 at commit c6e52bf8, the branch head, with no tracked file changed; the files are in
+`hack/kserve-backend-kind/run-20261204T144415Z`.
+KServe's ingress settings were left as shipped, so ingress creation was on: the private check shows the cluster-local
+label alone kept KServe from making an Ingress.
+KServe's raw Ingress and HTTPRoute reconcilers are the ones that read that label (reconcilers/factory.go, lines 124 to
+140, picks them for Standard mode).
 
 | Check | Observed |
 |---|---|
+| private | no Ingress in the namespace; the `InferenceService` carries `networking.kserve.io/visibility: cluster-local` |
 | ready | generation 1, observedGeneration 1, phase `Ready`, readyReplicas 1, `Available` reason `MinimumReplicasAvailable`, `status.url` `http://stub-predictor.serving.svc.cluster.local`; KServe `Ready` True |
 | children | `InferenceService` stub, Deployment `stub-predictor` 1/1, Service `stub` (ours, selector `app.kubernetes.io/instance=stub`, 8090), Service `stub-predictor` (KServe's, 80); the same-name Service's one endpoint is the predictor Pod, ready |
-| stream | three streamed requests as `tenant-a` through the gateway: HTTP 200 each, 4 chunks each naming `stub-kserve`, `[DONE]` each, first content at 9.0, 5.9 and 5.6 ms |
+| stream | three streamed requests as `tenant-a` through the gateway: HTTP 200 each, 4 chunks each naming `stub-kserve`, `[DONE]` each, first content at 7.2, 5.7 and 5.6 ms |
 | cleanup | `kubectl delete inferencedeployment stub`, then nothing left in the namespace: no `InferenceService`, Deployment, Service or Pod |
 
 The latencies are a CPU stub's and say nothing about an engine.

@@ -1,6 +1,7 @@
 {
   "kserve": "v0.21.0",
   "ready": "pass",
+  "private": "pass",
   "stream": "pass",
   "cleanup": "pass",
   "readyFacts": {
@@ -10,7 +11,7 @@
     "readyReplicas": 1,
     "url": "http://stub-predictor.serving.svc.cluster.local",
     "available": {
-      "lastTransitionTime": "2026-12-04T13:14:49Z",
+      "lastTransitionTime": "2026-12-04T14:46:54Z",
       "message": "all replicas ready",
       "observedGeneration": 1,
       "reason": "MinimumReplicasAvailable",

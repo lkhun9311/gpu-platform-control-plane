@@ -4,7 +4,7 @@ metadata:
   annotations:
     serving.kserve.io/autoscalerClass: none
     serving.kserve.io/deploymentMode: Standard
-  creationTimestamp: "2026-12-04T13:14:48Z"
+  creationTimestamp: "2026-12-04T14:46:53Z"
   labels:
     app: isvc.stub-predictor
     app.kubernetes.io/instance: stub
@@ -22,13 +22,13 @@ metadata:
     controller: true
     kind: InferenceService
     name: stub
-    uid: fb6da823-2fa3-44e3-98d6-a3720a111993
-  resourceVersion: "1756"
-  uid: 7e845fa9-30ad-4581-ac56-be4feb791f90
+    uid: 7704c48b-3cd4-496d-895f-5573c20c5395
+  resourceVersion: "1697"
+  uid: f00cdab6-d31f-4e12-b540-720d236bc4f2
 spec:
-  clusterIP: 10.96.63.117
+  clusterIP: 10.96.238.129
   clusterIPs:
-  - 10.96.63.117
+  - 10.96.238.129
   internalTrafficPolicy: Cluster
   ipFamilies:
   - IPv4

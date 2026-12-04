@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  creationTimestamp: "2026-12-04T13:14:48Z"
+  creationTimestamp: "2026-12-04T14:46:53Z"
   labels:
     app.kubernetes.io/instance: stub
     app.kubernetes.io/managed-by: gpu-platform-control-plane
@@ -15,13 +15,13 @@ metadata:
     controller: true
     kind: InferenceDeployment
     name: stub
-    uid: 27a53cdf-53c1-4798-9a15-fda209abc2e2
-  resourceVersion: "1750"
-  uid: 742c0cad-e280-42f8-a182-e3bffceca0be
+    uid: 58f8733f-7a37-4046-963c-aaeeb231ad9a
+  resourceVersion: "1687"
+  uid: 8f96dafc-d5e2-4700-9d0d-7b8f396e674b
 spec:
-  clusterIP: 10.96.168.211
+  clusterIP: 10.96.111.32
   clusterIPs:
-  - 10.96.168.211
+  - 10.96.111.32
   internalTrafficPolicy: Cluster
   ipFamilies:
   - IPv4
