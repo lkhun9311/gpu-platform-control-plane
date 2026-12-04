@@ -45,6 +45,9 @@ describe("rolloutState", () => {
   it("does not judge an externally scaled deployment against spec.replicas", () => {
     expect(rolloutState(dep({ desiredReplicas: null, readyReplicas: 1 }))).toBe("ready");
   });
+  it("keeps the controller's Pending rather than calling it a rollout", () => {
+    expect(rolloutState(dep({ phase: "Pending", readyReplicas: 0 }))).toBe("pending");
+  });
   it("reports degraded", () => {
     expect(rolloutState(dep({ phase: "Degraded", readyReplicas: 0 }))).toBe("degraded");
   });

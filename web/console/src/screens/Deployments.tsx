@@ -25,6 +25,8 @@ export type RolloutState = "not-observed" | "rolling-out" | "degraded" | "ready"
 export function rolloutState(d: Deployment): RolloutState {
   if (d.observedGeneration < d.generation) return "not-observed";
   if (d.phase === "Degraded") return "degraded";
+  // Pending is the controller's word for no replica ready yet, which the replica deficit below would otherwise relabel as a rollout.
+  if (d.phase === "Pending") return "pending";
   if (d.phase === "Progressing") return "rolling-out";
   if (d.desiredReplicas !== null && d.readyReplicas < d.desiredReplicas) return "rolling-out";
   if (d.phase === "Ready") return "ready";
