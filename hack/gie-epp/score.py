@@ -107,8 +107,13 @@ def score_routing(cell, rows, lines):
     ids = by_id(lines, prefix)
     if rows and all(not r.get("requestId") for r in rows):
         return {"verdict": "unverifiable", "why": "the replay sent no request IDs"}
-    if lines and not ids and all(not d.get("requestId") for d in lines):
-        return {"verdict": "unverifiable", "why": "no request ID reached the engines, so rows cannot be joined to engines"}
+    if rows and not ids:
+        # A proxy that replaces X-Request-Id (Envoy does for a request it does not trust) breaks the join, and an
+        # aggregate over the engines' lines cannot say which row any of them was, so it is reported beside the refusal.
+        return {"verdict": "unverifiable",
+                "why": "no engine saw this cell's request IDs, so rows cannot be joined to engines",
+                "engineLines": len(lines),
+                "engineLinesAtTheirOwnDestination": sum(1 for d in lines if landed_right(arm, d, ips))}
     wrong, missing, dup = 0, 0, 0
     for r in rows:
         got = ids.get(r.get("requestId"), [])
@@ -297,6 +302,14 @@ def score_probes(cell, probes, lines):
     if long:
         p = long[0]
         res["longStream"] = {"verdict": "recorded", "code": p.get("code"), "completed": p.get("done") == "1", "seconds": float(p.get("secs", 0))}
+    # A served probe that no engine logged under its ID means a proxy replaced the IDs, so every count above that
+    # joins probes to engines reads zero for the wrong reason: zero arrivals cannot be told from zero joins.
+    served = [p for p in probes if p.get("id") and p.get("code") == "200"]
+    if served and not ids:
+        for name in ("callerHeader", "eppDown", "clientCancel", "endpointRecreate"):
+            if name in res:
+                res[name]["verdict"] = "unverifiable"
+                res[name]["why"] = "no engine logged a probe's request ID, so arrivals cannot be counted"
     for name in required_probes(cell):
         res.setdefault(name, {"verdict": "unverifiable", "why": "the run recorded no such probe"})
     return res

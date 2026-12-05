@@ -49,6 +49,12 @@ The standalone arm has a different topology from C, so it is a reference point a
   The stubs export `vllm:num_requests_running` and `vllm:num_requests_waiting` but no `vllm:kv_cache_usage_perc`,
   so the KV-utilisation scorer has no signal here.
   B uses the standalone chart in `service` proxy mode, so the EPP can be stopped while Envoy keeps running.
+  B's Envoy is rendered with `preserve_external_request_id: true` (`hack/gie-epp/keep-request-id.py`, a Helm
+  post-renderer): the chart's Envoy replaced every request's `X-Request-Id` with its own UUID in the second kind run,
+  which made the per-request routing join impossible.
+  The setting changes which ID a request carries, not where it goes.
+  C's Gateway asks Istio for a ClusterIP Service, because kind has no load balancer and a Gateway without an address
+  is never Programmed.
 - **Isolation**: a NetworkPolicy in `gie-engines` admits only its own Pods, the Go gateway's Pods and the kind nodes.
 
 ### Pinned versions

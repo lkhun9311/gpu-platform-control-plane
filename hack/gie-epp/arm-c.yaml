@@ -6,6 +6,10 @@ kind: Gateway
 metadata:
   name: gie-gateway
   namespace: gie-engines
+  annotations:
+    # Istio gives a Gateway a LoadBalancer Service by default, and kind has no load balancer, so the Gateway never
+    # gets an address and is never Programmed (the second kind run, 2026-12-05); only gie-proxy reaches it anyway.
+    networking.istio.io/service-type: ClusterIP
 spec:
   gatewayClassName: istio
   listeners:

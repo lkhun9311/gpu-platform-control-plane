@@ -122,7 +122,7 @@ class ScoreTest(unittest.TestCase):
     def test_request_ids_lost_on_the_way_are_unverifiable_not_a_pass(self):
         run = Run()
         rows = [row("B", i) for i in range(2)]
-        run.cell("B", "B", rows, [line("", A, [A]), line("", B, [B])])
+        run.cell("B", "B", rows, [line("48080cf0-6e01-4fef-95fe-b2fdd3780da5", A, [A]), line("", B, [B])])
         rc, out = run.score()
         self.assertEqual(rc, 1)
         self.assertEqual(out["cells"]["B"]["routing"]["verdict"], "unverifiable")
@@ -254,6 +254,17 @@ class ScoreTest(unittest.TestCase):
         run.cell("X", "A", None, ls, p)
         _, out = run.score()
         self.assertEqual(out["cells"]["X"]["probes"]["endpointRecreate"]["verdict"], "unverifiable")
+
+    def test_probe_ids_replaced_by_a_proxy_make_arrival_counts_unverifiable(self):
+        run = Run()
+        good_replays(run)
+        p, _ = clean_probes("X", "B", fail_open=True)
+        p = [dict(q, code="200", done="1") if q["probe"] == "epp-down" else q for q in p]
+        run.cell("X", "B", None, [line("48080cf0-6e01-4fef-95fe-b2fdd3780da5", A, [A])], p, mode="FailOpen")
+        _, out = run.score()
+        probes = out["cells"]["X"]["probes"]
+        self.assertEqual(probes["eppDown"]["verdict"], "unverifiable")
+        self.assertEqual(probes["callerHeader"]["verdict"], "unverifiable")
 
     def test_nearest_rank(self):
         self.assertEqual(score.pct([1, 2, 3, 4], 50), 2)

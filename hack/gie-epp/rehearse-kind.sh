@@ -256,7 +256,8 @@ arm_up() {
     helm --kube-context "$CONTEXT" upgrade --install gie-b "$CHART_B" -n "$ENG" -f "$HERE/values-standalone.yaml" \
       --set router.inferencePool.failureMode="$mode" --set router.proxy.failOpen="$fo" \
       --set router.epp.image.tag="$EPP_IMAGE_TAG" --set router.epp.image.digest="$EPP_IMAGE_DIGEST" \
-      --set router.proxy.presets.envoy.image="$ENVOY_IMAGE" --wait --timeout 300s >>"$LOG" 2>&1 || return 1
+      --set router.proxy.presets.envoy.image="$ENVOY_IMAGE" --post-renderer "$HERE/keep-request-id.py" \
+      --wait --timeout 300s >>"$LOG" 2>&1 || return 1
     proxy_service "llm-d-router-proxy: gie-b-proxy" 8081 || return 1
     k -n "$ENG" rollout status deploy/gie-b-epp --timeout=300s >>"$LOG" 2>&1 || return 1
     k -n "$ENG" rollout status deploy/gie-b-proxy --timeout=300s >>"$LOG" 2>&1 || return 1
@@ -296,6 +297,15 @@ arm_down() {
     k -n "$ENG" delete svc gie-proxy --ignore-not-found >>"$LOG" 2>&1 || true
     ;;
   esac
+}
+
+# arm_state keeps what a failed install looked like, because the cluster is deleted on the way out.
+arm_state() {
+  {
+    k get gateway,httproute,inferencepool -A -o yaml
+    k -n "$ENG" get pod,svc -o wide
+    k get events -A --sort-by=.lastTimestamp
+  } >"$1/arm-failure.txt" 2>&1 || true
 }
 
 epp_deploy() { [[ "$1" == B ]] && echo gie-b-epp || echo gie-c-epp; }
@@ -542,7 +552,7 @@ for cell in $CELLS; do
         die "cell $cell: set $policy"
     done
   else
-    arm_up "$arm" FailClose || die "cell $cell: arm $arm did not come up fail-closed"
+    arm_up "$arm" FailClose || { arm_state "$D"; die "cell $cell: arm $arm did not come up fail-closed"; }
   fi
   replay_cell "$cell" "$arm" "$D"
   probes "$arm" FailClose "$D"
@@ -551,7 +561,7 @@ for cell in $CELLS; do
     O="$EXDIR/cells/$cell-failopen"
     mkdir -p "$O"
     log "== $cell fail-open probes"
-    arm_up "$arm" FailOpen || die "cell $cell: arm $arm did not come up fail-open"
+    arm_up "$arm" FailOpen || { arm_state "$O"; die "cell $cell: arm $arm did not come up fail-open"; }
     python3 -c 'import json,sys; json.dump({"cell":sys.argv[1],"arm":sys.argv[2],"failureMode":"FailOpen","armReadyMs":int(sys.argv[3]),
         "ips":{"gie-engines/qwen-a":sys.argv[4],"gie-engines/qwen-b":sys.argv[5]}}, open(sys.argv[6],"w"), indent=1)' \
       "$cell-failopen" "$arm" "$ARM_READY_MS" "$(stub_ip qwen-a):8000" "$(stub_ip qwen-b):8000" "$O/cell.json"
