@@ -167,6 +167,8 @@ done
 for e in qwen-a qwen-b; do k -n "$ENG" rollout status "deploy/$e" --timeout=180s >>"$LOG" 2>&1 || die "stub $e rollout"; done
 
 log "Go gateway"
+# The operator's manifests create this namespace elsewhere, and this cluster runs no operator.
+k create namespace "$SYS" >>"$LOG" 2>&1 || die "namespace $SYS"
 k kustomize "$REPO/config/gateway-kind" | k apply -f - >>"$LOG" 2>&1 || die "gateway"
 k -n "$SYS" set image deploy/gateway "*=gateway:$TAG" >>"$LOG" 2>&1 || die "gateway image"
 KEY_A="gie-a-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
