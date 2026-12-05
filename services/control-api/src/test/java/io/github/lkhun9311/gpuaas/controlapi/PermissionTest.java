@@ -1,0 +1,174 @@
+package io.github.lkhun9311.gpuaas.controlapi;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.lkhun9311.gpuaas.controlapi.config.Role;
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Every role is refused what it must not do, and a refused change leaves no key and no audit entry behind.
+ *
+ * <p>Mutation that turns this red: make {@code Access.canManageKeys} ignore the tenant, or let a viewer manage keys.
+ */
+@AutoConfigureMockMvc
+class PermissionTest extends PostgresTest {
+
+    @Autowired MockMvc mvc;
+    @Autowired TenantService tenants;
+    @Autowired JdbcClient jdbc;
+    @Autowired TransactionTemplate tx;
+    @Autowired ObjectMapper json;
+
+    static final Caller ROOT = new Caller("root", null, Role.ADMIN, null);
+
+    @BeforeEach
+    void tenants() {
+        for (String t : new String[] {"team-a", "team-b"}) {
+            if (tenants.find(t).isEmpty()) {
+                tx.executeWithoutResult(s -> tenants.create(ROOT, t, t));
+            }
+        }
+    }
+
+    static Stream<Arguments> refused() {
+        String someKey = "/api/v1/tenants/team-a/keys/00000000-0000-0000-0000-000000000001/revoke";
+        return Stream.of(
+                // tenant-admin: no tenant creation, nothing of another tenant, no admin views.
+                Arguments.of("alice", post("/api/v1/tenants").content("{\"id\":\"t-x\",\"displayName\":\"x\"}")),
+                Arguments.of("alice", post("/api/v1/tenants/team-b/keys")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/keys")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b/usage")),
+                Arguments.of("alice", get("/api/v1/tenants/team-b")),
+                Arguments.of("alice", get("/api/v1/audit")),
+                Arguments.of("alice", get("/api/v1/key-snapshot")),
+                Arguments.of("alice", post("/api/v1/key-snapshot/publish")),
+                Arguments.of("alice", get("/api/v1/usage/reconciliation").param("source", "gw")),
+                Arguments.of("alice", post("/api/v1/usage/sources/gw/pull")),
+                // viewer: reads its own tenant and changes nothing, not even there.
+                Arguments.of("victor", post("/api/v1/tenants").content("{\"id\":\"t-y\",\"displayName\":\"y\"}")),
+                Arguments.of("victor", post("/api/v1/tenants/team-a/keys")),
+                Arguments.of("victor", post(someKey)),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/keys")),
+                Arguments.of("victor", get("/api/v1/tenants/team-b/usage")),
+                Arguments.of("victor", get("/api/v1/audit")),
+                Arguments.of("victor", post("/api/v1/key-snapshot/publish")),
+                Arguments.of("victor", get("/api/v1/usage/reconciliation").param("source", "gw")),
+                // A tenant-admin of another tenant cannot reach team-a's keys through team-a's path.
+                Arguments.of("bob", post("/api/v1/tenants/team-a/keys")),
+                Arguments.of("bob", post(someKey)));
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("refused")
+    void refusedWithoutSideEffects(String user, MockHttpServletRequestBuilder req) throws Exception {
+        long keys = count("api_keys");
+        long audit = count("audit_log");
+        long tenantRows = count("tenants");
+        mvc.perform(req.with(httpBasic(user, user + "-pw")).contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden());
+        assertThat(count("api_keys")).isEqualTo(keys);
+        assertThat(count("audit_log")).isEqualTo(audit);
+        assertThat(count("tenants")).isEqualTo(tenantRows);
+    }
+
+    @Test
+    void anonymousAndWrongPasswordAreUnauthenticated() throws Exception {
+        mvc.perform(get("/api/v1/tenants")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/tenants").with(httpBasic("alice", "wrong"))).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/tenants").with(httpBasic("nobody", "x"))).andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * No Basic challenge, so a browser never caches a credential that a forged cross-site POST could ride on.
+     * Mutation that turns this red: restore httpBasic's default entry point.
+     */
+    @Test
+    void aRefusalCarriesNoBasicChallenge() throws Exception {
+        mvc.perform(post("/api/v1/key-snapshot/publish"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("WWW-Authenticate"));
+        mvc.perform(post("/api/v1/key-snapshot/publish").with(httpBasic("root", "wrong")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("WWW-Authenticate"));
+    }
+
+    @Test
+    void aPageSizeTheGatewayRefusesIsRefusedAtStartup() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new io.github.lkhun9311.gpuaas.controlapi.config
+                        .ControlApiProperties.Usage(java.util.List.of(), java.time.Duration.ofSeconds(1), 5001))
+                .hasMessageContaining("at most 5000");
+    }
+
+    /** A key id from another tenant is as absent as one that never existed, and the key stays active. */
+    @Test
+    void anotherTenantsKeyCannotBeRevokedThroughOwnPath() throws Exception {
+        JsonNode issued = issue("alice", "team-a");
+        String id = issued.at("/key/id").asText();
+        mvc.perform(post("/api/v1/tenants/team-b/keys/" + id + "/revoke").with(httpBasic("bob", "bob-pw")))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.sql("SELECT status FROM api_keys WHERE id = CAST(? AS uuid)").param(id)
+                .query(String.class).single()).isEqualTo("active");
+    }
+
+    @Test
+    void eachRoleCanDoWhatItShould() throws Exception {
+        JsonNode issued = issue("alice", "team-a");
+        assertThat(issued.at("/secret").asText()).startsWith("gpk_");
+        String id = issued.at("/key/id").asText();
+
+        String listing = mvc.perform(get("/api/v1/tenants/team-a/keys").with(httpBasic("victor", "victor-pw")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(listing).contains(id).doesNotContain(issued.at("/secret").asText()).doesNotContain("key_hash");
+
+        String visible = mvc.perform(get("/api/v1/tenants").with(httpBasic("victor", "victor-pw")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(visible).contains("team-a").doesNotContain("team-b");
+
+        mvc.perform(get("/api/v1/tenants/team-a/usage").with(httpBasic("victor", "victor-pw")))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/tenants/team-a/keys/" + id + "/revoke").with(httpBasic("alice", "alice-pw")))
+                .andExpect(status().isOk());
+        String audit = mvc.perform(get("/api/v1/audit").param("tenant", "team-a").param("limit", "1000")
+                        .with(httpBasic("root", "root-pw")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(audit).contains("key.issue").contains("key.revoke").contains(id);
+        mvc.perform(post("/api/v1/tenants").with(httpBasic("root", "root-pw")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"team-c\",\"displayName\":\"C\"}"))
+                .andExpect(status().isCreated());
+    }
+
+    private JsonNode issue(String user, String tenant) throws Exception {
+        String body = mvc.perform(post("/api/v1/tenants/" + tenant + "/keys").with(httpBasic(user, user + "-pw")))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(body);
+    }
+
+    private long count(String table) {
+        return jdbc.sql("SELECT COUNT(*) FROM " + table).query(Long.class).single();
+    }
+}

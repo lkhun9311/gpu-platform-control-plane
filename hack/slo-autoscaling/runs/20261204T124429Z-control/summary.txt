@@ -1,0 +1,7 @@
+run 20261204T124429Z-control
+requests 781, broken 338
+phase 0 rate 1/s 60s: requests 60, broken 0, first-byte wait > 1.0s or broken 0 (0.000), stub first-byte wait p95 0.000s
+phase 1 rate 6/s 120s: requests 721, broken 338, first-byte wait > 1.0s or broken 717 (0.994), stub first-byte wait p95 111.773s
+decisions 
+max terminating pods seen at once 0
+control: fixed replicas, decisions 0 (want 0): PASS

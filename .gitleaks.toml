@@ -54,6 +54,25 @@ regexes = [
 ]
 
 [[allowlists]]
+# Reported on 2026-12-05, when the scan started reading merge commits' own diffs (34 matches, no secret).
+# The official Python base image sets GPG_KEY to the public fingerprint of the CPython release-signing key, and a recorded docker image inspect copies it.
+description = "the CPython release-signing key fingerprint in a recorded image inspect"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''^7169605F62C751356D054A26A821E680E5FA6305$''',
+]
+
+[[allowlists]]
+# Same report (12 matches): three GPU session logs of 2026-10-24 traced IMDSv2 calls, and each carries its session token.
+# An IMDSv2 token is valid only on the instance that issued it, here for 300 seconds, and all three instances were terminated that day.
+# Only these three values are allowed, so a token in any later log is still reported.
+description = "three expired IMDSv2 session tokens in the 2026-10-24 MPS capability logs"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''^(AQAEAGdqQuaWoSlvYXB9WgovImCunkXEMPMQHTA6H1fD-UKXlRQzGA==|AQAEAHBuPWHK7rtix6Ms1da5LU8-0lV_42CytUDxGGL2YRpjbMgNbA==|AQAEAJsl6yqcDGeV7szs1S1ycrydjmJ_bGiKWYdPLto-HhsHrUlDmw==)$''',
+]
+
+[[allowlists]]
 description = "fixed keys the local gateway checks send; none is a credential anywhere"
 targetRules = ["curl-auth-header"]
 regexes = [

@@ -1,5 +1,19 @@
 # gpu-platform-control-plane
 
+**A Kubernetes control plane that lets several teams share GPUs for serving LLMs and training models, with per-team quotas, rate limits and fault handling.**
+
+| Key result | Where it ran | Details |
+|---|---|---|
+| A gateway admission rule cut the premium tenant's TTFT p99 to 0.280 to 0.305 of the Off baseline's, on three traces | EKS, one A10G | [result](results/2026-10-21-holdcap-eks/README.md) |
+| A 2-GPU training job resumed from its checkpoint in 8 of 8 injected faults, ending with the reference run's parameters | EKS, three A10Gs | [result](results/2026-11-04-distributed-restart-eks/README.md) |
+| One noisy tenant made another's TTFT p99 23.0x slower on a shared engine (174 ms to 3,998 ms) | Rented A10G | [result](results/2026-10-01-noisy-neighbor/README.md) |
+
+Development and regression on kind; measurements on EKS and rented A10G GPUs.
+Every measured result, failures included: [results/INDEX.md](results/INDEX.md).
+
+<!-- Open WebUI capture goes here, after the next GPU run, with that run's real numbers only:
+![Open WebUI answering through the gateway](results/screens/open-webui.png) -->
+
 A Kubernetes control plane for serving LLM inference, and admitting training, on GPUs shared by several tenants.
 It deploys model servers (a pinned vLLM engine among them) behind a tenant-aware gateway, queues training jobs through Kueue, holds each tenant to a GPU quota and taints nodes that lose readiness or, opt-in, report a DCGM GPU fault.
 

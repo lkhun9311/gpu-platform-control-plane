@@ -1,0 +1,608 @@
+commit c6e52bf8afe1cce5dfb1c3e80d338516b1b02eb7, dirty files: 1, kserve v0.21.0, cluster kserve-backend-144415-3428828
+== build
++ make docker-build IMG=controller:kserve-backend
+docker build -t controller:kserve-backend .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 DONE 0.0s
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.61kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#7 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 43.02kB done
+#5 DONE 0.0s
+
+#8 [builder 5/7] RUN go mod download
+#8 CACHED
+
+#9 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
+#9 CACHED
+
+#10 [builder 6/7] COPY . .
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 3/7] COPY go.mod go.mod
+#12 CACHED
+
+#13 [builder 4/7] COPY go.sum go.sum
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/manager .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:96efc94f58cb2ea92e7f57e91737ec37c36edb91f05cb17191c331b8129fa0a2 done
+#15 exporting config sha256:acf08020dbcf15f58008acf1a626253e2b1442f53ace200b14008f7c0cb3ad4f done
+#15 exporting attestation manifest sha256:04cc71524c34421bb42166c4c16c405e37bee087664d5832472ec93b61e46711 0.1s done
+#15 exporting manifest list sha256:d0b43773ab16334348b0b614b30eba332bdeb62b12816c02cca641083118e948
+#15 exporting manifest list sha256:d0b43773ab16334348b0b614b30eba332bdeb62b12816c02cca641083118e948 0.0s done
+#15 naming to docker.io/library/controller:kserve-backend done
+#15 unpacking to docker.io/library/controller:kserve-backend done
+#15 DONE 0.1s
++ make docker-build-gateway GATEWAY_IMG=gateway:kserve-backend
+docker build -t gateway:kserve-backend -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 12.57kB done
+#5 DONE 0.0s
+
+#8 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway cmd/gateway/main.go
+#8 CACHED
+
+#9 [builder 2/7] WORKDIR /workspace
+#9 CACHED
+
+#10 [builder 4/7] COPY go.sum go.sum
+#10 CACHED
+
+#11 [builder 5/7] RUN go mod download
+#11 CACHED
+
+#12 [builder 3/7] COPY go.mod go.mod
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:4d5dbe09e597dc936004d418abd4cb29f6b6001d7598016b3a2c096bbacf8627 done
+#15 exporting config sha256:e73538ecbceee1a398bd63bb7edf72f2fd71560ac1e5f0567cc9207531ffecd6 done
+#15 exporting attestation manifest sha256:a0b8ea734d26b3171ff815becc4adf16023179d4e8b6d90ecba9a9cbc00a5600 0.1s done
+#15 exporting manifest list sha256:4eb08e8d9cf67b916c32d0ca4c6f6c8a3501879f0657cb368ff8a90744729004
+#15 exporting manifest list sha256:4eb08e8d9cf67b916c32d0ca4c6f6c8a3501879f0657cb368ff8a90744729004 0.0s done
+#15 naming to docker.io/library/gateway:kserve-backend done
+#15 unpacking to docker.io/library/gateway:kserve-backend done
+#15 DONE 0.1s
++ make docker-build-benchharness BENCHHARNESS_IMG=benchharness:kserve-backend
+docker build -t benchharness:kserve-backend -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 12.57kB done
+#5 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 4/7] COPY go.sum go.sum
+#10 CACHED
+
+#11 [builder 6/7] COPY . .
+#11 CACHED
+
+#12 [builder 5/7] RUN go mod download
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:528649a0dab0fc502f15c84a0a0ccbce99c83b1a3f908f536187c4b7d296de5e done
+#15 exporting config sha256:0c46dab780bc3f08cec849e90a8ddc253163e8fa4f0a56b9ec25215d06606dc3 done
+#15 exporting attestation manifest sha256:39f67c3922dcb454e32fdaae7c4307b2dd8687af424a70fb626052f4fb13d3d1 0.1s done
+#15 exporting manifest list sha256:6a70ef0a3518209967bfc1116d58354e656f7dbbfe5bd9ad86df5715c17675d3
+#15 exporting manifest list sha256:6a70ef0a3518209967bfc1116d58354e656f7dbbfe5bd9ad86df5715c17675d3 0.0s done
+#15 naming to docker.io/library/benchharness:kserve-backend done
+#15 unpacking to docker.io/library/benchharness:kserve-backend done
+#15 DONE 0.1s
+== cluster
++ kind create cluster --name kserve-backend-144415-3428828 --config /tmp/tmp.5cZggnjELf/kind.yaml --kubeconfig $OUT/kubeconfig
+Creating cluster "kserve-backend-144415-3428828" ...
+ • Ensuring node image (kindest/node:v1.31.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.31.0) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-kserve-backend-144415-3428828"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-kserve-backend-144415-3428828 --kubeconfig $OUT/kubeconfig
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
++ docker update --cpuset-cpus 16-31 kserve-backend-144415-3428828-control-plane
+kserve-backend-144415-3428828-control-plane
++ kind load docker-image controller:kserve-backend --name kserve-backend-144415-3428828
+Image: "controller:kserve-backend" with ID "sha256:d0b43773ab16334348b0b614b30eba332bdeb62b12816c02cca641083118e948" not yet present on node "kserve-backend-144415-3428828-control-plane", loading...
++ kind load docker-image gateway:kserve-backend --name kserve-backend-144415-3428828
+Image: "gateway:kserve-backend" with ID "sha256:4eb08e8d9cf67b916c32d0ca4c6f6c8a3501879f0657cb368ff8a90744729004" not yet present on node "kserve-backend-144415-3428828-control-plane", loading...
++ kind load docker-image benchharness:kserve-backend --name kserve-backend-144415-3428828
+Image: "benchharness:kserve-backend" with ID "sha256:6a70ef0a3518209967bfc1116d58354e656f7dbbfe5bd9ad86df5715c17675d3" not yet present on node "kserve-backend-144415-3428828-control-plane", loading...
+== kserve v0.21.0, standard mode, no knative, ingress settings as shipped
++ curl -fsSL -o /tmp/tmp.5cZggnjELf/kserve.yaml https://github.com/kserve/kserve/releases/download/v0.21.0/kserve.yaml
+/tmp/tmp.5cZggnjELf/kserve.yaml: OK
++ k apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
+namespace/cert-manager created
+customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/challenges.acme.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/clusterissuers.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/issuers.cert-manager.io created
+customresourcedefinition.apiextensions.k8s.io/orders.acme.cert-manager.io created
+serviceaccount/cert-manager-cainjector created
+serviceaccount/cert-manager created
+serviceaccount/cert-manager-webhook created
+clusterrole.rbac.authorization.k8s.io/cert-manager-cainjector created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-issuers created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-clusterissuers created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-certificates created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-orders created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-challenges created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-ingress-shim created
+clusterrole.rbac.authorization.k8s.io/cert-manager-cluster-view created
+clusterrole.rbac.authorization.k8s.io/cert-manager-view created
+clusterrole.rbac.authorization.k8s.io/cert-manager-edit created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-approve:cert-manager-io created
+clusterrole.rbac.authorization.k8s.io/cert-manager-controller-certificatesigningrequests created
+clusterrole.rbac.authorization.k8s.io/cert-manager-webhook:subjectaccessreviews created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-cainjector created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-issuers created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-clusterissuers created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-certificates created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-orders created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-challenges created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-ingress-shim created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-approve:cert-manager-io created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-controller-certificatesigningrequests created
+clusterrolebinding.rbac.authorization.k8s.io/cert-manager-webhook:subjectaccessreviews created
+role.rbac.authorization.k8s.io/cert-manager-cainjector:leaderelection created
+role.rbac.authorization.k8s.io/cert-manager:leaderelection created
+role.rbac.authorization.k8s.io/cert-manager-tokenrequest created
+role.rbac.authorization.k8s.io/cert-manager-webhook:dynamic-serving created
+rolebinding.rbac.authorization.k8s.io/cert-manager-cainjector:leaderelection created
+rolebinding.rbac.authorization.k8s.io/cert-manager:leaderelection created
+rolebinding.rbac.authorization.k8s.io/cert-manager-cert-manager-tokenrequest created
+rolebinding.rbac.authorization.k8s.io/cert-manager-webhook:dynamic-serving created
+service/cert-manager-cainjector created
+service/cert-manager created
+service/cert-manager-webhook created
+deployment.apps/cert-manager-cainjector created
+deployment.apps/cert-manager created
+deployment.apps/cert-manager-webhook created
+mutatingwebhookconfiguration.admissionregistration.k8s.io/cert-manager-webhook created
+validatingwebhookconfiguration.admissionregistration.k8s.io/cert-manager-webhook created
++ k -n cert-manager wait --for=condition=Available deploy --all --timeout=300s
+deployment.apps/cert-manager condition met
+deployment.apps/cert-manager-cainjector condition met
+deployment.apps/cert-manager-webhook condition met
+namespace/kserve created
++ k apply --server-side -f /tmp/tmp.5cZggnjELf/kserve.yaml
+customresourcedefinition.apiextensions.k8s.io/clusterservingruntimes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterstoragecontainers.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencegraphs.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencemodelrewrites.llm-d.ai serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferenceobjectives.llm-d.ai serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencepools.inference.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencepools.inference.networking.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferenceservices.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcachecaptures.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcachenodegroups.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcachenodes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcaches.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/llminferenceserviceconfigs.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/llminferenceservices.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelcaches.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelnamespacecaches.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelnodegroups.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelnodes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/servingruntimes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/trainedmodels.serving.kserve.io serverside-applied
+serviceaccount/kserve-controller-manager serverside-applied
+serviceaccount/kserve-kernelcachenode-agent serverside-applied
+serviceaccount/kserve-localmodel-controller-manager serverside-applied
+serviceaccount/kserve-localmodelnode-agent serverside-applied
+serviceaccount/llmisvc-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kserve-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/llmisvc-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-kernelcache-nodegroup-manager serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-kernelcachenode-agent-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-llmisvc-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-localmodel-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-localmodelnode-agent-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-proxy-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kserve-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kserve-localmodel-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/llmisvc-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-kernelcache-nodegroup-manager serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-kernelcachenode-agent-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-localmodel-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-localmodelnode-agent-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-proxy-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/llmisvc-manager-rolebinding serverside-applied
+configmap/inferenceservice-config serverside-applied
+secret/kserve-webhook-server-secret serverside-applied
+service/kserve-controller-manager-metrics-service serverside-applied
+service/kserve-controller-manager-service serverside-applied
+service/kserve-webhook-server-service serverside-applied
+service/llmisvc-controller-manager-service serverside-applied
+service/llmisvc-webhook-server-service serverside-applied
+service/localmodel-webhook-server-service serverside-applied
+deployment.apps/kserve-controller-manager serverside-applied
+deployment.apps/kserve-localmodel-controller-manager serverside-applied
+deployment.apps/llmisvc-controller-manager serverside-applied
+daemonset.apps/kserve-kernelcachenode-agent serverside-applied
+daemonset.apps/kserve-localmodelnode-agent serverside-applied
+certificate.cert-manager.io/llmisvc-serving-cert serverside-applied
+certificate.cert-manager.io/localmodel-serving-cert serverside-applied
+certificate.cert-manager.io/serving-cert serverside-applied
+issuer.cert-manager.io/selfsigned-issuer serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/inferenceservice.serving.kserve.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceservice.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/clusterservingruntime.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/inferencegraph.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/inferenceservice.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceservice.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceserviceconfig.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/localmodelcache.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/servingruntime.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/trainedmodel.serving.kserve.io serverside-applied
+error: resource mapping not found for name: "default" namespace: "kserve" from "/tmp/tmp.5cZggnjELf/kserve.yaml": no matches for kind "ClusterStorageContainer" in version "serving.kserve.io/v1alpha1"
+ensure CRDs are installed first
+  apply kserve.yaml failed (attempt 1), retrying
++ k apply --server-side -f /tmp/tmp.5cZggnjELf/kserve.yaml
+customresourcedefinition.apiextensions.k8s.io/clusterservingruntimes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterstoragecontainers.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencegraphs.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencemodelrewrites.llm-d.ai serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferenceobjectives.llm-d.ai serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencepools.inference.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencepools.inference.networking.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferenceservices.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcachecaptures.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcachenodegroups.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcachenodes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/kernelcaches.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/llminferenceserviceconfigs.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/llminferenceservices.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelcaches.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelnamespacecaches.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelnodegroups.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localmodelnodes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/servingruntimes.serving.kserve.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/trainedmodels.serving.kserve.io serverside-applied
+serviceaccount/kserve-controller-manager serverside-applied
+serviceaccount/kserve-kernelcachenode-agent serverside-applied
+serviceaccount/kserve-localmodel-controller-manager serverside-applied
+serviceaccount/kserve-localmodelnode-agent serverside-applied
+serviceaccount/llmisvc-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kserve-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/llmisvc-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-kernelcache-nodegroup-manager serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-kernelcachenode-agent-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-llmisvc-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-localmodel-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-localmodelnode-agent-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kserve-proxy-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kserve-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kserve-localmodel-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/llmisvc-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-kernelcache-nodegroup-manager serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-kernelcachenode-agent-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-localmodel-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-localmodelnode-agent-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kserve-proxy-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/llmisvc-manager-rolebinding serverside-applied
+configmap/inferenceservice-config serverside-applied
+secret/kserve-webhook-server-secret serverside-applied
+service/kserve-controller-manager-metrics-service serverside-applied
+service/kserve-controller-manager-service serverside-applied
+service/kserve-webhook-server-service serverside-applied
+service/llmisvc-controller-manager-service serverside-applied
+service/llmisvc-webhook-server-service serverside-applied
+service/localmodel-webhook-server-service serverside-applied
+deployment.apps/kserve-controller-manager serverside-applied
+deployment.apps/kserve-localmodel-controller-manager serverside-applied
+deployment.apps/llmisvc-controller-manager serverside-applied
+daemonset.apps/kserve-kernelcachenode-agent serverside-applied
+daemonset.apps/kserve-localmodelnode-agent serverside-applied
+certificate.cert-manager.io/llmisvc-serving-cert serverside-applied
+certificate.cert-manager.io/localmodel-serving-cert serverside-applied
+certificate.cert-manager.io/serving-cert serverside-applied
+issuer.cert-manager.io/selfsigned-issuer serverside-applied
+clusterstoragecontainer.serving.kserve.io/default serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/inferenceservice.serving.kserve.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceservice.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/clusterservingruntime.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/inferencegraph.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/inferenceservice.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceservice.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/llminferenceserviceconfig.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/localmodelcache.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/servingruntime.serving.kserve.io serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/trainedmodel.serving.kserve.io serverside-applied
++ k -n kserve wait --for=condition=Available deploy/kserve-controller-manager --timeout=600s
+deployment.apps/kserve-controller-manager condition met
++ k replace -f /tmp/tmp.5cZggnjELf/isvc-config.json
+configmap/inferenceservice-config replaced
++ k -n kserve rollout restart deploy/kserve-controller-manager
+deployment.apps/kserve-controller-manager restarted
++ k -n kserve rollout status deploy/kserve-controller-manager --timeout=300s
+Waiting for deployment "kserve-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "kserve-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "kserve-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "kserve-controller-manager" successfully rolled out
+== kueue, CRDs, operator with --enable-kserve-backend, gateway
++ k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
++ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s
+deployment.apps/kueue-controller-manager condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:kserve-backend
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
++ k -n gpu-platform-control-plane-system patch deployment.apps/gpu-platform-control-plane-controller-manager --type=json -p [{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--enable-kserve-backend"}]
+deployment.apps/gpu-platform-control-plane-controller-manager patched
++ k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=180s
+Waiting for deployment spec update to be observed...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
++ k -n gpu-platform-control-plane-system set image deploy/gateway gateway=gateway:kserve-backend
+deployment.apps/gateway image updated
++ k -n gpu-platform-control-plane-system rollout status deploy/gateway --timeout=180s
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+== tenant
+namespace/serving created
+gpuquotapolicy.platform.lkhun9311.github.io/tenant-a-quota created
+service/gateway-kserve-backend created
+== the KServe-backed InferenceDeployment
++ k apply -f hack/kserve-backend-kind/stub.yaml
+inferencedeployment.platform.lkhun9311.github.io/stub created
+  ready pass: {"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T14:46:54Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true}
+  same-name Service endpoints: [{"ready":true,"pod":"stub-predictor-bbf65d6b6-6b77n"}]
+  private pass: ingresses '', visibility label 'cluster-local'
+== streamed requests through the gateway
+  stream pass: [{"status":200,"ttft_ms":7.2,"chunks":4,"done":true,"causes":[]},{"status":200,"ttft_ms":5.7,"chunks":4,"done":true,"causes":[]},{"status":200,"ttft_ms":5.6,"chunks":4,"done":true,"causes":[]}]
+== delete, and every child goes with it
++ k -n serving delete inferencedeployment stub --wait=true --timeout=60s
+inferencedeployment.platform.lkhun9311.github.io "stub" deleted from serving namespace
+  cleanup pass; left in serving: ''
+summary: {"kserve":"v0.21.0","ready":"pass","private":"pass","stream":"pass","cleanup":"pass","readyFacts":{"generation":1,"observedGeneration":1,"phase":"Ready","readyReplicas":1,"url":"http://stub-predictor.serving.svc.cluster.local","available":{"lastTransitionTime":"2026-12-04T14:46:54Z","message":"all replicas ready","observedGeneration":1,"reason":"MinimumReplicasAvailable","status":"True","type":"Available"},"ready":true},"verdict":"pass"}
+Deleting cluster "kserve-backend-144415-3428828" ...
+Deleted nodes: ["kserve-backend-144415-3428828-control-plane"]

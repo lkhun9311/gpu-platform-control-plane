@@ -1,0 +1,117 @@
+# Control API
+
+A Java 21 Spring Boot service for tenants, API keys, the usage ledger and the audit log.
+It is on the control path only: no inference request waits on it, and none fails when it or its Postgres is down.
+
+## Boundary
+
+| Concern | Owner | Why there |
+|---|---|---|
+| Key validation, rate limit, admission, routing, SSE | Go gateway | Hot path; it reads keys from its informer cache, not from a service |
+| Tenants, key issue and revoke, usage ledger, audit log | Control API | Durable, audited state that changes rarely |
+
+### Keys: the API writes the Secret the gateway already watches
+
+The gateway already resolves keys from the `gateway-api-keys` Secret through a namespace- and name-scoped informer
+(`internal/gateway/server.go` `NewCache`, `internal/gateway/tenant.go`).
+The control API writes that Secret; the gateway change is only a second lookup form.
+
+- The API stores a key as the SHA-256 of its secret (`api_keys.key_hash`), with scopes and a per-key version.
+  The secret is returned once, by the issue call.
+- The Secret holds `sha256-<hex>` entries whose value is the tenant.
+  The gateway hashes the presented key and looks that entry up first, then the old plaintext form.
+  A caller presenting an entry's name (the hash) is refused, so reading the Secret does not yield a credential.
+- Every key change bumps `key_snapshot_state.version` in the same transaction.
+  The publisher reads the version and the active `inference` keys in one REPEATABLE READ snapshot, writes them with the
+  Secret's resourceVersion (409 retries), and records the version in the annotation
+  `control-api.gpuaas.io/key-snapshot-version`.
+  An older version never overwrites a newer one, so a slow writer cannot bring a revoked key back.
+- Plaintext entries an operator added by hand are carried over untouched.
+- It publishes right after each change and again every `resync` (15s), so a failed write is repaired by the next pass.
+  A pass that cannot read the database writes nothing, so a database outage leaves the last snapshot in place.
+
+Why a Secret rather than the gateway pulling a versioned snapshot over HTTP: the gateway already watches this Secret,
+so the hot path gains no new client, no new failure mode and no new startup dependency.
+The apiserver is the durable last good snapshot: a gateway that restarts while the API is down still loads every key.
+A pull design would need the gateway to persist its own last good copy to survive that same restart.
+
+### Usage: the API pulls the gateway's ledger by cursor
+
+The gateway already records every request in its SQLite ledger (`internal/usage`) off the request path.
+It now also serves `GET /usage/records?after=<seq>&limit=<n>` on the metrics port, behind the usage token:
+rows in rowid order, the file's random `ledgerId`, and `maxSeq`.
+
+- The API keeps one cursor per source (`ingest_cursors`) and moves it in the same transaction as the rows it covers.
+- Rows are keyed by the gateway's `entryId`, minted per handling of a request.
+  The caller's `X-Request-Id` is not the key: a client that retries with the same id was served twice.
+- A duplicate (same entry, same content) inserts nothing; a conflicting copy goes to `usage_conflicts` and the first
+  copy stays.
+  Order does not matter, because every total is a sum over distinct entries.
+- A new `ledgerId`, or a `maxSeq` below the cursor, means the gateway's file was replaced; the API reads it from 0
+  again, which the entry key makes harmless.
+- `usage_ledger` and `audit_log` are append-only in Postgres itself (triggers refuse UPDATE, DELETE and TRUNCATE).
+- `GET /api/v1/usage/reconciliation` pulls the source, then compares per-tenant requests and tokens with the gateway's
+  own `/usage` report for the same window.
+
+The gateway never calls the API, so the API being down only delays its copy.
+
+## Roles
+
+| | admin | tenant-admin | viewer |
+|---|---|---|---|
+| Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no |
+| Issue and revoke keys | any tenant | own tenant | no |
+| Read keys (never the secret or hash), usage | any tenant | own tenant | own tenant |
+
+A 401 carries no `WWW-Authenticate: Basic` challenge, so a browser never caches the credential and a forged
+cross-site POST has nothing to ride on; that is why CSRF tokens are off on this stateless API.
+Authentication is HTTP Basic over a configured account list; every decision is made in `security/Access.java` on
+the resolved caller, so an OIDC resource server would replace only the lookup.
+
+## API
+
+`openapi.json` is the served spec; `OpenApiSpecTest` fails when they differ (`./gradlew test -DupdateOpenApi=true`
+rewrites it).
+
+## Tests
+
+```
+cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
+```
+
+42 tests: `PermissionTest` (23), `UsageLedgerTest` (7), `KubernetesSecretPublisherTest` (7, fabric8 CRUD mock
+apiserver), `KeySnapshotSyncTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1).
+On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
+
+## Measured results
+
+Two sources: the Testcontainers suite above, and the kind rehearsal `hack/control-api-kind.sh`, whose record is
+`hack/control-api-kind/runs/20261204T132231Z/` (commit `3a3ed20c`, `result.json` holds every figure below).
+The rehearsal fails on any false criterion, so its exit 0 is the verdict; the figures are from that record.
+
+| Criterion | Result | How it was measured |
+|---|---|---|
+| Duplicate and reordered events: double counting | **0** | Testcontainers: 2000 distinct rows plus 1000 duplicates, shuffled (seed 718) and appended in uneven batches; 2000 inserted, 1000 duplicates, per-tenant totals equal the distinct rows' sums. Pages served reversed with every row twice: 1500 inserted, 1500 duplicates. kind: cursor reset to 0 and the whole gateway ledger read again: 759 duplicates, **0 inserted**, rows and token sums unchanged (759 / 336897 / 84352) |
+| Restart: totals match | **match** | kind: after the API and Postgres were both killed and brought back, reconciliation against the gateway's `/usage` matched for both tenants (`load` 659 requests, 336897 input, 84352 output tokens; `probe` 100). The output tokens equal the stub's own `usageCompletionTokens` (84352) and its served requests (659). A further API restart left the `load` totals identical. Testcontainers: a pull that dies after two committed pages resumes from the committed cursor in a fresh puller (1150 then +250, totals 1400 rows) |
+| Key revoke propagation to the gateway | **p99 29.0ms** (p50 19.4, p90 24.7, max 32.2; n=100) | kind, `hack/control-api-kind/propagation.py`: the clock starts before the revoke request is sent and stops at the first 401 from the gateway for that key, polled every ~2ms. It covers the API's commit, its Secret write, the watch event and the gateway's informer. Issue to first acceptance: p99 1.1ms, because the issue call answers after its Secret write |
+| Permission tests | **20 refusals, 0 side effects** | `PermissionTest`: tenant-admin refused tenant creation, other tenants' keys, usage and detail, audit, key-snapshot and reconciliation; viewer refused every write including its own tenant's keys; another tenant's admin refused team-a's keys. Each refused call leaves the `api_keys`, `audit_log` and `tenants` row counts unchanged. A key id from another tenant through one's own path is a 404 and the key stays active |
+| Control API killed during streamed load: failed inference requests | **0 of 658** | kind: capacityrun streamed 8 req/s for 90s (658 scheduled, 658 written, all 200 and completed with a terminated stream). At 20s the API was scaled to 0 and its Pod force-deleted; at 35s Postgres was scaled to 0; both stayed down to the end of the load (health answered nothing, no Pods in the namespace). The key was issued through the API before the kill and served throughout from the Secret |
+
+Mutations that turned the suite red (each restored afterwards): tenant check dropped from `canManageKeys`; the
+publisher's older-version guard removed; the puller's replaced-ledger reset removed; the duplicate comparison made to
+accept anything; the `ended_at` comparison dropped from it.
+One mutation survived and is equivalent: `ON CONFLICT (entry_id)` to `ON CONFLICT`, since `entry_id` is the only
+unique key.
+
+## Limits
+
+- The Secret is limited to about 1MiB, roughly 10000 keys at about 90 bytes an entry.
+- If the database is restored to a version older than the Secret's annotation, publishing stops and reports
+  `secret is at version N and the database at M` until an operator clears the annotation; it never rolls keys back.
+- The rehearsal exposes the gateway's metrics port through a rehearsal-only Service; in production, reach it with a
+  NetworkPolicy that admits only the control API.
+- Retention on the gateway keeps its newest row past the retention, so rowids never repeat in one file.
+- Timestamps are stored at microsecond precision; the gateway's are nanoseconds, so a row ending within 1µs of a
+  window edge could fall on the other side in reconciliation.
+- A first rehearsal attempt hung for 30s on the call right after a rolling restart; the script now waits for the old
+  Pod to be deleted, and the cause (a connection to the terminating Pod) is the likely one, not a proven one.

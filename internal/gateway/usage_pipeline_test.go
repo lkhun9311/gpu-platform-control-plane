@@ -296,6 +296,37 @@ var _ = Describe("the usage ledger", func() {
 		Expect(*rep.Tenants[0].CostUSD).To(BeNumerically("~", 3*2/1e6, 1e-12))
 	})
 
+	// The export carries every tenant's rows, so it sits behind the same token as the report.
+	// Mutation that turns this red: register usage.ExportHandler on the mux without requireUsageToken.
+	It("serves /usage/records only with the usage token", func() {
+		gw := serve(nil, backend(vllmLike(3)))
+		send(gw, streamBody, "")
+		rows(1)
+		rec := usage.NewRecorder(store, 1, nil, nil)
+		DeferCleanup(rec.Close)
+		s := &Server{usage: &UsageLedger{Store: store, Recorder: rec}}
+		get := func(token string) *httptest.ResponseRecorder {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/usage/records?after=0", nil)
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			s.MetricsHandler().ServeHTTP(rr, req)
+			return rr
+		}
+		Expect(get("").Code).To(Equal(http.StatusServiceUnavailable))
+		tokenFile := filepath.Join(GinkgoT().TempDir(), "usage-token")
+		Expect(os.WriteFile(tokenFile, []byte("usage-secret\n"), 0o600)).To(Succeed())
+		Expect(s.RequireUsageBearerTokenFile(tokenFile)).To(Succeed())
+		Expect(get("").Code).To(Equal(http.StatusUnauthorized))
+		rr := get("usage-secret")
+		Expect(rr.Code).To(Equal(http.StatusOK))
+		var page usage.ExportPage
+		Expect(json.Unmarshal(rr.Body.Bytes(), &page)).To(Succeed())
+		Expect(page.Records).To(HaveLen(1))
+		Expect(page.Records[0].OutputTokens).To(BeNumerically("==", 3))
+	})
+
 	// The metrics token covers /usage when it has none of its own, so turning the ledger on never opens it.
 	It("falls back to the metrics token for /usage", func() {
 		rec := usage.NewRecorder(store, 1, nil, nil)

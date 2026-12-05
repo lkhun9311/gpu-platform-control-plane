@@ -1,0 +1,91 @@
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  annotations:
+    serving.kserve.io/autoscalerClass: none
+    serving.kserve.io/deploymentMode: Standard
+  creationTimestamp: "2026-12-04T14:46:53Z"
+  finalizers:
+  - inferenceservice.finalizers
+  generation: 1
+  labels:
+    app.kubernetes.io/instance: stub
+    app.kubernetes.io/managed-by: gpu-platform-control-plane
+    app.kubernetes.io/name: inferencedeployment
+    networking.kserve.io/visibility: cluster-local
+    platform.lkhun9311.github.io/tenant: serving
+  name: stub
+  namespace: serving
+  ownerReferences:
+  - apiVersion: platform.lkhun9311.github.io/v1
+    blockOwnerDeletion: true
+    controller: true
+    kind: InferenceDeployment
+    name: stub
+    uid: 58f8733f-7a37-4046-963c-aaeeb231ad9a
+  resourceVersion: "1741"
+  uid: 7704c48b-3cd4-496d-895f-5573c20c5395
+spec:
+  predictor:
+    containers:
+    - args:
+      - --model
+      - stub-kserve
+      - --model-path
+      - stub://profile?tokens=4&ttft-ms=5&itl-ms=2
+      image: benchharness:kserve-backend
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: http
+      name: kserve-container
+      ports:
+      - containerPort: 8090
+        name: http
+        protocol: TCP
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: http
+      resources:
+        limits:
+          cpu: "1"
+          memory: 2Gi
+        requests:
+          cpu: "1"
+          memory: 2Gi
+    maxReplicas: 1
+    minReplicas: 1
+status:
+  address:
+    url: http://stub-predictor.serving.svc.cluster.local
+  components:
+    predictor:
+      url: http://stub-predictor-serving.example.com
+  conditions:
+  - lastTransitionTime: "2026-12-04T14:46:53Z"
+    status: "True"
+    type: IngressReady
+  - lastTransitionTime: "2026-12-04T14:46:54Z"
+    message: ReplicaSet "stub-predictor-bbf65d6b6" has successfully progressed.
+    reason: NewReplicaSetAvailable
+    status: "True"
+    type: PredictorReady
+  - lastTransitionTime: "2026-12-04T14:46:54Z"
+    status: "True"
+    type: Ready
+  - lastTransitionTime: "2026-12-04T14:46:53Z"
+    severity: Info
+    status: "False"
+    type: Stopped
+  deploymentMode: Standard
+  modelStatus:
+    copies:
+      failedCopies: 0
+      totalCopies: 1
+    states:
+      activeModelState: Loaded
+      targetModelState: Loaded
+    transitionStatus: UpToDate
+  observedGeneration: 1
+  url: http://stub-serving.example.com

@@ -1,0 +1,13 @@
+control-api:
+  users:
+    - {name: root, password: "{noop}root-pw", role: ADMIN}
+    - {name: alice, password: "{noop}alice-pw", role: TENANT_ADMIN, tenant: team-a}
+    - {name: victor, password: "{noop}victor-pw", role: VIEWER, tenant: team-a}
+    - {name: bob, password: "{noop}bob-pw", role: TENANT_ADMIN, tenant: team-b}
+  key-snapshot:
+    enabled: false
+    # Long enough that the timer never fires inside a test; the tests publish explicitly.
+    resync: 1h
+  usage:
+    pull-interval: 1h
+    page-size: 1000

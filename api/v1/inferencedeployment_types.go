@@ -35,12 +35,29 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.routing) || self.routing.policy != 'PrefixAffinity' || self.replicas <= 1",message="routing.policy PrefixAffinity requires replicas at most 1: the Service spreads a deployment's requests over its engines, so the prefix the gateway remembers is cached on only one of them"
 // +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="replicasOwner External refuses admission.mode HoldCap: HoldCap requires one engine, and an autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.routing) || self.routing.policy != 'PrefixAffinity'",message="replicasOwner External refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and an autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="autoscaling refuses replicasOwner External: both would write the Deployment's replicas"
+// +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="autoscaling refuses admission.mode HoldCap: HoldCap requires one engine, and the autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.routing) || self.routing.policy != 'PrefixAffinity'",message="autoscaling refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and the autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.gpuCount == 1",message="spec.engine requires gpuCount 1: its only profile is one engine on one A10G"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$')",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.vllm.experimental) || ((self.engine.vllm.experimental.release == 'v0.27.1' && self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')) || (self.engine.vllm.experimental.release == 'v0.32.0' && self.image.endsWith('@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34')))",message="engine.vllm.experimental requires spec.image pinned to the digest reviewed for its release, from any registry"
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
+// +kubebuilder:validation:XValidation:rule="(has(self.backend) ? self.backend : 'Native') == (has(oldSelf.backend) ? oldSelf.backend : 'Native')",message="spec.backend cannot change: serve the model from a second InferenceDeployment on the other backend, then delete this one"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="backend KServe refuses admission.mode HoldCap: the cap is proven only on a Recreate rollout this controller writes, and KServe owns the rollout"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="backend KServe refuses replicasOwner External: KServe owns the predictor's autoscaler, and this controller pins it to spec.replicas"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.autoscaling)",message="backend KServe refuses autoscaling: the autoscaler scales a Deployment this controller renders, and KServe owns the predictor's replicas"
 type InferenceDeploymentSpec struct {
+	// backend selects what renders the serving engine: Native or KServe.
+	// Absent is Native, which renders a Deployment and a Service itself, exactly as before the field existed.
+	// KServe renders a KServe InferenceService in Standard (raw Deployment) mode, and KServe owns the predictor Deployment, its rollout and its replicas.
+	// On either backend this controller keeps the tenant contract: the GPUQuotaPolicy queue label, the same-name Service the gateway routes to, and the status the gateway reads.
+	// It cannot change after create, because the two backends' children would serve behind the same Service during a switch.
+	// docs/18_KSERVE_BACKEND.md maps each field and says what KServe owns.
+	// +kubebuilder:validation:Enum=Native;KServe
+	// +optional
+	Backend string `json:"backend,omitempty"`
+
 	// model is the model to serve.
 	// +required
 	Model InferenceModel `json:"model"`
@@ -78,6 +95,12 @@ type InferenceDeploymentSpec struct {
 	// +optional
 	ReplicasOwner string `json:"replicasOwner,omitempty"`
 
+	// autoscaling has the controller choose the Deployment's replicas from the engines' own queue and KV-cache signals.
+	// Absent keeps the fixed count in spec.replicas.
+	// When set, spec.replicas is only the starting count, clamped to [minReplicas, maxReplicas].
+	// +optional
+	Autoscaling *InferenceAutoscaling `json:"autoscaling,omitempty"`
+
 	// port is the serving container port.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
@@ -101,6 +124,12 @@ type InferenceDeploymentSpec struct {
 	// +optional
 	Routing *InferenceRouting `json:"routing,omitempty"`
 }
+
+// The serving backends spec.backend can name.
+const (
+	BackendNative = "Native"
+	BackendKServe = "KServe"
+)
 
 // The routing policies an InferenceDeployment can ask for.
 const (
@@ -189,6 +218,100 @@ const VLLMV0320Digest = "sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5
 
 // VLLMV0320Image is that digest on Docker Hub; a mirror of the same digest is accepted too.
 const VLLMV0320Image = "vllm/vllm-openai@" + VLLMV0320Digest
+
+// InferenceAutoscaling is the controller's SLO-driven replica policy.
+// The signals are each ready engine's vllm:num_requests_waiting and vllm:kv_cache_usage_perc, read from its own /metrics on the serving port.
+// The replicas chosen are the larger of what each signal asks for, so the queue drives a scale-up and KV-cache usage holds the replicas that running streams still occupy.
+// A failed read of any ready engine holds the current replicas: a missing signal is never read as an idle one.
+// +kubebuilder:validation:XValidation:rule="self.minReplicas <= self.maxReplicas",message="autoscaling.minReplicas must not exceed autoscaling.maxReplicas"
+// +kubebuilder:validation:XValidation:rule="!has(self.scaleUpCooldown) || (duration(self.scaleUpCooldown) >= duration('0s') && duration(self.scaleUpCooldown) <= duration('10m'))",message="autoscaling.scaleUpCooldown must lie between 0s and 10m"
+// +kubebuilder:validation:XValidation:rule="!has(self.scaleDownCooldown) || (duration(self.scaleDownCooldown) >= duration('0s') && duration(self.scaleDownCooldown) <= duration('1h'))",message="autoscaling.scaleDownCooldown must lie between 0s and 1h"
+type InferenceAutoscaling struct {
+	// minReplicas is the floor.
+	// It is at least 1, because with no engine running there is no queue signal to scale back up from.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=1
+	// +optional
+	MinReplicas int32 `json:"minReplicas,omitempty"`
+
+	// maxReplicas is the ceiling, and so the most GPUs this deployment can claim.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	// +required
+	MaxReplicas int32 `json:"maxReplicas"`
+
+	// targetWaitingPerReplica is the mean waiting-queue depth per ready engine the controller scales to.
+	// A request waits there before it is scheduled, so this queue is where a first-token delay builds up.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	// +kubebuilder:default=2
+	// +optional
+	TargetWaitingPerReplica int32 `json:"targetWaitingPerReplica,omitempty"`
+
+	// targetKVCacheUsagePercent is the mean KV-cache usage per ready engine, in percent, the controller scales to.
+	// The queue is empty while engines still hold running streams, so this is what keeps a scale-down from removing them.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	// +kubebuilder:default=80
+	// +optional
+	TargetKVCacheUsagePercent int32 `json:"targetKVCacheUsagePercent,omitempty"`
+
+	// scaleUpCooldown is the least time between a scale and the next scale-up.
+	// +kubebuilder:default="15s"
+	// +optional
+	ScaleUpCooldown *metav1.Duration `json:"scaleUpCooldown,omitempty"`
+
+	// scaleDownCooldown is how long every reading must have asked for fewer replicas, and how long since the last scale, before a scale-down.
+	// The scale-down goes to the highest count asked for in that window, so one quiet reading does not remove an engine.
+	// +kubebuilder:default="5m"
+	// +optional
+	ScaleDownCooldown *metav1.Duration `json:"scaleDownCooldown,omitempty"`
+
+	// drainSeconds is how long a removed engine keeps serving after it leaves the Service's endpoints and before it is signalled to stop.
+	// It is a preStop sleep, so it needs nothing from the engine's own shutdown, and a stream longer than it can still be cut.
+	// Every removed engine holds its GPU this long, idle or not.
+	// The Pod's terminationGracePeriodSeconds is this plus 30 for the engine's own shutdown, so the maximum keeps it within the GPU Pod webhook's 120-second cap.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=90
+	// +kubebuilder:default=60
+	// +optional
+	DrainSeconds int32 `json:"drainSeconds,omitempty"`
+}
+
+// InferenceAutoscalingStatus is what the autoscaler last read and decided.
+type InferenceAutoscalingStatus struct {
+	// desiredReplicas is the count the last reading asked for, before cooldowns.
+	// +optional
+	DesiredReplicas int32 `json:"desiredReplicas,omitempty"`
+
+	// readEngines is how many ready engines the last reading covered.
+	// +optional
+	ReadEngines int32 `json:"readEngines,omitempty"`
+
+	// waitingRequests is the waiting-queue depth summed over those engines.
+	// +optional
+	WaitingRequests int32 `json:"waitingRequests,omitempty"`
+
+	// kvCacheUsagePercent is the mean KV-cache usage over those engines, rounded up.
+	// +optional
+	KVCacheUsagePercent int32 `json:"kvCacheUsagePercent,omitempty"`
+
+	// lastScaleTime is when the controller last changed the Deployment's replicas.
+	// +optional
+	LastScaleTime *metav1.Time `json:"lastScaleTime,omitempty"`
+
+	// scaleDownSince is when the readings started asking for fewer replicas; absent when they do not.
+	// +optional
+	ScaleDownSince *metav1.Time `json:"scaleDownSince,omitempty"`
+
+	// scaleDownTo is the highest count asked for since scaleDownSince, which a scale-down goes to.
+	// +optional
+	ScaleDownTo int32 `json:"scaleDownTo,omitempty"`
+}
+
+// ConditionScalingActive is True while the autoscaler's last reading of every ready engine succeeded.
+// False means it is holding the replicas it had, because a signal it could not read is not a signal of low load.
+const ConditionScalingActive = "ScalingActive"
 
 // InferenceEngine selects an engine the controller renders.
 type InferenceEngine struct {
@@ -293,9 +416,18 @@ type InferenceDeploymentStatus struct {
 	// +optional
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
 
+	// autoscaling is the autoscaler's last reading and decision; absent when the spec asks for none.
+	// +optional
+	Autoscaling *InferenceAutoscalingStatus `json:"autoscaling,omitempty"`
+
 	// admission is the admission in force for this deployment; absent when the spec asks for none.
 	// +optional
 	Admission *InferenceAdmissionStatus `json:"admission,omitempty"`
+
+	// url is the in-cluster address KServe reports for the predictor, set only on the KServe backend.
+	// The gateway does not read it: it routes to the same-name Service on both backends.
+	// +optional
+	URL string `json:"url,omitempty"`
 
 	// conditions represent the current state of the InferenceDeployment resource.
 	//
@@ -315,6 +447,9 @@ type InferenceDeploymentStatus struct {
 // The name is held to the Service's stricter rule at the CRD rather than left to the controller.
 // The API accepts any DNS-1123 subdomain for a custom resource, and a name like model.v1 would otherwise be admitted and then fail its Service create on every reconcile.
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be a DNS-1035 label (start with a lowercase letter, only lowercase letters, digits and '-', no dots, at most 63 characters) because the controller names the Service after it"
+// KServe labels and selects the predictor's Deployment with app=isvc.<name>-predictor, and its own webhook does not check that this still fits a label value.
+// That value adds 15 characters to the name, so 48 is the longest name whose value stays within the 63-character limit.
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.backend) || self.spec.backend != 'KServe' || size(self.metadata.name) <= 48",message="backend KServe requires metadata.name of at most 48 characters, because KServe labels the predictor app=isvc.<name>-predictor"
 
 // InferenceDeployment is the Schema for the inferencedeployments API
 type InferenceDeployment struct {

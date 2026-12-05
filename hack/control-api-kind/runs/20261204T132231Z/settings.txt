@@ -1,0 +1,4 @@
+commit=3a3ed20c57ce0ffb33772e307d42a1d569ec294d
+stub=stub://profile?tokens=128&ttft-ms=20&itl-ms=8&usage=request
+load=stage kind:8:90 (contract 7e2195988bcf310522379548f40e51faf32ad3e8743b61e8e02484e85742f553), control API killed at 20s, Postgres at 35s
+propagation=100 rounds, poll gap 2ms
