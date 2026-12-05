@@ -158,7 +158,10 @@ func (r *MLTrainingJobReconciler) prepareAttempt(ctx context.Context, mltj *plat
 		if err := controllerutil.SetControllerReference(mltj, desired, r.Scheme); err != nil {
 			return ctrl.Result{}, fmt.Errorf("own attempt %d job: %w", cur.Number, err)
 		}
-		if err := r.Create(ctx, desired); err != nil && !apierrors.IsAlreadyExists(err) {
+		switch err := r.Create(ctx, desired); {
+		case err == nil:
+			drillCrashAfterCreate(ctx, r.Client, mltj, desired)
+		case !apierrors.IsAlreadyExists(err):
 			return ctrl.Result{}, fmt.Errorf("create attempt %d job %s/%s: %w", cur.Number, mltj.Namespace, mltj.Name, err)
 		}
 		// Whatever the create returned, the next pass reads the Job back and adopts it by token.
@@ -456,13 +459,15 @@ func rankStopped(mltj *platformv1.MLTrainingJob, p *corev1.Pod, recorded bool, n
 	if n == "" {
 		return deleting
 	}
-	attempt, err := strconv.Atoi(p.Labels[mltjAttemptLabel])
+	// The label is read as a 32-bit number so a value past int32 is unparsable here, not wrapped onto another attempt.
+	attempt64, err := strconv.ParseInt(p.Labels[mltjAttemptLabel], 10, 32)
 	if err != nil {
 		return false
 	}
+	attempt := int32(attempt64)
 	var rec *platformv1.TrainingAttempt
 	for i := range mltj.Status.Attempts {
-		if mltj.Status.Attempts[i].Number == int32(attempt) {
+		if mltj.Status.Attempts[i].Number == attempt {
 			rec = &mltj.Status.Attempts[i]
 		}
 	}
@@ -475,8 +480,8 @@ func rankStopped(mltj *platformv1.MLTrainingJob, p *corev1.Pod, recorded bool, n
 	if !deleting {
 		return false
 	}
-	fenced := fenceEntries(strings.Split(mltj.Annotations[annFencedNodes], ","), mltj.Status.Attempts, int32(attempt))
-	vouched, _ := fenceVouches(fenced, mltj.Status.Attempts, int32(attempt), n)
+	fenced := fenceEntries(strings.Split(mltj.Annotations[annFencedNodes], ","), mltj.Status.Attempts, attempt)
+	vouched, _ := fenceVouches(fenced, mltj.Status.Attempts, attempt, n)
 	return vouched
 }
 

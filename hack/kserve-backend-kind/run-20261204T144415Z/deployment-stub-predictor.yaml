@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    deployment.kubernetes.io/revision: "1"
+    serving.kserve.io/autoscalerClass: none
+    serving.kserve.io/deploymentMode: Standard
+  creationTimestamp: "2026-12-04T14:46:53Z"
+  generation: 1
+  labels:
+    app: isvc.stub-predictor
+    app.kubernetes.io/instance: stub
+    app.kubernetes.io/managed-by: gpu-platform-control-plane
+    app.kubernetes.io/name: inferencedeployment
+    component: predictor
+    networking.kserve.io/visibility: cluster-local
+    platform.lkhun9311.github.io/tenant: serving
+    serving.kserve.io/inferenceservice: stub
+  name: stub-predictor
+  namespace: serving
+  ownerReferences:
+  - apiVersion: serving.kserve.io/v1beta1
+    blockOwnerDeletion: true
+    controller: true
+    kind: InferenceService
+    name: stub
+    uid: 7704c48b-3cd4-496d-895f-5573c20c5395
+  resourceVersion: "1738"
+  uid: 7e8fc757-413c-45ea-826b-e39dedccaf8f
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: isvc.stub-predictor
+  strategy:
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        serving.kserve.io/autoscalerClass: none
+        serving.kserve.io/deploymentMode: Standard
+      creationTimestamp: null
+      labels:
+        app: isvc.stub-predictor
+        app.kubernetes.io/instance: stub
+        app.kubernetes.io/managed-by: gpu-platform-control-plane
+        app.kubernetes.io/name: inferencedeployment
+        component: predictor
+        networking.kserve.io/visibility: cluster-local
+        platform.lkhun9311.github.io/tenant: serving
+        serving.kserve.io/inferenceservice: stub
+      name: stub-predictor
+      namespace: serving
+    spec:
+      containers:
+      - args:
+        - --model
+        - stub-kserve
+        - --model-path
+        - stub://profile?tokens=4&ttft-ms=5&itl-ms=2
+        env:
+        - name: INFERENCE_SERVICE_NAME
+          value: stub
+        image: benchharness:kserve-backend
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+        name: kserve-container
+        ports:
+        - containerPort: 8090
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: http
+            scheme: HTTP
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            cpu: "1"
+            memory: 2Gi
+          requests:
+            cpu: "1"
+            memory: 2Gi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+status:
+  availableReplicas: 1
+  conditions:
+  - lastTransitionTime: "2026-12-04T14:46:54Z"
+    lastUpdateTime: "2026-12-04T14:46:54Z"
+    message: Deployment has minimum availability.
+    reason: MinimumReplicasAvailable
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-12-04T14:46:53Z"
+    lastUpdateTime: "2026-12-04T14:46:54Z"
+    message: ReplicaSet "stub-predictor-bbf65d6b6" has successfully progressed.
+    reason: NewReplicaSetAvailable
+    status: "True"
+    type: Progressing
+  observedGeneration: 1
+  readyReplicas: 1
+  replicas: 1
+  updatedReplicas: 1

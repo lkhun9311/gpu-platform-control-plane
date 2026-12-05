@@ -25,7 +25,7 @@ A tenant is a name `<tenant>`, one namespace `<namespace>` and one identity grou
 | `NetworkPolicy` `allow-gateway-to-engines` | ingress to Pods `app.kubernetes.io/name=inferencedeployment` from Pods `app.kubernetes.io/component=gateway` in namespaces labelled `platform.lkhun9311.github.io/role: platform` | the gateway is the only way in to an engine, so authentication, rate limits and priority binding cannot be skipped |
 | `NetworkPolicy` `allow-monitoring` | ingress from namespaces labelled `platform.lkhun9311.github.io/role: monitoring` | metrics scraping |
 | `NetworkPolicy` `allow-engine-egress` | egress from engine Pods to TCP 443 outside the private ranges | model downloads; in production this is a model mirror or an egress proxy, and the rule narrows to it |
-| `LimitRange` | per container default request 100m CPU / 256Mi memory / 1Gi ephemeral storage, default limit 4Gi memory / 64Gi ephemeral storage, maximum 32 CPU / 128Gi memory / 200Gi ephemeral storage | the generated Pods carry no requests, and the quota refuses Pods without them; the ephemeral-storage limit stops one container's writable layer or emptyDir model cache from filling a node's disk and evicting other tenants there |
+| `LimitRange` | per container default request 100m CPU / 256Mi memory / 1Gi ephemeral storage, default limit 4Gi memory / 64Gi ephemeral storage, maximum 32 CPU / 128Gi memory / 200Gi ephemeral storage | the generated Pods carry no requests, and the quota refuses Pods without them; Kueue's configuration excludes cpu, memory and ephemeral-storage from its accounting, because a ClusterQueue that covers only nvidia.com/gpu refuses a workload whose Pods carry these requests; the ephemeral-storage limit stops one container's writable layer or emptyDir model cache from filling a node's disk and evicting other tenants there |
 | `ResourceQuota` `tenant-baseline` | requests.cpu, requests.memory, limits.memory, requests and limits of ephemeral-storage, pods, persistentvolumeclaims, requests.storage, and object counts of mltrainingjobs, inferencedeployments, services, deployments, replicasets, jobs and Kueue workloads | GPU quota alone does not stop a tenant from exhausting a node's CPU, memory or disk or the API with objects; the generated kinds are counted because a tenant may delete its resource with `--cascade=orphan`, freeing the parent's count and keeping the children; it is a separate object from the GPUQuotaPolicy's, so switching training mode cannot remove it |
 
 Volume mounts (NFS, EFS) are made by the kubelet in the node's network namespace and are not subject to NetworkPolicy, so no rule is needed for the state volume.
@@ -112,13 +112,24 @@ Two findings of the runs themselves, both now in the runner:
 - A ResourceQuota refuses every create it covers with "status unknown for quota" until the quota controller has computed its usage, and a custom resource's count arrives later than the built-in ones; the first run's first create was refused this way. A tenant onboarded moments ago sees the same refusal.
 - `kubectl annotate`, `label` and `patch` read the object before writing it, so a tenant without read access is refused at the read; the proof PUTs the edited object so the refused verb is the write.
 
+## Attacks through the real paths (2026-12-04)
+
+`hack/tenant-boundary/attacks.sh` runs what run 1 excluded: the gateway and controller built from the tree, the CPU stub engines the controller renders for each tenant, and a running Kueue `v0.18.3`.
+It attacks from tenant A four ways (A's key against B's model and quota, A's Pod against B's engine, A's work against B's queue and claim, A's identity against reserved metadata), then removes each protecting object, checks that its check turns to FAIL, restores it and checks again.
+Record: [`hack/tenant-boundary/2026-12-04-attacks/`](../../../hack/tenant-boundary/2026-12-04-attacks/README.md), **PASS, 92 of 92**; no attack got through, so nothing was fixed.
+
+What the run found that the design did not say:
+- **A bundled namespace in training mode admits nothing.** The LimitRange gives every container CPU, memory and ephemeral-storage requests, Kueue counts them, and the generated ClusterQueue covers only `nvidia.com/gpu`, so Kueue refuses every workload, the tenant's own engines included (`resource cpu unavailable in ClusterQueue`). It fails closed; the run set Kueue's `resources.excludeResourcePrefixes` to those three and says so in `run.json`. Enrolling a training tenant needs that setting in `config/kueue-controller` or the ClusterQueue to cover them.
+- The network isolation holds at both ends on its own: removing B's engine ingress policies, or A's egress policies, leaves the attack blocked; only both together let it through.
+- A borrows B's idle GPUs through the shared cohort, by design (`kueueCohort`), and B takes them back by preemption when it submits; with `reclaimWithinCohort: Never` B was left waiting, so the take-back is what keeps B's quota B's.
+- `GPUQuotaPolicy.spec.targetNamespace` is immutable, so even an administrator cannot point a tenant's gateway lookup at another namespace after the fact.
+
 ## Not covered
 
 - An admission rule restricting which images or registries a tenant may use (separate item in the basics review).
 - Per-tenant gateway credentials and their rotation.
 - Offboarding: deleting the bundle removes the access; retained PVCs and finished work are the operator's to clean up.
-- Kueue's runtime refusal of a foreign LocalQueue: the proof checks the selector the controller writes, not a running Kueue.
-- The real gateway and generated engines: the kind proof uses stand-ins carrying their labels; the generated engine Pods' labels are read from `infdLabels`, not observed.
+- Kueue's runtime refusal of a foreign LocalQueue, and the real gateway and generated engines: closed on 2026-12-04, see "Attacks through the real paths".
 - EKS: nothing here ran on EKS, including the strict-mode keys.
 - Node disk reserved for the platform (kubelet eviction thresholds) beyond the per-container limit.
 

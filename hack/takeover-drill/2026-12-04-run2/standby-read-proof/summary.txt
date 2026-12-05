@@ -1,0 +1,7 @@
+new transient-standby rc=1 elapsed=68s last=07:54:09.245 cleanup: kind clusters now: platform 
+new garbage-standby rc=1 elapsed=63s last=07:55:12.478 cleanup: kind clusters now: platform 
+new hang-standby rc=2 elapsed=222s last=07:58:54.926 cleanup: kind clusters now: platform 
+old transient-standby rc=0 elapsed=68s last=08:00:02.565 cleanup: kind clusters now: platform 
+old garbage-standby rc=0 elapsed=63s last=08:01:05.963 cleanup: kind clusters now: platform 
+old hang-standby rc=124 elapsed=901s last=08:16:06.520 cleanup: kind clusters now: platform  (killed by the 900s watchdog; the pre-fix drill never returned)
+ALL-DONE

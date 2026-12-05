@@ -1,0 +1,1 @@
+scenario	run	image	crash_point	crashed_pod	new_leader_pod	crash_to_lease_s	crash_to_converged_s	children_seen	verdict	reasons

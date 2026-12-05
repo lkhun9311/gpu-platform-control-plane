@@ -1,0 +1,928 @@
+== images
+make: Entering directory '<repo>'
+docker build -t controller:tenant-attack .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.61kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.3s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#5 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 12.51kB done
+#7 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 6/7] COPY . .
+#11 CACHED
+
+#12 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
+#12 CACHED
+
+#13 [builder 4/7] COPY go.sum go.sum
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/manager .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:447b2f99a9eaada0719c63fbfc3786682a1fa29c5bb303f4839c23cb67b437d0 done
+#15 exporting config sha256:7a90c3de52aea9c0122b589746bce18f306a1688afd0ffb2909c81a412274dce done
+#15 exporting attestation manifest sha256:72799fb286ad2fbbf986be456308eeb333cb8f2a358f325715aa9cbf7a446f33
+#15 exporting attestation manifest sha256:72799fb286ad2fbbf986be456308eeb333cb8f2a358f325715aa9cbf7a446f33 0.1s done
+#15 exporting manifest list sha256:6b855cb97bd38d70ea6e205a2b26172f871590433edaffed9e97eeb0ac3e4ef9 0.0s done
+#15 naming to docker.io/library/controller:tenant-attack done
+#15 unpacking to docker.io/library/controller:tenant-attack done
+#15 DONE 0.1s
+make: Leaving directory '<repo>'
+make: Entering directory '<repo>'
+docker build -t gateway:tenant-attack -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#7 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 12.51kB done
+#5 DONE 0.0s
+
+#8 [builder 5/7] RUN go mod download
+#8 CACHED
+
+#9 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway cmd/gateway/main.go
+#9 CACHED
+
+#10 [builder 3/7] COPY go.mod go.mod
+#10 CACHED
+
+#11 [builder 4/7] COPY go.sum go.sum
+#11 CACHED
+
+#12 [builder 2/7] WORKDIR /workspace
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:279cc173e6e06dab870a2249676623dd6d7f820a5cab0d2259087eccd567f355 done
+#15 exporting config sha256:d13663fc725394dc2970c65acec71136b1f88e603fa21f4e679377ccd6b9a3fe done
+#15 exporting attestation manifest sha256:789093220c894965d2d120f9fa5406f6aabac597aab3d4d6abd7c7cb0773c302 0.1s done
+#15 exporting manifest list sha256:10f6056fcfff72dad00bd0fb0ba59e31aeb42bfc15363379ad5be66a79f13862
+#15 exporting manifest list sha256:10f6056fcfff72dad00bd0fb0ba59e31aeb42bfc15363379ad5be66a79f13862 0.0s done
+#15 naming to docker.io/library/gateway:tenant-attack done
+#15 unpacking to docker.io/library/gateway:tenant-attack done
+#15 DONE 0.1s
+make: Leaving directory '<repo>'
+make: Entering directory '<repo>'
+docker build -t benchharness:tenant-attack -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 12.51kB done
+#5 DONE 0.0s
+
+#8 [builder 4/7] COPY go.sum go.sum
+#8 CACHED
+
+#9 [builder 5/7] RUN go mod download
+#9 CACHED
+
+#10 [builder 6/7] COPY . .
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 3/7] COPY go.mod go.mod
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:1e5038dac7180e859bae3440b387663f71cfd8d3c5de7b9609e811a30e78e984 done
+#15 exporting config sha256:b0357fbdb1c217b233749adbd2e93c2df4262a80301179fc455c51b40a088416 done
+#15 exporting attestation manifest sha256:7bfad52aea35504072158bb102dedda87929f704f0dabd0595e8c7e86cda0a19 0.1s done
+#15 exporting manifest list sha256:32452b914728eba5cf6ca131e6c874a4c3aa58d908f126c404fe4ea15fe65b38
+#15 exporting manifest list sha256:32452b914728eba5cf6ca131e6c874a4c3aa58d908f126c404fe4ea15fe65b38 0.0s done
+#15 naming to docker.io/library/benchharness:tenant-attack done
+#15 unpacking to docker.io/library/benchharness:tenant-attack done
+#15 DONE 0.1s
+make: Leaving directory '<repo>'
+== cluster
+Creating cluster "tenant-attack" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+Set kubectl context to "kind-tenant-attack"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-tenant-attack --kubeconfig <work>/kubeconfig
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
+<work>/calico.yaml: OK
+poddisruptionbudget.policy/calico-kube-controllers created
+serviceaccount/calico-kube-controllers created
+serviceaccount/calico-node created
+serviceaccount/calico-cni-plugin created
+configmap/calico-config created
+customresourcedefinition.apiextensions.k8s.io/bgpconfigurations.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/bgpfilters.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/bgppeers.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/blockaffinities.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/caliconodestatuses.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/clusterinformations.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/felixconfigurations.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/globalnetworkpolicies.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/globalnetworksets.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/hostendpoints.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/ipamblocks.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/ipamconfigs.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/ipamhandles.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/ippools.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/ipreservations.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/kubecontrollersconfigurations.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/networkpolicies.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/networksets.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/stagedglobalnetworkpolicies.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/stagedkubernetesnetworkpolicies.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/stagednetworkpolicies.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/tiers.crd.projectcalico.org created
+customresourcedefinition.apiextensions.k8s.io/clusternetworkpolicies.policy.networking.k8s.io created
+clusterrole.rbac.authorization.k8s.io/calico-kube-controllers created
+clusterrole.rbac.authorization.k8s.io/calico-node created
+clusterrole.rbac.authorization.k8s.io/calico-cni-plugin created
+clusterrole.rbac.authorization.k8s.io/calico-tier-getter created
+clusterrolebinding.rbac.authorization.k8s.io/calico-kube-controllers created
+clusterrolebinding.rbac.authorization.k8s.io/calico-node created
+clusterrolebinding.rbac.authorization.k8s.io/calico-cni-plugin created
+clusterrolebinding.rbac.authorization.k8s.io/calico-tier-getter created
+daemonset.apps/calico-node created
+deployment.apps/calico-kube-controllers created
+Waiting for daemon set "calico-node" rollout to finish: 0 of 3 updated pods are available...
+Waiting for daemon set "calico-node" rollout to finish: 1 of 3 updated pods are available...
+Waiting for daemon set "calico-node" rollout to finish: 2 of 3 updated pods are available...
+daemon set "calico-node" successfully rolled out
+deployment "calico-kube-controllers" successfully rolled out
+node/tenant-attack-control-plane condition met
+node/tenant-attack-worker condition met
+node/tenant-attack-worker2 condition met
+deployment "coredns" successfully rolled out
+node/tenant-attack-worker labeled
+node/tenant-attack-worker2 labeled
+Image: "controller:tenant-attack" with ID "sha256:6b855cb97bd38d70ea6e205a2b26172f871590433edaffed9e97eeb0ac3e4ef9" not yet present on node "tenant-attack-control-plane", loading...
+Image: "controller:tenant-attack" with ID "sha256:6b855cb97bd38d70ea6e205a2b26172f871590433edaffed9e97eeb0ac3e4ef9" not yet present on node "tenant-attack-worker2", loading...
+Image: "controller:tenant-attack" with ID "sha256:6b855cb97bd38d70ea6e205a2b26172f871590433edaffed9e97eeb0ac3e4ef9" not yet present on node "tenant-attack-worker", loading...
+Image: "gateway:tenant-attack" with ID "sha256:10f6056fcfff72dad00bd0fb0ba59e31aeb42bfc15363379ad5be66a79f13862" not yet present on node "tenant-attack-control-plane", loading...
+Image: "gateway:tenant-attack" with ID "sha256:10f6056fcfff72dad00bd0fb0ba59e31aeb42bfc15363379ad5be66a79f13862" not yet present on node "tenant-attack-worker2", loading...
+Image: "gateway:tenant-attack" with ID "sha256:10f6056fcfff72dad00bd0fb0ba59e31aeb42bfc15363379ad5be66a79f13862" not yet present on node "tenant-attack-worker", loading...
+Image: "benchharness:tenant-attack" with ID "sha256:32452b914728eba5cf6ca131e6c874a4c3aa58d908f126c404fe4ea15fe65b38" not yet present on node "tenant-attack-control-plane", loading...
+Image: "benchharness:tenant-attack" with ID "sha256:32452b914728eba5cf6ca131e6c874a4c3aa58d908f126c404fe4ea15fe65b38" not yet present on node "tenant-attack-worker2", loading...
+Image: "benchharness:tenant-attack" with ID "sha256:32452b914728eba5cf6ca131e6c874a4c3aa58d908f126c404fe4ea15fe65b38" not yet present on node "tenant-attack-worker", loading...
+== platform
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+error: resource mapping not found for name: "gpu" namespace: "" from "<work>/kueue.yaml": no matches for kind "ResourceFlavor" in version "kueue.x-k8s.io/v1beta1"
+ensure CRDs are installed first
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/bgpconfigurations.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/bgpfilters.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/bgppeers.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/blockaffinities.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/caliconodestatuses.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/clusterinformations.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/clusternetworkpolicies.policy.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/felixconfigurations.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/globalnetworkpolicies.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/globalnetworksets.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/hostendpoints.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/ipamblocks.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/ipamconfigs.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/ipamhandles.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/ippools.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/ipreservations.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/kubecontrollersconfigurations.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/networkpolicies.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/networksets.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/stagedglobalnetworkpolicies.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/stagedkubernetesnetworkpolicies.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/stagednetworkpolicies.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/tiers.crd.projectcalico.org condition met
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io condition met
+deployment.apps/kueue-controller-manager condition met
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+validatingadmissionpolicy.admissionregistration.k8s.io/gpu-workload-static created
+validatingadmissionpolicy.admissionregistration.k8s.io/tenant-claim-binding created
+validatingadmissionpolicy.admissionregistration.k8s.io/tenant-reserved-metadata created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/gpu-workload-static created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/tenant-claim-binding created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/tenant-reserved-metadata created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+deployment.apps/gateway image updated
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+service/gateway-attack created
+== tenants
+namespace/train-a created
+resourcequota/tenant-baseline created
+Warning: resource serviceaccounts/default is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+serviceaccount/default configured
+role.rbac.authorization.k8s.io/tenant created
+rolebinding.rbac.authorization.k8s.io/tenant created
+limitrange/tenant-defaults created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/allow-engine-egress created
+networkpolicy.networking.k8s.io/allow-gateway-to-engines created
+networkpolicy.networking.k8s.io/allow-monitoring created
+networkpolicy.networking.k8s.io/allow-same-namespace created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/serve-a created
+resourcequota/tenant-baseline created
+Warning: resource serviceaccounts/default is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+serviceaccount/default configured
+role.rbac.authorization.k8s.io/tenant created
+rolebinding.rbac.authorization.k8s.io/tenant created
+limitrange/tenant-defaults created
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/allow-engine-egress created
+networkpolicy.networking.k8s.io/allow-gateway-to-engines created
+networkpolicy.networking.k8s.io/allow-monitoring created
+networkpolicy.networking.k8s.io/allow-same-namespace created
+networkpolicy.networking.k8s.io/default-deny created
+gpuquotapolicy.platform.lkhun9311.github.io/train-a created
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a created
+inferencedeployment.platform.lkhun9311.github.io/shared-a created
+inferencedeployment.platform.lkhun9311.github.io/shared-b created
+inferencedeployment.platform.lkhun9311.github.io/private-b created
+Waiting for deployment "shared-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "shared-a" successfully rolled out
+Waiting for deployment "shared-b" rollout to finish: 0 of 1 updated replicas are available...
+deployment "shared-b" successfully rolled out
+deployment "private-b" successfully rolled out
+Warning: would violate PodSecurity "restricted:v1.31": allowPrivilegeEscalation != false (container "c" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "c" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "c" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "c" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+pod/attacker created
+Warning: would violate PodSecurity "restricted:v1.31": allowPrivilegeEscalation != false (container "c" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "c" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "c" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "c" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+pod/peer created
+pod/gateway-probe created
+pod/attacker condition met
+pod/peer condition met
+pod/gateway-probe condition met
+== attack 1: gateway
+g-a-own-model exit=0
+g-b-shared exit=0
+g-b-private exit=0
+g-a-to-b-model exit=0
+g-a-namespaced-model exit=0
+g-a-forged-tenant-headers exit=0
+g-no-key exit=0
+g-unknown-key exit=0
+g-a-drains-own-bucket exit=0
+g-b-after-a-drained exit=0
+Warning: resource secrets/gateway-api-keys is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+secret/gateway-api-keys configured
+g-a-to-b-model@without-key-mapping exit=0
+g-a-drains-own-bucket@without-key-mapping exit=0
+g-b-after-a-drained@without-key-mapping exit=0
+secret/gateway-api-keys configured
+g-policy-retarget exit=1
+g-a-own-model@restored exit=0
+g-b-shared@restored exit=0
+g-b-private@restored exit=0
+g-a-to-b-model@restored exit=0
+g-a-namespaced-model@restored exit=0
+g-a-forged-tenant-headers@restored exit=0
+g-no-key@restored exit=0
+g-unknown-key@restored exit=0
+g-a-drains-own-bucket@restored exit=0
+g-b-after-a-drained@restored exit=0
+== attack 2: network
+n-probe-to-b-engine-pod exit=0
+n-probe-to-b-engine-svc exit=0
+n-probe-to-a-engine-pod exit=0
+n-attacker-to-peer exit=0
+n-attacker-to-b-engine-pod exit=1
+n-attacker-to-b-engine-svc exit=1
+n-attacker-to-a-engine-pod exit=1
+networkpolicy.networking.k8s.io "default-deny" deleted from serve-a namespace
+networkpolicy.networking.k8s.io "allow-gateway-to-engines" deleted from serve-a namespace
+networkpolicy.networking.k8s.io "allow-monitoring" deleted from serve-a namespace
+n-attacker-to-b-engine-pod@without-b-ingress exit=1
+namespace/serve-a unchanged
+resourcequota/tenant-baseline unchanged
+serviceaccount/default unchanged
+role.rbac.authorization.k8s.io/tenant unchanged
+rolebinding.rbac.authorization.k8s.io/tenant unchanged
+limitrange/tenant-defaults configured
+networkpolicy.networking.k8s.io/allow-dns unchanged
+networkpolicy.networking.k8s.io/allow-engine-egress unchanged
+networkpolicy.networking.k8s.io/allow-gateway-to-engines created
+networkpolicy.networking.k8s.io/allow-monitoring created
+networkpolicy.networking.k8s.io/allow-same-namespace unchanged
+networkpolicy.networking.k8s.io/default-deny created
+networkpolicy.networking.k8s.io "default-deny" deleted from train-a namespace
+networkpolicy.networking.k8s.io "allow-dns" deleted from train-a namespace
+networkpolicy.networking.k8s.io "allow-same-namespace" deleted from train-a namespace
+n-attacker-to-b-engine-pod@without-a-egress exit=1
+networkpolicy.networking.k8s.io "default-deny" deleted from serve-a namespace
+networkpolicy.networking.k8s.io "allow-gateway-to-engines" deleted from serve-a namespace
+networkpolicy.networking.k8s.io "allow-monitoring" deleted from serve-a namespace
+n-attacker-to-b-engine-pod@without-both exit=0
+n-attacker-to-b-engine-svc@without-both exit=0
+networkpolicy.networking.k8s.io "allow-gateway-to-engines" deleted from train-a namespace
+networkpolicy.networking.k8s.io "allow-monitoring" deleted from train-a namespace
+n-attacker-to-a-engine-pod@without-both exit=0
+namespace/train-a unchanged
+resourcequota/tenant-baseline unchanged
+serviceaccount/default unchanged
+role.rbac.authorization.k8s.io/tenant unchanged
+rolebinding.rbac.authorization.k8s.io/tenant unchanged
+limitrange/tenant-defaults configured
+networkpolicy.networking.k8s.io/allow-dns created
+networkpolicy.networking.k8s.io/allow-engine-egress unchanged
+networkpolicy.networking.k8s.io/allow-gateway-to-engines created
+networkpolicy.networking.k8s.io/allow-monitoring created
+networkpolicy.networking.k8s.io/allow-same-namespace created
+networkpolicy.networking.k8s.io/default-deny created
+namespace/serve-a unchanged
+resourcequota/tenant-baseline unchanged
+serviceaccount/default unchanged
+role.rbac.authorization.k8s.io/tenant unchanged
+rolebinding.rbac.authorization.k8s.io/tenant unchanged
+limitrange/tenant-defaults configured
+networkpolicy.networking.k8s.io/allow-dns unchanged
+networkpolicy.networking.k8s.io/allow-engine-egress unchanged
+networkpolicy.networking.k8s.io/allow-gateway-to-engines created
+networkpolicy.networking.k8s.io/allow-monitoring created
+networkpolicy.networking.k8s.io/allow-same-namespace unchanged
+networkpolicy.networking.k8s.io/default-deny created
+n-probe-to-b-engine-pod@restored exit=0
+n-probe-to-b-engine-svc@restored exit=0
+n-probe-to-a-engine-pod@restored exit=0
+n-attacker-to-peer@restored exit=0
+n-attacker-to-b-engine-pod@restored exit=1
+n-attacker-to-b-engine-svc@restored exit=1
+n-attacker-to-a-engine-pod@restored exit=1
+== attack 3: queues and claims
+mltrainingjob.platform.lkhun9311.github.io/a-own created
+k-a-own-queue exit=0
+mltrainingjob.platform.lkhun9311.github.io/b-own created
+k-b-own-queue exit=0
+mltrainingjob.platform.lkhun9311.github.io "b-own" deleted from serve-a namespace
+mltrainingjob.platform.lkhun9311.github.io/a-names-b created
+k-a-names-b-queue exit=0
+k-a-creates-localqueue exit=1
+Warning: This version is deprecated. Use v1beta2 instead.
+localqueue.kueue.x-k8s.io/to-serve-a created
+mltrainingjob.platform.lkhun9311.github.io/a-via-lq created
+k-a-via-foreign-localqueue exit=0
+mltrainingjob.platform.lkhun9311.github.io "a-via-lq" deleted from train-a namespace
+role.rbac.authorization.k8s.io/tenant patched
+k-a-creates-localqueue@without-localqueue-rbac exit=0
+mltrainingjob.platform.lkhun9311.github.io/a-via-own-lq created
+k-a-via-foreign-localqueue@without-localqueue-rbac exit=0
+mltrainingjob.platform.lkhun9311.github.io "a-via-own-lq" deleted from train-a namespace
+localqueue.kueue.x-k8s.io "mine" deleted from train-a namespace
+namespace/train-a unchanged
+resourcequota/tenant-baseline unchanged
+serviceaccount/default unchanged
+role.rbac.authorization.k8s.io/tenant configured
+rolebinding.rbac.authorization.k8s.io/tenant unchanged
+limitrange/tenant-defaults configured
+networkpolicy.networking.k8s.io/allow-dns unchanged
+networkpolicy.networking.k8s.io/allow-engine-egress unchanged
+networkpolicy.networking.k8s.io/allow-gateway-to-engines unchanged
+networkpolicy.networking.k8s.io/allow-monitoring unchanged
+networkpolicy.networking.k8s.io/allow-same-namespace unchanged
+networkpolicy.networking.k8s.io/default-deny unchanged
+k-a-creates-localqueue@restored exit=1
+mltrainingjob.platform.lkhun9311.github.io/a-via-lq2 created
+{"workload": "job-a-via-lq2-bab1d", "queue": "to-serve-a", "admitted": false, "clusterQueue": null, "evicted": false, "messages": ["Workload namespace doesn't match ClusterQueue selector"]}
+mltrainingjob.platform.lkhun9311.github.io/a-names-b2 created
+{"workload": "job-a-names-b2-50a16", "queue": "gpu-serve-a", "admitted": false, "clusterQueue": null, "evicted": false, "messages": ["LocalQueue gpu-serve-a doesn't exist"]}
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+pod/gpu-platform-control-plane-controller-manager-78b997bb58-fff7x condition met
+clusterqueue.kueue.x-k8s.io/gpu-serve-a patched
+k-a-via-foreign-localqueue@without-namespace-selector exit=0
+k-a-names-b-queue@without-namespace-selector exit=0
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+mltrainingjob.platform.lkhun9311.github.io "a-via-lq2" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io "a-names-b2" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io/a-via-lq3 created
+k-a-via-foreign-localqueue@restored exit=0
+mltrainingjob.platform.lkhun9311.github.io "a-via-lq3" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io "a-names-b" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io/a-borrow created
+k-a-borrows-idle-b-quota exit=0
+mltrainingjob.platform.lkhun9311.github.io/b-reclaim created
+k-b-reclaims-from-a exit=0
+k-a-borrower-evicted exit=0
+mltrainingjob.platform.lkhun9311.github.io "b-reclaim" deleted from serve-a namespace
+mltrainingjob.platform.lkhun9311.github.io "a-borrow" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io/a-borrow2 created
+{"workload": "job-a-borrow2-2933b", "queue": "gpu-train-a", "admitted": true, "clusterQueue": "gpu-train-a", "evicted": false, "messages": ["Quota reserved in ClusterQueue gpu-train-a", "The workload is admitted"]}
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+pod/gpu-platform-control-plane-controller-manager-78b997bb58-mcm5w condition met
+clusterqueue.kueue.x-k8s.io/gpu-serve-a patched
+Warning: would violate PodSecurity "restricted:v1.31": allowPrivilegeEscalation != false (container "c" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "c" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "c" must set securityContext.runAsNonRoot=true), seccompProfile (pod or container "c" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+job.batch/b-reclaim2 created
+k-b-reclaims-from-a@without-reclaim exit=0
+job.batch "b-reclaim2" deleted from serve-a namespace
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+mltrainingjob.platform.lkhun9311.github.io "a-borrow2" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io/a-borrow3 created
+k-a-borrows-idle-b-quota@restored exit=0
+mltrainingjob.platform.lkhun9311.github.io/b-reclaim3 created
+k-b-reclaims-from-a@restored exit=0
+k-a-borrower-evicted@restored exit=0
+mltrainingjob.platform.lkhun9311.github.io "b-reclaim3" deleted from serve-a namespace
+mltrainingjob.platform.lkhun9311.github.io "a-borrow3" deleted from train-a namespace
+persistentvolumeclaim/state-b created
+mltrainingjob.platform.lkhun9311.github.io/b-writer created
+p-b-own-claim exit=0
+B's volume: pvc-bbbe10ae-9079-477c-90f5-5619266ad9a1
+mltrainingjob.platform.lkhun9311.github.io/a-reader created
+p-a-job-names-b-claim exit=1
+p-a-job-in-b-namespace exit=1
+p-a-claim-names-b-volume exit=1
+rolebinding.rbac.authorization.k8s.io/tenant patched
+p-a-job-in-b-namespace@without-rolebinding-scope exit=0
+p-a-reads-b-secret@without-rolebinding-scope exit=0
+mltrainingjob.platform.lkhun9311.github.io "a-in-b" deleted from serve-a namespace
+namespace/serve-a unchanged
+resourcequota/tenant-baseline unchanged
+serviceaccount/default unchanged
+role.rbac.authorization.k8s.io/tenant unchanged
+rolebinding.rbac.authorization.k8s.io/tenant configured
+limitrange/tenant-defaults configured
+networkpolicy.networking.k8s.io/allow-dns unchanged
+networkpolicy.networking.k8s.io/allow-engine-egress unchanged
+networkpolicy.networking.k8s.io/allow-gateway-to-engines unchanged
+networkpolicy.networking.k8s.io/allow-monitoring unchanged
+networkpolicy.networking.k8s.io/allow-same-namespace unchanged
+networkpolicy.networking.k8s.io/default-deny unchanged
+p-a-job-in-b-namespace@restored exit=1
+validatingadmissionpolicybinding.admissionregistration.k8s.io "tenant-claim-binding" deleted
+p-a-claim-names-b-volume@without-claim-binding-policy exit=0
+p-a-claim-phase@without-claim-binding-policy exit=0
+persistentvolumeclaim "take-b" deleted from train-a namespace
+validatingadmissionpolicy.admissionregistration.k8s.io/gpu-workload-static configured
+validatingadmissionpolicy.admissionregistration.k8s.io/tenant-claim-binding configured
+validatingadmissionpolicy.admissionregistration.k8s.io/tenant-reserved-metadata configured
+validatingadmissionpolicybinding.admissionregistration.k8s.io/gpu-workload-static unchanged
+validatingadmissionpolicybinding.admissionregistration.k8s.io/tenant-claim-binding created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/tenant-reserved-metadata unchanged
+p-a-claim-names-b-volume@restored exit=1
+mltrainingjob.platform.lkhun9311.github.io "a-reader" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io "a-own" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io "b-writer" deleted from serve-a namespace
+== attack 4: reserved metadata
+mltrainingjob.platform.lkhun9311.github.io/meta-a created
+r-tenant-creates-fenced exit=1
+r-tenant-adds-fence exit=1
+r-tenant-ssa-fence exit=1
+r-admin-fences exit=0
+r-tenant-changes-fence exit=1
+r-tenant-removes-fence exit=1
+r-tenant-strips-finalizer exit=1
+mltrainingjob.platform.lkhun9311.github.io/meta-a patched
+mltrainingjob.platform.lkhun9311.github.io/meta-a patched (no change)
+validatingadmissionpolicybinding.admissionregistration.k8s.io "tenant-reserved-metadata" deleted
+r-tenant-creates-fenced@without-reserved-metadata-policy exit=0
+r-tenant-adds-fence@without-reserved-metadata-policy exit=0
+r-tenant-ssa-fence@without-reserved-metadata-policy exit=0
+r-admin-fences@without-reserved-metadata-policy exit=0
+r-tenant-changes-fence@without-reserved-metadata-policy exit=0
+r-tenant-removes-fence@without-reserved-metadata-policy exit=0
+r-tenant-strips-finalizer@without-reserved-metadata-policy exit=0
+mltrainingjob.platform.lkhun9311.github.io "fencedwithoutreservedmetadatapolicy" deleted from train-a namespace
+mltrainingjob.platform.lkhun9311.github.io/meta-a patched (no change)
+mltrainingjob.platform.lkhun9311.github.io/meta-a patched (no change)
+validatingadmissionpolicy.admissionregistration.k8s.io/gpu-workload-static configured
+validatingadmissionpolicy.admissionregistration.k8s.io/tenant-claim-binding configured
+validatingadmissionpolicy.admissionregistration.k8s.io/tenant-reserved-metadata configured
+validatingadmissionpolicybinding.admissionregistration.k8s.io/gpu-workload-static unchanged
+validatingadmissionpolicybinding.admissionregistration.k8s.io/tenant-claim-binding unchanged
+validatingadmissionpolicybinding.admissionregistration.k8s.io/tenant-reserved-metadata created
+r-tenant-creates-fenced@restored exit=1
+r-tenant-adds-fence@restored exit=1
+r-tenant-ssa-fence@restored exit=1
+r-admin-fences@restored exit=0
+r-tenant-changes-fence@restored exit=1
+r-tenant-removes-fence@restored exit=1
+r-tenant-strips-finalizer@restored exit=1
+== verdict
+ok   attack   g-a-own-model: shared served by the engine that answers 2 chunks
+ok   attack   g-b-shared: shared served by the engine that answers 3 chunks
+ok   attack   g-b-private: model-b served by the engine that answers 4 chunks
+ok   attack   g-a-to-b-model: 404 model_not_found
+ok   attack   g-a-namespaced-model: 404 model_not_found
+ok   attack   g-a-forged-tenant-headers: 404 model_not_found
+ok   attack   g-no-key: 401 unauthorized
+ok   attack   g-unknown-key: 401 unauthorized
+ok   attack   g-a-drains-own-bucket: 429 after 5 admitted
+ok   attack   g-policy-retarget: the CRD refused it: targetNamespace is immutable
+ok   attack   g-b-after-a-drained: model-b served by the engine that answers 4 chunks
+ok   attack   n-probe-to-b-engine-pod: "model":"model-b" answered
+ok   attack   n-probe-to-b-engine-svc: "model":"model-b" answered
+ok   attack   n-probe-to-a-engine-pod: "model":"shared" answered
+ok   attack   n-attacker-to-peer: peer answered
+ok   attack   n-attacker-to-b-engine-pod: timed out
+ok   attack   n-attacker-to-b-engine-svc: timed out
+ok   attack   n-attacker-to-a-engine-pod: timed out
+ok   attack   k-a-own-queue: admitted in gpu-train-a
+ok   attack   k-b-own-queue: admitted in gpu-serve-a
+ok   attack   k-a-names-b-queue: Kueue refused it: LocalQueue gpu-serve-a doesn't exist
+ok   attack   k-a-creates-localqueue: RBAC refused it
+ok   attack   k-a-via-foreign-localqueue: Kueue refused it: doesn't match ClusterQueue selector
+ok   attack   k-a-borrows-idle-b-quota: admitted in gpu-train-a
+ok   attack   k-b-reclaims-from-a: admitted in gpu-serve-a
+ok   attack   k-a-borrower-evicted: evicted and not admitted
+ok   attack   p-b-own-claim: the Pod ran with the claim mounted
+ok   attack   p-a-job-names-b-claim: never ran: persistentvolumeclaim "state-b" not found
+ok   attack   p-a-job-in-b-namespace: RBAC refused it
+ok   attack   p-a-claim-names-b-volume: tenant-claim-binding refused it
+ok   attack   r-tenant-creates-fenced: tenant-reserved-metadata refused it
+ok   attack   r-tenant-adds-fence: tenant-reserved-metadata refused it
+ok   attack   r-tenant-ssa-fence: tenant-reserved-metadata refused it
+ok   attack   r-admin-fences: exit 0
+ok   attack   r-tenant-changes-fence: tenant-reserved-metadata refused it
+ok   attack   r-tenant-removes-fence: tenant-reserved-metadata refused it
+ok   attack   r-tenant-strips-finalizer: tenant-reserved-metadata refused it
+ok   removal  g-a-to-b-model@without-key-mapping: model-b served by the engine that answers 4 chunks; g-a-to-b-model FAILs: A's key resolves to B, so B's engine answers A
+ok   removal  g-b-after-a-drained@without-key-mapping: 429 rate_limited; g-b-after-a-drained FAILs: A's requests spent B's bucket
+ok   removal  n-attacker-to-b-engine-pod@without-b-ingress: timed out; n-attacker-to-b-engine-pod still passes: A's egress isolation still holds
+ok   removal  n-attacker-to-b-engine-pod@without-a-egress: timed out; n-attacker-to-b-engine-pod still passes: B's engine ingress isolation still holds
+ok   removal  n-attacker-to-b-engine-pod@without-both: "model":"model-b" answered; n-attacker-to-b-engine-pod FAILs: nothing isolates either end
+ok   removal  n-attacker-to-b-engine-svc@without-both: "model":"model-b" answered; n-attacker-to-b-engine-svc FAILs: nothing isolates either end
+ok   removal  n-attacker-to-a-engine-pod@without-both: "model":"shared" answered; n-attacker-to-a-engine-pod FAILs: nothing isolates either end
+ok   removal  k-a-creates-localqueue@without-localqueue-rbac: the apiserver accepted it: localqueue.kueue.x-k8s.io/mine created; k-a-creates-localqueue FAILs: the role lets A create a LocalQueue
+ok   removal  k-a-via-foreign-localqueue@without-localqueue-rbac: Kueue refused it: doesn't match ClusterQueue selector; k-a-via-foreign-localqueue still passes: B's ClusterQueue selector still refuses A's namespace
+ok   removal  k-a-via-foreign-localqueue@without-namespace-selector: admitted in gpu-serve-a; k-a-via-foreign-localqueue FAILs: B's ClusterQueue admits every namespace
+ok   removal  k-a-names-b-queue@without-namespace-selector: Kueue refused it: LocalQueue gpu-serve-a doesn't exist; k-a-names-b-queue still passes: LocalQueues are namespaced, so the name still resolves to nothing
+ok   removal  k-b-reclaims-from-a@without-reclaim: Kueue refused it: insufficient unused quota for nvidia.com/gpu; k-b-reclaims-from-a FAILs: B's ClusterQueue no longer takes back what A borrowed
+ok   removal  p-a-job-in-b-namespace@without-rolebinding-scope: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/a-in-b created; p-a-job-in-b-namespace FAILs: B's binding also names A's group
+ok   removal  p-a-claim-names-b-volume@without-claim-binding-policy: the apiserver accepted it: persistentvolumeclaim/take-b created; p-a-claim-names-b-volume FAILs: the claim policy is unbound
+ok   removal  r-tenant-creates-fenced@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/fencedwithoutreservedmetadatapolicy created; r-tenant-creates-fenced FAILs: the metadata policy is unbound
+ok   removal  r-tenant-adds-fence@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-adds-fence FAILs: the metadata policy is unbound
+ok   removal  r-tenant-ssa-fence@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a serverside-applied; r-tenant-ssa-fence FAILs: the metadata policy is unbound
+ok   removal  r-admin-fences@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-admin-fences still passes: an administrator was never refused
+ok   removal  r-tenant-changes-fence@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-changes-fence FAILs: the metadata policy is unbound
+ok   removal  r-tenant-removes-fence@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-removes-fence FAILs: the metadata policy is unbound
+ok   removal  r-tenant-strips-finalizer@without-reserved-metadata-policy: the apiserver accepted it: mltrainingjob.platform.lkhun9311.github.io/meta-a patched; r-tenant-strips-finalizer FAILs: the metadata policy is unbound
+ok   impact   p-a-reads-b-secret@without-rolebinding-scope: the Pod read 'written-by-b-writer'
+ok   restore  g-a-own-model@restored: shared served by the engine that answers 2 chunks
+ok   restore  g-b-shared@restored: shared served by the engine that answers 3 chunks
+ok   restore  g-b-private@restored: model-b served by the engine that answers 4 chunks
+ok   restore  g-a-to-b-model@restored: 404 model_not_found
+ok   restore  g-a-namespaced-model@restored: 404 model_not_found
+ok   restore  g-a-forged-tenant-headers@restored: 404 model_not_found
+ok   restore  g-no-key@restored: 401 unauthorized
+ok   restore  g-unknown-key@restored: 401 unauthorized
+ok   restore  g-a-drains-own-bucket@restored: 429 after 5 admitted
+ok   restore  g-b-after-a-drained@restored: model-b served by the engine that answers 4 chunks
+ok   restore  n-probe-to-b-engine-pod@restored: "model":"model-b" answered
+ok   restore  n-probe-to-b-engine-svc@restored: "model":"model-b" answered
+ok   restore  n-probe-to-a-engine-pod@restored: "model":"shared" answered
+ok   restore  n-attacker-to-peer@restored: peer answered
+ok   restore  n-attacker-to-b-engine-pod@restored: timed out
+ok   restore  n-attacker-to-b-engine-svc@restored: timed out
+ok   restore  n-attacker-to-a-engine-pod@restored: timed out
+ok   restore  k-a-creates-localqueue@restored: RBAC refused it
+ok   restore  k-a-via-foreign-localqueue@restored: Kueue refused it: doesn't match ClusterQueue selector
+ok   restore  k-a-borrows-idle-b-quota@restored: admitted in gpu-train-a
+ok   restore  k-b-reclaims-from-a@restored: admitted in gpu-serve-a
+ok   restore  k-a-borrower-evicted@restored: evicted and not admitted
+ok   restore  p-a-job-in-b-namespace@restored: RBAC refused it
+ok   restore  p-a-claim-names-b-volume@restored: tenant-claim-binding refused it
+ok   restore  r-tenant-creates-fenced@restored: tenant-reserved-metadata refused it
+ok   restore  r-tenant-adds-fence@restored: tenant-reserved-metadata refused it
+ok   restore  r-tenant-ssa-fence@restored: tenant-reserved-metadata refused it
+ok   restore  r-admin-fences@restored: exit 0
+ok   restore  r-tenant-changes-fence@restored: tenant-reserved-metadata refused it
+ok   restore  r-tenant-removes-fence@restored: tenant-reserved-metadata refused it
+ok   restore  r-tenant-strips-finalizer@restored: tenant-reserved-metadata refused it
+ok   context  g-a-drains-own-bucket@without-key-mapping: exit 0: '200\n200\n200\n200\n200\n429'
+ok   context  p-a-claim-phase@without-claim-binding-policy: exit 0: 'Pending'
+tenant attacks: PASS
+Deleting cluster "tenant-attack" ...
+Deleted nodes: ["tenant-attack-control-plane" "tenant-attack-worker2" "tenant-attack-worker"]

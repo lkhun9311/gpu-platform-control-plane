@@ -1,0 +1,12 @@
+{
+  "scheduled": 658,
+  "rows": 658,
+  "ok": 658,
+  "failed": 0,
+  "statuses": {
+    "200": 658
+  },
+  "dispositions": {
+    "completed": 658
+  }
+}

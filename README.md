@@ -1,5 +1,19 @@
 # gpu-platform-control-plane
 
+**A Kubernetes control plane that lets several teams share GPUs for serving LLMs and training models, with per-team quotas, rate limits and fault handling.**
+
+| Key result | Where it ran | Details |
+|---|---|---|
+| A gateway admission rule cut the premium tenant's TTFT p99 to 0.280 to 0.305 of the Off baseline's, on three traces | EKS, one A10G | [result](results/2026-10-21-holdcap-eks/README.md) |
+| A 2-GPU training job resumed from its checkpoint in 8 of 8 injected faults, ending with the reference run's parameters | EKS, three A10Gs | [result](results/2026-11-04-distributed-restart-eks/README.md) |
+| One noisy tenant made another's TTFT p99 23.0x slower on a shared engine (174 ms to 3,998 ms) | Rented A10G | [result](results/2026-10-01-noisy-neighbor/README.md) |
+
+Development and regression on kind; measurements on EKS and rented A10G GPUs.
+Every measured result, failures included: [results/INDEX.md](results/INDEX.md).
+
+<!-- Open WebUI capture goes here, after the next GPU run, with that run's real numbers only:
+![Open WebUI answering through the gateway](results/screens/open-webui.png) -->
+
 A Kubernetes control plane for serving LLM inference, and admitting training, on GPUs shared by several tenants.
 It deploys model servers (a pinned vLLM engine among them) behind a tenant-aware gateway, queues training jobs through Kueue, holds each tenant to a GPU quota and taints nodes that lose readiness or, opt-in, report a DCGM GPU fault.
 
@@ -9,14 +23,14 @@ The fuller record, including negative results and corrections, is [docs/19_PROJE
 
 ## What it does
 
-- **Quota.** A `GPUQuotaPolicy` sets an aggregate GPU ceiling per tenant.
+- **Quota.** A `GPUQuotaPolicy` sets an aggregate GPU ceiling per tenant; `spec.gpuClass` is recorded but not enforced per class.
   The controller syncs it into a namespace `ResourceQuota` for serving or a Kueue `ClusterQueue` for training, and supplies the gateway's rate limits.
 - **Serving.** An `InferenceDeployment` is reconciled into an owned Deployment and Service, or into a pinned vLLM engine with `spec.engine.vllm`.
   A tenant-aware gateway maps an API key to a tenant, applies that tenant's token bucket and routes by model.
   It runs in one of two profiles: one replica with in-memory buckets, where HoldCap admission can hold contenders back, or several replicas sharing buckets through Redis, with admission off.
 - **Training.** An `MLTrainingJob` becomes a queued `batch/v1` Job admitted through [Kueue](https://kueue.sigs.k8s.io/); this project does not reimplement a scheduler.
-  With `distributed.maxRestarts` set, a failed distributed job is stopped whole, and a new attempt starts only after the old Job, Pods and Workload are gone and every node that held a rank is Ready or fenced.
-- **Operations.** `NodeHealth` taints a node on lost readiness and, opt-in with `--gpu-fault-source=dcgm`, on DCGM-reported Xid 79 or ECC DBE faults; `--gpu-fault-evict-workloads` also moves the node's Kueue workloads off it.
+  With `distributed.maxRestarts` set, a failed distributed job is stopped whole, and a new attempt starts only after the old Job, Pods and Workload are gone and every node that held a rank is Ready or recorded as fenced: an operator or the runner records in an annotation that the machine is already off, and the controller trusts that record; it does not fence machines itself.
+- **Operations.** `NodeHealth` taints a node on lost readiness and, opt-in with `--gpu-fault-source=dcgm`, on DCGM-reported Xid 79 or ECC DBE faults; `--gpu-fault-evict-workloads` also deactivates the Kueue Workloads of Job-owned GPU Pods on it, reactivating ordinary ones later while restartable distributed jobs follow the restart handoff; a GPU Pod with no Job owner, or whose Job has no Kueue Workload, is reported and left running.
   A per-tenant boundary bundle (RBAC, default-deny NetworkPolicy, Pod Security baseline, LimitRange) is rendered from one template for GitOps onboarding.
   Prometheus rules, dashboards and a [runbook](docs/runbook/OPERATOR_RUNBOOK.md) cover serving, and a CI script verifies a release and restores the last known good spec.
 
@@ -45,9 +59,9 @@ Each row is a bounded experiment under the stated condition; its repetitions are
 | A 2-rank NCCL training job resumed from its checkpoint in 8 of 8 injected faults, each ending with the reference run's final parameters | EKS, three g5.xlarge with EFS, a 30-step test trainer; rank kill, DCGM fault and two kinds of instance termination, two cases each; revision `f8ae0f94` | [full stage](hack/distributed-restart-eks/2026-11-04-full/README.md) |
 | Xid 79 and ECC DBE faults were each detected, tainted and displaced 5 of 5 times; single-bit ECC and no fault stayed quiet 5 of 5 | Values injected into DCGM on a real A10G (kind on EC2), displaced onto a simulated GPU, both flags on; no hardware fault; a re-admission defect, since fixed, undid the first placement in 5 of run 2's 10 fault repetitions | [result](docs/superpowers/specs/2026-10-27-gpu-fault-reaction-design.md) |
 | Three gateway replicas admitted 64 requests with the shared Redis store and 192 with per-Pod buckets, against a one-bucket bound of 64.90 | One tenant at 60 req/min, burst 5, open loop at 10 req/s for 60 s, three repetitions; kind, CPU stub; one Redis Pod, no HA | [run 2](hack/gateway-shared-ratelimit/2026-11-22-run2/README.md) |
-| Planted bad candidates failed verification and were restored to the last known good spec; a failed candidate keeps the gate red | CI on kind, CPU stub; candidates at 2.5 s TTFT against a 1,000 ms bound, or never Ready; not vLLM deployment automation or GitOps rollback | [design and scope](hack/serving-release.md), [CI run](https://github.com/lkhun9311/gpu-platform-control-plane/actions/runs/45046898293) |
+| Planted bad candidates failed verification and were restored to the last known good spec; a failed candidate keeps the gate red | CI on kind, CPU stub; candidates whose stub delays the first content chunk 2.5 s against a 1,000 ms bound, or never Ready; not vLLM deployment automation or GitOps rollback | [design and scope](hack/serving-release.md), [CI run](https://github.com/lkhun9311/gpu-platform-control-plane/actions/runs/45046898293) |
 | 8 req/s passed the 50 s pilot window but not the 150 s saturation stage; $0.166 per 1M output tokens at 8 req/s, $1.16 to $1.19 at 12 req/s counting only requests within the 2,000 ms TTFT target | One g5.xlarge Spot A10G, vLLM v0.27.1, Qwen2.5-3B, 512 tokens in and 128 out, two sessions; not a maximum capacity. Cost is the Spot price recorded before launch ($0.5895/h) over the measured window, not a bill | [docs/17](docs/17_SERVING_RELEASE_AND_CAPACITY.md#capacity-overload-and-recovery-on-one-a10g-673), [cost](experiments/a10g-capacity/cost/REPORT.md) |
-| The per-tenant boundary bundle (RBAC, NetworkPolicy, Pod Security, ClusterQueue `namespaceSelector`) passed 23 of 23 lab checks | Throwaway kind cluster with Calico and stand-in Pods; real gateway and engine Pods, Kueue refusing another tenant's queue at run time, and EKS not exercised | [design](docs/superpowers/specs/2026-11-07-tenant-boundary-design.md) |
+| The per-tenant boundary bundle (RBAC, NetworkPolicy, Pod Security, ClusterQueue `namespaceSelector`) passed 23 of 23 lab checks; attacked on kind through the real gateway, controller-rendered CPU stub engines and a running Kueue, every attack was refused and every check failed with its protection removed (92 of 92 records) | Throwaway kind clusters with Calico; CPU stub engines; Kueue told to ignore CPU, memory and ephemeral storage, without which a bundled training namespace admits nothing; EKS not exercised | [design](docs/superpowers/specs/2026-11-07-tenant-boundary-design.md), [attacks](hack/tenant-boundary/2026-12-04-attacks/README.md) |
 
 Negative results, such as the KV-cache admission guard that missed its target and was declared invalid, are in the [project record](docs/19_PROJECT_RECORD.md#the-measurement-first) and [docs/11](docs/11_WHAT_THIS_MEASURED.md).
 

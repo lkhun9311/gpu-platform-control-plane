@@ -377,13 +377,20 @@ func TestServerSideApplicationsDiffServerSide(t *testing.T) {
 // The file replaces the ConfigMap's whole data value, which keeps the release's name, so the Deployment would not
 // roll on an edit; the Pod-template annotation is what rolls it, and only while it carries the file's hash.
 //
+// It also excludes cpu, memory and ephemeral-storage from Kueue's accounting.
+// The tenant bundle's LimitRange adds those requests to every Pod, and a ClusterQueue that covers only nvidia.com/gpu
+// refuses a workload that requests a resource it does not cover.
+//
 // Mutations that turn this red: comment the line out again, change any other line of the file, drop the generator,
-// or edit the file without updating the annotation.
+// drop one of the three excluded prefixes, or edit the file without updating the annotation.
 func TestTheKueueConfigurationPublishesClusterQueueResources(t *testing.T) {
 	const (
 		file     = "controller_manager_config.yaml"
 		released = "# enableClusterQueueResources: true\n"
 		enabled  = "  enableClusterQueueResources: true\n"
+		// The release's commented-out resources block and what this repository sets in its place.
+		releasedResources = "#resources:\n#  excludeResourcePrefixes: []\n"
+		excluded          = "resources:\n  excludeResourcePrefixes:\n  - cpu\n  - memory\n  - ephemeral-storage\n"
 	)
 	var release string
 	for _, obj := range objects(t, kueueDir+"/manifests.yaml") {
@@ -391,25 +398,42 @@ func TestTheKueueConfigurationPublishesClusterQueueResources(t *testing.T) {
 			release, _ = get(obj, "data", file).(string)
 		}
 	}
-	if strings.Count(release, released) != 1 {
-		t.Fatalf("the release's %s carries %q %d times, want once; the release changed and this file must follow it",
-			file, released, strings.Count(release, released))
+	for _, line := range []string{released, releasedResources} {
+		if strings.Count(release, line) != 1 {
+			t.Fatalf("the release's %s carries %q %d times, want once; the release changed and this file must follow it",
+				file, line, strings.Count(release, line))
+		}
 	}
 	ours := readRepoFile(t, kueueDir+"/"+file)
-	if want := strings.Replace(release, released, enabled, 1); ours != want {
-		t.Errorf("%s/%s differs from the release's configuration by more than enabling enableClusterQueueResources",
+	want := strings.Replace(release, released, enabled, 1)
+	want = strings.Replace(want, "#resources:\n#  excludeResourcePrefixes: []\n", excluded, 1)
+	// The comment this repository adds above the block says why; drop it before comparing with the release.
+	ours = strings.Replace(ours, "# Only nvidia.com/gpu is accounted.\n"+
+		"# The tenant bundle's LimitRange adds cpu, memory and ephemeral-storage requests to every Pod,\n"+
+		"# and a ClusterQueue that does not cover a requested resource refuses the workload.\n", "", 1)
+	if ours != want {
+		t.Errorf("%s/%s differs from the release's configuration by more than enabling enableClusterQueueResources and excluding cpu, memory and ephemeral-storage",
 			kueueDir, file)
 	}
+	ours = readRepoFile(t, kueueDir+"/"+file)
 	var cfg struct {
 		Metrics struct {
 			EnableClusterQueueResources bool `json:"enableClusterQueueResources"`
 		} `json:"metrics"`
+		Resources struct {
+			ExcludeResourcePrefixes []string `json:"excludeResourcePrefixes"`
+		} `json:"resources"`
 	}
 	if err := yaml.Unmarshal([]byte(ours), &cfg); err != nil {
 		t.Fatal(err)
 	}
 	if !cfg.Metrics.EnableClusterQueueResources {
 		t.Errorf("%s/%s does not set metrics.enableClusterQueueResources", kueueDir, file)
+	}
+	if got := cfg.Resources.ExcludeResourcePrefixes; !slices.Equal(got, []string{"cpu", "memory", "ephemeral-storage"}) {
+		t.Errorf("%s/%s resources.excludeResourcePrefixes is %v, want cpu, memory and ephemeral-storage, "+
+			"so a Pod with the tenant LimitRange's requests is admitted by a ClusterQueue that covers only nvidia.com/gpu",
+			kueueDir, file, got)
 	}
 
 	var kust struct {

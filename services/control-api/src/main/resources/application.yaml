@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: control-api
+  datasource:
+    url: ${CONTROL_API_DB_URL:jdbc:postgresql://localhost:5432/control_api}
+    username: ${CONTROL_API_DB_USER:control_api}
+    password: ${CONTROL_API_DB_PASSWORD:}
+    hikari:
+      # A database outage must fail a request quickly rather than hold it; the gateway never waits on this service.
+      connection-timeout: 3000
+      initialization-fail-timeout: -1
+  flyway:
+    locations: classpath:db/migration
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+
+control-api:
+  key-snapshot:
+    enabled: ${CONTROL_API_KEY_SNAPSHOT_ENABLED:false}
+    namespace: ${CONTROL_API_KEY_SNAPSHOT_NAMESPACE:gpu-platform-control-plane-system}
+    secret-name: ${CONTROL_API_KEY_SNAPSHOT_SECRET:gateway-api-keys}
+    resync: ${CONTROL_API_KEY_SNAPSHOT_RESYNC:15s}
+  usage:
+    pull-interval: ${CONTROL_API_USAGE_PULL_INTERVAL:5s}
+    page-size: 1000

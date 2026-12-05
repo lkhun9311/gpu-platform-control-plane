@@ -1,0 +1,25 @@
+# Two replicas, so a standby is already campaigning when the leader dies.
+- op: replace
+  path: /spec/replicas
+  value: 2
+# The drill build (hack/takeover-drill/Dockerfile), side-loaded into kind; the pin in config/manager is the shipped build.
+- op: replace
+  path: /spec/template/spec/containers/0/image
+  value: takeover-drill-manager:dev
+- op: add
+  path: /spec/template/spec/containers/0/imagePullPolicy
+  value: IfNotPresent
+# The failpoint fires only with this set, and records its fuse in the manager's own namespace under its Pod's name.
+- op: add
+  path: /spec/template/spec/containers/0/env
+  value:
+  - name: TAKEOVER_DRILL_FAILPOINTS
+    value: "on"
+  - name: POD_NAMESPACE
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.namespace
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name

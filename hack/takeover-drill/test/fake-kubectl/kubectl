@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# A kubectl that breaks the drill's reads on purpose, to prove the drill reports what it could not see as a failure.
+# Put first on PATH with REAL_KUBECTL set; anything a mode does not target passes through.
+#
+# FAKE_KUBECTL_MODE:
+#   drop-delete (default)  the owner's delete is dropped and every later read in the drill namespace is refused,
+#                          so a run can pass only by taking failed reads for an empty cluster
+#   transient-owner        the FAKE_N-th JSON read of each owner fails once, and every other read succeeds,
+#                          so a run can pass only by letting a later good read hide the failed one
+#   hang-owner             from the FAKE_N-th JSON read of each owner on, the read hangs and never answers,
+#                          so a wait can end at its deadline only if each request is bounded
+#   transient-standby      the FAKE_N-th list of the manager Pods fails once,
+#                          so the readiness gate before a run can pass only by letting a later good list hide it
+#   garbage-standby        the FAKE_N-th list of the manager Pods is the real answer followed by a broken document,
+#                          so the gate can pass only by reading the first document and ignoring jq's error
+#   hang-standby           from the FAKE_N-th list of the manager Pods on, the list hangs and never answers,
+#                          so the gate can end at its 180s only if each request is bounded
+set -u
+state=${FAKE_KUBECTL_STATE:?FAKE_KUBECTL_STATE names a directory for the state files}
+mode=${FAKE_KUBECTL_MODE:-drop-delete}
+args=" $* "
+owner_kinds='(mltrainingjob|inferencedeployment)'
+
+case $mode in
+  drop-delete)
+    if [[ $args == *" delete "* ]] && [[ $args =~ \ $owner_kinds\  ]]; then
+      touch "$state/broken"
+      echo "fake-kubectl: dropped: kubectl $*" >>"$state/log"
+      exit 0
+    fi
+    if [ -e "$state/broken" ] && [[ $args == *" get "* ]] && [[ $args == *" -n drill "* ]]; then
+      echo "fake-kubectl: refused: kubectl $*" >>"$state/log"
+      echo "The connection to the server 127.0.0.1:6443 was refused - did you specify the right host or port?" >&2
+      exit 1
+    fi
+    ;;
+  transient-owner | hang-owner)
+    if [[ $args =~ \ get\ $owner_kinds\ ([a-z0-9-]+)\ -o\ json\  ]]; then
+      name=${BASH_REMATCH[2]}
+      n=$(($(cat "$state/count-$name" 2>/dev/null || echo 0) + 1))
+      echo "$n" >"$state/count-$name"
+      if [ "$mode" = transient-owner ] && [ "$n" = "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: failed read $n of $name: kubectl $*" >>"$state/log"
+        echo "Error from server (InternalError): an error on the server (\"\") has prevented the request from succeeding" >&2
+        exit 1
+      fi
+      if [ "$mode" = hang-owner ] && [ "$n" -ge "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: hung read $n of $name at $(date -u +%T): kubectl $*" >>"$state/log"
+        # exec, so the process a timeout kills is the one holding the drill's pipe open.
+        exec sleep 3600
+      fi
+    fi
+    ;;
+  transient-standby | garbage-standby | hang-standby)
+    if [[ $args == *" get pods -l control-plane=controller-manager -o json "* ]]; then
+      n=$(($(cat "$state/count-standby" 2>/dev/null || echo 0) + 1))
+      echo "$n" >"$state/count-standby"
+      if [ "$mode" = transient-standby ] && [ "$n" = "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: failed list $n of manager pods: kubectl $*" >>"$state/log"
+        echo "Error from server (InternalError): an error on the server (\"\") has prevented the request from succeeding" >&2
+        exit 1
+      fi
+      if [ "$mode" = garbage-standby ] && [ "$n" = "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: garbage after list $n of manager pods: kubectl $*" >>"$state/log"
+        "$REAL_KUBECTL" "$@" || exit
+        echo '{"items": [trunc'
+        exit 0
+      fi
+      if [ "$mode" = hang-standby ] && [ "$n" -ge "${FAKE_N:-3}" ]; then
+        echo "fake-kubectl: hung list $n of manager pods at $(date -u +%T): kubectl $*" >>"$state/log"
+        exec sleep 3600
+      fi
+    fi
+    ;;
+  *) echo "fake-kubectl: unknown FAKE_KUBECTL_MODE $mode" >&2; exit 2 ;;
+esac
+exec "$REAL_KUBECTL" "$@"

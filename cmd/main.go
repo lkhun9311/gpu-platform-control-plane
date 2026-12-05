@@ -94,6 +94,10 @@ func main() {
 	flag.BoolVar(&provisionNodeHealth, "provision-nodehealth", false,
 		"Give every node that advertises nvidia.com/gpu a NodeHealth, so the fault path and the readiness quarantine "+
 			"reach it when it joins. Leave off where NodeHealths are written by hand or by a session runner.")
+	var enableKServeBackend bool
+	flag.BoolVar(&enableKServeBackend, "enable-kserve-backend", false,
+		"Render InferenceDeployments with spec.backend KServe as KServe InferenceServices. "+
+			"Needs KServe's CRDs on the cluster (docs/18_KSERVE_BACKEND.md pins the version); without the flag such deployments report KServeBackendDisabled.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -255,10 +259,19 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "workloadrun")
 		os.Exit(1)
 	}
+	// A missing KServe CRD is refused here by name, because a watch on it would otherwise stall the manager's start with no word of why.
+	if enableKServeBackend {
+		gvk := controller.InferenceServiceGVK
+		if _, err := mgr.GetRESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
+			setupLog.Error(err, "--enable-kserve-backend is set and the cluster does not serve KServe's InferenceService", "gvk", gvk.String())
+			os.Exit(1)
+		}
+	}
 	if err := (&controller.InferenceDeploymentReconciler{
-		Client:    tracing.Client(mgr.GetClient(), nil),
-		Scheme:    mgr.GetScheme(),
-		APIReader: mgr.GetAPIReader(),
+		Client:        tracing.Client(mgr.GetClient(), nil),
+		Scheme:        mgr.GetScheme(),
+		APIReader:     mgr.GetAPIReader(),
+		KServeEnabled: enableKServeBackend,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "inferencedeployment")
 		os.Exit(1)

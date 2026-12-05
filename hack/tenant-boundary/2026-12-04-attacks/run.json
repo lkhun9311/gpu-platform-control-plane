@@ -1,0 +1,22 @@
+{
+  "started": "2026-12-04T04:41:28Z",
+  "git_head": "60e6ef105eff852572fb00e84eb3934c0b5609ff",
+  "dirty_paths": 0,
+  "cluster": "tenant-attack",
+  "node_image": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5",
+  "cni": "calico",
+  "calico_version": "v3.33.0",
+  "calico_manifest_sha256": "2de8f47595fb9c41b3f47d7b767a1f8e72ecf84057af834738ff12689a234da5",
+  "probe_digest": "sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e",
+  "kueue": "v0.18.3",
+  "kueue_config_deviation": "resources.excludeResourcePrefixes [cpu, memory, ephemeral-storage]",
+  "runner_sha256": "b62bef895efc772d821e4969810043cfd347764d05d003bc99c7ff2ec99ce3da",
+  "scorer_sha256": "2795dc5ebd1e44f677c932352c567c2f1ed79b9dfb9f037a20bbe41460d04c7e",
+  "kind": "kind v0.33.0 go1.25.7 linux/amd64",
+  "kubectl": "Client Version: v1.36.3",
+  "images": {
+    "controller": "sha256:6b855cb97bd38d70ea6e205a2b26172f871590433edaffed9e97eeb0ac3e4ef9",
+    "gateway": "sha256:10f6056fcfff72dad00bd0fb0ba59e31aeb42bfc15363379ad5be66a79f13862",
+    "stub_engine": "sha256:32452b914728eba5cf6ca131e6c874a4c3aa58d908f126c404fe4ea15fe65b38"
+  }
+}
