@@ -66,6 +66,10 @@ type InferenceDeploymentReconciler struct {
 	// Nil falls back to the client, which only tests that drive Reconcile by hand do.
 	APIReader client.Reader
 
+	// KServeEnabled lets backend KServe render an InferenceService and watches what it renders.
+	// It needs KServe's CRDs on the cluster, so it is off unless the manager is started with --enable-kserve-backend.
+	KServeEnabled bool
+
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
 	Signals EngineSignalReader
 
@@ -91,6 +95,7 @@ func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=serving.kserve.io,resources=inferenceservices,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list
 
@@ -129,6 +134,11 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		if _, err := r.markDegraded(ctx, &infd, infdReasonServiceConflict, serviceConflictMessage); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Everything below renders the native Deployment, which a KServe-backed deployment never has.
+	if kserveBackend(&infd) {
+		return r.reconcileKServe(ctx, &infd, req, svcConflict)
 	}
 
 	if conflict, err := r.ownedConflict(ctx, r.Client, &infd, &appsv1.Deployment{}); err != nil {
@@ -518,6 +528,8 @@ func (r *InferenceDeploymentReconciler) markDegraded(ctx context.Context, infd *
 	desired := infd.Status.DeepCopy()
 	desired.Phase = infdPhaseDegraded
 	desired.ReadyReplicas = 0
+	// A refused KServe deployment may no longer own the predictor its last address named; native never sets one.
+	desired.URL = ""
 	desired.ObservedGeneration = infd.Generation
 	meta.SetStatusCondition(&desired.Conditions, metav1.Condition{
 		Type: infdCondAvailable, Status: metav1.ConditionFalse, Reason: reason, Message: msg, ObservedGeneration: infd.Generation,
@@ -581,14 +593,21 @@ func (r *InferenceDeploymentReconciler) ownedConflict(ctx context.Context, reade
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&platformv1.InferenceDeployment{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		// The queue label this controller writes comes from a GPUQuotaPolicy, so a policy change is a change
 		// to the Deployment — and nothing here was listening for one.
 		// For and the two Owns watches fire on the serving objects alone.
-		Watches(&platformv1.GPUQuotaPolicy{}, handler.EnqueueRequestsFromMapFunc(r.mapPolicyToInferenceDeployments)).
+		Watches(&platformv1.GPUQuotaPolicy{}, handler.EnqueueRequestsFromMapFunc(r.mapPolicyToInferenceDeployments))
+	// Only a manager started for KServe watches its kinds, because a watch on a kind the cluster lacks keeps the manager from starting.
+	if r.KServeEnabled {
+		b = b.Owns(newInferenceService()).
+			// KServe owns the predictor Deployment, so its replica counts reach this controller only through this watch.
+			Watches(&appsv1.Deployment{}, handler.EnqueueRequestsFromMapFunc(mapPredictorToInferenceDeployment))
+	}
+	return b.
 		Named("inferencedeployment").
 		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
 		Complete(tracing.Reconciler("inferencedeployment", r, nil))

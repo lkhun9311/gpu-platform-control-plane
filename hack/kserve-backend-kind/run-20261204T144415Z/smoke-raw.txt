@@ -1,0 +1,33 @@
+--- HTTP 200
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: [DONE]
+
+--- HTTP 200
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: [DONE]
+
+--- HTTP 200
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: {"model":"stub-kserve","choices":[{"delta":{"content":"x"}}]}
+
+data: [DONE]
+

@@ -1,0 +1,15 @@
+NAME                                                    MODEL         PHASE   READY   AGE
+inferencedeployment.platform.lkhun9311.github.io/stub   stub-kserve   Ready   1       3s
+
+NAME                                      URL                               READY   PREV   LATEST   PREVROLLEDOUTREVISION   LATESTREADYREVISION   AGE
+inferenceservice.serving.kserve.io/stub   http://stub-serving.example.com   True                                                                  3s
+
+NAME                             READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS         IMAGES                        SELECTOR
+deployment.apps/stub-predictor   1/1     1            1           3s    kserve-container   benchharness:kserve-backend   app=isvc.stub-predictor
+
+NAME                     TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE   SELECTOR
+service/stub             ClusterIP   10.96.111.32    <none>        8090/TCP   3s    app.kubernetes.io/instance=stub
+service/stub-predictor   ClusterIP   10.96.238.129   <none>        80/TCP     3s    app=isvc.stub-predictor
+
+NAME                                 READY   STATUS    RESTARTS   AGE   IP            NODE                                          NOMINATED NODE   READINESS GATES
+pod/stub-predictor-bbf65d6b6-6b77n   1/1     Running   0          3s    10.244.0.16   kserve-backend-144415-3428828-control-plane   <none>           <none>

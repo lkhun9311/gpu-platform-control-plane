@@ -90,6 +90,8 @@ var _ = BeforeSuite(func() {
 		CRDDirectoryPaths: []string{
 			filepath.Join("..", "..", "config", "crd", "bases"),
 			filepath.Join("..", "..", "config", "kueue-crds"),
+			// The KServe backend's specs write InferenceServices against KServe's own schema, at the pinned version.
+			filepath.Join("..", "..", "config", "kserve-crds"),
 		},
 		ErrorIfCRDPathMissing: true,
 	}
