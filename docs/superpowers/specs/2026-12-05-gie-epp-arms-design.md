@@ -110,14 +110,18 @@ the rows in that directory:
 
 | Run | Tooling commit | Cells | What it decides |
 |---|---|---|---|
-| `hack/gie-epp/runs/20261205T050253Z` | `d8ba3d7f` | C, B, A-LeastQueue, A-PrefixAffinity, and the B and C fail-open probes | A and B in full; SSE identity across all four arms; C's isolation and failure codes |
-| `hack/gie-epp/runs/20261205T060757Z` | `d285af5c` | C and its fail-open probes | C's per-request routing and probes, after the EnvoyFilter that keeps request IDs |
+| `hack/gie-epp/runs/20261205T050253Z` | `de66ce02` | C, B, A-LeastQueue, A-PrefixAffinity, and the B and C fail-open probes | A and B in full; SSE identity across all four arms; C's isolation and failure codes |
+| `hack/gie-epp/runs/20261205T060757Z` | `cac1c154` | C and its fail-open probes | C's per-request routing and probes, after the EnvoyFilter that keeps request IDs |
 
 In the first run the Istio gateway replaced every `X-Request-Id`, so C's per-request checks there are unverifiable,
 which is what the second run exists for.
 Two earlier runs stopped during setup (a missing namespace, then a Gateway that was never Programmed) and are not
-published; their fixes are `161ee24d` and `d8ba3d7f`.
+published; their fixes are `249ebc59` and `de66ce02`.
 `verdict.txt` in the first run is the scorer at its own tooling commit; `verdict-rescored.txt` is the one to read.
+Each run's `tooling-commit.txt` names the commit it ran before this branch was rewritten (`d8ba3d7f` and `d285af5c`).
+The rewrite only renamed `GATEWAY_API_SHA256` to `GATEWAY_CRDS_SHA256`, which a secret scan read as a key, so the
+commits in the table above are those two with that name changed, and the published `versions.env` copies carry the
+new name.
 
 Every replay sent the 485 requests of `shared-941`, and every one of them came back 200 with a terminated stream, in
 every cell.
