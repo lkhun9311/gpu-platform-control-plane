@@ -1,0 +1,400 @@
+No WEBUI_SECRET_KEY environment variable set, loading from file.
+Generating new WEBUI_SECRET_KEY...
+Loading WEBUI_SECRET_KEY from .webui_secret_key
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 7e5b5dc7342b
+INFO  [alembic.runtime.migration] Running upgrade 7e5b5dc7342b -> ca81bd47c050, Add config table.
+INFO  [alembic.runtime.migration] Running upgrade ca81bd47c050 -> c0fbf31ca0db, Update file table
+INFO  [alembic.runtime.migration] Running upgrade c0fbf31ca0db -> 6a39f3d8e55c, Add knowledge table
+Creating knowledge table
+Migrating data from document table to knowledge table
+INFO  [alembic.runtime.migration] Running upgrade 6a39f3d8e55c -> 242a2047eae0, Update chat table
+Converting 'chat' column to JSON
+Renaming 'chat' column to 'old_chat'
+Adding new 'chat' column of type JSON
+Dropping 'old_chat' column
+INFO  [alembic.runtime.migration] Running upgrade 242a2047eae0 -> 1af9b942657b, Migrate tags
+INFO  [alembic.runtime.migration] Running upgrade 1af9b942657b -> 3ab32c4b8f59, Update tags
+Primary Key: {'constrained_columns': ['id'], 'name': None}
+Unique Constraints: [{'name': 'uq_id_user_id', 'column_names': ['id', 'user_id']}]
+Indexes: []
+Creating new primary key with 'id' and 'user_id'.
+Dropping unique constraint: uq_id_user_id
+/usr/local/lib/python3.12/contextlib.py:144: SAWarning: Table '_alembic_tmp_tag' specifies columns 'id' as primary_key=True, not matching locally specified columns 'id', 'user_id'; setting the current primary key columns to 'id', 'user_id'. This warning may become an exception in a future release
+  next(self.gen)
+INFO  [alembic.runtime.migration] Running upgrade 3ab32c4b8f59 -> c69f45358db4, Add folder table
+INFO  [alembic.runtime.migration] Running upgrade c69f45358db4 -> c29facfe716b, Update file table path
+INFO  [alembic.runtime.migration] Running upgrade c29facfe716b -> af906e964978, Add feedback table
+INFO  [alembic.runtime.migration] Running upgrade af906e964978 -> 4ace53fd72c8, Update folder table and change DateTime to BigInteger for timestamp fields
+INFO  [alembic.runtime.migration] Running upgrade 4ace53fd72c8 -> 922e7a387820, Add group table
+INFO  [alembic.runtime.migration] Running upgrade 922e7a387820 -> 57c599a3cb57, Add channel table
+INFO  [alembic.runtime.migration] Running upgrade 57c599a3cb57 -> 7826ab40b532, Update file table
+INFO  [alembic.runtime.migration] Running upgrade 7826ab40b532 -> 3781e22d8b01, Update message & channel tables
+INFO  [alembic.runtime.migration] Running upgrade 3781e22d8b01 -> 9f0c9cd09105, Add note table
+INFO  [alembic.runtime.migration] Running upgrade 9f0c9cd09105 -> d31026856c01, Update folder table data
+INFO  [alembic.runtime.migration] Running upgrade d31026856c01 -> 018012973d35, Add indexes
+INFO  [alembic.runtime.migration] Running upgrade 018012973d35 -> 3af16a1c9fb6, update user table
+INFO  [alembic.runtime.migration] Running upgrade 3af16a1c9fb6 -> 38d63c18f30f, Add oauth_session table
+INFO  [alembic.runtime.migration] Running upgrade 38d63c18f30f -> a5c220713937, Add reply_to_id column to message
+INFO  [alembic.runtime.migration] Running upgrade a5c220713937 -> 37f288994c47, add_group_member_table
+[]
+INFO  [alembic.runtime.migration] Running upgrade 37f288994c47 -> 2f1211949ecc, Update messages and channel member table
+INFO  [alembic.runtime.migration] Running upgrade 2f1211949ecc -> b10670c03dd5, Update user table
+INFO  [alembic.runtime.migration] Running upgrade b10670c03dd5 -> 90ef40d4714e, Update channel and channel members table
+INFO  [alembic.runtime.migration] Running upgrade 90ef40d4714e -> 3e0e00844bb0, Add knowledge_file table
+INFO  [alembic.runtime.migration] Running upgrade 3e0e00844bb0 -> 6283dc0e4d8d, Add channel file table
+INFO  [alembic.runtime.migration] Running upgrade 6283dc0e4d8d -> 81cc2ce44d79, Update channel file and knowledge table
+INFO  [alembic.runtime.migration] Running upgrade 81cc2ce44d79 -> c440947495f3, Add chat_file table
+INFO  [alembic.runtime.migration] Running upgrade c440947495f3 -> 374d2f66af06, Add prompt history table
+INFO  [alembic.runtime.migration] Running upgrade 374d2f66af06 -> 8452d01d26d7, Add chat_message table
+INFO  [alembic.runtime.migration] Running upgrade 8452d01d26d7 -> f1e2d3c4b5a6, Add access_grant table
+INFO  [alembic.runtime.migration] Running upgrade f1e2d3c4b5a6 -> a1b2c3d4e5f6, Add skill table
+INFO  [alembic.runtime.migration] Running upgrade a1b2c3d4e5f6 -> b2c3d4e5f6a7, add scim column to user table
+INFO  [alembic.runtime.migration] Running upgrade b2c3d4e5f6a7 -> a3dd5bedd151, Add tasks and summary columns to chat table
+INFO  [alembic.runtime.migration] Running upgrade a3dd5bedd151 -> d4e5f6a7b8c9, add automation tables
+INFO  [alembic.runtime.migration] Running upgrade d4e5f6a7b8c9 -> b7c8d9e0f1a2, add last_read_at to chat
+INFO  [alembic.runtime.migration] Running upgrade b7c8d9e0f1a2 -> e1f2a3b4c5d6, Add is_pinned to note table
+INFO  [alembic.runtime.migration] Running upgrade e1f2a3b4c5d6 -> c1d2e3f4a5b6, Add shared_chat table and migrate existing shares
+INFO  [alembic.runtime.migration] Running upgrade c1d2e3f4a5b6 -> 56359461a091, add calendar tables
+INFO  [alembic.runtime.migration] Running upgrade 56359461a091 -> 4de81c2a3af1, add pinned_note table
+INFO  [alembic.runtime.migration] Running upgrade 4de81c2a3af1 -> a0b1c2d3e4f5, Add memory user_id index
+INFO  [alembic.runtime.migration] Running upgrade a0b1c2d3e4f5 -> 3c9b0ca343fd, add knowledge_directory table
+INFO  [alembic.runtime.migration] Running upgrade 3c9b0ca343fd -> 461111b60977, add missing primary keys to legacy peewee tables
+INFO  [alembic.runtime.migration] Running upgrade 461111b60977 -> 3ff2c63645b8, reshape config to per key rows
+INFO  [alembic.runtime.migration] Running upgrade 3ff2c63645b8 -> 4c5ce3d2f27f, add context summary to chat message
+INFO  [alembic.runtime.migration] Running upgrade 4c5ce3d2f27f -> 7b3f2a9c1d4e, add memory type
+INFO  [alembic.runtime.migration] Running upgrade 7b3f2a9c1d4e -> 42e2978c7933, add memory path and meta
+INFO  [alembic.runtime.migration] Running upgrade 42e2978c7933 -> 856c5b02fb54, add chat message meta
+INFO  [alembic.runtime.migration] Running upgrade 856c5b02fb54 -> 9a1b2c3d4e5f, add current_message_id to chat
+INFO  [alembic.runtime.migration] Running upgrade 9a1b2c3d4e5f -> c49178636c78, add chat variables
+INFO  [alembic.runtime.migration] Running upgrade c49178636c78 -> b0018471bbbe, add user variables
+INFO  [alembic.runtime.migration] Running upgrade b0018471bbbe -> 55f1302ac17c, Add memory (id, user_id) covering index
+INFO  [alembic.runtime.migration] Running upgrade 55f1302ac17c -> 959eaac8f909, add automation folder id
+INFO  [alembic.runtime.migration] Running upgrade 959eaac8f909 -> f0bd01a18a3d, add unique normalized user email index
+INFO  [alembic.runtime.migration] Running upgrade f0bd01a18a3d -> 1ce6ade7d93b, Add group_member user_id index
+INFO  [alembic.runtime.migration] Running upgrade 1ce6ade7d93b -> 6d09d1bf1f23, repair double encoded user oauth
+INFO  [alembic.runtime.migration] Running upgrade 6d09d1bf1f23 -> d4c1a8e37b62, add chat timer_at and chat list, unread and timer indexes
+INFO  [alembic.runtime.migration] Running upgrade d4c1a8e37b62 -> a7d3e9f2b641, add MFA state and account session stamps
+INFO  [alembic.runtime.migration] Running upgrade a7d3e9f2b641 -> b8e4f0a3c752, Add single-parent group hierarchy.
+INFO  [alembic.runtime.migration] Running upgrade b8e4f0a3c752 -> d6a8c3f912ab, Add immutable multi-file skill snapshots, preserving existing instruction bytes.
+INFO  [alembic.runtime.migration] Running upgrade d6a8c3f912ab -> e7b9d4a023bc, Add model configuration history and initialize Production versions.
+INFO  [alembic.runtime.migration] Running upgrade e7b9d4a023bc -> f8c0e5b134cd, Add Tool and Function history without executing or rewriting plugin source.
+INFO  [alembic.runtime.migration] Running upgrade f8c0e5b134cd -> b8f2c6d91a04, Add a PostgreSQL index for pending knowledge files.
+INFO  [alembic.runtime.migration] Running upgrade b8f2c6d91a04 -> c92da83b017f, Add apps.
+INFO  [alembic.runtime.migration] Running upgrade c92da83b017f -> 0bd252b206fb, add missing auth rows
+INFO  [alembic.runtime.migration] Running upgrade 0bd252b206fb -> c41f8d9e2a10, Add resource comments and reactions.
+INFO  [alembic.runtime.migration] Running upgrade c41f8d9e2a10 -> 6f8c2a91d4e7, Add a persistent enabled state to tools.
+INFO  [alembic.runtime.migration] Running upgrade 6f8c2a91d4e7 -> e42c8f710a36, Add persistent general inbox notifications.
+INFO  [alembic.runtime.migration] Running upgrade e42c8f710a36 -> 8bc7e5a902d1, Add renewable authentication sessions.
+INFO  [alembic.runtime.migration] Running upgrade 8bc7e5a902d1 -> 6a23bd107e54, Add private per-user chat working views.
+INFO  [alembic.runtime.migration] Running upgrade 6a23bd107e54 -> 9f6c2a8d1b43, Add indexes for channel message and reaction lookups.
+WARNI [open_webui.env] 
+
+WARNING: CORS_ALLOW_ORIGIN IS SET TO '*' - NOT RECOMMENDED FOR PRODUCTION DEPLOYMENTS.
+
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:300: SyntaxWarning: invalid escape sequence '\('
+  m = re.match('([su]([0-9]{1,2})p?) \(([0-9]{1,2}) bit\)$', token)
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:301: SyntaxWarning: invalid escape sequence '\('
+  m2 = re.match('([su]([0-9]{1,2})p?)( \(default\))?$', token)
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:310: SyntaxWarning: invalid escape sequence '\('
+  elif re.match('(flt)p?( \(default\))?$', token):
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:314: SyntaxWarning: invalid escape sequence '\('
+  elif re.match('(dbl)p?( \(default\))?$', token):
+/usr/local/lib/python3.12/site-packages/google/auth/transport/grpc.py:43: FutureWarning: grpcio < 1.83.0 does not support Post-Quantum Cryptography (PQC). Support for non-PQC environments is deprecated. In April 2027, google-auth will raise its minimum requirements to enforce grpcio >= 1.83.0. For more details on Google Cloud's post-quantum security migration, visit: https://cloud.google.com/security/resources/post-quantum-cryptography
+  warnings.warn(
+
+ ██████╗ ██████╗ ███████╗███╗   ██╗    ██╗    ██╗███████╗██████╗ ██╗   ██╗██╗
+██╔═══██╗██╔══██╗██╔════╝████╗  ██║    ██║    ██║██╔════╝██╔══██╗██║   ██║██║
+██║   ██║██████╔╝█████╗  ██╔██╗ ██║    ██║ █╗ ██║█████╗  ██████╔╝██║   ██║██║
+██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║    ██║███╗██║██╔══╝  ██╔══██╗██║   ██║██║
+╚██████╔╝██║     ███████╗██║ ╚████║    ╚███╔███╔╝███████╗██████╔╝╚██████╔╝██║
+ ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝     ╚══╝╚══╝ ╚══════╝╚═════╝  ╚═════╝ ╚═╝
+
+
+v0.13.4 - building the best AI user interface.
+Commit: 0666e59d26a4d056e0bacee41742486badd71cf8
+https://github.com/open-webui/open-webui
+
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-04 14:47:57.078 | INFO     | open_webui.utils.logger:start_logger:225 - GLOBAL_LOG_LEVEL: INFO
+2026-12-04 14:47:57.115 | INFO     | open_webui.models.config:seed_defaults:274 - Seeded 406 new config defaults
+2026-12-04 14:47:57.338 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/revision/main "HTTP/1.1 200 OK"
+2026-12-04 14:47:57.563 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41?recursive=true&expand=false "HTTP/1.1 200 OK"
+2026-12-04 14:47:57.769 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx "HTTP/1.1 302 Found"
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+2026-12-04 14:47:57.770 | WARNING  | huggingface_hub.utils._http:_warn_on_warning_headers:993 - Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+2026-12-04 14:47:57.780 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O1.onnx "HTTP/1.1 302 Found"
+2026-12-04 14:47:57.792 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/.gitattributes "HTTP/1.1 307 Temporary Redirect"
+2026-12-04 14:47:57.799 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/.gitattributes?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2F.gitattributes=&etag=%222bf99854609538f90af03c921c41a0cbde670b2f%22 "HTTP/1.1 200 OK"
+2026-12-04 14:47:57.811 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/.gitattributes?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2F.gitattributes=&etag=%222bf99854609538f90af03c921c41a0cbde670b2f%22 "HTTP/1.1 200 OK"
+2026-12-04 14:47:57.975 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/xet-read-token/1110a243fdf4706b3f48f1d95db1a4f5529b4d41 "HTTP/1.1 200 OK"
+2026-12-04 14:47:58.798 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_qint8_arm64.onnx "HTTP/1.1 302 Found"
+2026-12-04 14:47:58.809 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/data_config.json "HTTP/1.1 307 Temporary Redirect"
+2026-12-04 14:47:58.818 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/data_config.json?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fdata_config.json=&etag=%222e85f0eac205cf444bdf97ede4935603ca6a0416%22 "HTTP/1.1 200 OK"
+2026-12-04 14:47:58.828 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/data_config.json?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fdata_config.json=&etag=%222e85f0eac205cf444bdf97ede4935603ca6a0416%22 "HTTP/1.1 200 OK"
+2026-12-04 14:47:58.832 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O4.onnx "HTTP/1.1 302 Found"
+2026-12-04 14:47:58.841 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O3.onnx "HTTP/1.1 302 Found"
+2026-12-04 14:47:59.881 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O2.onnx "HTTP/1.1 302 Found"
+2026-12-04 14:48:16.142 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino/openvino_model.xml "HTTP/1.1 307 Temporary Redirect"
+2026-12-04 14:48:16.260 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model.xml=&etag=%225d24a16700f0198908929370f59330fb8d486b1b%22 "HTTP/1.1 200 OK"
+2026-12-04 14:48:16.306 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model.xml=&etag=%225d24a16700f0198908929370f59330fb8d486b1b%22 "HTTP/1.1 200 OK"
+2026-12-04 14:48:16.514 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino/openvino_model_qint8_quantized.xml "HTTP/1.1 307 Temporary Redirect"
+2026-12-04 14:48:16.536 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model_qint8_quantized.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model_qint8_quantized.xml=&etag=%227152d195a075cf3f3dc3c3d6308d845f88e0117f%22 "HTTP/1.1 200 OK"
+2026-12-04 14:48:16.560 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model_qint8_quantized.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model_qint8_quantized.xml=&etag=%227152d195a075cf3f3dc3c3d6308d845f88e0117f%22 "HTTP/1.1 200 OK"
+2026-12-04 14:48:38.851 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/train_script.py "HTTP/1.1 307 Temporary Redirect"
+2026-12-04 14:48:38.914 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/train_script.py?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Ftrain_script.py=&etag=%2282b47b6277499b8f17d139d0c651a6f961c06124%22 "HTTP/1.1 200 OK"
+2026-12-04 14:48:38.990 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/train_script.py?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Ftrain_script.py=&etag=%2282b47b6277499b8f17d139d0c651a6f961c06124%22 "HTTP/1.1 200 OK"
+Fetching 30 files:  23%|██▎       | 7/30 [00:00<00:00, 28.29it/s]Fetching 30 files:  33%|███▎      | 10/30 [00:17<00:44,  2.22s/it]Fetching 30 files:  43%|████▎     | 13/30 [00:18<00:26,  1.57s/it]Fetching 30 files:  50%|█████     | 15/30 [00:28<00:36,  2.43s/it]Fetching 30 files:  53%|█████▎    | 16/30 [00:31<00:33,  2.43s/it]Fetching 30 files:  63%|██████▎   | 19/30 [00:40<00:30,  2.74s/it]Fetching 30 files:  73%|███████▎  | 22/30 [00:41<00:14,  1.83s/it]Fetching 30 files:  80%|████████  | 24/30 [00:49<00:14,  2.39s/it]Fetching 30 files:  83%|████████▎ | 25/30 [00:50<00:10,  2.13s/it]Fetching 30 files:  87%|████████▋ | 26/30 [00:51<00:08,  2.05s/it]Fetching 30 files:  90%|█████████ | 27/30 [00:52<00:05,  1.78s/it]Fetching 30 files:  93%|█████████▎| 28/30 [00:54<00:03,  1.75s/it]Fetching 30 files:  97%|█████████▋| 29/30 [00:59<00:02,  2.63s/it]Fetching 30 files: 100%|██████████| 30/30 [01:09<00:00,  4.39s/it]Fetching 30 files: 100%|██████████| 30/30 [01:09<00:00,  2.30s/it]
+2026-12-04 14:49:06.602 | INFO     | sentence_transformers.base.model:_load_modules:992 - Loading SentenceTransformer model from /app/backend/data/cache/embedding/models/models--sentence-transformers--all-MiniLM-L6-v2/snapshots/1110a243fdf4706b3f48f1d95db1a4f5529b4d41.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 26204.86it/s]
+[1mBertModel LOAD REPORT[0m from: /app/backend/data/cache/embedding/models/models--sentence-transformers--all-MiniLM-L6-v2/snapshots/1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+Key                     | Status     |  | 
+------------------------+------------+--+-
+embeddings.position_ids | UNEXPECTED |  | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+2026-12-04 14:49:06.685 | INFO     | open_webui.main:lifespan:427 - Installing external dependencies of functions and tools...
+2026-12-04 14:49:06.688 | INFO     | open_webui.utils.plugin:install_frontmatter_requirements:460 - No requirements found in frontmatter.
+2026-12-04 14:49:06.692 | INFO     | open_webui.utils.automations:scheduler_worker_loop:80 - Scheduler worker started (timer poll interval: 1s, scheduler poll interval: 10s)
+2026-12-04 14:49:07.651 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36220 - "GET /api/config HTTP/1.1" 200
+2026-12-04 14:49:07.821 | INFO     | open_webui.models.auths:insert_new_auth:300 - insert_new_auth
+2026-12-04 14:49:07.831 | INFO     | open_webui.models.auths:authenticate_user:336 - authenticate_user: admin@localhost
+2026-12-04 14:49:08.001 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36230 - "POST /api/v1/auths/signin HTTP/1.1" 200
+2026-12-04 14:49:08.045 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36234 - "GET /openai/config HTTP/1.1" 200
+2026-12-04 14:49:08.051 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36248 - "POST /openai/config/update HTTP/1.1" 200
+2026-12-04 14:49:08.056 | INFO     | open_webui.utils.plugin:install_frontmatter_requirements:460 - No requirements found in frontmatter.
+2026-12-04 14:49:08.059 | INFO     | open_webui.utils.plugin:load_function_module_by_id:292 - Loaded module: function_gateway_diagnostics_0a3d6b73fdaf4bb29eefc0a74666b5bd
+2026-12-04 14:49:08.062 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36258 - "POST /api/v1/functions/create HTTP/1.1" 200
+2026-12-04 14:49:08.072 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36260 - "POST /api/v1/functions/id/gateway_diagnostics/toggle HTTP/1.1" 200
+2026-12-04 14:49:08.081 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36270 - "POST /api/v1/functions/id/gateway_diagnostics/toggle/global HTTP/1.1" 200
+2026-12-04 14:49:08.089 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36272 - "POST /api/v1/functions/id/gateway_diagnostics/valves/update HTTP/1.1" 200
+2026-12-04 14:49:08.095 | INFO     | open_webui.utils.plugin:install_frontmatter_requirements:460 - No requirements found in frontmatter.
+2026-12-04 14:49:08.097 | INFO     | open_webui.utils.plugin:load_function_module_by_id:292 - Loaded module: function_view_trace_15f2f7258b08445c97e0c358417fb0b5
+2026-12-04 14:49:08.099 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36278 - "POST /api/v1/functions/create HTTP/1.1" 200
+2026-12-04 14:49:08.108 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36288 - "POST /api/v1/functions/id/view_trace/toggle HTTP/1.1" 200
+2026-12-04 14:49:08.115 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36294 - "POST /api/v1/functions/id/view_trace/toggle/global HTTP/1.1" 200
+2026-12-04 14:49:08.121 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36304 - "POST /api/v1/functions/id/view_trace/valves/update HTTP/1.1" 200
+2026-12-04 14:49:08.128 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-04 14:49:08.137 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36312 - "GET /api/models HTTP/1.1" 200
+2026-12-04 14:49:08.179 | INFO     | open_webui.utils.session_pool:get_session:77 - Created shared aiohttp session pool (limit=unlimited, per_host=unlimited, dns_ttl=300)
+2026-12-04 14:49:10.277 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36322 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:10.287 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36332 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:10.295 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36346 - "GET /api/v1/chats/b0a0a3e8-e226-485e-8f8e-e86e61c1c3c5 HTTP/1.1" 200
+2026-12-04 14:49:11.158 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36354 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:11.164 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36368 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:11.170 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36376 - "GET /api/v1/chats/e7c45049-53ac-4bf0-b4c6-315d962c8f36 HTTP/1.1" 200
+2026-12-04 14:49:11.968 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:36386 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:11.975 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46462 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:11.981 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46478 - "GET /api/v1/chats/a7e5d972-b2c1-4d8d-939a-5f984af1ec6b HTTP/1.1" 200
+2026-12-04 14:49:12.274 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46504 - "GET /api/version HTTP/1.1" 200
+2026-12-04 14:49:12.275 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/channels/ HTTP/1.1" 401
+2026-12-04 14:49:12.276 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 401
+2026-12-04 14:49:12.276 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/v1/chats/pinned HTTP/1.1" 401
+2026-12-04 14:49:12.277 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/terminals/ HTTP/1.1" 401
+2026-12-04 14:49:12.278 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/tasks/chat/80951383-d0be-4bf5-89fb-716901dafc98 HTTP/1.1" 401
+2026-12-04 14:49:12.279 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/auths/ HTTP/1.1" 401
+2026-12-04 14:49:12.280 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/v1/auths/ HTTP/1.1" 401
+2026-12-04 14:49:12.282 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/auths/ HTTP/1.1" 401
+2026-12-04 14:49:12.283 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/v1/auths/ HTTP/1.1" 401
+2026-12-04 14:49:12.284 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/auths/ HTTP/1.1" 401
+2026-12-04 14:49:12.286 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 401
+2026-12-04 14:49:12.290 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/auths/ HTTP/1.1" 401
+2026-12-04 14:49:12.292 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "POST /api/v1/auths/signout HTTP/1.1" 200
+2026-12-04 14:49:12.383 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /static/favicon.png HTTP/1.1" 200
+2026-12-04 14:49:12.386 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-04 14:49:12.387 | INFO     | open_webui.models.auths:authenticate_user:336 - authenticate_user: admin@localhost
+2026-12-04 14:49:12.539 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/version HTTP/1.1" 200
+2026-12-04 14:49:12.540 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/chats/?page=1 HTTP/1.1" 401
+2026-12-04 14:49:12.540 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 401
+2026-12-04 14:49:12.559 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/version HTTP/1.1" 200
+2026-12-04 14:49:12.560 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/chats/?page=1 HTTP/1.1" 401
+2026-12-04 14:49:12.560 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 401
+2026-12-04 14:49:12.580 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "POST /api/v1/auths/signin HTTP/1.1" 200
+2026-12-04 14:49:12.599 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/config HTTP/1.1" 200
+2026-12-04 14:49:12.607 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "POST /api/v1/auths/update/timezone HTTP/1.1" 200
+2026-12-04 14:49:12.681 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-04 14:49:12.694 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/configs/banners HTTP/1.1" 200
+2026-12-04 14:49:12.697 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/users/user/settings HTTP/1.1" 200
+2026-12-04 14:49:12.698 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46504 - "GET /api/v1/users/a9db8e3f-17f1-40e2-b72a-396d9ebca47e/profile/image HTTP/1.1" 200
+2026-12-04 14:49:12.701 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/tools/ HTTP/1.1" 200
+2026-12-04 14:49:12.707 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46504 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-04 14:49:12.710 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46504 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-04 14:49:12.720 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/v1/notes/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.724 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/all/tags HTTP/1.1" 200
+2026-12-04 14:49:12.724 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.726 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.726 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-04 14:49:12.732 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/models HTTP/1.1" 200
+2026-12-04 14:49:12.754 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-04 14:49:12.756 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:12.759 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:12.779 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/80951383-d0be-4bf5-89fb-716901dafc98 HTTP/1.1" 401
+2026-12-04 14:49:12.779 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /static/apple-touch-icon.png HTTP/1.1" 200
+2026-12-04 14:49:12.783 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.784 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46536 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.791 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46522 - "GET /api/v1/chats/80951383-d0be-4bf5-89fb-716901dafc98 HTTP/1.1" 401
+2026-12-04 14:49:12.792 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.793 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/auths/ HTTP/1.1" 200
+2026-12-04 14:49:12.794 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.795 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46482 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:12.798 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/auths/ HTTP/1.1" 200
+2026-12-04 14:49:12.799 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46568 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.803 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46582 - "GET /api/v1/chats/d5a4c84a-d2ac-4232-b4e4-aabc114afd08 HTTP/1.1" 200
+2026-12-04 14:49:12.814 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:12.818 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:12.821 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 200
+2026-12-04 14:49:12.867 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.868 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.875 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.878 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.881 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.886 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:12.887 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.891 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:12.908 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:12.910 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:13.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.302 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.306 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.308 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46586 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:13.311 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.317 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46604 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.323 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:13.326 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:13.326 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46608 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:13.342 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.343 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.347 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.350 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.365 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:13.366 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:13.810 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.817 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.821 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.823 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46614 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:13.828 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.831 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46616 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.848 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46628 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:13.851 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:13.851 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:13.856 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46636 - "GET /api/v1/chats/fb69b23a-71a2-42a2-9b70-f7be82e554ee HTTP/1.1" 200
+2026-12-04 14:49:13.877 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.883 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.887 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.893 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.898 | WARNING  | open_webui.events:publish_model_provider_request_failed:1323 - Upstream openai-compatible request failed: HTTP 429 (rate_limited) url=http://127.0.0.1:18080/v1 model=qwen2.5-3b-instruct code=rate_limited message=Too Many Requests
+2026-12-04 14:49:13.899 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Too Many Requests
+2026-12-04 14:49:13.919 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:13.920 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:13.921 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46642 - "POST /api/chat/completions HTTP/1.1" 429
+2026-12-04 14:49:13.946 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.951 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.956 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:13.964 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:13.968 | WARNING  | open_webui.events:publish_model_provider_request_failed:1323 - Upstream openai-compatible request failed: HTTP 429 (rate_limited) url=http://127.0.0.1:18080/v1 model=qwen2.5-3b-instruct code=rate_limited message=Too Many Requests
+2026-12-04 14:49:13.968 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Too Many Requests
+2026-12-04 14:49:13.986 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:13.988 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46646 - "POST /api/chat/completions HTTP/1.1" 429
+2026-12-04 14:49:13.988 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:15.553 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:15.559 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:15.563 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:15.568 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46592 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-04 14:49:15.569 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:15.581 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46648 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:15.588 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:15.590 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:15.592 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46656 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:16.605 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /_app/version.json HTTP/1.1" 200
+2026-12-04 14:49:18.655 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:18.660 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:18.665 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:18.671 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:18.676 | WARNING  | open_webui.events:publish_model_provider_request_failed:1323 - Upstream openai-compatible request failed: HTTP 401 (authentication_failed) url=http://127.0.0.1:18080/v1 model=qwen2.5-3b-instruct code=unauthorized message=Unauthorized
+2026-12-04 14:49:18.676 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Unauthorized
+2026-12-04 14:49:18.693 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:18.695 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46668 - "POST /api/chat/completions HTTP/1.1" 401
+2026-12-04 14:49:18.696 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:21.737 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37422 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:21.742 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37446 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:21.748 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37458 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:21.755 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:21.758 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46520 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:21.760 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37462 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:21.762 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-04 14:49:21.766 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:21.767 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37466 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:21.774 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37468 - "GET /api/v1/chats/41a8effc-1c13-402e-9c8c-c12b3b9966b6 HTTP/1.1" 200
+2026-12-04 14:49:21.778 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46560 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-04 14:49:21.778 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46506 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-04 14:49:22.028 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37476 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:22.032 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37484 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:22.034 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37492 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:22.037 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37508 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:22.040 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37520 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:22.043 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37524 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:22.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37534 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:22.300 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37542 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:22.303 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37544 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:22.306 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37552 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:22.308 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37568 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:22.311 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37584 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:22.565 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37594 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:22.568 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37610 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:22.571 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37616 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:22.574 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37620 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:22.577 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37632 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:22.579 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37646 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:22.833 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37662 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:22.836 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37674 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:22.839 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37688 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:22.841 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37698 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:22.844 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37706 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:22.847 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37720 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:23.100 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37732 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:23.103 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37748 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:23.106 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37754 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:23.108 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37756 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:23.110 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37766 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:23.113 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37778 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:23.367 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37792 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:23.370 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37796 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:23.373 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37800 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:23.375 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37814 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:23.378 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37830 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:23.380 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37834 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:23.634 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37850 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:23.637 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37866 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:23.640 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37874 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:23.642 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37886 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:23.645 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37892 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:23.647 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37908 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:23.902 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37912 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:23.905 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37922 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:23.908 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37934 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:23.910 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37938 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:23.912 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37954 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:23.915 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37966 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:24.169 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37970 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:24.172 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37980 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:24.175 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37982 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:24.178 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37984 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:24.181 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38000 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:24.183 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38010 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:24.438 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38022 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:24.441 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38026 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:24.443 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38032 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:24.446 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38038 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:24.448 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38042 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:24.451 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38048 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:24.705 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38050 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-04 14:49:24.708 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38060 - "GET /api/v1/chats/eb5f6e0c-c8c1-45b5-a0be-f6683c002c96 HTTP/1.1" 200
+2026-12-04 14:49:24.710 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38066 - "GET /api/v1/chats/3a27ce8b-9676-4562-b791-fcc6e713f944 HTTP/1.1" 200
+2026-12-04 14:49:24.713 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38080 - "GET /api/v1/chats/7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79 HTTP/1.1" 200
+2026-12-04 14:49:24.715 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38086 - "GET /api/v1/chats/2bacaa86-f977-4fe4-8bc5-b302e100a777 HTTP/1.1" 200
+2026-12-04 14:49:24.718 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:38096 - "GET /api/v1/chats/3ad7210f-e090-4eb5-b293-07f71ad18a9c HTTP/1.1" 200
+2026-12-04 14:49:26.046 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>
+2026-12-04 14:49:26.054 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:37430 - "POST /api/chat/completions HTTP/1.1" 400

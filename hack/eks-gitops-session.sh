@@ -42,7 +42,10 @@
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
-#   PREFIX_MAX_PRICE  with STUDY=prefixroute, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
+#                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
+#                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 350, and a passing Triton runtime check
+#   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
 #   TRAIN             set to `ddp` to buy two g5.xlarge in the `gpu` group and run the multi-Pod DDP arms on them with
@@ -83,7 +86,7 @@ export PATH="$HOME/.local/bin:$PWD/bin:$PATH"
 . hack/lib/phase-supervisor.sh || exit 1
 # STUDY=prefixroute buys GPUs too and ends them through train_down, whose scale-down is a paid phase (bare review of
 # a1c84414).
-if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute ]]; then
+if [[ -n "${TRAIN:-}" || "${STUDY:-}" == prefixroute || "${STUDY:-}" == gpucase ]]; then
   phase_supervisor_enter bash "$self" "$@" || {
     echo "FATAL: TRAIN=${TRAIN:-} STUDY=${STUDY:-} cannot bound its paid phases, so nothing is bought" >&2
     exit 1
@@ -189,7 +192,13 @@ case "$STUDY" in
   prefixroute)
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 12 * 1500 + WAIT_GPU_GONE + 300))
     ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute)" ;;
+  # The GPU case on the same two cards: node join, plugin, setup, the engines' first start, four routing cells of
+  # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the cards' release (RELEASE_BUDGET, 300 s), Triton (TRITON_BUDGET, 4,800 s)
+  # and the scale-down.
+  gpucase)
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + WAIT_GPU_GONE + 300))
+    ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase)" ;;
 esac
 if [[ "$SERVE" == yes ]]; then
   # The build, the baseline and the destroy are measured at 25 minutes for the whole 2026-09-25 cycle; an hour
@@ -373,21 +382,48 @@ esac
 # --- STUDY=prefixroute: what must hold before anything is built -------------------------------------------
 PREFIX_MAX_PRICE="${PREFIX_MAX_PRICE:-1.40}"
 PREFIX_NODES=2
-if [[ "$STUDY" == prefixroute ]]; then
-  [[ -z "$SERVE$TRAIN" ]] || die "STUDY=prefixroute with SERVE or TRAIN would buy GPUs in two groups under one deadline; run one"
+if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
+  [[ -z "$SERVE$TRAIN" ]] || die "STUDY=$STUDY with SERVE or TRAIN would buy GPUs in two groups under one deadline; run one"
   # The node gates are the training session's, tested by hack/test/check-train-session-lib.sh.
   # shellcheck source=hack/lib/train-session.sh
   . hack/lib/train-session.sh
   if ((TTL_MINUTES * 60 < PREFIX_GPU_BUDGET + 3600)); then
-    die "STUDY=prefixroute needs TTL_MINUTES of at least $(((PREFIX_GPU_BUDGET + 3600 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+    die "STUDY=$STUDY needs TTL_MINUTES of at least $(((PREFIX_GPU_BUDGET + 3600 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+  fi
+  # The Triton phase starts the frontend that only a runtime check has shown to import, so no card is bought without a
+  # passing record of that check for the image triton.sh pins.
+  if [[ "$STUDY" == gpucase ]]; then
+    # The watchdog's destroy runs on this machine with this credential, so one that expires first leaves the cluster and
+    # its NAT gateway billing with only the AWS-side GPU deadline to stop the cards.
+    # shellcheck source=hack/lib/restart-session.sh
+    . hack/lib/restart-session.sh
+    why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=gpucase: $why"
+    log "$why"
+    TRITON_CHECK_FILE="${TRITON_CHECK_FILE:-hack/prefix-route/2026-12-04-gpu-case/triton-frontend-runtime.txt}"
+    # The pin is the one the paid phase runs, and the check script must test that same image.
+    triton_pin="$(grep -o '^TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton.sh 2>/dev/null | head -1 || true)"
+    triton_pin="${triton_pin#TRITON_IMAGE=nvcr.io/nvidia/}"
+    [[ -n "$triton_pin" ]] || die "STUDY=gpucase cannot read TRITON_IMAGE from hack/eks-serve/gpu-case/triton.sh"
+    grep -qF "$triton_pin" hack/eks-serve/gpu-case/triton-frontend-check.sh 2>/dev/null ||
+      die "STUDY=gpucase: triton-frontend-check.sh does not test $triton_pin, the image triton.sh runs"
+    if ! grep -qx 'result: PASS' "$TRITON_CHECK_FILE" 2>/dev/null || ! grep -qF "$triton_pin" "$TRITON_CHECK_FILE"; then
+      die "STUDY=gpucase needs a passing Triton runtime check of $triton_pin in $TRITON_CHECK_FILE (hack/eks-serve/gpu-case/triton-frontend-check.sh)"
+    fi
   fi
   why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
   log "$why"
   # Passed to every apply and destroy of the cluster root, the watchdog's included, so each plans the same groups.
   TF_TRAIN_VARS="-var=gpu_node_instance_type=$TRAIN_INSTANCE_TYPE -var=gpu_max_nodes=$PREFIX_NODES"
+  # The GPU case is bought on Spot only (the owner's rule for paid GPU runs): an unavailable or reclaimed card stops it,
+  # and nothing falls back to On-Demand.
+  if [[ "$STUDY" == gpucase ]]; then
+    TF_TRAIN_VARS="$TF_TRAIN_VARS -var=gpu_capacity_type=SPOT"
+  fi
 fi
+# The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
+GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute ]]; then
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1213,14 +1249,23 @@ fi
 # It buys the two nodes with the training session's gates and releases them through train_down, whose group is gpu.
 prefix_run() {
   local why vcpu left_min gpu_min ids
-  why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$PREFIX_MAX_PRICE")" || { bad "P1: $why"; return 1; }
+  # The GPU case is bought on Spot only, so its price gate reads the Spot price in every zone instead of On-Demand.
+  if [[ "$STUDY" == gpucase ]]; then
+    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$GPUCASE_MAX_SPOT")" || { bad "P1: $why"; return 1; }
+  else
+    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$PREFIX_MAX_PRICE")" || { bad "P1: $why"; return 1; }
+  fi
   ok "P1: $why"
   mkdir -p "$EXDIR/prefix-route-study"
   printf '%s\n' "$why" >"$EXDIR/prefix-route-study/price.txt"
   vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$TRAIN_INSTANCE_TYPE" \
     --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
   [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || { bad "P2: could not read $TRAIN_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"; return 1; }
-  why="$(train_quota_gate "$REGION" $((vcpu * PREFIX_NODES)))" || { bad "P2: $why"; return 1; }
+  if [[ "$STUDY" == gpucase ]]; then
+    why="$(train_spot_quota_gate "$REGION" $((vcpu * PREFIX_NODES)))" || { bad "P2: $why"; return 1; }
+  else
+    why="$(train_quota_gate "$REGION" $((vcpu * PREFIX_NODES)))" || { bad "P2: $why"; return 1; }
+  fi
   ok "P2: $why"
   # P4: the collector runs on a CPU node and was the first thing run 1 of 2026-10-28 could not start, after two GPUs had
   # been bought; whether a CPU node has room for it is known before any GPU is, so it is asked here.
@@ -1267,6 +1312,10 @@ print(f"the collector requests {need}m: {report}")
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${PREFIX_GPU_BUDGET}s the study may take; raise TTL_MINUTES"
     return 1
   fi
+  # The GPU case's cap is $25 in all, so its cards stop at their budget plus five minutes rather than at the watchdog.
+  if [[ "$STUDY" == gpucase ]]; then
+    gpu_min=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
+  fi
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
@@ -1303,7 +1352,25 @@ print(f"the collector requests {need}m: {report}")
   }
   awk '{print $2}' <<<"$ids" >>"$GPU_INSTANCES_FILE"
   ok "P3: $(paste -sd';' <<<"$ids")"
-  log "study: prefixroute, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
+  log "study: $STUDY, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
+  # The GPU case buys exactly what the prefix study buys and differs only in what runs on the two nodes.
+  if [[ "$STUDY" == gpucase ]]; then
+    if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
+      bash hack/eks-serve/gpu-case/run.sh >>"$EXDIR/session.log" 2>&1; then
+      ok "gpu case: $(head -1 "$EXDIR/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict file')"
+    else
+      bad "gpu case stopped: $(cat "$EXDIR/gpu-case/STOPPED" 2>/dev/null || echo 'no reason recorded'); what was written is kept"
+    fi
+    # A reclaimed Spot card is reported as such, whatever the case's own verdict said, and is never replaced on-demand.
+    local reclaimed
+    reclaimed="$(aws ec2 describe-instances --region "$REGION" --instance-ids $(sort -u "$GPU_INSTANCES_FILE") \
+      --query 'Reservations[].Instances[?StateReason.Code==`Server.SpotInstanceTermination`].InstanceId' --output text 2>&1)"
+    printf '%s\n' "$reclaimed" >"$EXDIR/gpu-case/spot-interruptions.txt"
+    if [[ -n "${reclaimed//[[:space:]]/}" ]]; then
+      bad "gpu case: Spot reclaimed $reclaimed during the run; the case is not complete and was not retried"
+    fi
+    return 0
+  fi
   if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
     hack/eks-serve/prefix-route-study/run.sh >>"$EXDIR/session.log" 2>&1; then
     ok "study: all twelve cells ran; $(head -1 "$EXDIR/prefix-route-study/verdict.txt" 2>/dev/null || echo 'no verdict file')"
@@ -1312,7 +1379,7 @@ print(f"the collector requests {need}m: {report}")
   fi
 }
 
-if [[ "$STUDY" == prefixroute ]]; then
+if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # train_down iterates the training collectors, which this mode never starts.
   DDP_COLLECTORS=()
   trap 'train_down' EXIT

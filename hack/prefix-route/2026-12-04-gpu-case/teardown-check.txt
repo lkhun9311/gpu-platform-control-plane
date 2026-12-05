@@ -1,0 +1,9 @@
+2026-12-04T12:16:19Z
+eks clusters: 0
+ec2 instances not terminated: 0
+nat gateways available or pending: 0
+load balancers (v2): 0
+classic load balancers: 0
+ebs volumes: 0
+elastic ips: 0
+autoscaling groups: 0

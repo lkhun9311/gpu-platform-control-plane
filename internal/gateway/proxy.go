@@ -101,7 +101,17 @@ type RequestMeta struct {
 	CallerPriority bool
 	// BodyBytes is the length of the buffered body, which a held request keeps for as long as it waits.
 	BodyBytes int64
+	// Correlation is the body's CorrelationField string, or "" when it is absent or not a string.
+	// Only diagnostics read it, so a bad one refuses nothing.
+	Correlation string
+	// HasCorrelation says the body carried CorrelationField at all, whatever its value, so the gateway strips it before the engine.
+	HasCorrelation bool
 }
+
+// CorrelationField is the body field a caller that cannot set headers, such as an Open WebUI filter, names its request by.
+// It is the gateway's own field and never reaches the engine.
+// The OpenAI "user" field was not reused for it: the gateway forwards "user", and an engine or a provider behind it may attribute end users by it.
+const CorrelationField = "gpuaas_correlation_id"
 
 // chatMessage is one entry in messages, keyed exactly as the body spells it.
 //
@@ -189,6 +199,10 @@ func readRequestMeta(r *http.Request, profile bool) (func() (io.ReadCloser, erro
 	_, callerPriority := keys["priority"]
 	meta := RequestMeta{Model: model, Stream: string(keys["stream"]) == "true", Choices: requestedChoices(keys["n"]), CallerPriority: callerPriority,
 		BodyBytes: int64(len(buf))}
+	if raw, ok := keys[CorrelationField]; ok {
+		meta.HasCorrelation = true
+		_ = json.Unmarshal(raw, &meta.Correlation)
+	}
 	var totalChars int
 	for _, m := range messages {
 		content := m["content"]

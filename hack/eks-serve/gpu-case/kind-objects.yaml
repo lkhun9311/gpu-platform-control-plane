@@ -1,0 +1,123 @@
+# The rehearsal's tenants and engines, rendered by rehearse-owui-kind.sh (__NS__, __MODEL__, __TAG__).
+# team-a has room to stream; team-b's bucket refills one request a minute, so its third quick request is refused with 429.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  name: team-a
+spec:
+  tenant: team-a
+  targetNamespace: __NS__
+  gpuClass: a10g
+  limits:
+    gpuCount: 2
+  rateLimit:
+    requestsPerMinute: 600
+    burst: 50
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  name: team-b
+spec:
+  tenant: team-b
+  targetNamespace: __NS__
+  gpuClass: a10g
+  limits:
+    gpuCount: 2
+  rateLimit:
+    requestsPerMinute: 1
+    burst: 2
+---
+# The operator does not run here, so each InferenceDeployment is a routing record for a Service this file owns.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-a
+  namespace: __NS__
+  annotations:
+    platform.lkhun9311.github.io/route-to-unowned-service: "true"
+spec:
+  model:
+    name: __MODEL__
+    storageUri: stub://rehearsal
+  image: benchharness:__TAG__
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  routing:
+    policy: PrefixAffinity
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-b
+  namespace: __NS__
+  annotations:
+    platform.lkhun9311.github.io/route-to-unowned-service: "true"
+spec:
+  model:
+    name: __MODEL__
+    storageUri: stub://rehearsal
+  image: benchharness:__TAG__
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  routing:
+    policy: PrefixAffinity
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qwen-a
+  namespace: __NS__
+spec:
+  selector: {app: stub-qwen-a}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qwen-b
+  namespace: __NS__
+spec:
+  selector: {app: stub-qwen-b}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+# The stub streams 40 ms apart after a 150 ms first token, so a 200-token reply lasts about 8 s and can be cut mid-stream.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stub-qwen-a
+  namespace: __NS__
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: stub-qwen-a}}
+  template:
+    metadata: {labels: {app: stub-qwen-a}}
+    spec:
+      containers:
+      - name: engine
+        image: benchharness:__TAG__
+        imagePullPolicy: IfNotPresent
+        args: ["--port=8000", "--model=__MODEL__", "--metrics", "--tokens-from-request", "--ttft-ms=150", "--itl-ms=40",
+               "--enable-prefix-caching", "--stub-prefill-us-per-token=100", "--stub-finish-reasons"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stub-qwen-b
+  namespace: __NS__
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: stub-qwen-b}}
+  template:
+    metadata: {labels: {app: stub-qwen-b}}
+    spec:
+      containers:
+      - name: engine
+        image: benchharness:__TAG__
+        imagePullPolicy: IfNotPresent
+        args: ["--port=8000", "--model=__MODEL__", "--metrics", "--tokens-from-request", "--ttft-ms=150", "--itl-ms=40",
+               "--enable-prefix-caching", "--stub-prefill-us-per-token=100", "--stub-finish-reasons"]

@@ -13,3 +13,5 @@
 13-only-schedule ok+left|no
 14-only-logs ok+left|no
 15-only-efs ok+left|no
+16-only-spot ok+left|no
+17-only-elbclassic ok+left|no

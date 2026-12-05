@@ -1,0 +1,29 @@
+block | arm | n | compulsory misses | p99 ms | rows at or above p99 | of them compulsory | p99 of warm rows ms | p99 of compulsory rows ms
+shared-941 | RoundRobin | 485 | 77 | 2159.1 | 5 | 0 | 2159.1 | 2063.7
+shared-941 | LeastQueue | 485 | 77 | 2279.5 | 5 | 1 | 2202.8 | 2961.1
+shared-941 | PrefixAffinity | 485 | 77 | 1314.4 | 5 | 5 | 1007.8 | 1965.7
+shared-942 | RoundRobin | 482 | 77 | 2577.0 | 5 | 4 | 1781.7 | 3130.7
+shared-942 | LeastQueue | 482 | 77 | 3129.2 | 5 | 5 | 1997.9 | 4041.5
+shared-942 | PrefixAffinity | 482 | 77 | 3139.0 | 5 | 5 | 1115.0 | 4033.4
+shared-943 | RoundRobin | 521 | 77 | 2012.1 | 6 | 2 | 1993.2 | 2300.7
+shared-943 | LeastQueue | 521 | 77 | 2044.0 | 6 | 2 | 2008.5 | 2289.7
+shared-943 | PrefixAffinity | 521 | 77 | 1655.7 | 6 | 6 | 968.1 | 2292.9
+
+Compulsory misses under PrefixAffinity are routed by its no-match rule, least queue.
+block | compulsory rows where PrefixAffinity and LeastQueue chose the same backend | mean |TTFT difference| on them ms
+shared-941 | 41 of 77 | 128.9
+shared-942 | 45 of 77 | 85.5
+shared-943 | 41 of 77 | 46.8
+
+shared-941: the rows setting each arm's p99 (index, offset s, TTFT ms, compulsory, backend)
+  RoundRobin: 200@263.8s=2335/qwen-a, 199@263.2s=2329/qwen-b, 403@515.4s=2321/qwen-b, 401@514.0s=2258/qwen-b, 399@512.8s=2159/qwen-b
+  LeastQueue: 56@78.8s=2961*/qwen-a, 439@545.1s=2350/qwen-a, 440@545.2s=2348/qwen-a, 204@265.2s=2337/qwen-a, 200@263.8s=2280/qwen-a
+  PrefixAffinity: 58@79.2s=1966*/qwen-b, 53@76.0s=1961*/qwen-a, 38@61.7s=1726*/qwen-b, 18@32.7s=1563*/qwen-b, 56@78.8s=1314*/qwen-a
+shared-942: the rows setting each arm's p99 (index, offset s, TTFT ms, compulsory, backend)
+  RoundRobin: 6@3.9s=3131*/qwen-a, 12@8.1s=2850*/qwen-a, 13@8.8s=2753*/qwen-b, 58@64.1s=2595/qwen-a, 7@4.6s=2577*/qwen-b
+  LeastQueue: 13@8.8s=4042*/qwen-b, 17@12.1s=3520*/qwen-a, 12@8.1s=3409*/qwen-b, 16@11.1s=3165*/qwen-a, 6@3.9s=3129*/qwen-a
+  PrefixAffinity: 13@8.8s=4033*/qwen-b, 17@12.1s=3519*/qwen-a, 12@8.1s=3405*/qwen-b, 16@11.1s=3167*/qwen-a, 6@3.9s=3139*/qwen-a
+shared-943: the rows setting each arm's p99 (index, offset s, TTFT ms, compulsory, backend)
+  RoundRobin: 469@530.0s=2380/qwen-b, 17@21.5s=2301*/qwen-b, 391@444.5s=2284/qwen-b, 35@42.2s=2200*/qwen-b, 312@367.0s=2144/qwen-a, 277@326.4s=2012/qwen-b
+  LeastQueue: 469@530.0s=2375/qwen-b, 17@21.5s=2290*/qwen-b, 77@92.0s=2222/qwen-a, 35@42.2s=2183*/qwen-b, 312@367.0s=2151/qwen-a, 330@378.2s=2044/qwen-a
+  PrefixAffinity: 17@21.5s=2293*/qwen-b, 23@28.4s=1968*/qwen-a, 18@22.2s=1796*/qwen-a, 46@59.5s=1762*/qwen-b, 10@16.5s=1662*/qwen-a, 48@60.9s=1656*/qwen-b

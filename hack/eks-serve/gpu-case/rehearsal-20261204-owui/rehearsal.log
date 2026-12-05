@@ -1,0 +1,236 @@
+14:47:02  images
+docker build -t gateway:gpucase -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 DONE 0.0s
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.4s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#5 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 12.74kB done
+#7 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway cmd/gateway/main.go
+#10 CACHED
+
+#11 [builder 4/7] COPY go.sum go.sum
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 CACHED
+
+#13 [builder 5/7] RUN go mod download
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:f4cf67765824b9fdc6e898b9eafc7c73f314fec1ef456b07ff5651d2eae18316 done
+#15 exporting config sha256:ba446587340077094172a166b281c875742f2cc4e01e10c0949b33c486efb545 done
+#15 exporting attestation manifest sha256:044e710b1f076e07b4b52150a5c8a03b6f9c8ed45bee1ab220304b740b7e93bd
+#15 exporting attestation manifest sha256:044e710b1f076e07b4b52150a5c8a03b6f9c8ed45bee1ab220304b740b7e93bd 0.1s done
+#15 exporting manifest list sha256:6ff4db5d084ccd9e0be2f9d826f4844b285581aace9bd7e1bb5839e9c7f33bb2 0.0s done
+#15 naming to docker.io/library/gateway:gpucase done
+#15 unpacking to docker.io/library/gateway:gpucase done
+#15 DONE 0.1s
+docker build -t benchharness:gpucase -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#7 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 12.74kB done
+#5 DONE 0.0s
+
+#8 [builder 3/7] COPY go.mod go.mod
+#8 CACHED
+
+#9 [builder 4/7] COPY go.sum go.sum
+#9 CACHED
+
+#10 [builder 6/7] COPY . .
+#10 CACHED
+
+#11 [builder 5/7] RUN go mod download
+#11 CACHED
+
+#12 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#12 CACHED
+
+#13 [builder 2/7] WORKDIR /workspace
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:791203073550ecb4010d768580e5f99a3d084f4c2434042d84917d9460adf38f done
+#15 exporting config sha256:d48ac680dd5b61e9d1dd24feb7dd44d233d212dd48e3d5b2d4f91f6262a115b3 done
+#15 exporting attestation manifest sha256:93c9ab1034435024ad5ddbba23de245d728a1799455571d846fe9d9872c985e6 0.1s done
+#15 exporting manifest list sha256:df870590dd716d56afa6489e5d4ce98a118f3b6f3e441a809f9379ac8b19be05
+#15 exporting manifest list sha256:df870590dd716d56afa6489e5d4ce98a118f3b6f3e441a809f9379ac8b19be05 0.0s done
+#15 naming to docker.io/library/benchharness:gpucase done
+#15 unpacking to docker.io/library/benchharness:gpucase done
+#15 DONE 0.1s
+14:47:03  cluster
+Creating cluster "gpucase" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-gpucase"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-gpucase
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
+gpucase-control-plane
+Image: "gateway:gpucase" with ID "sha256:6ff4db5d084ccd9e0be2f9d826f4844b285581aace9bd7e1bb5839e9c7f33bb2" not yet present on node "gpucase-control-plane", loading...
+Image: "benchharness:gpucase" with ID "sha256:df870590dd716d56afa6489e5d4ce98a118f3b6f3e441a809f9379ac8b19be05" not yet present on node "gpucase-control-plane", loading...
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/serving created
+14:47:16  gateway, two tenants, two stub engines
+namespace/gpu-platform-control-plane-system created
+secret/gateway-api-keys created
+serviceaccount/gateway created
+role.rbac.authorization.k8s.io/gateway-secret-reader created
+clusterrole.rbac.authorization.k8s.io/gateway-role created
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding created
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding created
+service/gateway created
+deployment.apps/gateway created
+deployment.apps/gateway image updated
+deployment.apps/gateway patched
+gpuquotapolicy.platform.lkhun9311.github.io/team-a created
+gpuquotapolicy.platform.lkhun9311.github.io/team-b created
+inferencedeployment.platform.lkhun9311.github.io/qwen-a created
+inferencedeployment.platform.lkhun9311.github.io/qwen-b created
+service/qwen-a created
+service/qwen-b created
+deployment.apps/stub-qwen-a created
+deployment.apps/stub-qwen-b created
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+deployment "stub-qwen-a" successfully rolled out
+deployment "stub-qwen-b" successfully rolled out
+Forwarding from 127.0.0.1:18080 -> 8080
+Forwarding from 127.0.0.1:18081 -> 8081
+Forwarding from [::1]:18080 -> 8080
+Forwarding from [::1]:18081 -> 8081
+Handling connection for 18081
+Handling connection for 18081
+14:47:42  Open WebUI, unmodified, against the gateway as both tenants
+Error response from daemon: No such container: gpucase-owui
+Error response from daemon: get gpucase-owui: no such volume
+b2aa130e2a3c3f9ded1e6bb6c39f2cdbdfd60f25f38dfd30e37d2de7f92704ed
+14:49:07  scenarios
+PASS  admin session: HTTP 200
+PASS  two gateway connections, one per tenant key: HTTP 200
+PASS  function gateway_diagnostics installed: HTTP 200 
+PASS  function gateway_diagnostics toggle: HTTP 200
+PASS  function gateway_diagnostics toggle/global: HTTP 200
+PASS  function gateway_diagnostics valves set: HTTP 200 
+PASS  function view_trace installed: HTTP 200 
+PASS  function view_trace toggle: HTTP 200
+PASS  function view_trace toggle/global: HTTP 200
+PASS  function view_trace valves set: HTTP 200 
+PASS  both tenant models listed: ['team-a.qwen2.5-3b-instruct', 'team-b.qwen2.5-3b-instruct']
+Handling connection for 18080
+Handling connection for 18080
+PASS  team-a chat answered through Open WebUI and the gateway: HTTP 200, done True, error none
+Handling connection for 18080
+PASS  the filter's correlation id reached the gateway: HTTP 200 {'requestId': '0b63021720615b606f7d551123b6c044', 'correlation': 'owui-092cc4d2-4a80-4c47-b6dc-b9377437702c', 'tenant': 'team-a', 'status': 200, 'routingPolicy': 'PrefixAffinity', 'backend': 'serving/qwen-a', 'routingReason': 'prefix_none', 'routingMatch': '0/0', 'routingLoad': '0/0', 'admissionWaitMs': 0.039, 'firstContentMs': 164.764, 'endedUnixNanos': 1796395750242398621}
+PASS  the diagnostics card is on the stored reply: card True, 535 chars
+PASS  the card never labels gateway timing TTFT: no TTFT label
+Handling connection for 18080
+Handling connection for 18080
+Handling connection for 18080
+Handling connection for 18080
+Handling connection for 18080
+Handling connection for 18080
+PASS  a repeated long prefix is routed by prefix match after its first request: [{'backend': 'serving/qwen-b', 'reason': 'prefix_none', 'match': '0/9', 'chat_id': 'e7c45049-53ac-4bf0-b4c6-315d962c8f36'}, {'backend': 'serving/qwen-b', 'reason': 'prefix_match', 'match': '9/9', 'chat_id': 'a7e5d972-b2c1-4d8d-939a-5f984af1ec6b'}, {'backend': 'serving/qwen-b', 'reason': 'prefix_match', 'match': '9/9', 'chat_id': 'd5a4c84a-d2ac-4232-b4e4-aabc114afd08'}]
+Handling connection for 18080
+Handling connection for 18080
+Handling connection for 18080
+Handling connection for 18080
+PASS  team-b is refused with 429 once past its limit: [{'http': 200, 'done': True, 'error': '', 'chat_id': '3ad7210f-e090-4eb5-b293-07f71ad18a9c'}, {'http': 200, 'done': True, 'error': '', 'chat_id': 'fb69b23a-71a2-42a2-9b70-f7be82e554ee'}, {'http': 429, 'done': False, 'error': '{"error":{"code":"rate_limited","message":"Too Many Requests"}}', 'chat_id': None}, {'http': 429, 'done': False, 'error': '{"error":{"code":"rate_limited","message":"Too Many Requests"}}', 'chat_id': None}]
+PASS  team-a keeps streaming meanwhile: {'http': 200, 'done': True, 'error': '', 'chat_id': '7ca02a53-c91a-4f9c-9c9d-5f2e4dbfad79'}
+PASS  team-a key removed from the gateway's key Secret: removed
+PASS  a chat with the revoked key is refused with 401: {'http': 401, 'error': '{"error":{"code":"unauthorized","message":"Unauthorized"}}', 'chat_id': None}
+PASS  team-a key restored: restored
+Handling connection for 18081
+Handling connection for 18081
+Handling connection for 18080
+PASS  the reply Open WebUI stored is cut short: 0 chars stored, done None, error {"detail":"Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>"}
+PASS  the gateway records it cut short by its upstream: counter +1.0, record upstream_aborted
+23 of 23 checks passed
+14:49:28  every scenario check passed
+14:49:28  KEEP=1: leaving gpucase and gpucase-owui up
+Handling connection for 18080
+Handling connection for 18080
