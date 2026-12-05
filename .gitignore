@@ -27,6 +27,8 @@ docs/superpowers/*
 !/docs/process/
 !/docs/process/*.md
 !/infra/**/README.md
+# The control API's README holds its measured results and how they were measured.
+!/services/control-api/README.md
 !/hack/m6-kind-e2e.md
 !/hack/m1-m4-kind-e2e.md
 !/hack/ledger-first-projection.md

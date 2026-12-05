@@ -1,0 +1,41 @@
+name: Control API
+
+on:
+  push:
+    paths:
+      - .github/workflows/control-api.yml
+      - services/control-api/**
+  pull_request:
+    paths:
+      - .github/workflows/control-api.yml
+      - services/control-api/**
+
+permissions: {}
+
+# A newer push to the same ref makes the older run's result moot, so it stops and frees the runner.
+concurrency:
+  group: control-api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    permissions:
+      contents: read
+    name: Gradle test (Testcontainers Postgres)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The OpenAPI test compares the served spec with the committed openapi.json, so an API change without the file fails here.
+      - name: Test
+        working-directory: services/control-api
+        run: ./gradlew test --console=plain

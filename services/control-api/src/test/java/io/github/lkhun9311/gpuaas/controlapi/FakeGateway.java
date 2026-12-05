@@ -1,0 +1,160 @@
+package io.github.lkhun9311.gpuaas.controlapi;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
+import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * A gateway metrics port serving /usage/records and /usage from an in-memory ledger, with the same cursor and window
+ * semantics as internal/usage.
+ */
+public final class FakeGateway implements AutoCloseable {
+
+    static final String TOKEN = "usage-token";
+
+    private final HttpServer server;
+    private final ObjectMapper json = new ObjectMapper();
+    private final List<GatewayLedger.Row> rows = new ArrayList<>();
+    private String ledgerId = UUID.randomUUID().toString();
+    final AtomicInteger pageRequests = new AtomicInteger();
+    /** When set, every page is served with its rows reversed and each row twice, as a misbehaving reader might see. */
+    volatile boolean scramble;
+    /** When not negative, page requests past this many are answered 503, as a gateway dying mid-pull would. */
+    volatile int failAfterPages = -1;
+
+    public FakeGateway() {
+        try {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        server.createContext("/usage/records", ex -> {
+            if (!("Bearer " + TOKEN).equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+                ex.sendResponseHeaders(401, -1);
+                ex.close();
+                return;
+            }
+            if (pageRequests.incrementAndGet() > failAfterPages && failAfterPages >= 0) {
+                ex.sendResponseHeaders(503, -1);
+                ex.close();
+                return;
+            }
+            Map<String, String> q = query(ex.getRequestURI());
+            long after = Long.parseLong(q.getOrDefault("after", "0"));
+            int limit = Integer.parseInt(q.getOrDefault("limit", "500"));
+            GatewayLedger.Page page;
+            synchronized (this) {
+                List<GatewayLedger.Row> out = new ArrayList<>();
+                for (GatewayLedger.Row r : rows) {
+                    if (r.seq() > after && out.size() < limit) {
+                        out.add(r);
+                    }
+                }
+                if (scramble) {
+                    List<GatewayLedger.Row> s = new ArrayList<>();
+                    for (int i = out.size() - 1; i >= 0; i--) {
+                        s.add(out.get(i));
+                        s.add(out.get(i));
+                    }
+                    out = s;
+                }
+                page = new GatewayLedger.Page(ledgerId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq(), out);
+            }
+            send(ex, json.writeValueAsBytes(page));
+        });
+        server.createContext("/usage", ex -> {
+            Map<String, String> q = query(ex.getRequestURI());
+            OffsetDateTime from = OffsetDateTime.parse(q.get("from"));
+            OffsetDateTime to = OffsetDateTime.parse(q.get("to"));
+            Map<String, long[]> t = new HashMap<>();
+            synchronized (this) {
+                for (GatewayLedger.Row r : rows) {
+                    OffsetDateTime e = OffsetDateTime.parse(r.endedAt());
+                    if (!e.isBefore(from) && e.isBefore(to)) {
+                        long[] a = t.computeIfAbsent(r.tenant(), k -> new long[3]);
+                        a[0]++;
+                        a[1] += r.inputTokens();
+                        a[2] += r.outputTokens();
+                    }
+                }
+            }
+            List<GatewayLedger.TenantTotals> out = new ArrayList<>();
+            t.forEach((k, a) -> out.add(new GatewayLedger.TenantTotals(k, a[0], a[1], a[2])));
+            send(ex, json.writeValueAsBytes(new GatewayLedger.Report(0, out)));
+        });
+        server.start();
+    }
+
+    /** Appends a completed request the way the gateway's recorder would, with the next rowid. */
+    public synchronized GatewayLedger.Row add(String tenant, long in, long out, OffsetDateTime endedAt) {
+        long seq = rows.isEmpty() ? 1 : rows.get(rows.size() - 1).seq() + 1;
+        GatewayLedger.Row r = new GatewayLedger.Row(seq, UUID.randomUUID().toString(), "rid-" + seq, tenant, "m", 200,
+                "completed", "", "engine_final", in, out, 0, null, "", endedAt.minusSeconds(1).toString(),
+                endedAt.toString());
+        rows.add(r);
+        return r;
+    }
+
+    /** Replaces the ledger file: a new identity, and rows numbered from 1 again. */
+    public synchronized void replaceLedger(List<GatewayLedger.Row> keep) {
+        ledgerId = UUID.randomUUID().toString();
+        rows.clear();
+        long seq = 1;
+        for (GatewayLedger.Row r : keep) {
+            rows.add(new GatewayLedger.Row(seq++, r.entryId(), r.requestId(), r.tenant(), r.model(), r.status(),
+                    r.outcome(), r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(), r.contentEvents(),
+                    r.costUSD(), r.priceSource(), r.startedAt(), r.endedAt()));
+        }
+    }
+
+    public ControlApiProperties.Source source(String name, Path dir) {
+        try {
+            Path token = dir.resolve(name + ".token");
+            Files.writeString(token, TOKEN + "\n");
+            return new ControlApiProperties.Source(name, "http://127.0.0.1:" + server.getAddress().getPort(),
+                    token.toString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+    }
+
+    private static void send(com.sun.net.httpserver.HttpExchange ex, byte[] body) throws IOException {
+        ex.getResponseHeaders().add("Content-Type", "application/json");
+        ex.sendResponseHeaders(200, body.length);
+        ex.getResponseBody().write(body);
+        ex.close();
+    }
+
+    private static Map<String, String> query(URI uri) {
+        Map<String, String> q = new HashMap<>();
+        if (uri.getRawQuery() == null) {
+            return q;
+        }
+        for (String kv : uri.getRawQuery().split("&")) {
+            int i = kv.indexOf('=');
+            q.put(java.net.URLDecoder.decode(kv.substring(0, i), StandardCharsets.UTF_8),
+                    java.net.URLDecoder.decode(kv.substring(i + 1), StandardCharsets.UTF_8));
+        }
+        return q;
+    }
+}
