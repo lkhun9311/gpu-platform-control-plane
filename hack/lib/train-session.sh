@@ -12,6 +12,66 @@
 
 # The account quota "Running On-Demand G and VT instances", in vCPU.
 TRAIN_GPU_QUOTA_CODE="L-DB2E81BA"
+# The account quota "All G and VT Spot Instance Requests", in vCPU, which the GPU case's Spot nodes count against.
+TRAIN_GPU_SPOT_QUOTA_CODE="L-3819A6DF"
+
+# train_spot_price_gate REGION TYPE CEILING: the highest current Spot price of TYPE over the zones that offer it.
+# The highest, because a managed node group places its nodes in any of the cluster's zones and the session cannot pick.
+train_spot_price_gate() {
+  local region="$1" itype="$2" ceiling="$3" raw
+  raw="$(aws ec2 describe-spot-price-history --region "$region" --instance-types "$itype" \
+    --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output json 2>&1)" || {
+    echo "could not read the $itype Spot price in $region: ${raw:0:300}"
+    return 1
+  }
+  python3 -c '
+import json, sys
+itype, ceiling = sys.argv[1], float(sys.argv[2])
+try:
+    rows = json.loads(sys.stdin.read())
+except Exception as exc:
+    sys.exit(f"the Spot price answer does not parse: {exc}")
+prices = {}
+for zone, price in rows:
+    prices[zone] = max(prices.get(zone, 0.0), float(price))
+if not prices or min(prices.values()) <= 0:
+    sys.exit(f"no positive {itype} Spot price was listed: {rows}")
+top = max(prices.values())
+listed = ", ".join(f"{z} ${p:.4f}" for z, p in sorted(prices.items()))
+if top > ceiling:
+    sys.exit(f"{itype} Spot is ${top:.4f} an hour in the dearest zone, over the ceiling ${ceiling:.2f} ({listed})")
+print(f"{itype} Spot at most ${top:.4f} an hour over every zone, ceiling ${ceiling:.2f} ({listed})")
+' "$itype" "$ceiling" <<<"$raw" 2>&1
+}
+
+# train_spot_quota_gate REGION ADD: the Spot G and VT quota holds ADD more vCPU beside every Spot G or VT instance running.
+train_spot_quota_gate() {
+  local region="$1" add="$2" quota raw
+  quota="$(aws service-quotas get-service-quota --region "$region" --service-code ec2 --quota-code "$TRAIN_GPU_SPOT_QUOTA_CODE" \
+    --query Quota.Value --output text 2>&1)" || {
+    echo "could not read quota $TRAIN_GPU_SPOT_QUOTA_CODE: ${quota:0:300}"
+    return 1
+  }
+  raw="$(aws ec2 describe-instances --region "$region" --filters Name=instance-state-name,Values=pending,running \
+    --query 'Reservations[].Instances[].[InstanceType,InstanceLifecycle,CpuOptions.CoreCount,CpuOptions.ThreadsPerCore]' \
+    --output json 2>&1)" || {
+    echo "could not list running instances: ${raw:0:300}"
+    return 1
+  }
+  python3 -c '
+import json, sys
+try:
+    quota, add = float(sys.argv[1]), int(sys.argv[2])
+    rows = json.loads(sys.stdin.read())
+except Exception as exc:
+    sys.exit(f"the quota or the instance list does not parse: {exc}")
+used = sum((c or 0) * (t or 1) for itype, life, c, t in rows if life == "spot" and (itype.startswith("g") or itype.startswith("vt")))
+if used + add > quota:
+    sys.exit(f"the Spot G and VT quota is {quota:g} vCPU, {used} in use, and {add} more are needed")
+print(f"the Spot G and VT quota is {quota:g} vCPU, {used} in use, {add} more fit")
+' "$quota" "$add" <<<"$raw" 2>&1
+}
 # Seconds between polls; the test sets 0.
 TRAIN_POLL="${TRAIN_POLL:-15}"
 

@@ -44,7 +44,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions, and TTL_MINUTES of at least 350, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 350, and a passing Triton runtime check
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
@@ -408,7 +408,14 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   log "$why"
   # Passed to every apply and destroy of the cluster root, the watchdog's included, so each plans the same groups.
   TF_TRAIN_VARS="-var=gpu_node_instance_type=$TRAIN_INSTANCE_TYPE -var=gpu_max_nodes=$PREFIX_NODES"
+  # The GPU case is bought on Spot only (the owner's rule for paid GPU runs): an unavailable or reclaimed card stops it,
+  # and nothing falls back to On-Demand.
+  if [[ "$STUDY" == gpucase ]]; then
+    TF_TRAIN_VARS="$TF_TRAIN_VARS -var=gpu_capacity_type=SPOT"
+  fi
 fi
+# The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
+GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 
 if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
@@ -1236,14 +1243,23 @@ fi
 # It buys the two nodes with the training session's gates and releases them through train_down, whose group is gpu.
 prefix_run() {
   local why vcpu left_min gpu_min ids
-  why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$PREFIX_MAX_PRICE")" || { bad "P1: $why"; return 1; }
+  # The GPU case is bought on Spot only, so its price gate reads the Spot price in every zone instead of On-Demand.
+  if [[ "$STUDY" == gpucase ]]; then
+    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$GPUCASE_MAX_SPOT")" || { bad "P1: $why"; return 1; }
+  else
+    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$PREFIX_MAX_PRICE")" || { bad "P1: $why"; return 1; }
+  fi
   ok "P1: $why"
   mkdir -p "$EXDIR/prefix-route-study"
   printf '%s\n' "$why" >"$EXDIR/prefix-route-study/price.txt"
   vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$TRAIN_INSTANCE_TYPE" \
     --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
   [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || { bad "P2: could not read $TRAIN_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"; return 1; }
-  why="$(train_quota_gate "$REGION" $((vcpu * PREFIX_NODES)))" || { bad "P2: $why"; return 1; }
+  if [[ "$STUDY" == gpucase ]]; then
+    why="$(train_spot_quota_gate "$REGION" $((vcpu * PREFIX_NODES)))" || { bad "P2: $why"; return 1; }
+  else
+    why="$(train_quota_gate "$REGION" $((vcpu * PREFIX_NODES)))" || { bad "P2: $why"; return 1; }
+  fi
   ok "P2: $why"
   # P4: the collector runs on a CPU node and was the first thing run 1 of 2026-10-28 could not start, after two GPUs had
   # been bought; whether a CPU node has room for it is known before any GPU is, so it is asked here.
@@ -1338,6 +1354,14 @@ print(f"the collector requests {need}m: {report}")
       ok "gpu case: $(head -1 "$EXDIR/gpu-case/verdict.txt" 2>/dev/null || echo 'no verdict file')"
     else
       bad "gpu case stopped: $(cat "$EXDIR/gpu-case/STOPPED" 2>/dev/null || echo 'no reason recorded'); what was written is kept"
+    fi
+    # A reclaimed Spot card is reported as such, whatever the case's own verdict said, and is never replaced on-demand.
+    local reclaimed
+    reclaimed="$(aws ec2 describe-instances --region "$REGION" --instance-ids $(sort -u "$GPU_INSTANCES_FILE") \
+      --query 'Reservations[].Instances[?StateReason.Code==`Server.SpotInstanceTermination`].InstanceId' --output text 2>&1)"
+    printf '%s\n' "$reclaimed" >"$EXDIR/gpu-case/spot-interruptions.txt"
+    if [[ -n "${reclaimed//[[:space:]]/}" ]]; then
+      bad "gpu case: Spot reclaimed $reclaimed during the run; the case is not complete and was not retried"
     fi
     return 0
   fi
