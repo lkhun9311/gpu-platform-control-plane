@@ -43,9 +43,9 @@ def http(method, url, body=None, token=None, timeout=120):
         return e.code, e.read().decode(errors="replace")
 
 
-def kubectl(*args):
+def kubectl(*args, timeout=120):
     return subprocess.run(["kubectl", "--context", os.environ["CONTEXT"], "--request-timeout=30s", *args],
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, timeout=timeout)
 
 
 def metric(metrics_url, name, labels=""):
@@ -254,13 +254,19 @@ def main():
     record["killed"] = {"http": code, "chars": len(m.get("content") or ""), "error": error_text(m), "cut_short_delta": after - before,
                         "gateway_record": e, "chat_id": m.get("chat_id")}
     record["killed"]["done"] = m.get("done")
-    # A complete reply of 300 tokens cannot be stored shorter, so a shorter one is the client seeing the cut.
-    check("the reply Open WebUI stored is cut short", len(m.get("content") or "") < 300,
+    # The client saw the cut when Open WebUI stored the reply as failed or unfinished; characters cannot say it, since
+    # max_tokens bounds tokens and a cut reply can already hold more characters than that.
+    check("the reply Open WebUI stored is cut short", bool(m.get("error")) or not m.get("done"),
           f"{record['killed']['chars']} chars stored, done {m.get('done')}, error {record['killed']['error'] or 'none'}")
     check("the gateway records it cut short by its upstream", after - before >= 1 and e.get("cutShort") == "upstream_aborted",
           f"counter +{after - before}, record {e.get('cutShort')}")
-    kubectl("-n", os.environ["NS"], "wait", "--for=condition=Ready", "pod", "-l", os.environ.get("KILL_SELECTOR", "app in (stub-qwen-a,stub-qwen-b)"),
-            "--timeout=" + os.environ.get("ENGINE_READY_TIMEOUT", "120s"))
+    ready_s = int(os.environ.get("ENGINE_READY_TIMEOUT", "120s").rstrip("s"))
+    try:
+        r = kubectl("-n", os.environ["NS"], "wait", "--for=condition=Ready", "pod", "-l",
+                    os.environ.get("KILL_SELECTOR", "app in (stub-qwen-a,stub-qwen-b)"), f"--timeout={ready_s}s", timeout=ready_s + 30)
+        record["killed"]["engines_back"] = r.returncode == 0
+    except subprocess.TimeoutExpired:
+        record["killed"]["engines_back"] = False
 
     with open(os.path.join(a.out, "scenarios.json"), "w") as f:
         json.dump(record, f, indent=2)

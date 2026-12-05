@@ -117,9 +117,13 @@ for round in 1 2; do
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"
   for p in vllm triton; do
-    k -n "$NS" wait --for=condition=Ready "pod/$p" --timeout="${WAIT_READY}s" >>"$OUT/triton.log" 2>&1 || {
+    # Every wait is cut at the phase's deadline, less a minute for the stop, so a slow start cannot eat the teardown reserve.
+    wait_s=$(($(left) - 60))
+    ((wait_s > WAIT_READY)) && wait_s=$WAIT_READY
+    ((wait_s > 0)) || stop "round $round: no time left to wait for $p"
+    k -n "$NS" wait --for=condition=Ready "pod/$p" --timeout="${wait_s}s" >>"$OUT/triton.log" 2>&1 || {
       k -n "$NS" logs "$p" --tail=200 >"$OUT/round$round-$p-failed.log" 2>&1
-      stop "round $round: $p not Ready within ${WAIT_READY}s"
+      stop "round $round: $p not Ready within ${wait_s}s"
     }
   done
   for p in vllm triton; do
@@ -142,7 +146,10 @@ else:
   done
   for n in "${NODES[@]}"; do
     client "$n" || stop "create the client on $n"
-    k -n "$NS" wait --for=condition=Ready "pod/client-$n" --timeout=900s >>"$OUT/triton.log" 2>&1 || stop "client on $n not Ready"
+    wait_s=$(($(left) - 60))
+    ((wait_s > 900)) && wait_s=900
+    ((wait_s > 0)) || stop "round $round: no time left to wait for the client on $n"
+    k -n "$NS" wait --for=condition=Ready "pod/client-$n" --timeout="${wait_s}s" >>"$OUT/triton.log" 2>&1 || stop "client on $n not Ready"
   done
   for target in vllm triton; do
     if [[ "$target" == vllm ]]; then cnode=$tnode; else cnode=$vnode; fi
