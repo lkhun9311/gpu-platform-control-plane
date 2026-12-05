@@ -1,0 +1,40 @@
+daemon set "gpu-simulator" successfully rolled out
+00:13:47  gateway
+serviceaccount/gateway created
+role.rbac.authorization.k8s.io/gateway-secret-reader created
+clusterrole.rbac.authorization.k8s.io/gateway-role created
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding created
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding created
+service/gateway created
+deployment.apps/gateway created
+deployment.apps/gateway image updated
+secret/gateway-api-keys created
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+00:14:00  study objects, rendered by the operator and then pointed at the stub
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu created
+namespace/prefix-route created
+gpuquotapolicy.platform.lkhun9311.github.io/prefix-study-premium created
+inferencedeployment.platform.lkhun9311.github.io/qwen-a created
+inferencedeployment.platform.lkhun9311.github.io/qwen-b created
+deployment.apps/gpu-platform-control-plane-controller-manager scaled
+pod/gpu-platform-control-plane-controller-manager-99bc69bd-4nzr5 condition met
+deployment.apps/qwen-a patched
+deployment.apps/qwen-b patched
+node/prefixroute-worker labeled
+node/prefixroute-worker2 labeled
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+Waiting for deployment "qwen-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "qwen-a" successfully rolled out
+deployment "qwen-b" successfully rolled out
+00:14:16  runner
+00:59:06  runner finished
+00:59:06  verdict: inconclusive: cell shared-941-RoundRobin was never run
+Deleting cluster "prefixroute" ...
+Deleted nodes: ["prefixroute-control-plane" "prefixroute-worker" "prefixroute-worker2"]
+00:59:06  deleted prefixroute

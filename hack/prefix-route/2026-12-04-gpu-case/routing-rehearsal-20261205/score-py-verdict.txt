@@ -1,0 +1,10 @@
+verdict: inconclusive: cell shared-941-RoundRobin was never run
+shared-942 LeastQueue: H=0.5410 p50=60.1 ms p99=2855.1 ms share a/b=0.504/0.496 p99 a/b=2943.9/2786.4 ms imbalance=0.46 completion=1.0000
+shared-942 PrefixAffinity: H=0.8206 p50=55.0 ms p99=2723.4 ms share a/b=0.535/0.465 p99 a/b=2723.4/2320.3 ms imbalance=0.40 completion=1.0000
+shared-941: not scorable: cell shared-941-RoundRobin was never run
+shared-942: not scorable: cell shared-942-RoundRobin was never run
+shared-943: not scorable: cell shared-943-PrefixAffinity was never run
+control-944: not scorable: cell control-944-RoundRobin was never run
+share bounds: shared-941 0.6243, shared-942 0.6240, shared-943 0.6222
+capacity bar: 513000 tokens
+engine pin: NOT CHECKED (--engine-unpinned, the kind rehearsal's stub engines)

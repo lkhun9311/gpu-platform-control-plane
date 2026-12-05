@@ -1,0 +1,125 @@
+image: nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b (the amd64 manifest of 26.10-vllm-python-py3)
+--- the image is present
+size_bytes=11572845589 entrypoint=["/opt/nvidia/nvidia_entrypoint.sh"]
+exit=0
+--- the frontend's file
+-rwxr-xr-x 1 root root 12573 Oct 27 17:48 /opt/tritonserver/python/openai/openai_frontend/main.py
+exit=0
+--- the frontend's own --help, which imports its modules and parses its flags
+usage: main.py [-h] --model-repository MODEL_REPOSITORY
+               [--tokenizer TOKENIZER] [--backend {vllm,tensorrtllm}]
+               [--lora-separator LORA_SEPARATOR]
+               [--tritonserver-log-verbose-level TRITONSERVER_LOG_VERBOSE_LEVEL]
+               [--host HOST] [--tool-call-parser TOOL_CALL_PARSER]
+               [--max-tool-call-parse-bytes MAX_TOOL_CALL_PARSE_BYTES]
+               [--chat-template CHAT_TEMPLATE]
+               [--default-max-tokens DEFAULT_MAX_TOKENS]
+               [--model-control-mode {none,explicit}]
+               [--load-model LOAD_MODEL] [--openai-port OPENAI_PORT]
+               [--uvicorn-log-level {debug,info,warning,error,critical,trace}]
+               [--openai-restricted-api APIs Restricted Key Restricted Value]
+               [--http-max-input-size HTTP_MAX_INPUT_SIZE]
+               [--enable-kserve-frontends]
+               [--kserve-http-port KSERVE_HTTP_PORT]
+               [--kserve-grpc-port KSERVE_GRPC_PORT]
+
+Triton Inference Server with OpenAI-Compatible RESTful API server.
+
+options:
+  -h, --help            show this help message and exit
+
+Triton Inference Server:
+  --model-repository MODEL_REPOSITORY
+                        Path to the Triton model repository holding the models
+                        to be served
+  --tokenizer TOKENIZER
+                        HuggingFace ID or local folder path of the Tokenizer
+                        to use for chat templates
+  --backend {vllm,tensorrtllm}
+                        Manual override of Triton backend request format
+                        (inputs/output names) to use for inference
+  --lora-separator LORA_SEPARATOR
+                        LoRA name selection may be appended to the model name
+                        following this separator if the separator is provided
+  --tritonserver-log-verbose-level TRITONSERVER_LOG_VERBOSE_LEVEL
+                        The tritonserver log verbosity level
+  --host HOST           Address/host of frontends (default: '0.0.0.0')
+  --tool-call-parser TOOL_CALL_PARSER
+                        Specify the parser for handling tool calling related
+                        response text. Options include: 'llama3' and
+                        'mistral'.
+  --max-tool-call-parse-bytes MAX_TOOL_CALL_PARSE_BYTES
+                        Maximum accumulated output (in bytes) that the
+                        streaming tool-call parser will process per request.
+                        Once this limit is reached, the stream is truncated
+                        with finish_reason='length' and backend inference is
+                        cancelled. This prevents unbounded memory growth
+                        caused by excessively large tool-call arguments.
+                        Default: 131072.
+  --chat-template CHAT_TEMPLATE
+                        The path to the custom Jinja chat template file. This
+                        is useful if you'd like to use a different chat
+                        template than the one provided by the model.
+  --default-max-tokens DEFAULT_MAX_TOKENS
+                        The default maximum number of tokens to generate if
+                        not specified in the request. The default is 16.
+  --model-control-mode {none,explicit}
+                        Specify the mode for model management. Options are
+                        'none', and 'explicit'. The default is 'none'. For
+                        'none', the server will load all models in the model
+                        repository at startup and will not make any changes to
+                        the loaded models after that. For 'explicit', model
+                        load and unload are initiated by using the model
+                        control APIs, and only models specified with --load-
+                        model will be loaded at startup.
+  --load-model LOAD_MODEL
+                        Name of the model to be loaded on server startup. It
+                        may be specified multiple times to add multiple
+                        models. To load ALL models at startup, specify '*' as
+                        the model name with --load-model=* as the ONLY --load-
+                        model argument, this does not imply any pattern
+                        matching. Specifying --load-model=* in conjunction
+                        with another --load-model argument will result in
+                        error. Note that this option will only take effect if
+                        --model-control-mode is set to 'explicit'.
+
+Triton OpenAI-Compatible Frontend:
+  --openai-port OPENAI_PORT
+                        OpenAI HTTP port (default: 9000)
+  --uvicorn-log-level {debug,info,warning,error,critical,trace}
+                        log level for uvicorn
+  --openai-restricted-api APIs Restricted Key Restricted Value
+                        Restrict access to specific OpenAI API endpoints.
+                        Format: '<API_1>,<API_2>,... <restricted-key>
+                        <restricted-value>' (e.g., 'inference,model-repository
+                        admin-key admin-value'). If not specified, all
+                        endpoints are allowed.
+  --http-max-input-size HTTP_MAX_INPUT_SIZE
+                        Maximum allowed HTTP request input size in bytes for
+                        the OpenAI frontend (default: 67108864, i.e. 64 MiB).
+                        Requests exceeding this limit will be rejected.
+
+Triton KServe Frontend:
+  --enable-kserve-frontends
+                        Enable KServe Predict v2 HTTP/GRPC frontends (disabled
+                        by default)
+  --kserve-http-port KSERVE_HTTP_PORT
+                        KServe Predict v2 HTTP port (default: 8000)
+  --kserve-grpc-port KSERVE_GRPC_PORT
+                        KServe Predict v2 GRPC port (default: 8001)
+exit=0
+--- vLLM as the backend sees it
+vllm 0.31.0+88641915.dev
+exit=0
+--- every model.json key triton.sh sets is an engine argument
+model known
+revision known
+dtype known
+max_model_len known
+max_num_seqs known
+gpu_memory_utilization known
+enable_prefix_caching known
+max_num_batched_tokens known
+async_scheduling known
+exit=0
+result: PASS

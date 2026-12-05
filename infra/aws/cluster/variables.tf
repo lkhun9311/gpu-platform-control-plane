@@ -295,3 +295,16 @@ variable "network_policy_enabled" {
   # The runner namespaces carry no policies, and strict mode would cut their Pods off; see local.vpc_cni_addon.
   default = false
 }
+
+variable "gpu_capacity_type" {
+  description = "Purchasing option of the gpu node group: ON_DEMAND, or SPOT for the GPU case session only."
+  type        = string
+
+  # On-Demand, so every session that does not pass it plans the group exactly as before this variable existed.
+  default = "ON_DEMAND"
+
+  validation {
+    condition     = contains(["ON_DEMAND", "SPOT"], var.gpu_capacity_type)
+    error_message = "gpu_capacity_type must be ON_DEMAND or SPOT."
+  }
+}

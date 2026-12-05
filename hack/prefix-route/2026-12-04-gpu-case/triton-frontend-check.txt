@@ -1,0 +1,19 @@
+Triton OpenAI-compatible frontend in tritonserver:26.10-vllm-python-py3, checked 2026-12-04 without a GPU.
+
+image: nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
+       (the amd64 manifest of 26.10-vllm-python-py3; index sha256:06803bff18e43379a7ecb4ce46feed537ca717c06c5472b354aec94bf20466e2)
+labels and env read from the registry: com.nvidia.vllm.version=0.31.0+88641915, TRITON_SERVER_VERSION=2.74.0, CUDA_VERSION=13.4.3.001
+
+STATIC CHECK (done): files copied out of a created, never started container (docker create + docker cp), so no process ran.
+- /opt/tritonserver/python/openai/openai_frontend/main.py: present.
+- its flags, read from main.py's argparse: --model-repository, --tokenizer, --openai-port (default 9000) exist,
+  which are the three triton.sh passes; --backend, --host, --default-max-tokens also exist.
+- its routes: GET /health/ready (triton.sh's readiness probe), POST /v1/chat/completions, GET /v1/models.
+- what its README says to pip install before running (the tritonserver and tritonfrontend wheels, then requirements.txt)
+  is already installed in this image: dist-packages holds tritonserver, tritonfrontend, fastapi, partial_json_parser and vllm.
+  The wheels are also shipped at /opt/tritonserver/python/tritonserver-2.74.0-*.whl and tritonfrontend-2.74.0-*.whl.
+
+RUNTIME CHECK (not done): hack/eks-serve/gpu-case/triton-frontend-check.sh runs main.py --help and imports vllm's
+AsyncEngineArgs inside the image to confirm every model.json key. It waited 30 minutes for the shared machine's
+heavy-work gate and was stopped under the owner's rule (report rather than force), so whether the imports resolve and
+whether every model.json key is an engine argument are NOT verified. Run it when the gate has room, before purchase.

@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Runs the GPU case (hack/prefix-route/2026-12-04-gpu-case/README.md) on the two GPU nodes the session qualified.
+#
+# Called by hack/eks-gitops-session.sh with STUDY=gpucase, inside the armed lifecycle, in three phases:
+#   routing  four frozen cells of the prefix study, LeastQueue and PrefixAffinity on shared-941 and shared-942,
+#            through the study's own runner, scored for P1 to P5 by score_routing.py;
+#   owui     Open WebUI through the gateway (owui-eks.sh) on the routing cells' engines, which are still up, so no engine
+#            starts for it; it pauses Argo and changes the gateway's flags, after the routing cells' identity checks;
+#   triton   Triton's vLLM backend against plain vLLM (triton.sh), after the engines are deleted to free both cards.
+# The Open WebUI Pod needs no GPU and is started before the routing cells, so its slow first start costs no card time.
+# A phase starts only when its whole budget remains, and one that stops is recorded and the next still runs.
+# It buys nothing and destroys nothing.
+#
+# Environment:
+#   CONTEXT, EXDIR, STUDY_DEADLINE   as for prefix-route-study/run.sh
+#   TEARDOWN_RESERVE                 seconds kept before STUDY_DEADLINE (default 2400; the session passes 600)
+#   GPUCASE_PHASES                   the phases to run, in order (default "routing owui triton")
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../.." && pwd)"
+: "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
+TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
+PHASES="${GPUCASE_PHASES:-routing owui triton}"
+# The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts these two, so they are kept free while the routing cells run.
+# Open WebUI: its scenarios, up to 900 s for the killed engines to come back, and owui-eks.sh's 180 s hold for screenshots.
+OWUI_BUDGET=1500
+# Triton: two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and 900 s of benchmarks.
+TRITON_BUDGET=4800
+# Releasing the cards before Triton: the routing engines' deletion and up to 300 s for their Pods to go.
+RELEASE_BUDGET=300
+CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
+OUT="$EXDIR/gpu-case"
+mkdir -p "$OUT"
+k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/run.log"; }
+git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt" 2>&1
+summary=()
+# Each phase sets this on any outcome short of complete, so the session never reports a partial case as done.
+failed=0
+
+# budget_after PHASE: the seconds the selected phases after PHASE need, so a phase reserves only what will still run.
+budget_after() {
+  local seen="" p total=0
+  for p in $PHASES; do
+    if [[ -n "$seen" ]]; then
+      case "$p" in
+        owui) total=$((total + OWUI_BUDGET)) ;;
+        triton) total=$((total + RELEASE_BUDGET + TRITON_BUDGET)) ;;
+      esac
+    fi
+    [[ "$p" == "$1" ]] && seen=1
+  done
+  echo "$total"
+}
+
+if [[ " $PHASES " == *" owui "* ]]; then
+  CONTEXT="$CONTEXT" OUT="$OUT/owui" bash "$HERE/owui-eks.sh" prestart >>"$OUT/run.log" 2>&1 ||
+    log "owui: could not start the Open WebUI Pod ahead; the phase will try again"
+fi
+
+for phase in $PHASES; do
+  case "$phase" in
+    routing)
+      log "routing: $CELLS"
+      if PREFIX_CELLS="$CELLS" CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
+        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
+        >>"$OUT/run.log" 2>&1; then
+        log "routing: the four cells ran"
+      else
+        log "routing stopped: $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+        failed=1
+      fi
+      # shellcheck disable=SC2086
+      python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
+      summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
+      ;;
+    owui)
+      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))
+      if (($(date +%s) + OWUI_BUDGET > end)); then
+        summary+=("owui: not started, its ${OWUI_BUDGET}s budget no longer fits before the deadline")
+        failed=1
+        continue
+      fi
+      if CONTEXT="$CONTEXT" OUT="$OUT/owui" DEADLINE="$end" EXDIR="$EXDIR" bash "$HERE/owui-eks.sh" >>"$OUT/run.log" 2>&1; then
+        summary+=("owui: every scenario check passed")
+      else
+        summary+=("owui: $(tail -1 "$OUT/owui/scenarios.txt" 2>/dev/null || cat "$OUT/owui/STOPPED" 2>/dev/null || echo 'stopped, no reason recorded')")
+        failed=1
+      fi
+      ;;
+    triton)
+      end=$((STUDY_DEADLINE - TEARDOWN_RESERVE))
+      if (($(date +%s) + RELEASE_BUDGET + TRITON_BUDGET > end)); then
+        summary+=("triton: not started, its ${TRITON_BUDGET}s budget and the cards' release no longer fit before the deadline")
+        failed=1
+        continue
+      fi
+      # The routing engines hold both cards until here.
+      # A card still held by an engine would leave Triton unschedulable for its whole readiness wait, so this is checked.
+      if ! k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true >>"$OUT/run.log" 2>&1; then
+        summary+=("triton: not started, the routing engines could not be deleted")
+        failed=1
+        continue
+      fi
+      gone=""
+      for _ in $(seq 1 60); do
+        n=$(k -n prefix-route get pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' -o name 2>>"$OUT/run.log") && [[ -z "$n" ]] && { gone=1; break; }
+        sleep 5
+      done
+      if [[ -z "$gone" ]]; then
+        summary+=("triton: not started, the routing engines' Pods were still there after 300 s")
+        failed=1
+        continue
+      fi
+      if CONTEXT="$CONTEXT" OUT="$OUT/triton" DEADLINE="$end" bash "$HERE/triton.sh" >>"$OUT/run.log" 2>&1; then
+        summary+=("triton: both rounds ran")
+      else
+        summary+=("triton stopped: $(cat "$OUT/triton/STOPPED" 2>/dev/null || echo 'no reason recorded')")
+        failed=1
+      fi
+      ;;
+    *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;
+  esac
+done
+
+{
+  echo "gpu case: $(printf '%s; ' "${summary[@]}")"
+  cat "$OUT/routing-verdict.txt" 2>/dev/null
+  cat "$OUT/triton/triton-table.txt" 2>/dev/null
+} >"$OUT/verdict.txt"
+tee -a "$OUT/run.log" <"$OUT/verdict.txt"
+if ((failed)); then
+  head -1 "$OUT/verdict.txt" >"$OUT/STOPPED"
+  exit 1
+fi
+exit 0

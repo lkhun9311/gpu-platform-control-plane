@@ -1,0 +1,1 @@
+gateway:gpucase ["--diagnostics-requests=1000"]

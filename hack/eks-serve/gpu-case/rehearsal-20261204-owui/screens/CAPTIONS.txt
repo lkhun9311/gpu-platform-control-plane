@@ -1,0 +1,22 @@
+Kind rehearsal, stub engines. Not final: every number on these screens comes from CPU stub engines on kind, not a GPU.
+Run record: hack/eks-serve/gpu-case/rehearsal-20261204-owui/ (rehearsal.log, checks.jsonl 23 of 23 passed, scenarios.json),
+from commit 3710b9d575c6e318f92bc4edc022b370962f01a6 with no uncommitted change (commit.txt, uncommitted.txt).
+Open WebUI v0.13.4, unmodified (owui-image.txt); the card comes from the Filter function in hack/eks-serve/gpu-case/owui/.
+Captured in Chrome at the display's 1512x801 frame, not the planned 1440x900; the orange label is a page overlay added only for the capture.
+
+1-streaming-diagnostics.jpg
+  A team-a chat through Open WebUI, the gateway and a stub engine, with the gateway diagnostics card expanded.
+  Gateway first content 165 ms, admission wait 0.0 ms, replica qwen-a, routing "new prefix, least busy replica", 48 output tokens:
+  scenarios.json "chat" (firstContentMs 164.764, admissionWaitMs 0.039, backend serving/qwen-a, routingReason prefix_none).
+  Trace "not traced": the kind gateway runs without a trace exporter, so the trace id is empty by design.
+
+2-prefix-routing.jpg
+  The third of three chats sharing one long system prompt (about 2,300 characters): replica qwen-b, "replica already holds this prompt's prefix".
+  scenarios.json "prefix": prefix_none, then prefix_match twice, all on serving/qwen-b, match 9/9.
+  Cache hits are not claimed per request; the engines' own prefix-cache counters are the aggregate measure, and the stubs' are not shown.
+
+3-tenant-admission.jpg
+  team-b, limited to 1 request a minute with a burst of 2, sent three messages in a row from the browser after the scripted run:
+  the first was served, the next two were refused by the gateway with 429 "Too Many Requests".
+  The scripted run's record of the same refusal while team-a kept streaming is scenarios.json "admission"
+  (team-b: 200, 200, 429, 429; team-a: done, no error).

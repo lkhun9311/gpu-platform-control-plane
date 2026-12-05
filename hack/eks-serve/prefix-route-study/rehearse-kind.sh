@@ -74,6 +74,12 @@ make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 
 log "cluster"
 grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
 kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+# On a shared machine CPUSET keeps the kind nodes off CPUs another session holds; unset, the nodes are left as kind made them.
+if [[ -n "${CPUSET:-}" ]]; then
+  for node in $(kind get nodes --name "$CLUSTER"); do
+    docker update --cpuset-cpus "$CPUSET" "$node" >>"$LOG" 2>&1 || die "pin $node to CPUs $CPUSET"
+  done
+fi
 for img in controller:$TAG gateway:$TAG gpu-simulator:$TAG benchharness:$TAG; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $img"
 done

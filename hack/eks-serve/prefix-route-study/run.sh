@@ -15,6 +15,8 @@
 #   TEARDOWN_RESERVE seconds kept free before STUDY_DEADLINE (default 2400; the session passes 600)
 #   STUDY_REHEARSAL  set to 1 only by rehearse-kind.sh: status is written by that script for stub engines
 #   SCORE_ARGS       passed to score.py; only the rehearsal sets it, to its stubs' cache capacity
+#   PREFIX_CELLS     block:arm pairs to run, a subset of the registered twelve kept in their order; only STUDY=gpucase
+#                    sets it (hack/prefix-route/2026-12-04-gpu-case/README.md), and its own scorer judges them
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,6 +46,11 @@ declare -A ORDER=(
 )
 # A cell: two engine starts, 600 s of replay, the idle waits and the export; the registration's 1,500 s.
 CELL_BUDGET=1500
+# A subset names only registered blocks and arms, so a typo cannot silently run nothing.
+for c in ${PREFIX_CELLS:-}; do
+  [[ " ${BLOCKS[*]} " == *" ${c%%:*} "* && " ${ORDER[${c%%:*}]:-} " == *" ${c#*:} "* ]] ||
+    { echo "PREFIX_CELLS entry '$c' is not a registered block and arm" >&2; exit 1; }
+done
 OUT="$EXDIR/prefix-route-study"
 mkdir -p "$OUT/cells" "$OUT/traces"
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
@@ -320,6 +327,8 @@ IDENTITY_DONE=""
 for block in "${BLOCKS[@]}"; do
   seed="${block#*-}"
   for arm in ${ORDER[$block]}; do
+    # The GPU case runs a subset of the registered cells, in the registered order; without PREFIX_CELLS every cell runs.
+    [[ -z "${PREFIX_CELLS:-}" || " $PREFIX_CELLS " == *" $block:$arm "* ]] || continue
     name="$block-$arm"
     D="$OUT/cells/$name"
     if (($(date +%s) + CELL_BUDGET + TEARDOWN_RESERVE > STUDY_DEADLINE)); then

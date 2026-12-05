@@ -49,6 +49,12 @@ teardown_residue() {
     --query 'AutoScalingGroups[].AutoScalingGroupName' --output text
   _residue_still elb aws elbv2 describe-load-balancers --region "$region" \
     --query 'LoadBalancers[].LoadBalancerName' --output text
+  # A Service of type LoadBalancer on the legacy controller makes a classic one, which elbv2 does not list.
+  _residue_still elbclassic aws elb describe-load-balancers --region "$region" \
+    --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
+  # The GPU case buys its nodes on Spot, and a request left open can launch an instance after the census.
+  _residue_still spot aws ec2 describe-spot-instance-requests --region "$region" \
+    --filters "Name=state,Values=open,active" --query 'SpotInstanceRequests[].SpotInstanceRequestId' --output text
   _residue_still schedule aws scheduler list-schedules --region "$region" --name-prefix "gpu-ttl-$cluster-" \
     --query 'Schedules[].Name' --output text
   _residue_still logs aws logs describe-log-groups --region "$region" --log-group-name-prefix "/aws/eks/$cluster/" \
