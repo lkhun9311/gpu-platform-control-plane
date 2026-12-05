@@ -99,7 +99,7 @@ A criterion the evidence cannot decide is reported as **unverifiable** and does 
 | Overhead | CPU seconds and peak working set per added component (EPP, Envoy, Istio gateway, istiod, Go gateway) over the replay, from `crictl stats` on the node; readiness time from install to ready | recorded |
 
 The Go gateway now removes any caller-sent `X-Gateway-Destination-Endpoint` before proxying (`internal/gateway/proxy.go`).
-The llm-d standalone Envoy also removes it (`early_header_mutation` in the chart's Envoy config), so arm B would pass
+The llm-d standalone Envoy also removes it (an early header mutation in the chart's Envoy config), so arm B would pass
 the header criterion without the gateway's change; arm C depends on it.
 Under a fail-open pool with the EPP down nothing overwrites a caller's value, which is the case the change closes.
 
