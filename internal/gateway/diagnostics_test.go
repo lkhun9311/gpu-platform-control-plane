@@ -200,6 +200,18 @@ var _ = Describe("request diagnostics", func() {
 		Expect(e.TraceID).To(BeEmpty())
 	})
 
+	It("returns the newer entry when an id is one request's correlation and a later request's id", func() {
+		d := &diagnosticsRing{size: 4, byID: map[string]int{}, byCorr: map[string]int{}}
+		d.add(DiagnosticsEntry{RequestID: "r1", Tenant: "t", Correlation: "x"})
+		d.add(DiagnosticsEntry{RequestID: "x", Tenant: "t"})
+		e, ok := d.lookup("t", "x")
+		Expect(ok).To(BeTrue())
+		Expect(e.RequestID).To(Equal("x"))
+		d.add(DiagnosticsEntry{RequestID: "r3", Tenant: "t", Correlation: "x"})
+		e, _ = d.lookup("t", "x")
+		Expect(e.RequestID).To(Equal("r3"))
+	})
+
 	It("forgets the oldest entry once the ring is full", func() {
 		d := &diagnosticsRing{size: 2, byID: map[string]int{}, byCorr: map[string]int{}}
 		d.add(DiagnosticsEntry{RequestID: "a", Tenant: "t", Correlation: "ca"})

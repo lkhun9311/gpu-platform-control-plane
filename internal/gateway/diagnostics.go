@@ -49,9 +49,12 @@ type diagnosticsRing struct {
 	mu      sync.Mutex
 	size    int
 	entries []DiagnosticsEntry
-	next    int
-	byID    map[string]int
-	byCorr  map[string]int
+	// seq is each slot's arrival number, so a lookup that matches two entries can return the newer one.
+	seq    []uint64
+	added  uint64
+	next   int
+	byID   map[string]int
+	byCorr map[string]int
 }
 
 // EnableDiagnostics keeps the last size finished requests readable at DiagnosticsPath.
@@ -75,8 +78,10 @@ func (d *diagnosticsRing) add(e DiagnosticsEntry) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var slot int
+	d.added++
 	if len(d.entries) < d.size {
 		d.entries = append(d.entries, e)
+		d.seq = append(d.seq, d.added)
 		slot = len(d.entries) - 1
 	} else {
 		slot = d.next
@@ -89,6 +94,7 @@ func (d *diagnosticsRing) add(e DiagnosticsEntry) {
 			delete(d.byCorr, corrKey(old.Tenant, old.Correlation))
 		}
 		d.entries[slot] = e
+		d.seq[slot] = d.added
 	}
 	d.next = (slot + 1) % d.size
 	d.byID[corrKey(e.Tenant, e.RequestID)] = slot
@@ -102,19 +108,22 @@ func stripCorrelation(r *http.Request) error {
 	return rewritePriority(r, func(f map[string]json.RawMessage) { delete(f, CorrelationField) })
 }
 
-// lookup finds the tenant's own entry by correlation id first, then by request id.
-// An id reused within the ring, by a caller that chose its own X-Request-Id or correlation id twice, finds the newest finished request.
+// lookup finds the tenant's own entry whose correlation id or request id is id.
+// When both kinds match, or a caller reused an id within the ring, the newest finished request is returned.
 // An entry of another tenant is reported as absent, so the route cannot be used to learn that a request id exists.
 func (d *diagnosticsRing) lookup(tenant, id string) (DiagnosticsEntry, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if slot, ok := d.byCorr[corrKey(tenant, id)]; ok {
-		return d.entries[slot], true
+	best := -1
+	for _, index := range []map[string]int{d.byCorr, d.byID} {
+		if slot, ok := index[corrKey(tenant, id)]; ok && (best < 0 || d.seq[slot] > d.seq[best]) {
+			best = slot
+		}
 	}
-	if slot, ok := d.byID[corrKey(tenant, id)]; ok {
-		return d.entries[slot], true
+	if best < 0 {
+		return DiagnosticsEntry{}, false
 	}
-	return DiagnosticsEntry{}, false
+	return d.entries[best], true
 }
 
 // millisBetween is b minus a in milliseconds, or nil when either stage was not reached.
