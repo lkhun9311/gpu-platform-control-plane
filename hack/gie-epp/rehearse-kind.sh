@@ -423,12 +423,18 @@ probes() {
     done
   ) &
   churn=$!
-  # The stub's lines so far are saved first: a deleted Pod's log cannot be read afterwards.
-  save_logs "$D" "$arm"
+  # The old Pod's log is followed until its container exits, because a deleted Pod's log cannot be read afterwards and
+  # a snapshot taken before the delete would miss exactly the requests that reach it while it goes.
+  # The file name matches stub-*.log, so the scorer reads it with the others.
+  old_pod="$(k -n "$ENG" get pod -l app.kubernetes.io/instance=qwen-b -o jsonpath='{.items[0].metadata.name}')"
+  kubectl --context "$CONTEXT" -n "$ENG" logs -f "$old_pod" >"$D/stub-qwen-b-$old_pod-followed.log" 2>>"$LOG" &
+  follow=$!
   sleep 2
   t0=$(date +%s%N)
-  k -n "$ENG" delete pod -l app.kubernetes.io/instance=qwen-b --wait=false >>"$LOG" 2>&1
+  k -n "$ENG" delete pod "$old_pod" --wait=false >>"$LOG" 2>&1
   wait "$churn" || true
+  k -n "$ENG" wait --for=delete "pod/$old_pod" --timeout=120s >>"$LOG" 2>&1 || true
+  wait "$follow" || true
   while read -r id code secs fin; do record "$P" churn "id=$id" "code=$code" "secs=$secs" "done=$fin"; done <"$D/churn.txt"
   k -n "$ENG" rollout status deploy/qwen-b --timeout=180s >>"$LOG" 2>&1 || true
   new_b=""
@@ -485,7 +491,7 @@ replay_cell() {
   python3 -c 'import json,sys; json.dump({"cell":sys.argv[1],"arm":sys.argv[2],"failureMode":sys.argv[3],"armReadyMs":int(sys.argv[4]),
       "ips":{"gie-engines/qwen-a":sys.argv[5],"gie-engines/qwen-b":sys.argv[6]},"trace":sys.argv[7],
       "note":"rows are stamped arm RoundRobin, the frozen trace'"'"'s own stamp; the routing under test is arm"}, open(sys.argv[8],"w"), indent=1)' \
-    "$cell" "$arm" "$([[ $arm == A ]] && echo none || echo FailClose)" "${ARM_READY_MS:-0}" "$(stub_ip qwen-a)" "$(stub_ip qwen-b)" \
+    "$cell" "$arm" "$([[ $arm == A ]] && echo none || echo FailClose)" "${ARM_READY_MS:-0}" "$(stub_ip qwen-a):8000" "$(stub_ip qwen-b):8000" \
     "$TRACE_BLOCK" "$D/cell.json"
   "$EXDIR/bin/benchharness" gen-trace --study "$TRACE_STUDY" --arm RoundRobin --seed "${TRACE_BLOCK#*-}" --model "$MODEL" \
     --gateway-url "$GW_URL" --trace-out "$D/trace.jsonl" --manifest-out "$D/manifest.yaml" >>"$LOG" 2>&1 || die "cell $cell: gen-trace"
@@ -541,7 +547,7 @@ for cell in $CELLS; do
     arm_up "$arm" FailOpen || die "cell $cell: arm $arm did not come up fail-open"
     python3 -c 'import json,sys; json.dump({"cell":sys.argv[1],"arm":sys.argv[2],"failureMode":"FailOpen","armReadyMs":int(sys.argv[3]),
         "ips":{"gie-engines/qwen-a":sys.argv[4],"gie-engines/qwen-b":sys.argv[5]}}, open(sys.argv[6],"w"), indent=1)' \
-      "$cell-failopen" "$arm" "$ARM_READY_MS" "$(stub_ip qwen-a)" "$(stub_ip qwen-b)" "$O/cell.json"
+      "$cell-failopen" "$arm" "$ARM_READY_MS" "$(stub_ip qwen-a):8000" "$(stub_ip qwen-b):8000" "$O/cell.json"
     probes "$arm" FailOpen "$O"
     save_logs "$O" "$arm"
   fi

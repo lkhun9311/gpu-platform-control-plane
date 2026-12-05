@@ -261,7 +261,8 @@ def score_probes(cell, probes, lines):
         res["eppDown"] = entry
     rec = [p for p in probes if p["probe"] == "epp-recover"]
     if rec:
-        res["eppRecovery"] = {"recovered": rec[0].get("recovered") == "1", "ms": int(rec[0].get("ms", 0))}
+        res["eppRecovery"] = {"verdict": "recorded" if rec[0].get("recovered") == "1" else "fail",
+                              "recovered": rec[0].get("recovered") == "1", "ms": int(rec[0].get("ms", 0))}
 
     churn = [p for p in probes if p["probe"] == "churn"]
     recreate = [p for p in probes if p["probe"] == "recreate"]
@@ -281,14 +282,39 @@ def score_probes(cell, probes, lines):
     cancel = [p for p in probes if p["probe"] == "cancel"]
     if cancel:
         c = cancel[0]
+        # Idle stubs prove a cancel propagated only if the request was streaming from one when it was abandoned:
+        # a refused request leaves them idle too.
+        streaming = c.get("code") == "200" and bool(ids.get(c.get("id")))
         idle = c.get("inflightAfter") == "0" and int(c.get("msToIdle", 10**9)) <= CANCEL_IDLE_MS
-        res["clientCancel"] = {"verdict": "pass" if idle else "fail", "inflightAfter": c.get("inflightAfter"),
-                               "msToIdle": int(c.get("msToIdle", 0))}
+        verdict = ("pass" if idle else "fail") if streaming else "unverifiable"
+        res["clientCancel"] = {"verdict": verdict, "streamingWhenCancelled": streaming,
+                               "inflightAfter": c.get("inflightAfter"), "msToIdle": int(c.get("msToIdle", 0))}
     long = [p for p in probes if p["probe"] == "long-stream"]
     if long:
         p = long[0]
-        res["longStream"] = {"code": p.get("code"), "completed": p.get("done") == "1", "seconds": float(p.get("secs", 0))}
+        res["longStream"] = {"verdict": "recorded", "code": p.get("code"), "completed": p.get("done") == "1", "seconds": float(p.get("secs", 0))}
+    for name in required_probes(cell):
+        res.setdefault(name, {"verdict": "unverifiable", "why": "the run recorded no such probe"})
     return res
+
+
+def required_probes(cell):
+    """The probes rehearse-kind.sh runs for a cell; one missing is evidence missing, never a criterion skipped."""
+    fail_open = cell.get("failureMode") == "FailOpen"
+    names = ["isolation", "callerHeader"]
+    if cell["arm"] != "A":
+        names += ["eppDown", "eppRecovery"]
+    if not fail_open:
+        names += ["endpointRecreate", "clientCancel", "longStream"]
+    return names
+
+
+def check_ips(cell):
+    """Refuses endpoints without a port, because the stubs name themselves as address:port and nothing would match."""
+    for k, v in cell.get("ips", {}).items():
+        host, sep, port = (v or "").rpartition(":")
+        if not sep or not host or not port.isdigit():
+            raise Unscorable(f"cell {cell.get('cell')}: endpoint {k} is {v!r}, not address:port")
 
 
 def verdicts(d):
@@ -313,6 +339,7 @@ def main(argv):
                 raise Unscorable(f"{cell_dir} has no cell.json")
             with open(path) as f:
                 cell = json.load(f)
+            check_ips(cell)
             lines = stub_lines(cell_dir)
             entry = {"arm": cell["arm"], "failureMode": cell.get("failureMode"), "armReadyMs": cell.get("armReadyMs")}
             raw = os.path.join(cell_dir, "raw.jsonl")
@@ -325,8 +352,7 @@ def main(argv):
             if os.path.exists(stats):
                 entry["overhead"] = overhead(read_jsonl(stats))
             probes = os.path.join(cell_dir, "probes.jsonl")
-            if os.path.exists(probes):
-                entry["probes"] = score_probes(cell, read_jsonl(probes), lines)
+            entry["probes"] = score_probes(cell, read_jsonl(probes) if os.path.exists(probes) else [], lines)
             out["cells"][cell["cell"]] = entry
         if not out["cells"]:
             raise Unscorable(f"{run} has no cells")

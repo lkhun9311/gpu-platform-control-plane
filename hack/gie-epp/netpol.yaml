@@ -4,6 +4,8 @@
 # observer that reads the stubs' /stats), from the Go gateway's Pods, and from the kind nodes, whose kubelets probe.
 # rehearse-kind.sh substitutes NODE_CIDR with the kind network's IPv4 subnet.
 # The collector in gie-collector is deliberately in none of these, and the probes check that it is refused.
+# kind has enforced NetworkPolicy out of the box since v0.24.0, through sigs.k8s.io/kube-network-policies
+# (https://github.com/kubernetes-sigs/kind/releases/tag/v0.24.0); the isolation probe fails, not passes, if it does not.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -61,13 +61,34 @@ class Run:
         return rc, json.loads(text[text.index("\n") + 1:]) if rc != 2 else text
 
 
+def clean_probes(name, arm, fail_open=False):
+    """Every probe rehearse-kind.sh runs for such a cell, each with a passing result, and the stub lines they need."""
+    pre, dest = f"probe-{name}", (lambda e: [] if arm == "A" else [e])
+    new = "10.244.1.9:8000"
+    probes = [{"probe": "isolation", "target": A, "outside": "000", "inside": "200"},
+              {"probe": "header", "id": f"{pre}-hdr-out-1", "injected": score.NOT_IN_POOL, "code": "200", "done": "1"}]
+    lines = [line(f"{pre}-hdr-out-1", A, dest(A))]
+    if arm != "A":
+        probes += [{"probe": "epp-down", "id": f"{pre}-eppdown-1", "code": "503", "done": "0"},
+                   {"probe": "epp-recover", "recovered": "1", "ms": "900"}]
+    if not fail_open:
+        probes += [{"probe": "recreate", "oldIp": "10.244.1.7", "newIp": "10.244.1.9", "deletedAtNs": "5"},
+                   {"probe": "after-recreate", "id": f"{pre}-after-1", "code": "200", "done": "1"},
+                   {"probe": "cancel", "id": f"{pre}-cancel", "code": "200", "inflightAfter": "0", "msToIdle": "300"},
+                   {"probe": "long-stream", "id": f"{pre}-long", "code": "200", "done": "1", "secs": "61"}]
+        lines += [line(f"{pre}-after-1", new, dest(new), 9), line(f"{pre}-cancel", A, dest(A))]
+    return probes, lines
+
+
 def good_replays(run):
     rows_a = [row("A-LeastQueue", i, "gie-engines/qwen-a" if i % 2 else "gie-engines/qwen-b") for i in range(4)]
     stub_a = [line(r["requestId"], A if i % 2 else B, []) for i, r in enumerate(rows_a)]
-    run.cell("A-LeastQueue", "A", rows_a, stub_a)
+    pa, la = clean_probes("A-LeastQueue", "A")
+    run.cell("A-LeastQueue", "A", rows_a, stub_a + la, pa)
     rows_b = [row("B", i) for i in range(4)]
     stub_b = [line(r["requestId"], A, [A]) for r in rows_b]
-    run.cell("B", "B", rows_b, stub_b)
+    pb, lb = clean_probes("B", "B")
+    run.cell("B", "B", rows_b, stub_b + lb, pb)
     return rows_a, rows_b
 
 
@@ -145,8 +166,10 @@ class ScoreTest(unittest.TestCase):
         good_replays(run)
         probes = [{"probe": "epp-down", "id": "probe-X-eppdown-1", "code": "200", "done": "1"},
                   {"probe": "epp-down", "id": "probe-X-eppdown-hdr-1", "code": "200", "done": "1", "injected": B}]
-        run.cell("X", "B", None, [line("probe-X-eppdown-1", A, []), line("probe-X-eppdown-hdr-1", A, [])],
-                 probes, mode="FailOpen")
+        rest, rest_lines = clean_probes("X", "B", fail_open=True)
+        rest = [p for p in rest if p["probe"] != "epp-down"]
+        run.cell("X", "B", None, [line("probe-X-eppdown-1", A, []), line("probe-X-eppdown-hdr-1", A, [])] + rest_lines,
+                 probes + rest, mode="FailOpen")
         rc, out = run.score()
         self.assertEqual(out["cells"]["X"]["probes"]["eppDown"]["verdict"], "recorded")
         self.assertEqual(rc, 0)
@@ -171,7 +194,8 @@ class ScoreTest(unittest.TestCase):
     def test_cancel_that_leaves_a_stub_busy_fails(self):
         run = Run()
         good_replays(run)
-        run.cell("X", "A", None, [], [{"probe": "cancel", "id": "probe-X-cancel", "inflightAfter": "1", "msToIdle": "30000"}])
+        run.cell("X", "A", None, [line("probe-X-cancel", A, [])],
+                 [{"probe": "cancel", "id": "probe-X-cancel", "code": "200", "inflightAfter": "1", "msToIdle": "30000"}])
         rc, out = run.score()
         self.assertEqual(rc, 1)
         self.assertEqual(out["cells"]["X"]["probes"]["clientCancel"]["verdict"], "fail")
@@ -188,6 +212,38 @@ class ScoreTest(unittest.TestCase):
         self.assertNotIn(None, o)
         with self.assertRaises(score.Unscorable):
             score.overhead(samples + [{"t": 3, "node": "w", "stats": [st("e1", "gie-b-epp-1", 1, 1)]}])
+
+    def test_missing_probes_are_unverifiable_not_skipped(self):
+        run = Run()
+        rows_a, _ = good_replays(run)
+        os.remove(os.path.join(run.dir, "cells", "B", "probes.jsonl"))
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        p = out["cells"]["B"]["probes"]
+        self.assertEqual(p["eppDown"]["verdict"], "unverifiable")
+        self.assertEqual(p["isolation"]["verdict"], "unverifiable")
+        self.assertEqual(out["cells"]["A-LeastQueue"]["probes"]["clientCancel"]["verdict"], "pass")
+        self.assertNotIn("eppDown", out["cells"]["A-LeastQueue"]["probes"])
+
+    def test_cancel_of_a_refused_request_proves_nothing(self):
+        run = Run()
+        good_replays(run)
+        run.cell("X", "A", None, [], [{"probe": "cancel", "id": "probe-X-cancel", "code": "503", "inflightAfter": "0", "msToIdle": "1"}])
+        _, out = run.score()
+        self.assertEqual(out["cells"]["X"]["probes"]["clientCancel"]["verdict"], "unverifiable")
+
+    def test_endpoints_without_a_port_are_refused(self):
+        run = Run()
+        good_replays(run)
+        path = os.path.join(run.dir, "cells", "B", "cell.json")
+        with open(path) as f:
+            c = json.load(f)
+        c["ips"] = {k: v.rsplit(":", 1)[0] for k, v in c["ips"].items()}
+        with open(path, "w") as f:
+            json.dump(c, f)
+        rc, out = run.score()
+        self.assertEqual(rc, 2)
+        self.assertIn("not address:port", out)
 
     def test_nearest_rank(self):
         self.assertEqual(score.pct([1, 2, 3, 4], 50), 2)
