@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -438,9 +439,13 @@ var _ = Describe("the KServe backend", func() {
 			Expect(err).To(MatchError(ContainSubstring("backend KServe refuses admission.mode HoldCap")))
 			err = create(func(d *platformv1.InferenceDeployment) { d.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal })
 			Expect(err).To(MatchError(ContainSubstring("backend KServe refuses replicasOwner External")))
-			err = create(func(d *platformv1.InferenceDeployment) { d.Name = "a" + strings.Repeat("b", 53) })
-			Expect(err).To(MatchError(ContainSubstring("at most 53 characters")))
-			Expect(create(func(d *platformv1.InferenceDeployment) { d.Name = "a" + strings.Repeat("b", 52) })).To(Succeed())
+			err = create(func(d *platformv1.InferenceDeployment) { d.Name = "a" + strings.Repeat("b", 48) })
+			Expect(err).To(MatchError(ContainSubstring("at most 48 characters")))
+			longest := "a" + strings.Repeat("b", 47)
+			// The predictor's app label is the value that runs out first, so the longest accepted name must still make a valid one.
+			Expect(validation.IsValidLabelValue("isvc." + longest + "-predictor")).To(BeEmpty())
+			Expect(validation.IsValidLabelValue("isvc." + longest + "b-predictor")).NotTo(BeEmpty())
+			Expect(create(func(d *platformv1.InferenceDeployment) { d.Name = longest })).To(Succeed())
 		})
 		It("refuses autoscaling, which the Native backend still accepts", func() {
 			// The autoscaler scales the Deployment this controller renders, and a KServe deployment has none, so the field would be accepted and ignored.

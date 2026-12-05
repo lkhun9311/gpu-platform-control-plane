@@ -447,8 +447,9 @@ type InferenceDeploymentStatus struct {
 // The name is held to the Service's stricter rule at the CRD rather than left to the controller.
 // The API accepts any DNS-1123 subdomain for a custom resource, and a name like model.v1 would otherwise be admitted and then fail its Service create on every reconcile.
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="metadata.name must be a DNS-1035 label (start with a lowercase letter, only lowercase letters, digits and '-', no dots, at most 63 characters) because the controller names the Service after it"
-// KServe names the predictor's Service <name>-predictor, and its own webhook does not check that this still fits a label.
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.backend) || self.spec.backend != 'KServe' || size(self.metadata.name) <= 53",message="backend KServe requires metadata.name of at most 53 characters, because KServe names the predictor Service <name>-predictor"
+// KServe labels and selects the predictor's Deployment with app=isvc.<name>-predictor, and its own webhook does not check that this still fits a label value.
+// That value adds 15 characters to the name, so 48 is the longest name whose value stays within the 63-character limit.
+// +kubebuilder:validation:XValidation:rule="!has(self.spec.backend) || self.spec.backend != 'KServe' || size(self.metadata.name) <= 48",message="backend KServe requires metadata.name of at most 48 characters, because KServe labels the predictor app=isvc.<name>-predictor"
 
 // InferenceDeployment is the Schema for the inferencedeployments API
 type InferenceDeployment struct {

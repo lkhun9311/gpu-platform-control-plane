@@ -546,10 +546,10 @@ spec:
             letter, only lowercase letters, digits and '-', no dots, at most 63 characters)
             because the controller names the Service after it
           rule: size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
-        - message: backend KServe requires metadata.name of at most 53 characters,
-            because KServe names the predictor Service <name>-predictor
+        - message: backend KServe requires metadata.name of at most 48 characters,
+            because KServe labels the predictor app=isvc.<name>-predictor
           rule: '!has(self.spec.backend) || self.spec.backend != ''KServe'' || size(self.metadata.name)
-            <= 53'
+            <= 48'
     served: true
     storage: true
     subresources:

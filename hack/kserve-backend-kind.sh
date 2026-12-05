@@ -218,8 +218,13 @@ cleanup=fail
 run k -n "$SERVING_NS" delete inferencedeployment "$NAME" --wait=true --timeout=60s
 deadline=$(( $(date +%s) + 120 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  left=$(k -n "$SERVING_NS" get inferenceservice,deployment,service,pods -o name 2>>"$LOG" | sort | tr '\n' ' ')
-  [ -z "$left" ] && { cleanup=pass; break; }
+  # An empty list counts only when the read itself succeeded, because a failed get also prints nothing.
+  if listed=$(k -n "$SERVING_NS" get inferenceservice,deployment,service,pods -o name 2>>"$LOG"); then
+    left=$(printf '%s' "$listed" | sort | tr '\n' ' ')
+    [ -z "$left" ] && { cleanup=pass; break; }
+  else
+    left="(the list failed; see $LOG)"
+  fi
   sleep 3
 done
 log "  cleanup $cleanup; left in $SERVING_NS: '${left:-}'"

@@ -92,8 +92,8 @@ The CRD refuses these at admission, so the controller never has to guess:
 - `KServe` with `admission.mode: HoldCap`. The cap is proven only on a `Recreate` rollout this controller writes and
   watches template by template; KServe owns that rollout.
 - `KServe` with `replicasOwner: External`. KServe owns the predictor's autoscaler, and this controller pins it.
-- `KServe` with a name over 53 characters, because `<name>-predictor` must still be a DNS label and the v0.21.0 webhook does
-  not check it.
+- `KServe` with a name over 48 characters, because KServe labels and selects the predictor with `app=isvc.<name>-predictor`,
+  which must still fit the 63-character label-value limit, and the v0.21.0 webhook does not check it.
 
 ## Owner references and cleanup
 
