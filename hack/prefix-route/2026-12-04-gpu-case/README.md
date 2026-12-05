@@ -168,3 +168,15 @@ That run used the earlier `user` correlation; the rerun with `gpuaas_correlation
 - Open, gate 3: the Triton runtime check. Its image pull was cancelled at the night stop before the check ran, so `triton-frontend-runtime.txt` does not exist and the session refuses `STUDY=gpucase` until it does.
 - Open, gate 4: the routing subset on kind (`CPUSET=16-31 PREFIX_CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity" hack/eks-serve/prefix-route-study/rehearse-kind.sh`, then `score_routing.py <EXDIR>/prefix-route-study --capacity-tokens 513000 --engine-unpinned`); not run.
 - codex reviewed through round 8; the round-8 fixes and everything after (the card's output path, the CPU pinning) have not been reviewed.
+
+## 7. 2026-12-05: approved to run now, on Spot only
+
+The owner approved the run on 2026-12-05 within the same $25 cap, and set the rule that paid GPU runs use Spot: a card that cannot be bought or is reclaimed stops the run, with no switch to On-Demand.
+Gates closed since section 6: the Triton runtime check passed (`triton-frontend-runtime.txt`), the routing subset ran on kind with stub engines (`routing-rehearsal-20261205/`), and `dev` was promoted to `main` (#774).
+
+What changed for Spot, before any purchase:
+- `infra/aws/cluster`: `gpu_capacity_type` (default `ON_DEMAND`, so every other session plans as before); `STUDY=gpucase` passes `SPOT`.
+- P1 reads the current Spot price of g5.xlarge in every zone and refuses when the dearest is over `GPUCASE_MAX_SPOT` ($0.80); P2 reads the Spot G and VT quota (48 vCPU) instead of the On-Demand one. Both were run read-only: g5.xlarge was $0.6372 to $0.6442 an hour, passing at $0.80 and refused at $0.50; 8 vCPU fit and 64 were refused.
+- After the case, any GPU instance that ended with `Server.SpotInstanceTermination` is recorded in `gpu-case/spot-interruptions.txt` and the run is reported incomplete.
+
+Worst case at `TTL_MINUTES=355`: two g5.xlarge for the 295-minute GPU deadline at the $0.80 ceiling, $7.87; the cluster for 355 minutes, $1.54; NAT data, $9.85. **About $19.3**, under the $25 cap. At the listed $0.6442 the cards are $6.33.
