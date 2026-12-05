@@ -1,4 +1,13 @@
-# Prefix routing, Triton against vLLM, and Open WebUI on EKS: plan, registration and cost — STOPPED before purchase
+# Prefix routing, Triton against vLLM, and Open WebUI on EKS: plan, registration and cost
+
+**Current plan, 2026-12-05.** Approved to run on Spot only within $25; worst case about $19.3 at `TTL_MINUTES=355` (section 7).
+The registration in force is section 2 as amended by the "Amended after codex's" paragraphs in section 6 and by section 7; the stop recorded below was the state on 2026-12-04 and is kept as history.
+Pre-registered routing predictions, P1 to P5, are judged by `hack/eks-serve/gpu-case/score_routing.py`:
+- P1: PrefixAffinity's prefix-cache hit ratio exceeds LeastQueue's by at least 0.2.
+- P2: PrefixAffinity's TTFT p99 over the requests that are not compulsory misses (a compulsory miss is the first request for its prefix group) is lower.
+- P3: in `shared-942`, at least four of the five requests that set each arm's full p99 are compulsory misses scheduled before 15 s.
+- P4: PrefixAffinity's goodput (successful requests with TTFT at most 2,000 ms, per second) is not lower.
+- P5: the full p99, reported and not judged.
 
 Written 2026-12-04 on `feat/prefix-routing-gpu-case`, branched from `dev` at `4017d27a`.
 The owner approved one paid session for this case with a hard cap of **$25 in total**, and later asked that it run on EKS through the repository's existing path (`infra/aws`, `hack/eks-gitops-session.sh`, its TTL kill switch and GPU deadline), with four extra checks on the same cluster.
