@@ -29,6 +29,10 @@ A request resolves its backends once, so one already admitted or waiting when th
 `hack/m5c-gpu-session.sh` runs no operator, so nothing records the conflict and its routing records still route.
 `hack/m5c-matrix.sh` on a cluster that does run the operator would answer 404 the same way, and it does not refuse yet.
 
+The gateway removes a caller's `X-Gateway-Destination-Endpoint` before proxying, with `Authorization` and the idempotency headers.
+A Gateway API Inference Extension proxy behind the gateway routes by that header, and under a fail-open pool with its endpoint picker down nothing would overwrite the caller's value.
+The experiment that puts such a proxy behind this gateway, with the llm-d EPP choosing the engine, is `docs/superpowers/specs/2026-12-05-gie-epp-arms-design.md` (#773, not yet run).
+
 ## Identity chain (canonical)
 
 ```

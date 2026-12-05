@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -663,6 +664,18 @@ func newReverseProxy(target *url.URL, transport http.RoundTripper, onErr func(co
 		// No engine behind this gateway deduplicates by the key, so the promise it makes is one nothing upstream keeps.
 		r.Header.Del("Idempotency-Key")
 		r.Header.Del("X-Idempotency-Key")
+		// A Gateway API Inference Extension proxy behind this gateway sends a request to the address this header
+		// names, which its endpoint picker is meant to write.
+		// A picker that is down under a fail-open pool leaves a caller's own value in place, so a client could pick
+		// the engine and bypass the routing this gateway delegates.
+		// Nothing a caller sends here is legitimate, so it is removed before any backend sees it.
+		// Every spelling is removed, because a key set into the map without canonicalisation survives Header.Del and is
+		// still written on the wire.
+		for k := range r.Header {
+			if strings.EqualFold(k, HeaderDestinationEndpoint) {
+				delete(r.Header, k)
+			}
+		}
 	}
 
 	// FlushInterval = -1 means "flush immediately, never buffer".
