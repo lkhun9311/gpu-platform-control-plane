@@ -88,7 +88,9 @@ archive(sys.argv[1] + "/image.tar", [image])
 archive(sys.argv[1] + "/attested.tar", [image, attestation])
 PY2
 printf '#!/bin/sh\necho "make $*" >>"$STUB/calls.log"\nexit 0\n' >"$work/bin/make"
-printf '#!/bin/sh\necho "docker $*" >>"$STUB/calls.log"\nif [ "$1" = save ]; then if [ -e "$STUB/attested" ]; then cat "%s/attested.tar"; else cat "%s/image.tar"; fi; fi\nexit 0\n' "$work" "$work" >"$work/bin/docker"
+# The stub reads a build context given on stdin (`-`) to its end, as docker does.
+# A stub that exits first breaks the session's `printf | docker build -` pipe, and pipefail then fails the build at random.
+printf '#!/bin/sh\necho "docker $*" >>"$STUB/calls.log"\nfor a; do last=$a; done\nif [ "$1" = build ] && [ "$last" = - ]; then cat >/dev/null; fi\nif [ "$1" = save ]; then if [ -e "$STUB/attested" ]; then cat "%s/attested.tar"; else cat "%s/image.tar"; fi; fi\nexit 0\n' "$work" "$work" >"$work/bin/docker"
 printf '#!/bin/sh\nexit 0\n' >"$work/bin/sleep"
 chmod +x "$work/bin/"*
 
