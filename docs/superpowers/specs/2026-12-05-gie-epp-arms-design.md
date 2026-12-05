@@ -15,8 +15,8 @@ What changes is who picks the engine.
 | C | Go gateway → Istio Gateway → HTTPRoute → InferencePool | the llm-d EPP (gateway mode, Istio provider) |
 
 Istio runs in Gateway API mode only, on the minimal profile, with no sidecars and no ambient mode.
-The reason for Istio over other conformant gateways is job-posting fit, not a technical lead; the decision record is
-outside this repository (`storage/career/job/_공통/gpuaas-jd-fit-2026-12-04/26-gateway-choice-2026-12-05.md`).
+Istio is on the inference extension's conformant list and is llm-d's default gateway provider; choosing it over the
+other conformant gateways is not a claim that it is technically better.
 The standalone arm has a different topology from C, so it is a reference point and not a strict control.
 
 ## Apparatus
