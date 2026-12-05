@@ -393,6 +393,12 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # The Triton phase starts the frontend that only a runtime check has shown to import, so no card is bought without a
   # passing record of that check for the image triton.sh pins.
   if [[ "$STUDY" == gpucase ]]; then
+    # The watchdog's destroy runs on this machine with this credential, so one that expires first leaves the cluster and
+    # its NAT gateway billing with only the AWS-side GPU deadline to stop the cards.
+    # shellcheck source=hack/lib/restart-session.sh
+    . hack/lib/restart-session.sh
+    why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=gpucase: $why"
+    log "$why"
     TRITON_CHECK_FILE="${TRITON_CHECK_FILE:-hack/prefix-route/2026-12-04-gpu-case/triton-frontend-runtime.txt}"
     # The pin is the one the paid phase runs, and the check script must test that same image.
     triton_pin="$(grep -o '^TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton.sh 2>/dev/null | head -1 || true)"

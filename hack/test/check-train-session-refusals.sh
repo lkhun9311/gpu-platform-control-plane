@@ -36,6 +36,9 @@ case "$tool $*" in
     echo "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found" >&2
     exit 254 ;;
   "aws sts get-caller-identity"*) echo "${STUB_ACCOUNT:-111111111111}" ;;
+  # The credential's expiry, minutes from now; STUB_CRED_MINUTES sets it, and the default outlives any session here.
+  "aws configure export-credentials"*)
+    printf '{"Version": 1, "Expiration": "%s"}\n' "$(date -u -d "+${STUB_CRED_MINUTES:-900} minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
   # The session lease (hack/lib/session-lease.sh): an Active reaper, and a store kept in one file beside the call log.
   "aws lambda get-function"*) echo Active ;;
   "aws ssm get-parameter --region"*"--name /gpu-platform/session-reaper/last-ok"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
@@ -72,7 +75,7 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh "$repo/hack/lib/"
+cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh "$repo/hack/lib/"
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 mkdir -p "$repo/experiments/multi-gpu-throughput"
 cp hack/lib/allreduce-arms.sh "$repo/hack/lib/"
@@ -188,6 +191,8 @@ pin="$(grep -o "tritonserver@sha256:[0-9a-f]*" hack/eks-serve/gpu-case/triton.sh
 printf 'image: nvcr.io/nvidia/%s\nresult: PASS\n' "$pin" >"$work/triton-pass.txt"
 printf 'image: nvcr.io/nvidia/%s\nresult: FAIL\n' "$pin" >"$work/triton-fail.txt"
 printf 'image: nvcr.io/nvidia/tritonserver@sha256:%064d\nresult: PASS\n' 0 >"$work/triton-other.txt"
+session "gpucase: a credential that dies before the watchdog's destroy" "STUDY=gpucase: the credential expires in" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=355 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: no Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
   TRAIN= STUDY=gpucase TTL_MINUTES=355 TRITON_CHECK_FILE="$work/no-such-file"
 session "gpucase: a failed Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
