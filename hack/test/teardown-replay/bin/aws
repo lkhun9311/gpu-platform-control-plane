@@ -11,7 +11,7 @@
 # one would silently capture it. Keep each pattern as the full subcommand.
 #
 # The labels must match the ones teardown_residue (hack/lib/session-teardown.sh) passes to _residue_still: eks ec2 nat
-# eip ebs asg elb schedule logs efs.
+# eip ebs asg elb elbclassic spot schedule logs efs.
 # An unknown label falls through to an empty response, which the classifier reads as "nothing left" -- a
 # false pass on the one question this replay answers. replay.sh asserts the branches cover every label.
 svc="unknown"
@@ -22,7 +22,10 @@ case " $* " in
   *" describe-addresses "*)         svc=eip ;;
   *" describe-volumes "*)           svc=ebs ;;
   *" describe-auto-scaling-groups "*) svc=asg ;;
+  # Above the generic describe-load-balancers, which would otherwise take the classic call as elbv2's.
+  *" elb describe-load-balancers "*) svc=elbclassic ;;
   *" describe-load-balancers "*)    svc=elb ;;
+  *" describe-spot-instance-requests "*) svc=spot ;;
   *" scheduler list-schedules "*)   svc=schedule ;;
   *" logs describe-log-groups "*)   svc=logs ;;
   *" efs describe-file-systems "*)  svc=efs ;;
