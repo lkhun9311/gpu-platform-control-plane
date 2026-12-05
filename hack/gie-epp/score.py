@@ -266,8 +266,13 @@ def score_probes(cell, probes, lines):
         res["eppDown"] = entry
     rec = [p for p in probes if p["probe"] == "epp-recover"]
     if rec:
-        res["eppRecovery"] = {"verdict": "recorded" if rec[0].get("recovered") == "1" else "fail",
-                              "recovered": rec[0].get("recovered") == "1", "ms": int(rec[0].get("ms", 0))}
+        # Recovered means the picker chose again: the last request must have reached the engine the picker named,
+        # because under fail-open the proxy answers 200 without one.
+        last = ids.get(rec[0].get("lastId"), [])
+        picked = len(last) == 1 and landed_right(arm, last[0], {"_": last[0].get("self")})
+        ok = rec[0].get("recovered") == "1"
+        res["eppRecovery"] = {"verdict": ("recorded" if picked else "unverifiable") if ok else "fail",
+                              "recovered": ok, "pickerChoseTheLastRequest": picked, "ms": int(rec[0].get("ms", 0))}
 
     churn = [p for p in probes if p["probe"] == "churn"]
     recreate = [p for p in probes if p["probe"] == "recreate"]
@@ -365,6 +370,9 @@ def main(argv):
                 replays.append((cell["cell"], rows))
                 entry["routing"] = score_routing(cell, rows, lines)
                 entry["latency"] = latency(rows)
+            elif cell.get("failureMode") != "FailOpen":
+                # Only the fail-open runs replay nothing; any other cell without rows lost its evidence.
+                entry["routing"] = {"verdict": "unverifiable", "why": "the cell has no replay rows"}
             stats = os.path.join(cell_dir, "stats.jsonl")
             if os.path.exists(stats):
                 entry["overhead"] = overhead(read_jsonl(stats))

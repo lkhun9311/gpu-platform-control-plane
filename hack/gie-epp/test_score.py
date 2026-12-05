@@ -70,7 +70,8 @@ def clean_probes(name, arm, fail_open=False):
     lines = [line(f"{pre}-hdr-out-1", A, dest(A))]
     if arm != "A":
         probes += [{"probe": "epp-down", "id": f"{pre}-eppdown-1", "code": "503", "done": "0"},
-                   {"probe": "epp-recover", "recovered": "1", "ms": "900"}]
+                   {"probe": "epp-recover", "recovered": "1", "ms": "900", "lastId": f"{pre}-epprecover-3"}]
+        lines.append(line(f"{pre}-epprecover-3", A, [A]))
     if not fail_open:
         probes += [{"probe": "recreate", "oldIp": "10.244.1.7", "newIp": "10.244.1.9", "deletedAtNs": "5"},
                    {"probe": "old-pod-log", "pod": "qwen-b-1", "deleted": "1", "followerExit": "0"},
@@ -265,6 +266,25 @@ class ScoreTest(unittest.TestCase):
         probes = out["cells"]["X"]["probes"]
         self.assertEqual(probes["eppDown"]["verdict"], "unverifiable")
         self.assertEqual(probes["callerHeader"]["verdict"], "unverifiable")
+
+    def test_fail_open_recovery_needs_the_pickers_destination(self):
+        run = Run()
+        good_replays(run)
+        p, ls = clean_probes("X", "B", fail_open=True)
+        ls = [line("probe-X-epprecover-3", A, []) if "epprecover" in l else l for l in ls]
+        run.cell("X", "B", None, ls, p, mode="FailOpen")
+        _, out = run.score()
+        self.assertEqual(out["cells"]["X"]["probes"]["eppRecovery"]["verdict"], "unverifiable")
+        self.assertEqual(out["cells"]["B"]["probes"]["eppRecovery"]["verdict"], "recorded")
+
+    def test_a_replay_cell_without_rows_is_unverifiable(self):
+        run = Run()
+        good_replays(run)
+        p, ls = clean_probes("C", "C")
+        run.cell("C", "C", None, ls, p)
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["C"]["routing"]["verdict"], "unverifiable")
 
     def test_nearest_rank(self):
         self.assertEqual(score.pct([1, 2, 3, 4], 50), 2)

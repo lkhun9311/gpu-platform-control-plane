@@ -383,7 +383,7 @@ inflight_total() {
 
 # probes runs the failure and isolation probes against an arm; results go to <dir>/probes.jsonl and the stubs' logs.
 probes() {
-  local arm=$1 mode=$2 D=$3 P="$3/probes.jsonl" i ip_b t0 t1 n pre
+  local arm=$1 mode=$2 D=$3 P="$3/probes.jsonl" i ip_b t0 t1 n pre ready
   pre="probe-$(basename "$D")"
   ip_b="$(stub_ip qwen-b)"
 
@@ -418,7 +418,10 @@ probes() {
     n=0
     for i in $(seq 1 180); do
       read -r id code secs fin <<<"$(probe "$arm" "$pre-epprecover-$i" 16 5)"
-      [[ "$code" == 200 && "$fin" == 1 ]] && { n=1; break; }
+      # Under fail-open the proxy answers without the picker, so a 200 alone shows nothing until the picker is
+      # ready again; the scorer also requires the last request to carry the picker's destination.
+      ready="$(k -n "$ENG" get "deploy/$(epp_deploy "$arm")" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+      [[ "$code" == 200 && "$fin" == 1 && "$ready" == 1 ]] && { n=1; break; }
       sleep 1
     done
     t1=$(date +%s%N)
@@ -443,8 +446,10 @@ probes() {
   timeout 180 kubectl --context "$CONTEXT" -n "$ENG" logs -f "$old_pod" >"$D/stub-qwen-b-$old_pod-followed.log" 2>>"$LOG" &
   follow=$!
   sleep 2
-  t0=$(date +%s%N)
+  # Stamped once the API server has accepted the delete, so a request that reached the Pod while it was still an
+  # ordinary endpoint is not counted as arriving after its deletion.
   k -n "$ENG" delete pod "$old_pod" --wait=false >>"$LOG" 2>&1
+  t0=$(date +%s%N)
   wait "$churn" || true
   gone=1
   k -n "$ENG" wait --for=delete "pod/$old_pod" --timeout=120s >>"$LOG" 2>&1 || gone=0

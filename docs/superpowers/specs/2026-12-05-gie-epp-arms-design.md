@@ -1,6 +1,7 @@
 # Inference-extension gateway behind the Go gateway, with the llm-d EPP as the only endpoint picker
 
-Issue: #773. Status (2026-12-05): **designed and written, not run.** No number on this page is measured yet.
+Issue: #773. Status (2026-12-05): **run on kind four times; the evidence is local and not yet published here**, so no
+number on this page is measured yet.
 The run is `hack/gie-epp/rehearse-kind.sh` on kind, with two CPU stub engines and no GPU.
 
 ## What is being compared
@@ -90,7 +91,7 @@ A criterion the evidence cannot decide is reported as **unverifiable** and does 
 | Latency | First content (monotonic clock), first token (wall clock) and inter-content gaps, p50/p95/p99 over completed rows | recorded, not judged |
 | EPP killed, fail-closed | EPP scaled to zero, ten plain and ten header-carrying requests | none reaches an engine and none answers 200 |
 | EPP killed, fail-open (separate run) | The same probes after `helm upgrade` to `FailOpen` | recorded; fails only if a caller's header chose the engine |
-| EPP recovery | Time from scaling the EPP back to the first 200 | recorded |
+| EPP recovery | Time from scaling the EPP back to the first 200 with the EPP ready, whose engine carried the EPP's destination | recorded; unverifiable if the last request did not carry one (under fail-open the proxy answers 200 without the picker) |
 | Endpoint deleted and recreated | 40 requests while `qwen-b`'s Pod is deleted, then 20 after its replacement is ready | no request lands on the deleted Pod after deletion, and all 20 afterwards are served |
 | Client cancel | A 4,000-token stream abandoned after 2 s | both stubs report nothing in flight within 5 s |
 | Timeout | A 12,000-token stream (about 60 s) | recorded: which code, and whether `[DONE]` arrived |
