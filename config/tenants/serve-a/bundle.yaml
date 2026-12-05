@@ -139,6 +139,30 @@ spec:
             matchLabels:
               app.kubernetes.io/component: gateway
 ---
+# The controller-manager reads each engine's /metrics to autoscale it (docs/20_SLO_AUTOSCALING.md).
+# Without this the default deny times out every read, and the autoscaler holds its replicas forever.
+# It is held to the serving port, the only port an engine names, and to the manager's own Pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-manager-to-engines
+  namespace: "serve-a"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: inferencedeployment
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              platform.lkhun9311.github.io/role: platform
+          podSelector:
+            matchLabels:
+              control-plane: controller-manager
+      ports:
+        - {protocol: TCP, port: http}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

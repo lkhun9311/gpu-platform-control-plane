@@ -70,9 +70,9 @@ spec:
                       outputTokens is the requested generation CEILING per request, not a guaranteed length.
 
                       The load generator sends it as the engine's max_tokens, which is an upper bound: a response that hits a
-                      stop condition earlier is shorter, and nothing makes the engine emit this many. So a run whose
-                      responses average well under this value has not violated the protocol, and a reading that assumed this
-                      many tokens per response would be wrong about the work the card did.
+                      stop condition earlier is shorter, and nothing makes the engine emit this many.
+                      So a run whose responses average well under this value has not violated the protocol, and a reading
+                      that assumed this many tokens per response would be wrong about the work the card did.
 
                       This comment said "the generation length per request" until 2026-09-30, which is a promise the sender
                       does not keep -- and field comments are copied into the generated CRD description, so it was a promise
@@ -86,13 +86,15 @@ spec:
                       qps is the arrival rate as a positive plain decimal string (e.g. "2.0", "0.01").
 
                       A string rather than a float: the value appears verbatim in the report, and a float would print back
-                      differently than it was written. The cost of that choice is that the spelling is part of the
-                      experiment's identity -- "2" and "2.00" name the same rate and are different values to the
-                      immutability rule -- which is accepted deliberately and is why the grammar is narrow.
+                      differently than it was written.
+                      The cost of that choice is that the spelling is part of the experiment's identity -- "2" and "2.00"
+                      name the same rate and are different values to the immutability rule -- which is accepted
+                      deliberately and is why the grammar is narrow.
 
                       The pattern admits only digits with at most one decimal point, and the second rule refuses every
-                      spelling of zero. Without them the field was an unrestricted string: "", " 2.0", "NaN", "-1", "2e0",
-                      "0" and "abc" were all accepted, measured against a real apiserver.
+                      spelling of zero.
+                      Without them the field was an unrestricted string: "", " 2.0", "NaN", "-1", "2e0", "0" and "abc"
+                      were all accepted, measured against a real apiserver.
 
                       Zero is refused rather than read as "this side is off". The control condition is the harness running
                       the baseline with the contender disabled; the registered rate describes the active condition, and a
@@ -137,9 +139,9 @@ spec:
                       outputTokens is the requested generation CEILING per request, not a guaranteed length.
 
                       The load generator sends it as the engine's max_tokens, which is an upper bound: a response that hits a
-                      stop condition earlier is shorter, and nothing makes the engine emit this many. So a run whose
-                      responses average well under this value has not violated the protocol, and a reading that assumed this
-                      many tokens per response would be wrong about the work the card did.
+                      stop condition earlier is shorter, and nothing makes the engine emit this many.
+                      So a run whose responses average well under this value has not violated the protocol, and a reading
+                      that assumed this many tokens per response would be wrong about the work the card did.
 
                       This comment said "the generation length per request" until 2026-09-30, which is a promise the sender
                       does not keep -- and field comments are copied into the generated CRD description, so it was a promise
@@ -153,13 +155,15 @@ spec:
                       qps is the arrival rate as a positive plain decimal string (e.g. "2.0", "0.01").
 
                       A string rather than a float: the value appears verbatim in the report, and a float would print back
-                      differently than it was written. The cost of that choice is that the spelling is part of the
-                      experiment's identity -- "2" and "2.00" name the same rate and are different values to the
-                      immutability rule -- which is accepted deliberately and is why the grammar is narrow.
+                      differently than it was written.
+                      The cost of that choice is that the spelling is part of the experiment's identity -- "2" and "2.00"
+                      name the same rate and are different values to the immutability rule -- which is accepted
+                      deliberately and is why the grammar is narrow.
 
                       The pattern admits only digits with at most one decimal point, and the second rule refuses every
-                      spelling of zero. Without them the field was an unrestricted string: "", " 2.0", "NaN", "-1", "2e0",
-                      "0" and "abc" were all accepted, measured against a real apiserver.
+                      spelling of zero.
+                      Without them the field was an unrestricted string: "", " 2.0", "NaN", "-1", "2e0", "0" and "abc"
+                      were all accepted, measured against a real apiserver.
 
                       Zero is refused rather than read as "this side is off". The control condition is the harness running
                       the baseline with the contender disabled; the registered rate describes the active condition, and a
@@ -413,14 +417,15 @@ spec:
                       interferenceRatioCI95 is the nominal bootstrap 95% interval for interferenceRatio, e.g. "1.82-2.31".
 
                       This is the primary reported object of the experiment, fixed by the design spec third amendment of
-                      2026-09-30 before any result existed that could influence the choice. The baseline is measured rather
-                      than known, so an interval on the colocated tail alone cannot bound the relative interference the
-                      benchmark exists to report.
+                      2026-09-30 before any result existed that could influence the choice.
+                      The baseline is measured rather than known, so an interval on the colocated tail alone cannot bound
+                      the relative interference the benchmark exists to report.
 
                       It comes from a PAIRED repetition bootstrap: complete (baseline, colocated) repetition blocks are
                       resampled with replacement, both medians and their ratio recomputed, and the 2.5th and 97.5th
-                      percentiles taken. Pairing is by the repetition identity the run schedule records, never inferred from
-                      two arrays having equal length.
+                      percentiles taken.
+                      Pairing is by the repetition identity the run schedule records, never inferred from two arrays having
+                      equal length.
 
                       NOMINAL, and the word is load-bearing. Five repetitions are enough to compute this interval and not
                       enough to establish 95% coverage, and more bootstrap draws do not create more repetitions. The report

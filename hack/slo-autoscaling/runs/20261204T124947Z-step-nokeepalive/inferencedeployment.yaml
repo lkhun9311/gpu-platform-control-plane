@@ -1,0 +1,49 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"InferenceDeployment","metadata":{"annotations":{},"name":"chat","namespace":"slo"},"spec":{"autoscaling":{"drainSeconds":10,"maxReplicas":4,"minReplicas":1,"scaleDownCooldown":"60s","scaleUpCooldown":"15s","targetKVCacheUsagePercent":80,"targetWaitingPerReplica":2},"gpuCount":0,"image":"slo-engine:lab","model":{"name":"stub","storageUri":"s3://stub/none"},"port":8080,"replicas":1}}
+  creationTimestamp: "2026-12-04T12:49:48Z"
+  generation: 1
+  name: chat
+  namespace: slo
+  resourceVersion: "3876"
+  uid: 375a2a6c-7843-4e4c-a079-bf6da3b04f5d
+spec:
+  autoscaling:
+    drainSeconds: 10
+    maxReplicas: 4
+    minReplicas: 1
+    scaleDownCooldown: 60s
+    scaleUpCooldown: 15s
+    targetKVCacheUsagePercent: 80
+    targetWaitingPerReplica: 2
+  gpuCount: 0
+  image: slo-engine:lab
+  model:
+    name: stub
+    storageUri: s3://stub/none
+  port: 8080
+  replicas: 1
+status:
+  autoscaling:
+    desiredReplicas: 1
+    lastScaleTime: "2026-12-04T12:54:58Z"
+    readEngines: 1
+  conditions:
+  - lastTransitionTime: "2026-12-04T12:54:58Z"
+    message: all replicas ready
+    observedGeneration: 1
+    reason: MinimumReplicasAvailable
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-12-04T12:49:53Z"
+    message: at the replicas the signals ask for
+    observedGeneration: 1
+    reason: SignalsRead
+    status: "True"
+    type: ScalingActive
+  observedGeneration: 1
+  phase: Ready
+  readyReplicas: 1

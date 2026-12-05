@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
@@ -64,6 +65,17 @@ type InferenceDeploymentReconciler struct {
 	// APIReader reads around the informer cache, for the re-read after a refused create or update of a child.
 	// Nil falls back to the client, which only tests that drive Reconcile by hand do.
 	APIReader client.Reader
+
+	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
+	Signals EngineSignalReader
+
+	// Now is the autoscaler's clock; nil is the wall clock.
+	Now func() time.Time
+
+	// autoscaleMu guards lastAutoscale, because the controller may run reconciles concurrently.
+	autoscaleMu sync.Mutex
+	// lastAutoscale is when each deployment's engines were last read, so a burst of reconciles reads them once.
+	lastAutoscale map[types.NamespacedName]time.Time
 }
 
 // apiReader is the uncached reader for re-reads, or the client when none was given.
@@ -79,6 +91,8 @@ func (r *InferenceDeploymentReconciler) apiReader() client.Reader {
 // +kubebuilder:rbac:groups=platform.lkhun9311.github.io,resources=inferencedeployments/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
+// +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list
 
 // Reconcile syncs a Deployment and Service from the InferenceDeployment and reflects readiness into status.
 func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -86,6 +100,10 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 
 	var infd platformv1.InferenceDeployment
 	if err := r.Get(ctx, req.NamespacedName, &infd); err != nil {
+		if apierrors.IsNotFound(err) {
+			// A deleted deployment's last reading time would otherwise stay in memory for the life of the process.
+			r.forgetAutoscale(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -138,10 +156,20 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 				len(claimants), infd.Namespace, strings.Join(claimants, ", ")))
 	}
 
+	scaling, requeue, err := r.autoscale(ctx, &infd)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
 	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
-		func(d *appsv1.Deployment, _ bool) { r.mutateDeployment(&infd, d, queue) })
+		func(d *appsv1.Deployment, _ bool) {
+			r.mutateDeployment(&infd, d, queue)
+			if scaling != nil {
+				d.Spec.Replicas = new(scaling.replicas)
+			}
+		})
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("sync deployment %s/%s: %w", infd.Namespace, infd.Name, err)
 	}
@@ -176,6 +204,7 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 	mode, admitCond := admissionInForce(&infd, dep)
 	setAdmissionStatus(desired, &infd, mode, admitCond)
 	setEngineStatus(desired, &infd, engineInForce(&infd, dep))
+	setAutoscalingStatus(desired, &infd, scaling)
 
 	if !equality.Semantic.DeepEqual(infd.Status, *desired) {
 		infd.Status = *desired
@@ -184,7 +213,54 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		}
 		log.Info("Updated InferenceDeployment status", "name", infd.Name, "phase", phase)
 	}
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: requeue}, nil
+}
+
+// autoscale reads the engines and decides the replicas when spec.autoscaling is set and a reading is due.
+// A nil decision leaves the Deployment's replicas as they are.
+// The requeue is when the next reading is due, and zero without autoscaling.
+func (r *InferenceDeploymentReconciler) autoscale(ctx context.Context, infd *platformv1.InferenceDeployment) (*autoscaleDecision, time.Duration, error) {
+	if infd.Spec.Autoscaling == nil {
+		return nil, 0, nil
+	}
+	var dep appsv1.Deployment
+	err := r.Get(ctx, types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, &dep)
+	if apierrors.IsNotFound(err) {
+		// The create starts at the clamped spec.replicas, and the reading waits until there are engines to read.
+		return nil, autoscaleInterval, nil
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("get deployment %s/%s: %w", infd.Namespace, infd.Name, err)
+	}
+	if !metav1.IsControlledBy(&dep, infd) || dep.Spec.Replicas == nil {
+		return nil, autoscaleInterval, nil
+	}
+	now := r.now()
+	due, wait := r.autoscaleDue(types.NamespacedName{Namespace: infd.Namespace, Name: infd.Name}, now)
+	if !due {
+		return nil, wait, nil
+	}
+	rd, readErr := r.readEngines(ctx, infd, &dep)
+	d := decideReplicas(infd.Spec.Autoscaling, infd.Status.Autoscaling, *dep.Spec.Replicas, rd, readErr, now, infd.Generation)
+	if d.replicas != *dep.Spec.Replicas {
+		logf.FromContext(ctx).Info("Autoscaling", "from", *dep.Spec.Replicas, "to", d.replicas,
+			"waiting", d.status.WaitingRequests, "kvCacheUsagePercent", d.status.KVCacheUsagePercent, "engines", d.status.ReadEngines)
+	}
+	return &d, wait, nil
+}
+
+// setAutoscalingStatus records the decision, keeps the last one between readings, and clears both without autoscaling.
+func setAutoscalingStatus(st *platformv1.InferenceDeploymentStatus, infd *platformv1.InferenceDeployment, d *autoscaleDecision) {
+	if infd.Spec.Autoscaling == nil {
+		st.Autoscaling = nil
+		meta.RemoveStatusCondition(&st.Conditions, platformv1.ConditionScalingActive)
+		return
+	}
+	if d == nil {
+		return
+	}
+	st.Autoscaling = d.status.DeepCopy()
+	meta.SetStatusCondition(&st.Conditions, d.condition)
 }
 
 // servingPort returns the configured serving port, defaulting to 8080 when unset.
@@ -272,8 +348,9 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 	dep.Labels = labels
 	// An autoscaler and this controller writing the same field would undo each other on every reconcile, so only the declared owner writes it.
 	// Replicas is nil only before the create, because the apiserver defaults it, so an externally owned Deployment still starts at spec.replicas.
-	if !replicasExternal(infd) || dep.Spec.Replicas == nil {
-		dep.Spec.Replicas = new(infd.Spec.Replicas)
+	// Under autoscaling the controller is still the one writer, but the count comes from the autoscaler's decision, which Reconcile writes after this.
+	if (!replicasExternal(infd) && infd.Spec.Autoscaling == nil) || dep.Spec.Replicas == nil {
+		dep.Spec.Replicas = new(startingReplicas(infd))
 	}
 	dep.Spec.ProgressDeadlineSeconds = new(int32(600))
 	if dep.Spec.Selector == nil {
@@ -286,6 +363,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 		if !mutateEngineDeployment(infd, dep) {
 			panic(fmt.Sprintf("vLLM profile %q passed the CRD validation and has no rendering", infd.Spec.Engine.VLLM.Profile))
 		}
+		applyDrain(infd, dep)
 		return
 	}
 	clearEngineResidue(dep)
@@ -308,6 +386,16 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 		}
 	}
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
+	applyDrain(infd, dep)
+}
+
+// startingReplicas is the count a new Deployment is created with: spec.replicas, held within the autoscaling bounds.
+func startingReplicas(infd *platformv1.InferenceDeployment) int32 {
+	if infd.Spec.Autoscaling == nil {
+		return infd.Spec.Replicas
+	}
+	minR, maxR, _, _, _, _ := autoscaleBounds(infd.Spec.Autoscaling)
+	return min(max(infd.Spec.Replicas, minR), maxR)
 }
 
 // replicasExternal reports whether spec.replicasOwner hands the Deployment's replicas to an autoscaler.
@@ -316,9 +404,9 @@ func replicasExternal(infd *platformv1.InferenceDeployment) bool {
 }
 
 // replicaTarget is the replica count the serving status is judged against.
-// Under an external owner it is the Deployment's own spec.replicas, because that is the autoscaler's decision and spec.replicas is only the starting count.
+// Under an external owner or autoscaling it is the Deployment's own spec.replicas, because that is the autoscaler's decision and spec.replicas is only the starting count.
 func replicaTarget(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) int32 {
-	if replicasExternal(infd) && dep.Spec.Replicas != nil {
+	if (replicasExternal(infd) || infd.Spec.Autoscaling != nil) && dep.Spec.Replicas != nil {
 		return *dep.Spec.Replicas
 	}
 	return infd.Spec.Replicas

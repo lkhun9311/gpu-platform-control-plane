@@ -1,0 +1,10 @@
+# The shipped manager manifests, unchanged, with only what the takeover drill needs on top (hack/takeover-drill/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../config/default-no-webhook
+patches:
+- path: manager_patch.yaml
+  target:
+    kind: Deployment
+    name: gpu-platform-control-plane-controller-manager

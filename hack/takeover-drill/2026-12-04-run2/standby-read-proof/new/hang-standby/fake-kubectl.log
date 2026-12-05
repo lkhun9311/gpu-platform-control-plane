@@ -1,0 +1,17 @@
+fake-kubectl: hung list 1 of manager pods at 07:55:55: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 2 of manager pods at 07:56:06: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 3 of manager pods at 07:56:17: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 4 of manager pods at 07:56:28: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 5 of manager pods at 07:56:39: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 6 of manager pods at 07:56:50: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 7 of manager pods at 07:57:01: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 8 of manager pods at 07:57:12: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 9 of manager pods at 07:57:23: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 10 of manager pods at 07:57:34: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 11 of manager pods at 07:57:46: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 12 of manager pods at 07:57:57: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 13 of manager pods at 07:58:08: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 14 of manager pods at 07:58:19: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 15 of manager pods at 07:58:30: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 16 of manager pods at 07:58:41: kubectl --context kind-takeover-drill --request-timeout=10s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json
+fake-kubectl: hung list 17 of manager pods at 07:58:52: kubectl --context kind-takeover-drill --request-timeout=1s -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json

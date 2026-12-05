@@ -854,7 +854,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
-	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onFlush: tr.flushed, onActivity: idle.touch}
+	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
+		stream: newStreamTiming(entry, tenant, meta.Model)}
+	tr.watch(rec.stream)
 	// Each candidate is tried until one answers, and the two conditions below are what make that safe rather
 	// than merely useful.
 	//
@@ -936,6 +938,8 @@ func (l *returnLatency) observe() {
 	requestDuration.WithLabelValues(l.tenant, l.model).Observe(end.Sub(l.entry).Seconds())
 	// A response never flushed is sent by net/http as the handler returns, so it is stamped at the same instant.
 	l.rec.settleFirstByte(end)
+	// The same instant settles content written and never flushed, so the histograms never see it before the first byte.
+	l.rec.stream.settle(end)
 	// Observed only when a byte actually left for the client, because there is no such thing as the first-byte
 	// latency of a response that had none.
 	//
@@ -1038,7 +1042,7 @@ func reportObserved(w http.ResponseWriter, admitter Admitter, targets []*Backend
 // reservation held until first content, at the first complete content event.
 func responseHooks(r *http.Request, tr *requestTrace, res *reservation) (func(), func([]byte)) {
 	if res == nil || !res.onContent {
-		return tr.release(res), tr.body
+		return tr.release(res), nil
 	}
 	// The watcher reads the body as it passes, so it must be plain text.
 	// A client that asks for gzip itself would get a compressed stream the watcher cannot read, and the hold would
@@ -1046,12 +1050,11 @@ func responseHooks(r *http.Request, tr *requestTrace, res *reservation) (func(),
 	// Without the client's header, Go's transport negotiates compression on its own and hands the proxy a decoded
 	// body.
 	r.Header.Del("Accept-Encoding")
-	// Released at the first complete content event instead, seen by a watcher of its own because the trace's exists
-	// only when requests are recorded.
+	// Released at the first complete content event instead, seen by a watcher of its own rather than by streamTiming.
+	// That watcher fires at the write, is not gated on status or content type, and released the arms already measured, so moving the release onto the stricter flush-time detector would change an admission behaviour, not just a measurement.
 	var cw contentWatcher
 	release := tr.release(res)
 	return nil, func(b []byte) {
-		tr.body(b)
 		if cw.observe(b) {
 			release()
 		}

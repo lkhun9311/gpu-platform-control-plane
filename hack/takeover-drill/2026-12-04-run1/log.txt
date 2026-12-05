@@ -1,0 +1,148 @@
+04:14:18.217 building takeover-drill-manager:dev from <repo> with -tags takeoverdrill
+sha256:b4305cdc5f15b6885a05028e2528b39f94c74fdec07aa81ca86523e9ed4684f2
+04:14:19.087 creating kind cluster takeover-drill (kindest/node:v1.35.8, one node)
+Creating cluster "takeover-drill" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 16s 💚
+Set kubectl context to "kind-takeover-drill"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-takeover-drill
+
+Thanks for using kind! 😊
+Image: "takeover-drill-manager:dev" with ID "sha256:b4305cdc5f15b6885a05028e2528b39f94c74fdec07aa81ca86523e9ed4684f2" not yet present on node "takeover-drill-control-plane", loading...
+Image: "takeover-drill-busybox:1.37.0" with ID "sha256:89b4eb2015fdf7682dd62cf50abab13791864a8b97f3bc33bd281404ca90a648" not yet present on node "takeover-drill-control-plane", loading...
+Image: "serving-stub:drill" with ID "sha256:df79d30ee26d62951fabb763b688c6bc7563ae6f520580b340630d94901b544f" not yet present on node "takeover-drill-control-plane", loading...
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+namespace/gpu-platform-control-plane-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+service/gpu-platform-control-plane-controller-manager-metrics-service serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+namespace/drill created
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 of 2 updated replicas are available...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+NAME                                                             READY   STATUS    RESTARTS   AGE   IP           NODE                           NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-controller-manager-65b654476d-g76tz   1/1     Running   0          12s   10.244.0.5   takeover-drill-control-plane   <none>           <none>
+gpu-platform-control-plane-controller-manager-65b654476d-khpvb   1/1     Running   0          12s   10.244.0.6   takeover-drill-control-plane   <none>           <none>
+04:15:00.151 run mltj-job-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz_42a755ef-ad67-4f20-91e6-74d4a9351ce4
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-1 created
+04:15:17.706   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:15:00.269, gpu-platform-control-plane-controller-manager-65b654476d-g76tz took the lease 17.2s later
+job.batch/mltj-job-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-1" deleted from drill namespace
+04:15:21.774 run mltj-job-1: PASS
+04:15:21.801 run mltj-job-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz_731217fd-15aa-4831-b90b-c3c4dbd0b6f5
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-2 created
+04:15:42.500   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:15:21.863, gpu-platform-control-plane-controller-manager-65b654476d-khpvb took the lease 20.3s later
+job.batch/mltj-job-2 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-2" deleted from drill namespace
+04:15:46.830 run mltj-job-2: PASS
+04:15:46.857 run mltj-job-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_4f5c2adf-b38b-425c-a110-f62ed982d4e3
+mltrainingjob.platform.lkhun9311.github.io/mltj-job-3 created
+04:16:03.086   create-job: leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb died at 04:15:46.924, gpu-platform-control-plane-controller-manager-65b654476d-khpvb took the lease 16.0s later
+job.batch/mltj-job-3 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-job-3" deleted from drill namespace
+04:16:06.790 run mltj-job-3: PASS
+04:16:06.821 run mltj-rdzv-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_e6eef1f3-4840-485e-9def-91a04ca4da8b
+mltrainingjob.platform.lkhun9311.github.io/mltj-rdzv-1 created
+04:16:25.524   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb died at 04:16:06.887, gpu-platform-control-plane-controller-manager-65b654476d-g76tz took the lease 18.4s later
+job.batch/mltj-rdzv-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-rdzv-1" deleted from drill namespace
+04:16:29.919 run mltj-rdzv-1: PASS
+04:16:29.949 run mltj-rdzv-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz_f4cb050f-a756-47ac-9cd2-0e3d1db3477b
+mltrainingjob.platform.lkhun9311.github.io/mltj-rdzv-2 created
+04:16:48.054   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:16:30.016, gpu-platform-control-plane-controller-manager-65b654476d-khpvb took the lease 17.7s later
+job.batch/mltj-rdzv-2 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-rdzv-2" deleted from drill namespace
+04:16:51.786 run mltj-rdzv-2: PASS
+04:16:51.815 run mltj-rdzv-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_58715d23-523a-4059-8ca4-ddff73adfe98
+mltrainingjob.platform.lkhun9311.github.io/mltj-rdzv-3 created
+04:17:11.860   create-service: leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb died at 04:16:51.882, gpu-platform-control-plane-controller-manager-65b654476d-g76tz took the lease 19.6s later
+job.batch/mltj-rdzv-3 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-rdzv-3" deleted from drill namespace
+04:17:15.904 run mltj-rdzv-3: PASS
+04:17:15.931 run mltj-restart-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz_f4c5109b-f2bc-4e22-8989-1530dbd9b125
+persistentvolumeclaim/mltj-restart-1-state created
+mltrainingjob.platform.lkhun9311.github.io/mltj-restart-1 created
+04:17:35.020   create-job-attempt-1: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:17:16.057, gpu-platform-control-plane-controller-manager-65b654476d-khpvb took the lease 18.8s later
+job.batch/mltj-restart-1 patched
+04:18:25.384   create-job-attempt-2: leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb died at 04:17:44.670, gpu-platform-control-plane-controller-manager-65b654476d-g76tz took the lease 40.4s later
+job.batch/mltj-restart-1 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-restart-1" deleted from drill namespace
+persistentvolumeclaim "mltj-restart-1-state" deleted from drill namespace
+04:18:31.486 run mltj-restart-1: PASS
+04:18:31.512 run mltj-restart-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz_a3bea8e6-7259-4956-a50a-feec41d5b697
+persistentvolumeclaim/mltj-restart-2-state created
+mltrainingjob.platform.lkhun9311.github.io/mltj-restart-2 created
+04:18:50.984   create-job-attempt-1: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:18:31.637, gpu-platform-control-plane-controller-manager-65b654476d-khpvb took the lease 19.1s later
+job.batch/mltj-restart-2 patched
+04:20:16.510   create-job-attempt-2: leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb died at 04:19:00.779, gpu-platform-control-plane-controller-manager-65b654476d-g76tz took the lease 75.6s later
+job.batch/mltj-restart-2 patched
+mltrainingjob.platform.lkhun9311.github.io "mltj-restart-2" deleted from drill namespace
+persistentvolumeclaim "mltj-restart-2-state" deleted from drill namespace
+04:20:22.859 run mltj-restart-2: PASS
+04:20:22.886 run mltj-restart-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz_d8e54497-5a52-406e-80ed-98d96af13a8b
+persistentvolumeclaim/mltj-restart-3-state created
+mltrainingjob.platform.lkhun9311.github.io/mltj-restart-3 created
+04:20:54.628   create-job-attempt-1: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:20:23.022, gpu-platform-control-plane-controller-manager-65b654476d-khpvb took the lease 31.5s later
+job.batch/mltj-restart-3 patched
+04:23:05.022   timed out after 120s waiting for: a new leader after create-job-attempt-2
+04:23:05.024   FAIL: create-job-attempt-2: no new leader
+04:23:05.167 run mltj-restart-3: FAIL
+04:23:05.196 run infd-deployment-1 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_4c073fbb-453f-43b7-abac-a359f3c93dc0
+inferencedeployment.platform.lkhun9311.github.io/infd-deployment-1 created
+04:23:28.344   FAIL: create-deployment: the crash was in gpu-platform-control-plane-controller-manager-65b654476d-g76tz, not in the leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_4c073fbb-453f-43b7-abac-a359f3c93dc0
+04:23:28.505   create-deployment: leader gpu-platform-control-plane-controller-manager-65b654476d-g76tz died at 04:23:28.050, gpu-platform-control-plane-controller-manager-65b654476d-g76tz took the lease -0.2s later
+inferencedeployment.platform.lkhun9311.github.io "infd-deployment-1" deleted from drill namespace
+04:24:06.388 run infd-deployment-1: FAIL
+04:24:06.415 run infd-deployment-2 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_95a266d2-ea9d-4433-830e-62c430f02d6d
+inferencedeployment.platform.lkhun9311.github.io/infd-deployment-2 created
+04:26:06.143   timed out after 120s waiting for: a new leader after create-deployment
+04:26:06.146   FAIL: create-deployment: no new leader
+04:26:06.265 run infd-deployment-2: FAIL
+04:26:06.293 run infd-deployment-3 (takeover-drill-manager:dev): leader gpu-platform-control-plane-controller-manager-65b654476d-khpvb_95a266d2-ea9d-4433-830e-62c430f02d6d
+inferencedeployment.platform.lkhun9311.github.io/infd-deployment-3 created
+Deleting cluster "takeover-drill" ...
+Deleted nodes: ["takeover-drill-control-plane"]
+04:27:26.559 cleanup: kind clusters now: platform tenant-attack 

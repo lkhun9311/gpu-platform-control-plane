@@ -1,0 +1,1 @@
+fake-kubectl: hung list 1 of manager pods at 08:01:46: kubectl --context kind-takeover-drill -n gpu-platform-control-plane-system get pods -l control-plane=controller-manager -o json

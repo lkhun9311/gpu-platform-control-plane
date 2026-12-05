@@ -1,0 +1,14 @@
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  creationTimestamp: "2026-12-04T05:39:25Z"
+  name: 4b07920a.lkhun9311.github.io
+  namespace: gpu-platform-control-plane-system
+  resourceVersion: "3036"
+  uid: 8a84e6c6-6b5d-4669-9a65-33db11b23ad8
+spec:
+  acquireTime: "2026-12-04T05:48:22.050990Z"
+  holderIdentity: gpu-platform-control-plane-controller-manager-65b654476d-xvl4w_c363dfe8-97f5-47e1-be47-b6ef897b8c6f
+  leaseDurationSeconds: 15
+  leaseTransitions: 17
+  renewTime: "2026-12-04T05:48:22.060875Z"
