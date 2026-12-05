@@ -1,0 +1,5 @@
+gpu exit=0 t=0
+venv exit=0 t=14
+torch-cuda exit=0 t=18
+nixl-import exit=1 t=18
+STOPPED nixl does not import

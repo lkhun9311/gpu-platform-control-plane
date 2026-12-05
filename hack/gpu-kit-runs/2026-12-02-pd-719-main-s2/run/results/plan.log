@@ -1,0 +1,9 @@
+    95.0s start PD11 (cuda): True in 95.0 s 
+   106.0s gate PD11-cuda: PASSED ['PASSED']
+   132.4s idle probe PD: TTFT p50 0.997081995010376 n=20
+   270.1s cell PD11-r1.688-s2: stable=False valid=True completed 173/173 ttft_p99=10.30242109298706 gap_p99=0.06307840347290039 []
+   463.1s cell PD11-r0.844-s2: stable=False valid=True completed 130/130 ttft_p99=4.019521713256836 gap_p99=0.057178497314453125 []
+   611.5s cell PD11-r1.125-s2: stable=False valid=True completed 136/136 ttft_p99=5.655991315841675 gap_p99=0.06204819679260254 []
+   679.3s start PD31 (cuda): True in 67.0 s 
+   712.1s gate PD31-cuda: PASSED ['PASSED', 'PASSED', 'PASSED']
+   849.4s cell PD31-r2.531-s2: stable=False valid=True completed 292/292 ttft_p99=2.506770133972168 gap_p99=0.06760907173156738 []

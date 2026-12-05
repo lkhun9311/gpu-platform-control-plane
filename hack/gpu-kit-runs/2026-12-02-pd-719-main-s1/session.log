@@ -1,0 +1,83 @@
+== gpu kit experiments/pd-719/kit at eb1d67104a9203f3c235e47b604afe9f7ca6e820, from eb1d67104a9203f3c235e47b604afe9f7ca6e820, into hack/gpu-kit-runs/2026-12-02-pd-719-main-s1
+== hard stop 3720 s after LaunchTime; worst case 4020 s at $3.5483/h all in, $3.9623, under $4.00
+== Spot g5.12xlarge under $3.48/h, cheapest first: ap-northeast-2c ap-northeast-2d (ap-northeast-2c	3.223000 ap-northeast-2d	3.401300 ap-northeast-2a	3.488300)
+== the termination sweeper: Active, ENABLED rate(5 minutes), 6 run(s) and 0 error(s) in the last 30 minutes
+== before the purchase checks: credentials expire in 500 minutes
+== before the purchase: credentials expire in 500 minutes
+== launching g5.12xlarge Spot (cap $3.48/h, $3.5483/h all in), study-deadline 2026-12-02T15:55:48Z -- the instance bills from here
+== launched i-027af9601f73a43ab in ap-northeast-2d
+== LaunchTime 2026-12-02T14:54:54+00:00; the sweeper's deadline moved to 2026-12-02T15:56:24Z
+== the wait ended with status 0 ()
+== waiting up to 1712s for EC2 to report the instance terminated
+== terminating i-027af9601f73a43ab
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is shutting-down
+== i-027af9601f73a43ab is terminated
+== evidence returned; termination confirmed; run.sh exit 0

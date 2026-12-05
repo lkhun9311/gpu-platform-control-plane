@@ -1,0 +1,5 @@
+commit=ab892103caa6ddd359b3ee6d3e52b55458d71a59
+launch_time_epoch=1796212208
+bringup_rc=0
+a46654893329ce660e3248ac2c758b7c1e96bc7a255d25b0208dc720e84878d2  /opt/kit/inputs.tgz
+kit_rc=1

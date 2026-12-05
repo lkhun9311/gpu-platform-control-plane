@@ -1,0 +1,7 @@
+gpu exit=0 t=0
+venv exit=0 t=14
+torch-cuda exit=0 t=19
+nixl-import exit=0 t=22
+model exit=0 t=48
+setup_s=48
+plan exit=0 t=2181

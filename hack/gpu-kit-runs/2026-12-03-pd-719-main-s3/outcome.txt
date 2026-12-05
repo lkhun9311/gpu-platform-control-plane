@@ -1,0 +1,4 @@
+evidence=returned
+termination=confirmed
+kit_rc=0
+instance=i-02171e5a0b6a5cfc8 zone=ap-northeast-2d launch_time=2026-12-03T06:35:39+00:00

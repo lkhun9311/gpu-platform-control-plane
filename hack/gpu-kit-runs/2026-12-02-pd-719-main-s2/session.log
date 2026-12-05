@@ -1,0 +1,15 @@
+== gpu kit experiments/pd-719/kit at e7a9f64ac97718bf88d7ffffb7c3c8d16f949c9c, from e7a9f64ac97718bf88d7ffffb7c3c8d16f949c9c, into hack/gpu-kit-runs/2026-12-02-pd-719-main-s2
+== hard stop 3720 s after LaunchTime; worst case 4020 s at $3.5483/h all in, $3.9623, under $4.00
+== Spot g5.12xlarge under $3.48/h, cheapest first: ap-northeast-2c ap-northeast-2d ap-northeast-2a (ap-northeast-2c	3.220400 ap-northeast-2d	3.421700 ap-northeast-2a	3.477200)
+== the termination sweeper: Active, ENABLED rate(5 minutes), 6 run(s) and 0 error(s) in the last 30 minutes
+== before the purchase checks: credentials expire in 719 minutes
+== before the purchase: credentials expire in 719 minutes
+== launching g5.12xlarge Spot (cap $3.48/h, $3.5483/h all in), study-deadline 2026-12-03T00:24:02Z -- the instance bills from here
+== launched i-0db9a1379232ce613 in ap-northeast-2d
+== LaunchTime 2026-12-02T23:23:09+00:00; the sweeper's deadline moved to 2026-12-03T00:24:39Z
+SESSION REFUSED: another GPU kit session holds /home/lkhun9311/.cache/gpu-kit/session.lock (pid=3888055 out=hack/gpu-kit-runs/2026-12-02-pd-719-main-s2 since=2026-12-02T23:22:53Z); one session at a time
+== the wait ended with status 3 ()
+== waiting up to 0s for EC2 to report the instance terminated
+== terminating i-0db9a1379232ce613
+== i-0db9a1379232ce613 is terminated
+== evidence partial; termination confirmed; run.sh exit none

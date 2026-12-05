@@ -1,0 +1,16 @@
++ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-02T14:56:22Z
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:          191164        1297      188599           2        1267      188352
+Swap:              0           0           0
++ swapon --show
+++ cat /proc/sys/vm/overcommit_memory
+++ cat /proc/sys/vm/overcommit_ratio
++ echo 'overcommit_memory=0 overcommit_ratio=50'
+overcommit_memory=0 overcommit_ratio=50
++ grep -E '^(MemTotal|MemAvailable|CommitLimit|Committed_AS):' /proc/meminfo
+MemTotal:       195752544 kB
+MemAvailable:   192875324 kB
+CommitLimit:    97876272 kB
+Committed_AS:    1628940 kB
