@@ -129,7 +129,7 @@ every cell.
 | Criterion | A-LeastQueue | A-PrefixAffinity | B | C |
 |---|---|---|---|---|
 | Reached the endpoint the picker chose | 485 of 485 | 485 of 485 | 485 of 485 | 485 of 485 |
-| SSE events per index, against A-LeastQueue | reference | 0 differ | 0 differ | 0 differ |
+| Stream per index (status, content hash, content frames, finish reason, termination), against A-LeastQueue | reference | 0 differ | 0 differ | 0 differ |
 | First content p50 / p95 / p99, ms | 55 / 1,361 / 2,322 | 54 / 1,354 / 1,365 | 56 / 1,357 / 1,902 | 58 / 1,357 / 1,901 |
 | Inter-content gap p99, ms | 5.4 | 5.4 | 5.9 | 6.2 |
 | EPP stopped, fail-closed (20 requests) | — | — | none reached an engine; 19 answered 500 after 18 to 20 s, 1 hit the client's 20 s limit | none reached an engine; all 20 answered 500 in about 2 ms |
@@ -145,6 +145,8 @@ every cell.
 | Install to ready | — | — | 20.6 s | 76 s, istiod included |
 
 C's column is the second run, except SSE identity, which only the first run, with four arms, can show.
+The stream check compares the content's hash and its frame count, not where each frame's boundary falls, so two
+streams that split the same text differently into the same number of frames would compare equal.
 In arm A the caller's header reached no engine at all, which is the Go gateway's removal working, since nothing else on
 that path removes it.
 
