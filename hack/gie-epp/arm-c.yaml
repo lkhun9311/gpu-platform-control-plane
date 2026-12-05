@@ -1,0 +1,60 @@
+# Arm C's Gateway and HTTPRoute, in the shape of the Istio 1.29 inference-extension task, with the listener on 8000
+# so gie-proxy forwards the same port in every arm.
+# The InferencePool and EPP come from the llm-d gateway chart (values-gateway.yaml), release gie-c.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gie-gateway
+  namespace: gie-engines
+  annotations:
+    # Istio gives a Gateway a LoadBalancer Service by default, and kind has no load balancer, so the Gateway never
+    # gets an address and is never Programmed (the second kind run, 2026-12-05); only gie-proxy reaches it anyway.
+    networking.istio.io/service-type: ClusterIP
+spec:
+  gatewayClassName: istio
+  listeners:
+    - name: http
+      port: 8000
+      protocol: HTTP
+      allowedRoutes: {namespaces: {from: Same}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gie-route
+  namespace: gie-engines
+spec:
+  parentRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: gie-gateway, sectionName: http}
+  rules:
+    - backendRefs:
+        - {group: inference.networking.k8s.io, kind: InferencePool, name: gie-c}
+      matches:
+        - path: {type: PathPrefix, value: /}
+      # The gateway chart's own route default; the timeout probe reports which layer ends a long stream.
+      timeouts: {request: 300s}
+---
+# The Istio gateway replaced every request's X-Request-Id with its own in the third kind run (2026-12-05), as the
+# standalone Envoy did, which breaks the per-request join from replay rows to engines.
+# This keeps the ID the Go gateway sends; it changes which ID a request carries, not where it goes.
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: gie-keep-request-id
+  namespace: gie-engines
+spec:
+  workloadSelector:
+    labels: {gateway.networking.k8s.io/gateway-name: gie-gateway}
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: GATEWAY
+        listener:
+          filterChain:
+            filter: {name: envoy.filters.network.http_connection_manager}
+      patch:
+        operation: MERGE
+        value:
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            preserve_external_request_id: true

@@ -1,0 +1,9 @@
+# The inference-extension experiment's own cluster: one control plane and one worker.
+# One worker is enough for two CPU stubs and one arm's proxies, and every node costs memory on a shared machine.
+# The node image is versions.env's KIND_NODE_IMAGE, passed with --image.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: gie-epp
+nodes:
+  - role: control-plane
+  - role: worker

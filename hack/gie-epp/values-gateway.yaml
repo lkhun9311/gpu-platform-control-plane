@@ -1,0 +1,19 @@
+# Arm C: the EPP and InferencePool for an Istio Gateway, from llm-d's gateway-mode chart.
+# The Gateway and HTTPRoute are this experiment's own (arm-c.yaml), so the chart creates neither.
+# Image digests and the failure mode are passed by rehearse-kind.sh.
+router:
+  modelServers:
+    matchLabels:
+      gie.lkhun9311.github.io/pool: qwen
+  epp:
+    replicas: 1
+    image:
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}
+provider:
+  # Renders the DestinationRule that lets Istio speak TLS to the EPP's ext-proc port.
+  name: istio
+httpRoute:
+  create: false

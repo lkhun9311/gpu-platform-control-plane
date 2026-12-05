@@ -1706,6 +1706,28 @@ var _ = Describe("fallback on a retryable upstream status", func() {
 		}
 	})
 
+	// An inference-extension proxy behind the gateway obeys this header, and under a fail-open pool with its picker
+	// down nothing overwrites a caller's value, so the caller would choose the engine.
+	// Mutation that turns this red: stop removing HeaderDestinationEndpoint in the Director.
+	It("does not forward a caller's destination-endpoint header to the backend", func() {
+		var seen atomic.Value
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadAll(r.Body)
+			seen.Store(r.Header.Values(HeaderDestinationEndpoint))
+			w.WriteHeader(http.StatusOK)
+		}))
+		DeferCleanup(up.Close)
+		s := newAdmissionServer(up.URL, tierStandard, AdmissionOff, offAdmitter{})
+		r := authedRequest(`{"model":"` + testModel + `","messages":[{"role":"user","content":"hi"}]}`)
+		// Both spellings, because header names are case-insensitive and a proxy matches either.
+		r.Header.Add(HeaderDestinationEndpoint, "10.0.0.9:8000")
+		r.Header["x-gateway-destination-endpoint"] = []string{"10.0.0.10:8000"}
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, r)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(seen.Load()).To(BeEmpty(), "the backend received a destination the caller chose")
+	})
+
 	// The client must be able to tell which side failed, which means the backend's status reaches them
 	// unchanged rather than becoming ErrorHandler's 502.
 	//

@@ -22,6 +22,7 @@ SUITES=(
   hack/vllm-plugins
   hack/eks-serve/prefix-route-study
   hack/eks-serve/holdcap-study
+  hack/gie-epp
 )
 LOG=$(mktemp -d)
 fails=0

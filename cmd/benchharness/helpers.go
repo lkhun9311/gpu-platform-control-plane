@@ -352,6 +352,8 @@ type stubProfile struct {
 	finishReasons bool
 	// capacity, when set, lets only so many requests run at once and queues the rest, as an engine's batch does.
 	capacity *stubCapacity
+	// requestLog, when set, records where each request landed and which destination the picker named for it.
+	requestLog *stubRequestLog
 }
 
 // stubPromptTokens is the token count a stub reports for a prompt of n characters.
@@ -662,6 +664,7 @@ func stubServe(args []string) error {
 	serialPrefill := fs.Bool("stub-serial-prefill", false, "with --enable-prefix-caching: prefill one request at a time, as one engine's steps do")
 	finishReasons := fs.Bool("stub-finish-reasons", false, "end each response's last content chunk with vLLM's finish reason, as the version study requires")
 	maxRunning := fs.Int("stub-max-running", 0, "run at most this many requests at once and queue the rest, reported in vLLM's running and waiting gauges; 0 is unlimited")
+	requestLog := fs.String("stub-request-log", "", "print one JSON line per request with its ID, the inference-extension destination header it carried, and this address; the address is the value given, and $POD_IP:<port> when it is \"pod\"")
 	stopStepLogAt := fs.String("stub-stop-step-log-at", "", "pilot mode: stop the step log at the first request whose ID contains this, to rehearse an ineligible arm")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -730,6 +733,22 @@ func stubServe(args []string) error {
 	}
 	if *maxRunning > 0 {
 		profile.capacity = newStubCapacity(*maxRunning)
+	}
+	if *requestLog != "" {
+		self := *requestLog
+		// The Pod's own address is what the picker names, so the stub reports itself the same way.
+		if self == "pod" {
+			ip := os.Getenv("POD_IP")
+			if ip == "" {
+				return fmt.Errorf("--stub-request-log=pod needs POD_IP, set from the Pod's status.podIP")
+			}
+			_, p, err := net.SplitHostPort(*addr)
+			if err != nil {
+				return fmt.Errorf("--stub-request-log=pod cannot read the port of %q: %w", *addr, err)
+			}
+			self = net.JoinHostPort(ip, p)
+		}
+		profile.requestLog = &stubRequestLog{out: os.Stdout, self: self}
 	}
 	mux := stubMux(profile, stats)
 	fmt.Printf("stub backend listening on %s (tokens=%d ttft=%s itl=%s readyAfter=%s)\n", *addr, profile.tokens, profile.ttft, profile.itl, profile.readyAfter)
@@ -826,6 +845,7 @@ func stubPriorityLabel(raw []byte) string {
 func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		profile.requestLog.note(r)
 		stats.begin(r.Context())
 		defer stats.end()
 		w.Header().Set("Content-Type", "text/event-stream")

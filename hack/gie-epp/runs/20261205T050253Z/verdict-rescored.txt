@@ -1,0 +1,494 @@
+verdict: not every criterion passed (21 pass, 0 fail, 10 unverifiable, 6 recorded)
+{
+ "cells": {
+  "A-LeastQueue": {
+   "arm": "A",
+   "armReadyMs": 0,
+   "failureMode": "none",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.136,
+     "p95": 5.276,
+     "p99": 5.389
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 55.256776,
+     "p95": 1360.844299,
+     "p99": 2321.617331
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 55.256776,
+     "p95": 1360.844309,
+     "p99": 2321.617341
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 2.64,
+     "peakWorkingSetMiB": 33.72
+    },
+    "epp": {
+     "cpuSeconds": 0.0,
+     "peakWorkingSetMiB": 20.2
+    },
+    "go-gateway": {
+     "cpuSeconds": 2.13,
+     "peakWorkingSetMiB": 14.99
+    },
+    "istiod": {
+     "cpuSeconds": 0.52,
+     "peakWorkingSetMiB": 56.61
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 173,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 1,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 2,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.512893,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "A-PrefixAffinity": {
+   "arm": "A",
+   "armReadyMs": 0,
+   "failureMode": "none",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.129,
+     "p95": 5.246,
+     "p99": 5.363
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 54.063357,
+     "p95": 1354.367291,
+     "p99": 1365.099967
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 54.063357,
+     "p95": 1354.367281,
+     "p99": 1365.099967
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 2.05,
+     "peakWorkingSetMiB": 28.36
+    },
+    "go-gateway": {
+     "cpuSeconds": 1.95,
+     "peakWorkingSetMiB": 15.86
+    },
+    "istiod": {
+     "cpuSeconds": 0.49,
+     "peakWorkingSetMiB": 55.65
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 216,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 1,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 2,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.684846,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "B": {
+   "arm": "B",
+   "armReadyMs": 20632,
+   "failureMode": "FailClose",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.153,
+     "p95": 5.553,
+     "p99": 5.856
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 55.894945,
+     "p95": 1356.866446,
+     "p99": 1902.113456
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 55.894935,
+     "p95": 1356.866436,
+     "p99": 1902.113456
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 6.05,
+     "peakWorkingSetMiB": 30.12
+    },
+    "envoy": {
+     "cpuSeconds": 4.77,
+     "peakWorkingSetMiB": 24.23
+    },
+    "epp": {
+     "cpuSeconds": 10.83,
+     "peakWorkingSetMiB": 44.49
+    },
+    "go-gateway": {
+     "cpuSeconds": 2.04,
+     "peakWorkingSetMiB": 16.53
+    },
+    "istiod": {
+     "cpuSeconds": 0.61,
+     "peakWorkingSetMiB": 63.95
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 196,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 0,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "eppDown": {
+     "answered200": 0,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "000",
+      "500"
+     ],
+     "mode": "FailClose",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "eppRecovery": {
+     "ms": 6282,
+     "pickerChoseTheLastRequest": true,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 62.227707,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "B-failopen": {
+   "arm": "B",
+   "armReadyMs": 42961,
+   "failureMode": "FailOpen",
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 10,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "eppDown": {
+     "answered200": 18,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "200",
+      "500"
+     ],
+     "mode": "FailOpen",
+     "reachedAnEngine": 18,
+     "requests": 20,
+     "verdict": "recorded"
+    },
+    "eppRecovery": {
+     "ms": 231,
+     "pickerChoseTheLastRequest": false,
+     "recovered": true,
+     "verdict": "unverifiable"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    }
+   }
+  },
+  "C": {
+   "arm": "C",
+   "armReadyMs": 77659,
+   "failureMode": "FailClose",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.149,
+     "p95": 5.533,
+     "p99": 5.831
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 55.588756,
+     "p95": 1357.187255,
+     "p99": 1901.43815
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 55.588756,
+     "p95": 1357.187255,
+     "p99": 1901.43815
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 5.67,
+     "peakWorkingSetMiB": 29.46
+    },
+    "epp": {
+     "cpuSeconds": 10.33,
+     "peakWorkingSetMiB": 44.63
+    },
+    "go-gateway": {
+     "cpuSeconds": 1.93,
+     "peakWorkingSetMiB": 13.38
+    },
+    "istio-gateway": {
+     "cpuSeconds": 4.0,
+     "peakWorkingSetMiB": 37.24
+    },
+    "istiod": {
+     "cpuSeconds": 0.57,
+     "peakWorkingSetMiB": 52.6
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 20,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 133,
+     "streamingWhenCancelled": false,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 0,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 0,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppDown": {
+     "answered200": 0,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "500"
+     ],
+     "mode": "FailClose",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppRecovery": {
+     "ms": 6488,
+     "pickerChoseTheLastRequest": false,
+     "recovered": true,
+     "verdict": "unverifiable"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.908583,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLines": 568,
+    "engineLinesAtTheirOwnDestination": 541,
+    "verdict": "unverifiable",
+    "why": "no engine saw this cell's request IDs, so rows cannot be joined to engines"
+   }
+  },
+  "C-failopen": {
+   "arm": "C",
+   "armReadyMs": 1445,
+   "failureMode": "FailOpen",
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 20,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppDown": {
+     "answered200": 20,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "200"
+     ],
+     "mode": "FailOpen",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppRecovery": {
+     "ms": 208,
+     "pickerChoseTheLastRequest": false,
+     "recovered": true,
+     "verdict": "unverifiable"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    }
+   }
+  }
+ },
+ "note": "CPU stubs show routing, streaming and failure behaviour only; they cannot show GPU utilisation, KV-cache locality gains or inference speed-ups, and none is claimed.",
+ "sseIdentity": {
+  "indicesDiffering": {
+   "A-PrefixAffinity": 0,
+   "B": 0,
+   "C": 0
+  },
+  "reference": "A-LeastQueue",
+  "verdict": "pass"
+ }
+}

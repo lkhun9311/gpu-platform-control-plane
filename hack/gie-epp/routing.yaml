@@ -1,0 +1,87 @@
+# The tenants and routing records every arm shares.
+#
+# premium-1 routes in gie-engines, where qwen-a and qwen-b are the Go gateway's own backends: arm A.
+# gie-1 routes in gie-route, where one record, qwen, names a Service that rehearse-kind.sh points at the arm's
+# inference-extension proxy: arms B and C.
+# The replay always sends as premium-1, and its key decides which tenant the gateway resolves, so the trace, the
+# body and the tier are the same in every arm.
+apiVersion: v1
+kind: Namespace
+metadata: {name: gie-engines}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: gie-route}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: gie-collector}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  name: gie-arm-a
+  annotations: {platform.lkhun9311.github.io/tier: premium}
+spec: {tenant: premium-1, targetNamespace: gie-engines, gpuClass: a10g, limits: {gpuCount: 2}}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  name: gie-arm-pool
+  annotations: {platform.lkhun9311.github.io/tier: premium}
+spec: {tenant: gie-1, targetNamespace: gie-route, gpuClass: a10g, limits: {gpuCount: 2}}
+---
+# The image fields are required by the CRD and read by nothing here, because no operator renders these records.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-a
+  namespace: gie-engines
+  annotations: {platform.lkhun9311.github.io/route-to-unowned-service: "true"}
+spec:
+  model: {name: Qwen/Qwen2.5-3B-Instruct, storageUri: hf://Qwen/Qwen2.5-3B-Instruct}
+  image: benchharness:gie
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen-b
+  namespace: gie-engines
+  annotations: {platform.lkhun9311.github.io/route-to-unowned-service: "true"}
+spec:
+  model: {name: Qwen/Qwen2.5-3B-Instruct, storageUri: hf://Qwen/Qwen2.5-3B-Instruct}
+  image: benchharness:gie
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+---
+# No routing policy: one record means the gateway sends every request to it and chooses no endpoint.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: qwen
+  namespace: gie-route
+  annotations: {platform.lkhun9311.github.io/route-to-unowned-service: "true"}
+spec:
+  model: {name: Qwen/Qwen2.5-3B-Instruct, storageUri: hf://Qwen/Qwen2.5-3B-Instruct}
+  image: benchharness:gie
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+---
+# The record's Service is a name for the arm's proxy, so the gateway's URL, http://qwen.gie-route.svc:8000, is the
+# same in arms B and C and only gie-proxy's selector changes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: qwen
+  namespace: gie-route
+spec:
+  type: ExternalName
+  externalName: gie-proxy.gie-engines.svc.cluster.local

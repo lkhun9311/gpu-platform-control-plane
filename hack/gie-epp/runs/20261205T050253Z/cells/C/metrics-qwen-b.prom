@@ -1,0 +1,9 @@
+# HELP vllm:request_success_total Requests this stub began serving.
+# TYPE vllm:request_success_total counter
+vllm:request_success_total 242
+vllm:num_requests_running 0
+vllm:num_requests_waiting 0
+vllm:num_preemptions_total 0
+vllm:prefix_cache_queries_total{engine="0",model_name="stub"} 2478080
+vllm:prefix_cache_hits_total{engine="0",model_name="stub"} 2020000
+vllm:cache_config_info{block_size="16",enable_prefix_caching="True",engine="0",kv_cache_size_tokens="512992",num_gpu_blocks="32062"} 1.0

@@ -43,6 +43,10 @@ const (
 	// The load escape's one-step-per-request assumption is unmeasured, and these two numbers beside each request's
 	// matched chunks are what a study needs to test it afterwards.
 	HeaderRoutingLoad = "X-Routing-Load"
+	// HeaderDestinationEndpoint is the Gateway API Inference Extension's destination header, which the endpoint
+	// picker sets and the proxy in front of the engines obeys.
+	// The gateway only ever removes it from what a caller sent (proxy.go).
+	HeaderDestinationEndpoint = "X-Gateway-Destination-Endpoint"
 )
 
 // The reasons a routing decision records, one per way a backend can be chosen.
