@@ -1,0 +1,9 @@
+run 20261204T123840Z-outage
+requests 661, broken 0
+phase 0 rate 6/s 90s: requests 541, broken 0, first-byte wait > 1.0s or broken 215 (0.397), stub first-byte wait p95 14.907s
+phase 1 rate 0.5/s 240s: requests 120, broken 0, first-byte wait > 1.0s or broken 8 (0.067), stub first-byte wait p95 3.255s
+decisions +2.7s 1->4, +303.2s 4->1
+max terminating pods seen at once 3
+B1 replicas 4 at the outage, seen during it [4], decisions during it 0, reasons ['MetricsUnavailable'] over 150s: PASS
+B2 first scale-down 63.2s after the metrics returned (report only)
+B3 broken streams over the whole run 0: PASS

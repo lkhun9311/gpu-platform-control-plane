@@ -199,9 +199,9 @@ func TestEveryRunRecordDecodesUnderThisBuild(t *testing.T) {
 // Two of them did, in opposite directions, and the one that mattered was the correction: a page whose whole
 // purpose is scrupulousness said internal/queuelab/trace.go sets terminationGraceSec on the Pods.
 // Nothing does.
-// The only code touching TerminationGracePeriodSeconds outside tests is the termination canary's own probes
-// and a read-only cap check in the admission webhook; trace.go's constant is a MIRROR, and says so in its
-// own comment.
+// The only code touching TerminationGracePeriodSeconds outside tests is the termination canary's own probes,
+// the serving autoscaler's drain on InferenceDeployment engine Pods, and a read-only cap check in the
+// admission webhook; trace.go's constant is a MIRROR, and says so in its own comment.
 // The victim runs on the API server default.
 //
 // The arithmetic never depended on it -- the default equals the mirrored constant -- which is precisely why
@@ -231,9 +231,12 @@ func TestNoDocumentClaimsThisRepositorySetsTheGracePeriod(t *testing.T) {
 		})
 	}
 	// The canary sets it on its own probes, which is not the victim's path.
+	// The serving autoscaler sets it on an autoscaled InferenceDeployment's engine Pods for the scale-down drain.
+	// docs/20_SLO_AUTOSCALING.md says why.
+	// Those are serving Pods the queuelab never creates, so the victim still runs on the API server default.
 	var victimSetters []string
 	for _, s := range setters {
-		if !strings.Contains(s, "canary") {
+		if !strings.Contains(s, "canary") && filepath.Base(s) != "inference_autoscale.go" {
 			victimSetters = append(victimSetters, s)
 		}
 	}

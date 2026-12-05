@@ -264,13 +264,18 @@ var _ = Describe("backendAdmission", func() {
 		scaled := newInfD("scaled", "vision", "m", 8000, now.Add(3*time.Minute))
 		scaled.Spec.Replicas, scaled.Status.ReadyReplicas = 1, 1
 		scaled.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
-		s := &Server{Client: newRouterClient(one, two, shrinking, scaled)}
+		// The controller's own autoscaler may likewise add engines up to maxReplicas before status reports them.
+		// Mutation that must turn this red: drop the spec.autoscaling bound in servingEngines.
+		autoscaled := newInfD("autoscaled", "vision", "m", 8000, now.Add(4*time.Minute))
+		autoscaled.Spec.Replicas, autoscaled.Status.ReadyReplicas = 1, 1
+		autoscaled.Spec.Autoscaling = &platformv1.InferenceAutoscaling{MinReplicas: 1, MaxReplicas: 3}
+		s := &Server{Client: newRouterClient(one, two, shrinking, scaled, autoscaled)}
 		refs, err := s.backendsFor(context.Background(), policyFor("vision"), "m")
 		Expect(err).NotTo(HaveOccurred())
 		engines := map[string]int32{}
 		for _, r := range refs {
 			engines[r.Name] = r.Engines
 		}
-		Expect(engines).To(Equal(map[string]int32{"one": 1, "two": 2, "shrinking": 2, "scaled": 2}))
+		Expect(engines).To(Equal(map[string]int32{"one": 1, "two": 2, "shrinking": 2, "scaled": 2, "autoscaled": 3}))
 	})
 })

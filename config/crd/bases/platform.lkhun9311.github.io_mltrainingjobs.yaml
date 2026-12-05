@@ -186,10 +186,12 @@ spec:
                 description: |-
                   admitToRunningSeconds is how long the tenant waited between having quota and using it.
 
-                  This is the quantity a quota owner cares about and the platform has never reported. The queuelab
-                  measured it under preemption -- 2.180 s when the preempted borrower honoured SIGTERM and 31.213 s when
-                  it did not -- and the admission webhook caps terminationGracePeriodSeconds because of that. Capping
-                  the worst case without reporting the actual one leaves the tenant who paid it unable to see the bill.
+                  This is the quantity a quota owner cares about and the platform has never reported.
+                  The queuelab measured it under preemption -- 2.180 s when the preempted borrower honoured SIGTERM and
+                  31.213 s when it did not -- and the admission webhook caps terminationGracePeriodSeconds because of
+                  that.
+                  Capping the worst case without reporting the actual one leaves the tenant who paid it unable to see
+                  the bill.
 
                   A string so the value round-trips through YAML exactly, the same reason RunManifest.matchTolerance is
                   one. Empty when the window was not observed, in which case the AdmitToRunningObserved condition says
@@ -217,8 +219,9 @@ spec:
                     TrainingAttempt is one start of a restartable distributed job: its Job, why it ended, and when each step was seen.
 
                     Every time is this controller's observation, written on the reconcile that saw the event, so each carries that
-                    reconcile's lag. None of them is "training resumed": readiness is not training, and the first optimizer step of an
-                    attempt is in the workload's own record, which the experiment reads; the controller never writes it.
+                    reconcile's lag.
+                    None of them is "training resumed": readiness is not training, and the first optimizer step of an attempt is in
+                    the workload's own record, which the experiment reads; the controller never writes it.
                   properties:
                     allRanksReadyAt:
                       description: allRanksReadyAt is when the controller first saw
@@ -419,13 +422,15 @@ spec:
                   distributed job every rank ready or succeeded with at least one still ready.
 
                   A distributed job used to be stamped on its first ready rank, which for a rank waiting at the
-                  rendezvous for a peer with no node is not the start of any work. The field is written once, so a job
-                  stamped under that rule before the change keeps its stamp.
+                  rendezvous for a peer with no node is not the start of any work.
+                  The field is written once, so a job stamped under that rule before the change keeps its stamp.
 
-                  Named for what it is. Unlike admittedAt it is not a stamp written by the component that acted: it is
-                  this controller's observation, and it carries the watch lag between the kubelet starting a Pod and
-                  this reconcile seeing it. The two ends of admitToRunningSeconds are therefore read on different
-                  clocks, which is the same thing queuelab reports on two clocks and for the same reason.
+                  Named for what it is.
+                  Unlike admittedAt it is not a stamp written by the component that acted: it is this controller's
+                  observation, and it carries the watch lag between the kubelet starting a Pod and this reconcile
+                  seeing it.
+                  The two ends of admitToRunningSeconds are therefore read on different clocks, which is the same
+                  thing queuelab reports on two clocks and for the same reason.
 
                   It used to say "an active Pod", and that was the defect, not just the wording: the phase read
                   .status.active, which counts PENDING Pods, so this field was stamped for Pods no node had accepted.
