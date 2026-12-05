@@ -36,8 +36,10 @@ locals {
     # queuelab: On-Demand permanently, and not for cost. A Spot reclamation drains the node, the drain evicts
     # the victim Pod, and that truncates the PodReady -> AttemptStopped window the held time is computed over
     # -- a shorter hold flatters the headline. AWS documents that a managed node group's drain is best-effort
-    # and that Pods may be force-terminated without the two-minute notice, so this is not a tunable.
-    gpu = "ON_DEMAND"
+    # and that Pods may be force-terminated without the two-minute notice, so this is not a tunable for queuelab.
+    # The GPU case (STUDY=gpucase) is the one caller that asks for Spot, through var.gpu_capacity_type, because
+    # its owner bought it on Spot only; its runner stops at an interruption rather than reporting a shortened cell.
+    gpu = var.gpu_capacity_type
 
     # M5-b: Spot, now that the quota exists AND the evidence path refuses an interrupted run.
     #
