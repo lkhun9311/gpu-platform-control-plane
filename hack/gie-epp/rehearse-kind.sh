@@ -427,14 +427,19 @@ probes() {
   # a snapshot taken before the delete would miss exactly the requests that reach it while it goes.
   # The file name matches stub-*.log, so the scorer reads it with the others.
   old_pod="$(k -n "$ENG" get pod -l app.kubernetes.io/instance=qwen-b -o jsonpath='{.items[0].metadata.name}')"
-  kubectl --context "$CONTEXT" -n "$ENG" logs -f "$old_pod" >"$D/stub-qwen-b-$old_pod-followed.log" 2>>"$LOG" &
+  # Bounded, because a container the kubelet never stops would otherwise hold the run here past its cleanup.
+  timeout 180 kubectl --context "$CONTEXT" -n "$ENG" logs -f "$old_pod" >"$D/stub-qwen-b-$old_pod-followed.log" 2>>"$LOG" &
   follow=$!
   sleep 2
   t0=$(date +%s%N)
   k -n "$ENG" delete pod "$old_pod" --wait=false >>"$LOG" 2>&1
   wait "$churn" || true
-  k -n "$ENG" wait --for=delete "pod/$old_pod" --timeout=120s >>"$LOG" 2>&1 || true
-  wait "$follow" || true
+  gone=1
+  k -n "$ENG" wait --for=delete "pod/$old_pod" --timeout=120s >>"$LOG" 2>&1 || gone=0
+  # timeout exits 124 when it had to stop the follower, which means the old Pod's log may be incomplete.
+  follow_rc=0
+  wait "$follow" || follow_rc=$?
+  record "$P" old-pod-log "pod=$old_pod" "deleted=$gone" "followerExit=$follow_rc"
   while read -r id code secs fin; do record "$P" churn "id=$id" "code=$code" "secs=$secs" "done=$fin"; done <"$D/churn.txt"
   k -n "$ENG" rollout status deploy/qwen-b --timeout=180s >>"$LOG" 2>&1 || true
   new_b=""

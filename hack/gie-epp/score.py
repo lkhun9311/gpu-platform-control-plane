@@ -272,8 +272,12 @@ def score_probes(cell, probes, lines):
         stale = sum(1 for d in lines if d.get("self") == old and int(d.get("unixNanos") or 0) > at)
         served_after = sum(1 for p in after if p.get("code") == "200" and p.get("done") == "1")
         on_new = sum(1 for p in after for d in ids.get(p["id"], []) if d.get("self") == new)
+        # The stale-arrival count reads the old Pod's followed log, so it counts only if that log ran to the end.
+        follow = [p for p in probes if p["probe"] == "old-pod-log"]
+        complete = bool(follow) and follow[0].get("deleted") == "1" and follow[0].get("followerExit") == "0"
+        verdict = "fail" if stale or served_after != len(after) else ("pass" if complete else "unverifiable")
         res["endpointRecreate"] = {
-            "verdict": "pass" if not stale and served_after == len(after) else "fail",
+            "verdict": verdict,
             "duringChurn": {"requests": len(churn), "non200": sum(1 for p in churn if p.get("code") != "200")},
             "afterRecreate": {"requests": len(after), "served": served_after, "onTheNewEngine": on_new},
             "linesOnTheDeletedEngineAfterDelete": stale,

@@ -73,6 +73,7 @@ def clean_probes(name, arm, fail_open=False):
                    {"probe": "epp-recover", "recovered": "1", "ms": "900"}]
     if not fail_open:
         probes += [{"probe": "recreate", "oldIp": "10.244.1.7", "newIp": "10.244.1.9", "deletedAtNs": "5"},
+                   {"probe": "old-pod-log", "pod": "qwen-b-1", "deleted": "1", "followerExit": "0"},
                    {"probe": "after-recreate", "id": f"{pre}-after-1", "code": "200", "done": "1"},
                    {"probe": "cancel", "id": f"{pre}-cancel", "code": "200", "inflightAfter": "0", "msToIdle": "300"},
                    {"probe": "long-stream", "id": f"{pre}-long", "code": "200", "done": "1", "secs": "61"}]
@@ -244,6 +245,15 @@ class ScoreTest(unittest.TestCase):
         rc, out = run.score()
         self.assertEqual(rc, 2)
         self.assertIn("not address:port", out)
+
+    def test_recreate_with_a_cut_off_old_log_is_unverifiable(self):
+        run = Run()
+        good_replays(run)
+        p, ls = clean_probes("X", "A")
+        p = [dict(q, followerExit="124") if q["probe"] == "old-pod-log" else q for q in p]
+        run.cell("X", "A", None, ls, p)
+        _, out = run.score()
+        self.assertEqual(out["cells"]["X"]["probes"]["endpointRecreate"]["verdict"], "unverifiable")
 
     def test_nearest_rank(self):
         self.assertEqual(score.pct([1, 2, 3, 4], 50), 2)
