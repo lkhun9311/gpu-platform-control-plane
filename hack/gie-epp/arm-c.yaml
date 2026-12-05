@@ -1,0 +1,31 @@
+# Arm C's Gateway and HTTPRoute, in the shape of the Istio 1.29 inference-extension task, with the listener on 8000
+# so gie-proxy forwards the same port in every arm.
+# The InferencePool and EPP come from the llm-d gateway chart (values-gateway.yaml), release gie-c.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: gie-gateway
+  namespace: gie-engines
+spec:
+  gatewayClassName: istio
+  listeners:
+    - name: http
+      port: 8000
+      protocol: HTTP
+      allowedRoutes: {namespaces: {from: Same}}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gie-route
+  namespace: gie-engines
+spec:
+  parentRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: gie-gateway, sectionName: http}
+  rules:
+    - backendRefs:
+        - {group: inference.networking.k8s.io, kind: InferencePool, name: gie-c}
+      matches:
+        - path: {type: PathPrefix, value: /}
+      # The gateway chart's own route default; the timeout probe reports which layer ends a long stream.
+      timeouts: {request: 300s}
