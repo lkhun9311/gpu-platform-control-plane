@@ -1,0 +1,29 @@
+non-default args: {'model_tag': 'stub', 'model': 'stub', 'port': 8000, 'enable_prefix_caching': True}
+stub backend listening on :8000 (tokens=8 ttft=20ms itl=5ms readyAfter=0s)
+{"stubRequest":{"requestId":"6178ab49-e001-412f-8dea-952b83eb7936","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447916882158138}}
+{"stubRequest":{"requestId":"cfc66826-5000-44c5-a0a4-6e08e3aa1272","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447917671441382}}
+{"stubRequest":{"requestId":"0818efe7-9bd5-41fc-bc88-c4bf8a404f55","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447918458093024}}
+{"stubRequest":{"requestId":"039e1d00-af2c-4636-936e-f7b4da565c68","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447919247800988}}
+{"stubRequest":{"requestId":"a895d893-caf3-4644-888d-16a14cd1ed97","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447920042281534}}
+{"stubRequest":{"requestId":"cd039cd1-035a-4116-96f3-f6a0e0431dd5","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447920829300157}}
+{"stubRequest":{"requestId":"dc3eb638-28cd-49fc-beb1-989aa4fc89fa","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447921619404831}}
+{"stubRequest":{"requestId":"41f44354-6588-45b3-9e99-572dd8b1139d","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447922405351094}}
+{"stubRequest":{"requestId":"a2f06d66-7408-47f3-9902-004a43da6d3b","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447923197095978}}
+{"stubRequest":{"requestId":"48ec0e7e-bfbe-4115-b3f0-4112a02c4119","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447923983289841}}
+{"stubRequest":{"requestId":"12d044eb-9aae-4ab4-b8de-ff6b9f840901","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447924769742883}}
+{"stubRequest":{"requestId":"6667ee89-1dcc-4777-b534-6992341ca499","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447925564739810}}
+{"stubRequest":{"requestId":"357fcea4-e9e5-46be-926b-8968513687bf","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447926353170073}}
+{"stubRequest":{"requestId":"88c77c6d-d0df-450a-916e-80336782d188","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447927143397187}}
+{"stubRequest":{"requestId":"9f41f217-b1a9-4b19-9515-038fd84a41ae","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447927931438240}}
+{"stubRequest":{"requestId":"5dd4de53-9095-4c92-b287-1c36e6b7abcc","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447928717927223}}
+{"stubRequest":{"requestId":"794a73f0-6e04-4775-b58e-f405388d4428","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447929751933840}}
+{"stubRequest":{"requestId":"d0531632-0958-476e-9a16-2e47897f7c5d","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447930056582140}}
+{"stubRequest":{"requestId":"cf6a6848-f46b-4e35-b38f-5e53ad6d6e1b","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447930359250889}}
+{"stubRequest":{"requestId":"7493ce7f-ffc2-40b4-9c14-e319d810be8a","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447930663257110}}
+{"stubRequest":{"requestId":"590ea39e-e06f-426f-9295-8ab6adcc3217","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447930976317934}}
+{"stubRequest":{"requestId":"9c0ce452-f872-4dd7-a6cf-4cff3c93cb7f","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447931280152214}}
+{"stubRequest":{"requestId":"9ed4483c-7219-492a-96a2-dd3027b38352","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447931584529874}}
+{"stubRequest":{"requestId":"fd39c8f2-4966-484c-8cdb-6d9c86d4fc4a","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447931892762416}}
+{"stubRequest":{"requestId":"b6e157f0-6378-4140-8152-caef0c862220","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447932193957205}}
+{"stubRequest":{"requestId":"4d2053d1-97d1-4a83-b0e0-6c7e72115d4d","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447932510222581}}
+{"stubRequest":{"requestId":"8eb6eb47-e9a4-4b62-a835-16f0912fc40d","destination":["10.244.1.16:8000"],"self":"10.244.1.16:8000","unixNanos":1796447934864211626}}

@@ -1,7 +1,6 @@
 # Inference-extension gateway behind the Go gateway, with the llm-d EPP as the only endpoint picker
 
-Issue: #773. Status (2026-12-05): **run on kind four times; the evidence is local and not yet published here**, so no
-number on this page is measured yet.
+Issue: #773. Status (2026-12-05): **run on kind; results below, evidence in `hack/gie-epp/runs/`.**
 The run is `hack/gie-epp/rehearse-kind.sh` on kind, with two CPU stub engines and no GPU.
 
 ## What is being compared
@@ -103,6 +102,63 @@ The Go gateway now removes any caller-sent `X-Gateway-Destination-Endpoint` befo
 The llm-d standalone Envoy also removes it (`early_header_mutation` in the chart's Envoy config), so arm B would pass
 the header criterion without the gateway's change; arm C depends on it.
 Under a fail-open pool with the EPP down nothing overwrites a caller's value, which is the case the change closes.
+
+## Results (2026-12-05)
+
+Two runs are published, each with its own `verdict-rescored.txt`, produced by the scorer at the head of this branch from
+the rows in that directory:
+
+| Run | Tooling commit | Cells | What it decides |
+|---|---|---|---|
+| `hack/gie-epp/runs/20261205T050253Z` | `d8ba3d7f` | C, B, A-LeastQueue, A-PrefixAffinity, and the B and C fail-open probes | A and B in full; SSE identity across all four arms; C's isolation and failure codes |
+| `hack/gie-epp/runs/20261205T060757Z` | `d285af5c` | C and its fail-open probes | C's per-request routing and probes, after the EnvoyFilter that keeps request IDs |
+
+In the first run the Istio gateway replaced every `X-Request-Id`, so C's per-request checks there are unverifiable,
+which is what the second run exists for.
+Two earlier runs stopped during setup (a missing namespace, then a Gateway that was never Programmed) and are not
+published; their fixes are `161ee24d` and `d8ba3d7f`.
+`verdict.txt` in the first run is the scorer at its own tooling commit; `verdict-rescored.txt` is the one to read.
+
+Every replay sent the 485 requests of `shared-941`, and every one of them came back 200 with a terminated stream, in
+every cell.
+
+| Criterion | A-LeastQueue | A-PrefixAffinity | B | C |
+|---|---|---|---|---|
+| Reached the endpoint the picker chose | 485 of 485 | 485 of 485 | 485 of 485 | 485 of 485 |
+| SSE events per index, against A-LeastQueue | reference | 0 differ | 0 differ | 0 differ |
+| First content p50 / p95 / p99, ms | 55 / 1,361 / 2,322 | 54 / 1,354 / 1,365 | 56 / 1,357 / 1,902 | 58 / 1,357 / 1,901 |
+| Inter-content gap p99, ms | 5.4 | 5.4 | 5.9 | 6.2 |
+| EPP stopped, fail-closed (20 requests) | — | — | none reached an engine; 19 answered 500 after 18 to 20 s, 1 hit the client's 20 s limit | none reached an engine; all 20 answered 500 in about 2 ms |
+| EPP stopped, fail-open (20 requests) | — | — | 18 answered 200 through the fallback route, 2 answered 500 | 20 answered 200 and reached an engine |
+| EPP back, fail-closed: to the first picker-routed 200 | — | — | 6.3 s | 6.5 s |
+| Endpoint deleted during 40 requests | 1 hung to the client's 20 s limit | 1 hung to the client's 20 s limit | 0 failed | 0 failed |
+| 20 requests after the replacement was ready | 20 served, 10 on the new engine | same | same | same |
+| Client cancel to both stubs idle | 173 ms | 216 ms | 196 ms | 162 ms |
+| 12,000-token stream (about 62 s) | completed | completed | completed | completed |
+| Direct access from outside `gie-engines` | refused; the same targets answered 200 from inside | same | same | same |
+| Caller-set `x-gateway-destination-endpoint` honoured | 0 of 20 | 0 of 20 | 0 of 20 | 0 of 20 |
+| Added components over the replay: CPU s / peak working set | — | — | EPP 10.8 / 44 MiB, Envoy 4.8 / 24 MiB | EPP 15.2 / 44 MiB, Istio gateway 6.2 / 40 MiB, istiod 0.9 / 55 MiB |
+| Install to ready | — | — | 20.6 s | 76 s, istiod included |
+
+C's column is the second run, except SSE identity, which only the first run, with four arms, can show.
+In arm A the caller's header reached no engine at all, which is the Go gateway's removal working, since nothing else on
+that path removes it.
+
+What these do and do not establish:
+
+- **Fail-open recovery is not measured under the corrected criterion.**
+  The runs timed it to the first 200, and under fail-open the proxy answers 200 without the picker, so those times
+  (208 to 301 ms) are the fallback's, not the picker's; the scorer reports them unverifiable.
+- The arm A request that hung during the endpoint delete is observed, not explained: it went to the `qwen-b` Service
+  while its Pod was being deleted, and the gateway neither failed it nor moved it before the client gave up.
+- B's fail-closed answer takes 18 to 20 s and C's takes 2 ms; which Envoy timeout B waits on is not established here.
+- The overhead of the A cells includes an idle istiod left from arm C, which ran first; the A columns therefore show no
+  added component.
+- CPU and memory are read from the CRI on one shared machine; they compare arms at this load and are not capacity
+  figures.
+- The KV-cache utilisation scorer had no signal, because the stubs export no `vllm:kv_cache_usage_perc`.
+- Istio 1.29 (out of support since 2026-10-15) and the v1.6.2 InferencePool CRD are kept for now by the owner's
+  decision (2026-12-05); a newer Istio is a separate run.
 
 ## What this cannot show
 

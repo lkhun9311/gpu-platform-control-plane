@@ -1,0 +1,104 @@
+2026-12-05T06:10:32.905516Z	info	FLAG: --concurrency="0"
+2026-12-05T06:10:32.905526Z	info	FLAG: --domain="gie-engines.svc.cluster.local"
+2026-12-05T06:10:32.905527Z	info	FLAG: --help="false"
+2026-12-05T06:10:32.905528Z	info	FLAG: --log_as_json="false"
+2026-12-05T06:10:32.905529Z	info	FLAG: --log_caller=""
+2026-12-05T06:10:32.905531Z	info	FLAG: --log_output_level="default:info"
+2026-12-05T06:10:32.905531Z	info	FLAG: --log_stacktrace_level="default:none"
+2026-12-05T06:10:32.905534Z	info	FLAG: --log_target="[stdout]"
+2026-12-05T06:10:32.905541Z	info	FLAG: --meshConfig="./etc/istio/config/mesh"
+2026-12-05T06:10:32.905541Z	info	FLAG: --outlierLogPath=""
+2026-12-05T06:10:32.905542Z	info	FLAG: --profiling="true"
+2026-12-05T06:10:32.905543Z	info	FLAG: --proxyComponentLogLevel="misc:error"
+2026-12-05T06:10:32.905544Z	info	FLAG: --proxyLogLevel="warning"
+2026-12-05T06:10:32.905545Z	info	FLAG: --serviceCluster="istio-proxy"
+2026-12-05T06:10:32.905545Z	info	FLAG: --stsPort="0"
+2026-12-05T06:10:32.905546Z	info	FLAG: --templateFile=""
+2026-12-05T06:10:32.905546Z	info	FLAG: --tokenManagerPlugin=""
+2026-12-05T06:10:32.905547Z	info	FLAG: --vklog="0"
+2026-12-05T06:10:32.905548Z	info	Version 1.29.10-cca610c61900bd48b5a7b3ee3d8af19ff265c495-Clean
+2026-12-05T06:10:32.905649Z	info	Proxy role	ips=[10.244.1.10] type=router id=gie-gateway-istio-79b58b9cf-bw5mr.gie-engines domain=gie-engines.svc.cluster.local
+2026-12-05T06:10:32.905665Z	info	Apply proxy config from env {}
+
+2026-12-05T06:10:32.906113Z	info	cpu limit detected as 2, setting concurrency
+2026-12-05T06:10:32.906196Z	info	Effective config: binaryPath: /usr/local/bin/envoy
+concurrency: 2
+configPath: ./etc/istio/proxy
+controlPlaneAuthPolicy: MUTUAL_TLS
+discoveryAddress: istiod.istio-system.svc:15012
+drainDuration: 45s
+proxyAdminPort: 15000
+serviceCluster: istio-proxy
+statNameLength: 189
+statusPort: 15020
+terminationDrainDuration: 5s
+
+2026-12-05T06:10:32.906199Z	info	JWT policy is third-party-jwt
+2026-12-05T06:10:32.906200Z	info	using credential fetcher of JWT type in cluster.local trust domain
+2026-12-05T06:10:33.108089Z	info	Starting default Istio SDS Server
+2026-12-05T06:10:33.108101Z	info	CA Endpoint istiod.istio-system.svc:15012, provider Citadel
+2026-12-05T06:10:33.108109Z	info	Using CA istiod.istio-system.svc:15012 cert with certs: var/run/secrets/istio/root-cert.pem
+2026-12-05T06:10:33.108349Z	info	Opening status port 15020
+2026-12-05T06:10:33.108980Z	info	xdsproxy	Initializing with upstream address "istiod.istio-system.svc:15012" and cluster "Kubernetes"
+2026-12-05T06:10:33.109475Z	info	Pilot SAN: [istiod.istio-system.svc]
+2026-12-05T06:10:33.109888Z	info	Starting proxy agent
+2026-12-05T06:10:33.109901Z	info	Envoy command: [-c etc/istio/proxy/envoy-rev.json --drain-time-s 45 --drain-strategy immediate --local-address-ip-version v4 --file-flush-interval-msec 1000 --disable-hot-restart --allow-unknown-static-fields -l warning --component-log-level misc:error --skip-deprecated-logs --concurrency 2]
+2026-12-05T06:10:33.110776Z	info	sds	Starting SDS grpc server
+2026-12-05T06:10:33.110784Z	info	sds	Starting SDS server for workload certificates, will listen on "var/run/secrets/workload-spiffe-uds/socket"
+2026-12-05T06:10:33.124393Z	info	cache	generated new workload certificate	resourceName=default latency=15.258318ms ttl=23h59m59.875609478s
+2026-12-05T06:10:33.124416Z	info	cache	Root cert has changed, start rotating root cert
+2026-12-05T06:10:33.124434Z	info	cache	returned workload trust anchor from cache	ttl=23h59m59.875565868s
+2026-12-05T06:10:33.136031Z	info	xdsproxy	connected to delta upstream XDS server: istiod.istio-system.svc:15012	id=1
+2026-12-05T06:10:33.144180Z	info	ads	ADS: new connection for node:1
+2026-12-05T06:10:33.144211Z	info	cache	returned workload certificate from cache	ttl=23h59m59.855789408s
+2026-12-05T06:10:33.144213Z	info	ads	ADS: new connection for node:2
+2026-12-05T06:10:33.144241Z	info	cache	returned workload trust anchor from cache	ttl=23h59m59.855759378s
+2026-12-05T06:10:34.564376Z	info	Readiness succeeded in 1.660023607s
+2026-12-05T06:10:34.564606Z	info	Envoy proxy is ready
+2026-12-05T06:22:18.008882Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"168","StreamId":"16060532630972826762"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.062572Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"169","StreamId":"10422492456374515517"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.113673Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"170","StreamId":"15473196925536887850"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.167042Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"171","StreamId":"453017368351415318"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.218382Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"172","StreamId":"6337070800336783501"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.268604Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"173","StreamId":"3539005273843948170"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.321191Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"174","StreamId":"7767788929244190268"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.373298Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"175","StreamId":"15869274082666425617"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.425256Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"176","StreamId":"8215842434758797242"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.476659Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"177","StreamId":"6087768366329026795"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.527992Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"178","StreamId":"3178376392191798044"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.578869Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"179","StreamId":"8695919316105559350"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.630004Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"180","StreamId":"14548534466677098713"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.682344Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"181","StreamId":"14541680202489959072"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.739124Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"182","StreamId":"4880750043111313478"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:18.791324Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"183","StreamId":"16572595699480169868"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.844412Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"184","StreamId":"13687125994007424703"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.895068Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"185","StreamId":"7068739379867226787"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:18.946147Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"186","StreamId":"14821887674087397644"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:19.000115Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"187","StreamId":"5753904265131861518"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:19.116109Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"188","StreamId":"12834793258313382141"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:20.162421Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"190","StreamId":"5579945409165970088"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:21.215167Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"191","StreamId":"15664617932647264516"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:22.268180Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"192","StreamId":"17392327591128918611"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:22:23.320696Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"193","StreamId":"11615554413508598558"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:22:24.374834Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"194","StreamId":"6210891448112764475"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=28
+2026-12-05T06:24:47.346980Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"14365952061701141507"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:47.541841Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"6254150911681758410"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:47.737640Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"8601843257442700320"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:47.913238Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"1687933564227255905"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:48.095405Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"9579376354964152616"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:48.283985Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"6279077781481138944"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:48.531362Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"6190911177612641800"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:48.749406Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"9792975687810937252"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:48.999825Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"3331793323269042143"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:49.235783Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"15123738549018109237"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:49.453199Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"12783807442225971139"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:49.631302Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"15054631858347147271"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:49.866871Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"9239317797081663100"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:50.072193Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"4268825571577147193"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:50.258822Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"16518502668947142079"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:50.449776Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"5924189035713742784"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:50.641963Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"1507480399918540243"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:50.877818Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"479088135886507968"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:51.069954Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"17108425846712621319"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:51.295789Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"10901464663890613063"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
+2026-12-05T06:24:51.603841Z	warning	envoy ext_proc external/envoy/source/extensions/filters/http/ext_proc/ext_proc.cc:1968	[Tags: "ConnectionId":"213","StreamId":"16686038741288992210"] Received gRPC error on stream: 14, message no healthy upstream{no_healthy_upstream}	thread=27
