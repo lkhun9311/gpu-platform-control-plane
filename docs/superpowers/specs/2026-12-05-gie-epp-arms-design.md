@@ -156,6 +156,9 @@ What these do and do not establish:
   added component.
 - CPU and memory are read from the CRI on one shared machine; they compare arms at this load and are not capacity
   figures.
+  Memory is the CRI's working set, not RSS, so the issue's RSS criterion is not met as written.
+- Time to first byte is not measured: the replay records the first token and the first content frame, not the
+  arrival of the response headers, so the issue's TTFB percentiles remain open.
 - The KV-cache utilisation scorer had no signal, because the stubs export no `vllm:kv_cache_usage_perc`.
 - Istio 1.29 (out of support since 2026-10-15) and the v1.6.2 InferencePool CRD are kept for now by the owner's
   decision (2026-12-05); a newer Istio is a separate run.
