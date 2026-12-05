@@ -1,0 +1,15 @@
+# The manager as config/../Dockerfile builds it, plus the takeoverdrill build tag that compiles the drill's failpoint in.
+# Build from the repository root: docker build -f hack/takeover-drill/Dockerfile -t takeover-drill-manager:dev .
+FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS builder
+WORKDIR /workspace
+COPY go.mod go.mod
+COPY go.sum go.sum
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -tags takeoverdrill -o manager cmd/main.go
+
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+WORKDIR /
+COPY --from=builder /workspace/manager .
+USER 65532:65532
+ENTRYPOINT ["/manager"]

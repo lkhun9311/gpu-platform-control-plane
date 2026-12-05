@@ -445,6 +445,13 @@ func (w *usageStripWriter) Flush() {
 	}
 }
 
+// FlushError passes a failed flush back up, for the reason codeWriter has one.
+// http.ResponseController calls a Flush method before it unwraps, so without this a flush to a client that has gone read as a success above this writer.
+// The first-byte stamp and the content timing above it would then record bytes the client never got.
+func (w *usageStripWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 // Unwrap lets http.ResponseController reach the connection underneath.
 func (w *usageStripWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 

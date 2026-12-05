@@ -1,0 +1,100 @@
+{
+    "apiVersion": "platform.lkhun9311.github.io/v1",
+    "kind": "MLTrainingJob",
+    "metadata": {
+        "annotations": {
+            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"platform.lkhun9311.github.io/v1\",\"kind\":\"MLTrainingJob\",\"metadata\":{\"annotations\":{\"takeover-drill.lkhun9311.github.io/crash-after\":\"create-job-attempt-1,create-job-attempt-2\"},\"name\":\"mltj-restart-1\",\"namespace\":\"drill\"},\"spec\":{\"command\":[\"sh\",\"-c\",\"if [ -f /state/attempt1-failed ]; then echo resumed; exit 0; fi; sleep 2; touch /state/attempt1-failed; exit 1\"],\"distributed\":{\"maxRestarts\":1,\"worldSize\":2},\"gpuCount\":0,\"image\":\"takeover-drill-busybox:1.37.0\",\"queue\":\"drill\",\"stateVolume\":{\"claimName\":\"mltj-restart-1-state\",\"mountPath\":\"/state\"}}}\n",
+            "takeover-drill.lkhun9311.github.io/crash-after": "create-job-attempt-1,create-job-attempt-2"
+        },
+        "creationTimestamp": "2026-12-04T05:42:57Z",
+        "finalizers": [
+            "mltrainingjob.platform.lkhun9311.github.io/finalizer"
+        ],
+        "generation": 1,
+        "name": "mltj-restart-1",
+        "namespace": "drill",
+        "resourceVersion": "1736",
+        "uid": "1a1f2b6d-a60d-4ba2-a5e3-face576ab765"
+    },
+    "spec": {
+        "command": [
+            "sh",
+            "-c",
+            "if [ -f /state/attempt1-failed ]; then echo resumed; exit 0; fi; sleep 2; touch /state/attempt1-failed; exit 1"
+        ],
+        "completions": 1,
+        "distributed": {
+            "maxRestarts": 1,
+            "worldSize": 2
+        },
+        "gpuCount": 0,
+        "image": "takeover-drill-busybox:1.37.0",
+        "parallelism": 1,
+        "queue": "drill",
+        "stateVolume": {
+            "claimName": "mltj-restart-1-state",
+            "mountPath": "/state"
+        }
+    },
+    "status": {
+        "attempts": [
+            {
+                "allRanksReadyAt": "2026-12-04T05:43:31Z",
+                "createdAt": "2026-12-04T05:43:13Z",
+                "failureObservedAt": "2026-12-04T05:43:35Z",
+                "jobUID": "a62d0285-df7d-4c07-83dd-7c75503939bc",
+                "nodeUIDs": {
+                    "takeover-drill-control-plane": "d0a84c45-694a-41ca-9d8c-44f36d2faf2b"
+                },
+                "nodes": [
+                    "takeover-drill-control-plane"
+                ],
+                "number": 1,
+                "state": "Stopped",
+                "stopConfirmedAt": "2026-12-04T05:43:35Z",
+                "trigger": "RankFailed"
+            },
+            {
+                "createdAt": "2026-12-04T05:43:51Z",
+                "jobUID": "baa69749-f08f-4819-80a4-09ed7bc927e0",
+                "nodeUIDs": {
+                    "takeover-drill-control-plane": "d0a84c45-694a-41ca-9d8c-44f36d2faf2b"
+                },
+                "nodes": [
+                    "takeover-drill-control-plane"
+                ],
+                "number": 2,
+                "state": "Active"
+            }
+        ],
+        "conditions": [
+            {
+                "lastTransitionTime": "2026-12-04T05:43:55Z",
+                "message": "",
+                "observedGeneration": 1,
+                "reason": "JobComplete",
+                "status": "True",
+                "type": "Admitted"
+            },
+            {
+                "lastTransitionTime": "2026-12-04T05:43:13Z",
+                "message": "",
+                "observedGeneration": 1,
+                "reason": "ServiceOwned",
+                "status": "True",
+                "type": "RendezvousService"
+            },
+            {
+                "lastTransitionTime": "2026-12-04T05:43:31Z",
+                "message": "this job was already past admission when this controller first saw it, so the wait it reports would be a duration nobody watched; Kueue's stamp is still on the Workload and is deliberately not used here",
+                "reason": "AdmissionNotObserved",
+                "status": "False",
+                "type": "AdmitToRunningObserved"
+            }
+        ],
+        "lastTransitionTime": "2026-12-04T05:43:55Z",
+        "observedGeneration": 1,
+        "phase": "Succeeded",
+        "readyRanks": 0
+    }
+}

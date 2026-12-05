@@ -442,6 +442,17 @@ var _ = Describe("the KServe backend", func() {
 			Expect(err).To(MatchError(ContainSubstring("at most 53 characters")))
 			Expect(create(func(d *platformv1.InferenceDeployment) { d.Name = "a" + strings.Repeat("b", 52) })).To(Succeed())
 		})
+		It("refuses autoscaling, which the Native backend still accepts", func() {
+			// The autoscaler scales the Deployment this controller renders, and a KServe deployment has none, so the field would be accepted and ignored.
+			autoscaling := func(d *platformv1.InferenceDeployment) {
+				d.Spec.Autoscaling = &platformv1.InferenceAutoscaling{MinReplicas: 1, MaxReplicas: 2}
+			}
+			Expect(create(autoscaling)).To(MatchError(ContainSubstring("backend KServe refuses autoscaling")))
+			Expect(create(func(d *platformv1.InferenceDeployment) {
+				autoscaling(d)
+				d.Spec.Backend = platformv1.BackendNative
+			})).To(Succeed())
+		})
 		It("refuses a change of backend in either direction, and accepts naming the default", func() {
 			ns := newNS()
 			infd := stubInfD(ns)

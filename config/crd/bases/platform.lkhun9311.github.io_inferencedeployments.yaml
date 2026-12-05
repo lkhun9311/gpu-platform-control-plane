@@ -83,6 +83,79 @@ spec:
                     hold measured
                   rule: '!has(self.maxHold) || (duration(self.maxHold) >= duration(''1s'')
                     && duration(self.maxHold) <= duration(''25s''))'
+              autoscaling:
+                description: |-
+                  autoscaling has the controller choose the Deployment's replicas from the engines' own queue and KV-cache signals.
+                  Absent keeps the fixed count in spec.replicas.
+                  When set, spec.replicas is only the starting count, clamped to [minReplicas, maxReplicas].
+                properties:
+                  drainSeconds:
+                    default: 60
+                    description: |-
+                      drainSeconds is how long a removed engine keeps serving after it leaves the Service's endpoints and before it is signalled to stop.
+                      It is a preStop sleep, so it needs nothing from the engine's own shutdown, and a stream longer than it can still be cut.
+                      Every removed engine holds its GPU this long, idle or not.
+                      The Pod's terminationGracePeriodSeconds is this plus 30 for the engine's own shutdown, so the maximum keeps it within the GPU Pod webhook's 120-second cap.
+                    format: int32
+                    maximum: 90
+                    minimum: 1
+                    type: integer
+                  maxReplicas:
+                    description: maxReplicas is the ceiling, and so the most GPUs
+                      this deployment can claim.
+                    format: int32
+                    maximum: 64
+                    minimum: 1
+                    type: integer
+                  minReplicas:
+                    default: 1
+                    description: |-
+                      minReplicas is the floor.
+                      It is at least 1, because with no engine running there is no queue signal to scale back up from.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  scaleDownCooldown:
+                    default: 5m
+                    description: |-
+                      scaleDownCooldown is how long every reading must have asked for fewer replicas, and how long since the last scale, before a scale-down.
+                      The scale-down goes to the highest count asked for in that window, so one quiet reading does not remove an engine.
+                    type: string
+                  scaleUpCooldown:
+                    default: 15s
+                    description: scaleUpCooldown is the least time between a scale
+                      and the next scale-up.
+                    type: string
+                  targetKVCacheUsagePercent:
+                    default: 80
+                    description: |-
+                      targetKVCacheUsagePercent is the mean KV-cache usage per ready engine, in percent, the controller scales to.
+                      The queue is empty while engines still hold running streams, so this is what keeps a scale-down from removing them.
+                    format: int32
+                    maximum: 100
+                    minimum: 1
+                    type: integer
+                  targetWaitingPerReplica:
+                    default: 2
+                    description: |-
+                      targetWaitingPerReplica is the mean waiting-queue depth per ready engine the controller scales to.
+                      A request waits there before it is scheduled, so this queue is where a first-token delay builds up.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                required:
+                - maxReplicas
+                type: object
+                x-kubernetes-validations:
+                - message: autoscaling.minReplicas must not exceed autoscaling.maxReplicas
+                  rule: self.minReplicas <= self.maxReplicas
+                - message: autoscaling.scaleUpCooldown must lie between 0s and 10m
+                  rule: '!has(self.scaleUpCooldown) || (duration(self.scaleUpCooldown)
+                    >= duration(''0s'') && duration(self.scaleUpCooldown) <= duration(''10m''))'
+                - message: autoscaling.scaleDownCooldown must lie between 0s and 1h
+                  rule: '!has(self.scaleDownCooldown) || (duration(self.scaleDownCooldown)
+                    >= duration(''0s'') && duration(self.scaleDownCooldown) <= duration(''1h''))'
               backend:
                 description: |-
                   backend selects what renders the serving engine: Native or KServe.
@@ -264,6 +337,18 @@ spec:
                 PrefixAffinity requires one engine, and an autoscaler may add a second'
               rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
                 || !has(self.routing) || self.routing.policy != ''PrefixAffinity'''
+            - message: 'autoscaling refuses replicasOwner External: both would write
+                the Deployment''s replicas'
+              rule: '!has(self.autoscaling) || !has(self.replicasOwner) || self.replicasOwner
+                != ''External'''
+            - message: 'autoscaling refuses admission.mode HoldCap: HoldCap requires
+                one engine, and the autoscaler may add a second'
+              rule: '!has(self.autoscaling) || !has(self.admission) || self.admission.mode
+                != ''HoldCap'''
+            - message: 'autoscaling refuses routing.policy PrefixAffinity: PrefixAffinity
+                requires one engine, and the autoscaler may add a second'
+              rule: '!has(self.autoscaling) || !has(self.routing) || self.routing.policy
+                != ''PrefixAffinity'''
             - message: 'spec.engine requires gpuCount 1: its only profile is one engine
                 on one A10G'
               rule: '!has(self.engine) || self.gpuCount == 1'
@@ -295,6 +380,10 @@ spec:
                 the predictor''s autoscaler, and this controller pins it to spec.replicas'
               rule: '!has(self.backend) || self.backend != ''KServe'' || !has(self.replicasOwner)
                 || self.replicasOwner != ''External'''
+            - message: 'backend KServe refuses autoscaling: the autoscaler scales
+                a Deployment this controller renders, and KServe owns the predictor''s
+                replicas'
+              rule: '!has(self.backend) || self.backend != ''KServe'' || !has(self.autoscaling)'
           status:
             description: status defines the observed state of InferenceDeployment
             properties:
@@ -317,6 +406,46 @@ spec:
                 required:
                 - mode
                 - observedGeneration
+                type: object
+              autoscaling:
+                description: autoscaling is the autoscaler's last reading and decision;
+                  absent when the spec asks for none.
+                properties:
+                  desiredReplicas:
+                    description: desiredReplicas is the count the last reading asked
+                      for, before cooldowns.
+                    format: int32
+                    type: integer
+                  kvCacheUsagePercent:
+                    description: kvCacheUsagePercent is the mean KV-cache usage over
+                      those engines, rounded up.
+                    format: int32
+                    type: integer
+                  lastScaleTime:
+                    description: lastScaleTime is when the controller last changed
+                      the Deployment's replicas.
+                    format: date-time
+                    type: string
+                  readEngines:
+                    description: readEngines is how many ready engines the last reading
+                      covered.
+                    format: int32
+                    type: integer
+                  scaleDownSince:
+                    description: scaleDownSince is when the readings started asking
+                      for fewer replicas; absent when they do not.
+                    format: date-time
+                    type: string
+                  scaleDownTo:
+                    description: scaleDownTo is the highest count asked for since
+                      scaleDownSince, which a scale-down goes to.
+                    format: int32
+                    type: integer
+                  waitingRequests:
+                    description: waitingRequests is the waiting-queue depth summed
+                      over those engines.
+                    format: int32
+                    type: integer
                 type: object
               conditions:
                 description: |-

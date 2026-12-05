@@ -1,0 +1,22 @@
+{
+    "apiVersion": "v1",
+    "data": {
+        "child": "drill/infd-deployment-1",
+        "childUID": "79c896d8-62d0-4963-becc-1caa58cd4618",
+        "crashedAt": "2026-12-04T05:46:18.388898343Z",
+        "owner": "drill/infd-deployment-1",
+        "pod": "gpu-platform-control-plane-controller-manager-65b654476d-lmn6b",
+        "point": "create-deployment"
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+        "creationTimestamp": "2026-12-04T05:46:18Z",
+        "labels": {
+            "takeover-drill.lkhun9311.github.io/fuse": "true"
+        },
+        "name": "fuse-329e1559-a164-4bd6-92b3-ad5e8d107b60-create-deployment",
+        "namespace": "gpu-platform-control-plane-system",
+        "resourceVersion": "2498",
+        "uid": "24719541-93db-4204-8768-0643580f5b41"
+    }
+}

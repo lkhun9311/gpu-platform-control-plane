@@ -75,14 +75,12 @@ spec:
     # and nothing has declared one for end-to-end duration. So these publish the shape of the distribution and
     # stop there. An alert here would have to invent the threshold that page exists to not invent.
     #
-    # WHAT THESE DO NOT MEASURE. docs/02_CONTROL_PLANE_API.md:75 advertises ttftP95Ms and tpotP95Ms on
-    # InferenceDeployment. The gateway measures NEITHER. Its only latency series is whole-request duration --
-    # server.go:532 says so in as many words -- and the attemptWriter's first-byte latch (proxy.go:579, :590)
-    # records no timestamp and closes on the status line, which for a stream is the header rather than the
-    # first token. Writing an attainment rule against 1500 ms here would judge a time-to-first-token objective
-    # with an end-to-end number. That is the same error this file already records one aisle over, where
-    # GatewayUpstreamErrorsReachingClients notes that subtracting a request rate from an attempt rate "cannot
-    # be made meaningful by choosing a different number".
+    # WHAT THESE DO NOT MEASURE.
+    # docs/02_CONTROL_PLANE_API.md:75 advertises ttftP95Ms and tpotP95Ms on InferenceDeployment, which has no such field.
+    # These rules read whole-request duration, which for a stream runs until the stream closed.
+    # The gateway's nearest series to the two declared numbers are time_to_first_content_seconds and inter_chunk_gap_seconds (streamtiming.go), which are gateway-side, per event rather than per token, and read by no rule here.
+    # Writing an attainment rule against 1500 ms on the duration series would judge a time-to-first-token objective with an end-to-end number.
+    # That is the same error this file already records one aisle over, where GatewayUpstreamErrorsReachingClients notes that subtracting a request rate from an attempt rate "cannot be made meaningful by choosing a different number".
     #
     # The buckets are the reason attainment is published at edges rather than at a round figure: the histogram
     # holds 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60 and 120 seconds (metrics.go:75), so a fraction read at
@@ -122,11 +120,9 @@ spec:
 
         # First byte, which is the nearer of the two to what docs/02_CONTROL_PLANE_API.md:75 declares.
         #
-        # Still not time to first TOKEN: the status line and headers precede the first token on a streaming
-        # response, so this is a LOWER bound. One honest statement follows from it and no more -- a request
-        # above a given edge had certainly not produced a token by then, while one below it may still have
-        # been slow to its first. The gap between byte and token is unmeasured, so the bound cannot be
-        # tightened by reasoning about it here.
+        # Still not time to first TOKEN: the status line and headers precede the first token on a streaming response, so this is a LOWER bound.
+        # One honest statement follows from it and no more -- a request above a given edge had certainly not produced a token by then, while one below it may still have been slow to its first.
+        # time_to_first_content_seconds closes that gap on the gateway side, and no rule here reads it yet.
         #
         # The le="1.5" series is where the declared ttftP95Ms: 1500 falls, and it is an edge of the histogram
         # (metrics.go) rather than an interpolated point, so the fraction there is counted. No rule singles it

@@ -156,3 +156,19 @@ func TestIsServingReadsAnExternallyScaledTargetByItsReadyReplicas(t *testing.T) 
 		t.Fatal("an autoscaled target with two ready replicas was not serving because it started at zero")
 	}
 }
+
+// Under spec.autoscaling a zero spec.replicas is a starting count the controller lifts to minReplicas, not a request for zero.
+//
+// Mutation that turns this red: drop the spec.autoscaling check in isServing.
+func TestIsServingReadsAnAutoscaledTargetByItsReadyReplicas(t *testing.T) {
+	two := int64(2)
+	scaled := targetWith("Ready", &two)
+	scaled.Object["spec"] = map[string]any{"replicas": int64(0), "autoscaling": map[string]any{"maxReplicas": int64(4)}}
+	got, err := isServing("InferenceDeployment", "Ready", scaled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got {
+		t.Fatal("an autoscaled target with two ready replicas was not serving because it started at zero")
+	}
+}

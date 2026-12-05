@@ -355,7 +355,12 @@ func isServing(kind, phase string, u *unstructured.Unstructured) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("read %s spec.replicasOwner: %w", kind, err)
 		}
-		if desiredFound && desired == 0 && owner != platformv1.ReplicasOwnerExternal {
+		// Under spec.autoscaling the count is likewise only a start, and minReplicas keeps the target above zero.
+		_, autoscaled, err := unstructured.NestedMap(u.Object, "spec", "autoscaling")
+		if err != nil {
+			return false, fmt.Errorf("read %s spec.autoscaling: %w", kind, err)
+		}
+		if desiredFound && desired == 0 && owner != platformv1.ReplicasOwnerExternal && !autoscaled {
 			return false, nil
 		}
 		return found && ready > 0, nil

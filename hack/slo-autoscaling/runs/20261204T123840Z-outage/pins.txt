@@ -1,0 +1,10 @@
+commit 92d37a1af289c68e2b4577b486787b45bdd0ab69
+dirty 4
+kind_node kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+image slo-engine:lab sha256:85fd230c2efe9057b9e891a1b725e73373a9cd50a22ed57470bb2a45b43ee5ef
+image slo-reconciler:lab sha256:9afe7f07407847df18fcbb525fc6ecdde96ab250486a444763c80cf5e95b0cf1
+image slo-loadgen:lab sha256:0bc25138e7c655bb78251b380114d9252aa9af53555bfdb6c79cd605c0152d54
+phases 90s:6,240s:0.5
+autoscaling on
+{"autoscaling":{"drainSeconds":10,"maxReplicas":4,"minReplicas":1,"scaleDownCooldown":"60s","scaleUpCooldown":"15s","targetKVCacheUsagePercent":80,"targetWaitingPerReplica":2},"gpuCount":0,"image":"slo-engine:lab","model":{"name":"stub","storageUri":"s3://stub/none"},"port":8080,"replicas":1}
+keepalive true

@@ -1,0 +1,22 @@
+{
+    "apiVersion": "v1",
+    "data": {
+        "child": "drill/mut-finalizer-kept-1",
+        "childUID": "4304e6d0-5575-4ff9-804c-f87c90a3508e",
+        "crashedAt": "2026-12-04T05:57:18.992404427Z",
+        "owner": "drill/mut-finalizer-kept-1",
+        "pod": "gpu-platform-control-plane-controller-manager-cd74cb675-bgghq",
+        "point": "create-job"
+    },
+    "kind": "ConfigMap",
+    "metadata": {
+        "creationTimestamp": "2026-12-04T05:57:18Z",
+        "labels": {
+            "takeover-drill.lkhun9311.github.io/fuse": "true"
+        },
+        "name": "fuse-45477dee-49a7-4d5f-b897-586ebce74772-create-job",
+        "namespace": "gpu-platform-control-plane-system",
+        "resourceVersion": "4589",
+        "uid": "c17fd523-054a-4c49-90b2-172efc0b24a3"
+    }
+}
