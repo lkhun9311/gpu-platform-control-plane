@@ -25,7 +25,8 @@ ko_listed() {
   }
   # kind prints this when there are none; it is an answer, not a cluster's name.
   listed=$(grep -v '^No kind clusters found\.$' <<<"$listed")
-  grep -qx -- "$1" <<<"$listed"
+  # Fixed-string, so a dot in a name matches only a dot.
+  grep -qxF -- "$1" <<<"$listed"
 }
 
 # ko_nodes NAME: the full container IDs of the nodes kind labels with NAME, sorted, one per line.
@@ -39,6 +40,13 @@ ko_nodes() {
 ko_create() {
   local name=$1 mark=$2 rc=0
   shift 2
+  # Nodes are recorded and removed through docker, so a cluster kind puts under another provider is refused: its
+  # nodes would be looked up among docker's, where a same-named cluster could be someone else's.
+  case ${KIND_EXPERIMENTAL_PROVIDER:-docker} in
+    docker) ;;
+    *) echo "kind-owned: refusing: KIND_EXPERIMENTAL_PROVIDER=$KIND_EXPERIMENTAL_PROVIDER, and ownership is recorded through docker" >&2
+      return 2 ;;
+  esac
   # Caught rather than tested, so a caller under set -e does not exit on the 1 that means the name is free.
   ko_listed "$name" || rc=$?
   case $rc in
