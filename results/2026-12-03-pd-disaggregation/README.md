@@ -24,7 +24,7 @@ A rate is comparable for R1 in a seed only if both arms completed at least 99% o
 | rule | what | win / loss line |
 |---|---|---|
 | R1 | p99 over completed requests of each request's worst gap between content frames (decode stalls) | win at ratio at most 0.80, loss at 1.25 or more |
-| R2 | PD11's idle TTFT p50 minus AGG's, 20 sequential requests, through this proxy | 50 ms line, 2 of 3 sessions |
+| R2 | PD11's idle TTFT p50 minus one idle aggregated engine's (AGG1), 20 sequential requests each, through this proxy | 50 ms line, 2 of 3 sessions |
 | R3 | goodput: completed requests meeting both SLOs, per second of the window | win at ratio 1.10 or more, loss at 0.90 or less |
 | R4 | each arm's last passing rate (completion at least 0.99, TTFT p99 at most 2 s, no TTFT trend), per seed | PD HIGHER / PD LOWER in 2 of 3 seeds |
 
@@ -35,7 +35,7 @@ A rate is comparable for R1 in a seed only if both arms completed at least 99% o
 | R1, decode stalls | **P/D SHORTENS DECODE STALLS** at all three rates; ratios 0.25 to 0.71 | **P/D SHORTENS DECODE STALLS** at 2.531 and 3.375 (ratios 0.36 to 0.48); 5.062 NOT COMPARABLE |
 | R3, goodput at the SLO | **P/D LOWERS GOODPUT AT THIS SLO** at all three rates; ratios 0.03 to 0.55 | **P/D LOWERS GOODPUT AT THIS SLO** at 2.531 (0.80 to 0.89); INSUFFICIENT EVIDENCE at 3.375; P/D RAISES GOODPUT AT THIS SLO at 5.062, where AGG4 had 0 requests inside the SLO; no block word |
 | R4, TTFT-bounded rate | **PD LOWER** in 3 of 3 seeds: PD11 passed no rate, AGG2 passed up to 1.125 (seed 1) or 1.688 (seeds 2, 3) | **PD LOWER** in 3 of 3 seeds: PD31 passed no rate, AGG4 passed 2.531 and 3.375 |
-| R2, idle TTFT added by P/D | **P/D ADDS 50 MS OR MORE AT IDLE**: +472, +466 and +473 ms (AGG p50 0.527 to 0.530 s, PD11 p50 0.994 to 1.002 s) | |
+| R2, idle TTFT added by P/D | **P/D ADDS 50 MS OR MORE AT IDLE**: +472, +466 and +473 ms (AGG1, one engine, p50 0.527 to 0.530 s; PD11 p50 0.994 to 1.002 s) | |
 
 This is the documented trade-off, reproduced on PCIe without peer-to-peer: P/D cut the worst decode stall per request to about a third of the aggregated engines', and paid for it in first-token latency, so fewer requests met the SLO and no P/D cell met the 2 s TTFT p99 bound at any rate.
 It makes no throughput claim.
