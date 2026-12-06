@@ -247,6 +247,21 @@ func TestMeterOversizedJSONBodyCutIsIncomplete(t *testing.T) {
 	if got := feed(big, "\n"); got.Incomplete {
 		t.Fatalf("oversized whole body: got %+v, want complete", got)
 	}
+	// Cut right after an inner closing brace, the body ends in '}' but its outer object never closed.
+	// Mutation that turns this red: judge an oversized body by its last byte.
+	if got := feed(big[:len(big)-2]); !got.Incomplete {
+		t.Fatalf("oversized body cut after an inner brace: got %+v, want incomplete", got)
+	}
+	// The part buffered before the bound was crossed counts toward the nesting too.
+	// Mutation that turns this red: follow the nesting only from the write that crossed the bound.
+	if got := feed(big[:100], big[100:]); got.Incomplete {
+		t.Fatalf("oversized whole body in two writes: got %+v, want complete", got)
+	}
+	// A brace inside a string does not close anything.
+	quoted := `{"choices":[{"message":{"content":"` + strings.Repeat("}", maxJSONBody) + `"}}]}`
+	if got := feed(quoted); got.Incomplete {
+		t.Fatalf("oversized whole body with braces in a string: got %+v, want complete", got)
+	}
 }
 
 // A malformed choice index loses only that choice's finish marker; the content, the error and the usage beside it

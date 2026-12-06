@@ -117,8 +117,13 @@ func isError(raw json.RawMessage) bool {
 
 // parseUsage returns the usage object when it is one the meter can trust, and nil otherwise.
 func parseUsage(raw json.RawMessage) *engineUsage {
+	// Only an object can carry counts, so the null most content chunks send is skipped without a decode.
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || t[0] != '{' {
+		return nil
+	}
 	var u engineUsage
-	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil || !u.valid() {
+	if json.Unmarshal(t, &u) != nil || !u.valid() {
 		return nil
 	}
 	return &u
@@ -139,8 +144,8 @@ type Meter struct {
 
 	body     []byte
 	overflow bool
-	// lastByte is the last non-space byte of a JSON body, kept even once the body is too large to buffer.
-	lastByte byte
+	// shape follows the nesting of a JSON body once it is too large to buffer.
+	shape jsonShape
 
 	line      []byte
 	data      []byte
@@ -205,14 +210,14 @@ func (m *Meter) Write(b []byte) {
 		m.sse = b[i] != '{'
 	}
 	if !m.sse {
-		// The last non-space byte is kept past the buffer bound, so an oversized body cut mid-object is still seen as cut.
-		if i := lastNonSpace(b); i >= 0 {
-			m.lastByte = b[i]
-		}
 		if m.overflow {
+			// Past the buffer bound only the nesting is followed, so a body cut inside its outer object is still seen as cut.
+			m.shape.scan(b)
 			return
 		}
 		if len(m.body)+len(b) > maxJSONBody {
+			m.shape.scan(m.body)
+			m.shape.scan(b)
 			m.overflow, m.body = true, nil
 			return
 		}
@@ -250,9 +255,41 @@ func firstNonSpace(b []byte) int {
 	return -1
 }
 
-func lastNonSpace(b []byte) int {
-	return bytes.LastIndexFunc(b, func(r rune) bool { return r != ' ' && r != '\t' && r != '\r' && r != '\n' })
+// jsonShape follows a JSON text's nesting across writes without keeping it, so a body too large to buffer can still
+// be told whole or cut.
+// It does not validate the text; it only says whether every object, array and string that opened has closed.
+type jsonShape struct {
+	depth    int
+	opened   bool
+	inString bool
+	escaped  bool
 }
+
+func (s *jsonShape) scan(b []byte) {
+	for _, c := range b {
+		switch {
+		case s.inString:
+			switch {
+			case s.escaped:
+				s.escaped = false
+			case c == '\\':
+				s.escaped = true
+			case c == '"':
+				s.inString = false
+			}
+		case c == '"':
+			s.inString = true
+		case c == '{' || c == '[':
+			s.depth++
+			s.opened = true
+		case c == '}' || c == ']':
+			s.depth--
+		}
+	}
+}
+
+// closed reports whether the outermost value opened and every nesting it began has ended.
+func (s *jsonShape) closed() bool { return s.opened && s.depth == 0 && !s.inString }
 
 func (m *Meter) appendLine(b []byte) {
 	if m.lineLimit {
@@ -409,8 +446,8 @@ func (m *Meter) Reading() Reading {
 		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
 	}
 	if m.overflow {
-		// Too large to parse: a body that does not end with the object's closing brace was cut.
-		return Reading{Accuracy: AccuracyUnknown, Incomplete: m.lastByte != '}'}
+		// Too large to parse: a body whose outer object did not close was cut.
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: !m.shape.closed()}
 	}
 	// A body that is not valid JSON was cut before its object closed.
 	// Both members are raw, so decoding fails only on JSON that is not whole, never on a field of the wrong type.
