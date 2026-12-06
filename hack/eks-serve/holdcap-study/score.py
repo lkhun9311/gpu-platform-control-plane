@@ -30,6 +30,7 @@ PREMIUM, CONTENDER = "premium-1", "standard-noisy"
 OUTPUT_TOKENS = {PREMIUM: 64, CONTENDER: 16}
 TIMEOUT_NS = 30_000_000_000
 SENDER_POOL = 600
+MODEL = "Qwen/Qwen2.5-3B-Instruct"
 SAMPLE_GAP_NS = 15_000_000_000
 DISPATCH_MAX_NS = 50_000_000
 DISPATCH_L_NS = 13_000_000
@@ -42,7 +43,14 @@ P50_RATIO_MAX = 1.5
 P95_MAX_MS = 25_000
 GAP_RATIO_MAX = 1.25
 CAP_ARG = "'long_prefill_token_threshold': 384"
+# The threshold read as a number, because a substring match took 3840 for the registered 384.
+CAP_VALUE = re.compile(r"'long_prefill_token_threshold':\s*(\d+)")
 BACKEND_MODE = {"Off": "gateway", "HoldCap": "hold-cap"}
+# The gateway's X-Admission-Reason on an answered row, which is the only per-request witness that the arm's rule ran.
+# Under the bound Off the engine priorities match HoldCap's, so without it a contender that skipped the hold looks treated.
+ADMISSION_REASONS = {"Off": {PREMIUM: {"admission_off"}, CONTENDER: {"admission_off"}},
+                     "HoldCap": {PREMIUM: {"premium_unreserved"},
+                                 CONTENDER: {"serial_prefill_free", "serial_prefill_waited"}}}
 PRIORITY = {"Off": {PREMIUM: "", CONTENDER: ""}, "HoldCap": {PREMIUM: "0", CONTENDER: "1"}}
 # After #365 the gateway binds the tier on a rendered engine in Off too, so the bound-Off run's Off carries the same
 # priorities as HoldCap; the first two runs measured the Off that bound nothing.
@@ -82,6 +90,14 @@ def read_json(path: str):
         with open(path) as handle:
             return json.load(handle)
     except (OSError, ValueError) as exc:
+        raise Unscorable(f"{os.path.basename(path)}: {exc}") from exc
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path) as handle:
+            return handle.read().strip()
+    except OSError as exc:
         raise Unscorable(f"{os.path.basename(path)}: {exc}") from exc
 
 
@@ -178,7 +194,36 @@ class Cell:
         read_prom(os.path.join(self.dir, "metrics-gateway-before.prom"), GATEWAY_SERIES)
         read_prom(os.path.join(self.dir, "metrics-gateway-after.prom"), GATEWAY_SERIES)
         self.identity = read_json(os.path.join(self.dir, "identity-after.json"))
+        self.manifest = read_json(os.path.join(self.dir, "manifest.json"))
+        self.harness = read_text(os.path.join(run, "benchharness.sha256"))
+        self._check_sums()
         self._complete()
+
+    def _check_sums(self) -> None:
+        """Every file the runner hashed still matches, so the rows scored are the rows the run copied off the collector."""
+        try:
+            with open(os.path.join(self.dir, "SHA256SUMS")) as handle:
+                listed = [line.split(None, 1) for line in handle.read().splitlines() if line.strip()]
+        except OSError as exc:
+            raise Unscorable(f"cell {self.name}: SHA256SUMS: {exc}") from exc
+        names = {name.strip() for _, name in listed}
+        if not {"raw.jsonl", "raw.jsonl.sender.json", "samples.jsonl", "cell.json"} <= names:
+            raise Unscorable(f"cell {self.name}: SHA256SUMS does not list the cell's rows, sender, samples and record")
+        for want, name in listed:
+            name = name.strip()
+            path = os.path.join(self.dir, name)
+            try:
+                # The committed evidence keeps raw rows gzipped, and the sum is of the uncompressed rows.
+                if not os.path.exists(path) and os.path.exists(path + ".gz"):
+                    with gzip.open(path + ".gz", "rb") as handle:
+                        got = hashlib.sha256(handle.read()).hexdigest()
+                else:
+                    with open(path, "rb") as handle:
+                        got = hashlib.sha256(handle.read()).hexdigest()
+            except OSError as exc:
+                raise Unscorable(f"cell {self.name}: SHA256SUMS lists {name}: {exc}") from exc
+            if got != want:
+                raise Unscorable(f"cell {self.name}: {name} does not match its SHA256SUMS entry")
 
     def _complete(self) -> None:
         if self.meta.get("cell") != self.name or self.meta.get("outcome") != "complete":
@@ -201,15 +246,21 @@ class Cell:
                 raise Unscorable(f"cell {self.name}: row {row.get('index')} is stamped {stamp}")
             if row.get("priority") is not None:
                 raise Unscorable(f"cell {self.name}: row {row.get('index')} sent a client priority")
-            if not row.get("replayOriginUnixNanos") or not row.get("sendUnixNanos"):
+            # The return time bounds the window the samples must cover.
+            # Without it the window ended at 0, before it began, and an empty samples file passed coverage (#783).
+            if not row.get("replayOriginUnixNanos") or not row.get("sendUnixNanos") or not row.get("returnedUnixNanos"):
                 raise Unscorable(f"cell {self.name}: row {row.get('index')} lacks its replay timing")
         s = self.sender
-        if (s.get("study"), s.get("arm"), s.get("connMode"), s.get("maxIdleConnsPerHost"), s.get("timeoutMs")) != (
-                self.study, self.arm, "pooled", SENDER_POOL, TIMEOUT_NS // 1_000_000) or s.get("priorities"):
+        # The sender must also be the harness the run built, aimed at the gateway the manifest names, with the model
+        # and connection handling the study registers; a copied stamp alone does not show that.
+        if (s.get("study"), s.get("arm"), s.get("connMode"), s.get("maxIdleConnsPerHost"), s.get("timeoutMs"),
+                s.get("drainForReuse"), s.get("model"), s.get("target"), s.get("binarySha256")) != (
+                self.study, self.arm, "pooled", SENDER_POOL, TIMEOUT_NS // 1_000_000,
+                True, MODEL, self.manifest.get("gatewayURL"), self.harness) or s.get("priorities") or not self.harness:
             raise Unscorable(f"cell {self.name}: sender configuration {s}")
         # Samples must cover the replay with no gap over 15 s, counting the replay's own start and end as edges.
         start = min(r["replayOriginUnixNanos"] for r in self.rows)
-        end = max(r.get("returnedUnixNanos") or 0 for r in self.rows)
+        end = max(r["returnedUnixNanos"] for r in self.rows)
         times = sorted(x["t"] for x in self.samples if start <= x["t"] <= end)
         edges = [start] + times + [end]
         worst = max(b - a for a, b in zip(edges, edges[1:]))
@@ -217,19 +268,39 @@ class Cell:
             raise Unscorable(f"cell {self.name}: a {worst / 1e9:.1f} s gap between samples during the replay")
         self.window = (start, end)
 
+    def drained(self) -> bool:
+        """Whether the after read found nothing running or waiting, as the registration's drain requires."""
+        return sum(v for s in ENGINE_SERIES[1:] for _, v in self.engine_after[s]) == 0
+
     def preemptions(self) -> float:
+        """The preemptions across the cell; Unscorable when the reads cannot establish that number."""
         def total(prom):
             return sum(v for _, v in prom[PREEMPTIONS])
-        return total(self.engine_after) - total(self.engine_before)
+        delta = total(self.engine_after) - total(self.engine_before)
+        # A counter only falls when it is reset, so the cell's own count is unknown, not a negative number of harms.
+        if delta < 0:
+            raise Unscorable(f"cell {self.name}: the preemption counter fell by {-delta:.0f} across the cell")
+        # A preemption already counted is a harm whenever it was read.
+        # A zero read before the drain is not evidence of none, because requests still running can be preempted after.
+        if delta == 0 and not self.drained():
+            raise Unscorable(f"cell {self.name}: the engine was not drained when its preemptions were read after the replay")
+        return delta
 
     def validity(self, identity_start: dict) -> list[str]:
         problems = []
         start, end = self.window
         during = [x for x in self.samples if start <= x["t"] <= end]
         first = during[0] if during else None
+        # Every check below reads these samples, so none of them must not read as nothing wrong.
+        if not during:
+            problems.append("no sample falls inside the replay")
         for x in during:
             if x.get("statusMode") != self.arm or x.get("backendMode") != BACKEND_MODE[self.arm] or x.get("processMode") != "off":
                 problems.append(f"a sample shows status {x.get('statusMode')!r}, backend {x.get('backendMode')!r}, process {x.get('processMode')!r}")
+                break
+            # A status written for an earlier generation reports the mode before the change, not the one in force.
+            if x.get("statusObservedGeneration") != x.get("generation") or x.get("generation") in (None, "-"):
+                problems.append(f"a sample's status is for generation {x.get('statusObservedGeneration')!r} of {x.get('generation')!r}")
                 break
             keys = ("engineUID", "engineRestarts", "gatewayUID", "gatewayRestarts")
             if first and any(x.get(k) != first.get(k) for k in keys):
@@ -237,13 +308,22 @@ class Cell:
                 break
         if first and first.get("engineUID") != self.meta.get("enginePodUID"):
             problems.append("the sampled engine is not the cell's")
-        has_cap = CAP_ARG in (self.meta.get("engineNonDefaultArgs") or "")
-        if has_cap != (self.arm == "HoldCap"):
-            problems.append(f"the cap is {'present' if has_cap else 'absent'} in the engine's non-default args")
+        # HoldCap must run exactly the registered cap and Off none at all, since any cap changes Off's prefill.
+        caps = CAP_VALUE.findall(self.meta.get("engineNonDefaultArgs") or "")
+        if caps != (["384"] if self.arm == "HoldCap" else []):
+            problems.append(f"the cap is {caps or 'absent'} in the engine's non-default args")
+        # Every row the gateway answered, failures included, as the registration says; a row with no status was never answered.
         for row in self.rows:
-            if row.get("httpStatus") == 200 and row.get("enginePriority", "") != expected_priority(self.study, self.arm, row["tenant"]):
+            if (row.get("httpStatus") or 0) > 0 and row.get("enginePriority", "") != expected_priority(self.study, self.arm, row["tenant"]):
                 problems.append(f"row {row['index']} carries engine priority {row.get('enginePriority', '')!r}")
                 break
+        for row in self.rows:
+            if (row.get("httpStatus") or 0) > 0 and row.get("admissionReason") not in ADMISSION_REASONS[self.arm][row["tenant"]]:
+                problems.append(f"row {row['index']} carries admission reason {row.get('admissionReason')!r}")
+                break
+        # The registration drains every cell, Off too, before its after metrics are read.
+        if not self.drained():
+            problems.append("the engine was not drained when the after metrics were read")
         lags = [(row["tenant"], row["sendUnixNanos"] - scheduled(row)) for row in self.rows]
         if any(lag > DISPATCH_MAX_NS for _, lag in lags):
             problems.append("a request was dispatched more than 50 ms late")
@@ -325,6 +405,9 @@ def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
         identity_start = read_json(os.path.join(run, "identity-start.json"))
     except Unscorable as exc:
         return "inconclusive", [f"no starting identity: {exc}"]
+    # Equality of two empty records freezes nothing, so the identity must name a node and the gateway's Pods.
+    if not isinstance(identity_start, dict) or "argo" not in identity_start or not identity_start.get("node") or not identity_start.get("pods"):
+        return "inconclusive", ["the starting identity does not name the Argo revisions, the node and the Pods it freezes"]
     study = STUDY
     if os.path.exists(os.path.join(run, "study-id.txt")):
         with open(os.path.join(run, "study-id.txt")) as handle:
@@ -335,8 +418,6 @@ def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
     present = sorted(os.listdir(os.path.join(run, "cells"))) if os.path.isdir(os.path.join(run, "cells")) else []
     expected = [cell_name(s, a) for s in SEEDS for a in registered_order(s)]
     extra = sorted(set(present) - set(expected))
-    if extra:
-        return "inconclusive", [f"cells outside the registration: {extra}"]
 
     cells: dict[str, Cell] = {}
     unscorable: dict[str, str] = {}
@@ -347,17 +428,28 @@ def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
             except Unscorable as exc:
                 unscorable[cell_name(seed, arm)] = str(exc)
     started = sorted((c.meta.get("startedUnixNanos", 0), name) for name, c in cells.items())
-    if [n for _, n in started] != [n for n in expected if n in cells]:
-        return "inconclusive", [f"cells ran in the order {[n for _, n in started]}, not the registered {expected}"]
 
     # 1. Direct harms in a HoldCap cell with complete evidence count whatever any comparison's validity.
     for seed in SEEDS:
         hc = cells.get(cell_name(seed, "HoldCap"))
-        if hc and (hc.refusals() or hc.preemptions()):
-            lines.append(f"block {seed}: {hc.refusals()} refusal(s), {hc.preemptions():.0f} preemption(s) under HoldCap")
+        if not hc:
+            continue
+        # A refusal still counts when the preemption reads cannot be scored; the cell is then unscorable as well.
+        try:
+            preempted = hc.preemptions()
+        except Unscorable as exc:
+            preempted = 0
+            unscorable[hc.name] = str(exc)
+        if hc.refusals() or preempted:
+            lines.append(f"block {seed}: {hc.refusals()} refusal(s), {preempted:.0f} preemption(s) under HoldCap")
             return "not met", lines
 
     # 2. Any unscorable or invalid block makes the study inconclusive.
+    # An extra attempt or a wrong order comes after the direct harms, which the registration counts whatever else.
+    if extra:
+        return "inconclusive", [f"cells outside the registration: {extra}"]
+    if [n for _, n in started] != [n for n in expected if n in cells]:
+        return "inconclusive", [f"cells ran in the order {[n for _, n in started]}, not the registered {expected}"]
     problems = []
     for seed in SEEDS:
         off, hc = cells.get(cell_name(seed, "Off")), cells.get(cell_name(seed, "HoldCap"))
