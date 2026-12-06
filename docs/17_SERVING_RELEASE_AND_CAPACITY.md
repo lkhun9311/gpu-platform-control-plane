@@ -77,7 +77,7 @@ The two sessions are reported side by side and never pooled; TTFT is p99 first, 
 
 - The 8 req/s pilot rung passed its 50 s measured window; the 150 s saturation stage at the same rate did not hold over its 135 s measured window, in both sessions.
 - From the 8 req/s rung up, and in the saturation, overload and recovery stages, the engine's running sequences peaked at 64, the profile's cap, while KV cache usage peaked at 9.9% or less: consistent with the sequence cap, not KV capacity, bounding concurrency. No session ran another cap, so the effect of raising it is not measured.
-- Cost per 1M completed output tokens, by stage arrivals, is $0.6617 at 2 req/s and $0.1577 at 8 req/s at the recorded Spot price of $0.5895/h, and $0.8624 and $0.2056 at the runner's all-in cap of $0.7683/h; the 8 req/s figure is at a rate that did not meet the latency rule.
+- Cost per 1M completed output tokens, by stage arrivals, is $0.6617 at 2 req/s and $0.1577 at 8 req/s over the saturation stage's 135s measured window ($0.1661 over the 50s pilot window) at the recorded Spot price of $0.5895/h, and $0.8624 and $0.2056 at the runner's all-in cap of $0.7683/h; the 8 req/s figure is at a rate that did not meet the latency rule.
 
 The sentence the contract allows, per session: on one A10G, with this image, profile, model revision and workload, the highest stable rate of the pilot's ladder was 8 req/s.
 
