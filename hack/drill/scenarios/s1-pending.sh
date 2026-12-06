@@ -85,7 +85,7 @@ PY
     k -n "$NS" delete mltrainingjob s1-train --ignore-not-found --wait=true --timeout=120s >/dev/null
     k -n "$NS" delete jobs -l drill.lkhun9311.github.io/role=holder --ignore-not-found --wait=true --timeout=120s >/dev/null
     k patch gpuquotapolicy "$NS-quota" --type=merge -p '{"spec":{"limits":{"gpuCount":4}}}' >/dev/null || fail "restore quota"
-    wait_until 120 sh -c "[ -z \"\$(kubectl --context $CONTEXT -n $NS get pods -o name)\" ]" || fail "pods left in $NS"
+    wait_until 120 kl_empty k -n "$NS" get pods -o name || fail "pods left in $NS"
     say "S1 reset"
     ;;
   *) sed -n '2,8p' "$0"; exit 2 ;;

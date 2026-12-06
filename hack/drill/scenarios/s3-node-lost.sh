@@ -44,7 +44,7 @@ EOF
       fail "s3-train never Running"
     k -n "$NS" delete jobs -l drill.lkhun9311.github.io/role=holder --wait=true --timeout=120s >/dev/null || fail "remove holders"
     # Gone, not Terminating: a holder Pod still on the node when it freezes would never leave.
-    wait_until 120 sh -c "[ -z \"\$(kubectl --context $CONTEXT -n $NS get pods -l drill.lkhun9311.github.io/role=holder -o name)\" ]" ||
+    wait_until 120 kl_empty k -n "$NS" get pods -l drill.lkhun9311.github.io/role=holder -o name ||
       fail "holder Pods did not leave"
     rank1=$(k -n "$NS" get pods -l "job-name=s3-train" \
       -o jsonpath='{range .items[?(@.metadata.annotations.batch\.kubernetes\.io/job-completion-index=="1")]}{.metadata.name} {.spec.nodeName}{end}')
