@@ -29,12 +29,14 @@ SCRIPTS=(
   hack/test/rehearse-m5c-failures.sh hack/test/rehearse-m5c-matrix.sh hack/test/rehearse-prospective-admission.sh
   hack/test/rehearse-train-session.sh hack/usage-ledger-kind.sh hack/gateway-alert-delivery.sh hack/gpu-alert-delivery.sh
   hack/tracing-kind.sh hack/kserve-backend-kind.sh hack/test/rehearse-four-gpu.sh hack/eks-serve/gpu-case/rehearse-triton-kind.sh
+  hack/e2e-kind/run.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
 declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
-  [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0")
+  [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
+  [hack/e2e-kind/run.sh]=E2E_CLUSTER=e2e-check)
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.
 : >"$TMP/chart.tgz"
@@ -65,7 +67,7 @@ mkdir -p "$R" "$TMP/stubs"
 names() { printf '%s\n' a10g-gw ckpt control-api partial rst rstnfs gpucase hcstudy prefixroute frag gwlimit gwshared \
   gie-epp gpufault platform m7-evidence mlops ddp netdiag rstlife krs stranded takeover-drill tenant-attack tenantlab \
   kueue-gitops m5b-arms-rehearse m5c-rehearse m5c-fail-rehearse m5c-matrix-rehearse prospective-rehearse train-session \
-  usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton; }
+  usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check; }
 # kind lists every name and refuses to create a taken one, as the real kind does.
 # With RACE=1 it lists none until the script asks to create, as if another run took the name in between.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kind $*" >>"$CALLS"' \
@@ -111,7 +113,9 @@ RACE_SKIP+=" hack/test/rehearse-kueue-gitops.sh hack/test/rehearse-train-session
 while IFS= read -r f; do
   case " ${SCRIPTS[*]} ${EXEMPT[*]} " in *" $f "*) continue ;; esac
   case $f in hack/*/20[0-9][0-9]-*/*|hack/test/spot-lifecycle/golden/*) continue ;; esac
-  if sed -e 's/^[[:space:]]*#.*//' -e 's/"[^"]*"//g' -e "s/'[^']*'//g" "$REPO/$f" | grep -q 'kind \(create\|delete\) cluster'; then
+  # grep reads to the end rather than -q, because -q exits at the first match, sed then dies of SIGPIPE, and under
+  # pipefail the pipeline's 141 made every script with an early match look clean (18 of them, e2e-kind among them).
+  if sed -e 's/^[[:space:]]*#.*//' -e 's/"[^"]*"//g' -e "s/'[^']*'//g" "$REPO/$f" | grep 'kind \(create\|delete\) cluster' >/dev/null; then
     bad "$f runs kind create or delete but is neither run by this check nor exempt"
   fi
 done < <(cd "$REPO" && git ls-files --cached --others --exclude-standard -- 'hack/*.sh')
