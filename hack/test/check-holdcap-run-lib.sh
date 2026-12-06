@@ -125,6 +125,34 @@ else
   bad "a copy started after the deadline (exit $rc, $(wc -l <"$work/cp-calls") call(s))"
 fi
 
+# The repeat runs three repetitions, each a run directory of its own that score.py reads as it reads run 3's.
+# Every earlier study keeps one repetition laid out as before, so its runner and its archives read as they did.
+if [[ "$(holdcap_repeats holdcap-product-repeat-2026-12-06)" == 3 &&
+  "$(holdcap_repeats holdcap-product-transfer-bound-off-2026-10-21)" == 1 &&
+  "$(repetition_dir /o 2 3)" == /o/repeat-2 && "$(repetition_dir /o 1 1)" == /o &&
+  "$(collector_name 851-Off 2 3)" == r2-851-Off && "$(collector_name 851-Off 1 1)" == 851-Off ]]; then
+  ok "the repeat lays out three repetitions and every earlier study one, as before"
+else
+  bad "repetition layout: $(holdcap_repeats holdcap-product-repeat-2026-12-06) $(repetition_dir /o 2 3) $(collector_name 851-Off 2 3)"
+fi
+if ! holdcap_repeats no-such-study >/dev/null 2>&1; then
+  ok "a study the runner does not know has no repetition count"
+else
+  bad "an unknown study was given a repetition count"
+fi
+
+# A repetition's cell keeps its registered name in the evidence, and its own name only on the collector, so two
+# repetitions of 851-Off never share a replay file there.
+CELL_DIR="$OUT/repeat-2/cells/851-Off"
+mkdir -p "$CELL_DIR"
+for f in raw-r2-851-Off.jsonl raw-r2-851-Off.jsonl.sender.json replay-r2-851-Off.log; do echo r2 >"$work/collector/$f"; done
+fail_cell 851-Off "$CELL_DIR" 1 "$(($(date +%s) + 60))" "the replay exited '1'" r2-851-Off
+if [[ "$(cat "$CELL_DIR/raw.jsonl")" == r2 ]] && grep -q '"cell":"851-Off"' "$CELL_DIR/cell.json"; then
+  ok "a failed repetition cell is recorded under its registered name with its own collector files"
+else
+  bad "a failed repetition cell copied $(cat "$CELL_DIR/raw.jsonl" 2>/dev/null) or was recorded as $(cat "$CELL_DIR/cell.json")"
+fi
+
 # The runner stops on the identity the scorer compares, Pods included, rather than buying cells the scorer will void.
 printf '{"argo": {"a": "1"}, "node": "n", "pods": {"gateway": {"uid": "g", "restarts": 0}}}' >"$work/start.json"
 printf '{"argo": {"a": "1"}, "node": "n", "pods": {"gateway": {"uid": "g", "restarts": 1}}}' >"$work/restarted.json"
