@@ -465,7 +465,12 @@ func requestsGPU(p *corev1.Pod) bool {
 // displacedStillInactive reports whether a Workload this NodeHealth displaced is still inactive and not handed to the
 // restart lifecycle, read through the API reader so a deactivation the cache has not seen yet still counts.
 // A NodeHealth being deleted keeps its finalizer while one is, because no other object will requeue it.
+// A finished Workload has nothing left to requeue, so it does not hold the finalizer.
 func (r *NodeHealthReconciler) displacedStillInactive(ctx context.Context, nh *platformv1.NodeHealth) (bool, error) {
+	// An empty node name would match every Workload without the annotation, so it displaced nothing.
+	if nh.Spec.NodeName == "" {
+		return false, nil
+	}
 	var wls kueuev1beta1.WorkloadList
 	if err := r.GPUFault.APIReader.List(ctx, &wls); err != nil {
 		return false, fmt.Errorf("list workloads displaced from %s: %w", nh.Spec.NodeName, err)
@@ -473,7 +478,8 @@ func (r *NodeHealthReconciler) displacedStillInactive(ctx context.Context, nh *p
 	for i := range wls.Items {
 		wl := &wls.Items[i]
 		if wl.Annotations[annWorkloadDeactivatedNode] == nh.Spec.NodeName && wl.Annotations[annWorkloadReactivatedAt] == "" &&
-			wl.Annotations[AnnRestartHandoff] == "" && !ptr.Deref(wl.Spec.Active, true) {
+			wl.Annotations[AnnRestartHandoff] == "" && !ptr.Deref(wl.Spec.Active, true) &&
+			!meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadFinished) {
 			return true, nil
 		}
 	}
@@ -494,6 +500,10 @@ func (r *NodeHealthReconciler) displacedStillInactive(ctx context.Context, nh *p
 // Waiting here rather than skipping terminating Pods in displaceGPUWork is what also keeps the quota from being
 // handed out while the device is still held.
 func (r *NodeHealthReconciler) reactivateDisplaced(ctx context.Context, nh *platformv1.NodeHealth) (bool, error) {
+	// An empty node name would match every Workload without the annotation, so it displaced nothing.
+	if nh.Spec.NodeName == "" {
+		return false, nil
+	}
 	cfg := r.GPUFault
 	var wls kueuev1beta1.WorkloadList
 	if err := r.List(ctx, &wls); err != nil {

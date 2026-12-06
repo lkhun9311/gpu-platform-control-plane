@@ -132,3 +132,56 @@ func TestNodeHealthDeletedBeforeEvictionKeepsItsFinalizerUntilTheRequeue(t *test
 		t.Fatal("the NodeHealth kept its finalizer after it had requeued its work")
 	}
 }
+
+// A Workload that finished after it was displaced has nothing left to requeue, so it does not hold the finalizer.
+// Mutation that turns this red: drop the Finished condition from displacedStillInactive.
+func TestAFinishedDisplacedWorkloadDoesNotHoldTheFinalizer(t *testing.T) {
+	ctx := context.Background()
+	g := newGFRig(t, true, gpuPod("on-node", "gpu-1", "uid-1", "1"), workload("wl-1", "uid-1"))
+	g.scrape(faultAssessment(0, 1))
+	g.reconcile()
+	var wl kueuev1beta1.Workload
+	if err := g.c.Get(ctx, types.NamespacedName{Namespace: "t", Name: "wl-1"}, &wl); err != nil {
+		t.Fatal(err)
+	}
+	meta.SetStatusCondition(&wl.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadFinished, Status: metav1.ConditionTrue, Reason: "Succeeded"})
+	if err := g.c.Status().Update(ctx, &wl); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.c.Delete(ctx, &platformv1.NodeHealth{Name: "nh-1"}); err != nil {
+		t.Fatal(err)
+	}
+	g.reconcile()
+	var nh platformv1.NodeHealth
+	if err := g.c.Get(ctx, types.NamespacedName{Name: "nh-1"}, &nh); err == nil {
+		t.Fatal("a finished displaced workload kept the NodeHealth's finalizer")
+	}
+}
+
+// A NodeHealth whose nodeName is empty displaced nothing, so it must not touch a Workload a person deactivated.
+// Mutation that turns this red: drop the empty-name guard from reactivateDisplaced.
+func TestAnEmptyNodeNameReactivatesNothing(t *testing.T) {
+	ctx := context.Background()
+	stopped := workload("wl-stopped", "uid-9")
+	stopped.Spec.Active = ptr.To(false)
+	stopped.Annotations = map[string]string{"note": "deactivated by a person"}
+	meta.SetStatusCondition(&stopped.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadEvicted, Status: metav1.ConditionTrue, Reason: "Deactivated"})
+	meta.SetStatusCondition(&stopped.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending"})
+	g := newGFRig(t, true, stopped)
+	var nh platformv1.NodeHealth
+	if err := g.c.Get(ctx, types.NamespacedName{Name: "nh-1"}, &nh); err != nil {
+		t.Fatal(err)
+	}
+	nh.Spec.NodeName = ""
+	if err := g.c.Update(ctx, &nh); err != nil {
+		t.Fatal(err)
+	}
+	g.reconcile()
+	var wl kueuev1beta1.Workload
+	if err := g.c.Get(ctx, types.NamespacedName{Namespace: "t", Name: "wl-stopped"}, &wl); err != nil {
+		t.Fatal(err)
+	}
+	if ptr.Deref(wl.Spec.Active, true) {
+		t.Fatal("a NodeHealth with an empty nodeName reactivated a workload a person had deactivated")
+	}
+}
