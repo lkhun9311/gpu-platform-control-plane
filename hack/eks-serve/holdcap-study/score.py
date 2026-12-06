@@ -31,6 +31,8 @@ OUTPUT_TOKENS = {PREMIUM: 64, CONTENDER: 16}
 TIMEOUT_NS = 30_000_000_000
 SENDER_POOL = 600
 MODEL = "Qwen/Qwen2.5-3B-Instruct"
+# The namespace both study tenants' policies target (tenants.yaml).
+SERVE_NS = "serve-a"
 SAMPLE_GAP_NS = 15_000_000_000
 DISPATCH_MAX_NS = 50_000_000
 DISPATCH_L_NS = 13_000_000
@@ -206,6 +208,10 @@ class Cell:
                 listed = [line.split(None, 1) for line in handle.read().splitlines() if line.strip()]
         except OSError as exc:
             raise Unscorable(f"cell {self.name}: SHA256SUMS: {exc}") from exc
+        # A truncated line is evidence that cannot be checked, which makes the cell unscorable rather than the scorer crash.
+        for n, entry in enumerate(listed, 1):
+            if len(entry) != 2 or not re.fullmatch(r"[0-9a-f]{64}", entry[0]):
+                raise Unscorable(f"cell {self.name}: SHA256SUMS line {n} is not a sum and a file name")
         names = {name.strip() for _, name in listed}
         if not {"raw.jsonl", "raw.jsonl.sender.json", "samples.jsonl", "cell.json"} <= names:
             raise Unscorable(f"cell {self.name}: SHA256SUMS does not list the cell's rows, sender, samples and record")
@@ -330,12 +336,13 @@ class Cell:
         premium = [lag for tenant, lag in lags if tenant == PREMIUM]
         if sum(lag > DISPATCH_L_NS for lag in premium) > PREMIUM_OVER_L_MAX * len(premium):
             problems.append("more than 0.1% of premium requests were dispatched over 13 ms late")
-        # The registration allows one InferenceDeployment for the model, since the gateway may route it to any of them.
-        # The gateway's per-backend gauge lists every one it knows and carries no model label, so any second one counts.
+        # The registration allows one InferenceDeployment for the model in the study's namespace, since the gateway may
+        # route it to any of them there and to none elsewhere (backendsFor lists only the policy's target namespace).
+        # The gauge carries no model label, so any second one in that namespace counts.
         for prom in self.gateway_reads:
-            backends = {labels for labels, _ in prom[GATEWAY_SERIES[1]]}
+            backends = {labels for labels, _ in prom[GATEWAY_SERIES[1]] if f'namespace="{SERVE_NS}"' in labels}
             if len(backends) != 1:
-                problems.append(f"the gateway knows {len(backends)} InferenceDeployments, not the study's one")
+                problems.append(f"the gateway knows {len(backends)} InferenceDeployments in {SERVE_NS}, not the study's one")
                 break
         if self.identity != identity_start:
             problems.append("the frozen identity changed")
@@ -413,8 +420,9 @@ def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
     except Unscorable as exc:
         return "inconclusive", [f"no starting identity: {exc}"]
     # Equality of two empty records freezes nothing, so the identity must name a node and the gateway's Pods.
-    if not isinstance(identity_start, dict) or "argo" not in identity_start or not identity_start.get("node") or not identity_start.get("pods"):
-        return "inconclusive", ["the starting identity does not name the Argo revisions, the node and the Pods it freezes"]
+    # It is reported with the other invalidity, after the direct harms the registration counts first.
+    identity_named = (isinstance(identity_start, dict) and "argo" in identity_start
+                      and bool(identity_start.get("node")) and bool(identity_start.get("pods")))
     study = STUDY
     if os.path.exists(os.path.join(run, "study-id.txt")):
         with open(os.path.join(run, "study-id.txt")) as handle:
@@ -458,6 +466,8 @@ def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
     if [n for _, n in started] != [n for n in expected if n in cells]:
         return "inconclusive", [f"cells ran in the order {[n for _, n in started]}, not the registered {expected}"]
     problems = []
+    if not identity_named:
+        problems.append("the starting identity does not name the Argo revisions, the node and the Pods it freezes")
     for seed in SEEDS:
         off, hc = cells.get(cell_name(seed, "Off")), cells.get(cell_name(seed, "HoldCap"))
         for arm in ARMS:

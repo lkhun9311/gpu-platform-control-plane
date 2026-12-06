@@ -469,11 +469,32 @@ class ScoreTest(unittest.TestCase):
         self.assertVerdict("inconclusive", "engine priority")
 
 
-    def test_a_second_inference_deployment_is_invalid(self):
-        # The registration allows one InferenceDeployment, because the gateway may route the model to any of them.
+    def test_a_second_inference_deployment_in_the_study_namespace_is_invalid(self):
+        # The registration allows one InferenceDeployment in serve-a, where the tenants' policies route.
+        with open(os.path.join(self.r.dir(853, "Off"), "metrics-gateway-after.prom"), "a") as f:
+            f.write('gpuaas_gateway_backend_admission_mode{mode="gateway",name="other",namespace="serve-a"} 1\n')
+        self.assertVerdict("inconclusive", "InferenceDeployment")
+
+    def test_a_deployment_in_another_namespace_is_not_a_route(self):
+        # The gateway lists backends only in a policy's target namespace, so serve-b cannot receive the study's requests.
         with open(os.path.join(self.r.dir(853, "Off"), "metrics-gateway-after.prom"), "a") as f:
             f.write('gpuaas_gateway_backend_admission_mode{mode="gateway",name="other",namespace="serve-b"} 1\n')
-        self.assertVerdict("inconclusive", "InferenceDeployment")
+        verdict, lines = self.r.score()
+        self.assertEqual(verdict, "observed on these traces", lines)
+
+
+    # Found by codex review of this pull request's own scorer commit (#783).
+    def test_a_refusal_outranks_an_empty_identity(self):
+        with open(os.path.join(self.r.run, "identity-start.json"), "w") as f:
+            json.dump({}, f)
+        self.r.edit_rows(853, "HoldCap", lambda r: r.update(httpStatus=429, outputTokens=0) if r["index"] == 10 else None)
+        self.assertVerdict("not met", "refusal")
+
+    def test_a_malformed_sums_line_is_unscorable_not_a_crash(self):
+        self.r.score()
+        with open(os.path.join(self.r.dir(851, "Off"), "SHA256SUMS"), "a") as f:
+            f.write("deadbeef\n")
+        self.assertVerdict("inconclusive", "SHA256SUMS", resum=False)
 
 
 if __name__ == "__main__":
