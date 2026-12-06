@@ -10,7 +10,7 @@ Does one run show them working together, per request, and what does each part se
 - **Where:** a throwaway single-node kind cluster, CPU stub engine, no GPU; 2026-12-06, two runs at commit `1ffd5ca2`.
 - **Path:** control API (Spring Boot, Postgres) issues the key and writes its hash to the gateway's key Secret; the Go gateway serves the stream; the stub runs behind an InferenceDeployment the operator manages; the gateway's SQLite ledger is pulled into the control API's append-only Postgres ledger.
 - **Load:** after the gateway accepts the new key (one probe each time here), 60 streamed chat completions (64 tokens each, 4 at a time) on tenant `e2e`; then a revoke; then 100 issue-and-revoke rounds on tenant `probe`; then one 600-token stream whose engine Pod is deleted after its 20th content event.
-- **Scoring:** [`score.py`](../../hack/e2e-kind/score.py) joins each authenticated `e2e` request id (streams and probes) across both ledgers, searches every row for the refused ones, and fails on any missing step, missing or empty required artifact, or row nobody sent; its tests and 45 mutants run in CI.
+- **Scoring:** [`score.py`](../../hack/e2e-kind/score.py) joins each authenticated `e2e` request id (streams and probes) across both ledgers, searches every row for the refused ones, and fails on any missing step, missing or empty required artifact, or `e2e` row nobody sent; its tests and 45 mutants run in CI.
 
 ## Result
 
