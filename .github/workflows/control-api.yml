@@ -5,10 +5,12 @@ on:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
+      - hack/check-control-api-test-count.py
   pull_request:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
+      - hack/check-control-api-test-count.py
 
 permissions: {}
 
@@ -39,3 +41,7 @@ jobs:
       - name: Test
         working-directory: services/control-api
         run: ./gradlew test --console=plain
+
+      # The README states how many tests run, and that number drifted once (42 stated, 44 executed), so CI compares them.
+      - name: README test count matches the executed suite
+        run: python3 -I hack/check-control-api-test-count.py
