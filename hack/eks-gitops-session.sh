@@ -1617,6 +1617,9 @@ e2e_release_volumes() {
 e2e_run() {
   local registry rc watcher before after
   mkdir -p "$E2E_DIR"
+  # A reused EXDIR holds an earlier run's volume IDs, whose deletion would pass for this run's.
+  : >"$E2E_VOLUMES.raw" && : >"$E2E_VOLUMES" && : >"$E2E_DIR/volumes-deleted.tsv" ||
+    { bad "e2e: could not empty the volume records in $E2E_DIR"; return 1; }
   log "e2e: clearing what Argo CD deployed"
   e2e_clear_gitops || { bad "e2e: Argo CD's applications or the GitOps Kueue did not clear (see $E2E_DIR/clear.log)"; return 1; }
   ok "e2e: Argo CD's applications, the GitOps Kueue and the operator namespace removed"
