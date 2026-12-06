@@ -48,7 +48,7 @@ func displaceAndEvict(t *testing.T, g *gfRig) {
 	if err := g.c.Status().Update(ctx, &wl); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.c.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "on-node", Namespace: "t"}}); err != nil {
+	if err := g.c.Delete(ctx, &corev1.Pod{Name: "on-node", Namespace: "t"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -68,7 +68,7 @@ func workloadActive(t *testing.T, g *gfRig) bool {
 func TestDisplacedWorkloadIsReactivatedAfterTheFaultedNodeIsDeleted(t *testing.T) {
 	g := newGFRig(t, true, gpuPod("on-node", "gpu-1", "uid-1", "1"), workload("wl-1", "uid-1"))
 	displaceAndEvict(t, g)
-	if err := g.c.Delete(context.Background(), &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "gpu-1"}}); err != nil {
+	if err := g.c.Delete(context.Background(), &corev1.Node{Name: "gpu-1"}); err != nil {
 		t.Fatal(err)
 	}
 	g.reconcile()
@@ -82,11 +82,53 @@ func TestDisplacedWorkloadIsReactivatedAfterTheFaultedNodeIsDeleted(t *testing.T
 func TestDisplacedWorkloadIsReactivatedWhenItsNodeHealthIsDeleted(t *testing.T) {
 	g := newGFRig(t, true, gpuPod("on-node", "gpu-1", "uid-1", "1"), workload("wl-1", "uid-1"))
 	displaceAndEvict(t, g)
-	if err := g.c.Delete(context.Background(), &platformv1.NodeHealth{ObjectMeta: metav1.ObjectMeta{Name: "nh-1"}}); err != nil {
+	if err := g.c.Delete(context.Background(), &platformv1.NodeHealth{Name: "nh-1"}); err != nil {
 		t.Fatal(err)
 	}
 	g.reconcile()
 	if !workloadActive(t, g) {
 		t.Fatal("a workload displaced by a NodeHealth that was then deleted stayed deactivated")
+	}
+}
+
+// A NodeHealth deleted before Kueue has finished evicting what it displaced keeps its finalizer until it can requeue
+// that work, because once it is gone nothing wakes on the eviction.
+// Mutation that turns this red: drop the displacedStillInactive check from the deletion branch.
+func TestNodeHealthDeletedBeforeEvictionKeepsItsFinalizerUntilTheRequeue(t *testing.T) {
+	ctx := context.Background()
+	g := newGFRig(t, true, gpuPod("on-node", "gpu-1", "uid-1", "1"), workload("wl-1", "uid-1"))
+	g.scrape(faultAssessment(0, 1))
+	g.reconcile()
+	if workloadActive(t, g) {
+		t.Fatal("the fault did not deactivate the workload, so this test proves nothing")
+	}
+	if err := g.c.Delete(ctx, &platformv1.NodeHealth{Name: "nh-1"}); err != nil {
+		t.Fatal(err)
+	}
+	g.reconcile()
+	var nh platformv1.NodeHealth
+	if err := g.c.Get(ctx, types.NamespacedName{Name: "nh-1"}, &nh); err != nil {
+		t.Fatalf("the NodeHealth went before its displaced workload was requeued: %v", err)
+	}
+
+	// Kueue finishes the eviction and the Pod leaves; the next pass requeues the workload and lets the NodeHealth go.
+	var wl kueuev1beta1.Workload
+	if err := g.c.Get(ctx, types.NamespacedName{Namespace: "t", Name: "wl-1"}, &wl); err != nil {
+		t.Fatal(err)
+	}
+	meta.SetStatusCondition(&wl.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadEvicted, Status: metav1.ConditionTrue, Reason: "Deactivated"})
+	meta.SetStatusCondition(&wl.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending"})
+	if err := g.c.Status().Update(ctx, &wl); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.c.Delete(ctx, &corev1.Pod{Name: "on-node", Namespace: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	g.reconcile()
+	if !workloadActive(t, g) {
+		t.Fatal("the displaced workload was not requeued after its eviction finished")
+	}
+	if err := g.c.Get(ctx, types.NamespacedName{Name: "nh-1"}, &nh); err == nil {
+		t.Fatal("the NodeHealth kept its finalizer after it had requeued its work")
 	}
 }

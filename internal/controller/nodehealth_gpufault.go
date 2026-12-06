@@ -462,6 +462,24 @@ func requestsGPU(p *corev1.Pod) bool {
 	return false
 }
 
+// displacedStillInactive reports whether a Workload this NodeHealth displaced is still inactive and not handed to the
+// restart lifecycle, read through the API reader so a deactivation the cache has not seen yet still counts.
+// A NodeHealth being deleted keeps its finalizer while one is, because no other object will requeue it.
+func (r *NodeHealthReconciler) displacedStillInactive(ctx context.Context, nh *platformv1.NodeHealth) (bool, error) {
+	var wls kueuev1beta1.WorkloadList
+	if err := r.GPUFault.APIReader.List(ctx, &wls); err != nil {
+		return false, fmt.Errorf("list workloads displaced from %s: %w", nh.Spec.NodeName, err)
+	}
+	for i := range wls.Items {
+		wl := &wls.Items[i]
+		if wl.Annotations[annWorkloadDeactivatedNode] == nh.Spec.NodeName && wl.Annotations[annWorkloadReactivatedAt] == "" &&
+			wl.Annotations[AnnRestartHandoff] == "" && !ptr.Deref(wl.Spec.Active, true) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // reactivateDisplaced reactivates each Workload this platform deactivated for this node, once Kueue has
 // finished evicting it.
 //
