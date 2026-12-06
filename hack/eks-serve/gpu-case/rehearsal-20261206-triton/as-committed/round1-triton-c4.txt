@@ -1,0 +1,1 @@
+{"stub": true, "completed": 200, "p50_ttft_ms": 21.04088757187128, "p99_ttft_ms": 28.789721429347992, "output_throughput": 1788.1927167815873}

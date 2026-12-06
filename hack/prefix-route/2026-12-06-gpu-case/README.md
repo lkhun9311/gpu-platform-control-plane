@@ -2,7 +2,7 @@
 
 The paid session of #776, planned in [`../2026-12-04-gpu-case/README.md`](../2026-12-04-gpu-case/README.md), run with `STUDY=gpucase` from `main` at `1398dcdb` on two g5.xlarge Spot instances.
 This directory is the session's evidence directory as it was written, less the files listed in `NOT-COMMITTED.sha256` (Terraform's log, the three API keys, the TTL watchdog's PID and the 72 MB harness binary, whose hash `prefix-route-study/benchharness.sha256` also records).
-`SHA256SUMS` lists every committed file.
+`SHA256SUMS` lists every committed file the session wrote; this README was added after.
 
 ## Outcome
 

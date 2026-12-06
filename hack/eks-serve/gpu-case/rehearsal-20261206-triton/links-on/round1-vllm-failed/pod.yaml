@@ -1,0 +1,173 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"v1","kind":"Pod","metadata":{"annotations":{},"labels":{"app":"vllm"},"name":"vllm","namespace":"gpu-case-engines"},"spec":{"containers":[{"command":["python3","/stub/engine.py","--port","8000","--refuse-uri-vllm-port"],"image":"python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016","name":"engine","ports":[{"containerPort":8000}],"readinessProbe":{"httpGet":{"path":"/health","port":8000},"periodSeconds":5},"resources":{},"volumeMounts":[{"mountPath":"/stub","name":"stub"}]}],"nodeName":"gpucasefix-triton-1206c-worker","restartPolicy":"Never","tolerations":[{"effect":"NoSchedule","key":"nvidia.com/gpu","operator":"Exists"}],"volumes":[{"configMap":{"name":"triton-model"},"name":"repo"},{"emptyDir":{"medium":"Memory","sizeLimit":"2Gi"},"name":"shm"},{"configMap":{"name":"triton-stub","optional":true},"name":"stub"}]}}
+  creationTimestamp: "2026-12-06T05:54:38Z"
+  generation: 1
+  labels:
+    app: vllm
+  name: vllm
+  namespace: gpu-case-engines
+  resourceVersion: "1570"
+  uid: 50b7e9e5-492b-456b-ab9f-9d281b9865ea
+spec:
+  containers:
+  - command:
+    - python3
+    - /stub/engine.py
+    - --port
+    - "8000"
+    - --refuse-uri-vllm-port
+    image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    imagePullPolicy: IfNotPresent
+    name: engine
+    ports:
+    - containerPort: 8000
+      protocol: TCP
+    readinessProbe:
+      failureThreshold: 3
+      httpGet:
+        path: /health
+        port: 8000
+        scheme: HTTP
+      periodSeconds: 5
+      successThreshold: 1
+      timeoutSeconds: 1
+    resources: {}
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+    volumeMounts:
+    - mountPath: /stub
+      name: stub
+    - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      name: kube-api-access-rm98c
+      readOnly: true
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: true
+  nodeName: gpucasefix-triton-1206c-worker
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Never
+  schedulerName: default-scheduler
+  securityContext: {}
+  serviceAccount: default
+  serviceAccountName: default
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+  volumes:
+  - configMap:
+      defaultMode: 420
+      name: triton-model
+    name: repo
+  - emptyDir:
+      medium: Memory
+      sizeLimit: 2Gi
+    name: shm
+  - configMap:
+      defaultMode: 420
+      name: triton-stub
+      optional: true
+    name: stub
+  - name: kube-api-access-rm98c
+    projected:
+      defaultMode: 420
+      sources:
+      - serviceAccountToken:
+          expirationSeconds: 3607
+          path: token
+      - configMap:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          name: kube-root-ca.crt
+      - downwardAPI:
+          items:
+          - fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.namespace
+            path: namespace
+status:
+  conditions:
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-06T05:54:41Z"
+    message: pod sandbox is not ready
+    observedGeneration: 1
+    reason: PodSandboxNotReady
+    status: "False"
+    type: PodReadyToStartContainers
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-06T05:54:38Z"
+    observedGeneration: 1
+    status: "True"
+    type: Initialized
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-06T05:54:38Z"
+    observedGeneration: 1
+    reason: PodFailed
+    status: "False"
+    type: Ready
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-06T05:54:38Z"
+    observedGeneration: 1
+    reason: PodFailed
+    status: "False"
+    type: ContainersReady
+  - lastProbeTime: null
+    lastTransitionTime: "2026-12-06T05:54:38Z"
+    observedGeneration: 1
+    status: "True"
+    type: PodScheduled
+  containerStatuses:
+  - containerID: containerd://e1aa6046c7a27c3636b633d7cb342f43b429159225e94a1b7ed92d7c55b77764
+    image: sha256:d497f3e5689c500c07dd6c13dee73cd21ed4da604e09ecd99059843c09ab8cd6
+    imageID: docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    lastState: {}
+    name: engine
+    ready: false
+    resources: {}
+    restartCount: 0
+    started: false
+    state:
+      terminated:
+        containerID: containerd://e1aa6046c7a27c3636b633d7cb342f43b429159225e94a1b7ed92d7c55b77764
+        exitCode: 1
+        finishedAt: "2026-12-06T05:54:39Z"
+        reason: Error
+        startedAt: "2026-12-06T05:54:39Z"
+    user:
+      linux:
+        gid: 0
+        supplementalGroups:
+        - 0
+        uid: 0
+    volumeMounts:
+    - mountPath: /stub
+      name: stub
+    - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      name: kube-api-access-rm98c
+      readOnly: true
+      recursiveReadOnly: Disabled
+  hostIP: 172.18.0.11
+  hostIPs:
+  - ip: 172.18.0.11
+  observedGeneration: 1
+  phase: Failed
+  podIP: 10.244.2.5
+  podIPs:
+  - ip: 10.244.2.5
+  qosClass: BestEffort
+  resources: {}
+  startTime: "2026-12-06T05:54:38Z"

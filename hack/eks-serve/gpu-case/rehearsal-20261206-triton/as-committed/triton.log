@@ -1,0 +1,40 @@
+namespace/gpu-case-engines created
+configmap/triton-stub created
+configmap/triton-model created
+2026-12-06T05:46:54Z  round 1: vllm on gpucasefix-triton-1206c-worker, triton on gpucasefix-triton-1206c-worker2
+pod/vllm created
+service/vllm created
+pod/triton created
+service/triton created
+2026-12-06T05:47:24Z  round 1: vllm Ready
+2026-12-06T05:47:24Z  round 1: triton Ready
+pod/client-gpucasefix-triton-1206c-worker created
+pod/client-gpucasefix-triton-1206c-worker2 created
+2026-12-06T05:47:45Z  round 1: vllm at concurrency 1, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:48:42Z  round 1: vllm at concurrency 4, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:48:56Z  round 1: vllm at concurrency 16, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:49:01Z  round 1: triton at concurrency 1, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:49:59Z  round 1: triton at concurrency 4, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:50:13Z  round 1: triton at concurrency 16, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:50:17Z  round 2: vllm on gpucasefix-triton-1206c-worker2, triton on gpucasefix-triton-1206c-worker
+pod "vllm" deleted from gpu-case-engines namespace
+pod/vllm created
+service/vllm unchanged
+pod "triton" deleted from gpu-case-engines namespace
+pod/triton created
+service/triton unchanged
+2026-12-06T05:51:20Z  round 2: vllm Ready
+2026-12-06T05:51:30Z  round 2: triton Ready
+pod/client-gpucasefix-triton-1206c-worker configured
+pod/client-gpucasefix-triton-1206c-worker2 configured
+2026-12-06T05:51:30Z  round 2: vllm at concurrency 1, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:52:27Z  round 2: vllm at concurrency 4, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:52:42Z  round 2: vllm at concurrency 16, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:52:46Z  round 2: triton at concurrency 1, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:53:43Z  round 2: triton at concurrency 4, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:53:58Z  round 2: triton at concurrency 16, client on gpucasefix-triton-1206c-worker2
+pod "vllm" deleted from gpu-case-engines namespace
+pod "triton" deleted from gpu-case-engines namespace
+pod "client-gpucasefix-triton-1206c-worker" deleted from gpu-case-engines namespace
+pod "client-gpucasefix-triton-1206c-worker2" deleted from gpu-case-engines namespace
+2026-12-06T05:54:33Z  triton phase complete
