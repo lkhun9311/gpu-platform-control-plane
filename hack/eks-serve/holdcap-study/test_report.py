@@ -78,6 +78,14 @@ class ReportTest(unittest.TestCase):
         span_s = ((test_score.N_PREMIUM + test_score.N_CONTENDER - 1) * 100) / 1000 + 5
         self.assertAlmostEqual(report.contender_metrics(self.cell())["engine_tokens_per_s"], 33_000 / span_s, places=6)
 
+    def test_a_counter_that_fell_is_not_a_throughput(self):
+        # A counter only falls when the engine restarted, so the cell's own count is unknown, not negative.
+        d = self.r.dir(851, "Off")
+        for side, value in (("before", 1000.0), ("after", 10.0)):
+            with open(os.path.join(d, "metrics-engine-%s.prom" % side), "a") as f:
+                f.write('vllm:generation_tokens_total{model_name="m"} %s\n' % value)
+        self.assertIsNone(report.contender_metrics(self.cell())["engine_tokens_per_s"])
+
     def test_premium_p99_by_engine_count_takes_a_short_frame_count(self):
         # Five premium rows one content event short with the engine reporting all 64 tokens: the registered p99
         # counts them as failures, the engine-count figure as the successes they were.

@@ -69,7 +69,8 @@ def contender_metrics(cell: score.Cell) -> dict:
         "ttft_p95": score.nearest_rank(ttft, 0.95),
         "completed_per_min": done / _span_s(cell) * 60,
         # Both tenants' tokens, since the engine counts no tenant; absent rather than zero when not exported.
-        "engine_tokens_per_s": None if before is None or after is None else (after - before) / _span_s(cell),
+        # A counter that fell was reset by an engine restart, so the cell's count is unknown rather than negative.
+        "engine_tokens_per_s": None if before is None or after is None or after < before else (after - before) / _span_s(cell),
         "errors": errors,
         "not_completed": len(rows) - done,
         "hold_timeouts": sum(r.get("admissionReason") == HOLD_TIMEOUT for r in rows),
