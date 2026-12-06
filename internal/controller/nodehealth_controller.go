@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -100,6 +101,23 @@ func (r *NodeHealthReconciler) finalize(ctx context.Context, nh *platformv1.Node
 	return ctrl.Result{}, nil
 }
 
+// heldGPUFault is the GPU fault that keeps the node quarantined, "" for none.
+// With the fault path on it is the decision's latch.
+// With the path off there is no decision, but a fault it latched before, whose taint is still on the node, still holds
+// it: the taint stays, as the runbook keeps a faulted card out of service until it is repaired or acknowledged, and
+// the status says so rather than Ready beside the taint.
+// Turning the path on again resumes from that latch.
+func (r *NodeHealthReconciler) heldGPUFault(nh *platformv1.NodeHealth, node *corev1.Node, d *gpuFaultDecision,
+	nodeFound bool) string {
+	if d != nil {
+		return d.latch
+	}
+	if r.GPUFault != nil || !nodeFound || !slices.ContainsFunc(node.Spec.Taints, isGPUFaultTaint) {
+		return ""
+	}
+	return nh.Annotations[annGPUFaultFingerprint]
+}
+
 // Reconcile observes the target Node, reflects its readiness into NodeHealth status, and enforces quarantine:
 // a not-ready node is tainted so the scheduler stops placing GPU workloads on it,
 // and the taint is removed when the node recovers or the NodeHealth is deleted.
@@ -145,6 +163,7 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		d := r.decideGPUFaultFor(&nh)
 		gpuDecision = &d
 	}
+	heldFault := r.heldGPUFault(&nh, &node, gpuDecision, err == nil)
 	// readinessTaint is "applied" or "removed" when the readiness taint changed, for the metric that counts only it.
 	readinessTaint := ""
 	switch {
@@ -157,9 +176,9 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, fmt.Errorf("get node %s: %w", nh.Spec.NodeName, err)
 	case isNodeReady(&node):
 		nodeBase = node.DeepCopy()
-		if gpuDecision != nil && gpuDecision.latch != "" {
+		if heldFault != "" {
 			setPhase(desired, phaseQuarantine)
-			desired.FaultSignal = &platformv1.FaultSignal{Source: faultSourceDCGM, Code: gpuDecision.latch}
+			desired.FaultSignal = &platformv1.FaultSignal{Source: faultSourceDCGM, Code: heldFault}
 		} else {
 			setPhase(desired, phaseReady)
 			desired.FaultSignal = nil
