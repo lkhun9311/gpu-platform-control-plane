@@ -68,11 +68,13 @@ teardown() {
   if [ -n "$CREATED" ]; then
     run kind delete cluster --name "$CLUSTER"
     log "deleted kind cluster $CLUSTER"
+    CREATED=""
   fi
   if [ "$TARGET" = context ]; then
     for n in "${CREATED_NS[@]}"; do k delete namespace "$n" --wait=false >>"$LOG" 2>&1; done
   fi
   rm -rf "$WORK"
+  CREATED_NS=()
 }
 finish() {
   python3 -I hack/e2e-kind/score.py "$REC" 2>&1 | tee -a "$LOG"
@@ -131,8 +133,8 @@ else
     python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1',$p))" 2>/dev/null || die "host port $p is in use"
   done
 fi
-head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$WORK/admin-pw"
-head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$WORK/usage-token"
+head -c 18 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/admin-pw"
+head -c 18 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/usage-token"
 jq -n --arg target "$TARGET" --arg cluster "${CLUSTER:-$CONTEXT}" --arg commit "$(git rev-parse HEAD)" \
   --arg tenant "$TENANT" --arg fast "$FAST_MODEL" --arg slow "$SLOW_MODEL" --arg fastUri "$FAST_URI" \
   --arg slowUri "$SLOW_URI" --arg killOutcome "$KILL_OUTCOME" --argjson serveCount "$SERVE_COUNT" \
@@ -264,7 +266,7 @@ for name in e2e-fast e2e-slow; do
 done
 k create namespace "$CNS" >>"$LOG" 2>&1 || die "namespace $CNS"
 CREATED_NS+=("$CNS")
-head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$WORK/db-pw"
+head -c 18 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-pw"
 k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-pw" >>"$LOG" 2>&1 || die "db secret"
 k -n "$CNS" create secret generic usage-token --from-file=token="$WORK/usage-token" >>"$LOG" 2>&1 || die "usage token copy"
 # Pulls are made by this script at known points, so a scheduled pull cannot race the replay in the replay step.
