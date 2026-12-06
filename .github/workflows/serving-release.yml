@@ -8,7 +8,7 @@ on:
   pull_request:
     paths:
       - api/**
-      - cmd/main.go
+      - cmd/*.go
       - cmd/gateway/**
       - cmd/benchharness/**
       - internal/controller/**
