@@ -196,8 +196,9 @@ def check_ledger(run, ctx):
     if rec.get("matched") is not True or rec.get("gatewayLostRecords") != 0 or rec.get("conflicts") != 0:
         return False, f"reconciliation: matched {rec.get('matched')}, lost {rec.get('gatewayLostRecords')}, conflicts {rec.get('conflicts')}"
     rp = ctx["replay"]
-    if rp.get("inserted") != 0 or rp.get("conflicts") != 0 or not rp.get("duplicates"):
-        return False, f"replay of the gateway ledger: {rp}"
+    # Every row the gateway holds, of every tenant, must come back as a duplicate, so a replay that stopped early fails.
+    if rp.get("inserted") != 0 or rp.get("conflicts") != 0 or rp.get("duplicates") != len(ctx["gateway"]):
+        return False, f"replay of the gateway ledger: {rp}, against {len(ctx['gateway'])} exported rows"
     return True, (f"{len(sent)} authenticated requests, {len(gw)} gateway rows, {len(pg)} Postgres rows, one each, "
                   f"same entry ids; stub served {stub}; {len(refused)} refused probes left no row; "
                   f"replay inserted 0 of {rp['duplicates']}")

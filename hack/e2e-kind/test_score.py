@@ -86,7 +86,7 @@ def good():
         "gateway-records.json": gw,
         "pg-ledger.json": pg,
         "reconcile.json": {"matched": True, "gatewayLostRecords": 0, "conflicts": 0},
-        "replay.json": {"pages": 1, "inserted": 0, "duplicates": len(pg), "conflicts": 0},
+        "replay.json": {"pages": 1, "inserted": 0, "duplicates": len(gw), "conflicts": 0},
         "stub-stats.json": {"requestsServed": 3},
         "secret-after-issue.json": {"annotations": {}, "entries": ["sha256-" + SHA]},
         "pg-api-keys.json": [{"key_hash": SHA, "tenant_id": TENANT, "status": "revoked"}],
@@ -276,6 +276,11 @@ class ScoreTest(unittest.TestCase):
     def test_replay_inserted(self):
         f = good()
         f["replay.json"]["inserted"] = 1
+        self.assertFails(f, "ledger", "replay")
+
+    def test_partial_replay(self):
+        f = good()
+        f["replay.json"]["duplicates"] = 1
         self.assertFails(f, "ledger", "replay")
 
     def test_replay_that_read_nothing(self):
