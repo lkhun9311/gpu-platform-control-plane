@@ -14,6 +14,9 @@
 # The target is an ordinary web server rather than a GPU workload, and deliberately so: M7 is about the
 # recorder, and using a card here would make an evidence-trail test depend on hardware it does not need.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 
 cd "$(dirname "$0")/.." || exit 1
 # The module's own Go version, read rather than repeated: a pin copied here drifted from go.mod when a
@@ -103,7 +106,7 @@ cleanup() {
     [ -n "$INSTALLED_CRD" ] && k delete crd workloadruns.platform.lkhun9311.github.io >/dev/null 2>&1
   else
     say "delete the throwaway cluster"
-    kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
+    ko_delete "$CLUSTER" "$KO_MARK" >/dev/null 2>&1
   fi
   rm -rf "$WORK"
 }
@@ -161,9 +164,9 @@ nodes:
   - role: control-plane
   - role: worker
 KINDEOF
-    kind create cluster --config "$WORK/kind.yaml" --wait 120s >/dev/null 2>&1 || fail "create cluster"
+    ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" --wait 120s >/dev/null 2>&1 || fail "create cluster"
   else
-    kind create cluster --name "$CLUSTER" --wait 120s >/dev/null 2>&1 || fail "create cluster"
+    ko_create "$CLUSTER" "$KO_MARK" --wait 120s >/dev/null 2>&1 || fail "create cluster"
   fi
   say "install the CRDs"
   k apply -k config/crd >/dev/null || fail "apply CRDs"

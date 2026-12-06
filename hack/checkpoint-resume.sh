@@ -8,6 +8,9 @@
 #
 # Environment: REPS (default 3), WAIT_SECONDS per run (default 900).
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=ckpt
@@ -32,7 +35,7 @@ cleanup() {
   local listed
   listed=$(kind get clusters 2>>"$LOG") || log "cleanup: kind get clusters failed"
   if grep -qx "$CLUSTER" <<<"$listed"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
     listed=$(kind get clusters 2>>"$LOG")
     if grep -qx "$CLUSTER" <<<"$listed"; then log "cleanup: $CLUSTER STILL EXISTS"; else log "cleanup: deleted $CLUSTER"; fi
   else
@@ -74,8 +77,7 @@ log "image $(docker image inspect "$IMG" --format '{{.Id}}')"
 log "== cluster $CLUSTER"
 make docker-build IMG=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>&1 || die "simulator image"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
-kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 for img in controller:$TAG gpu-simulator:$TAG "$IMG"; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"
 done

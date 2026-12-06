@@ -22,6 +22,9 @@
 #
 #   hack/simulator-kubelet-restart.sh        # both arms; evidence in ex/simulator-kubelet-restart-<UTC>/
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 
 cd "$(git rev-parse --show-toplevel)"
 NODE_IMAGE=kindest/node:v1.31.0@sha256:53df588e04085fd41ae12de0c3fe4c72f7013bba32a20e7325357a1ac94ba865
@@ -88,7 +91,7 @@ nodes:
 - role: control-plane
 - role: worker
 EOF
-  kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --config "$dir/kind-config.yaml" >>"$LOG" 2>&1 || die "cluster"
+  ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$dir/kind-config.yaml" >>"$LOG" 2>&1 || die "cluster"
   kind load docker-image "gpu-simulator:krs-$arm" --name "$CLUSTER" >>"$LOG" 2>&1 || die "image load"
   k create namespace system >>"$LOG" 2>&1 || die "namespace"
   k apply -f config/device-plugin/daemonset.yaml >>"$LOG" 2>&1 || die "daemonset"
@@ -178,7 +181,7 @@ EOF
   } >>"$dir/result.txt"
   cat "$dir/result.txt" | tee -a "$LOG" >&2
 
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "cluster delete"
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "cluster delete"
 }
 
 # verdict compares an arm's result with its registered prediction and prints held or contradicted with the reason.

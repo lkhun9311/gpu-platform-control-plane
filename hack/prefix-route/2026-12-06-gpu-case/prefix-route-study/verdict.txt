@@ -1,0 +1,7 @@
+verdict: inconclusive: cell shared-941-RoundRobin was never run
+shared-941: not scorable: cell shared-941-RoundRobin was never run
+shared-942: not scorable: cell shared-942-LeastQueue: a gap over 15 s between samples
+shared-943: not scorable: cell shared-943-PrefixAffinity was never run
+control-944: not scorable: cell control-944-RoundRobin was never run
+share bounds: shared-941 0.6243, shared-942 0.6240, shared-943 0.6222
+capacity bar: 393232 tokens

@@ -1,0 +1,10 @@
+{
+ "cell": "C-failopen",
+ "arm": "C",
+ "failureMode": "FailOpen",
+ "armReadyMs": 985,
+ "ips": {
+  "gie-engines/qwen-a": "10.244.1.11:8000",
+  "gie-engines/qwen-b": "10.244.1.16:8000"
+ }
+}

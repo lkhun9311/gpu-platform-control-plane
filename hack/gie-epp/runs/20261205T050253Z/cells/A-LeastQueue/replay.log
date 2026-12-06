@@ -1,0 +1,5 @@
+client connection mode: pooled (MaxIdleConnsPerHost=600, drain=true) for 485 rows at timeout 30s
+request priorities: none (requests carry no priority field)
+request ids: study-A-LeastQueue-<index>
+recording complete: completed 485
+replayed 485 rows against http://gateway.gpu-platform-control-plane-system.svc:8080 (arm=RoundRobin) to raw-A-LeastQueue.jsonl

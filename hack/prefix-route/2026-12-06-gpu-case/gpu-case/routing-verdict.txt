@@ -1,0 +1,15 @@
+verdict: incomplete, shared-942-LeastQueue: cell shared-942-LeastQueue: a gap over 15 s between samples
+P1 hit ratio shared-941: PASS  H 0.8201 against 0.5576
+P2 p99 without compulsory misses shared-941: PASS  1005.3 against 2015.7 ms
+P4 goodput shared-941: PASS  0.809 against 0.796 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-941: lower  1315.7 against 2039.4 ms
+P1 hit ratio shared-942: PASS  H 0.8191 against 0.5310
+P2 p99 without compulsory misses shared-942: PASS  1115.0 against 1840.9 ms
+P3 tail set by cold misses shared-942: PASS  PrefixAffinity 5 of 5, LeastQueue 5 of 5
+P4 goodput shared-942: PASS  0.789 against 0.781 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-942: lower  3150.6 against 3153.6 ms
+arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s
+LeastQueue | shared-941 | 485 | 0.5576 | 139.5 | 2039.4 | 2015.7 | 0.796 | 0.25, 2.5
+PrefixAffinity | shared-941 | 485 | 0.8201 | 79.0 | 1315.7 | 1005.3 | 0.809 | 0.1, 1.5
+LeastQueue | shared-942 | 482 | 0.5310 | 201.1 | 3153.6 | 1840.9 | 0.781 | 0.25, 5
+PrefixAffinity | shared-942 | 482 | 0.8191 | 78.5 | 3150.6 | 1115.0 | 0.789 | 0.1, 5

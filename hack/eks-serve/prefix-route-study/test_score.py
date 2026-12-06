@@ -208,6 +208,36 @@ class ScorerTest(unittest.TestCase):
         write(path, "".join(json.dumps(s) + "\n" for s in samples))
         self.expect("gap over 15 s")
 
+    # The 2026-12-06 GPU case: the sampler now writes a failed read as null instead of dropping the sample.
+    # Kept in the file, those samples must still not count, and the verdict must say how many there were.
+    def test_unreadable_samples_still_fail_the_gap(self):
+        path = os.path.join(self.cell(), "samples.jsonl")
+        with open(path) as handle:
+            samples = [json.loads(line) for line in handle]
+        for s in samples[1:4]:
+            s["engineALoad"] = None
+        write(path, "".join(json.dumps(s) + "\n" for s in samples))
+        self.expect("gap over 15 s between complete samples; 3 of 5 samples had a read that failed")
+
+    def test_sampler_marker_lines_count_as_failed_reads(self):
+        path = os.path.join(self.cell(), "samples.jsonl")
+        with open(path) as handle:
+            samples = [json.loads(line) for line in handle]
+        for k in range(1, 4):
+            samples[k] = {"t": samples[k]["t"], "samplerError": "the sample could not be written"}
+        write(path, "".join(json.dumps(s) + "\n" for s in samples))
+        self.expect("3 of 5 samples had a read that failed")
+
+    # One failed read between two good ones leaves a 10 s gap, inside the line, so the cell still scores.
+    def test_one_unreadable_sample_inside_the_line(self):
+        path = os.path.join(self.cell(), "samples.jsonl")
+        with open(path) as handle:
+            samples = [json.loads(line) for line in handle]
+        samples[2]["engineBLoad"] = None
+        write(path, "".join(json.dumps(s) + "\n" for s in samples))
+        rc, out = self.run_scorer()
+        self.assertEqual(rc, 0, out)
+
     def test_metrics_missing_a_series(self):
         path = os.path.join(self.cell(), "metrics-engine-a-after.prom")
         with open(path) as handle:

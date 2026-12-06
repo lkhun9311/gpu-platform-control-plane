@@ -1,0 +1,58 @@
+2026-12-06T02:10:15.030057Z	info	FLAG: --concurrency="0"
+2026-12-06T02:10:15.030069Z	info	FLAG: --domain="gie-engines.svc.cluster.local"
+2026-12-06T02:10:15.030071Z	info	FLAG: --help="false"
+2026-12-06T02:10:15.030073Z	info	FLAG: --log_as_json="false"
+2026-12-06T02:10:15.030073Z	info	FLAG: --log_caller=""
+2026-12-06T02:10:15.030074Z	info	FLAG: --log_output_level="default:info"
+2026-12-06T02:10:15.030076Z	info	FLAG: --log_stacktrace_level="default:none"
+2026-12-06T02:10:15.030079Z	info	FLAG: --log_target="[stdout]"
+2026-12-06T02:10:15.030080Z	info	FLAG: --meshConfig="./etc/istio/config/mesh"
+2026-12-06T02:10:15.030081Z	info	FLAG: --outlierLogPath=""
+2026-12-06T02:10:15.030082Z	info	FLAG: --profiling="true"
+2026-12-06T02:10:15.030083Z	info	FLAG: --proxyComponentLogLevel="misc:error"
+2026-12-06T02:10:15.030083Z	info	FLAG: --proxyLogLevel="warning"
+2026-12-06T02:10:15.030084Z	info	FLAG: --serviceCluster="istio-proxy"
+2026-12-06T02:10:15.030085Z	info	FLAG: --stsPort="0"
+2026-12-06T02:10:15.030086Z	info	FLAG: --templateFile=""
+2026-12-06T02:10:15.030087Z	info	FLAG: --tokenManagerPlugin=""
+2026-12-06T02:10:15.030088Z	info	FLAG: --vklog="0"
+2026-12-06T02:10:15.030090Z	info	Version 1.29.10-cca610c61900bd48b5a7b3ee3d8af19ff265c495-Clean
+2026-12-06T02:10:15.030199Z	info	Proxy role	ips=[10.244.1.10] type=router id=gie-gateway-istio-79b58b9cf-nhbtm.gie-engines domain=gie-engines.svc.cluster.local
+2026-12-06T02:10:15.030219Z	info	Apply proxy config from env {}
+
+2026-12-06T02:10:15.030784Z	info	cpu limit detected as 2, setting concurrency
+2026-12-06T02:10:15.030890Z	info	Effective config: binaryPath: /usr/local/bin/envoy
+concurrency: 2
+configPath: ./etc/istio/proxy
+controlPlaneAuthPolicy: MUTUAL_TLS
+discoveryAddress: istiod.istio-system.svc:15012
+drainDuration: 45s
+proxyAdminPort: 15000
+serviceCluster: istio-proxy
+statNameLength: 189
+statusPort: 15020
+terminationDrainDuration: 5s
+
+2026-12-06T02:10:15.030893Z	info	JWT policy is third-party-jwt
+2026-12-06T02:10:15.030895Z	info	using credential fetcher of JWT type in cluster.local trust domain
+2026-12-06T02:10:15.232296Z	info	Starting default Istio SDS Server
+2026-12-06T02:10:15.232332Z	info	CA Endpoint istiod.istio-system.svc:15012, provider Citadel
+2026-12-06T02:10:15.232349Z	info	Using CA istiod.istio-system.svc:15012 cert with certs: var/run/secrets/istio/root-cert.pem
+2026-12-06T02:10:15.232783Z	info	Opening status port 15020
+2026-12-06T02:10:15.233495Z	info	xdsproxy	Initializing with upstream address "istiod.istio-system.svc:15012" and cluster "Kubernetes"
+2026-12-06T02:10:15.234197Z	info	Pilot SAN: [istiod.istio-system.svc]
+2026-12-06T02:10:15.234778Z	info	Starting proxy agent
+2026-12-06T02:10:15.234795Z	info	Envoy command: [-c etc/istio/proxy/envoy-rev.json --drain-time-s 45 --drain-strategy immediate --local-address-ip-version v4 --file-flush-interval-msec 1000 --disable-hot-restart --allow-unknown-static-fields -l warning --component-log-level misc:error --skip-deprecated-logs --concurrency 2]
+2026-12-06T02:10:15.235979Z	info	sds	Starting SDS grpc server
+2026-12-06T02:10:15.235990Z	info	sds	Starting SDS server for workload certificates, will listen on "var/run/secrets/workload-spiffe-uds/socket"
+2026-12-06T02:10:15.264456Z	info	xdsproxy	connected to delta upstream XDS server: istiod.istio-system.svc:15012	id=1
+2026-12-06T02:10:15.271841Z	info	ads	ADS: new connection for node:1
+2026-12-06T02:10:15.272151Z	info	ads	ADS: new connection for node:2
+2026-12-06T02:10:15.291806Z	info	cache	generated new workload certificate	resourceName=default latency=58.38833ms ttl=23h59m59.708195579s
+2026-12-06T02:10:15.291819Z	info	cache	Root cert has changed, start rotating root cert
+2026-12-06T02:10:15.291835Z	info	cache	returned workload trust anchor from cache	ttl=23h59m59.708165079s
+2026-12-06T02:10:15.291843Z	info	cache	returned workload certificate from cache	ttl=23h59m59.708157239s
+2026-12-06T02:10:15.291945Z	info	cache	returned workload trust anchor from cache	ttl=23h59m59.708056899s
+2026-12-06T02:10:15.292078Z	info	cache	returned workload trust anchor from cache	ttl=23h59m59.707922329s
+2026-12-06T02:10:16.761799Z	info	Readiness succeeded in 1.733202167s
+2026-12-06T02:10:16.762013Z	info	Envoy proxy is ready

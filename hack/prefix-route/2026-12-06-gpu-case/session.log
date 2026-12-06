@@ -1,0 +1,90 @@
+02:17:21Z  [session] API endpoint will admit 211.202.99.162/32 only
+02:17:21Z  [session] the credential expires in 708 minutes, at least the 395 the session needs
+02:17:22Z  [session] cluster gpu-platform does not exist
+02:17:28Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261206T021721Z-20261206T021726Z, reaped from 2026-12-06T09:07:26Z if nothing tears down first
+02:17:29Z  [session] TTL kill switch armed: PID 908553, fires in 355m, log /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/ttl-kill-switch.log
+02:17:29Z  [session] terraform init (cluster)
+02:19:21Z  [session] terraform apply (cluster) -- this is where the billing starts
+02:31:16Z  [session] cluster up in 715s
+02:31:25Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+02:33:54Z  [session] runbook: apply
+2026-12-06T02:33:54.429Z  context: gpu-platform
+2026-12-06T02:33:54.919Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-06T02:34:47.254Z  root resolved revision: 1398dcdbf6e5d280261bd2ffefeef7606ce0065d (targetRevision is the mutable branch main)
+2026-12-06T02:34:47.256Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-06T02:35:40.409Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+02:35:40Z  [session] runbook: seed-key
+2026-12-06T02:35:40.437Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+02:35:41Z  [session] runbook: verify
+2026-12-06T02:35:41.261Z  context: gpu-platform
+2026-12-06T02:35:41.641Z  probing gateway-8b454594f-lzqb9 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-06T02:35:42.170Z     forwarding 127.0.0.1:41091 -> 8080 and 127.0.0.1:35897 -> 8081
+2026-12-06T02:35:42.652Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+   ok   P1: g5.xlarge Spot at most $0.6447 an hour over every zone, ceiling $0.80 (ap-northeast-2a $0.6353, ap-northeast-2c $0.6447, ap-northeast-2d $0.6331)
+   ok   P2: the Spot G and VT quota is 48 vCPU, 0 in use, 8 more fit
+   ok   P4: the collector requests 250m: ip-10-0-63-133.ap-northeast-2.compute.internal 910m unrequested
+TTL armed: gpu-platform/gpu goes to desiredSize=0 at 2026-12-06T07:30:47Z (in 295m), schedule gpu-ttl-gpu-platform-gpu-20261206023547
+   ok   GPU deadline armed for 295 min: gpu-ttl-gpu-platform-gpu-20261206023547
+02:35:49Z  [session] scaling gpu to 2 -- the nodes start billing here
+{
+    "update": {
+        "id": "f14fdd89-6a26-3628-b625-7a6fc110c98e",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "2"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "2"
+            }
+        ],
+        "createdAt": "2026-12-06T11:35:50.423000+09:00",
+        "errors": []
+    }
+}
+   ok   P3: ip-10-0-52-241.ap-northeast-2.compute.internal i-02a140cff73f5764e;ip-10-0-87-209.ap-northeast-2.compute.internal i-0d78e8bf5be3f46f2
+02:37:28Z  [session] study: gpucase, until 07:30:49Z less a 10 min margin
+2026-12-06T02:37:30Z  routing: shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity
+2026-12-06T03:45:41Z  routing: the four cells ran
+gpu case: routing: verdict: incomplete, shared-942-LeastQueue: cell shared-942-LeastQueue: a gap over 15 s between samples; owui: every scenario check passed; triton stopped: round 1: vllm not Ready within 1500s; 
+verdict: incomplete, shared-942-LeastQueue: cell shared-942-LeastQueue: a gap over 15 s between samples
+P1 hit ratio shared-941: PASS  H 0.8201 against 0.5576
+P2 p99 without compulsory misses shared-941: PASS  1005.3 against 2015.7 ms
+P4 goodput shared-941: PASS  0.809 against 0.796 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-941: lower  1315.7 against 2039.4 ms
+P1 hit ratio shared-942: PASS  H 0.8191 against 0.5310
+P2 p99 without compulsory misses shared-942: PASS  1115.0 against 1840.9 ms
+P3 tail set by cold misses shared-942: PASS  PrefixAffinity 5 of 5, LeastQueue 5 of 5
+P4 goodput shared-942: PASS  0.789 against 0.781 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-942: lower  3150.6 against 3153.6 ms
+arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s
+LeastQueue | shared-941 | 485 | 0.5576 | 139.5 | 2039.4 | 2015.7 | 0.796 | 0.25, 2.5
+PrefixAffinity | shared-941 | 485 | 0.8201 | 79.0 | 1315.7 | 1005.3 | 0.809 | 0.1, 1.5
+LeastQueue | shared-942 | 482 | 0.5310 | 201.1 | 3153.6 | 1840.9 | 0.781 | 0.25, 5
+PrefixAffinity | shared-942 | 482 | 0.8191 | 78.5 | 3150.6 | 1115.0 | 0.789 | 0.1, 5
+   FAIL gpu case stopped: gpu case: routing: verdict: incomplete, shared-942-LeastQueue: cell shared-942-LeastQueue: a gap over 15 s between samples; owui: every scenario check passed; triton stopped: round 1: vllm not Ready within 1500s; ; what was written is kept
+04:17:02Z  [session] scaling gpu to 0
+   ok   S6 (GPU half): gpu scaled to 0 and i-02a140cff73f5764e i-0d78e8bf5be3f46f2 terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu-20261206023547
+04:23:44Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+04:37:14Z  [session] session lease removed
+04:37:14Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and all were empty
+04:37:14Z  [session] evidence in /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z
+04:37:14Z  [session] 1 check(s) failed

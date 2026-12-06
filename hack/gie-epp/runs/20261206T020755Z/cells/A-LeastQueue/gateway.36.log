@@ -1,0 +1,23 @@
+2026-12-06T02:47:01Z	INFO	gateway	serving	{"addr": ":8080"}
+2026-12-06T02:47:01Z	INFO	gateway	cache synced; gateway ready
+2026-12-06T02:57:52Z	ERROR	upstream request failed	{"code": 502, "backend": "qwen-b.gie-engines.svc:8000", "path": "/v1/chat/completions", "error": "context canceled"}
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.newReverseProxy.func2
+	/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/gie-epp-harness-evidence/internal/gateway/proxy.go:743
+net/http/httputil.(*ReverseProxy).ServeHTTP
+	/home/lkhun9311/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/net/http/httputil/reverseproxy.go:571
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.tryBackendsObserved
+	/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/gie-epp-harness-evidence/internal/gateway/proxy.go:1048
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.(*Server).chatCompletions.func2
+	/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/gie-epp-harness-evidence/internal/gateway/server.go:906
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.cutShortCause
+	/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/gie-epp-harness-evidence/internal/gateway/cutshort.go:56
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.(*Server).chatCompletions
+	/home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/gie-epp-harness-evidence/internal/gateway/server.go:905
+net/http.HandlerFunc.ServeHTTP
+	/home/lkhun9311/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/net/http/server.go:2362
+net/http.(*ServeMux).ServeHTTP
+	/home/lkhun9311/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/net/http/server.go:2927
+net/http.serverHandler.ServeHTTP
+	/home/lkhun9311/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/net/http/server.go:3440
+net/http.(*conn).serve
+	/home/lkhun9311/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/net/http/server.go:2161

@@ -22,6 +22,9 @@
 # A rehearsal and not a gate: it builds a cluster, pulls the ECR images with gpu-lab credentials, and takes about
 # forty minutes. KEEP=1 leaves the cluster up.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 
 CLUSTER=kueue-gitops
@@ -51,7 +54,7 @@ cleanup() {
   [[ -n "$CREATED" ]] || return
   [[ "${KEEP:-0}" == 1 ]] && { log "KEEP=1: leaving $CLUSTER"; return; }
   if kind get clusters 2>>"$LOG" | grep -qx "$CLUSTER"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 && log "cleanup: deleted $CLUSTER" || log "cleanup: delete of $CLUSTER FAILED"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && log "cleanup: deleted $CLUSTER" || log "cleanup: delete of $CLUSTER FAILED"
   fi
 }
 trap cleanup EXIT
@@ -109,9 +112,9 @@ nodes:
   - role: worker
     labels: {platform.lkhun9311.github.io/train: "true"}
 EOF
-# Before the call, so a create that fails partway is still removed.
+# The cleanup still removes only what ko_create recorded, so a create that fails partway leaves its nodes for a person.
 CREATED=1
-kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" --wait 180s >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind.yaml" --wait 180s >>"$LOG" 2>&1 || die "kind create"
 for n in $CLUSTER-worker2 $CLUSTER-worker3; do
   k taint node "$n" nvidia.com/gpu=present:NoSchedule >>"$LOG" 2>&1 || die "taint $n"
 done

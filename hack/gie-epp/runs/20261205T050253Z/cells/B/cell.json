@@ -1,0 +1,12 @@
+{
+ "cell": "B",
+ "arm": "B",
+ "failureMode": "FailClose",
+ "armReadyMs": 20632,
+ "ips": {
+  "gie-engines/qwen-a": "10.244.1.20:8000",
+  "gie-engines/qwen-b": "10.244.1.21:8000"
+ },
+ "trace": "shared-941",
+ "note": "rows are stamped arm RoundRobin, the frozen trace's own stamp; the routing under test is arm"
+}

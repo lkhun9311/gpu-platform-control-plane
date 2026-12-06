@@ -29,6 +29,9 @@
 # The cluster is `takeover-drill`, made by this script and deleted by it; an existing one is refused, never reused.
 # Evidence goes to OUT (default hack/takeover-drill/<UTC date>-run<N>/); KEEP=1 keeps the cluster.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 ROOT=$PWD
 
@@ -87,7 +90,7 @@ OWNED=""
 cleanup() {
   [ -n "$OWNED" ] || { log "cleanup: $CLUSTER was not created by this run, so it is left alone"; return; }
   [ "${KEEP:-0}" = 1 ] && { log "cleanup: KEEP=1, leaving $CLUSTER"; return; }
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "cleanup: kind delete cluster $CLUSTER FAILED"
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "cleanup: kind delete cluster $CLUSTER FAILED"
   log "cleanup: kind clusters now: $(kind get clusters 2>&1 | tr '\n' ' ')"
 }
 trap cleanup EXIT
@@ -113,7 +116,7 @@ fi
 
 OWNED=1
 log "creating kind cluster $CLUSTER ($NODE_IMAGE, one node)"
-kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --wait 120s >>"$LOG" 2>&1 || die "kind create failed"
+ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --wait 120s >>"$LOG" 2>&1 || die "kind create failed"
 for img in "$IMAGE" "$TRAIN_IMAGE" "$SERVE_IMAGE"; do
   kind load docker-image --name "$CLUSTER" "$img" >>"$LOG" 2>&1 || die "kind load $img failed"
 done

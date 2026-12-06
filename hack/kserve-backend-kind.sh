@@ -18,6 +18,9 @@
 #
 # Exit 0 is all three checks passing, 1 a check that failed, 2 a setup failure.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 2
 
 KSERVE_VERSION=v0.21.0
@@ -50,7 +53,7 @@ k() { kubectl --context "$KCTX" "$@"; }
 teardown() {
   rm -rf "$WORK"
   if [ "$OWN_CLUSTER" = 1 ] && [ "${KEEP:-0}" != 1 ]; then
-    kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >>"$LOG" 2>&1 || log "teardown: could not delete $CLUSTER"
+    ko_delete "$CLUSTER" "$KO_MARK" "$KUBECONFIG" >>"$LOG" 2>&1 || log "teardown: could not delete $CLUSTER"
   fi
 }
 die() {
@@ -82,7 +85,7 @@ nodes:
     extraPortMappings:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" || die "kind create"
+run ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" --kubeconfig "$KUBECONFIG" || die "kind create"
 OWN_CLUSTER=1
 # A shared machine can reserve CPUs for other work, so the node can be held to a set of them.
 if [ -n "${KIND_CPUSET:-}" ]; then

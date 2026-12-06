@@ -1,0 +1,104 @@
+{
+  "chat": {
+    "entry": {
+      "requestId": "382bbcba088b95bd40ce30e628e64eb7",
+      "correlation": "owui-5fa51557-59cd-4d1c-8b6f-e3f58d3ca3be",
+      "tenant": "team-a",
+      "status": 200,
+      "routingPolicy": "PrefixAffinity",
+      "backend": "prefix-route/qwen-a",
+      "routingReason": "prefix_none",
+      "routingMatch": "0/0",
+      "routingLoad": "0/0",
+      "admissionWaitMs": 0.007,
+      "firstContentMs": 26.52,
+      "endedUnixNanos": 1796528763769666087
+    },
+    "chat_id": "a2608615-b57a-4572-a810-602f0ac86936",
+    "message_id": "5fa51557-59cd-4d1c-8b6f-e3f58d3ca3be"
+  },
+  "prefix": [
+    {
+      "backend": "prefix-route/qwen-b",
+      "reason": "prefix_none",
+      "match": "0/9",
+      "chat_id": "af9ed064-4230-4863-a4a3-2633cccb5544"
+    },
+    {
+      "backend": "prefix-route/qwen-b",
+      "reason": "prefix_match",
+      "match": "9/9",
+      "chat_id": "08dfc474-4db7-4838-91be-7ba8964f6375"
+    },
+    {
+      "backend": "prefix-route/qwen-b",
+      "reason": "prefix_match",
+      "match": "9/9",
+      "chat_id": "b6878346-e05b-483d-89b3-d2817401e468"
+    }
+  ],
+  "admission": {
+    "team_b": [
+      {
+        "http": 200,
+        "done": true,
+        "error": "",
+        "chat_id": "787185f5-a5c1-4c05-be28-fb673382646f"
+      },
+      {
+        "http": 200,
+        "done": true,
+        "error": "",
+        "chat_id": "a5fb133b-4fae-44fb-b9e0-90143ed63c9b"
+      },
+      {
+        "http": 429,
+        "done": false,
+        "error": "{\"error\":{\"code\":\"rate_limited\",\"message\":\"Too Many Requests\"}}",
+        "chat_id": null
+      },
+      {
+        "http": 429,
+        "done": false,
+        "error": "{\"error\":{\"code\":\"rate_limited\",\"message\":\"Too Many Requests\"}}",
+        "chat_id": null
+      }
+    ],
+    "team_a": {
+      "http": 200,
+      "done": true,
+      "error": "",
+      "chat_id": "260a4a81-2d93-4c3d-850c-ec5e968cb0e3"
+    }
+  },
+  "revoked": {
+    "http": 401,
+    "error": "{\"error\":{\"code\":\"unauthorized\",\"message\":\"Unauthorized\"}}",
+    "chat_id": null
+  },
+  "kill_after_s": 3.2,
+  "killed": {
+    "http": 400,
+    "chars": 0,
+    "error": "{\"detail\":\"Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>\"}",
+    "cut_short_delta": 1.0,
+    "gateway_record": {
+      "requestId": "93bd2a62c39df142fe7e0f1c7066d00e",
+      "correlation": "owui-5ea4d82b-736c-4097-b95b-208b2fe9b1c8",
+      "tenant": "team-a",
+      "status": 200,
+      "routingPolicy": "PrefixAffinity",
+      "backend": "prefix-route/qwen-b",
+      "routingReason": "prefix_none",
+      "routingMatch": "0/0",
+      "routingLoad": "0/0",
+      "admissionWaitMs": 0.005,
+      "firstContentMs": 28.919,
+      "cutShort": "upstream_aborted",
+      "endedUnixNanos": 1796528779471547689
+    },
+    "chat_id": null,
+    "done": null,
+    "engines_back": true
+  }
+}

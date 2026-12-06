@@ -16,6 +16,9 @@
 # The cluster is kind-fourgpu, created here and deleted at the end (KEEP=1 keeps it). Evidence goes to
 # hack/four-gpu-rehearsal-<UTC>/. About fifteen minutes.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 
 CLUSTER=kind-fourgpu
@@ -42,7 +45,7 @@ cleanup() {
   for p in "${AR_COLLECTORS[@]}"; do kill "$p" 2>>"$LOG"; done
   [[ -n "$CREATED" ]] || return
   [[ "${KEEP:-0}" == 1 ]] && { log "KEEP=1: leaving $CLUSTER"; return; }
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 && log "cleanup: deleted $CLUSTER" || log "cleanup: delete of $CLUSTER FAILED"
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && log "cleanup: deleted $CLUSTER" || log "cleanup: delete of $CLUSTER FAILED"
 }
 trap cleanup EXIT
 
@@ -72,7 +75,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 
 log "== cluster $CLUSTER: one control plane, one worker"
 printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n  - role: control-plane\n  - role: worker\n' >"$OUT/kind.yaml"
-kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 CREATED=1
 WORKER="$CLUSTER-worker"
 for img in controller:$TAG gpu-simulator:$TAG "$CPU_IMG"; do

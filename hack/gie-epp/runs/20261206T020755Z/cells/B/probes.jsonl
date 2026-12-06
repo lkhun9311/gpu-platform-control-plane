@@ -1,0 +1,109 @@
+{"probe": "isolation", "target": "10.244.1.20:8000", "outside": "000", "inside": "200"}
+{"probe": "isolation", "target": "qwen-a.gie-engines.svc:8000", "outside": "000", "inside": "200"}
+{"probe": "isolation", "target": "gie-proxy.gie-engines.svc:8000", "outside": "000", "inside": "200"}
+{"probe": "header", "id": "probe-B-hdr-out-1", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100515", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-1", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099679", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-2", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100653", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-2", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099694", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-3", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100166", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-3", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.100333", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-4", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100076", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-4", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099769", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-5", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100032", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-5", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099283", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-6", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099059", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-6", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099751", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-7", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099414", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-7", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099680", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-8", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099871", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-8", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099532", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-9", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100121", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-9", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.100650", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-out-10", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099707", "done": "1"}
+{"probe": "header", "id": "probe-B-hdr-in-10", "injected": "10.244.1.21:8000", "code": "200", "secs": "0.099375", "done": "1"}
+{"probe": "epp-gone", "gone": "1", "pods": "0", "endpoints": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-1", "mode": "FailClose", "code": "500", "secs": "19.479256", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-1", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "19.422836", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-2", "mode": "FailClose", "code": "500", "secs": "18.619544", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-2", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "18.773541", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-3", "mode": "FailClose", "code": "500", "secs": "18.074627", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-3", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "18.027027", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-4", "mode": "FailClose", "code": "000", "secs": "20.002044", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-4", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "19.259059", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-5", "mode": "FailClose", "code": "000", "secs": "20.002970", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-5", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "19.050633", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-6", "mode": "FailClose", "code": "500", "secs": "19.134714", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-6", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "18.246980", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-7", "mode": "FailClose", "code": "500", "secs": "18.648364", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-7", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "18.745892", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-8", "mode": "FailClose", "code": "500", "secs": "18.381056", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-8", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "19.237975", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-9", "mode": "FailClose", "code": "500", "secs": "18.793195", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-9", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "18.452270", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-10", "mode": "FailClose", "code": "500", "secs": "19.956842", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-eppdown-hdr-10", "mode": "FailClose", "injected": "10.244.1.21:8000", "code": "500", "secs": "19.760444", "done": "0"}
+{"probe": "epp-recover", "mode": "FailClose", "recovered": "1", "rolloutComplete": "1", "rollout": "1", "ready": "1", "endpoints": "1", "ms": "7352", "lastId": "probe-B-epprecover-2"}
+{"probe": "old-pod-log", "pod": "qwen-b-655cb6849c-fjjnz", "deleted": "1", "followerExit": "0"}
+{"probe": "churn", "id": "probe-B-churn-1", "code": "200", "secs": "0.100193", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-2", "code": "200", "secs": "0.100576", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-3", "code": "200", "secs": "0.100754", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-4", "code": "200", "secs": "0.100526", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-5", "code": "200", "secs": "0.100171", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-6", "code": "200", "secs": "0.100249", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-7", "code": "200", "secs": "0.100487", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-8", "code": "200", "secs": "0.100071", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-9", "code": "200", "secs": "0.100080", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-10", "code": "200", "secs": "0.100214", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-11", "code": "200", "secs": "0.099913", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-12", "code": "200", "secs": "0.100042", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-13", "code": "200", "secs": "0.100130", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-14", "code": "200", "secs": "0.100372", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-15", "code": "200", "secs": "0.100611", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-16", "code": "200", "secs": "0.100298", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-17", "code": "200", "secs": "0.100374", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-18", "code": "200", "secs": "0.099860", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-19", "code": "200", "secs": "0.099867", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-20", "code": "200", "secs": "0.100120", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-21", "code": "200", "secs": "0.099446", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-22", "code": "200", "secs": "0.099955", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-23", "code": "200", "secs": "0.099989", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-24", "code": "200", "secs": "0.100123", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-25", "code": "200", "secs": "0.099851", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-26", "code": "200", "secs": "0.100495", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-27", "code": "200", "secs": "0.099752", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-28", "code": "200", "secs": "0.100250", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-29", "code": "200", "secs": "0.100277", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-30", "code": "200", "secs": "0.100176", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-31", "code": "200", "secs": "0.100522", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-32", "code": "200", "secs": "0.100261", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-33", "code": "200", "secs": "0.100301", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-34", "code": "200", "secs": "0.100136", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-35", "code": "200", "secs": "0.100203", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-36", "code": "200", "secs": "0.099410", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-37", "code": "200", "secs": "0.099784", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-38", "code": "200", "secs": "0.099987", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-39", "code": "200", "secs": "0.099962", "done": "1"}
+{"probe": "churn", "id": "probe-B-churn-40", "code": "200", "secs": "0.100089", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-1", "code": "200", "secs": "0.100143", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-2", "code": "200", "secs": "0.099541", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-3", "code": "200", "secs": "0.099279", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-4", "code": "200", "secs": "0.099585", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-5", "code": "200", "secs": "0.099281", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-6", "code": "200", "secs": "0.099494", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-7", "code": "200", "secs": "0.099824", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-8", "code": "200", "secs": "0.099350", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-9", "code": "200", "secs": "0.100068", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-10", "code": "200", "secs": "0.100090", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-11", "code": "200", "secs": "0.099261", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-12", "code": "200", "secs": "0.099696", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-13", "code": "200", "secs": "0.099536", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-14", "code": "200", "secs": "0.099680", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-15", "code": "200", "secs": "0.099443", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-16", "code": "200", "secs": "0.099495", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-17", "code": "200", "secs": "0.099559", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-18", "code": "200", "secs": "0.099707", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-19", "code": "200", "secs": "0.099842", "done": "1"}
+{"probe": "after-recreate", "id": "probe-B-after-20", "code": "200", "secs": "0.099564", "done": "1"}
+{"probe": "recreate", "oldIp": "10.244.1.21", "newIp": "10.244.1.25", "deletedAtNs": "1796524993826713491"}
+{"probe": "cancel", "id": "probe-B-cancel", "code": "200", "secs": "2.000438", "inflightAfter": "0", "msToIdle": "161"}
+{"probe": "long-stream", "id": "probe-B-long", "code": "200", "secs": "61.860359", "done": "1"}

@@ -1,0 +1,26 @@
+# Arm B: llm-d standalone mode, an Envoy Deployment in front of the pool and the EPP as its only endpoint picker.
+# rehearse-kind.sh passes the image digests and the failure mode on the command line, so this file holds only what
+# does not change between the fail-closed and the fail-open runs.
+router:
+  modelServers:
+    # The label both stub engines carry (stubs.yaml.tmpl); the pool is exactly those two Pods.
+    matchLabels:
+      gie.lkhun9311.github.io/pool: qwen
+  proxy:
+    # Service mode, not the chart's sidecar default, so the EPP can be stopped while Envoy keeps running.
+    # In sidecar mode the two share a Pod, and killing the picker would also kill the proxy whose reaction is measured.
+    mode: service
+    replicas: 1
+    # The chart asks for 4 CPUs and 8 GiB, which a kind node shared with another benchmark cannot give.
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {memory: 512Mi}
+  epp:
+    replicas: 1
+    image:
+      pullPolicy: IfNotPresent
+    # The default plugin set (queue, KV-cache utilisation and prefix-cache scorers) is kept, because it is what a
+    # deployment gets; the stubs export no KV utilisation, which the design page records.
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}

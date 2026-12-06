@@ -1,0 +1,56 @@
+05:46:34  cluster gpucasefix-triton-1206c
+Creating cluster "gpucasefix-triton-1206c" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+Set kubectl context to "kind-gpucasefix-triton-1206c"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-gpucasefix-triton-1206c
+
+Thanks for using kind! 😊
+gpucasefix-triton-1206c-worker2
+gpucasefix-triton-1206c-control-plane
+gpucasefix-triton-1206c-worker
+05:46:54  run 1: triton.sh as committed
+2026-12-06T05:46:54Z  round 1: vllm on gpucasefix-triton-1206c-worker, triton on gpucasefix-triton-1206c-worker2
+2026-12-06T05:47:24Z  round 1: vllm Ready
+2026-12-06T05:47:24Z  round 1: triton Ready
+2026-12-06T05:47:45Z  round 1: vllm at concurrency 1, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:48:42Z  round 1: vllm at concurrency 4, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:48:56Z  round 1: vllm at concurrency 16, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:49:01Z  round 1: triton at concurrency 1, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:49:59Z  round 1: triton at concurrency 4, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:50:13Z  round 1: triton at concurrency 16, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:50:17Z  round 2: vllm on gpucasefix-triton-1206c-worker2, triton on gpucasefix-triton-1206c-worker
+2026-12-06T05:51:20Z  round 2: vllm Ready
+2026-12-06T05:51:30Z  round 2: triton Ready
+2026-12-06T05:51:30Z  round 2: vllm at concurrency 1, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:52:27Z  round 2: vllm at concurrency 4, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:52:42Z  round 2: vllm at concurrency 16, client on gpucasefix-triton-1206c-worker
+2026-12-06T05:52:46Z  round 2: triton at concurrency 1, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:53:43Z  round 2: triton at concurrency 4, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:53:58Z  round 2: triton at concurrency 16, client on gpucasefix-triton-1206c-worker2
+2026-12-06T05:54:33Z  triton phase complete
+05:54:33  run 1: exit 0 after 459s
+05:54:33  run 1: 12 of 12 rows, ready seconds: vllm 29 triton 29 
+namespace "gpu-case-engines" deleted
+05:54:38  run 2: the same phase with enableServiceLinks taken back out
+2026-12-06T05:54:38Z  round 1: vllm on gpucasefix-triton-1206c-worker, triton on gpucasefix-triton-1206c-worker2
+2026-12-06T05:54:49Z  STOP: round 1: vllm: container engine terminated: Error, exit code 1
+05:55:20  run 2: exit 1 after 42s: round 1: vllm: container engine terminated: Error, exit code 1
+05:55:20  PASS: run 1 completed both rounds; run 2 reproduced the VLLM_PORT exit and stopped in 42s with the Pod saved
+Deleting cluster "gpucasefix-triton-1206c" ...
+Deleted nodes: ["gpucasefix-triton-1206c-worker2" "gpucasefix-triton-1206c-control-plane" "gpucasefix-triton-1206c-worker"]
+05:55:21  deleted gpucasefix-triton-1206c

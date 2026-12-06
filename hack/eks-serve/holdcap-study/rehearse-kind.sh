@@ -12,6 +12,9 @@
 # is pointed at `benchharness stub-serve`, and status.admission is written by this script. That gate was shown on an
 # A10G (hack/holdcap-conformance/runs/20261011T030610Z/README.md) and is covered by envtest.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../../lib/kind-owned.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -79,7 +82,7 @@ die() {
 }
 cleanup() {
   [[ "${KEEP:-0}" == 1 ]] && { log "KEEP=1: leaving $CLUSTER"; return; }
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
 }
 trap cleanup EXIT
 
@@ -93,8 +96,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 
 log "cluster"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
-kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 for img in controller:$TAG gateway:$TAG gpu-simulator:$TAG benchharness:$TAG; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $img"
 done
@@ -155,13 +157,23 @@ write_status HoldCap "$gen" >>"$LOG" 2>&1 || die "status"
 k -n "$SERVE_NS" rollout status "deploy/$DEP" --timeout=240s >>"$LOG" 2>&1 || die "stub engine rollout"
 
 log "runner"
-export CONTEXT EXDIR STUDY_REHEARSAL=1 STUDY_DEADLINE=$(($(date +%s) + 4 * 3600)) WAIT_ENGINE=300
+# STUDY_ID picks the registered run to rehearse; each repetition's six cells get the 25 minutes each the runner
+# budgets, plus the 40 minutes it keeps in reserve.
+STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
+# shellcheck source=hack/eks-serve/holdcap-study/lib.sh
+. "$HERE/lib.sh"
+REPEATS="$(holdcap_repeats "$STUDY_ID")" || die "STUDY_ID=$STUDY_ID is not a registered run"
+export CONTEXT EXDIR STUDY_ID STUDY_REHEARSAL=1 STUDY_DEADLINE=$(($(date +%s) + REPEATS * 6 * 1500 + 2400 + 600)) WAIT_ENGINE=300
 if ! "$HERE/run.sh"; then
   die "runner stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
 fi
 log "runner finished"
 # The rehearsal passes only when the runner finished and the scorer produced a verdict at all; which verdict a stub
 # earns is not the point, but no verdict means the evidence could not be read.
-verdict="$(head -1 "$EXDIR/holdcap-study/verdict.txt" 2>/dev/null || true)"
-[[ "$verdict" == verdict:* ]] || die "the scorer produced no verdict"
-log "$verdict"
+for ((rep = 1; rep <= REPEATS; rep++)); do
+  RD="$(repetition_dir "$EXDIR/holdcap-study" "$rep" "$REPEATS")"
+  verdict="$(head -1 "$RD/verdict.txt" 2>/dev/null || true)"
+  [[ "$verdict" == verdict:* ]] || die "the scorer produced no verdict for repetition $rep"
+  [[ -s "$RD/report.txt" ]] || die "the contender report is missing for repetition $rep"
+  log "repetition $rep: $verdict"
+done

@@ -1,0 +1,24 @@
+# The isolation criterion: nothing reaches an engine, or the proxy in front of the pool, except through the Go gateway.
+#
+# gie-engines admits traffic from its own Pods (the proxies, the EPP that scrapes the engines' /metrics, the
+# observer that reads the stubs' /stats), from the Go gateway's Pods, and from the kind nodes, whose kubelets probe.
+# rehearse-kind.sh substitutes NODE_CIDR with the kind network's IPv4 subnet.
+# The collector in gie-collector is deliberately in none of these, and the probes check that it is refused.
+# kind has enforced NetworkPolicy out of the box since v0.24.0, through sigs.k8s.io/kube-network-policies
+# (https://github.com/kubernetes-sigs/kind/releases/tag/v0.24.0); the isolation probe fails, not passes, if it does not.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: only-through-the-gateway
+  namespace: gie-engines
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: gpu-platform-control-plane-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/component: gateway}
+        - ipBlock: {cidr: NODE_CIDR}

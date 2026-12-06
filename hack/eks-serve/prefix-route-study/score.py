@@ -280,11 +280,16 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
         raise Unscorable(f"cell {block}-{arm}: the sender is not the registered one ({sender})")
     # A sample counts only when every read in it succeeded; one that failed a read is dropped rather than read as a value,
     # and the gap line is then judged on the samples that remain, so a flaky read costs coverage, never a number.
-    samples = [s for s in read_jsonl(os.path.join(d, "samples.jsonl"))
+    every = read_jsonl(os.path.join(d, "samples.jsonl"))
+    samples = [s for s in every
                if all(isinstance(s.get(k), (int, float)) for k in ("engineALoad", "engineBLoad"))
                and all(s.get(k) not in (None, "-") for k in ("engineAUID", "engineBUID", "gatewayUID"))]
+    # Since 2026-12-06 the sampler keeps a tick whose read failed, as null or as a samplerError line.
+    # The verdict names how many there were, so a gap made by failed reads reads differently from a sampler that stopped.
+    failed = len(every) - len(samples)
+    failed_note = f"; {failed} of {len(every)} samples had a read that failed" if failed else ""
     if len(samples) < 2:
-        raise Unscorable(f"cell {block}-{arm}: {len(samples)} complete samples")
+        raise Unscorable(f"cell {block}-{arm}: {len(samples)} complete samples{failed_note}")
     times = [s["t"] for s in samples]
     # Coverage of the whole replay, not only between the samples that survived: the first and last counted samples must
     # fall within the gap line of the replay's start and its last return (codex review).
@@ -293,9 +298,9 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
     if not origin or not last_return:
         raise Unscorable(f"cell {block}-{arm}: the rows carry no replay timing")
     if times[0] > origin + SAMPLE_GAP_NS or times[-1] < last_return - SAMPLE_GAP_NS:
-        raise Unscorable(f"cell {block}-{arm}: the samples do not cover the replay from start to end")
+        raise Unscorable(f"cell {block}-{arm}: the samples do not cover the replay from start to end{failed_note}")
     if max(b - a for a, b in zip(times, times[1:])) > SAMPLE_GAP_NS:
-        raise Unscorable(f"cell {block}-{arm}: a gap over 15 s between samples")
+        raise Unscorable(f"cell {block}-{arm}: a gap over 15 s between complete samples{failed_note}")
     engines = {}
     for b in BACKENDS:
         f = ENGINE_FILE[b]

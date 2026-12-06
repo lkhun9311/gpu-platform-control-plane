@@ -1,0 +1,11 @@
+namespace/gpu-case-engines created
+configmap/triton-model created
+2026-12-06T03:51:56Z  round 1: vllm on ip-10-0-52-241.ap-northeast-2.compute.internal, triton on ip-10-0-87-209.ap-northeast-2.compute.internal
+pod/vllm created
+service/vllm created
+pod/triton created
+service/triton created
+error: timed out waiting for the condition on pods/vllm
+2026-12-06T04:17:01Z  STOP: round 1: vllm not Ready within 1500s
+pod "triton" deleted from gpu-case-engines namespace
+pod "vllm" deleted from gpu-case-engines namespace

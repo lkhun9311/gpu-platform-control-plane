@@ -1,0 +1,156 @@
+verdict: not every criterion passed (8 pass, 0 fail, 1 unverifiable, 4 recorded)
+{
+ "cells": {
+  "C": {
+   "arm": "C",
+   "armReadyMs": 75758,
+   "failureMode": "FailClose",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.161,
+     "p95": 5.759,
+     "p99": 6.187
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 57.698539,
+     "p95": 1357.250782,
+     "p99": 1901.114329
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 57.698539,
+     "p95": 1357.250802,
+     "p99": 1901.114339
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 8.76,
+     "peakWorkingSetMiB": 30.91
+    },
+    "epp": {
+     "cpuSeconds": 15.16,
+     "peakWorkingSetMiB": 44.32
+    },
+    "go-gateway": {
+     "cpuSeconds": 2.87,
+     "peakWorkingSetMiB": 19.18
+    },
+    "istio-gateway": {
+     "cpuSeconds": 6.2,
+     "peakWorkingSetMiB": 39.62
+    },
+    "istiod": {
+     "cpuSeconds": 0.86,
+     "peakWorkingSetMiB": 54.79
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 162,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 0,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "eppDown": {
+     "answered200": 0,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "500"
+     ],
+     "mode": "FailClose",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "eppRecovery": {
+     "ms": 6526,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.785922,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "C-failopen": {
+   "arm": "C",
+   "armReadyMs": 2012,
+   "failureMode": "FailOpen",
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "eppDown": {
+     "answered200": 20,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "200"
+     ],
+     "mode": "FailOpen",
+     "reachedAnEngine": 20,
+     "requests": 20,
+     "verdict": "recorded"
+    },
+    "eppRecovery": {
+     "ms": 301,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    }
+   }
+  }
+ },
+ "note": "CPU stubs show routing, streaming and failure behaviour only; they cannot show GPU utilisation, KV-cache locality gains or inference speed-ups, and none is claimed.",
+ "sseIdentity": {
+  "verdict": "unverifiable",
+  "why": "fewer than two replay cells"
+ }
+}

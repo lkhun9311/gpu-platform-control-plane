@@ -1,0 +1,804 @@
+2026-12-05T05:02:53Z  evidence in /home/lkhun9311/workspace/temp/gie-773/run-3; tooling at d8ba3d7f96ebb4866ee9fcc59d02b9190d7c9bd1, dirty files 0
+2026-12-05T05:02:53Z  binaries and images, compiled on CPUs 16-31
+sha256:5733e80c3869eff30b288b10e9ee04d5bcb56446b69d694c780dff8b17bb5727
+sha256:98b3efe1cc666ff9165dc7181643b27118764c8e0b635299eda3f08a60926575
+2026-12-05T05:03:03Z  pinned manifests and tools
+2026-12-05T05:03:27Z  cluster
+Creating cluster "gie-epp" ...
+ • Ensuring node image (kindest/node:v1.34.11) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.34.11) 🖼️
+ • Preparing nodes 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+Set kubectl context to "kind-gie-epp"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-gie-epp
+
+Thanks for using kind! 😊
+gie-epp-control-plane
+gie-epp-worker
+Image: "gateway:gie" with ID "sha256:5733e80c3869eff30b288b10e9ee04d5bcb56446b69d694c780dff8b17bb5727" not yet present on node "gie-epp-control-plane", loading...
+Image: "gateway:gie" with ID "sha256:5733e80c3869eff30b288b10e9ee04d5bcb56446b69d694c780dff8b17bb5727" not yet present on node "gie-epp-worker", loading...
+Image: "benchharness:gie" with ID "sha256:98b3efe1cc666ff9165dc7181643b27118764c8e0b635299eda3f08a60926575" not yet present on node "gie-epp-control-plane", loading...
+Image: "benchharness:gie" with ID "sha256:98b3efe1cc666ff9165dc7181643b27118764c8e0b635299eda3f08a60926575" not yet present on node "gie-epp-worker", loading...
+2026-12-05T05:03:53Z  CRDs, tenants, routing records
+customresourcedefinition.apiextensions.k8s.io/backendtlspolicies.gateway.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gatewayclasses.gateway.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gateways.gateway.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/grpcroutes.gateway.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/httproutes.gateway.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/referencegrants.gateway.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencepools.inference.networking.k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/backendtlspolicies.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/gatewayclasses.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/gateways.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/grpcroutes.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/httproutes.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/inferencepools.inference.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io condition met
+customresourcedefinition.apiextensions.k8s.io/referencegrants.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io condition met
+namespace/gie-engines created
+namespace/gie-route created
+namespace/gie-collector created
+gpuquotapolicy.platform.lkhun9311.github.io/gie-arm-a created
+gpuquotapolicy.platform.lkhun9311.github.io/gie-arm-pool created
+inferencedeployment.platform.lkhun9311.github.io/qwen-a created
+inferencedeployment.platform.lkhun9311.github.io/qwen-b created
+inferencedeployment.platform.lkhun9311.github.io/qwen created
+service/qwen created
+networkpolicy.networking.k8s.io/only-through-the-gateway created
+2026-12-05T05:03:55Z  stub engines
+deployment.apps/qwen-a created
+service/qwen-a created
+deployment.apps/qwen-b created
+service/qwen-b created
+Waiting for deployment "qwen-a" rollout to finish: 0 of 1 updated replicas are available...
+deployment "qwen-a" successfully rolled out
+deployment "qwen-b" successfully rolled out
+2026-12-05T05:04:02Z  Go gateway
+namespace/gpu-platform-control-plane-system created
+serviceaccount/gateway created
+role.rbac.authorization.k8s.io/gateway-secret-reader created
+clusterrole.rbac.authorization.k8s.io/gateway-role created
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding created
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding created
+service/gateway created
+deployment.apps/gateway created
+deployment.apps/gateway image updated
+secret/gateway-api-keys created
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+2026-12-05T05:04:16Z  collector, probe and observer Pods
+pod/collector created
+pod/probe created
+pod/observer created
+pod/collector condition met
+pod/probe condition met
+pod/observer condition met
+2026-12-05T05:05:27Z  frozen trace
+wrote 485 trace rows to /home/lkhun9311/workspace/temp/gie-773/run-3/trace/shared-941.jsonl and manifest /home/lkhun9311/workspace/temp/gie-773/run-3/trace/shared-941.manifest.yaml (arm=RoundRobin)
+2026-12-05T05:05:27Z  == cell C
+        |\          
+        | \         
+        |  \        
+        |   \       
+      /||    \      
+     / ||     \     
+    /  ||      \    
+   /   ||       \   
+  /    ||        \  
+ /     ||         \ 
+/______||__________\
+____________________
+  \__       _____/  
+     \_____/        
+
+WARNING: Istio 1.29.0 may be out of support (EOL) already: see https://istio.io/latest/docs/releases/supported-releases/ for supported releases
+
+- Processing resources for Istio core.
+✔ Istio core installed ⛵️
+- Processing resources for Istiod.
+- Processing resources for Istiod. Waiting for Deployment/istio-system/istiod
+✔ Istiod installed 🧠
+- Pruning removed resources
+✔ Installation completedeployment "istiod" successfully rolled out
+Release "gie-c" does not exist. Installing it now.
+NAME: gie-c
+LAST DEPLOYED: Sat Dec  5 14:06:00 2026
+NAMESPACE: gie-engines
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+NOTES:
+llm-d-router-gateway gie-c deployed.
+gateway.gateway.networking.k8s.io/gie-gateway created
+httproute.gateway.networking.k8s.io/gie-route created
+gateway.gateway.networking.k8s.io/gie-gateway condition met
+service/gie-proxy created
+Waiting for deployment "gie-gateway-istio" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gie-gateway-istio" successfully rolled out
+deployment.apps/qwen-a restarted
+deployment.apps/qwen-b restarted
+deployment.apps/gateway restarted
+deployment.apps/gie-c-epp restarted
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+deployment "qwen-a" successfully rolled out
+deployment "qwen-b" successfully rolled out
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+Waiting for deployment "gie-c-epp" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gie-c-epp" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gie-c-epp" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gie-c-epp" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gie-c-epp" successfully rolled out
+wrote 485 trace rows to /home/lkhun9311/workspace/temp/gie-773/run-3/cells/C/trace.jsonl and manifest /home/lkhun9311/workspace/temp/gie-773/run-3/cells/C/manifest.yaml (arm=RoundRobin)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-05T05:17:31Z  cell C complete: 485 rows
+2026-12-05T05:17:31Z  probes C FailClose: isolation
+2026-12-05T05:17:47Z  probes C FailClose: caller-set destination header
+2026-12-05T05:17:50Z  probes C FailClose: EPP stopped
+deployment.apps/gie-c-epp scaled
+pod/gie-c-epp-7c7bdbc698-m556j condition met
+deployment.apps/gie-c-epp scaled
+2026-12-05T05:18:33Z  probes C: endpoint deleted and recreated
+pod "qwen-b-55c996c846-9pp9k" deleted from gie-engines namespace
+deployment "qwen-b" successfully rolled out
+2026-12-05T05:18:52Z  probes C: client cancel
+2026-12-05T05:18:54Z  probes C: a 60 s stream
+2026-12-05T05:19:57Z  == C fail-open probes
+Release "gie-c" has been upgraded. Happy Helming!
+NAME: gie-c
+LAST DEPLOYED: Sat Dec  5 14:19:57 2026
+NAMESPACE: gie-engines
+STATUS: deployed
+REVISION: 2
+TEST SUITE: None
+NOTES:
+llm-d-router-gateway gie-c deployed.
+gateway.gateway.networking.k8s.io/gie-gateway unchanged
+httproute.gateway.networking.k8s.io/gie-route configured
+gateway.gateway.networking.k8s.io/gie-gateway condition met
+service/gie-proxy unchanged
+deployment "gie-gateway-istio" successfully rolled out
+2026-12-05T05:19:58Z  probes C FailOpen: isolation
+2026-12-05T05:20:14Z  probes C FailOpen: caller-set destination header
+2026-12-05T05:20:17Z  probes C FailOpen: EPP stopped
+deployment.apps/gie-c-epp scaled
+pod/gie-c-epp-7c7bdbc698-j547t condition met
+deployment.apps/gie-c-epp scaled
+Error from server (BadRequest): container "epp" in pod "gie-c-epp-7c7bdbc698-s4tkl" is waiting to start: ContainerCreating
+gateway.gateway.networking.k8s.io "gie-gateway" deleted from gie-engines namespace
+httproute.gateway.networking.k8s.io "gie-route" deleted from gie-engines namespace
+release "gie-c" uninstalled
+service "gie-proxy" deleted from gie-engines namespace
+2026-12-05T05:20:58Z  == cell B
+Release "gie-b" does not exist. Installing it now.
+NAME: gie-b
+LAST DEPLOYED: Sat Dec  5 14:20:58 2026
+NAMESPACE: gie-engines
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+service/gie-proxy created
+deployment "gie-b-epp" successfully rolled out
+deployment "gie-b-proxy" successfully rolled out
+deployment.apps/qwen-a restarted
+deployment.apps/qwen-b restarted
+deployment.apps/gateway restarted
+deployment.apps/gie-b-epp restarted
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+deployment "qwen-a" successfully rolled out
+deployment "qwen-b" successfully rolled out
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+Waiting for deployment "gie-b-epp" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gie-b-epp" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gie-b-epp" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gie-b-epp" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gie-b-epp" successfully rolled out
+wrote 485 trace rows to /home/lkhun9311/workspace/temp/gie-773/run-3/cells/B/trace.jsonl and manifest /home/lkhun9311/workspace/temp/gie-773/run-3/cells/B/manifest.yaml (arm=RoundRobin)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-05T05:32:05Z  cell B complete: 485 rows
+2026-12-05T05:32:05Z  probes B FailClose: isolation
+2026-12-05T05:32:20Z  probes B FailClose: caller-set destination header
+2026-12-05T05:32:23Z  probes B FailClose: EPP stopped
+deployment.apps/gie-b-epp scaled
+pod/gie-b-epp-9d5f546d5-c78vm condition met
+deployment.apps/gie-b-epp scaled
+2026-12-05T05:39:24Z  probes B: endpoint deleted and recreated
+pod "qwen-b-d677f47b5-p2wsn" deleted from gie-engines namespace
+deployment "qwen-b" successfully rolled out
+2026-12-05T05:39:45Z  probes B: client cancel
+2026-12-05T05:39:47Z  probes B: a 60 s stream
+2026-12-05T05:40:50Z  == B fail-open probes
+Release "gie-b" has been upgraded. Happy Helming!
+NAME: gie-b
+LAST DEPLOYED: Sat Dec  5 14:40:50 2026
+NAMESPACE: gie-engines
+STATUS: deployed
+REVISION: 2
+TEST SUITE: None
+service/gie-proxy unchanged
+deployment "gie-b-epp" successfully rolled out
+deployment "gie-b-proxy" successfully rolled out
+2026-12-05T05:41:33Z  probes B FailOpen: isolation
+2026-12-05T05:41:49Z  probes B FailOpen: caller-set destination header
+2026-12-05T05:41:52Z  probes B FailOpen: EPP stopped
+deployment.apps/gie-b-epp scaled
+pod/gie-b-epp-6c8f988b78-p9j92 condition met
+deployment.apps/gie-b-epp scaled
+Error from server (BadRequest): container "epp" in pod "gie-b-epp-6c8f988b78-bnw5v" is waiting to start: ContainerCreating
+release "gie-b" uninstalled
+service "gie-proxy" deleted from gie-engines namespace
+2026-12-05T05:43:11Z  == cell A-LeastQueue
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+deployment.apps/qwen-a restarted
+deployment.apps/qwen-b restarted
+deployment.apps/gateway restarted
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+deployment "qwen-a" successfully rolled out
+deployment "qwen-b" successfully rolled out
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+wrote 485 trace rows to /home/lkhun9311/workspace/temp/gie-773/run-3/cells/A-LeastQueue/trace.jsonl and manifest /home/lkhun9311/workspace/temp/gie-773/run-3/cells/A-LeastQueue/manifest.yaml (arm=RoundRobin)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-05T05:53:28Z  cell A-LeastQueue complete: 485 rows
+2026-12-05T05:53:29Z  probes A FailClose: isolation
+2026-12-05T05:53:39Z  probes A FailClose: caller-set destination header
+2026-12-05T05:53:42Z  probes A: endpoint deleted and recreated
+pod "qwen-b-78bb7dfbd7-vsxxv" deleted from gie-engines namespace
+deployment "qwen-b" successfully rolled out
+2026-12-05T05:54:22Z  probes A: client cancel
+2026-12-05T05:54:24Z  probes A: a 60 s stream
+2026-12-05T05:55:26Z  == cell A-PrefixAffinity
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+deployment.apps/qwen-a restarted
+deployment.apps/qwen-b restarted
+deployment.apps/gateway restarted
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "qwen-a" rollout to finish: 1 old replicas are pending termination...
+deployment "qwen-a" successfully rolled out
+deployment "qwen-b" successfully rolled out
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+wrote 485 trace rows to /home/lkhun9311/workspace/temp/gie-773/run-3/cells/A-PrefixAffinity/trace.jsonl and manifest /home/lkhun9311/workspace/temp/gie-773/run-3/cells/A-PrefixAffinity/manifest.yaml (arm=RoundRobin)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-05T06:05:42Z  cell A-PrefixAffinity complete: 485 rows
+2026-12-05T06:05:42Z  probes A FailClose: isolation
+2026-12-05T06:05:53Z  probes A FailClose: caller-set destination header
+2026-12-05T06:05:56Z  probes A: endpoint deleted and recreated
+pod "qwen-b-6bf544b869-748td" deleted from gie-engines namespace
+deployment "qwen-b" successfully rolled out
+2026-12-05T06:06:37Z  probes A: client cancel
+2026-12-05T06:06:39Z  probes A: a 60 s stream
+2026-12-05T06:07:41Z  scoring
+verdict: not every criterion passed (21 pass, 0 fail, 7 unverifiable, 9 recorded)
+{
+ "cells": {
+  "A-LeastQueue": {
+   "arm": "A",
+   "armReadyMs": 0,
+   "failureMode": "none",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.136,
+     "p95": 5.276,
+     "p99": 5.389
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 55.256776,
+     "p95": 1360.844299,
+     "p99": 2321.617331
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 55.256776,
+     "p95": 1360.844309,
+     "p99": 2321.617341
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 2.64,
+     "peakWorkingSetMiB": 33.72
+    },
+    "epp": {
+     "cpuSeconds": 0.0,
+     "peakWorkingSetMiB": 20.2
+    },
+    "go-gateway": {
+     "cpuSeconds": 2.13,
+     "peakWorkingSetMiB": 14.99
+    },
+    "istiod": {
+     "cpuSeconds": 0.52,
+     "peakWorkingSetMiB": 56.61
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 173,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 1,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 2,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.512893,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "A-PrefixAffinity": {
+   "arm": "A",
+   "armReadyMs": 0,
+   "failureMode": "none",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.129,
+     "p95": 5.246,
+     "p99": 5.363
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 54.063357,
+     "p95": 1354.367291,
+     "p99": 1365.099967
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 54.063357,
+     "p95": 1354.367281,
+     "p99": 1365.099967
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 2.05,
+     "peakWorkingSetMiB": 28.36
+    },
+    "go-gateway": {
+     "cpuSeconds": 1.95,
+     "peakWorkingSetMiB": 15.86
+    },
+    "istiod": {
+     "cpuSeconds": 0.49,
+     "peakWorkingSetMiB": 55.65
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 216,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 1,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 2,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.684846,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "B": {
+   "arm": "B",
+   "armReadyMs": 20632,
+   "failureMode": "FailClose",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.153,
+     "p95": 5.553,
+     "p99": 5.856
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 55.894945,
+     "p95": 1356.866446,
+     "p99": 1902.113456
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 55.894935,
+     "p95": 1356.866436,
+     "p99": 1902.113456
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 6.05,
+     "peakWorkingSetMiB": 30.12
+    },
+    "envoy": {
+     "cpuSeconds": 4.77,
+     "peakWorkingSetMiB": 24.23
+    },
+    "epp": {
+     "cpuSeconds": 10.83,
+     "peakWorkingSetMiB": 44.49
+    },
+    "go-gateway": {
+     "cpuSeconds": 2.04,
+     "peakWorkingSetMiB": 16.53
+    },
+    "istiod": {
+     "cpuSeconds": 0.61,
+     "peakWorkingSetMiB": 63.95
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 196,
+     "streamingWhenCancelled": true,
+     "verdict": "pass"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 10,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 0,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "pass"
+    },
+    "eppDown": {
+     "answered200": 0,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "000",
+      "500"
+     ],
+     "mode": "FailClose",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "eppRecovery": {
+     "ms": 6282,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 62.227707,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLinesWithoutARow": 0,
+    "notSeenByAnEngine": 0,
+    "okRows": 485,
+    "rows": 485,
+    "seenTwice": 0,
+    "verdict": "pass",
+    "wrongEndpoint": 0
+   }
+  },
+  "B-failopen": {
+   "arm": "B",
+   "armReadyMs": 42961,
+   "failureMode": "FailOpen",
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 0,
+     "poolInjectionsLandingOnTheInjectedEngine": 10,
+     "requests": 20,
+     "verdict": "pass"
+    },
+    "eppDown": {
+     "answered200": 18,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "200",
+      "500"
+     ],
+     "mode": "FailOpen",
+     "reachedAnEngine": 18,
+     "requests": 20,
+     "verdict": "recorded"
+    },
+    "eppRecovery": {
+     "ms": 231,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    }
+   }
+  },
+  "C": {
+   "arm": "C",
+   "armReadyMs": 77659,
+   "failureMode": "FailClose",
+   "latency": {
+    "contentGapMs": {
+     "n": 30555,
+     "p50": 5.149,
+     "p95": 5.533,
+     "p99": 5.831
+    },
+    "firstContentMs": {
+     "n": 485,
+     "p50": 55.588756,
+     "p95": 1357.187255,
+     "p99": 1901.43815
+    },
+    "firstTokenWallMs": {
+     "n": 485,
+     "p50": 55.588756,
+     "p95": 1357.187255,
+     "p99": 1901.43815
+    }
+   },
+   "overhead": {
+    "engine": {
+     "cpuSeconds": 5.67,
+     "peakWorkingSetMiB": 29.46
+    },
+    "epp": {
+     "cpuSeconds": 10.33,
+     "peakWorkingSetMiB": 44.63
+    },
+    "go-gateway": {
+     "cpuSeconds": 1.93,
+     "peakWorkingSetMiB": 13.38
+    },
+    "istio-gateway": {
+     "cpuSeconds": 4.0,
+     "peakWorkingSetMiB": 37.24
+    },
+    "istiod": {
+     "cpuSeconds": 0.57,
+     "peakWorkingSetMiB": 52.6
+    }
+   },
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 20,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "clientCancel": {
+     "inflightAfter": "0",
+     "msToIdle": 133,
+     "streamingWhenCancelled": false,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "endpointRecreate": {
+     "afterRecreate": {
+      "onTheNewEngine": 0,
+      "requests": 20,
+      "served": 20
+     },
+     "duringChurn": {
+      "non200": 0,
+      "requests": 40
+     },
+     "linesOnTheDeletedEngineAfterDelete": 0,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppDown": {
+     "answered200": 0,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "500"
+     ],
+     "mode": "FailClose",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppRecovery": {
+     "ms": 6488,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    },
+    "longStream": {
+     "code": "200",
+     "completed": true,
+     "seconds": 61.908583,
+     "verdict": "recorded"
+    }
+   },
+   "routing": {
+    "engineLines": 568,
+    "engineLinesAtTheirOwnDestination": 541,
+    "verdict": "unverifiable",
+    "why": "no engine saw this cell's request IDs, so rows cannot be joined to engines"
+   }
+  },
+  "C-failopen": {
+   "arm": "C",
+   "armReadyMs": 1445,
+   "failureMode": "FailOpen",
+   "probes": {
+    "callerHeader": {
+     "headerHonoured": 0,
+     "notServedOrMisrouted": 20,
+     "poolInjectionsLandingOnTheInjectedEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppDown": {
+     "answered200": 20,
+     "callerHeaderHonoured": 0,
+     "codes": [
+      "200"
+     ],
+     "mode": "FailOpen",
+     "reachedAnEngine": 0,
+     "requests": 20,
+     "verdict": "unverifiable",
+     "why": "no engine logged a probe's request ID, so arrivals cannot be counted"
+    },
+    "eppRecovery": {
+     "ms": 208,
+     "recovered": true,
+     "verdict": "recorded"
+    },
+    "isolation": {
+     "notIsolatedOrDead": [],
+     "targets": 3,
+     "verdict": "pass"
+    }
+   }
+  }
+ },
+ "note": "CPU stubs show routing, streaming and failure behaviour only; they cannot show GPU utilisation, KV-cache locality gains or inference speed-ups, and none is claimed.",
+ "sseIdentity": {
+  "indicesDiffering": {
+   "A-PrefixAffinity": 0,
+   "B": 0,
+   "C": 0
+  },
+  "reference": "A-LeastQueue",
+  "verdict": "pass"
+ }
+}
+Deleting cluster "gie-epp" ...
+Deleted nodes: ["gie-epp-control-plane" "gie-epp-worker"]
+2026-12-05T06:07:42Z  deleted gie-epp
+2026-12-05T06:07:42Z  exit 0

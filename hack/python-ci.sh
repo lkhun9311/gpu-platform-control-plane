@@ -22,6 +22,8 @@ SUITES=(
   hack/vllm-plugins
   hack/eks-serve/prefix-route-study
   hack/eks-serve/holdcap-study
+  hack/gie-epp
+  hack/e2e-kind
 )
 LOG=$(mktemp -d)
 fails=0
@@ -64,6 +66,29 @@ else
   echo "FAIL a10g mutants (exit $rc)"
   grep -E 'SURVIVED|STALE' "$LOG/mutants.log"
   tail -1 "$LOG/mutants.log"
+  fails=$((fails + 1))
+fi
+
+# The end-to-end scorer's mutants each remove one fail-closed guard, and the run fails unless the tests catch every one.
+"$PY" -B hack/e2e-kind/mutate.py > "$LOG/e2e-mutants.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "ok   e2e mutants: $(tail -1 "$LOG/e2e-mutants.log")"
+else
+  echo "FAIL e2e mutants (exit $rc)"
+  grep -E 'SURVIVED|STALE|INVALID|BROKEN' "$LOG/e2e-mutants.log"
+  tail -1 "$LOG/e2e-mutants.log"
+  fails=$((fails + 1))
+fi
+
+# The end-to-end run records are committed evidence, so they are scanned with the repository's gitleaks rules, after a
+# self-test that shows a planted key is reported; with no docker the check fails rather than being skipped.
+if bash hack/e2e-kind/scan-evidence.sh --self-test > "$LOG/e2e-evidence.log" 2>&1 \
+  && bash hack/e2e-kind/scan-evidence.sh >> "$LOG/e2e-evidence.log" 2>&1; then
+  echo "ok   e2e evidence: $(grep -c '^ok ' "$LOG/e2e-evidence.log") records free of key material"
+else
+  echo "FAIL e2e evidence gitleaks scan"
+  tail -20 "$LOG/e2e-evidence.log"
   fails=$((fails + 1))
 fi
 

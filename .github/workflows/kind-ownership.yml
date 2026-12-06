@@ -1,0 +1,34 @@
+name: Kind cluster ownership
+
+# The hack scripts that make kind clusters delete only the nodes their own run created, so a run never removes a
+# cluster someone else made under the same name (#702).
+# Everything runs against stubs: no cluster is created, and none can be deleted.
+
+on:
+  pull_request:
+    paths:
+      - hack/**.sh
+      - .github/workflows/kind-ownership.yml
+
+permissions: {}
+
+concurrency:
+  group: kind-ownership-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stubs:
+    name: Kind scripts spare clusters they did not create
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The kind-owned library
+        run: bash hack/test/check-kind-owned.sh
+      - name: Every kind script against a taken and a raced name
+        run: bash hack/test/check-kind-scripts-spare-clusters.sh

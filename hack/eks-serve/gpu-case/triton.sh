@@ -29,6 +29,19 @@ INPUT_LEN=1024
 OUTPUT_LEN=128
 SEED=2026
 WAIT_READY=1500
+# The readiness wait reads the Pod this often, so a container that exits is seen within one period, not at WAIT_READY.
+POLL=10
+GPU_LIMIT='"resources":{"limits":{"nvidia.com/gpu":1}}'
+BENCH=(vllm bench serve)
+# TRITON_STUB_IMAGE is set only by rehearse-triton-kind.sh: a Python image stands in for both servers and the client,
+# with the scripts in triton-stub/, on the kind nodes named by TRITON_NODES, and without a GPU.
+# Every other line of the phase runs as on the paid cluster, which is what the rehearsal is for.
+STUB_IMAGE="${TRITON_STUB_IMAGE:-}"
+if [[ -n "$STUB_IMAGE" ]]; then
+  : "${TRITON_NODES:?a stub run names its two nodes}"
+  GPU_LIMIT='"resources":{}'
+  BENCH=(python3 /stub/bench.py)
+fi
 mkdir -p "$OUT"
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
@@ -41,15 +54,22 @@ stop() {
 }
 left() { echo $((DEADLINE - $(date +%s))); }
 
-mapfile -t NODES < <(k get nodes -o json | python3 -c '
+if [[ -n "$STUB_IMAGE" ]]; then
+  read -r -a NODES <<<"$TRITON_NODES"
+else
+  mapfile -t NODES < <(k get nodes -o json | python3 -c '
 import json, sys
 for n in json.load(sys.stdin)["items"]:
     if int(n["status"].get("allocatable", {}).get("nvidia.com/gpu", "0")) >= 1:
         print(n["metadata"]["name"])' | sort)
+fi
 [[ ${#NODES[@]} == 2 ]] || stop "expected two GPU nodes, found ${#NODES[@]}"
 printf '%s\n' "${NODES[@]}" >"$OUT/gpu-nodes.txt"
 
 k create namespace "$NS" >>"$OUT/triton.log" 2>&1
+if [[ -n "$STUB_IMAGE" ]]; then
+  k -n "$NS" create configmap triton-stub --from-file="$(dirname "$0")/triton-stub" >>"$OUT/triton.log" 2>&1 || stop "stub scripts"
+fi
 # One list of engine settings: the measured A10G profile's, minus priority scheduling, which Triton's backend does not expose.
 k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF || stop "model repository"
 apiVersion: v1
@@ -79,13 +99,28 @@ engine() {
       {"name":"repo","mountPath":"/models/qwen/config.pbtxt","subPath":"config.pbtxt"},{"name":"shm","mountPath":"/dev/shm"}],
       "readinessProbe":{"httpGet":{"path":"/health/ready","port":8000},"periodSeconds":5}'
   fi
+  if [[ -n "${STUB_IMAGE:-}" ]]; then
+    # The vLLM stub refuses a URI in VLLM_PORT as vLLM 0.31.0 does (vllm/envs.py, get_vllm_port), the check that
+    # stopped the 2026-12-06 run, so the rehearsal fails where the paid run failed if the link variables come back.
+    # Triton's own reading of TRITON_* variables is not known, so its stub checks nothing.
+    local refuse=""
+    [[ "$name" == vllm ]] && refuse=',"--refuse-uri-vllm-port"'
+    spec='"image":"'"$STUB_IMAGE"'","command":["python3","/stub/engine.py","--port","8000"'"$refuse"'],
+      "ports":[{"containerPort":8000}],"volumeMounts":[{"name":"stub","mountPath":"/stub"}],
+      "readinessProbe":{"httpGet":{"path":"'"$([[ $name == vllm ]] && echo /health || echo /health/ready)"'","port":8000},"periodSeconds":5}'
+  fi
   k -n "$NS" delete pod "$name" --ignore-not-found --wait=true >>"$OUT/triton.log" 2>&1
+  # enableServiceLinks is off because the Service below shares the Pod's name.
+  # For a Service named vllm the kubelet would set VLLM_PORT=tcp://<cluster IP>:8000 in every later container, and
+  # vLLM reads VLLM_PORT as its own port: on 2026-12-06 it refused to start on it, and the phase lost both rounds.
+  # Nothing here reaches another Pod through those variables; the client uses the Service's DNS name.
   k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF || return 1
 {"apiVersion":"v1","kind":"Pod","metadata":{"name":"$name","labels":{"app":"$name"}},
- "spec":{"nodeName":"$node","restartPolicy":"Never",
+ "spec":{"nodeName":"$node","restartPolicy":"Never","enableServiceLinks":false,
   "tolerations":[{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}],
-  "volumes":[{"name":"repo","configMap":{"name":"triton-model"}},{"name":"shm","emptyDir":{"medium":"Memory","sizeLimit":"2Gi"}}],
-  "containers":[{"name":"engine",$spec,"resources":{"limits":{"nvidia.com/gpu":1}}}]}}
+  "volumes":[{"name":"repo","configMap":{"name":"triton-model"}},{"name":"shm","emptyDir":{"medium":"Memory","sizeLimit":"2Gi"}},
+    {"name":"stub","configMap":{"name":"triton-stub","optional":true}}],
+  "containers":[{"name":"engine",$spec,$GPU_LIMIT}]}}
 EOF
   k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF
 {"apiVersion":"v1","kind":"Service","metadata":{"name":"$name"},"spec":{"selector":{"app":"$name"},"ports":[{"port":8000,"targetPort":8000}]}}
@@ -93,12 +128,73 @@ EOF
 }
 
 # client NODE: the benchmark client's Pod on NODE, without a GPU, so it can sit beside the idle engine.
+# It runs the vLLM image too, so it takes the same VLLM_PORT if the link variables are on.
 client() {
+  local image=$VLLM_IMAGE
+  [[ -n "${STUB_IMAGE:-}" ]] && image=$STUB_IMAGE
   k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF
 {"apiVersion":"v1","kind":"Pod","metadata":{"name":"client-$1"},
- "spec":{"nodeName":"$1","restartPolicy":"Never","tolerations":[{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}],
-  "containers":[{"name":"client","image":"$VLLM_IMAGE","command":["sleep","infinity"],"resources":{"requests":{"cpu":"1","memory":"2Gi"}}}]}}
+ "spec":{"nodeName":"$1","restartPolicy":"Never","enableServiceLinks":false,
+  "tolerations":[{"key":"nvidia.com/gpu","operator":"Exists","effect":"NoSchedule"}],
+  "volumes":[{"name":"stub","configMap":{"name":"triton-stub","optional":true}}],
+  "containers":[{"name":"client","image":"$image","command":["sleep","infinity"],"volumeMounts":[{"name":"stub","mountPath":"/stub"}],
+    "resources":{"requests":{"cpu":"1","memory":"2Gi"}}}]}}
 EOF
+}
+
+# pod_state NAME prints "ready", "waiting <why>" or "failed <why>" for one Pod.
+# A container that has terminated counts as failed whatever the phase says, because with restartPolicy Never it will
+# not start again, and the 2026-12-06 run waited 17 minutes on exactly such a Pod.
+pod_state() {
+  k -n "$NS" get pod "$1" -o json 2>>"$OUT/triton.log" | python3 -c '
+import json, sys
+try:
+    p = json.load(sys.stdin)
+except ValueError:
+    print("waiting the Pod could not be read")
+    sys.exit(0)
+st = p.get("status", {})
+for c in st.get("containerStatuses") or []:
+    t = (c.get("state") or {}).get("terminated")
+    if t:
+        print("failed container %s terminated: %s, exit code %s" % (c.get("name"), t.get("reason"), t.get("exitCode")))
+        sys.exit(0)
+if st.get("phase") in ("Failed", "Succeeded"):
+    print("failed the Pod is " + st["phase"])
+elif any(c.get("type") == "Ready" and c.get("status") == "True" for c in st.get("conditions") or []):
+    print("ready")
+else:
+    w = [((c.get("state") or {}).get("waiting") or {}).get("reason") for c in st.get("containerStatuses") or []]
+    print("waiting " + (", ".join(x for x in w if x) or st.get("phase", "no phase")))
+'
+}
+
+# wait_ready NAME SECONDS succeeds when the Pod is Ready, and fails at once on a terminated container or a failed Pod.
+# On failure it prints why, for the stop line.
+wait_ready() {
+  local name=$1 end=$((SECONDS + $2)) s=""
+  while :; do
+    s="$(pod_state "$name")"
+    case "$s" in
+      ready) return 0 ;;
+      failed*) echo "${s#failed }"; return 1 ;;
+    esac
+    ((SECONDS >= end)) && break
+    sleep "$POLL"
+  done
+  echo "not Ready within ${2}s, last seen ${s#waiting }"
+  return 1
+}
+
+# capture_failure NAME PREFIX saves what a failed wait needs to be explained, before the stop deletes the Pod.
+# The 2026-12-06 run kept only the log's last 200 lines; status, events and describe were gone with the Pod.
+capture_failure() {
+  local d="$OUT/$2-$1-failed"
+  mkdir -p "$d"
+  k -n "$NS" get pod "$1" -o yaml >"$d/pod.yaml" 2>&1
+  k -n "$NS" describe pod "$1" >"$d/describe.txt" 2>&1
+  k -n "$NS" get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1
+  k -n "$NS" logs "$1" --all-containers >"$d/log.txt" 2>&1
 }
 
 ready_seconds() {
@@ -121,10 +217,11 @@ for round in 1 2; do
     wait_s=$(($(left) - 60))
     ((wait_s > WAIT_READY)) && wait_s=$WAIT_READY
     ((wait_s > 0)) || stop "round $round: no time left to wait for $p"
-    k -n "$NS" wait --for=condition=Ready "pod/$p" --timeout="${wait_s}s" >>"$OUT/triton.log" 2>&1 || {
-      k -n "$NS" logs "$p" --tail=200 >"$OUT/round$round-$p-failed.log" 2>&1
-      stop "round $round: $p not Ready within ${wait_s}s"
+    why="$(wait_ready "$p" "$wait_s")" || {
+      capture_failure "$p" "round$round"
+      stop "round $round: $p: $why"
     }
+    log "round $round: $p Ready"
   done
   for p in vllm triton; do
     echo "$p $(ready_seconds "$p")" >>"$OUT/round$round-ready-seconds.txt"
@@ -149,7 +246,10 @@ else:
     wait_s=$(($(left) - 60))
     ((wait_s > 900)) && wait_s=900
     ((wait_s > 0)) || stop "round $round: no time left to wait for the client on $n"
-    k -n "$NS" wait --for=condition=Ready "pod/client-$n" --timeout="${wait_s}s" >>"$OUT/triton.log" 2>&1 || stop "client on $n not Ready"
+    why="$(wait_ready "client-$n" "$wait_s")" || {
+      capture_failure "client-$n" "round$round"
+      stop "round $round: client on $n: $why"
+    }
   done
   for target in vllm triton; do
     if [[ "$target" == vllm ]]; then cnode=$tnode; else cnode=$vnode; fi
@@ -161,7 +261,7 @@ else:
       # No benchmark may outlive the phase: it gets what is left, less a minute for copying its result.
       budget=$(($(left) - 60))
       ((budget > 60)) || stop "round $round: no time left for $target at $c"
-      timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- vllm bench serve --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
+      timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- "${BENCH[@]}" --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
         --endpoint /v1/chat/completions --model "$served" --tokenizer "$MODEL" --dataset-name random \
         --random-input-len "$INPUT_LEN" --random-output-len "$OUTPUT_LEN" --num-prompts "$PROMPTS" --max-concurrency "$c" \
         --ignore-eos --seed "$SEED" --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \

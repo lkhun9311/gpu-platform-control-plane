@@ -1,0 +1,47 @@
+# One stub engine; rehearse-kind.sh substitutes NAME (qwen-a, qwen-b), IMAGE and ARGS.
+# Both carry the pool label, so arm A reaches each through its own Service and arms B and C reach both as one pool.
+# Hand-made, not rendered by the operator: the experiment runs no operator, so the InferenceDeployments are routing
+# records only, as in hack/m5c-gpu-session.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: NAME
+  namespace: gie-engines
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: NAME}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: NAME
+        gie.lkhun9311.github.io/pool: qwen
+        gie.lkhun9311.github.io/role: engine
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: engine
+          image: IMAGE
+          imagePullPolicy: IfNotPresent
+          command: ["/benchharness", "stub-serve"]
+          args: ARGS
+          env:
+            # The request log names this Pod by the address the picker names it by.
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+          ports: [{name: http, containerPort: 8000}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 200m, memory: 128Mi}
+            limits: {cpu: "2", memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: NAME
+  namespace: gie-engines
+spec:
+  selector: {app.kubernetes.io/instance: NAME}
+  ports: [{name: http, port: 8000, targetPort: 8000}]
