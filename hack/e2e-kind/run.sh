@@ -17,13 +17,16 @@
 # namespaces it created.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# The cluster is created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. hack/lib/kind-owned.sh || exit 2
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 CPUSET=${CPUSET:-16-31}
 CONTEXT=${E2E_CONTEXT:-}
 IMAGE_PREFIX=${E2E_IMAGE_PREFIX:-}
-if [ -n "$CONTEXT" ]; then TARGET=context; CLUSTER=""; KCTX=$CONTEXT; else TARGET=kind; CLUSTER=e2e-$(echo "$TS" | tr 'A-Z' 'a-z'); KCTX=kind-$CLUSTER; fi
+if [ -n "$CONTEXT" ]; then TARGET=context; CLUSTER=""; KCTX=$CONTEXT; else TARGET=kind; CLUSTER=${E2E_CLUSTER:-e2e-$(echo "$TS" | tr 'A-Z' 'a-z')}; KCTX=kind-$CLUSTER; fi
 NS=gpu-platform-control-plane-system
 CNS=control-api
 TENANT=e2e
@@ -67,8 +70,11 @@ k() { kubectl --context "$KCTX" "$@"; }
 teardown() {
   for p in "${PF_PIDS[@]}"; do kill "$p" 2>/dev/null; done
   if [ -n "$CREATED" ]; then
-    run kind delete cluster --name "$CLUSTER"
-    log "deleted kind cluster $CLUSTER"
+    if run ko_delete "$CLUSTER" "$KO_MARK"; then
+      log "removed what this run created of kind cluster $CLUSTER"
+    else
+      log "did not delete kind cluster $CLUSTER: kind-owned refused or failed, see $LOG"
+    fi
     CREATED=""
   fi
   if [ "$TARGET" = context ]; then
@@ -170,7 +176,6 @@ done_step
 
 step cluster
 if [ "$TARGET" = kind ]; then
-  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then die "a kind cluster named $CLUSTER already exists"; fi
   cat > "$WORK/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -181,8 +186,11 @@ nodes:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
       - {containerPort: $API_PORT, hostPort: $API_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
+  # ko_create refuses a name that is taken or cannot be listed, and records the nodes only once it made them.
+  # CREATED is set before it because a create that fails part way leaves nodes ko_delete may remove, and only its marker
+  # decides whether they are this run's.
   CREATED=1
-  run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+  run ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" || die "kind create"
   log "created kind cluster $CLUSTER"
   run docker update --cpuset-cpus "$CPUSET" "$CLUSTER-control-plane" || die "confine the kind node"
   for i in controller gateway benchharness control-api; do
