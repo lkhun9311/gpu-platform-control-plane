@@ -105,13 +105,14 @@ Under a fail-open pool with the EPP down nothing overwrites a caller's value, wh
 
 ## Results (2026-12-05)
 
-Two runs are published, each with its own `verdict-rescored.txt`, produced by the scorer at the head of this branch from
+Three runs are published; the first two have their own `verdict-rescored.txt`, produced by the scorer at the head of this branch from
 the rows in that directory:
 
 | Run | Tooling commit | Cells | What it decides |
 |---|---|---|---|
 | `hack/gie-epp/runs/20261205T050253Z` | `de66ce02` | C, B, A-LeastQueue, A-PrefixAffinity, and the B and C fail-open probes | A and B in full; SSE identity across all four arms; C's isolation and failure codes |
 | `hack/gie-epp/runs/20261205T060757Z` | `cac1c154` | C and its fail-open probes | C's per-request routing and probes, after the EnvoyFilter that keeps request IDs |
+| `hack/gie-epp/runs/20261206T020755Z` | `fad6156c` | C, B, A-LeastQueue, A-PrefixAffinity, and the B and C fail-open probes | All four arms again under the corrected harness (#780); its `verdict.txt` is the scorer at its own tooling commit and the scorer has not changed since |
 
 In the first run the Istio gateway replaced every `X-Request-Id`, so C's per-request checks there are unverifiable,
 which is what the second run exists for.
@@ -152,9 +153,10 @@ that path removes it.
 
 What these do and do not establish:
 
-- **Fail-open recovery is not measured under the corrected criterion.**
-  The runs timed it to the first 200, and under fail-open the proxy answers 200 without the picker, so those times
+- **Fail-open recovery is measured only in run 5, and only for C.**
+  Runs 3 and 4 timed it to the first 200, and under fail-open the proxy answers 200 without the picker, so those times
   (208 to 301 ms) are the fallback's, not the picker's; the scorer reports them unverifiable.
+  Run 5 gives 6.1 s for C with the picker's destination on the last request; B's last request did not carry one.
 - The arm A request that hung during the endpoint delete is observed, not explained: it went to the `qwen-b` Service
   while its Pod was being deleted, and the gateway neither failed it nor moved it before the client gave up.
 - B's fail-closed answer takes 18 to 20 s and C's takes 2 ms; which Envoy timeout B waits on is not established here.
@@ -168,6 +170,54 @@ What these do and do not establish:
 - The KV-cache utilisation scorer had no signal, because the stubs export no `vllm:kv_cache_usage_perc`.
 - Istio 1.29 (out of support since 2026-10-15) and the v1.6.2 InferencePool CRD are kept for now by the owner's
   decision (2026-12-05); a newer Istio is a separate run.
+
+### Harness defects found after publication, and what the evidence supports (#780)
+
+A review of the harness behind the two runs above found four ways it could have produced numbers it could not prove:
+it never checked that the EPP was gone before the fault probe, nor that the rollout was complete before timing recovery;
+a failed `kubectl exec` became a `000` row, which counts as a refused connection for the isolation probe and as a
+non-answer for the failure probes; a missing `stats.jsonl` or an empty `after-recreate` record scored as a pass; and
+the script wrote into a reused `EXDIR` and overwrote its logs.
+All four are fixed in #780, and the scorer now reports a cell with a missing artifact or an infrastructure failure as
+`incomplete`.
+
+The first two runs cannot be shown to be free of these defects, because they did not record the facts that would show it.
+What they do show:
+every artifact the new scorer requires is present in them (`evidence` is `pass` for every cell when they are rescored);
+every `000` row outside the isolation probe carries a duration of about 20.0 s, which is curl's own `--max-time`, whereas
+the old fallback wrote a duration of 0, so none of those rows is a synthesized one.
+The isolation probe's `000` is the expected answer and the old fallback wrote the same value, so for that probe the first
+two runs cannot be told apart from an exec that never ran.
+Scored by the corrected scorer they now fail the EPP-gone and rollout criteria, because they recorded neither.
+
+Run 3 (`20261205T050253Z`) and run 5 (`20261206T020755Z`) replay the same 485 requests through the same four arms.
+Run 5 records 0 infrastructure failures, shows the EPP gone (0 Pods, 0 ready addresses) before each of the 4 EPP-stopped
+probe batches, and shows a complete rollout (1 ready replica, 1 ready address) before each recovery is recorded.
+Its verdict is 37 pass, 0 fail, 1 unverifiable, 0 incomplete and 9 recorded; the one unverifiable is B's fail-open
+recovery, where the last request did not carry the picker's destination.
+
+| Measure | Run 3 | Run 5 |
+|---|---|---|
+| Routed to the picker's endpoint, per arm | 485 of 485 (C unverifiable in run 3, 485 of 485 in run 4) | 485 of 485, all four arms |
+| Stream identity against A-LeastQueue | 0 differ | 0 differ |
+| First content p50 / p95 / p99 ms, A-LeastQueue | 55 / 1,361 / 2,322 | 55 / 1,357 / 2,323 |
+| First content p50 / p95 / p99 ms, A-PrefixAffinity | 54 / 1,354 / 1,365 | 54 / 1,354 / 1,364 |
+| First content p50 / p95 / p99 ms, B | 56 / 1,357 / 1,902 | 56 / 1,356 / 1,902 |
+| First content p50 / p95 / p99 ms, C | 56 / 1,357 / 1,901 (run 4: 58 / 1,357 / 1,901) | 55 / 1,356 / 1,900 |
+| EPP CPU s over the replay, B / C | 10.8 / 10.3 (run 4: 15.2) | 8.6 / 9.1 |
+| Install to ready, B / C | 20.6 s / 77.7 s | 28.5 s / 63.7 s |
+| EPP back, fail-closed, to the first picker-routed 200, B / C | 6.3 s / 6.5 s | 7.4 s / 6.7 s |
+| Client cancel to stubs idle, A-LeastQueue / A-PrefixAffinity / B / C | 173 / 216 / 196 / 133 ms | 138 / 134 / 161 / 166 ms |
+| Failed requests during the endpoint delete | A 1 and 1, B 0, C 0 | the same |
+| EPP stopped, fail-closed, reached an engine | none, B and C | none, B and C |
+
+Latency percentiles, routing, stream identity and failure behaviour did not move beyond noise.
+The EPP's CPU and the install time did move between runs on this shared machine, by 12 to 40 percent, and run 4's C
+figure (15.2 s) is the outlier among the three C measurements (15.2, 10.3, 9.1), so the overhead row above is a range, not a point.
+Fail-open recovery changed: runs 3 and 4 timed 208 to 301 ms to the first 200, which was the fallback's answer, while
+run 5 times about 6.1 s for both B and C, the same as fail-closed, and for C the last request did carry the picker's
+destination.
+The fail-open recovery figure to use is therefore run 5's, and for B it remains unverifiable.
 
 ## What this cannot show
 

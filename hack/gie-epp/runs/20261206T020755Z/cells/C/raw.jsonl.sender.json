@@ -1,0 +1,13 @@
+{
+  "study": "prefix-route-2026-10-27",
+  "arm": "RoundRobin",
+  "connMode": "pooled",
+  "maxIdleConnsPerHost": 600,
+  "drainForReuse": true,
+  "timeoutMs": 30000,
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "priorities": {},
+  "requestIdPrefix": "study-C",
+  "binarySha256": "be088cdbdd8ad9b64543caffd213971230c44f784bd6b6b8b035abccf28dee78"
+}

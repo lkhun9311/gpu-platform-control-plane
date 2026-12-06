@@ -1,0 +1,45 @@
+{"probe": "isolation", "target": "10.244.1.20:8000", "outside": "000", "inside": "200"}
+{"probe": "isolation", "target": "qwen-a.gie-engines.svc:8000", "outside": "000", "inside": "200"}
+{"probe": "isolation", "target": "gie-proxy.gie-engines.svc:8000", "outside": "000", "inside": "200"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-1", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100525", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-1", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.100064", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-2", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099608", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-2", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.099711", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-3", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099757", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-3", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.099909", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-4", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099896", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-4", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.099777", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-5", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099987", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-5", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.100309", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-6", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100400", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-6", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.099741", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-7", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100030", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-7", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.100094", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-8", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099928", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-8", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.099825", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-9", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.099850", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-9", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.099379", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-out-10", "injected": "10.255.255.1:8000", "code": "200", "secs": "0.100258", "done": "1"}
+{"probe": "header", "id": "probe-B-failopen-hdr-in-10", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.100153", "done": "1"}
+{"probe": "epp-gone", "gone": "1", "pods": "0", "endpoints": "0"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-1", "mode": "FailOpen", "code": "500", "secs": "19.833175", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-1", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "500", "secs": "18.450435", "done": "0"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-2", "mode": "FailOpen", "code": "200", "secs": "0.099797", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-2", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098827", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-3", "mode": "FailOpen", "code": "200", "secs": "0.098707", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-3", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098832", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-4", "mode": "FailOpen", "code": "200", "secs": "0.099142", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-4", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098853", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-5", "mode": "FailOpen", "code": "200", "secs": "0.098755", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-5", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098491", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-6", "mode": "FailOpen", "code": "200", "secs": "0.098697", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-6", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098740", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-7", "mode": "FailOpen", "code": "200", "secs": "0.098306", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-7", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098875", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-8", "mode": "FailOpen", "code": "200", "secs": "0.098683", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-8", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098370", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-9", "mode": "FailOpen", "code": "200", "secs": "0.098746", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-9", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098583", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-10", "mode": "FailOpen", "code": "200", "secs": "0.098604", "done": "1"}
+{"probe": "epp-down", "id": "probe-B-failopen-eppdown-hdr-10", "mode": "FailOpen", "injected": "10.244.1.25:8000", "code": "200", "secs": "0.098687", "done": "1"}
+{"probe": "epp-recover", "mode": "FailOpen", "recovered": "1", "rolloutComplete": "1", "rollout": "1", "ready": "1", "endpoints": "1", "ms": "6079", "lastId": "probe-B-failopen-epprecover-6"}

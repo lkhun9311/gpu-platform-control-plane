@@ -1,0 +1,12 @@
+{
+ "cell": "A-PrefixAffinity",
+ "arm": "A",
+ "failureMode": "none",
+ "armReadyMs": 0,
+ "ips": {
+  "gie-engines/qwen-a": "10.244.1.33:8000",
+  "gie-engines/qwen-b": "10.244.1.34:8000"
+ },
+ "trace": "shared-941",
+ "note": "rows are stamped arm RoundRobin, the frozen trace's own stamp; the routing under test is arm"
+}

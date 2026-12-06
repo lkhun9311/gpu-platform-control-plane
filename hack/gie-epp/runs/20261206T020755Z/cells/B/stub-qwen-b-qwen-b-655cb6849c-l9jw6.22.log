@@ -1,0 +1,29 @@
+non-default args: {'model_tag': 'stub', 'model': 'stub', 'port': 8000, 'enable_prefix_caching': True}
+stub backend listening on :8000 (tokens=8 ttft=20ms itl=5ms readyAfter=0s)
+{"stubRequest":{"requestId":"probe-B-churn-9","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524995014446761}}
+{"stubRequest":{"requestId":"probe-B-churn-11","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524995818457449}}
+{"stubRequest":{"requestId":"probe-B-churn-13","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524996628424057}}
+{"stubRequest":{"requestId":"probe-B-churn-15","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524997433613085}}
+{"stubRequest":{"requestId":"probe-B-churn-17","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524998241665734}}
+{"stubRequest":{"requestId":"probe-B-churn-19","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524999056112315}}
+{"stubRequest":{"requestId":"probe-B-churn-21","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796524999859941332}}
+{"stubRequest":{"requestId":"probe-B-churn-23","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525000655706787}}
+{"stubRequest":{"requestId":"probe-B-churn-25","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525001452147261}}
+{"stubRequest":{"requestId":"probe-B-churn-27","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525002247690026}}
+{"stubRequest":{"requestId":"probe-B-churn-29","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525003047594872}}
+{"stubRequest":{"requestId":"probe-B-churn-31","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525003845617217}}
+{"stubRequest":{"requestId":"probe-B-churn-33","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525004645150593}}
+{"stubRequest":{"requestId":"probe-B-churn-35","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525005445143629}}
+{"stubRequest":{"requestId":"probe-B-churn-37","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525006241864054}}
+{"stubRequest":{"requestId":"probe-B-churn-39","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525007043193570}}
+{"stubRequest":{"requestId":"probe-B-after-1","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525008433664250}}
+{"stubRequest":{"requestId":"probe-B-after-3","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525008735388184}}
+{"stubRequest":{"requestId":"probe-B-after-5","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525009036293128}}
+{"stubRequest":{"requestId":"probe-B-after-7","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525009342693073}}
+{"stubRequest":{"requestId":"probe-B-after-9","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525009655512901}}
+{"stubRequest":{"requestId":"probe-B-after-11","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525009972400951}}
+{"stubRequest":{"requestId":"probe-B-after-13","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525010278598716}}
+{"stubRequest":{"requestId":"probe-B-after-15","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525010581063780}}
+{"stubRequest":{"requestId":"probe-B-after-17","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525010882702675}}
+{"stubRequest":{"requestId":"probe-B-after-19","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525011186622399}}
+{"stubRequest":{"requestId":"probe-B-cancel","destination":["10.244.1.25:8000"],"self":"10.244.1.25:8000","unixNanos":1796525011506181140}}
