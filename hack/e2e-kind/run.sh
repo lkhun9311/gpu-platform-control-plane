@@ -185,6 +185,14 @@ done_step
 step install
 k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml >>"$LOG" 2>&1 || die "kueue"
 k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s >>"$LOG" 2>&1 || die "kueue Available"
+# Kueue's Deployment reports Available before its webhook answers, and that webhook mutates every Deployment applied
+# after it, so the first apply below is retried until the webhook takes calls.
+for i in $(seq 1 30); do
+  kubectl kustomize config/crd | k apply --server-side --dry-run=server -f - >/dev/null 2>&1 \
+    && k create deployment webhook-probe --image=busybox --dry-run=server -o name >>"$LOG" 2>&1 && break
+  [ "$i" = 30 ] && die "the Kueue webhook never answered"
+  sleep 5
+done
 kubectl kustomize config/crd | k apply --server-side -f - >>"$LOG" 2>&1 || die "CRDs"
 k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
 kubectl kustomize config/operator | k apply --server-side -f - >>"$LOG" 2>&1 || die "operator"
