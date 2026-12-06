@@ -20,7 +20,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
-# The script deletes a cluster of this name before it creates one, so on a shared machine each run names its own.
+# On a shared machine each run names its own, because kind-owned refuses a name that is already taken.
 CLUSTER="${KIND_CLUSTER:-prefixroute}"
 CONTEXT=kind-$CLUSTER
 SYS=gpu-platform-control-plane-system
