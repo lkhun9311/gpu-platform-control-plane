@@ -358,7 +358,7 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 		It("refuses a policy whose targetNamespace is empty or not a namespace name", func() {
 			for _, ns := range []string{"", "Not_A_Namespace"} {
 				p := &platformv1.GPUQuotaPolicy{
-					ObjectMeta: metav1.ObjectMeta{Name: "bad-target-namespace"},
+					Name: "bad-target-namespace",
 					Spec: platformv1.GPUQuotaPolicySpec{Tenant: "bad-target", TargetNamespace: ns,
 						Limits: platformv1.GPUQuotaLimits{GPUCount: 1}},
 				}
