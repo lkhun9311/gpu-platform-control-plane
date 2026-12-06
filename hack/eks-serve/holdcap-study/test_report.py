@@ -5,7 +5,6 @@
 Every expected value is worked out by hand from the fixture's construction, not read back from report.py.
 """
 
-import json
 import os
 import shutil
 import sys
