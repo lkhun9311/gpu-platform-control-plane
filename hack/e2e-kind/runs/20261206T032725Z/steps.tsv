@@ -1,0 +1,14 @@
+preflight	0
+build	0
+cluster	0
+install	0
+tenant-and-key	0
+serve	0
+pull-and-reconcile	0
+revoke-main-key	0
+propagation	0
+engine-kill	0
+recovery	0
+final-pull	0
+replay	0
+collect	0

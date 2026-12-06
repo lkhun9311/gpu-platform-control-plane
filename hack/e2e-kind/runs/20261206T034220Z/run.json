@@ -1,0 +1,17 @@
+{
+  "target": "kind",
+  "cluster": "e2e-20261206t034220z",
+  "commit": "e0c33560c6039fc20295acd8ad3217f6cf4c3f32",
+  "tenant": "e2e",
+  "fastModel": "qwen2.5-3b-instruct",
+  "slowModel": "stub-slow",
+  "fastStub": "stub://profile?tokens=64&ttft-ms=20&itl-ms=10&usage=request",
+  "slowStub": "stub://profile?tokens=600&ttft-ms=20&itl-ms=20&usage=request",
+  "serveCount": 60,
+  "serveConcurrency": 4,
+  "revokeProbes": 20,
+  "propagationRounds": 100,
+  "killAfterEvents": 20,
+  "killOutcome": "cut_short",
+  "mainKeyHashLabel": "a1d31485"
+}

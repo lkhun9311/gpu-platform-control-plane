@@ -1,0 +1,57 @@
+{
+ "verdict": "PASS",
+ "checks": [
+  {
+   "check": "steps",
+   "pass": true,
+   "detail": "14 steps, each exited 0"
+  },
+  {
+   "check": "issue",
+   "pass": true,
+   "detail": "hash in the Secret and in Postgres, plaintext 0 times in 1084 Secret bytes and 138881 database bytes"
+  },
+  {
+   "check": "serve",
+   "pass": true,
+   "detail": "60 of 60 streams 200 with [DONE] and engine usage"
+  },
+  {
+   "check": "ledger",
+   "pass": true,
+   "detail": "65 authenticated requests, 65 gateway rows, 65 Postgres rows, one each, same entry ids; stub served 60; 22 refused probes left no row; replay inserted 0 of 165"
+  },
+  {
+   "check": "revoke",
+   "pass": true,
+   "detail": "main key 401 after 17.7ms then 20 of 20 401; 100 rounds p50 13.2ms p99 22.5ms max 23.8ms"
+  },
+  {
+   "check": "engine-kill",
+   "pass": true,
+   "detail": "kill after 20 events; client got 21 events, no [DONE]; ledger cut_short (upstream_aborted), 21 events, accuracy estimated; replacement engine served 1"
+  }
+ ],
+ "numbers": {
+  "revokeToFirst401Ms": {
+   "n": 100,
+   "p50": 13.2,
+   "p90": 18.4,
+   "p99": 22.5,
+   "max": 23.8
+  },
+  "mainKeyRevokeToFirst401Ms": 17.7,
+  "kill": {
+   "firedAtEvent": 20,
+   "clientEvents": 21,
+   "clientDone": false,
+   "transportError": null,
+   "errorEvents": [],
+   "ledgerOutcome": "cut_short",
+   "ledgerCutShort": "upstream_aborted",
+   "ledgerAccuracy": "estimated",
+   "ledgerContentEvents": 21,
+   "ledgerOutputTokens": 0
+  }
+ }
+}

@@ -1,0 +1,10 @@
+{
+ "accepted": true,
+ "polls": [
+  {
+   "requestId": "e2e-20261206T040114Z-accept-kill-0001",
+   "status": 404,
+   "ms": 1.3445504009723663
+  }
+ ]
+}
