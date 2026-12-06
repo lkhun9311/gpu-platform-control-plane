@@ -60,6 +60,20 @@ type NodeHealthReconciler struct {
 // Once the NodeHealth is gone nothing else would requeue that work.
 func (r *NodeHealthReconciler) finalize(ctx context.Context, nh *platformv1.NodeHealth) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
+	// The displaced work is settled first, and the taints stay while it is not, so the faulted node takes no new GPU
+	// work during the wait.
+	if r.GPUFault != nil {
+		if _, err := r.reactivateDisplaced(ctx, nh); err != nil {
+			return ctrl.Result{}, err
+		}
+		pending, err := r.displacedStillInactive(ctx, nh)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if pending {
+			return ctrl.Result{RequeueAfter: displacedPodPoll}, nil
+		}
+	}
 	var node corev1.Node
 	switch err := r.Get(ctx, types.NamespacedName{Name: nh.Spec.NodeName}, &node); {
 	case err == nil:
@@ -78,18 +92,6 @@ func (r *NodeHealthReconciler) finalize(ctx context.Context, nh *platformv1.Node
 		// Node already gone; nothing to clean up.
 	default:
 		return ctrl.Result{}, fmt.Errorf("get node %s on deletion: %w", nh.Spec.NodeName, err)
-	}
-	if r.GPUFault != nil {
-		if _, err := r.reactivateDisplaced(ctx, nh); err != nil {
-			return ctrl.Result{}, err
-		}
-		pending, err := r.displacedStillInactive(ctx, nh)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if pending {
-			return ctrl.Result{RequeueAfter: displacedPodPoll}, nil
-		}
 	}
 	controllerutil.RemoveFinalizer(nh, nodeHealthFinalizer)
 	if err := r.Update(ctx, nh); err != nil {

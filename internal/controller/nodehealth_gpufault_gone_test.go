@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -110,6 +111,15 @@ func TestNodeHealthDeletedBeforeEvictionKeepsItsFinalizerUntilTheRequeue(t *test
 	if err := g.c.Get(ctx, types.NamespacedName{Name: "nh-1"}, &nh); err != nil {
 		t.Fatalf("the NodeHealth went before its displaced workload was requeued: %v", err)
 	}
+	// While it waits, the faulted node stays tainted, so no new GPU work lands there.
+	// Mutation that turns this red: remove the taints before the wait.
+	var node corev1.Node
+	if err := g.c.Get(ctx, types.NamespacedName{Name: "gpu-1"}, &node); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(node.Spec.Taints, isGPUFaultTaint) {
+		t.Fatal("the gpu-fault taint was removed while the NodeHealth still waited for its displaced work")
+	}
 
 	// Kueue finishes the eviction and the Pod leaves; the next pass requeues the workload and lets the NodeHealth go.
 	var wl kueuev1beta1.Workload
@@ -183,5 +193,28 @@ func TestAnEmptyNodeNameReactivatesNothing(t *testing.T) {
 	}
 	if ptr.Deref(wl.Spec.Active, true) {
 		t.Fatal("a NodeHealth with an empty nodeName reactivated a workload a person had deactivated")
+	}
+}
+
+// A finished Workload is not reactivated, even when it was evicted and its Pod left.
+// Mutation that turns this red: drop the Finished condition from reactivateDisplaced.
+func TestAFinishedDisplacedWorkloadIsNotReactivated(t *testing.T) {
+	ctx := context.Background()
+	g := newGFRig(t, true, gpuPod("on-node", "gpu-1", "uid-1", "1"), workload("wl-1", "uid-1"))
+	displaceAndEvict(t, g)
+	var wl kueuev1beta1.Workload
+	if err := g.c.Get(ctx, types.NamespacedName{Namespace: "t", Name: "wl-1"}, &wl); err != nil {
+		t.Fatal(err)
+	}
+	meta.SetStatusCondition(&wl.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadFinished, Status: metav1.ConditionTrue, Reason: "Succeeded"})
+	if err := g.c.Status().Update(ctx, &wl); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.c.Delete(ctx, &platformv1.NodeHealth{Name: "nh-1"}); err != nil {
+		t.Fatal(err)
+	}
+	g.reconcile()
+	if workloadActive(t, g) {
+		t.Fatal("a finished workload was reactivated")
 	}
 }

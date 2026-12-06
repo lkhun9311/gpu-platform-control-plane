@@ -529,9 +529,11 @@ func (r *NodeHealthReconciler) reactivateDisplaced(ctx context.Context, nh *plat
 	for i := range wls.Items {
 		wl := &wls.Items[i]
 		// A Workload handed to the restart lifecycle is that lifecycle's: its attempt is retired and a new one admitted.
+		// A finished one has nothing left to run, and Kueue would not admit it again.
 		if wl.Annotations[annWorkloadDeactivatedNode] != nh.Spec.NodeName || wl.Annotations[annWorkloadReactivatedAt] != "" ||
 			wl.Annotations[AnnRestartHandoff] != "" ||
 			ptr.Deref(wl.Spec.Active, true) ||
+			meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadFinished) ||
 			!meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadEvicted) ||
 			meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved) {
 			continue
