@@ -130,7 +130,9 @@ if [ "$TARGET" = context ]; then
   done
 else
   for p in "$GW_PORT" "$API_PORT"; do
-    python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1',$p))" 2>/dev/null || die "host port $p is in use"
+    # SO_REUSEADDR as Docker's own listener sets it, so the previous run's TIME_WAIT connections do not read as a listener.
+    python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1',$p)); s.listen()" 2>/dev/null \
+      || die "host port $p is in use"
   done
 fi
 head -c 18 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/admin-pw"
