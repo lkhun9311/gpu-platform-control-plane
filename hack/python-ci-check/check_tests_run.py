@@ -61,19 +61,43 @@ def recipe_commands(makefile):
     return cmds
 
 
+SEPARATORS = {";", "&&", "||", "|"}
+
+
+def simple_commands(cmd):
+    """The recipe command split into its simple commands, each a word list, with a trailing comment dropped."""
+    try:
+        # comments=True drops a trailing shell comment, which runs nothing whatever it names.
+        words = shlex.split(cmd.replace(";", " ; ").replace("&&", " && ").replace("||", " || "), comments=True)
+    except ValueError:
+        return []
+    out, cur = [], []
+    for w in words:
+        if w in SEPARATORS:
+            out.append(cur)
+            cur = []
+        else:
+            cur.append(w)
+    out.append(cur)
+    return [c for c in out if c]
+
+
 def run_by_make(path, cmds):
-    """True when a recipe passes path to unittest exactly, or cds into its directory and passes its module name."""
+    """True when a recipe's unittest command takes path as an argument, or follows a cd into its directory and takes its
+    module name.
+    A word elsewhere in the recipe, such as an echo of the path, does not count.
+    """
     p = PurePosixPath(path)
     for cmd in cmds:
-        try:
-            # comments=True drops a trailing shell comment, which runs nothing whatever it names.
-            words = shlex.split(cmd.replace(";", " ; ").replace("&&", " && "), comments=True)
-        except ValueError:
-            continue
-        if path in words:
-            return True
-        for i, w in enumerate(words[:-1]):
-            if w == "cd" and words[i + 1] == str(p.parent) and p.stem in words:
+        cwd = None
+        for words in simple_commands(cmd):
+            if words[0] == "cd" and len(words) == 2:
+                cwd = words[1]
+                continue
+            if "unittest" not in words:
+                continue
+            args = words[words.index("unittest") + 1:]
+            if path in args or (cwd == str(p.parent) and p.stem in args):
                 return True
     return False
 

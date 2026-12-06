@@ -144,14 +144,14 @@ class Engine:
         c = self.c
         lines = [f'vllm:num_requests_running{{model_name="kit"}} {self.running}',
                  f'vllm:num_requests_waiting{{model_name="kit"}} {self.waiting}',
-                 f'vllm:kv_cache_usage_perc{{model_name="kit"}} 0.01',
+                 'vllm:kv_cache_usage_perc{model_name="kit"} 0.01',
                  f'vllm:prompt_tokens_total{{model_name="kit"}} {c["prompt"]}',
                  f'vllm:generation_tokens_total{{model_name="kit"}} {c["gen"]}',
                  f'vllm:request_success_total{{finished_reason="length",model_name="kit"}} {c["succ"]}',
-                 f'vllm:request_success_total{{finished_reason="abort",model_name="kit"}} 0',
+                 'vllm:request_success_total{finished_reason="abort",model_name="kit"} 0',
                  f'vllm:prompt_tokens_by_source_total{{model_name="kit",source="external_kv_transfer"}} {c["ext"]}',
                  f'vllm:prompt_tokens_by_source_total{{model_name="kit",source="local_compute"}} {c["local"]}',
-                 f'vllm:num_preemptions_total{{model_name="kit"}} 0']
+                 'vllm:num_preemptions_total{model_name="kit"} 0']
         lines += self.h_itl.text("vllm:inter_token_latency_seconds")
         if self.a.role == "consumer" and "no_nixl" not in self.faults:
             lines += self.h_xfer.text("vllm:nixl_xfer_time_seconds")

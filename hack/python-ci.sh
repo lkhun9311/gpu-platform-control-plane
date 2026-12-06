@@ -27,6 +27,7 @@ SUITES=(
   hack/eks-serve/gpu-case
   hack/prospective-pilot
   hack/python-ci-check
+  experiments/pd-719/test
 )
 LOG=$(mktemp -d)
 fails=0

@@ -29,6 +29,7 @@ on:
       - hack/prospective-pilot/**
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
+      - experiments/pd-719/**
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
@@ -59,6 +60,7 @@ on:
       - hack/prospective-pilot/**
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
+      - experiments/pd-719/**
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
