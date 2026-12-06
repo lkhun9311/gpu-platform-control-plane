@@ -358,10 +358,10 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 		It("refuses a policy whose targetNamespace is empty or not a namespace name", func() {
 			for _, ns := range []string{"", "Not_A_Namespace"} {
 				p := &platformv1.GPUQuotaPolicy{
-					Name: "bad-target-namespace",
 					Spec: platformv1.GPUQuotaPolicySpec{Tenant: "bad-target", TargetNamespace: ns,
 						Limits: platformv1.GPUQuotaLimits{GPUCount: 1}},
 				}
+				p.SetName("bad-target-namespace")
 				err := k8sClient.Create(ctx, p)
 				Expect(err).To(HaveOccurred(), "targetNamespace %q was admitted", ns)
 				Expect(err.Error()).To(ContainSubstring("spec.targetNamespace"))
