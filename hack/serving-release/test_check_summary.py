@@ -130,6 +130,13 @@ class NormalSelfTest(unittest.TestCase):
         rows[2]["run"] = {"applied": False}
         self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
 
+    def test_not_applied_with_otherwise_never_ready_evidence_fails(self):
+        # The bare {"applied": false} row above also breaks the generation order, so it fails even if apply-failed
+        # were counted as never-ready; this row keeps every other fact, so only that rule can turn it red.
+        rows = normal_rows()
+        rows[2]["run"]["applied"] = False
+        self.assertNotEqual(verdict(summary(rows), "self-test"), "pass")
+
     def test_not_applied_with_otherwise_good_evidence_fails(self):
         rows = normal_rows()
         rows[0]["run"]["applied"] = False

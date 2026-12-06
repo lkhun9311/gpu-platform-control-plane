@@ -17,6 +17,9 @@
 # The cluster is its own (control-api, host ports 30580 to 30582), created fresh and deleted at the end.
 # A cluster of that name that already exists is refused, never deleted: it is someone else's.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
@@ -53,7 +56,7 @@ run()  { echo "+ $*" | tee -a "$LOG"; "$@" >>"$LOG" 2>&1; }
 k() { kubectl --context "$KCTX" "$@"; }
 teardown() {
   rm -rf "$WORK"
-  if [ -n "$CREATED" ]; then run kind delete cluster --name "$CLUSTER"; fi
+  if [ -n "$CREATED" ]; then run ko_delete "$CLUSTER" "$KO_MARK"; fi
 }
 die() {
   log "FAILED at: $*"
@@ -105,7 +108,7 @@ nodes:
       - {containerPort: $STUB_PORT, hostPort: $STUB_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
 CREATED=1
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+run ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" || die "kind create"
 # Everything the cluster runs shares the node container's CPUs, so confining it confines the whole rehearsal.
 run docker update --cpuset-cpus "$CPUSET" "$CLUSTER-control-plane" || die "confine the kind node"
 

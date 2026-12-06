@@ -12,6 +12,9 @@
 # is pointed at `benchharness stub-serve`, and status.admission is written by this script. That gate was shown on an
 # A10G (hack/holdcap-conformance/runs/20261011T030610Z/README.md) and is covered by envtest.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../../lib/kind-owned.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -79,7 +82,7 @@ die() {
 }
 cleanup() {
   [[ "${KEEP:-0}" == 1 ]] && { log "KEEP=1: leaving $CLUSTER"; return; }
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
 }
 trap cleanup EXIT
 
@@ -93,8 +96,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 
 log "cluster"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
-kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 for img in controller:$TAG gateway:$TAG gpu-simulator:$TAG benchharness:$TAG; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $img"
 done

@@ -14,6 +14,9 @@
 # The stubs model a cache of 513,000 of their own tokens, about two thirds of the 77 prompts, which is where the
 # A10G's measured 393,232 real tokens put the engine (design page, "Load"); the scorer is told so, and says so.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../../lib/kind-owned.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -58,7 +61,7 @@ die() {
 }
 cleanup() {
   [[ "${KEEP:-0}" == 1 ]] && { log "KEEP=1: leaving $CLUSTER"; return; }
-  if kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1; then log "deleted $CLUSTER"; else log "could not delete $CLUSTER"; fi
+  if ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1; then log "deleted $CLUSTER"; else log "could not delete $CLUSTER"; fi
 }
 trap cleanup EXIT
 
@@ -72,8 +75,7 @@ make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>
 make docker-build-benchharness BENCHHARNESS_IMG=benchharness:$TAG >>"$LOG" 2>&1 || die "stub image"
 
 log "cluster"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
-kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 # On a shared machine CPUSET keeps the kind nodes off CPUs another session holds; unset, the nodes are left as kind made them.
 if [[ -n "${CPUSET:-}" ]]; then
   for node in $(kind get nodes --name "$CLUSTER"); do

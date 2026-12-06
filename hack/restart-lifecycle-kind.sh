@@ -25,6 +25,9 @@
 # NFS-Ganesha server and its configuration, the EFS mount options, the controllers on the control plane), written out
 # here rather than shared, because that script is the recorded harness of committed evidence runs.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 self="$(readlink -f "$0")"
 cd "$(dirname "$0")/.." || exit 1
 # restart_run runs each step as a paid phase, a cgroup this script must be able to make, so it enters a delegated scope
@@ -89,13 +92,14 @@ cleanup() {
   # mounting the volume goes while the server still answers.
   k -n "$RESTART_NS" delete pods --all --wait=true --timeout=120s >>"$LOG" 2>&1 || log "cleanup: the training namespace's Pods did not all go"
   # The workers go first, while the NFS server still answers (hack/distributed-restart-kind.sh, STORAGE=nfs).
+  # Each by the container ID ko_create recorded, so a worker of a same-named cluster this run did not create stays.
   for p in $ALL_WORKERS; do
-    docker rm -f "$p" >>"$LOG" 2>&1 || log "cleanup: removing $p failed"
+    ko_rm_node "$CLUSTER" "$KO_MARK" "$p" >>"$LOG" 2>&1 || log "cleanup: removing $p failed or was refused"
   done
   listed=$(kind get clusters 2>>"$LOG") || log "cleanup: kind get clusters failed"
   if grep -qx "$CLUSTER" <<<"$listed"; then
     for p in 1 2 3 4 5; do
-      kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 && break
+      ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && break
       log "cleanup: kind delete failed (try $p), retrying in 60 s"
       sleep 60
     done
@@ -183,7 +187,7 @@ log "== cluster $CLUSTER"
   for _ in $ALL_WORKERS; do echo "  - role: worker"; done
 } >"$OUT/kind-config.yaml"
 OWNED=1
-kind create cluster --name "$CLUSTER" --config "$OUT/kind-config.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind-config.yaml" >>"$LOG" 2>&1 || die "kind create"
 echo "node_image=$(docker inspect "$CPU_NODE" --format '{{.Config.Image}}')" >>"$OUT/provenance.txt"
 for img in controller:$TAG gpu-simulator:$TAG "$IMG"; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"

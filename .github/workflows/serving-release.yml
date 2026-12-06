@@ -8,16 +8,19 @@ on:
   pull_request:
     paths:
       - api/**
-      - cmd/main.go
+      - cmd/*.go
       - cmd/gateway/**
       - cmd/benchharness/**
       - internal/controller/**
       - internal/gateway/**
       # The images also build from these, as go list -deps ./cmd ./cmd/gateway ./cmd/benchharness shows.
+      # hack/test/check-serving-release-paths.sh checks that list against these paths.
       - internal/bench/**
       - internal/engineargs/**
       - internal/gpufault/**
       - internal/webhook/**
+      - internal/tracing/**
+      - internal/usage/**
       - config/**
       - Makefile
       - .dockerignore
@@ -29,6 +32,7 @@ on:
       - hack/serving-release.sh
       - hack/serving-release/**
       - hack/test/check-serving-release-cluster.sh
+      - hack/test/check-serving-release-paths.sh
       - .github/workflows/serving-release.yml
   workflow_dispatch:
     inputs:
@@ -64,6 +68,13 @@ jobs:
         run: python3 -m unittest -v hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
       - name: Cluster ownership with a kind stand-in
         run: bash hack/test/check-serving-release-cluster.sh
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # go list names every package the three images build from, so a new import missing from the paths turns this red.
+      - name: Paths filter covers the images' packages
+        run: bash hack/test/check-serving-release-paths.sh
 
   # The three fixed candidates; green only if the healthy one passes and both bad ones fail and are restored.
   self-test:

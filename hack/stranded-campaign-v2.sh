@@ -13,6 +13,9 @@
 # Evidence goes to ex/stranded-v2-<UTC>/ (or ex/stranded-v2-rehearsal-<UTC>/): one directory per attempt, and the
 # record of each under records/<condition>/, which is what check-campaign-v2 reads.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CAMPAIGN=hack/stranded-protocol-v2.yaml
@@ -71,12 +74,13 @@ build_cluster() {
   layout=LAYOUT_$cond
   image=IMAGE_$cond
   [ "$arm" = S-gpu-most ] && strategy=(-strategy=MostAllocated)
-  kind delete cluster --name stranded >>"$LOG" 2>&1
+  # The previous cell's cluster, when its delete failed; a stranded cluster this run did not create stays, and create refuses it.
+  ko_delete stranded "$KO_MARK" >>"$LOG" 2>&1
   "$BIN" render-cluster -arm="$arm" "${strategy[@]}" -layout="${!layout}" -dir="$dir/cluster" \
     -node-image="${!image}" >>"$LOG" 2>&1 || return 1
   # From the rendered directory: the configuration mounts ./scheduler-config.yaml, which kind resolves against
   # its working directory rather than the configuration file's.
-  (cd "$dir/cluster" && kind create cluster --config kind-config.yaml) >>"$LOG" 2>&1 || return 1
+  (cd "$dir/cluster" && ko_create stranded "$KO_MARK" --config kind-config.yaml) >>"$LOG" 2>&1 || return 1
   kind load docker-image gpu-simulator:latest --name stranded >>"$LOG" 2>&1 || return 1
   kubectl --context kind-stranded apply -f "$dir/cluster/device-plugins.yaml" >>"$LOG" 2>&1 || return 1
   local want got=""
@@ -102,7 +106,7 @@ run_attempt() {
   # CONTEXT is set, not inherited: an exported one would point the cell at some other cluster.
   CONTEXT=kind-stranded EXDIR=$dir PROTOCOL=${!proto} bash hack/stranded-cell.sh cell "$arm" "$rep" "$try" >>"$dir/cell.out" 2>&1
   local rc=$?
-  kind delete cluster --name stranded >>"$LOG" 2>&1 || log "kind delete failed after $dir"
+  ko_delete stranded "$KO_MARK" >>"$LOG" 2>&1 || log "kind delete failed after $dir"
   [ -f "$dir/record.json" ] || die "$cond $arm rep $rep try $try wrote no record (exit $rc); see $dir/cell.out"
   cp "$dir/record.json" "$OUT/records/$cond/$arm-rep$(printf %02d "$rep")-try$try.json"
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("invalidated_because") or "")' "$dir/record.json"
