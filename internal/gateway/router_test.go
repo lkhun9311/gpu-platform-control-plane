@@ -86,6 +86,16 @@ var _ = Describe("backendFor", func() {
 		Expect(err).To(MatchError(ErrNoRoute))
 	})
 
+	// An empty namespace in client.InNamespace lists every namespace, so a policy with one would route the tenant to
+	// another tenant's deployment of the same model.
+	// Mutation that turns this red: drop the empty-namespace refusal from backendsFor.
+	It("routes nothing for a policy whose targetNamespace is empty, though another namespace serves the model", func() {
+		infd := newInfD("llama", "other-tenant", "llama-3-8b", 9000, now)
+		s := &Server{Client: newRouterClient(infd)}
+		_, err := s.backendsFor(ctx, policyFor(""), "llama-3-8b")
+		Expect(err).To(MatchError(ErrNoRoute))
+	})
+
 	It("resolves the model to its Service URL", func() {
 		infd := newInfD("llama", "vision", "llama-3-8b", 9000, now)
 		s := &Server{Client: newRouterClient(infd)}
