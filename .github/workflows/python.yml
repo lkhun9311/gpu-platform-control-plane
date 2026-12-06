@@ -25,6 +25,8 @@ on:
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - .gitleaks.toml
+      - .github/workflows/secret-scan.yml
   pull_request:
     paths:
       - .github/workflows/python.yml
@@ -47,6 +49,8 @@ on:
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - .gitleaks.toml
+      - .github/workflows/secret-scan.yml
 
 permissions: {}
 
