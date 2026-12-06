@@ -195,6 +195,9 @@ Run 5 records 0 infrastructure failures, shows the EPP gone (0 Pods, 0 ready add
 probe batches, and shows a complete rollout (1 ready replica, 1 ready address) before each recovery is recorded.
 Its verdict is 37 pass, 0 fail, 1 unverifiable, 0 incomplete and 9 recorded; the one unverifiable is B's fail-open
 recovery, where the last request did not carry the picker's destination.
+A later review changed the order of the recovery probe (`ce155ed2`): the request the scorer reads is now sent after the
+rollout check, whereas in run 5 it was sent a few seconds before it; run 5 was not repeated, and the rescored verdict of
+its rows is unchanged under the final scorer.
 
 | Measure | Run 3 | Run 5 |
 |---|---|---|
