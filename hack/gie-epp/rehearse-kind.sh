@@ -29,6 +29,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 STUDY_DIR="$REPO/hack/eks-serve/prefix-route-study"
 # shellcheck source=hack/gie-epp/versions.env
 . "$HERE/versions.env"
+# shellcheck source=hack/gie-epp/harness-lib.sh
+. "$HERE/harness-lib.sh"
 
 CLUSTER=gie-epp
 CONTEXT=kind-$CLUSTER
@@ -52,6 +54,7 @@ STUB_ARGS="--port=8000 --metrics --tokens-from-request --ttft-ms=20 --itl-ms=5 -
 NOT_IN_POOL=10.255.255.1:8000
 
 EXDIR="${EXDIR:-$HERE/runs/$(date -u +%Y%m%dT%H%M%SZ)}"
+exdir_must_be_empty "$EXDIR" || exit 1
 mkdir -p "$EXDIR/cells" "$EXDIR/tmp" "$EXDIR/bin"
 export TMPDIR="$EXDIR/tmp" GOTMPDIR="$EXDIR/tmp"
 LOG="$EXDIR/run.log"
@@ -347,21 +350,6 @@ stop_sampler() {
 
 key_for() { [[ "$1" == A ]] && echo "$KEY_A" || echo "$KEY_P"; }
 
-# probe sends one small streaming request through the Go gateway from outside gie-engines, with any extra curl
-# arguments, and prints "<id> <http code> <seconds> <1 when the [DONE] marker arrived>".
-probe() {
-  local arm=$1 id=$2 max_tokens=$3 limit=$4
-  shift 4
-  local body
-  body="{\"model\":\"$MODEL\",\"stream\":true,\"max_tokens\":$max_tokens,\"messages\":[{\"role\":\"user\",\"content\":\"probe $id\"}]}"
-  # shellcheck disable=SC2016 # the script runs in the probe Pod, which expands it
-  in_probe sh -c 'lim=$1 key=$2 id=$3 body=$4 url=$5; shift 5; rm -f /tmp/body; \
-    out=$(curl -sS -N -o /tmp/body -w "%{http_code} %{time_total}" --max-time "$lim" -H "Authorization: Bearer $key" \
-      -H "Content-Type: application/json" -H "X-Request-Id: $id" "$@" -d "$body" "$url/v1/chat/completions" 2>/dev/null); \
-    d=0; grep -q "data: \[DONE\]" /tmp/body 2>/dev/null && d=1; echo "$id ${out:-000 0} $d"' \
-    _ "$limit" "$(key_for "$arm")" "$id" "$body" "$GW_URL" "$@" 2>>"$LOG" || echo "$id 000 0 0"
-}
-
 # record appends a probe's result to the cell's probes.jsonl.
 record() {
   local file=$1 probe=$2
@@ -375,7 +363,7 @@ inflight_total() {
   for e in qwen-a qwen-b; do
     ip="$(stub_ip "$e")"
     n="$(in_obs curl -sS --max-time 3 "http://$ip:8000/stats" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["inFlight"])' 2>/dev/null)" || n=-1
-    [[ "$n" == -1 || -z "$n" ]] && { echo -1; return; }
+    [[ "$n" == -1 || -z "$n" ]] && { echo infra; return; }
     t=$((t + n))
   done
   echo "$t"
@@ -390,9 +378,9 @@ probes() {
   log "probes $arm $mode: isolation"
   for target in "$(stub_ip qwen-a):8000" "qwen-a.$ENG.svc:8000" "gie-proxy.$ENG.svc:8000"; do
     [[ "$arm" == A && "$target" == gie-proxy* ]] && continue
-    outside="$(in_probe curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://$target/health" 2>/dev/null || true)"
-    inside="$(in_obs curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://$target/health" 2>/dev/null || true)"
-    record "$P" isolation "target=$target" "outside=${outside:-000}" "inside=${inside:-000}"
+    outside="$(http_code_from in_probe "http://$target/health")"
+    inside="$(http_code_from in_obs "http://$target/health")"
+    record "$P" isolation "target=$target" "outside=$outside" "inside=$inside"
   done
 
   log "probes $arm $mode: caller-set destination header"
@@ -407,7 +395,13 @@ probes() {
     log "probes $arm $mode: EPP stopped"
     k -n "$ENG" scale "deploy/$(epp_deploy "$arm")" --replicas=0 >>"$LOG" 2>&1
     k -n "$ENG" wait --for=delete pod -l "llm-d-router-gateway=$(epp_deploy "$arm")" --timeout=120s >>"$LOG" 2>&1 || true
+    # The fault probe means nothing while a picker is still there, so it runs only once the picker is shown gone.
+    gone=1
+    state="$(epp_gone "$(epp_deploy "$arm")")" || gone=0
+    read -ra st <<<"$state"
+    record "$P" epp-gone "gone=$gone" "${st[@]}"
     for i in $(seq 1 10); do
+      ((gone)) || break
       read -r id code secs fin <<<"$(probe "$arm" "$pre-eppdown-$i" 16 20)"
       record "$P" epp-down "id=$id" "mode=$mode" "code=$code" "secs=$secs" "done=$fin"
       read -r id code secs fin <<<"$(probe "$arm" "$pre-eppdown-hdr-$i" 16 20 -H "X-Gateway-Destination-Endpoint: $ip_b:8000")"
@@ -425,7 +419,11 @@ probes() {
       sleep 1
     done
     t1=$(date +%s%N)
-    record "$P" epp-recover "mode=$mode" "recovered=$n" "ms=$(((t1 - t0) / 1000000))" "lastId=$id"
+    # Recovery counts only once the rollout is complete and the picker's Service has its one ready address.
+    rolled=1
+    state="$(epp_rollout "$(epp_deploy "$arm")")" || rolled=0
+    read -ra st <<<"$state"
+    record "$P" epp-recover "mode=$mode" "recovered=$n" "rolloutComplete=$rolled" "${st[@]}" "ms=$(((t1 - t0) / 1000000))" "lastId=$id"
   fi
   [[ "$mode" == FailOpen ]] && return 0
 
@@ -474,7 +472,7 @@ probes() {
   log "probes $arm: client cancel"
   read -r id code secs fin <<<"$(probe "$arm" "$pre-cancel" 4000 2)"
   t0=$(date +%s%N)
-  n=-1
+  n=infra
   for _ in $(seq 1 150); do
     n="$(inflight_total)"
     [[ "$n" == 0 ]] && break
@@ -493,15 +491,15 @@ save_logs() {
   local D=$1 arm=$2 e pod
   for e in qwen-a qwen-b; do
     for pod in $(k -n "$ENG" get pod -l "app.kubernetes.io/instance=$e" -o name); do
-      k -n "$ENG" logs "$pod" >"$D/stub-$e-${pod#pod/}.log" 2>>"$LOG" || true
+      save_log "$D/stub-$e-${pod#pod/}" k -n "$ENG" logs "$pod"
     done
   done
-  k -n "$SYS" logs deploy/gateway >"$D/gateway.log" 2>>"$LOG" || true
+  save_log "$D/gateway" k -n "$SYS" logs deploy/gateway
   case "$arm" in
-  B) k -n "$ENG" logs deploy/gie-b-epp >"$D/epp.log" 2>>"$LOG" || true
-     k -n "$ENG" logs deploy/gie-b-proxy >"$D/proxy.log" 2>>"$LOG" || true ;;
-  C) k -n "$ENG" logs deploy/gie-c-epp >"$D/epp.log" 2>>"$LOG" || true
-     k -n "$ENG" logs deploy/gie-gateway-istio >"$D/proxy.log" 2>>"$LOG" || true ;;
+  B) save_log "$D/epp" k -n "$ENG" logs deploy/gie-b-epp
+     save_log "$D/proxy" k -n "$ENG" logs deploy/gie-b-proxy ;;
+  C) save_log "$D/epp" k -n "$ENG" logs deploy/gie-c-epp
+     save_log "$D/proxy" k -n "$ENG" logs deploy/gie-gateway-istio ;;
   esac
 }
 
@@ -583,4 +581,5 @@ src=$?
 set -e
 tee -a "$LOG" <"$EXDIR/verdict.txt"
 [[ "$src" == 0 || "$src" == 1 ]] || die "the scorer exited $src; see score.err"
-exit 0
+# A verdict that is not a pass is a failed run, not a finished one.
+exit "$src"
