@@ -1,0 +1,42 @@
+# End-to-end run: control API, gateway, operator and both ledgers
+
+`run.sh` runs the whole path once and `score.py` decides whether it passed.
+The study page is [results/2026-12-06-e2e-control-plane](../../results/2026-12-06-e2e-control-plane/README.md).
+
+| Step | What runs | What the scorer requires |
+|---|---|---|
+| tenant-and-key | The Spring control API creates tenant `e2e` and issues a key | The key's SHA-256 is in the gateway's key Secret and in `api_keys`; the plaintext and its base64 occur 0 times in the Secret and in a `pg_dump` |
+| serve | 60 streamed chat completions through the Go gateway to the stub behind an operator-managed InferenceDeployment | Every stream 200 with `[DONE]` and an engine usage chunk |
+| ledger | The gateway's SQLite ledger is pulled into the control API's Postgres ledger | Each request id the client sent with an accepted key has one gateway row and one Postgres row with the same entry id, outcome and counts; completed streams carry the client's engine usage; no row nobody sent; stub served count equals the client's 200s; reconciliation matched; a full replay inserts 0 |
+| revoke | The key is revoked through the control API; `propagation.py` repeats issue and revoke 100 times on tenant `probe` | First 401 after the revoke, 20 more probes and a real stream all 401; every round refused |
+| engine-kill | The engine Pod is deleted after 20 content events of a 600-token stream | The client sees no `[DONE]`; one ledger row for it, `cut_short`, with the client's event count; the Pod is replaced and serves a stream |
+
+Every step's exit code is written to `steps.tsv`; a step that is missing or non-zero fails the score, and so does a
+missing or empty artifact.
+`test_score.py` breaks each rule on hand-made evidence and `mutate.py` removes each guard from `score.py` and checks
+a test fails; both run in `hack/python-ci.sh`.
+
+## On kind (the default)
+
+```
+bash hack/e2e-kind/run.sh
+```
+
+It refuses to start below 8G of available memory or with uncommitted changes in the code it builds, creates a kind
+cluster `e2e-<UTC time>` confined to CPUs `CPUSET` (default 16-31), and deletes it on exit, including on failure.
+Records land in `hack/e2e-kind/runs/<UTC time>/`; temporary files and keys in `$E2E_WORK` (default outside the
+repository), removed on exit.
+
+## On an existing cluster (EKS)
+
+```
+E2E_CONTEXT=<context> E2E_CONFIRM_CONTEXT=<context> E2E_IMAGE_PREFIX=<registry>/<path> bash hack/e2e-kind/run.sh
+```
+
+- The four images are tagged `<prefix>/{controller,gateway,benchharness,control-api}:e2e-<UTC time>` and pushed; the
+  repositories must exist and the nodes must be able to pull from them.
+- It installs Kueue v0.18.3, the CRDs and the operator cluster-wide, so use a cluster made for the run.
+  It refuses a cluster where `control-api`, `e2e-ns` or `probe-ns` already exist, and deletes only those on exit.
+- The Postgres claim needs a default StorageClass.
+- The gateway and control API are reached by `kubectl port-forward`, so the revoke figures include the apiserver's
+  tunnel, which the kind figures do not.
