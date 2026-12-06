@@ -1523,20 +1523,24 @@ e2e_clear_gitops() {
   }
   # Kueue's webhooks and its visibility APIService first: a namespace whose APIService has no backend cannot finish
   # deleting, and a webhook with no backend refuses every Deployment the harness applies.
-  local o
-  for o in $(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations,apiservices -o name 2>/dev/null |
-    grep -E 'kueue' || true); do
+  # Each inventory must be read: a failed read is not an empty one, and would leave a stale object behind.
+  local o list
+  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations,apiservices -o name 2>>"$E2E_DIR/clear.log")" ||
+    return 1
+  for o in $(grep -E 'kueue' <<<"$list" || true); do
     kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
   done
   kc delete namespace kueue-system gpu-platform-control-plane-system --ignore-not-found --wait=false \
     >>"$E2E_DIR/clear.log" 2>&1 || return 1
   e2e_wait 300 kc get namespace kueue-system gpu-platform-control-plane-system --ignore-not-found -o name || return 1
-  for o in $(kc get crd -o name 2>/dev/null | grep -E '\.kueue\.x-k8s\.io$' || true); do
+  list="$(kc get crd -o name 2>>"$E2E_DIR/clear.log")" || return 1
+  for o in $(grep -E '\.kueue\.x-k8s\.io$' <<<"$list" || true); do
     kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
   done
   # Whatever the operator-webhook Application left behind would still call a Service that is gone.
-  for o in $(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>/dev/null |
-    grep -E 'gpu-platform' || true); do
+  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$E2E_DIR/clear.log")" ||
+    return 1
+  for o in $(grep -E 'gpu-platform' <<<"$list" || true); do
     kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
   done
   kc get namespaces -o name >"$E2E_DIR/namespaces-after-clear.txt" 2>&1 || true
