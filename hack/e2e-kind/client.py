@@ -215,8 +215,12 @@ def cmd_revoke(a):
             s = probe(a.gateway, key, a.model, rid)
             polls.append({"requestId": rid, "phase": "after", "status": s})
             after.append(s)
+    answer = json.loads(body) if revoke_status == 200 else body[:300].decode("utf-8", "replace")
+    # The key's display prefix is part of the key, so it is dropped before the answer reaches the record.
+    if isinstance(answer, dict) and isinstance(answer.get("key"), dict):
+        answer["key"].pop("keyPrefix", None)
     out = {"revokeStatus": revoke_status, "revokeAnswerMs": answer_ms,
-           "revokeBody": json.loads(body) if revoke_status == 200 else body[:300].decode("utf-8", "replace"),
+           "revokeBody": answer,
            "beforeStatus": before, "firstUnauthorizedMs": first_401_ms, "afterStatuses": after, "polls": polls}
     with open(a.out, "w") as f:
         json.dump(out, f, indent=1)

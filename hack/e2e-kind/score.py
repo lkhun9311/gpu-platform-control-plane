@@ -17,7 +17,7 @@ import sys
 # Every step run.sh must record, in order; a step missing from steps.tsv did not run, whatever the files say.
 REQUIRED_STEPS = (
     "preflight", "build", "cluster", "install", "tenant-and-key", "serve", "pull-and-reconcile",
-    "revoke-main-key", "propagation", "engine-kill", "recovery", "final-pull", "replay", "collect",
+    "revoke-main-key", "propagation", "engine-kill", "recovery", "final-pull", "replay", "collect", "evidence-scan",
 )
 MIN_PROPAGATION_ROUNDS = 30
 
@@ -90,10 +90,11 @@ def check_issue(run, ctx):
     secret = load_json(run, "secret-after-issue.json")
     keys = load_json(run, "pg-api-keys.json")
     scan = load_json(run, "plaintext-scan.json")
-    want = cfg["mainKeySha256"]
+    # The record keeps an 8-hex label of each key's hash, never the hash itself, so the match is on the label.
+    want = cfg["mainKeyHashLabel"]
     entries = secret.get("entries") or []
-    if len(want) != 64:
-        return False, "run.json has no SHA-256 for the main key"
+    if len(want) != 8:
+        return False, "run.json has no hash label for the main key"
     if not entries:
         return False, "the gateway Secret has no entries"
     plain = [e for e in entries if not e.startswith("sha256-")]
@@ -101,9 +102,9 @@ def check_issue(run, ctx):
         return False, f"{len(plain)} Secret entries are not hashes"
     if "sha256-" + want not in entries:
         return False, "the issued key's hash is not in the gateway Secret"
-    rows = [k for k in keys if k.get("key_hash") == want]
+    rows = [k for k in keys if k.get("key_hash_label") == want]
     if len(rows) != 1:
-        return False, f"{len(rows)} api_keys rows carry the issued key's hash, expected 1"
+        return False, f"{len(rows)} api_keys rows carry the issued key's hash label, expected 1"
     if rows[0].get("status") != "revoked":
         return False, f"the main key ends the run {rows[0].get('status')!r}, not revoked"
     # A scan that read nothing would find nothing, so each dump must have been non-empty.
@@ -282,7 +283,18 @@ def check_kill(run, ctx):
                   f"{p.get('accuracy')}; replacement engine served {len(rec)}")
 
 
-CHECKS = (("steps", check_steps), ("issue", check_issue), ("serve", check_serve), ("ledger", check_ledger),
+def check_evidence(run, _ctx):
+    scan = load_json(run, "evidence-scan.json")
+    if scan.get("gitleaksExit") != 0:
+        return False, f"gitleaks exited {scan.get('gitleaksExit')!r} on the record"
+    if not scan.get("scannedFiles"):
+        return False, "the search for key material read no file"
+    if scan.get("keyOrHashHits") != 0:
+        return False, f"a key or a key's full hash appears {scan.get('keyOrHashHits')!r} times in the record"
+    return True, f"gitleaks clean, and no key or full key hash in {scan['scannedFiles']} files"
+
+
+CHECKS = (("steps", check_steps), ("evidence", check_evidence), ("issue", check_issue), ("serve", check_serve), ("ledger", check_ledger),
           ("revoke", check_revoke), ("engine-kill", check_kill))
 
 

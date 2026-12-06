@@ -334,11 +334,15 @@ api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' > "$WORK/issu
 jq -r .secret "$WORK/issue.json" > "$WORK/key"
 KEY_ID=$(jq -r .key.id "$WORK/issue.json")
 [ -s "$WORK/key" ] && [ "$(cat "$WORK/key")" != null ] && [ -n "$KEY_ID" ] && [ "$KEY_ID" != null ] || die "no key in the issue answer"
-# The answer is kept without its secret: the evidence must not carry a usable key, even a revoked one.
-jq 'del(.secret)' "$WORK/issue.json" > "$REC/key-issued.json"
+# The evidence carries no key material: not the key, not its display prefix, and not its hash, only an 8-hex label of
+# the hash, which is enough to match the same key across the Secret and Postgres and too short to stand for it.
+jq 'del(.secret, .key.keyPrefix)' "$WORK/issue.json" > "$REC/key-issued.json"
 KEY_SHA=$(tr -d '\n' < "$WORK/key" | sha256sum | cut -d' ' -f1)
 k -n "$NS" get secret gateway-api-keys -o json > "$WORK/secret.json" || die "read Secret"
-jq '{annotations: .metadata.annotations, entries: (.data | keys)}' "$WORK/secret.json" > "$REC/secret-after-issue.json" || die "Secret entries"
+# A hashed entry keeps its 8-hex label; any other entry name could be a plaintext key, so it is kept only as a count.
+jq '{annotations: .metadata.annotations, entries: ([.data | keys[] ] | to_entries
+  | map(if (.value | test("^sha256-[0-9a-f]{64}$")) then .value[0:15] else "unhashed-\(.key)" end))}' \
+  "$WORK/secret.json" > "$REC/secret-after-issue.json" || die "Secret entries"
 done_step
 
 step serve
@@ -382,7 +386,7 @@ done_step
 step engine-kill
 api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' > "$WORK/issue2.json" || die "issue second key"
 jq -r .secret "$WORK/issue2.json" > "$WORK/key2"
-jq 'del(.secret)' "$WORK/issue2.json" > "$REC/key2-issued.json"
+jq 'del(.secret, .key.keyPrefix)' "$WORK/issue2.json" > "$REC/key2-issued.json"
 python3 -I hack/e2e-kind/client.py accept --gateway "$GW" --key-file "$WORK/key2" --model no-such-model \
   --prefix "e2e-$TS-accept-kill" --out "$REC/accept-kill.json" 2>>"$LOG" | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" = 0 ] || die "the gateway never accepted the second key"
@@ -434,7 +438,7 @@ python3 -I hack/e2e-kind/client.py export --usage "$USAGE" --token-file "$WORK/u
 psql_c "SELECT coalesce(json_agg(t ORDER BY t.seq), '[]') FROM (SELECT entry_id, source, seq, request_id, tenant_id, model,
   status, outcome, cut_short, accuracy, input_tokens, output_tokens, content_events, cost_usd FROM usage_ledger) t" \
   > "$REC/pg-ledger.json" || die "Postgres ledger"
-psql_c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT key_hash, tenant_id, status FROM api_keys) t" > "$REC/pg-api-keys.json" || die "api_keys"
+psql_c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT left(key_hash, 8) AS key_hash_label, tenant_id, status FROM api_keys) t" > "$REC/pg-api-keys.json" || die "api_keys"
 forward "$TENANT_NS" deploy/e2e-fast 8090 || die "stub port-forward"
 STUB=$FWD_URL
 curl -sS --fail --max-time 10 "$STUB/stats" > "$REC/stub-stats.json" || die "stub stats"
@@ -453,7 +457,33 @@ EOF
 k -n "$NS" logs deploy/gateway --tail=400 > "$REC/gateway.log" 2>&1
 k -n "$CNS" logs deploy/control-api --tail=400 > "$REC/control-api.log" 2>&1
 k get pods -A -o wide > "$REC/pods-end.txt" 2>&1
-jq --arg sha "$KEY_SHA" '. + {mainKeySha256: $sha}' "$REC/run.partial.json" > "$REC/run.json" && rm "$REC/run.partial.json" || die "run.json"
+jq --arg label "${KEY_SHA:0:8}" '. + {mainKeyHashLabel: $label}' "$REC/run.partial.json" > "$REC/run.json" && rm "$REC/run.partial.json" || die "run.json"
+done_step
+
+step evidence-scan
+# The record is about to be committed, so it is scanned with the repository's own gitleaks rules, and searched for the
+# two keys and their full hashes, which this run alone knows.
+bash hack/e2e-kind/scan-evidence.sh "$REC" > "$WORK/gitleaks.txt" 2>&1
+gl_rc=$?
+cat "$WORK/gitleaks.txt" >> "$LOG"
+python3 -I - "$REC" "$gl_rc" "$WORK/key" "$WORK/key2" > "$WORK/evidence-scan.json" <<'PY' || die "evidence search"
+import hashlib, json, os, sys
+rec, rc = sys.argv[1], int(sys.argv[2])
+needles = []
+for path in sys.argv[3:]:
+    key = open(path).read().strip()
+    needles += [key.encode(), hashlib.sha256(key.encode()).hexdigest().encode()]
+files = hits = 0
+for root, _, names in os.walk(rec):
+    for n in names:
+        data = open(os.path.join(root, n), "rb").read()
+        files += 1
+        hits += sum(data.count(x) for x in needles)
+print(json.dumps({"gitleaksExit": rc, "scannedFiles": files, "keyOrHashHits": hits}))
+PY
+mv "$WORK/evidence-scan.json" "$REC/evidence-scan.json"
+log "evidence scan: $(cat "$REC/evidence-scan.json")"
+[ "$gl_rc" = 0 ] || die "gitleaks reported the record"
 done_step
 
 finish

@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score  # noqa: E402
 
-SHA = "a" * 64
+LABEL = "a" * 8
 TENANT = "e2e"
 
 
@@ -75,7 +75,7 @@ def good():
     return {
         "run.json": {"target": "kind", "cluster": "e2e-x", "tenant": TENANT, "serveCount": 3, "revokeProbes": 2,
                      "propagationRounds": 30, "killAfterEvents": 20, "killOutcome": "cut_short",
-                     "mainKeySha256": SHA},
+                     "mainKeyHashLabel": LABEL},
         "steps.tsv": "".join(f"{s}\t0\n" for s in score.REQUIRED_STEPS),
         "serve.jsonl": serve,
         "recovery.jsonl": recovery,
@@ -91,8 +91,9 @@ def good():
         "accept-main.json": {"accepted": True, "polls": [{"requestId": "acc-1", "status": 401, "ms": 0.4},
                                                          {"requestId": "acc-2", "status": 404, "ms": 50.9}]},
         "accept-kill.json": {"accepted": True, "polls": [{"requestId": "acc-k1", "status": 404, "ms": 0.4}]},
-        "secret-after-issue.json": {"annotations": {}, "entries": ["sha256-" + SHA]},
-        "pg-api-keys.json": [{"key_hash": SHA, "tenant_id": TENANT, "status": "revoked"}],
+        "secret-after-issue.json": {"annotations": {}, "entries": ["sha256-" + LABEL]},
+        "pg-api-keys.json": [{"key_hash_label": LABEL, "tenant_id": TENANT, "status": "revoked"}],
+        "evidence-scan.json": {"gitleaksExit": 0, "scannedFiles": 30, "keyOrHashHits": 0},
         "plaintext-scan.json": {"secretDump": {"bytes": 900, "hits": 0}, "postgresDump": {"bytes": 9000, "hits": 0}},
     }
 
@@ -179,12 +180,12 @@ class ScoreTest(unittest.TestCase):
     # Issue.
     def test_plaintext_entry_in_secret(self):
         f = good()
-        f["secret-after-issue.json"]["entries"].append("sk-live-plain")
+        f["secret-after-issue.json"]["entries"].append("unhashed-1")
         self.assertFails(f, "issue", "not hashes")
 
     def test_hash_absent_from_secret(self):
         f = good()
-        f["secret-after-issue.json"]["entries"] = ["sha256-" + "b" * 64]
+        f["secret-after-issue.json"]["entries"] = ["sha256-" + "b" * 8]
         self.assertFails(f, "issue", "not in the gateway Secret")
 
     def test_plaintext_hit(self):
@@ -324,6 +325,27 @@ class ScoreTest(unittest.TestCase):
         f["gateway-records.json"].append(g)
         f["pg-ledger.json"].append(p)
         self.assertFails(f, "ledger", "acc-1")
+
+    # Evidence.
+    def test_gitleaks_finding(self):
+        f = good()
+        f["evidence-scan.json"]["gitleaksExit"] = 1
+        self.assertFails(f, "evidence", "gitleaks")
+
+    def test_full_hash_in_record(self):
+        f = good()
+        f["evidence-scan.json"]["keyOrHashHits"] = 2
+        self.assertFails(f, "evidence", "appears")
+
+    def test_search_read_nothing(self):
+        f = good()
+        f["evidence-scan.json"]["scannedFiles"] = 0
+        self.assertFails(f, "evidence", "read no file")
+
+    def test_no_evidence_scan(self):
+        f = good()
+        f["evidence-scan.json"] = None
+        self.assertFails(f, "evidence", "evidence-scan.json")
 
     # Revoke.
     def test_no_401(self):
