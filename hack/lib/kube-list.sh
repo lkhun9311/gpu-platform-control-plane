@@ -12,6 +12,23 @@ kl_empty() {
   [ -z "$out" ]
 }
 
+# kl_wait_empty SECONDS CMD...: runs CMD every 2 s until it lists nothing.
+# 0 when it did; 1 when the deadline passed with something still listed; 2 when no run of CMD succeeded at all, so
+# nothing was verified.
+kl_wait_empty() {
+  local deadline=$((SECONDS + $1)) listed=0 rc
+  shift
+  while ((SECONDS < deadline)); do
+    rc=0
+    kl_empty "$@" || rc=$?
+    [ "$rc" = 0 ] && return 0
+    [ "$rc" = 1 ] && listed=1
+    sleep "${KL_POLL:-2}"
+  done
+  ((listed)) && return 1
+  return 2
+}
+
 # kl_count CMD...: prints how many non-empty lines CMD printed; returns 2, printing nothing, when CMD fails.
 kl_count() {
   local out

@@ -25,9 +25,6 @@ CLUSTER="${CLUSTER:-platform}"
 CONTEXT="${CONTEXT:-kind-$CLUSTER}"
 NS=frag
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
-# shellcheck source=hack/lib/kube-list.sh
-. "$ROOT/hack/lib/kube-list.sh"
 # Where the manifests live, which is not always where this script lives.
 #
 # Running an immutable copy out of a scratchpad -- so that editing the repository cannot disturb a run in
@@ -39,6 +36,9 @@ if [[ ! -d "$REPO/experiments/fragmentation" ]]; then
   echo "REPO=$REPO does not contain experiments/fragmentation; set REPO to the repository root" >&2
   exit 1
 fi
+# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
+# shellcheck source=hack/lib/kube-list.sh
+. "$REPO/hack/lib/kube-list.sh"
 LOCKDIR="${LOCKDIR:-/tmp/fragmentation.lock}"
 WINDOW="${WINDOW:-180}"
 REPACK_AT="${REPACK_AT:-60}"
@@ -300,14 +300,13 @@ wait_holder_running() {
 cleanup_trial() {
   k -n "$NS" delete mltrainingjob --all --ignore-not-found >>"$EXDIR/run.log" 2>&1 || true
   k -n "$NS" delete job --all --ignore-not-found >>"$EXDIR/run.log" 2>&1 || true
-  local deadline=$((SECONDS + 120))
-  while ((SECONDS < deadline)); do
-    local pods
-    # A failed listing is not an empty one: it retries until the deadline rather than reading as clean.
-    pods="$(kl_count k -n "$NS" get pods --no-headers)" || { sleep 2; continue; }
-    [[ "$pods" == "0" ]] && return 0
-    sleep 2
-  done
+  local rc=0
+  # A failed listing is not an empty one, and a namespace never listed is unverified: the next trial must not start.
+  kl_wait_empty 120 k -n "$NS" get pods --no-headers || rc=$?
+  case $rc in
+    0) return 0 ;;
+    2) say "ERROR: could not list $NS to verify cleanup"; return 1 ;;
+  esac
   say "WARNING: pods still present in $NS after cleanup"
 }
 
