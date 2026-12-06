@@ -84,6 +84,11 @@ if [ "$rc" = 0 ] && [ "$(nodes_of mine)" = 0 ] && [ "$(nodes_of platform)" = 2 ]
   && grep -q "^kubectl config --kubeconfig $TMP/kc unset current-context" "$CALLS" \
   && [ ! -e "$MARK" ]; then ok "its own cluster is removed by container ID, with its kubeconfig context, current one included"
 else bad "own delete: rc $rc: $(grep '^docker rm\|^kind delete\|^kubectl' "$CALLS" | tr '\n' ';')"; fi
+# 4c When kind cannot list clusters after the removal, the kubeconfig entries stay, since a same-named cluster may hold them.
+reset; ko_create mine "$MARK" 2>/dev/null || bad "create mine failed"
+FAIL_LIST=1 ko_delete mine "$MARK" 2>/dev/null || true
+if [ "$(nodes_of mine)" = 0 ] && ! grep -q '^kubectl config' "$CALLS"; then ok "an unreadable list after removal keeps the kubeconfig"
+else bad "an unreadable list after removal: $(grep '^kubectl' "$CALLS" | tr '\n' ';')"; fi
 # 4b Another context the caller selected since stays selected.
 reset; ko_create mine "$MARK" 2>/dev/null || bad "create mine failed"
 CURRENT=kind-platform ko_delete mine "$MARK" 2>/dev/null || bad "delete mine failed"
