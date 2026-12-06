@@ -1,0 +1,165 @@
+{
+ "revokeStatus": 200,
+ "revokeAnswerMs": 16.995975747704506,
+ "revokeBody": {
+  "key": {
+   "id": "37887ea9-6c39-43f4-8fbc-695c50035652",
+   "tenantId": "e2e",
+   "scopes": [
+    "inference"
+   ],
+   "version": 2,
+   "status": "revoked",
+   "createdAt": "2026-12-06T03:43:59.873275Z",
+   "createdBy": "root",
+   "revokedAt": "2026-12-06T03:44:13.092704Z",
+   "revokedBy": "root"
+  },
+  "secret": null,
+  "snapshotVersion": 2,
+  "published": true
+ },
+ "beforeStatus": 404,
+ "firstUnauthorizedMs": 17.574177123606205,
+ "afterStatuses": [
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401,
+  401
+ ],
+ "polls": [
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0001",
+   "phase": "before",
+   "status": 404
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0002",
+   "phase": "until-401",
+   "status": 401,
+   "ms": 17.572627402842045
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0003",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0004",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0005",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0006",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0007",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0008",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0009",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0010",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0011",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0012",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0013",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0014",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0015",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0016",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0017",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0018",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0019",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0020",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0021",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoke-0022",
+   "phase": "after",
+   "status": 401
+  },
+  {
+   "requestId": "e2e-20261206T034220Z-revoked-stream",
+   "phase": "stream",
+   "status": 401
+  }
+ ],
+ "revokedStreamStatus": 401
+}
