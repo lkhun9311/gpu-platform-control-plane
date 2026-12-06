@@ -33,27 +33,12 @@ SCRIPTS=(
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
-# e2e-kind also gates on free memory and on two free host ports, so it gets no memory gate and two ports free now.
-E2E_PORTS=$(python3 -c '
-import socket
-for base in range(41000, 42000, 2):
-    try:
-        ss = [socket.socket() for _ in range(2)]
-        for i, s in enumerate(ss):
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind(("127.0.0.1", base + i))
-        print(base)
-        break
-    except OSError:
-        pass
-    finally:
-        for s in ss:
-            s.close()
-') && [ -n "$E2E_PORTS" ] || { echo "check-kind-scripts-spare-clusters: no two free ports for e2e-kind" >&2; exit 1; }
+# e2e-kind also gates on free memory and free host ports, which the stubbed kind never uses, so both gates are off;
+# its target and work directory are pinned so a caller's E2E_CONTEXT or E2E_WORK cannot take it elsewhere.
 declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
-  [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_BASE=$E2E_PORTS")
+  [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work")
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.
 : >"$TMP/chart.tgz"

@@ -40,6 +40,13 @@ ko_nodes() {
 ko_create() {
   local name=$1 mark=$2 rc=0
   shift 2
+  # Nodes are recorded and removed through docker, so a cluster kind puts under another provider is refused: its
+  # nodes would be looked up among docker's, where a same-named cluster could be someone else's.
+  case ${KIND_EXPERIMENTAL_PROVIDER:-docker} in
+    docker) ;;
+    *) echo "kind-owned: refusing: KIND_EXPERIMENTAL_PROVIDER=$KIND_EXPERIMENTAL_PROVIDER, and ownership is recorded through docker" >&2
+      return 2 ;;
+  esac
   # Caught rather than tested, so a caller under set -e does not exit on the 1 that means the name is free.
   ko_listed "$name" || rc=$?
   case $rc in

@@ -149,6 +149,11 @@ rc2=0; ko_rm_node mine "$MARK" "$own" 2>/dev/null || rc2=$?
 if [ "$rc" = 1 ] && [ -e "$NODES/theirs-1" ] && [ "$rc2" = 0 ] && [ ! -e "$NODES/$own" ]; then ok "ko_rm_node removes only a recorded node"
 else bad "ko_rm_node: foreign rc $rc, own rc $rc2"; fi
 
+# Another kind provider is refused before anything is listed or created, because ownership is recorded through docker.
+reset; rc=0; KIND_EXPERIMENTAL_PROVIDER=podman ko_create mine "$MARK" 2>/dev/null || rc=$?
+if [ "$rc" = 2 ] && [ "$(grep -c '^kind create' "$CALLS" || true)" = 0 ]; then ok "a non-docker provider is refused"
+else bad "KIND_EXPERIMENTAL_PROVIDER=podman: rc $rc, calls: $(tr '\n' ';' <"$CALLS")"; fi
+
 # A name is matched as written: dev.1 is free while only dev-1 exists, though a regex dot would match the dash.
 reset; echo dev-1 >"$NODES/theirs-3"; rc=0; ko_listed dev.1 || rc=$?
 if [ "$rc" = 1 ]; then ok "a dotted name is matched literally"; else bad "ko_listed dev.1 with only dev-1 listed returned $rc, want 1"; fi

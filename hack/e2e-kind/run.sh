@@ -133,7 +133,9 @@ for tool in docker kubectl jq curl python3 go; do command -v "$tool" >/dev/null 
 mem_kb=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
 log "MemAvailable ${mem_kb} kB"
 MIN_AVAIL_GIB=${E2E_MIN_AVAIL_GIB:-8}
-[ "$TARGET" = context ] || [ "$mem_kb" -ge $((MIN_AVAIL_GIB * 1024 * 1024)) ] || die "MemAvailable is below ${MIN_AVAIL_GIB}G"
+# Checked as a decimal first: a malformed value fails the arithmetic, which would skip the gate rather than fail it.
+[[ $MIN_AVAIL_GIB =~ ^[0-9]+$ ]] || die "E2E_MIN_AVAIL_GIB must be a whole number of GiB, got '$MIN_AVAIL_GIB'"
+[ "$TARGET" = context ] || [ "$mem_kb" -ge $((10#$MIN_AVAIL_GIB * 1024 * 1024)) ] || die "MemAvailable is below ${MIN_AVAIL_GIB}G"
 # The whole tree, not a list of directories: go.mod, the Dockerfiles, .dockerignore and propagation.py are build or
 # run inputs too, and run.json names only HEAD.
 [ -z "$(git status --porcelain -- . ':!hack/e2e-kind/runs')" ] \
@@ -145,7 +147,8 @@ if [ "$TARGET" = context ]; then
     k get namespace "$n" >/dev/null 2>&1 && die "namespace $n already exists on $CONTEXT; this run uses a cluster of its own"
   done
   k -n "$NS" get secret gateway-api-keys >/dev/null 2>&1 && die "the gateway key Secret already exists on $CONTEXT; another run's or a real one"
-else
+elif [ "${E2E_PORT_CHECK:-1}" = 1 ]; then
+  # E2E_PORT_CHECK=0 is for the ownership check, whose stubbed kind never binds a port.
   for p in "$GW_PORT" "$API_PORT"; do
     # SO_REUSEADDR as Docker's own listener sets it, so the previous run's TIME_WAIT connections do not read as a listener.
     python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1',$p)); s.listen()" 2>/dev/null \
