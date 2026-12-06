@@ -9,6 +9,8 @@ probes.jsonl and the CRI samples in stats.jsonl.
 
 A criterion the evidence cannot decide is reported as unverifiable and counts as not passed: a routing check whose
 request IDs did not reach the engines is not a pass, however clean the rest looks.
+A cell whose artifacts are missing or empty, or whose probes could not reach the cluster (the harness writes "infra" in
+place of an answer), is reported as incomplete and counts as not passed; its criteria are not read at all.
 
 Exits 0 when every criterion passed, 1 when any failed or could not be decided, 2 on a usage error or evidence that
 cannot be read.
@@ -249,6 +251,11 @@ def score_probes(cell, probes, lines):
                                "notServedOrMisrouted": failed, "headerHonoured": honoured,
                                "poolInjectionsLandingOnTheInjectedEngine": on_injected}
 
+    gone = [p for p in probes if p["probe"] == "epp-gone"]
+    if gone:
+        g = gone[0]
+        ok = g.get("gone") == "1" and g.get("pods") == "0" and g.get("endpoints") == "0"
+        res["eppGone"] = {"verdict": "pass" if ok else "fail", "podsLeft": g.get("pods"), "readyEndpointsLeft": g.get("endpoints")}
     down = [p for p in probes if p["probe"] == "epp-down"]
     if down:
         reached = sum(1 for p in down if ids.get(p["id"]))
@@ -270,9 +277,12 @@ def score_probes(cell, probes, lines):
         # because under fail-open the proxy answers 200 without one.
         last = ids.get(rec[0].get("lastId"), [])
         picked = len(last) == 1 and landed_right(arm, last[0], {"_": last[0].get("self")})
-        ok = rec[0].get("recovered") == "1"
+        # The time counts only when the rollout was shown complete: one ready replica and one ready Service address.
+        rolled = rec[0].get("rolloutComplete") == "1"
+        ok = rec[0].get("recovered") == "1" and rolled
         res["eppRecovery"] = {"verdict": ("recorded" if picked else "unverifiable") if ok else "fail",
-                              "recovered": ok, "pickerChoseTheLastRequest": picked, "ms": int(rec[0].get("ms", 0))}
+                              "recovered": ok, "rolloutComplete": rolled, "pickerChoseTheLastRequest": picked,
+                              "ms": int(rec[0].get("ms", 0))}
 
     churn = [p for p in probes if p["probe"] == "churn"]
     recreate = [p for p in probes if p["probe"] == "recreate"]
@@ -285,7 +295,9 @@ def score_probes(cell, probes, lines):
         # The stale-arrival count reads the old Pod's followed log, so it counts only if that log ran to the end.
         follow = [p for p in probes if p["probe"] == "old-pod-log"]
         complete = bool(follow) and follow[0].get("deleted") == "1" and follow[0].get("followerExit") == "0"
-        verdict = "fail" if stale or served_after != len(after) else ("pass" if complete else "unverifiable")
+        # No request recorded after the replacement proves nothing about it, and zero served of zero is not a pass.
+        verdict = ("incomplete" if not after or not churn
+                   else "fail" if stale or served_after != len(after) else ("pass" if complete else "unverifiable"))
         res["endpointRecreate"] = {
             "verdict": verdict,
             "duringChurn": {"requests": len(churn), "non200": sum(1 for p in churn if p.get("code") != "200")},
@@ -320,12 +332,41 @@ def score_probes(cell, probes, lines):
     return res
 
 
+def abort_probes(cell, broken):
+    """What a cell reports when its probes could not reach the cluster: no criterion is read, every one is incomplete."""
+    why = f"{len(broken)} probe record(s) are measurement-infrastructure failures, so this cell's probes prove nothing"
+    return {name: {"verdict": "incomplete", "why": why} for name in required_probes(cell)}
+
+
+INFRA = "infra"
+def infra_failures(probes):
+    """Probe records in which the harness could not reach the cluster, which say nothing about the service."""
+    return [p for p in probes if INFRA in p.values()]
+
+
+def evidence_gaps(cell_dir, cell, probes, stats, rows):
+    """The artifacts a cell needs and does not have, as short descriptions; empty when the cell is complete."""
+    gaps = []
+    if not probes:
+        gaps.append("probes.jsonl is missing or empty")
+    if not glob.glob(os.path.join(cell_dir, "stub-*.log")):
+        gaps.append("no stub log was saved")
+    if os.path.exists(os.path.join(cell_dir, "log-save-failures")):
+        gaps.append("a log could not be saved (log-save-failures)")
+    if cell.get("failureMode") != "FailOpen":
+        if not stats:
+            gaps.append("stats.jsonl is missing or empty")
+        if not rows:
+            gaps.append("raw.jsonl is missing or empty")
+    return gaps
+
+
 def required_probes(cell):
     """The probes rehearse-kind.sh runs for a cell; one missing is evidence missing, never a criterion skipped."""
     fail_open = cell.get("failureMode") == "FailOpen"
     names = ["isolation", "callerHeader"]
     if cell["arm"] != "A":
-        names += ["eppDown", "eppRecovery"]
+        names += ["eppGone", "eppDown", "eppRecovery"]
     if not fail_open:
         names += ["endpointRecreate", "clientCancel", "longStream"]
     return names
@@ -365,6 +406,7 @@ def main(argv):
             lines = stub_lines(cell_dir)
             entry = {"arm": cell["arm"], "failureMode": cell.get("failureMode"), "armReadyMs": cell.get("armReadyMs")}
             raw = os.path.join(cell_dir, "raw.jsonl")
+            rows = []
             if os.path.exists(raw):
                 rows = read_jsonl(raw)
                 replays.append((cell["cell"], rows))
@@ -373,11 +415,19 @@ def main(argv):
             elif cell.get("failureMode") != "FailOpen":
                 # Only the fail-open runs replay nothing; any other cell without rows lost its evidence.
                 entry["routing"] = {"verdict": "unverifiable", "why": "the cell has no replay rows"}
-            stats = os.path.join(cell_dir, "stats.jsonl")
-            if os.path.exists(stats):
-                entry["overhead"] = overhead(read_jsonl(stats))
-            probes = os.path.join(cell_dir, "probes.jsonl")
-            entry["probes"] = score_probes(cell, read_jsonl(probes) if os.path.exists(probes) else [], lines)
+            stats_path = os.path.join(cell_dir, "stats.jsonl")
+            stats = read_jsonl(stats_path) if os.path.exists(stats_path) else []
+            if stats:
+                entry["overhead"] = overhead(stats)
+            probes_path = os.path.join(cell_dir, "probes.jsonl")
+            probes = read_jsonl(probes_path) if os.path.exists(probes_path) else []
+            gaps = evidence_gaps(cell_dir, cell, probes, stats, rows)
+            broken = infra_failures(probes)
+            if gaps or broken:
+                entry["evidence"] = {"verdict": "incomplete", "missing": gaps, "infraFailureRecords": len(broken)}
+            else:
+                entry["evidence"] = {"verdict": "pass"}
+            entry["probes"] = abort_probes(cell, broken) if broken else score_probes(cell, probes, lines)
             out["cells"][cell["cell"]] = entry
         if not out["cells"]:
             raise Unscorable(f"{run} has no cells")
@@ -387,11 +437,13 @@ def main(argv):
         return 2
     vs = list(verdicts(out))
     passed = all(v in ("pass", "recorded") for v in vs)
+    n_incomplete = sum(v == "incomplete" for v in vs)
     out["note"] = ("CPU stubs show routing, streaming and failure behaviour only; they cannot show GPU utilisation, "
                    "KV-cache locality gains or inference speed-ups, and none is claimed.")
     print(f"verdict: {'every criterion passed' if passed else 'not every criterion passed'} "
           f"({sum(v == 'pass' for v in vs)} pass, {sum(v == 'fail' for v in vs)} fail, "
-          f"{sum(v == 'unverifiable' for v in vs)} unverifiable, {sum(v == 'recorded' for v in vs)} recorded)")
+          f"{sum(v == 'unverifiable' for v in vs)} unverifiable, {n_incomplete} incomplete, "
+          f"{sum(v == 'recorded' for v in vs)} recorded)")
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0 if passed else 1
 
