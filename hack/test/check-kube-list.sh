@@ -47,5 +47,15 @@ rc=0; taint tainted || rc=$?
 rc=0; taint fail || rc=$?
 [ "$rc" = 1 ] && ok "a failed kubectl does not clear the taint" || bad "no_gpu_fault_taint with kubectl failing returned $rc, want 1"
 
+# The call sites use the helpers: a listing tested for emptiness, or counted with wc -l, reads a failure as empty.
+# Mutation that turns this red: restore any one of the old expressions at its site.
+sites=(hack/control-api-kind.sh hack/drill/scenarios/s1-pending.sh hack/drill/scenarios/s2-gpufault.sh
+  hack/drill/scenarios/s3-node-lost.sh)
+old=$(cd "$REPO" && grep -nE -e '-z \\"\\\$\(kubectl' -e 'get pods[^|]*\| *wc -l' -e '! kubectl[^|]*\| *grep -q' "${sites[@]}")
+[ -z "$old" ] && ok "no call site reads a kubectl listing directly" || bad "call sites still read kubectl directly: $old"
+for s in "${sites[@]}"; do
+  grep -qE 'kl_empty|kl_count|no_gpu_fault_taint' "$REPO/$s" && ok "$s uses the helpers" || bad "$s does not use the helpers"
+done
+
 if [ "$fail" != 0 ]; then echo "check-kube-list: FAILED"; exit 1; fi
 echo "check-kube-list: all cases passed"
