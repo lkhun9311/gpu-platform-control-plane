@@ -86,6 +86,17 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			default:
 				return ctrl.Result{}, fmt.Errorf("get node %s on deletion: %w", nh.Spec.NodeName, err)
 			}
+			// Work this NodeHealth displaced is requeued before it goes, because nothing else will.
+			// The finalizer stays while a displaced Pod still holds the node, so the requeue is not lost with it.
+			if r.GPUFault != nil {
+				waiting, err := r.reactivateDisplaced(ctx, &nh)
+				if err != nil {
+					return ctrl.Result{}, err
+				}
+				if waiting {
+					return ctrl.Result{RequeueAfter: displacedPodPoll}, nil
+				}
+			}
 			controllerutil.RemoveFinalizer(&nh, nodeHealthFinalizer)
 			if err := r.Update(ctx, &nh); err != nil {
 				return ctrl.Result{}, fmt.Errorf("remove finalizer from nodehealth %s: %w", nh.Name, err)
@@ -178,6 +189,16 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	// After the Node patch, so that tainted-at is a time the taint existed.
 	var result ctrl.Result
+	// A deleted node is the usual end of a faulted card, and the work displaced from it must still be requeued.
+	if r.GPUFault != nil && apierrors.IsNotFound(err) {
+		waiting, rerr := r.reactivateDisplaced(ctx, &nh)
+		if rerr != nil {
+			return ctrl.Result{}, rerr
+		}
+		if waiting {
+			result.RequeueAfter = displacedPodPoll
+		}
+	}
 	if gpuDecision != nil {
 		requeue, err := r.recordGPUFault(ctx, &nh, *gpuDecision, &node)
 		if err != nil {
