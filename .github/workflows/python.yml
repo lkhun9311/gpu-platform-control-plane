@@ -24,6 +24,7 @@ on:
       - hack/prefix-route/**
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
+      - hack/e2e-kind/**
   pull_request:
     paths:
       - .github/workflows/python.yml
@@ -45,6 +46,7 @@ on:
       - hack/prefix-route/**
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
+      - hack/e2e-kind/**
 
 permissions: {}
 
