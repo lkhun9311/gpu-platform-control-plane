@@ -1586,9 +1586,12 @@ e2e_release_volumes() {
   kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
   e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
   # The CSI driver tags each volume with its claim's namespace, which finds one the watcher's 10s polls missed.
+  # Only volumes created since the harness started count: the session refuses to start beside any other cluster, so
+  # those are this run's, and an older one left by another cluster is not waited on here.
   aws ec2 describe-volumes --region "$REGION" \
     --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=control-api" \
-    --query 'Volumes[].VolumeId' --output text 2>>"$E2E_DIR/clear.log" | tr '\t ' '\n\n' >>"$E2E_VOLUMES.raw" || true
+    --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$E2E_DIR/clear.log" |
+    awk -v since="$E2E_STARTED" '($2 "") >= (since "") {print $1}' >>"$E2E_VOLUMES.raw" || true
   sort -u "$E2E_VOLUMES.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$E2E_VOLUMES" || true
   if [[ ! -s "$E2E_VOLUMES" ]]; then
     bad "e2e: no volume of the Postgres claim was recorded, so none can be shown deleted"
@@ -1600,7 +1603,7 @@ e2e_release_volumes() {
       state="$(e2e_volume_state "$v")"
       [[ "$state" == deleted ]] && break
       if (($(date +%s) >= end)); then
-        bad "e2e: volume $v is still '${state:-unreadable}' after 300s; delete it by hand if the destroy does not"
+        bad "e2e: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
         return 1
       fi
       sleep 10
@@ -1626,6 +1629,7 @@ e2e_run() {
   e2e_record_volumes &
   watcher=$!
   before="$(ls hack/e2e-kind/runs 2>/dev/null | sort)"
+  E2E_STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
   log "e2e: harness, at most ${E2E_BUDGET}s"
   rc=0
   E2E_CONTEXT="$CLUSTER" E2E_CONFIRM_CONTEXT="$CLUSTER" E2E_IMAGE_PREFIX="$registry/gpu-platform-e2e" \

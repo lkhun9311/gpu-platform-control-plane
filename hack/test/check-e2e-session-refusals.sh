@@ -89,6 +89,13 @@ if grep -q "STUDY=e2e runs on the CPU node and buys nothing" <<<"$out"; then
 else
   bad "SERVE=yes with STUDY=e2e was not refused: $(grep -m1 FATAL <<<"$out")"
 fi
+out="$(session 200 TRAIN=ddp)"
+# TRAIN's own check refuses any STUDY first; either refusal stops the session before anything is built.
+if grep -qE "STUDY=e2e runs on the CPU node and buys nothing|TRAIN=ddp with SERVE or STUDY would buy GPUs" <<<"$out"; then
+  ok "TRAIN=ddp with STUDY=e2e is refused"
+else
+  bad "TRAIN=ddp with STUDY=e2e was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
 out="$(session 85 KEEP_UP=yes)"
 if grep -q "STUDY=e2e refuses KEEP_UP=yes" <<<"$out"; then
   ok "KEEP_UP=yes with STUDY=e2e is refused"
