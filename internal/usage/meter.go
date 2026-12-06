@@ -92,13 +92,17 @@ type streamChoice struct {
 	Index json.RawMessage `json:"index"`
 }
 
-// choiceIndex reads a choice's index: 0 when absent, and ok false when it is not a whole number.
-func choiceIndex(raw json.RawMessage) (int, bool) {
-	if len(raw) == 0 {
-		return 0, true
+// choiceIndex reads the index of a choice that finished, and ok false when it does not name one of the requested choices.
+func (m *Meter) choiceIndex(raw json.RawMessage) (int, bool) {
+	n := m.requested()
+	t := bytes.TrimSpace(raw)
+	// An absent index names choice 0 only when one choice was requested; with more it identifies nothing.
+	if len(t) == 0 {
+		return 0, n == 1
 	}
 	var i int
-	if json.Unmarshal(raw, &i) != nil {
+	// json.Unmarshal leaves an int untouched for null, so null is refused before it can read as choice 0.
+	if bytes.Equal(t, []byte("null")) || json.Unmarshal(t, &i) != nil || i < 0 || i >= n {
 		return 0, false
 	}
 	return i, true
@@ -135,6 +139,8 @@ type Meter struct {
 
 	body     []byte
 	overflow bool
+	// lastByte is the last non-space byte of a JSON body, kept even once the body is too large to buffer.
+	lastByte byte
 
 	line      []byte
 	data      []byte
@@ -199,6 +205,10 @@ func (m *Meter) Write(b []byte) {
 		m.sse = b[i] != '{'
 	}
 	if !m.sse {
+		// The last non-space byte is kept past the buffer bound, so an oversized body cut mid-object is still seen as cut.
+		if i := lastNonSpace(b); i >= 0 {
+			m.lastByte = b[i]
+		}
 		if m.overflow {
 			return
 		}
@@ -234,6 +244,15 @@ func (m *Meter) Write(b []byte) {
 func firstNonSpace(b []byte) int {
 	for i, c := range b {
 		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			return i
+		}
+	}
+	return -1
+}
+
+func lastNonSpace(b []byte) int {
+	for i := len(b) - 1; i >= 0; i-- {
+		if c := b[i]; c != ' ' && c != '\t' && c != '\r' && c != '\n' {
 			return i
 		}
 	}
@@ -303,21 +322,36 @@ func (m *Meter) dispatch() {
 		m.ended = true
 		return
 	}
-	var c streamChunk
-	if json.Unmarshal(data, &c) != nil {
-		return
+	// The ordinary chunk decodes in one pass.
+	// Only a chunk that fails it is decoded member by member, so a malformed member loses only itself.
+	var fast struct {
+		Choices []streamChoice  `json:"choices"`
+		Usage   json.RawMessage `json:"usage"`
+		Error   json.RawMessage `json:"error"`
 	}
-	if isError(c.Error) {
+	var choices []streamChoice
+	var usageRaw, errorRaw json.RawMessage
+	if json.Unmarshal(data, &fast) == nil {
+		choices, usageRaw, errorRaw = fast.Choices, fast.Usage, fast.Error
+	} else {
+		var c streamChunk
+		if json.Unmarshal(data, &c) != nil {
+			return
+		}
+		usageRaw, errorRaw = c.Usage, c.Error
+		var raws []json.RawMessage
+		_ = json.Unmarshal(c.Choices, &raws)
+		for _, raw := range raws {
+			var ch streamChoice
+			if json.Unmarshal(raw, &ch) == nil {
+				choices = append(choices, ch)
+			}
+		}
+	}
+	if isError(errorRaw) {
 		m.errored = true
 	}
-	var raws []json.RawMessage
-	// A malformed choices member loses its content and finish markers, not the chunk's error or usage.
-	_ = json.Unmarshal(c.Choices, &raws)
-	for _, raw := range raws {
-		var ch streamChoice
-		if json.Unmarshal(raw, &ch) != nil {
-			continue
-		}
+	for _, ch := range choices {
 		toolArgs := false
 		for _, tc := range ch.Delta.ToolCalls {
 			toolArgs = toolArgs || nonEmpty(tc.Function.Arguments)
@@ -325,15 +359,17 @@ func (m *Meter) dispatch() {
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
 		}
-		idx, ok := choiceIndex(ch.Index)
-		if ok && nonEmpty(ch.FinishReason) && idx >= 0 && idx < m.requested() {
+		if !nonEmpty(ch.FinishReason) {
+			continue
+		}
+		if idx, ok := m.choiceIndex(ch.Index); ok {
 			if m.finished == nil {
 				m.finished = map[int]bool{}
 			}
 			m.finished[idx] = true
 		}
 	}
-	if u := parseUsage(c.Usage); u != nil {
+	if u := parseUsage(usageRaw); u != nil {
 		// Replaced, never added.
 		// vLLM's continuous_usage_stats puts a running total on every chunk, and a final usage chunk restates the
 		// whole request, so adding them would bill the same tokens many times over.
@@ -378,7 +414,8 @@ func (m *Meter) Reading() Reading {
 		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
 	}
 	if m.overflow {
-		return Reading{Accuracy: AccuracyUnknown}
+		// Too large to parse: a body that does not end with the object's closing brace was cut.
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: m.lastByte != '}'}
 	}
 	// A body that is not valid JSON was cut before its object closed.
 	// Both members are raw, so decoding fails only on JSON that is not whole, never on a field of the wrong type.

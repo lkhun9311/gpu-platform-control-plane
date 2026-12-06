@@ -223,6 +223,32 @@ func TestMeterUnknownCountAndOutOfRangeIndex(t *testing.T) {
 	}
 }
 
+// With n=2, a finish marker whose index is null or absent names no choice, so it cannot complete choice 0.
+// Mutations that turn this red: read a null index as 0, or let an absent index name choice 0 whatever n is.
+func TestMeterUnidentifiedFinishDoesNotCompleteAChoice(t *testing.T) {
+	for _, idx := range []string{`"index":null,`, ``} {
+		var m Meter
+		m.ExpectChoices(2)
+		m.Write([]byte("data: {\"choices\":[{" + idx + "\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+		if got := m.Reading(); !got.Incomplete {
+			t.Fatalf("finish with %q and index 1, n=2: got %+v, want incomplete", idx, got)
+		}
+	}
+}
+
+// A JSON body too large to buffer is still read as cut when it does not end with its closing brace.
+// Mutation that turns this red: report an oversized body as whole whatever its last byte.
+func TestMeterOversizedJSONBodyCutIsIncomplete(t *testing.T) {
+	big := `{"choices":[{"message":{"content":"` + strings.Repeat("x", maxJSONBody) + `"}}]}`
+	if got := feed(big[:len(big)-10]); !got.Incomplete {
+		t.Fatalf("oversized body cut mid-string: got %+v, want incomplete", got)
+	}
+	if got := feed(big, "\n"); got.Incomplete {
+		t.Fatalf("oversized whole body: got %+v, want complete", got)
+	}
+}
+
 // A malformed choice index loses only that choice's finish marker; the content, the error and the usage beside it
 // are still read.
 // Mutations that turn this red: decode the index as an int with the rest of the choice, or decode the choices in one
