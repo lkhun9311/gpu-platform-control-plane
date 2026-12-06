@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+#
+# Runs hack/eks-gitops-session.sh with STUDY=holdcap against stub tools, to show its deadline covers every cell the
+# chosen study runs: six for run 3's registration, eighteen for the repeat (#783).
+#
+#   bash hack/test/check-holdcap-session-budget.sh
+#
+# The TTL check sits ahead of every cloud call, so a session is run up to it for free.
+# Every stub fails except the version queries the session records, so a session that passed the check would stop at
+# its first real call rather than reach AWS; the test tells the two apart by the check's own message.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+
+fails=0
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin"
+cat >"$work/bin/stub" <<'EOF'
+#!/usr/bin/env bash
+case "$(basename "$0") $*" in
+  "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo stub ;;
+  *) echo "stub $(basename "$0") refuses $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin/stub"
+for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
+
+# session <ttl minutes> <study id> runs the session to its TTL check and prints what it said.
+session() {
+  PATH="$work/bin:$PATH" SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 STUDY=holdcap \
+    TTL_MINUTES="$1" STUDY_ID="$2" EXDIR="$work/ex-$1-$2" timeout 60 bash hack/eks-gitops-session.sh 2>&1
+}
+
+# The repeat's 18 cells of 1,500s, with the node, plugin, readiness, setup and scale-down waits and the hour for the
+# build and destroy, need 590 minutes; run 3's six need 290.
+out="$(session 300 holdcap-product-repeat-2026-12-06)"
+if grep -q "needs TTL_MINUTES of at least 590" <<<"$out"; then
+  ok "the repeat refuses a 300-minute TTL that covers only six cells"
+else
+  bad "the repeat did not ask for 590 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 590 holdcap-product-repeat-2026-12-06)"
+if ! grep -q "needs TTL_MINUTES" <<<"$out"; then
+  ok "the repeat passes the TTL check at 590 minutes"
+else
+  bad "the repeat refused 590 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 300 holdcap-product-transfer-bound-off-2026-10-21)"
+if ! grep -q "needs TTL_MINUTES" <<<"$out"; then
+  ok "run 3's registration still fits in 300 minutes"
+else
+  bad "run 3's registration refused 300 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 600 no-such-study)"
+if grep -q "STUDY_ID=no-such-study is not a registered run" <<<"$out"; then
+  ok "an unknown study is refused before anything is bought"
+else
+  bad "an unknown study was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+
+if ((fails)); then
+  echo "$fails check(s) failed"
+  exit 1
+fi
+echo "all checks passed"

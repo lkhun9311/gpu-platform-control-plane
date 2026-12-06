@@ -38,7 +38,8 @@
 #   REGION            AWS region                                  (default ap-northeast-2)
 #   KEEP_UP           set to `yes` to skip the destroy at the end (the kill switch still fires)
 #   STUDY             set to `holdcap` to run the hold-cap product transfer study on the card instead of the one
-#                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300
+#                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300; with
+#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
@@ -182,9 +183,15 @@ STUDY="${STUDY:-}"
 MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
 case "$STUDY" in
   "") ;;
+  # STUDY_ID picks the registered run; the repeat runs its six cells three times, so the deadline covers eighteen.
   holdcap)
     SERVE=yes
-    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + 6 * 1500 + WAIT_GPU_GONE + 300))
+    HOLDCAP_STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
+    # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
+    . hack/eks-serve/holdcap-study/lib.sh || die "could not source hack/eks-serve/holdcap-study/lib.sh"
+    HOLDCAP_REPEATS="$(holdcap_repeats "$HOLDCAP_STUDY_ID")" ||
+      die "STUDY_ID=$HOLDCAP_STUDY_ID is not a registered run of the hold-cap study"
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + 6 * HOLDCAP_REPEATS * 1500 + WAIT_GPU_GONE + 300))
     ;;
   # Two engines on two cards: the `gpu` group at two nodes, bought and released by the same gates TRAIN=ddp uses,
   # because gpu_single's max_size is 1. Node join, plugin, 900 s of setup, the engines' first start outside every
@@ -1414,9 +1421,9 @@ if [[ "$SERVE" == yes ]]; then
       # whole-cluster teardown after gpu_down is covered by the watchdog's later deadline, not by this margin.
       if serve_step serve-ready; then
         log "study: holdcap, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
-        if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 \
+        if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
           hack/eks-serve/holdcap-study/run.sh >>"$EXDIR/session.log" 2>&1; then
-          ok "study: all six cells ran; $(head -1 "$EXDIR/holdcap-study/verdict.txt" 2>/dev/null || echo 'no verdict file')"
+          ok "study: all $((6 * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
         else
           bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
         fi
