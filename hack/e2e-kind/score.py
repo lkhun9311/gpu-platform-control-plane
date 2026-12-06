@@ -188,10 +188,16 @@ def check_ledger(run, ctx):
         polls = ctx[name].get("polls") or []
         if ctx[name].get("accepted") is not True or not polls or polls[-1].get("status") in (None, 401):
             return False, f"{name}: the gateway never accepted the issued key"
-    # The probes refused after the revoke are not in sent, so a row for one already failed above as a row nobody sent.
-    refused = [p["requestId"] for p in ctx["revoke"]["polls"] if p.get("status") == 401]
+    # A refused request has no tenant the gateway could trust, so its row, if one were written, could carry any tenant
+    # or none; the whole of both exports is searched, not only the workload's rows.
+    refused = [p["requestId"] for p in ctx["revoke"]["polls"] + ctx["acceptMain"]["polls"] + ctx["acceptKill"]["polls"]
+               if p.get("status") == 401]
     if not refused:
         return False, "no refused probe to check"
+    all_ids = {r.get("requestId") for r in ctx["gateway"]} | {r.get("request_id") for r in ctx["pg"]}
+    leaked = [rid for rid in refused if rid in all_ids]
+    if leaked:
+        return False, f"{len(leaked)} refused requests have ledger rows: {leaked[:3]}"
     served_fast = sum(1 for k, r in sent.values() if k in ("serve", "probe") and r.get("httpStatus", r.get("status")) == 200)
     stub = ctx["stub"].get("requestsServed")
     if stub != served_fast:

@@ -259,6 +259,16 @@ class ScoreTest(unittest.TestCase):
         f["pg-ledger.json"].append(p)
         self.assertFails(f, "ledger", "rv-4")
 
+    def test_refused_probe_row_with_no_tenant(self):
+        f = good()
+        for rid in ("rv-4", "acc-1"):
+            g, p = ledger_pair(96, rid, outcome="refused", inp=0, out=0, events=0, tenant="")
+            g["entryId"] = p["entry_id"] = "entry-" + rid
+            f["gateway-records.json"].append(g)
+            f["pg-ledger.json"].append(p)
+            f["replay.json"]["duplicates"] += 1
+            self.assertFails(f, "ledger", rid)
+
     def test_probe_recorded_completed(self):
         f = good()
         for r in f["pg-ledger.json"] + f["gateway-records.json"]:
