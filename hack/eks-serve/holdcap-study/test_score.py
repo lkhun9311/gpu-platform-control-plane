@@ -469,5 +469,12 @@ class ScoreTest(unittest.TestCase):
         self.assertVerdict("inconclusive", "engine priority")
 
 
+    def test_a_second_inference_deployment_is_invalid(self):
+        # The registration allows one InferenceDeployment, because the gateway may route the model to any of them.
+        with open(os.path.join(self.r.dir(853, "Off"), "metrics-gateway-after.prom"), "a") as f:
+            f.write('gpuaas_gateway_backend_admission_mode{mode="gateway",name="other",namespace="serve-b"} 1\n')
+        self.assertVerdict("inconclusive", "InferenceDeployment")
+
+
 if __name__ == "__main__":
     unittest.main()

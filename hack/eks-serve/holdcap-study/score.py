@@ -191,8 +191,8 @@ class Cell:
         self.samples = read_jsonl(os.path.join(self.dir, "samples.jsonl"))
         self.engine_before = read_prom(os.path.join(self.dir, "metrics-engine-before.prom"), ENGINE_SERIES)
         self.engine_after = read_prom(os.path.join(self.dir, "metrics-engine-after.prom"), ENGINE_SERIES)
-        read_prom(os.path.join(self.dir, "metrics-gateway-before.prom"), GATEWAY_SERIES)
-        read_prom(os.path.join(self.dir, "metrics-gateway-after.prom"), GATEWAY_SERIES)
+        self.gateway_reads = [read_prom(os.path.join(self.dir, f"metrics-gateway-{side}.prom"), GATEWAY_SERIES)
+                              for side in ("before", "after")]
         self.identity = read_json(os.path.join(self.dir, "identity-after.json"))
         self.manifest = read_json(os.path.join(self.dir, "manifest.json"))
         self.harness = read_text(os.path.join(run, "benchharness.sha256"))
@@ -330,6 +330,13 @@ class Cell:
         premium = [lag for tenant, lag in lags if tenant == PREMIUM]
         if sum(lag > DISPATCH_L_NS for lag in premium) > PREMIUM_OVER_L_MAX * len(premium):
             problems.append("more than 0.1% of premium requests were dispatched over 13 ms late")
+        # The registration allows one InferenceDeployment for the model, since the gateway may route it to any of them.
+        # The gateway's per-backend gauge lists every one it knows and carries no model label, so any second one counts.
+        for prom in self.gateway_reads:
+            backends = {labels for labels, _ in prom[GATEWAY_SERIES[1]]}
+            if len(backends) != 1:
+                problems.append(f"the gateway knows {len(backends)} InferenceDeployments, not the study's one")
+                break
         if self.identity != identity_start:
             problems.append("the frozen identity changed")
         return problems
