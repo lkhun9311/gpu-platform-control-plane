@@ -20,8 +20,10 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // With the fault path off, a fault it latched still holds the node: the taint stays, as the runbook keeps a faulted
@@ -41,6 +43,14 @@ func TestALatchedFaultKeepsTheNodeQuarantinedWithTheFaultPathOff(t *testing.T) {
 		t.Fatalf("phase %s, fault signal %+v beside a gpu-fault taint; want Quarantine from dcgm", nh.Status.Phase, nh.Status.FaultSignal)
 	}
 	// The phase holds still across reconciles rather than passing through Ready each time.
+	// The transition time is moved an hour back first.
+	// Two reconciles usually land in the same second, and the fake client keeps whole seconds, so without this a pass
+	// through Ready and back would leave the same value and the check below could not see it.
+	old := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+	nh.Status.LastTransitionTime = &old
+	if err := g.c.Status().Update(context.Background(), nh); err != nil {
+		t.Fatal(err)
+	}
 	before := nh.Status.LastTransitionTime
 	g.reconcile()
 	if nh, _ := g.state(); !nh.Status.LastTransitionTime.Equal(before) {
