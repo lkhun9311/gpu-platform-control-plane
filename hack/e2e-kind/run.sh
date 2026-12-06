@@ -37,7 +37,7 @@ SLOW_URI="stub://profile?tokens=600&ttft-ms=20&itl-ms=20&usage=request"
 SERVE_COUNT=${E2E_SERVE_COUNT:-60}
 SERVE_CONCURRENCY=4
 REVOKE_PROBES=20
-PROPAGATION_ROUNDS=${E2E_PROPAGATION_ROUNDS:-30}
+PROPAGATION_ROUNDS=${E2E_PROPAGATION_ROUNDS:-100}
 KILL_AFTER_EVENTS=20
 # What the gateway must call a stream whose engine died under it: started, then ended before the engine finished it.
 KILL_OUTCOME=cut_short

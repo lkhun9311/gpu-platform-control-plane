@@ -1,0 +1,34 @@
+2026-12-06T03:24:44Z	INFO	gateway	serving	{"addr": ":8080"}
+2026-12-06T03:24:44Z	INFO	gateway	cache synced; gateway ready
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "e2e", "model": "no-such-model", "request_id": "e2e-20261206T032302Z-revoke-0001"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "d5beb6af2467642cbe0cdfc57f0f8f0a"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "88e830e354356e59c944660c7ac6674f"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "1b1d67a82eca7e00822323a9719627c5"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "004441e2c247128770562291a63a7673"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "4b56c3c8ad4c6b5bd226099b66ff8461"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "93b74ab5e6487f46757a1d23708b8327"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "4d5b58edd844d9408a52f5b1344b4976"}
+2026-12-06T03:26:13Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "8f8562ae4157b7f884e149e4c68eca6f"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "349abbe9ac3dae0e53e090f667360027"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "3fde3c945dec4fa448eed08fd2798c9b"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "1acfa49eea9fd927ce390332369600a3"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "cc07ff308565c2a8953d30258a87ef00"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "a785f48b7c6088e1631406965769e98c"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "bb3865f4f7b4f11aaf172daeef8f7a05"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "3b282abfcbc2b27e24b0b5c3e45563a2"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "6f727bad7df17b3183fe02bc35de4c40"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "96808d55e59ec9b0b9fedd94df1940ed"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "599f422331e371829d350067aebfcae2"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "964aaf748974a4dd1dcd66d273c2190a"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "90373cb94fef3753d790af23dd7061d2"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "e5ff7cdd0412070ad9d0305431f916dd"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "d635c093543f512776944ae65cc1e1c8"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "22d82ba3bc44f1df1cbd5964e953e3f2"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "ab3b7cb0511335019557a6dd2415ead2"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "85a3c1194195ec4a24b3b269a5ab60ae"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "5fe5f24807f86fe88327807d7608c8b9"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "ed533fdb49b3e9f0742986180e45b3df"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "9126a33d4f9fee77c5d0df445ec094d5"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "2c5a430e42bb5a8235c381893bde3739"}
+2026-12-06T03:26:14Z	INFO	no backend for model	{"tenant": "probe", "model": "no-such-model", "request_id": "1a591dbcd136c0dc271a05c63104db51"}
+2026/12/06 03:26:15 httputil: ReverseProxy read error during body copy: unexpected EOF
