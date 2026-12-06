@@ -113,7 +113,9 @@ if [ "$rc" = 1 ] && [ "$(removes)" = 0 ] && [ "$(nodes_of mine)" = 2 ]; then ok 
 else bad "an added node: rc $rc, $(removes) removals"; fi
 
 # 10 A caller under set -e creates a free name, rather than exiting on the check that finds it free.
-reset; rc=0; (set -e; ko_create fresh "$MARK" 2>/dev/null; echo created >"$TMP/after") || rc=$?
+# A separate bash, because a subshell tested with || runs with set -e switched off and would hide the exit.
+reset; rc=0
+bash -c 'set -e; . "$1"; ko_create fresh "$2" 2>/dev/null; echo created >"$3"' _ "$REPO/hack/lib/kind-owned.sh" "$MARK" "$TMP/after" || rc=$?
 if [ "$rc" = 0 ] && [ -e "$TMP/after" ] && [ "$(nodes_of fresh)" = 1 ]; then ok "ko_create works under set -e"
 else bad "ko_create under set -e: rc $rc, after $([ -e "$TMP/after" ] && echo reached || echo not reached)"; fi
 rm -f "$TMP/after"
