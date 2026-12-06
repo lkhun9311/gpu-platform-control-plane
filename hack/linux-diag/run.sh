@@ -58,9 +58,12 @@ CREATED=()
 delete_clusters() {
   [ "${KEEP_CLUSTERS:-0}" = 1 ] && return 0
   local c
+  # A refusal for one cluster must not stop the loop under set -e, or the next cluster this run made stays up.
+  local rc=0
   for c in "${CREATED[@]}"; do
-    ko_delete "$c" "$KO_MARK.$c"
+    ko_delete "$c" "$KO_MARK.$c" || rc=1
   done
+  return $rc
 }
 trap delete_clusters EXIT
 
