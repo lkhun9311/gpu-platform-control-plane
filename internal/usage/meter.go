@@ -44,8 +44,12 @@ type Reading struct {
 	// ContentEvents is how many content events reached the client, set only when Accuracy is estimated.
 	ContentEvents int64
 	Accuracy      string
-	// Incomplete is an event stream that ended without [DONE] and without a finish_reason.
+	// Incomplete is a response that did not reach its end.
+	// For an event stream that is one without [DONE] and without a finish_reason on every choice it carried.
+	// For any other body it is one that never started or does not parse.
 	Incomplete bool
+	// EngineError is set when the engine sent an error object, as the whole body or as an event of a stream.
+	EngineError bool
 }
 
 // engineUsage is the OpenAI usage object as vLLM and SGLang send it.
@@ -76,8 +80,16 @@ type streamChunk struct {
 			} `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason *string `json:"finish_reason"`
+		Index        int     `json:"index"`
 	} `json:"choices"`
-	Usage *engineUsage `json:"usage"`
+	Usage *engineUsage    `json:"usage"`
+	Error json.RawMessage `json:"error"`
+}
+
+// isError reports whether an error member carries an error rather than being absent or null.
+func isError(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && !bytes.Equal(t, []byte("null"))
 }
 
 // Meter reads the response bytes that reached the client and finds the tokens they carried.
@@ -104,8 +116,13 @@ type Meter struct {
 
 	usage  *engineUsage
 	events int64
-	// ended is set by [DONE] or a finish_reason: the engine said the response was over.
+	// ended is set by [DONE]: the engine said the response was over.
 	ended bool
+	// choices records each choice index seen, and whether that choice has had its finish_reason.
+	// The stream also ends when every choice it carried has finished.
+	choices map[int]bool
+	// errored is set by an event that carried an error object.
+	errored bool
 }
 
 // Write feeds the meter the next bytes that reached the client.
@@ -229,6 +246,12 @@ func (m *Meter) dispatch() {
 	if json.Unmarshal(data, &c) != nil {
 		return
 	}
+	if isError(c.Error) {
+		m.errored = true
+	}
+	if m.choices == nil && len(c.Choices) > 0 {
+		m.choices = map[int]bool{}
+	}
 	for _, ch := range c.Choices {
 		toolArgs := false
 		for _, tc := range ch.Delta.ToolCalls {
@@ -237,9 +260,7 @@ func (m *Meter) dispatch() {
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
 		}
-		if nonEmpty(ch.FinishReason) {
-			m.ended = true
-		}
+		m.choices[ch.Index] = m.choices[ch.Index] || nonEmpty(ch.FinishReason)
 	}
 	if c.Usage.valid() {
 		// Replaced, never added.
@@ -252,6 +273,23 @@ func (m *Meter) dispatch() {
 
 func nonEmpty(s *string) bool { return s != nil && *s != "" }
 
+// streamEnded reports whether the engine ended the stream: [DONE], or a finish_reason on every choice it carried.
+// One choice's finish_reason is not enough with n > 1, because another choice can still be generating.
+func (m *Meter) streamEnded() bool {
+	if m.ended {
+		return true
+	}
+	if len(m.choices) == 0 {
+		return false
+	}
+	for _, finished := range m.choices {
+		if !finished {
+			return false
+		}
+	}
+	return true
+}
+
 // Reading reports what the bytes seen so far establish.
 //
 // The engine's usage object wins whenever one arrived: final when the stream ended properly or the body was whole,
@@ -261,12 +299,13 @@ func nonEmpty(s *string) bool { return s != nil && *s != "" }
 // count of tokens.
 func (m *Meter) Reading() Reading {
 	if m.sse {
-		r := Reading{Incomplete: !m.ended, Accuracy: AccuracyUnknown}
+		ended := m.streamEnded()
+		r := Reading{Incomplete: !ended, EngineError: m.errored, Accuracy: AccuracyUnknown}
 		switch {
 		case m.usage != nil:
 			r.InputTokens, r.OutputTokens = *m.usage.PromptTokens, *m.usage.CompletionTokens
 			r.Accuracy = AccuracyEnginePartial
-			if m.ended {
+			if ended {
 				r.Accuracy = AccuracyEngineFinal
 			}
 		case m.events > 0:
@@ -274,13 +313,25 @@ func (m *Meter) Reading() Reading {
 		}
 		return r
 	}
-	if !m.decided || m.overflow {
+	// A body that never started did not reach its end.
+	if !m.decided {
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
+	}
+	if m.overflow {
 		return Reading{Accuracy: AccuracyUnknown}
 	}
 	var body struct {
-		Usage *engineUsage `json:"usage"`
+		Usage *engineUsage    `json:"usage"`
+		Error json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal(m.body, &body) != nil || !body.Usage.valid() {
+	// A body that does not parse was cut before its object closed.
+	if json.Unmarshal(m.body, &body) != nil {
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
+	}
+	if isError(body.Error) {
+		return Reading{Accuracy: AccuracyUnknown, EngineError: true}
+	}
+	if !body.Usage.valid() {
 		return Reading{Accuracy: AccuracyUnknown}
 	}
 	return Reading{InputTokens: *body.Usage.PromptTokens, OutputTokens: *body.Usage.CompletionTokens, Accuracy: AccuracyEngineFinal}

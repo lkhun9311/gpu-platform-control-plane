@@ -307,7 +307,7 @@ func (u *usageTrace) finish() {
 	reading := u.meter.Reading()
 	r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents =
 		reading.Accuracy, reading.InputTokens, reading.OutputTokens, reading.ContentEvents
-	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.Incomplete)
+	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.EngineError, reading.Incomplete)
 	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
 		if c, src, ok := u.ledger.Prices.Cost(r.Model, r.InputTokens, r.OutputTokens); ok {
 			r.CostUSD, r.PriceSource = &c, src
@@ -320,11 +320,12 @@ func (u *usageTrace) finish() {
 // recordOutcome is what became of a request the gateway handed to a backend.
 // A stream's status went out before its first token, so a success status alone does not say the engine finished: a
 // stream is complete only when it reached [DONE] or a finish_reason.
-func recordOutcome(cut string, status int, incomplete bool) string {
+// An error object the engine sent under a success status is a failure, whatever followed it.
+func recordOutcome(cut string, status int, engineError, incomplete bool) string {
 	switch {
 	case cut != "":
 		return usage.OutcomeCutShort
-	case status < 200 || status >= 400:
+	case status < 200 || status >= 400, engineError:
 		return usage.OutcomeFailed
 	case incomplete:
 		return usage.OutcomeIncomplete
