@@ -216,6 +216,9 @@ def gate_word(rows, ref_ids, deltas, producer, n_expected):
         return "REMOTE TRANSFER FAILED", facts
     if not total or h is None or hb is None:
         return "NOT CONFIRMABLE", facts
+    # The external source must account for 99% of the gate's own prompt tokens, not only of what was counted.
+    if ext < 0.99 * n_expected * 4096:
+        return "NOT CONFIRMABLE", facts
     # vLLM creates the per-engine NIXL histograms at start and records nothing when a handle has no telemetry, so a short
     # count is unconfirmed, not a failure.
     if h["count"] < n_expected or hb["sum"] < n_expected * 4096 * 36864:

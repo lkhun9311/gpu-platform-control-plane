@@ -108,9 +108,11 @@ def read_stream(r, row, arm):
 def one(pool, req, sched_abs, body, stream=True):
     """Send one request and return its row; a network error or timeout is an outcome recorded on the row, not raised."""
     row = new_row(req, sched_abs)
-    c, healthy = pool.get(), False
+    c, healthy = None, False
     deadline = None
     try:
+        # A replacement connection that cannot open is this request's outcome, and the worker lives on.
+        c = pool.get()
         row["sent_abs"] = time.time()
         deadline = row["sent_abs"] + pool.timeout
 
@@ -143,6 +145,10 @@ def one(pool, req, sched_abs, body, stream=True):
             u = d.get("usage") or {}
             row["usage"] = {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens")}
             healthy = True
+        # A read that kept making progress can still end past the whole-request deadline, and that is a timeout.
+        if row["done"] and time.time() > deadline:
+            row["done"], healthy = False, False
+            raise TimeoutError("whole-request deadline passed while reading")
     except TimeoutError as e:
         row["error"], row["error_kind"] = str(e), "timeout"
     except Exception as e:  # noqa: BLE001 - every failure is a recorded outcome
@@ -151,7 +157,8 @@ def one(pool, req, sched_abs, body, stream=True):
         row["end_abs"] = time.time()
         if row["error_kind"] == "timeout":
             row["timeout_abs"] = deadline
-        pool.put(c, healthy)
+        if c is not None:
+            pool.put(c, healthy)
     return row
 
 

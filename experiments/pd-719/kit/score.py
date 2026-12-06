@@ -41,6 +41,13 @@ def load_runs(reg, run_dirs):
     """Each run's record and cells, refused if a seed repeats, is not 1 to 3, or ran under another registration."""
     runs, seen = {}, set()
     for d in run_dirs:
+        # A GPU session's runner writes outcome.txt two levels above run/results; evidence other than returned is X1.
+        outcome = os.path.join(d, "..", "..", "outcome.txt")
+        if os.path.exists(outcome):
+            with open(outcome) as f:
+                lines = f.read().split()
+            if "evidence=returned" not in lines:
+                raise SystemExit(f"{d}: the session's evidence did not come back whole ({outcome}); excluded under X1")
         rec = json.load(open(os.path.join(d, "main.json")))
         seed = rec.get("seed")
         if seed not in (1, 2, 3) or seed in seen:

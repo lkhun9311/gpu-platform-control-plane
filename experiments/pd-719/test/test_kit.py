@@ -169,6 +169,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(A.gate_word(self.rows(good), ref, self.facts(failed=1), "p", 8)[0], "REMOTE TRANSFER FAILED")
         # vLLM creates the NIXL histograms at start, so a present series with no observation is unconfirmed, not failed.
         self.assertEqual(A.gate_word(self.rows(good), ref, self.facts(count=0, nbytes=0), "p", 8)[0], "NOT CONFIRMABLE")
+        # External attribution of one prompt out of eight does not confirm the remote path for the gate.
+        self.assertEqual(A.gate_word(self.rows(good), ref, self.facts(ext=4096), "p", 8)[0], "NOT CONFIRMABLE")
         rows = self.rows(good)
         rows[0].update(status=502, error_kind="no_kv_params", error="no KV parameters")
         self.assertEqual(A.gate_word(rows, ref, self.facts(), "p", 8)[0], "REMOTE TRANSFER FAILED")
@@ -185,6 +187,74 @@ class Json(unittest.TestCase):
         import metrics as M
         d = M.jsonable({"a": float("inf"), "b": [1.0, float("-inf")], "c": {"d": 2}})
         self.assertEqual(json.loads(json.dumps(d, allow_nan=False)), {"a": "+Inf", "b": [1.0, "-Inf"], "c": {"d": 2}})
+
+
+class Score(unittest.TestCase):
+    def test_a_session_whose_evidence_did_not_return_is_refused(self):
+        import json
+        import tempfile
+        import score as S
+        reg = {"slo": {"ttft_s": 1.0}}
+        with tempfile.TemporaryDirectory() as root:
+            results = os.path.join(root, "run", "results")
+            os.makedirs(os.path.join(results, "cells"))
+            with open(os.path.join(results, "main.json"), "w") as f:
+                json.dump({"seed": 1, "registration": reg}, f)
+            with open(os.path.join(root, "outcome.txt"), "w") as f:
+                f.write("evidence=partial\ntermination=confirmed\n")
+            with self.assertRaises(SystemExit):
+                S.load_runs(reg, [results])
+            with open(os.path.join(root, "outcome.txt"), "w") as f:
+                f.write("evidence=returned\ntermination=confirmed\n")
+            self.assertEqual(list(S.load_runs(reg, [results])), [1])
+
+
+class Sender(unittest.TestCase):
+    def serve(self, handler):
+        import http.server
+        import threading
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def test_a_response_that_ends_past_the_deadline_is_a_timeout(self):
+        import http.server
+        import time
+        import sender
+
+        class Trickle(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                body = b'{"choices": [{"finish_reason": "length"}], "usage": {}}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                # Each byte arrives inside the socket timeout, and the whole body arrives after the deadline.
+                for b in body:
+                    self.wfile.write(bytes([b]))
+                    self.wfile.flush()
+                    time.sleep(0.03)
+
+            def log_message(self, *a):
+                pass
+
+        pool = sender.Pool("127.0.0.1", self.serve(Trickle), 1, 0.5)
+        row = sender.one(pool, {"rid": "r", "prompt": [1], "max_tokens": 1}, time.time(), b"{}", stream=False)
+        self.assertEqual(row["error_kind"], "timeout")
+        self.assertFalse(row["done"])
+
+    def test_a_connection_that_cannot_open_is_a_row_not_a_dead_worker(self):
+        import socket
+        import time
+        import sender
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        pool = sender.Pool("127.0.0.1", port, 0, 0.5)
+        row = sender.one(pool, {"rid": "r", "prompt": [1], "max_tokens": 1}, time.time(), b"{}", stream=False)
+        self.assertEqual(row["error_kind"], "transport")
 
 
 class Workloads(unittest.TestCase):
