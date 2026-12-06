@@ -7,7 +7,7 @@ The study page is [results/2026-12-06-e2e-control-plane](../../results/2026-12-0
 |---|---|---|
 | tenant-and-key | The Spring control API creates tenant `e2e` and issues a key | The key's SHA-256 is in the gateway's key Secret and in `api_keys`; the plaintext and its base64 occur 0 times in the Secret and in a `pg_dump` |
 | serve | 60 streamed chat completions through the Go gateway to the stub behind an operator-managed InferenceDeployment | Every stream 200 with `[DONE]` and an engine usage chunk |
-| ledger | The gateway's SQLite ledger is pulled into the control API's Postgres ledger | Each request id the client sent with an accepted key has one gateway row and one Postgres row with the same entry id, outcome and counts; completed streams carry the client's engine usage; no row nobody sent; stub served count equals the client's 200s; reconciliation matched; a full replay inserts 0 |
+| ledger | The gateway's SQLite ledger is pulled into the control API's Postgres ledger | Each request id the client sent with an accepted key has one gateway row and one Postgres row with the same entry id, outcome and counts; completed streams carry the client's engine usage; no row nobody sent; stub served count equals the client's 200s; reconciliation matched; a full replay returns every exported row as a duplicate and inserts 0 |
 | revoke | The key is revoked through the control API; `propagation.py` repeats issue and revoke 100 times on tenant `probe` | First 401 after the revoke, 20 more probes and a real stream all 401; every round refused |
 | engine-kill | The engine Pod is deleted after 20 content events of a 600-token stream | The client sees no `[DONE]`; one ledger row for it, `cut_short`, with the client's event count; the Pod is replaced and serves a stream |
 
@@ -24,8 +24,9 @@ bash hack/e2e-kind/run.sh
 
 It refuses to start below 8G of available memory or with uncommitted changes in the code it builds, creates a kind
 cluster `e2e-<UTC time>` confined to CPUs `CPUSET` (default 16-31), and deletes it on exit, including on failure.
-Records land in `hack/e2e-kind/runs/<UTC time>/`; temporary files and keys in `$E2E_WORK` (default outside the
-repository), removed on exit.
+Records land in `hack/e2e-kind/runs/<UTC time>/`; temporary files and keys in `$E2E_WORK` (default
+`${TMPDIR:-/tmp}/gpuaas-e2e`), removed on exit.
+The whole working tree must be committed, since `run.json` names only `HEAD`.
 
 ## On an existing cluster (EKS)
 

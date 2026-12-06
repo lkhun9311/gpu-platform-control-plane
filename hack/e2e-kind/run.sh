@@ -46,7 +46,7 @@ GW_PORT=$PORT_BASE
 API_PORT=$((PORT_BASE + 1))
 ADMIN=root
 REC=hack/e2e-kind/runs/$TS
-WORK=${E2E_WORK:-/home/lkhun9311/workspace/temp/e2e}/$TS
+WORK=${E2E_WORK:-${TMPDIR:-/tmp}/gpuaas-e2e}/$TS
 mkdir -p "$REC" "$WORK" || exit 1
 chmod 700 "$WORK"
 LOG=$REC/log.txt
@@ -93,15 +93,18 @@ die() {
 trap teardown EXIT
 trap 'die "interrupted"' INT TERM
 
-# forward NAME TARGET REMOTE_PORT: a kubectl port-forward on a free local port, whose URL is printed.
+# forward NS TARGET REMOTE_PORT: a kubectl port-forward on a free local port, whose URL is left in FWD_URL.
+# It must be called directly, not inside $( ): a subshell would record the process in its own copy of PF_PIDS, and
+# teardown would never stop it.
 forward() {
   local ns=$1 target=$2 rport=$3 lport
+  FWD_URL=""
   lport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
   k -n "$ns" port-forward "$target" "$lport:$rport" >>"$WORK/port-forward.log" 2>&1 &
   PF_PIDS+=($!)
   for _ in $(seq 1 50); do
     if python3 -c "import socket,sys; socket.create_connection(('127.0.0.1',$lport),1)" 2>/dev/null; then
-      echo "http://127.0.0.1:$lport"; return 0
+      FWD_URL="http://127.0.0.1:$lport"; return 0
     fi
     sleep 0.2
   done
@@ -120,8 +123,10 @@ for tool in docker kubectl jq curl python3 go; do command -v "$tool" >/dev/null 
 mem_kb=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
 log "MemAvailable ${mem_kb} kB"
 [ "$TARGET" = context ] || [ "$mem_kb" -ge $((8 * 1024 * 1024)) ] || die "MemAvailable is below 8G"
-[ -z "$(git status --porcelain -- cmd internal api config services hack/e2e-kind ':!hack/e2e-kind/runs')" ] \
-  || die "uncommitted changes under cmd, internal, api, config, services or hack/e2e-kind; the run must be of a commit"
+# The whole tree, not a list of directories: go.mod, the Dockerfiles, .dockerignore and propagation.py are build or
+# run inputs too, and run.json names only HEAD.
+[ -z "$(git status --porcelain -- . ':!hack/e2e-kind/runs')" ] \
+  || die "the working tree has uncommitted changes; the run must be of a commit"
 if [ "$TARGET" = context ]; then
   [ "${E2E_CONFIRM_CONTEXT:-}" = "$CONTEXT" ] || die "set E2E_CONFIRM_CONTEXT=$CONTEXT to run on that cluster"
   [ -n "$IMAGE_PREFIX" ] || die "an existing cluster needs E2E_IMAGE_PREFIX, a registry it can pull from"
@@ -303,8 +308,10 @@ if [ "$TARGET" = kind ]; then
   GW=http://127.0.0.1:$GW_PORT
   API=http://127.0.0.1:$API_PORT
 else
-  GW=$(forward "$NS" svc/gateway-e2e 8080) || die "gateway port-forward"
-  API=$(forward "$CNS" svc/control-api 8080) || die "control API port-forward"
+  forward "$NS" svc/gateway-e2e 8080 || die "gateway port-forward"
+  GW=$FWD_URL
+  forward "$CNS" svc/control-api 8080 || die "control API port-forward"
+  API=$FWD_URL
 fi
 for _ in $(seq 1 60); do curl -sf "$API/actuator/health/readiness" >/dev/null && break; sleep 2; done
 curl -sf "$API/actuator/health/readiness" >/dev/null || die "control API not ready"
@@ -403,7 +410,8 @@ log "replay: $(jq -c . "$REC/replay.json")"
 done_step
 
 step collect
-USAGE=$(forward "$NS" svc/gateway-usage 8081) || die "usage port-forward"
+forward "$NS" svc/gateway-usage 8081 || die "usage port-forward"
+USAGE=$FWD_URL
 python3 -I hack/e2e-kind/client.py export --usage "$USAGE" --token-file "$WORK/usage-token" \
   --out "$REC/gateway-records.json" 2>>"$LOG" | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" = 0 ] || die "gateway export"
@@ -411,7 +419,8 @@ psql_c "SELECT coalesce(json_agg(t ORDER BY t.seq), '[]') FROM (SELECT entry_id,
   status, outcome, cut_short, accuracy, input_tokens, output_tokens, content_events, cost_usd FROM usage_ledger) t" \
   > "$REC/pg-ledger.json" || die "Postgres ledger"
 psql_c "SELECT coalesce(json_agg(t), '[]') FROM (SELECT key_hash, tenant_id, status FROM api_keys) t" > "$REC/pg-api-keys.json" || die "api_keys"
-STUB=$(forward "$TENANT_NS" deploy/e2e-fast 8090) || die "stub port-forward"
+forward "$TENANT_NS" deploy/e2e-fast 8090 || die "stub port-forward"
+STUB=$FWD_URL
 curl -sS --fail --max-time 10 "$STUB/stats" > "$REC/stub-stats.json" || die "stub stats"
 k -n "$CNS" exec deploy/postgres -- pg_dump -U control_api control_api > "$WORK/pg.dump" || die "pg_dump"
 k -n "$NS" get secret gateway-api-keys -o json > "$WORK/secret-end.json" || die "Secret at the end"
