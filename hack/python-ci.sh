@@ -26,48 +26,14 @@ SUITES=(
   hack/e2e-kind
   hack/eks-serve/gpu-case
   hack/prospective-pilot
+  hack/python-ci-check
 )
 LOG=$(mktemp -d)
 fails=0
 
-# Every committed test file must run somewhere: in a suite above, or in a Makefile target that names its file or directory.
+# Every committed test file must run somewhere: in a suite above that discovers it, or in a Makefile recipe that runs it.
 # Two suites sat outside both until 2026-12-06, so their 138 tests ran nowhere and nothing said so.
-# Upstream contribution kits under docs/oss/ and oss/ are run by their own kit scripts, not here.
-unrun=()
-# An empty listing would pass this check without reading a file, so a failed or empty git ls-files fails it.
-if ! tests=$(git ls-files ':(glob)**/test_*.py') || [ -z "$tests" ]; then
-  unrun+=("(git ls-files listed no test file)")
-fi
-# Only Makefile recipe lines that run unittest count, never a comment that happens to name a path.
-recipes=$(grep -P '^\t(?!@?#).*unittest' Makefile)
-# discovered reports whether unittest discover started in suite $1 reaches file $2: every directory between them
-# must be a package, because discover does not descend into a directory without __init__.py.
-discovered() {
-  local d
-  d=$(dirname "$2")
-  while [ "$d" != "$1" ]; do
-    [ -f "$d/__init__.py" ] || return 1
-    d=$(dirname "$d")
-  done
-}
-while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  covered=0
-  for s in "${SUITES[@]}"; do
-    case $f in "$s"/*) discovered "$s" "$f" && covered=1 ;; esac
-  done
-  mod=$(basename "$f" .py)
-  if [ "$covered" = 0 ] && ! grep -qF -- "$f" <<<"$recipes" \
-    && ! grep -qE -- "cd $(dirname "$f") && .*unittest( .*)? $mod( |$)" <<<"$recipes"; then
-    unrun+=("$f")
-  fi
-done < <(grep -vE '^(docs/oss|oss)/' <<<"$tests")
-if [ "${#unrun[@]}" = 0 ]; then
-  echo "ok   every committed test file is in a suite or a make target"
-else
-  echo "FAIL test files that nothing runs: ${unrun[*]}"
-  fails=$((fails + 1))
-fi
+"$PY" -I -B hack/python-ci-check/check_tests_run.py "${SUITES[@]}" || fails=$((fails + 1))
 
 # shellcheck disable=SC2086 # RUFF may be a command with arguments.
 $RUFF --version

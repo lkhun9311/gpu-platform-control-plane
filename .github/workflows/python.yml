@@ -28,6 +28,7 @@ on:
       - hack/eks-serve/gpu-case/**
       - hack/prospective-pilot/**
       - hack/lib/prospective-pilot.sh
+      - hack/python-ci-check/**
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
@@ -57,6 +58,7 @@ on:
       - hack/eks-serve/gpu-case/**
       - hack/prospective-pilot/**
       - hack/lib/prospective-pilot.sh
+      - hack/python-ci-check/**
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
