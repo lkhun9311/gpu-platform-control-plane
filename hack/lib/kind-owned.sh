@@ -105,6 +105,11 @@ ko_delete() {
   rm -f -- "$mark"
   # kind delete would also drop the kubeconfig entries; a same-name cluster made since keeps its entries.
   if ko_listed "$name"; then return 0; fi
+  # kind create made this context current, and a current-context naming a deleted context breaks every kubectl call.
+  # Another context the caller selected since is left selected.
+  if [ "$(kubectl config ${kcfg:+--kubeconfig "$kcfg"} current-context 2>/dev/null)" = "kind-$name" ]; then
+    kubectl config ${kcfg:+--kubeconfig "$kcfg"} unset current-context >/dev/null 2>&1 || true
+  fi
   for what in context cluster user; do
     kubectl config ${kcfg:+--kubeconfig "$kcfg"} "delete-$what" "kind-$name" >/dev/null 2>&1 || true
   done
