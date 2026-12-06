@@ -35,8 +35,13 @@ STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
 OUT="$EXDIR/holdcap-study"
 # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
 . "$HERE/lib.sh"
-mkdir -p "$OUT/cells"
-refuse_used_output "$OUT/cells" || exit 1
+REPEATS="$(holdcap_repeats "$STUDY_ID")" || { echo "STUDY_ID $STUDY_ID is not a registered run of this study" >&2; exit 1; }
+# The whole study directory must be empty, so neither layout can write over the other's cells or study records.
+mkdir -p "$OUT"
+refuse_used_output "$OUT" || exit 1
+for ((rep = 1; rep <= REPEATS; rep++)); do
+  mkdir -p "$(repetition_dir "$OUT" "$rep" "$REPEATS")/cells"
+done
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
@@ -170,7 +175,7 @@ json.dump(out, sys.stdout, sort_keys=True, indent=1)
 }
 
 # ---------------------------------------------------------------------------------------------------------------
-log "study $STUDY_ID on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
+log "study $STUDY_ID, $REPEATS repetition(s) of six cells, on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
 git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
 
 # The frozen load, checked before anything is applied.
@@ -312,24 +317,34 @@ set_arm() {
   return 1
 }
 
+# Each repetition is a run directory score.py reads on its own, carrying the study-wide records it needs; with one
+# repetition that directory is the study's own, laid out as every earlier run was.
+for ((rep = 1; rep <= REPEATS; rep++)); do
+  RD="$(repetition_dir "$OUT" "$rep" "$REPEATS")"
+  [[ "$RD" == "$OUT" ]] || cp "$OUT/study-id.txt" "$OUT/identity-start.json" "$OUT/benchharness.sha256" "$RD/"
+done
+
 PREV_ENGINE_UID="$(engine_pods_json | live_one | cut -d' ' -f2)"
 CELL_NO=0
+for ((rep = 1; rep <= REPEATS; rep++)); do
+RD="$(repetition_dir "$OUT" "$rep" "$REPEATS")"
 for seed in "${SEEDS[@]}"; do
   for arm in $(order "$seed"); do
     CELL_NO=$((CELL_NO + 1))
     name="$seed-$arm"
-    D="$OUT/cells/$name"
+    CN="$(collector_name "$name" "$rep" "$REPEATS")"
+    D="$RD/cells/$name"
     if (($(date +%s) + CELL_BUDGET + TEARDOWN_RESERVE > STUDY_DEADLINE)); then
       stop "cell $name would not finish before the teardown reserve; the remaining cells are not started"
     fi
     mkdir -p "$D"
     CELL_END=$(($(date +%s) + CELL_BUDGET))
-    log "== cell $CELL_NO: $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
+    log "== cell $CELL_NO: repetition $rep of $REPEATS, $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
     meta() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); json.dump(d, open(sys.argv[2],"w"), indent=1, sort_keys=True)' "$1" "$D/cell.json"; }
     # Set once the replay is launched, from when the collector may hold rows a failure must not lose.
     REPLAY_STARTED=0
     # Recovery copies share the cell's own end, which the start rule already fits before the teardown reserve.
-    cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1"; }
+    cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1" "$CN"; }
 
     set_arm "$arm" "$PREV_ENGINE_UID" || cell_failed "no fresh engine in mode $arm within ${WAIT_ENGINE}s"
     read -r E_POD E_UID E_IP E_RESTARTS _ E_NODE <<<"$(engine_pods_json | live_one)"
@@ -358,10 +373,10 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     for w in premium contender; do
       key="$([[ $w == premium ]] && echo "$PREMIUM_KEY" || echo "$CONTENDER_KEY")"
       want="$([[ $w == premium ]] && echo 64 || echo 16)"
-      in_collector wget -qO "/study/warmup-$name-$w.out" -T 60 --header "Authorization: Bearer $key" \
+      in_collector wget -qO "/study/warmup-$CN-$w.out" -T 60 --header "Authorization: Bearer $key" \
         --header "Content-Type: application/json" --post-file "/study/warmup-$w.json" "$GW_URL/v1/chat/completions" ||
         cell_failed "the $w warm-up request failed"
-      frames="$(in_collector sh -c "grep -c '\"content\":\"[^\"]' /study/warmup-$name-$w.out; grep -c 'data: \[DONE\]' /study/warmup-$name-$w.out" | tr '\n' ' ')"
+      frames="$(in_collector sh -c "grep -c '\"content\":\"[^\"]' /study/warmup-$CN-$w.out; grep -c 'data: \[DONE\]' /study/warmup-$CN-$w.out" | tr '\n' ' ')"
       read -r n done_n <<<"$frames"
       [[ "$done_n" == 1 && "$n" -ge "$want" ]] || cell_failed "the $w warm-up did not complete in full ($frames)"
     done
@@ -375,7 +390,7 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     python3 "$HERE/derive_manifest.py" "$archived" "$D/manifest.json" --arm "$arm" --gateway-url "$GW_URL" \
       --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" --study "$STUDY_ID" ||
       cell_failed "derive manifest"
-    k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$name.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
+    k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$CN.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
 
     # Samples every 5 s until the replay returns, in the background; each is one JSON line.
     : >"$D/samples.jsonl"
@@ -412,15 +427,15 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
 
     meta "{\"cell\":\"$name\",\"outcome\":\"running\",\"startedUnixNanos\":$(date +%s%N),\"enginePodUID\":\"$E_UID\",\"engineNode\":\"$E_NODE\",\"engineNonDefaultArgs\":$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$args")}"
     REPLAY_STARTED=1
-    in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
-      --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
-      --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||
+    in_collector sh -c "cd /study && rm -f replay-$CN.rc && (nohup ./benchharness replay --manifest manifest-$CN.json --require-provenance \
+      --request-id-prefix study-$CN --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
+      --raw-out raw-$CN.jsonl >replay-$CN.log 2>&1; echo \$? >replay-$CN.rc) >/dev/null 2>&1 &" ||
       { touch "$D/.stop-sampling"; wait "$SAMPLER"; cell_failed "could not start the replay"; }
     # The replay may run until 300 s before the cell's end, which leaves the drain and the export their time.
     rc=""
     while (($(date +%s) < CELL_END - 300)); do
       sleep 10
-      rc="$(in_collector cat "/study/replay-$name.rc" 2>/dev/null || true)"
+      rc="$(in_collector cat "/study/replay-$CN.rc" 2>/dev/null || true)"
       [[ -n "$rc" ]] && break
     done
     touch "$D/.stop-sampling"
@@ -430,8 +445,8 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     engine_idle "$E_IP" 120 || log "cell $name: the engine was not idle 120 s after the replay; the after metrics are read anyway"
     metrics_of "$E_IP:8000" >"$D/metrics-engine-after.prom" || cell_failed "engine metrics after"
     metrics_of "$GW_IP:8081" >"$D/metrics-gateway-after.prom" || cell_failed "gateway metrics after"
-    export_replay_files "$name" "$D" "$CELL_END" || cell_failed "copy the replay files off the collector"
-    [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] || cell_failed "the copied raw rows differ from the collector's"
+    export_replay_files "$CN" "$D" "$CELL_END" || cell_failed "copy the replay files off the collector"
+    [[ "$(in_collector sha256sum "/study/raw-$CN.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] || cell_failed "the copied raw rows differ from the collector's"
     identity "$E_NODE" >"$D/identity-after.json" || cell_failed "identity after"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' "$D/cell.json" "$(date +%s%N)"
     (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom manifest.json identity-after.json cell.json >SHA256SUMS)
@@ -441,16 +456,24 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     fi
   done
 done
+done
 
-log "all six cells complete; scoring"
+log "all $CELL_NO cells complete; scoring each repetition on its own"
 # score.py exits 0 for "observed on these traces" and 1 for "not met" or "inconclusive": both are verdicts, and the
 # run that produced them succeeded. Anything else, or no verdict line, means the evidence could not be scored.
-set +e
-python3 "$HERE/score.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err"
-rc=$?
-set -e
-cat "$OUT/verdict.txt" | tee -a "$OUT/run.log"
-if [[ "$rc" != 0 && "$rc" != 1 ]] || ! head -1 "$OUT/verdict.txt" | grep -q '^verdict: '; then
-  stop "the scorer exited $rc without a verdict; see score.err"
-fi
+# Each repetition gets its own verdict and report; verdicts.txt lists them side by side and never combines them.
+: >"$OUT/verdicts.txt"
+for ((rep = 1; rep <= REPEATS; rep++)); do
+  RD="$(repetition_dir "$OUT" "$rep" "$REPEATS")"
+  set +e
+  python3 "$HERE/score.py" "$RD" >"$RD/verdict.txt" 2>"$RD/score.err"
+  rc=$?
+  set -e
+  tee -a "$OUT/run.log" <"$RD/verdict.txt"
+  if [[ "$rc" != 0 && "$rc" != 1 ]] || ! head -1 "$RD/verdict.txt" | grep -q '^verdict: '; then
+    stop "the scorer exited $rc without a verdict for repetition $rep; see $RD/score.err"
+  fi
+  printf 'repetition %s: %s\n' "$rep" "$(head -1 "$RD/verdict.txt")" >>"$OUT/verdicts.txt"
+  python3 "$HERE/report.py" "$RD" >"$RD/report.txt" 2>>"$RD/score.err" || log "repetition $rep: the contender report failed; see score.err"
+done
 exit 0

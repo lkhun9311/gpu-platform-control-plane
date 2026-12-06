@@ -195,7 +195,7 @@ var _ = Describe("the study registry", func() {
 // they must be the same.
 // Mutation that turns this red: change any field of a later run's entry.
 var _ = Describe("the hold-cap product study's later runs", func() {
-	for _, id := range []string{StudyHoldCapProductTransferR2, StudyHoldCapProductTransferBoundOff} {
+	for _, id := range []string{StudyHoldCapProductTransferR2, StudyHoldCapProductTransferBoundOff, StudyHoldCapProductRepeat} {
 		It(id+" is registered exactly like the first run but for its ID", func() {
 			first, ok := LookupStudy(StudyHoldCapProductTransfer)
 			Expect(ok).To(BeTrue())
@@ -203,6 +203,10 @@ var _ = Describe("the hold-cap product study's later runs", func() {
 			Expect(ok).To(BeTrue())
 			Expect(again.ID).NotTo(Equal(first.ID))
 			again.ID = first.ID
+			// A study registered after the output-count contract must name it, and the repeat names the frame rule
+			// every earlier run was scored under, which the first run leaves unset to mean the same thing.
+			Expect(again.OutputCountRule()).To(Equal(OutputCountContentFrames))
+			again.OutputCount = first.OutputCount
 			Expect(again).To(Equal(first))
 		})
 	}

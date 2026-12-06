@@ -23,7 +23,9 @@ STUDY = "holdcap-product-transfer-2026-10-15"
 # run predates that file and is read as STUDY. Rules are identical across them but for the rows' stamp and, in the
 # bound-Off run, the priority Off is expected to carry.
 BOUND_OFF = "holdcap-product-transfer-bound-off-2026-10-21"
-STUDIES = (STUDY, "holdcap-product-transfer-r2-2026-10-15", BOUND_OFF)
+# The repeat runs run 3's registration three times in one session; each repetition is a run directory of its own.
+REPEAT = "holdcap-product-repeat-2026-12-06"
+STUDIES = (STUDY, "holdcap-product-transfer-r2-2026-10-15", BOUND_OFF, REPEAT)
 SEEDS = (851, 852, 853)
 ARMS = ("Off", "HoldCap")
 PREMIUM, CONTENDER = "premium-1", "standard-noisy"
@@ -56,7 +58,8 @@ ADMISSION_REASONS = {"Off": {PREMIUM: {"admission_off"}, CONTENDER: {"admission_
 PRIORITY = {"Off": {PREMIUM: "", CONTENDER: ""}, "HoldCap": {PREMIUM: "0", CONTENDER: "1"}}
 # After #365 the gateway binds the tier on a rendered engine in Off too, so the bound-Off run's Off carries the same
 # priorities as HoldCap; the first two runs measured the Off that bound nothing.
-PRIORITY_BY_STUDY = {BOUND_OFF: {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTENDER: "1"}}}
+BOUND = {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTENDER: "1"}}
+PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND}
 
 
 def expected_priority(study: str, arm: str, tenant: str) -> str:

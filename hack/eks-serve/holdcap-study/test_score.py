@@ -260,10 +260,10 @@ class ScoreTest(unittest.TestCase):
         self.assertVerdict("inconclusive", "not a registered run")
 
     # The bound-Off run: its Off binds the tier as HoldCap does (#365), so unbound Off rows are now the wrong treatment.
-    def bound_off(self, bind_off):
-        self.restamp(score.BOUND_OFF)
+    def bound_off(self, bind_off, study=score.BOUND_OFF):
+        self.restamp(study)
         with open(os.path.join(self.r.run, "study-id.txt"), "w") as f:
-            f.write(score.BOUND_OFF + "\n")
+            f.write(study + "\n")
         if bind_off:
             for seed in score.SEEDS:
                 self.r.edit_rows(seed, "Off", lambda r: r.update(enginePriority="0" if r["tenant"] == score.PREMIUM else "1"))
@@ -495,6 +495,17 @@ class ScoreTest(unittest.TestCase):
         with open(os.path.join(self.r.dir(851, "Off"), "SHA256SUMS"), "a") as f:
             f.write("deadbeef\n")
         self.assertVerdict("inconclusive", "SHA256SUMS", resum=False)
+
+
+    # The repeat (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md) is run 3's registration, bound Off included.
+    def test_a_repetition_of_the_repeat_passes_with_its_off_bound(self):
+        self.bound_off(bind_off=True, study="holdcap-product-repeat-2026-12-06")
+        verdict, lines = self.r.score()
+        self.assertEqual(verdict, "observed on these traces", lines)
+
+    def test_a_repetition_of_the_repeat_refuses_an_unbound_off(self):
+        self.bound_off(bind_off=False, study="holdcap-product-repeat-2026-12-06")
+        self.assertVerdict("inconclusive", "engine priority")
 
 
 if __name__ == "__main__":

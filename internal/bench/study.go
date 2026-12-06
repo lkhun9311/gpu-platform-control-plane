@@ -415,6 +415,11 @@ const (
 	// Its own ID because the Off it compares against is a different treatment from the first two runs'.
 	StudyHoldCapProductTransferBoundOff = "holdcap-product-transfer-bound-off-2026-10-21"
 
+	// StudyHoldCapProductRepeat is run 3's registration repeated three times on one card in one session, each
+	// repetition scored on its own, docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md.
+	// Its own ID so its rows cannot be pooled with run 3's or with each other's under one stamp.
+	StudyHoldCapProductRepeat = "holdcap-product-repeat-2026-12-06"
+
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
 	// "v26".
@@ -981,6 +986,28 @@ var studies = map[string]Study{
 		ID:       StudyHoldCapProductTransfer,
 		Arms:     []string{"Off", "HoldCap"},
 		Arrivals: ArrivalsIndependent,
+		Frozen: &FrozenTuple{
+			PremiumPromptChars:    200,
+			ContenderPromptChars:  40000,
+			TimeoutMs:             30000,
+			PremiumOutputTokens:   64,
+			ContenderOutputTokens: 16,
+		},
+		MinRepetitions:         3,
+		FixesOutputAtCap:       true,
+		RecordsReplayTiming:    true,
+		TracesVaryByRepetition: true,
+		SenderPoolSize:         600,
+		FrozenExactTokens:      map[int]int{200: 68, 40000: 7695},
+	},
+	// Identical to the first run's registration in everything but its ID.
+	StudyHoldCapProductRepeat: {
+		ID:       StudyHoldCapProductRepeat,
+		Arms:     []string{"Off", "HoldCap"},
+		Arrivals: ArrivalsIndependent,
+		// The frame rule run 3 was scored under, named because a new study must name its contract.
+		// It is a repeat, so it is counted as run 3 was, not by the engine's token count.
+		OutputCount: OutputCountContentFrames,
 		Frozen: &FrozenTuple{
 			PremiumPromptChars:    200,
 			ContenderPromptChars:  40000,
