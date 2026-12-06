@@ -38,7 +38,7 @@ class Run:
         self.dir = tempfile.mkdtemp()
         atexit.register(shutil.rmtree, self.dir, True)
 
-    def cell(self, name, arm, rows=None, stub=(), probes=(), mode="FailClose"):
+    def cell(self, name, arm, rows=None, stub=(), probes=(), mode="FailClose", stats=True):
         d = os.path.join(self.dir, "cells", name)
         os.makedirs(d)
         with open(os.path.join(d, "cell.json"), "w") as f:
@@ -52,6 +52,9 @@ class Run:
         if probes:
             with open(os.path.join(d, "probes.jsonl"), "w") as f:
                 f.writelines(json.dumps(p) + "\n" for p in probes)
+        if stats and rows is not None:
+            with open(os.path.join(d, "stats.jsonl"), "w") as f:
+                f.write(json.dumps({"t": 1, "node": "w", "stats": []}) + "\n")
 
     def score(self):
         buf = io.StringIO()
@@ -69,12 +72,15 @@ def clean_probes(name, arm, fail_open=False):
               {"probe": "header", "id": f"{pre}-hdr-out-1", "injected": score.NOT_IN_POOL, "code": "200", "done": "1"}]
     lines = [line(f"{pre}-hdr-out-1", A, dest(A))]
     if arm != "A":
-        probes += [{"probe": "epp-down", "id": f"{pre}-eppdown-1", "code": "503", "done": "0"},
-                   {"probe": "epp-recover", "recovered": "1", "ms": "900", "lastId": f"{pre}-epprecover-3"}]
+        probes += [{"probe": "epp-gone", "gone": "1", "pods": "0", "endpoints": "0"},
+                   {"probe": "epp-down", "id": f"{pre}-eppdown-1", "code": "503", "done": "0"},
+                   {"probe": "epp-recover", "recovered": "1", "rolloutComplete": "1", "rollout": "1", "ready": "1",
+                    "endpoints": "1", "ms": "900", "lastId": f"{pre}-epprecover-3"}]
         lines.append(line(f"{pre}-epprecover-3", A, [A]))
     if not fail_open:
         probes += [{"probe": "recreate", "oldIp": "10.244.1.7", "newIp": "10.244.1.9", "deletedAtNs": "5"},
                    {"probe": "old-pod-log", "pod": "qwen-b-1", "deleted": "1", "followerExit": "0"},
+                   {"probe": "churn", "id": f"{pre}-churn-1", "code": "200", "done": "1"},
                    {"probe": "after-recreate", "id": f"{pre}-after-1", "code": "200", "done": "1"},
                    {"probe": "cancel", "id": f"{pre}-cancel", "code": "200", "inflightAfter": "0", "msToIdle": "300"},
                    {"probe": "long-stream", "id": f"{pre}-long", "code": "200", "done": "1", "secs": "61"}]
@@ -285,6 +291,95 @@ class ScoreTest(unittest.TestCase):
         rc, out = run.score()
         self.assertEqual(rc, 1)
         self.assertEqual(out["cells"]["C"]["routing"]["verdict"], "unverifiable")
+
+    def _cell_x(self, run, edit, arm="B", mode="FailClose"):
+        """Adds a cell X built from clean_probes, with edit applied to its probe records."""
+        p, ls = clean_probes("X", arm, fail_open=mode == "FailOpen")
+        run.cell("X", arm, None, ls, edit(p), mode=mode)
+
+    def test_epp_still_present_after_stop_fails_the_cell(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: [dict(q, gone="0", pods="1") if q["probe"] == "epp-gone" else q for q in p])
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["X"]["probes"]["eppGone"]["verdict"], "fail")
+
+    def test_epp_gone_probe_missing_is_not_a_pass(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: [q for q in p if q["probe"] != "epp-gone"])
+        _, out = run.score()
+        self.assertEqual(out["cells"]["X"]["probes"]["eppGone"]["verdict"], "unverifiable")
+
+    def test_recovery_without_a_complete_rollout_fails(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: [dict(q, rolloutComplete="0") if q["probe"] == "epp-recover" else q for q in p])
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["X"]["probes"]["eppRecovery"]["verdict"], "fail")
+
+    def test_an_exec_failure_aborts_the_cell_and_is_not_a_service_failure(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: p + [{"probe": "churn", "id": "probe-X-churn-2", "code": "infra", "done": "0"}])
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        cell = out["cells"]["X"]
+        self.assertEqual(cell["evidence"]["verdict"], "incomplete")
+        self.assertEqual(cell["evidence"]["infraFailureRecords"], 1)
+        for name, r in cell["probes"].items():
+            self.assertEqual(r["verdict"], "incomplete", name)
+
+    def test_an_exec_failure_on_the_isolation_probe_is_not_a_refused_target(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: [dict(q, outside="infra") if q["probe"] == "isolation" else q for q in p])
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["X"]["probes"]["isolation"]["verdict"], "incomplete")
+
+    def test_missing_stats_make_the_cell_incomplete(self):
+        run = Run()
+        good_replays(run)
+        os.remove(os.path.join(run.dir, "cells", "B", "stats.jsonl"))
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["B"]["evidence"]["verdict"], "incomplete")
+        self.assertIn("stats.jsonl is missing or empty", out["cells"]["B"]["evidence"]["missing"])
+
+    def test_empty_stats_make_the_cell_incomplete(self):
+        run = Run()
+        good_replays(run)
+        with open(os.path.join(run.dir, "cells", "B", "stats.jsonl"), "w"):
+            pass
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["B"]["evidence"]["verdict"], "incomplete")
+
+    def test_no_request_after_the_replacement_is_incomplete_not_a_pass(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: [q for q in p if q["probe"] != "after-recreate"], arm="A")
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["X"]["probes"]["endpointRecreate"]["verdict"], "incomplete")
+
+    def test_a_log_that_could_not_be_saved_makes_the_cell_incomplete(self):
+        run = Run()
+        good_replays(run)
+        with open(os.path.join(run.dir, "cells", "B", "log-save-failures"), "w") as f:
+            f.write("stub-qwen-b\n")
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["B"]["evidence"]["verdict"], "incomplete")
+
+    def test_a_complete_cell_reports_complete_evidence(self):
+        run = Run()
+        good_replays(run)
+        _, out = run.score()
+        self.assertEqual(out["cells"]["B"]["evidence"], {"verdict": "pass"})
 
     def test_nearest_rank(self):
         self.assertEqual(score.pct([1, 2, 3, 4], 50), 2)
