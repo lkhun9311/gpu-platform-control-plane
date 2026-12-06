@@ -16,11 +16,14 @@ ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/bin"
+mkdir -p "$work/bin" "$work/home"
 cat >"$work/bin/stub" <<'EOF'
 #!/usr/bin/env bash
 case "$(basename "$0") $*" in
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo stub ;;
+  # The credential's expiry, STUB_CRED_MINUTES from now; the default outlives any session here.
+  "aws configure export-credentials"*)
+    printf '{"Version": 1, "Expiration": "%s"}\n' "$(date -u -d "+${STUB_CRED_MINUTES:-900} minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
   *) echo "stub $(basename "$0") refuses $*" >&2; exit 1 ;;
 esac
 EOF
@@ -28,9 +31,11 @@ chmod +x "$work/bin/stub"
 for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
 
 # session <ttl minutes> <study id> runs the session to its TTL check and prints what it said.
+# HOME is a scratch directory because the session puts ~/.local/bin ahead of PATH, where the real aws may live.
 session() {
-  PATH="$work/bin:$PATH" SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 STUDY=holdcap \
-    TTL_MINUTES="$1" STUDY_ID="$2" EXDIR="$work/ex-$1-$2" timeout 60 bash hack/eks-gitops-session.sh 2>&1
+  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES="${STUB_CRED_MINUTES:-900}" SESSION_CONFIRM=yes \
+    AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 STUDY=holdcap TTL_MINUTES="$1" STUDY_ID="$2" EXDIR="$work/ex-$1-$2" \
+    timeout 60 bash hack/eks-gitops-session.sh 2>&1
 }
 
 # The repeat's 18 cells of 1,500s, with the node, plugin, readiness, setup and scale-down waits and the hour for the
@@ -58,6 +63,20 @@ if grep -q "STUDY_ID=no-such-study is not a registered run" <<<"$out"; then
   ok "an unknown study is refused before anything is bought"
 else
   bad "an unknown study was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+
+# The watchdog destroys the cluster with this machine's credential, so the study refuses one that expires first.
+out="$(STUB_CRED_MINUTES=300 session 590 holdcap-product-repeat-2026-12-06)"
+if grep -q "FATAL: STUDY=holdcap: the credential expires in" <<<"$out"; then
+  ok "a credential that expires before the watchdog's destroy is refused"
+else
+  bad "a 300-minute credential was accepted for a 590-minute session: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(STUB_CRED_MINUTES=700 session 590 holdcap-product-repeat-2026-12-06)"
+if ! grep -q "FATAL: STUDY=holdcap" <<<"$out"; then
+  ok "a credential outliving the session and the destroy is accepted"
+else
+  bad "a 700-minute credential was refused for a 590-minute session: $(grep -m1 FATAL <<<"$out")"
 fi
 
 if ((fails)); then
