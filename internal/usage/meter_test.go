@@ -98,14 +98,61 @@ func TestMeterJSONBody(t *testing.T) {
 // Mutation that turns this red: drop the MaxTokens bound from valid.
 func TestMeterNoUsage(t *testing.T) {
 	for _, body := range []string{
-		`{"error":{"message":"no"}}`,
+		`{"choices":[{"message":{"content":"hi"}}]}`,
 		`{"usage":{"completion_tokens":3}}`,
 		`{"usage":{"prompt_tokens":1000000000000000,"completion_tokens":1}}`,
-		"",
 	} {
 		if got := feed(body); got != (Reading{Accuracy: AccuracyUnknown}) {
 			t.Fatalf("%q: got %+v, want unknown", body, got)
 		}
+	}
+}
+
+// A response with no body, or a JSON body cut inside its object, did not reach its end.
+// Mutation that turns this red: report an undecided or unparseable body as whole.
+func TestMeterEmptyOrCutJSONBodyIsIncomplete(t *testing.T) {
+	for _, body := range []string{"", "   \n", `{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tok`} {
+		if got := feed(body); got != (Reading{Accuracy: AccuracyUnknown, Incomplete: true}) {
+			t.Fatalf("%q: got %+v, want unknown and incomplete", body, got)
+		}
+	}
+}
+
+// An error object from the engine is an error, whether it is the whole JSON body or one event of a stream that then
+// sends [DONE].
+// Mutation that turns this red: ignore the error member when decoding a chunk or a body.
+func TestMeterEngineErrorIsRead(t *testing.T) {
+	cases := map[string][]string{
+		"json body": {`{"error":{"message":"no","code":500}}`},
+		"stream":    {contentFrame, "data: {\"error\":{\"message\":\"engine died\"}}\n\n", "data: [DONE]\n\n"},
+	}
+	for name, chunks := range cases {
+		if got := feed(chunks...); !got.EngineError {
+			t.Fatalf("%s: got %+v, want EngineError", name, got)
+		}
+	}
+	// A null error member, which some engines send on every chunk, is not an error.
+	got := feed("data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n")
+	if got.EngineError || got.Incomplete {
+		t.Fatalf("null error member: got %+v", got)
+	}
+}
+
+// With several choices, one choice's finish_reason does not end the stream while another is still generating.
+// Mutation that turns this red: end the stream on any choice's finish_reason.
+func TestMeterMultiChoiceEndsWhenEveryChoiceFinished(t *testing.T) {
+	d0 := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n"
+	d1 := "data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"b\"}}]}\n\n"
+	f0 := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	f1 := "data: {\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
+	u := "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n"
+	cut := feed(d0, d1, f0, u)
+	if !cut.Incomplete || cut.Accuracy != AccuracyEnginePartial {
+		t.Fatalf("cut after one of two choices finished: got %+v, want incomplete and engine_partial", cut)
+	}
+	whole := feed(d0, d1, f0, f1, u)
+	if whole.Incomplete || whole.Accuracy != AccuracyEngineFinal {
+		t.Fatalf("both choices finished: got %+v, want complete and engine_final", whole)
 	}
 }
 
