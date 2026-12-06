@@ -13,6 +13,8 @@
 
 # KO_RUN_ID tells this run's marker from an earlier run's left in a reused directory.
 KO_RUN_ID=${KO_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM}
+# KO_MARK is where a caller with one cluster keeps its marker; the run ID in the path keeps runs apart.
+KO_MARK=${KO_MARK:-${TMPDIR:-/tmp}/kind-owned-$KO_RUN_ID}
 
 # ko_listed NAME: 0 when kind lists NAME, 1 when it lists clusters and not NAME, 2 when the list cannot be read.
 ko_listed() {
@@ -35,10 +37,10 @@ ko_nodes() {
 # It returns 3 when NAME already exists, 2 when the clusters cannot be listed, and 1 when create failed.
 # A failed create leaves its nodes up, because kind's own cleanup deletes by name and a racing run may own that name.
 ko_create() {
-  local name=$1 mark=$2 rc ids
+  local name=$1 mark=$2 rc=0
   shift 2
-  ko_listed "$name"
-  rc=$?
+  # Caught rather than tested, so a caller under set -e does not exit on the 1 that means the name is free.
+  ko_listed "$name" || rc=$?
   case $rc in
     0) echo "kind-owned: refusing: a kind cluster named $name already exists and this run did not create it" >&2; return 3 ;;
     2) return 2 ;;
@@ -48,11 +50,19 @@ ko_create() {
     echo "kind-owned: kind create $name failed; any node it left is not removed by name: $(ko_nodes "$name" | tr '\n' ' ')" >&2
     return 1
   }
+  ko_record "$name" "$mark"
+}
+
+# ko_record NAME MARK: records the nodes now labelled NAME as this run's.
+# Only a caller that saw NAME absent and then had NAME created by a command it ran itself may call it, as when the
+# create happens inside a script this run executes rather than through ko_create.
+ko_record() {
+  local name=$1 mark=$2 ids
+  local -a idlist
   if ! ids=$(ko_nodes "$name") || [ -z "$ids" ]; then
-    echo "kind-owned: kind create $name succeeded but docker lists no node labelled with it" >&2
+    echo "kind-owned: docker lists no node labelled $name, so there is nothing to record" >&2
     return 1
   fi
-  local -a idlist
   mapfile -t idlist <<<"$ids"
   if ! { printf 'run=%s\nname=%s\n' "$KO_RUN_ID" "$name"; printf 'node=%s\n' "${idlist[@]}"; } >"$mark"; then
     echo "kind-owned: could not write the ownership marker $mark" >&2
@@ -80,11 +90,13 @@ ko_delete() {
     echo "kind-owned: refusing to delete $name: docker could not list its nodes" >&2
     return 1
   }
-  if [ "$now" != "$want" ]; then
+  # A node this run created may already be gone, as when a caller removed its workers first.
+  # A node it did not create, under this name, means the name is someone else's now.
+  if [ -n "$(comm -23 <(printf '%s\n' "$now" | sed '/^$/d') <(printf '%s\n' "$want"))" ]; then
     echo "kind-owned: refusing to delete $name: its nodes are now [$(tr '\n' ' ' <<<"$now")], this run created [$(tr '\n' ' ' <<<"$want")]" >&2
     return 1
   fi
-  for id in $want; do
+  for id in $now; do
     docker rm -f -v "$id" >&2 || {
       echo "kind-owned: could not remove node $id of $name" >&2
       return 1
@@ -97,4 +109,20 @@ ko_delete() {
     kubectl config ${kcfg:+--kubeconfig "$kcfg"} "delete-$what" "kind-$name" >/dev/null 2>&1 || true
   done
   return 0
+}
+
+# ko_rm_node NAME MARK CONTAINER: removes one node of NAME by its container ID, only when MARK records that ID.
+# It is for a caller that takes nodes down one at a time before ko_delete removes the rest.
+ko_rm_node() {
+  local name=$1 mark=$2 container=$3 id
+  if [ ! -f "$mark" ] || [ "$(sed -n 's/^run=//p' "$mark")" != "$KO_RUN_ID" ] || [ "$(sed -n 's/^name=//p' "$mark")" != "$name" ]; then
+    echo "kind-owned: not removing $container: no marker of this run for $name in $mark" >&2
+    return 1
+  fi
+  id=$(docker inspect -f '{{.Id}}' "$container") || return 1
+  if ! grep -qx "node=$id" "$mark"; then
+    echo "kind-owned: refusing to remove $container: its container $id is not one this run created for $name" >&2
+    return 1
+  fi
+  docker rm -f -v "$id" >&2
 }
