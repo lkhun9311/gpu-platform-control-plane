@@ -21,7 +21,7 @@ The scorer now refuses evidence it used to accept without proof, each with a fix
 - a sample whose status is for an older generation, and an identity record that names no node or Pods;
 - a cell file that does not match its `SHA256SUMS`, and a sender record that is not the harness the run built, aimed at the manifest's gateway with the registered model and connection reuse;
 - a HoldCap cap other than exactly 384 (a substring match took 3840 for it), an Off engine with any cap, and a priority checked only on successful rows instead of every answered one;
-- a gateway that knows more than the study's one `InferenceDeployment`;
+- a second `InferenceDeployment` in `serve-a`, where the study tenants' policies route;
 - a wrong cell order or an extra attempt that used to outrank a refusal the registration counts first.
 
 The runner now refuses an output directory an earlier attempt used, copies a failed cell's rows off the collector before the teardown deletes it, and stops on the same full identity the scorer compares.
