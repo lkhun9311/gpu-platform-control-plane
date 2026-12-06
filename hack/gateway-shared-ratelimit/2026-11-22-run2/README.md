@@ -81,7 +81,7 @@ Run 1's 11 ms streams almost never were.
 
 Redis scaled to 0 at 10.01 s and was ready again at 20.82, 21.69 and 20.78 s.
 
-- No request failed; during the outage 43, 47 and 43 were admitted against `3 x (5 + outage)` = 47.4, 50.0 and 47.3 for three independent buckets, as in run 1.
+- No request failed; during the outage 43, 47 and 43 were admitted against `3 x (5 + outage)` = 47.4, 50.1 and 47.3 for three independent buckets, as in run 1.
 - **Streams in flight: 3, 4 and 4 were open when Redis stopped, and all completed with `[DONE]`.** The limiter decides before the proxy starts, so a stream already admitted does not touch Redis again.
 - In rep 1 two requests sent at 10.6 and 10.7 s had a first token at 107 and 106 ms instead of about 6 ms: the Redis call waited out its deadline before falling back to the local bucket. Reps 2 and 3 show no such request.
 
