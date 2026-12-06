@@ -156,6 +156,7 @@ A card's DCGM fields carry a fault under the operator's own policy (`internal/gp
 2. Decide whether the card is to be repaired or the fault accepted.
    A GPU reset or driver reload that leaves every fault field at zero releases the latch on the next fresh scrape.
    To accept the fault instead, write the fingerprint from the NodeHealth's `gpufault.platform.lkhun9311.github.io/fingerprint` annotation into `gpufault.platform.lkhun9311.github.io/acknowledged`; a different fault later will not match it.
+   The acknowledgement stays until someone removes it, so the same fault coming back after a reset is silenced too; remove it once the card is repaired, as the [runbook](runbook/OPERATOR_RUNBOOK.md) says.
 3. Do not read a resolved alert as a recovered node.
    The Xid field holds the last Xid only, so an application Xid after a fatal one resolves this alert while the operator, which latches, keeps the taint.
 
