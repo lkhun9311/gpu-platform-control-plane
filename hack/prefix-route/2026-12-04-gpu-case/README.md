@@ -1,6 +1,9 @@
 # Prefix routing, Triton against vLLM, and Open WebUI on EKS: plan, registration and cost
 
-**Current plan, 2026-12-05.** Approved to run on Spot only within $25; worst case about $19.3 at `TTL_MINUTES=355` (section 7).
+**Ran 2026-12-06 (section 8):** routing P1, P2 and P4 held in both blocks and P3 in `shared-942`, but the verdict is incomplete because a sampler defect left gaps in one cell; Open WebUI passed 23 of 23; Triton failed at startup, so no Triton numbers exist.
+Evidence: [`../2026-12-06-gpu-case/`](../2026-12-06-gpu-case/README.md).
+
+**Plan, 2026-12-05.** Approved to run on Spot only within $25; worst case about $19.3 at `TTL_MINUTES=355` (section 7).
 The registration in force is section 2 as amended by the "Amended after codex's" paragraphs in section 6 and by section 7; the stop recorded below was the state on 2026-12-04 and is kept as history.
 Pre-registered routing predictions, P1 to P5, are judged by `hack/eks-serve/gpu-case/score_routing.py`:
 - P1: PrefixAffinity's prefix-cache hit ratio exceeds LeastQueue's by at least 0.2.
@@ -189,3 +192,23 @@ What changed for Spot, before any purchase:
 - After the case, any GPU instance that ended with `Server.SpotInstanceTermination` is recorded in `gpu-case/spot-interruptions.txt` and the run is reported incomplete.
 
 Worst case at `TTL_MINUTES=355`: two g5.xlarge for the 295-minute GPU deadline at the $0.80 ceiling, $7.87; the cluster for 355 minutes, $1.54; NAT data, $9.85. **About $19.3**, under the $25 cap. At the listed $0.6442 the cards are $6.33.
+
+## 8. 2026-12-06: the run
+
+Bought with `TTL_MINUTES=355` from `main` at `1398dcdb`; evidence and the full account in [`../2026-12-06-gpu-case/README.md`](../2026-12-06-gpu-case/README.md).
+
+| prediction | `shared-941` | `shared-942` |
+|---|---|---|
+| P1 hit ratio, PrefixAffinity against LeastQueue | PASS 0.8201 against 0.5576 | PASS 0.8191 against 0.5310 |
+| P2 TTFT p99 without compulsory misses | PASS 1005.3 against 2015.7 ms | PASS 1115.0 against 1840.9 ms |
+| P3 tail set by cold misses | not registered | PASS 5 of 5 in both arms |
+| P4 goodput | PASS 0.809 against 0.796 req/s | PASS 0.789 against 0.781 req/s |
+| P5 full p99, not judged | 1315.7 against 2039.4 ms | 3150.6 against 3153.6 ms |
+
+- **Verdict: incomplete.** `shared-942-LeastQueue` fails the study's sample gap rule (gaps up to 59.0 s, 56 samples against 84 to 85), because the sampler crashed on a doubled engine load read and dropped those samples (#789). The rule stands, so P1 to P4 are reported and are not a verdict.
+- P5 in `shared-942` was lower by 3.0 ms, which section 1 predicted is set by rows both policies route alike; it is not read as a gain.
+- Open WebUI: 23 of 23 checks, against the real engines.
+- Triton against vLLM: stopped in round 1. vLLM exited at startup on `VLLM_PORT=tcp://172.20.232.198:8000`, the link variable of its own Service named `vllm`, and the wait ran 1,500 s on a Pod that had failed (#790).
+- Cost: an estimate of at most about $10 (cards at most $2.32, cluster about $0.60, NAT data unmeasured and at most about $6.8).
+
+A rerun after #789 and #790 is the owner's decision; its scope and cost are not registered here.
