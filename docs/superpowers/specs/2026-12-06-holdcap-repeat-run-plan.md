@@ -81,17 +81,20 @@ The proposed ceiling is **$25**.
 - **Per-cell start rule:** a cell starts only if its 25-minute budget plus the teardown reserve still fits before the card's deadline; otherwise the remaining cells are not started.
 - **Identity:** the study stops at the first change of the frozen identity (Argo revisions, images, node).
 - **TTL:** `TTL_MINUTES` of at least 590, because the session refuses to start unless it covers `SERVE_BUDGET` plus an hour. It is a cleanup backstop, not a dollar limit.
+- **When it can start.** The session refuses a TTL that comes within two hours of the 18:00 UTC nightly destroy unless that workflow is disabled by hand, so with 590 minutes and the workflow enabled the latest start is 06:10 UTC (it can also start after 20:00 UTC). The credential must outlast the TTL plus the watchdog's 40-minute destroy, 630 minutes, and the session now refuses one that does not; a sign-in made just before the start is the practical way to meet it.
 - **Teardown:** the AWS scheduled scale-down fires at the card's deadline, before the laptop watchdog, so the card goes first whichever clock wins; the watchdog then destroys the cluster, and the session records the destroy's exit and empty residue queries, as run 3 did.
 
 ## Before any money
 
 Each is a separate change with its own test, merged before the session:
 
-1. a study ID for the repeat in `internal/bench/study.go`, pinned equal to run 3's in every field but the ID;
-2. `run.sh` running the six cells three times, with cell directories named by repetition, and `score.py` scoring each repetition on its own;
-3. the contender report lines in `score.py`, each with a failing fixture;
-4. `hack/eks-gitops-session.sh`'s `SERVE_BUDGET` for 18 cells;
-5. the kind rehearsal (`rehearse-kind.sh`) end to end with three repetitions against the stub engine.
+1. a study ID for the repeat, `holdcap-product-repeat-2026-12-06`, in `internal/bench/study.go`, pinned equal to run 3's in every field but the ID, and named in `score.py` with run 3's bound-Off priorities;
+2. `run.sh` running the six cells three times, each repetition in `holdcap-study/repeat-<k>/` as a run of its own that `score.py` scores alone, with `verdicts.txt` listing the three verdicts side by side;
+3. `report.py`, the contender report written beside each repetition's verdict, with a test per metric;
+4. `hack/eks-gitops-session.sh`'s `SERVE_BUDGET` for 18 cells when `STUDY_ID` names the repeat, and the credential check above;
+5. the kind rehearsal (`rehearse-kind.sh`, `STUDY_ID=holdcap-product-repeat-2026-12-06`) end to end with three repetitions against the stub engine.
+
+Launch: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=holdcap STUDY_ID=holdcap-product-repeat-2026-12-06 TTL_MINUTES=590 MAX_SPOT_PRICE=1.00 hack/eks-gitops-session.sh`.
 
 Then the owner's explicit approval of the run and the ceiling. No engine's recommendation starts it.
 
