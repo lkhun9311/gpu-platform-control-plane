@@ -1,0 +1,89 @@
+2026-12-06T02:37:30Z  routing: shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity
+2026-12-06T02:37:30.446Z  study prefix-route-2026-10-27 on gpu-platform; tooling at 1398dcdbf6e5d280261bd2ffefeef7606ce0065d, dirty files 0
+2026-12-06T02:37:30.835Z  building the harness
+2026-12-06T02:37:33.910Z  traces
+2026-12-06T02:37:33.127Z  study objects
+2026-12-06T02:37:41.894Z  collector
+2026-12-06T02:40:59.273Z  first start of both engines, outside every cell
+2026-12-06T02:45:40.429Z  both engines started once
+2026-12-06T02:45:40.437Z  == cell shared-941-LeastQueue, to end by 03:10:40Z
+2026-12-06T03:00:06.738Z  cell shared-941-LeastQueue complete: 485 rows, 85 samples
+2026-12-06T03:00:06.755Z  == cell shared-941-PrefixAffinity, to end by 03:25:06Z
+2026-12-06T03:14:27.224Z  cell shared-941-PrefixAffinity complete: 485 rows, 84 samples
+2026-12-06T03:14:27.242Z  == cell shared-942-LeastQueue, to end by 03:39:27Z
+Traceback (most recent call last):
+  File "<string>", line 7, in <module>
+    "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))
+                                                                                        ~~~^^^^
+  File "<string>", line 5, in <lambda>
+    num = lambda x: float(x) if x != "-" else None
+                    ~~~~~^^^
+ValueError: could not convert string to float: '-\n-'
+Traceback (most recent call last):
+  File "<string>", line 7, in <module>
+    "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))
+                                                                ~~~^^^^
+  File "<string>", line 5, in <lambda>
+    num = lambda x: float(x) if x != "-" else None
+                    ~~~~~^^^
+ValueError: could not convert string to float: '-\n-'
+Traceback (most recent call last):
+  File "<string>", line 7, in <module>
+    "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))
+                                                                ~~~^^^^
+  File "<string>", line 5, in <lambda>
+    num = lambda x: float(x) if x != "-" else None
+                    ~~~~~^^^
+ValueError: could not convert string to float: '-\n-'
+Traceback (most recent call last):
+  File "<string>", line 7, in <module>
+    "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))
+                                                                                        ~~~^^^^
+  File "<string>", line 5, in <lambda>
+    num = lambda x: float(x) if x != "-" else None
+                    ~~~~~^^^
+ValueError: could not convert string to float: '1.0\n-'
+Traceback (most recent call last):
+  File "<string>", line 7, in <module>
+    "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))
+                                                                ~~~^^^^
+  File "<string>", line 5, in <lambda>
+    num = lambda x: float(x) if x != "-" else None
+                    ~~~~~^^^
+ValueError: could not convert string to float: '-\n-'
+2026-12-06T03:31:15.714Z  cell shared-942-LeastQueue complete: 482 rows, 56 samples
+2026-12-06T03:31:15.732Z  == cell shared-942-PrefixAffinity, to end by 03:56:15Z
+2026-12-06T03:45:41.695Z  cell shared-942-PrefixAffinity complete: 482 rows, 85 samples
+2026-12-06T03:45:41.707Z  all twelve cells complete; scoring
+verdict: inconclusive: cell shared-941-RoundRobin was never run
+shared-941: not scorable: cell shared-941-RoundRobin was never run
+shared-942: not scorable: cell shared-942-LeastQueue: a gap over 15 s between samples
+shared-943: not scorable: cell shared-943-PrefixAffinity was never run
+control-944: not scorable: cell control-944-RoundRobin was never run
+share bounds: shared-941 0.6243, shared-942 0.6240, shared-943 0.6222
+capacity bar: 393232 tokens
+2026-12-06T03:45:41Z  routing: the four cells ran
+2026-12-06T03:45:41Z  Argo: automated sync off for the root and the gateway, so the gateway's added flag is not reverted
+2026-12-06T03:45:56Z  two tenants on the routing cells' engines
+2026-12-06T03:46:01Z  scenarios
+2026-12-06T03:48:47Z  scenarios exited 0; holding 180s for screenshots at http://127.0.0.1:13000
+inferencedeployment.platform.lkhun9311.github.io "qwen-a" deleted from prefix-route namespace
+inferencedeployment.platform.lkhun9311.github.io "qwen-b" deleted from prefix-route namespace
+2026-12-06T03:51:56Z  round 1: vllm on ip-10-0-52-241.ap-northeast-2.compute.internal, triton on ip-10-0-87-209.ap-northeast-2.compute.internal
+2026-12-06T04:17:01Z  STOP: round 1: vllm not Ready within 1500s
+gpu case: routing: verdict: incomplete, shared-942-LeastQueue: cell shared-942-LeastQueue: a gap over 15 s between samples; owui: every scenario check passed; triton stopped: round 1: vllm not Ready within 1500s; 
+verdict: incomplete, shared-942-LeastQueue: cell shared-942-LeastQueue: a gap over 15 s between samples
+P1 hit ratio shared-941: PASS  H 0.8201 against 0.5576
+P2 p99 without compulsory misses shared-941: PASS  1005.3 against 2015.7 ms
+P4 goodput shared-941: PASS  0.809 against 0.796 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-941: lower  1315.7 against 2039.4 ms
+P1 hit ratio shared-942: PASS  H 0.8191 against 0.5310
+P2 p99 without compulsory misses shared-942: PASS  1115.0 against 1840.9 ms
+P3 tail set by cold misses shared-942: PASS  PrefixAffinity 5 of 5, LeastQueue 5 of 5
+P4 goodput shared-942: PASS  0.789 against 0.781 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-942: lower  3150.6 against 3153.6 ms
+arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s
+LeastQueue | shared-941 | 485 | 0.5576 | 139.5 | 2039.4 | 2015.7 | 0.796 | 0.25, 2.5
+PrefixAffinity | shared-941 | 485 | 0.8201 | 79.0 | 1315.7 | 1005.3 | 0.809 | 0.1, 1.5
+LeastQueue | shared-942 | 482 | 0.5310 | 201.1 | 3153.6 | 1840.9 | 0.781 | 0.25, 5
+PrefixAffinity | shared-942 | 482 | 0.8191 | 78.5 | 3150.6 | 1115.0 | 0.789 | 0.1, 5

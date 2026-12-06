@@ -1,0 +1,15 @@
+verdict: not met, P3 tail set by cold misses shared-942
+P1 hit ratio shared-941: PASS  H 0.8215 against 0.5638
+P2 p99 without compulsory misses shared-941: PASS  1256.0 against 2139.1 ms
+P4 goodput shared-941: PASS  0.806 against 0.788 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-941: lower  1365.2 against 2322.3 ms
+P1 hit ratio shared-942: PASS  H 0.8206 against 0.5410
+P2 p99 without compulsory misses shared-942: PASS  1099.8 against 2102.8 ms
+P3 tail set by cold misses shared-942: FAIL  PrefixAffinity 5 of 5, LeastQueue 3 of 5
+P4 goodput shared-942: PASS  0.791 against 0.771 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-942: lower  2721.5 against 2853.4 ms
+arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s
+LeastQueue | shared-941 | 485 | 0.5638 | 58.4 | 2322.3 | 2139.1 | 0.788 | 0.1, 2.5
+PrefixAffinity | shared-941 | 485 | 0.8215 | 54.9 | 1365.2 | 1256.0 | 0.806 | 0.1, 1.5
+LeastQueue | shared-942 | 482 | 0.5410 | 60.0 | 2853.4 | 2102.8 | 0.771 | 0.1, 5
+PrefixAffinity | shared-942 | 482 | 0.8206 | 54.9 | 2721.5 | 1099.8 | 0.791 | 0.1, 5

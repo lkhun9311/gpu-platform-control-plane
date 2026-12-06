@@ -1,0 +1,3 @@
+2026-12-06T03:45:44Z	INFO	gateway	serving	{"addr": ":8080"}
+2026-12-06T03:45:44Z	INFO	gateway	cache synced; gateway ready
+2026/12/06 03:46:19 httputil: ReverseProxy read error during body copy: unexpected EOF

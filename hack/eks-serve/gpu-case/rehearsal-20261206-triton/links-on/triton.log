@@ -1,0 +1,11 @@
+namespace/gpu-case-engines created
+configmap/triton-stub created
+configmap/triton-model created
+2026-12-06T05:54:38Z  round 1: vllm on gpucasefix-triton-1206c-worker, triton on gpucasefix-triton-1206c-worker2
+pod/vllm created
+service/vllm created
+pod/triton created
+service/triton created
+2026-12-06T05:54:49Z  STOP: round 1: vllm: container engine terminated: Error, exit code 1
+pod "triton" deleted from gpu-case-engines namespace
+pod "vllm" deleted from gpu-case-engines namespace

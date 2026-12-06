@@ -92,9 +92,21 @@ metrics_of() {
     wget -qO- -T "$secs" "http://$1/metrics"
 }
 
-# engine_load prints running + waiting from an engine's /metrics, or "-" when unreadable.
+# engine_load prints exactly one line: running + waiting from an engine's /metrics, or "-" when unreadable.
 engine_load() {
-  metrics_of "$1:8000" 4 2>>"$OUT/sampler.err" | python3 -c '
+  local text rc load
+  # The read is finished before it is parsed.
+  # Piped into the parser with `|| echo -`, pipefail made a read that failed after the parser printed print a second
+  # "-", and the 2026-12-06 GPU case lost samples to '-\n-' and '1.0\n-'.
+  text="$(metrics_of "$1:8000" 4 2>>"$OUT/sampler.err")" && rc=0 || rc=$?
+  if ((rc != 0)); then
+    # A failed read gives no load even when both gauges arrived before it failed, since the body may be cut short.
+    # The exit status is written because `timeout` kills the read silently, and that run's sampler.err was empty.
+    printf '%s engine_load %s: the metrics read exited %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$rc" >>"$OUT/sampler.err"
+    echo -
+    return 0
+  fi
+  load="$(python3 -c '
 import sys
 seen, total = set(), 0.0
 for line in sys.stdin:
@@ -103,7 +115,36 @@ for line in sys.stdin:
             seen.add(s)
             total += float(line.split()[-1])
 print(total if len(seen) == 2 else "-")
-' || echo -
+' <<<"$text" 2>>"$OUT/sampler.err")" || load=-
+  echo "${load:--}"
+}
+
+# sample_line T A B G LA LB prints one JSON line for one sampler tick, whatever its reads returned.
+# A, B and G are live_one lines or "- - - - - -", LA and LB engine_load outputs.
+# Nothing is dropped here: a value that is not one clean reading is written as null or "-", and score.py counts such a
+# sample as incomplete, so a stretch of failed reads still fails the cell's gap line instead of vanishing from the file.
+sample_line() {
+  python3 -c '
+import json, math, sys
+t, a, b, g, la, lb = sys.argv[1:7]
+
+def pod(line):
+    f = line.split()
+    return f if len(f) == 6 else ["-"] * 6
+
+def num(x):
+    # Only a single finite number is a load; two lines or a "-" are a read that failed.
+    try:
+        v = float(x) if len(x.split()) == 1 else None
+    except ValueError:
+        return None
+    return v if v is not None and math.isfinite(v) else None
+
+a, b, g = pod(a), pod(b), pod(g)
+print(json.dumps({"t": int(t), "engineAUID": a[1], "engineARestarts": a[3], "engineBUID": b[1], "engineBRestarts": b[3],
+                  "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))' \
+    "$@" 2>>"$OUT/sampler.err" ||
+    printf '{"t": %s, "samplerError": "the sample could not be written"}\n' "$1"
 }
 
 # engine_idle succeeds when the engine has reported nothing running or waiting for ten consecutive seconds.
@@ -389,19 +430,14 @@ for block in "${BLOCKS[@]}"; do
     (
       while [[ ! -f "$D/.stop-sampling" ]]; do
         t="$(date +%s%N)"
-        a="$(engine_pods_json qwen-a 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err" || echo "- - - - - -")"
-        b="$(engine_pods_json qwen-b 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err" || echo "- - - - - -")"
-        g="$(gateway_pods_json 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err" || echo "- - - - - -")"
+        # A failed read replaces what it printed instead of adding a line to it, the defect engine_load had.
+        # live_one already refuses two live Pods, so a rollout overlap is written as "-" and score.py drops the sample.
+        a="$(engine_pods_json qwen-a 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err")" || a="- - - - - -"
+        b="$(engine_pods_json qwen-b 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err")" || b="- - - - - -"
+        g="$(gateway_pods_json 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err")" || g="- - - - - -"
         la="$(engine_load "$A_IP")"
         lb="$(engine_load "$B_IP")"
-        python3 -c '
-import json, sys
-t, a, b, g, la, lb = sys.argv[1:7]
-a, b, g = a.split(), b.split(), g.split()
-num = lambda x: float(x) if x != "-" else None
-print(json.dumps({"t": int(t), "engineAUID": a[1], "engineARestarts": a[3], "engineBUID": b[1], "engineBRestarts": b[3],
-                  "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))' \
-          "$t" "$a" "$b" "$g" "$la" "$lb" >>"$D/samples.jsonl" || true
+        sample_line "$t" "$a" "$b" "$g" "$la" "$lb" >>"$D/samples.jsonl"
         sleep 5
       done
     ) &

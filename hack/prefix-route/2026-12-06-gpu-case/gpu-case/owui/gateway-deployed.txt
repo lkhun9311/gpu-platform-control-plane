@@ -1,0 +1,1 @@
+007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway@sha256:0051523fdcfe9b39d0ed5a92f39fa5aff24edfc9a3fd91e8d125e600eaebec2a ["--diagnostics-requests=1000"]

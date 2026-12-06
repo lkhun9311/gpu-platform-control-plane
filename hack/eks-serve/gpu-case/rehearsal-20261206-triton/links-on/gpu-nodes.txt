@@ -1,0 +1,2 @@
+gpucasefix-triton-1206c-worker
+gpucasefix-triton-1206c-worker2

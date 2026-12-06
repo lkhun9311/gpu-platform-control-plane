@@ -1,0 +1,77 @@
+2026-12-06T02:37:30.446Z  study prefix-route-2026-10-27 on gpu-platform; tooling at 1398dcdbf6e5d280261bd2ffefeef7606ce0065d, dirty files 0
+2026-12-06T02:37:30.835Z  building the harness
+2026-12-06T02:37:33.910Z  traces
+wrote 485 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/shared-941.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/shared-941.manifest.yaml (arm=RoundRobin)
+wrote 482 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/shared-942.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/shared-942.manifest.yaml (arm=RoundRobin)
+wrote 521 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/shared-943.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/shared-943.manifest.yaml (arm=RoundRobin)
+wrote 491 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/control-944.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/traces/control-944.manifest.yaml (arm=RoundRobin)
+2026-12-06T02:37:33.127Z  study objects
+namespace/prefix-route created
+gpuquotapolicy.platform.lkhun9311.github.io/prefix-study-premium created
+Error from server (NotFound): inferencedeployments.platform.lkhun9311.github.io "qwen-a" not found
+inferencedeployment.platform.lkhun9311.github.io/qwen-a created
+Error from server (NotFound): inferencedeployments.platform.lkhun9311.github.io "qwen-b" not found
+inferencedeployment.platform.lkhun9311.github.io/qwen-b created
+secret/gateway-api-keys patched
+2026-12-06T02:37:41.894Z  collector
+namespace/prefix-route-collector created
+pod/collector created
+pod/collector condition met
+2026-12-06T02:40:59.273Z  first start of both engines, outside every cell
+2026-12-06T02:45:40.429Z  both engines started once
+2026-12-06T02:45:40.437Z  == cell shared-941-LeastQueue, to end by 03:10:40Z
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+pod "qwen-a-6b6cc67674-zcmqs" deleted from prefix-route namespace
+pod "qwen-b-7cf67f4bf5-phrcn" deleted from prefix-route namespace
+pod "gateway-8b454594f-lzqb9" deleted from gpu-platform-control-plane-system namespace
+wrote 485 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-941-LeastQueue/trace.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-941-LeastQueue/manifest.yaml (arm=LeastQueue)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-06T03:00:06.738Z  cell shared-941-LeastQueue complete: 485 rows, 85 samples
+2026-12-06T03:00:06.755Z  == cell shared-941-PrefixAffinity, to end by 03:25:06Z
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+pod "qwen-a-6b6cc67674-cg9bj" deleted from prefix-route namespace
+pod "qwen-b-7cf67f4bf5-545m9" deleted from prefix-route namespace
+pod "gateway-8b454594f-677dl" deleted from gpu-platform-control-plane-system namespace
+wrote 485 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-941-PrefixAffinity/trace.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-941-PrefixAffinity/manifest.yaml (arm=PrefixAffinity)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-06T03:14:27.224Z  cell shared-941-PrefixAffinity complete: 485 rows, 84 samples
+2026-12-06T03:14:27.242Z  == cell shared-942-LeastQueue, to end by 03:39:27Z
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+pod "qwen-a-6b6cc67674-t4dnj" deleted from prefix-route namespace
+pod "qwen-b-7cf67f4bf5-sck9m" deleted from prefix-route namespace
+pod "gateway-8b454594f-djl9l" deleted from gpu-platform-control-plane-system namespace
+wrote 482 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-942-LeastQueue/trace.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-942-LeastQueue/manifest.yaml (arm=LeastQueue)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-06T03:31:15.714Z  cell shared-942-LeastQueue complete: 482 rows, 56 samples
+2026-12-06T03:31:15.732Z  == cell shared-942-PrefixAffinity, to end by 03:56:15Z
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched
+pod "qwen-a-6b6cc67674-972fw" deleted from prefix-route namespace
+pod "qwen-b-7cf67f4bf5-7hftl" deleted from prefix-route namespace
+pod "gateway-8b454594f-zrnvw" deleted from gpu-platform-control-plane-system namespace
+wrote 482 trace rows to /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-942-PrefixAffinity/trace.jsonl and manifest /home/lkhun9311/workspace/gpu-platform-control-plane/.claude/worktrees/agent-a77272f60531e9072/ex/eks-session-20261206T021721Z/prefix-route-study/cells/shared-942-PrefixAffinity/manifest.yaml (arm=PrefixAffinity)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-06T03:45:41.695Z  cell shared-942-PrefixAffinity complete: 482 rows, 85 samples
+2026-12-06T03:45:41.707Z  all twelve cells complete; scoring
+verdict: inconclusive: cell shared-941-RoundRobin was never run
+shared-941: not scorable: cell shared-941-RoundRobin was never run
+shared-942: not scorable: cell shared-942-LeastQueue: a gap over 15 s between samples
+shared-943: not scorable: cell shared-943-PrefixAffinity was never run
+control-944: not scorable: cell control-944-RoundRobin was never run
+share bounds: shared-941 0.6243, shared-942 0.6240, shared-943 0.6222
+capacity bar: 393232 tokens
