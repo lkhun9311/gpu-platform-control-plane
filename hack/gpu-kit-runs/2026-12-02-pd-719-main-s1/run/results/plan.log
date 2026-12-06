@@ -1,0 +1,20 @@
+    98.1s start AGG (cuda): True in 98.1 s 
+   113.7s idle probe AGG1: TTFT p50 0.5301439762115479 n=20
+   307.6s cell AGG2-r0.844-s1: stable=True valid=True completed 153/153 ttft_p99=1.1096391677856445 gap_p99=0.21620559692382812 []
+   453.3s cell AGG2-r1.125-s1: stable=True valid=True completed 154/155 ttft_p99=1.1907291412353516 gap_p99=0.18195128440856934 []
+   589.6s cell AGG2-r1.688-s1: stable=False valid=True completed 196/196 ttft_p99=2.8453729152679443 gap_p99=0.2207489013671875 []
+   744.6s cell AGG4-r5.062-s1: stable=False valid=True completed 63/620 ttft_p99=None gap_p99=None []
+   881.7s cell AGG4-r2.531-s1: stable=True valid=True completed 288/288 ttft_p99=0.9324066638946533 gap_p99=0.2163991928100586 []
+  1019.3s cell AGG4-r3.375-s1: stable=True valid=True completed 409/409 ttft_p99=1.797842264175415 gap_p99=0.22606945037841797 []
+  1086.3s start PD11 (cuda): True in 66.0 s 
+  1097.3s gate PD11-cuda: PASSED ['PASSED']
+  1123.9s idle probe PD: TTFT p50 1.0022473335266113 n=20
+  1318.8s cell PD11-r0.844-s1: stable=False valid=True completed 153/153 ttft_p99=3.945289134979248 gap_p99=0.05834150314331055 []
+  1466.3s cell PD11-r1.125-s1: stable=False valid=True completed 155/155 ttft_p99=6.7040534019470215 gap_p99=0.06170940399169922 []
+  1611.6s cell PD11-r1.688-s1: stable=False valid=True completed 196/196 ttft_p99=16.394505262374878 gap_p99=0.06442809104919434 []
+  1679.5s start PD31 (cuda): True in 67.0 s 
+  1712.5s gate PD31-cuda: PASSED ['PASSED', 'PASSED', 'PASSED']
+  1871.0s cell PD31-r5.062-s1: stable=False valid=True completed 475/620 ttft_p99=22.953166484832764 gap_p99=0.3898284435272217 []
+  2009.2s cell PD31-r2.531-s1: stable=False valid=True completed 287/288 ttft_p99=2.324615716934204 gap_p99=0.07745480537414551 []
+  2148.9s cell PD31-r3.375-s1: stable=False valid=True completed 409/409 ttft_p99=6.050273895263672 gap_p99=0.08887982368469238 []
+  2150.0s end: complete

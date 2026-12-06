@@ -1,0 +1,1600 @@
+W1202 14:57:18.957000 2864 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1202 14:57:18.958000 2864 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1202 14:57:18.958000 2864 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:38] 
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:38]        █     █     █▄   ▄█
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:38]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.34.0
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:38]   █▄█▀ █     █     █     █  model   /opt/pd719/model
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:38]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:38] 
+(APIServer pid=2864) INFO 12-02 14:57:36 [startup.py:96] non-default args: {'model_tag': '/opt/pd719/model', 'host': '127.0.0.1', 'port': 8102, 'model': '/opt/pd719/model', 'dtype': 'half', 'max_model_len': 8192, 'served_model_name': ['kit'], 'block_size': 16, 'gpu_memory_utilization': 0.9, 'enable_prefix_caching': False, 'max_num_batched_tokens': 512, 'max_num_seqs': 64, 'scheduling_policy': 'priority', 'async_scheduling': False}
+(APIServer pid=2864) INFO 12-02 14:57:44 [model.py:761] Resolved architecture: Qwen2ForCausalLM
+(APIServer pid=2864) WARNING 12-02 14:57:44 [model.py:2560] Casting torch.bfloat16 to torch.float16.
+(APIServer pid=2864) INFO 12-02 14:57:44 [model.py:2214] Using max model len 8192
+(APIServer pid=2864) INFO 12-02 14:57:44 [scheduler.py:354] Chunked prefill is enabled with max_num_batched_tokens=512.
+(APIServer pid=2864) INFO 12-02 14:57:44 [kernel.py:517] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=2864) INFO 12-02 14:57:47 [numa_utils.py:575] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+W1202 14:57:49.106000 3162 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1202 14:57:49.107000 3162 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1202 14:57:49.107000 3162 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+(EngineCore pid=3162) INFO 12-02 14:57:54 [core.py:153] Initializing a V1 LLM engine (v0.34.0) with config: model='/opt/pd719/model', speculative_config=None, tokenizer='/opt/pd719/model', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=8192, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=kit, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.VLLM_COMPILE: 3>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['none'], 'ir_enable_torch_wrap': True, 'splitting_ops': ['vllm::unified_attention_with_output', 'vllm::unified_mla_attention_with_output', 'vllm::mamba_mixer2', 'vllm::mamba_mixer', 'vllm::short_conv', 'vllm::zaya_cca', 'vllm::qwen4_exp_ple_short_conv', 'vllm::qwen4_exp_qsa_with_output', 'vllm::qwen4_exp_qsa_prepare_with_output', 'vllm::linear_attention', 'vllm::qwen_gdn_attention_core', 'vllm::qwen_gdn_attention_core_fused_norm_packed', 'vllm::gdn_attention_core_xpu', 'vllm::olmo_hybrid_gdn_full_forward', 'vllm::sparse_attn_indexer', 'vllm::rocm_aiter_sparse_attn_indexer', 'vllm::deepseek_v4_attention', 'vllm::hpc_rope_norm_forward', 'vllm::step5_csa_attention', 'vllm::unified_kv_cache_update', 'vllm::unified_mla_kv_cache_update'], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [512], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'use_breakable_cudagraph': False, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128], 'prefill_cudagraph_capture_token_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128], 'max_prefill_cudagraph_capture_tokens': 128, 'decode_cudagraph_capture_request_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64], 'max_decode_cudagraph_capture_requests': 64, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': False, 'fuse_act_quant': False, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 128, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, monokernel=False, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable')
+(EngineCore pid=3162) WARNING 12-02 14:57:54 [flashinfer.py:107] FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.
+(EngineCore pid=3162) INFO 12-02 14:57:58 [parallel_state.py:1935] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_c22afbda7757490c9ef0c545ff0ef350 backend=nccl
+(EngineCore pid=3162) INFO 12-02 14:57:58 [parallel_state.py:2394] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(EngineCore pid=3162) INFO 12-02 14:58:00 [cuda.py:239] NVIDIA Confidential Computing not detected via NVML
+(EngineCore pid=3162) INFO 12-02 14:58:00 [model_runner.py:412] Loading model from scratch...
+(EngineCore pid=3162) INFO 12-02 14:58:08 [cuda.py:549] Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TRITON_ATTN', 'FLEX_ATTENTION'].
+(EngineCore pid=3162) INFO 12-02 14:58:08 [flash_attn.py:1131] Using FlashAttention version 2
+(EngineCore pid=3162) INFO 12-02 14:58:08 [base_loader.py:95] Initializing model took 8.648352 seconds
+(EngineCore pid=3162) INFO 12-02 14:58:08 [weight_utils.py:1154] Filesystem type for checkpoints: EXT4. Checkpoint size: 5.75 GiB. Available RAM: 173.90 GiB.
+(EngineCore pid=3162) INFO 12-02 14:58:08 [weight_utils.py:1177] Auto-prefetch is disabled because the filesystem (EXT4) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/2 [00:00<?, ?it/s]
+(EngineCore pid=3162) WARNING 12-02 14:58:08 [utils.py:345] Attempted to load weight embed_tokens.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.0.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.0.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.0.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.0.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.1.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.1.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.1.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.1.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.10.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.10.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.10.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.10.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.11.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.11.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.11.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.11.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.12.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.12.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.12.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.12.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.13.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.13.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.13.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.13.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.14.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.14.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.14.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.14.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.15.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.15.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.15.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.15.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.16.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.16.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.16.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.16.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.17.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.17.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.17.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.17.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.18.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.18.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.18.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.18.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.19.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.19.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.19.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.19.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.2.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.2.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.2.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.2.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.20.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.20.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.20.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.20.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.21.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:09 [utils.py:345] Attempted to load weight layers.21.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.21.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.3.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.3.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.3.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.3.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.4.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.4.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.4.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.4.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.5.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.5.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.5.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.5.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.6.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.6.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.6.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.6.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.7.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.7.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.7.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.7.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.8.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.8.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.8.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.8.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.9.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.9.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.9.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.9.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+Loading safetensors checkpoint shards:  50% Completed | 1/2 [00:01<00:01,  1.45s/it]
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.21.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.22.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.22.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.22.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.22.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.23.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.23.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.23.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.23.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.24.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.24.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.24.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.24.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.25.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.25.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.25.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.25.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.26.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.26.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.26.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.26.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.27.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.27.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.27.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.27.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.28.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.28.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.28.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.28.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.29.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.29.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.29.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.29.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.30.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:10 [utils.py:345] Attempted to load weight layers.30.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.30.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.30.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.31.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.31.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.31.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.31.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.32.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.32.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.32.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.32.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.33.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.33.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.33.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.33.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.34.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.34.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.34.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.34.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.35.input_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.35.mlp.down_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.35.post_attention_layernorm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight layers.35.self_attn.o_proj.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+(EngineCore pid=3162) WARNING 12-02 14:58:11 [utils.py:345] Attempted to load weight norm.weight with dtype torch.bfloat16 into parameter with dtype torch.float16
+Loading safetensors checkpoint shards: 100% Completed | 2/2 [00:02<00:00,  1.12s/it]
+Loading safetensors checkpoint shards: 100% Completed | 2/2 [00:02<00:00,  1.17s/it]
+
+(EngineCore pid=3162) INFO 12-02 14:58:11 [default_loader.py:543] Loading weights took 2.42 seconds
+(EngineCore pid=3162) INFO 12-02 14:58:12 [model_runner.py:441] Model loading took 5.79 GiB memory and 12.573396 seconds
+(EngineCore pid=3162) WARNING 12-02 14:58:12 [topk_topp_sampler.py:126] FlashInfer top-p/top-k sampling unavailable: FlashInfer kernels are disabled; falling back. Set VLLM_USE_FLASHINFER_SAMPLER=0 to silence.
+(EngineCore pid=3162) INFO 12-02 14:58:12 [torch_utils.py:301] Reducing Torch threads from 8 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=3162) INFO 12-02 14:58:12 [utils.py:419] Using LBNHC KV cache layout.
+(EngineCore pid=3162) INFO 12-02 14:58:13 [monitor.py:40] [backbone] Starting torch.compile
+(EngineCore pid=3162) INFO 12-02 14:58:19 [backends.py:1110] [backbone] Using cache directory: /root/.cache/vllm/torch_compile_cache/70389fd100/rank_0_0/backbone for vLLM's torch.compile
+(EngineCore pid=3162) INFO 12-02 14:58:19 [backends.py:1167] [backbone] Dynamo bytecode transform time: 5.95 s
+(EngineCore pid=3162) INFO 12-02 14:58:29 [backends.py:421] [backbone] Compiling a graph for compile range (1, 512) takes 9.76 s
+(EngineCore pid=3162) INFO 12-02 14:58:33 [backends.py:952] collected artifacts: 37 entries, 3 artifacts, 3899668 bytes total
+(EngineCore pid=3162) INFO 12-02 14:58:33 [decorators.py:752] [backbone] saved AOT compiled function to /root/.cache/vllm/torch_compile_cache/torch_aot_compile/f884128cfd139b1abc970886d2d852cecdf3afbbaf86162b9bc7f1b158699256/rank_0_0/model
+(EngineCore pid=3162) INFO 12-02 14:58:33 [monitor.py:62] [backbone] torch.compile took 20.39 s in total
+(EngineCore pid=3162) INFO 12-02 14:58:33 [monitor.py:91] [backbone] Initial profiling/warmup run took 0.03 s
+(EngineCore pid=3162) INFO 12-02 14:58:41 [gpu_worker.py:795] Available KV cache memory: 13.34 GiB
+(EngineCore pid=3162) INFO 12-02 14:58:41 [kernel_warmup.py:294] JIT kernel warmup starting.
+(EngineCore pid=3162) INFO 12-02 14:58:41 [kernel_warmup.py:304] JIT kernel warmup finished in 0.00s.
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/19 [00:00<?, ?it/s]Capturing CUDA graphs (PIECEWISE):  11%|█         | 2/19 [00:00<00:00, 17.79it/s]Capturing CUDA graphs (PIECEWISE):  21%|██        | 4/19 [00:00<00:00, 18.00it/s]Capturing CUDA graphs (PIECEWISE):  32%|███▏      | 6/19 [00:00<00:00, 18.13it/s]Capturing CUDA graphs (PIECEWISE):  42%|████▏     | 8/19 [00:00<00:00, 18.12it/s]Capturing CUDA graphs (PIECEWISE):  53%|█████▎    | 10/19 [00:00<00:00, 18.07it/s]Capturing CUDA graphs (PIECEWISE):  63%|██████▎   | 12/19 [00:00<00:00, 17.83it/s]Capturing CUDA graphs (PIECEWISE):  74%|███████▎  | 14/19 [00:00<00:00, 17.50it/s]Capturing CUDA graphs (PIECEWISE):  84%|████████▍ | 16/19 [00:00<00:00, 17.66it/s]Capturing CUDA graphs (PIECEWISE):  95%|█████████▍| 18/19 [00:01<00:00, 17.65it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:01<00:00, 17.79it/s]
+Capturing CUDA graphs (FULL):   0%|          | 0/11 [00:00<?, ?it/s]Capturing CUDA graphs (FULL):  18%|█▊        | 2/11 [00:00<00:00, 19.47it/s]Capturing CUDA graphs (FULL):  45%|████▌     | 5/11 [00:00<00:00, 22.56it/s]Capturing CUDA graphs (FULL):  73%|███████▎  | 8/11 [00:00<00:00, 23.68it/s]Capturing CUDA graphs (FULL): 100%|██████████| 11/11 [00:00<00:00, 24.37it/s]Capturing CUDA graphs (FULL): 100%|██████████| 11/11 [00:00<00:00, 23.69it/s]
+(EngineCore pid=3162) INFO 12-02 14:58:50 [model_runner.py:1216] Graph capturing finished in 2 secs, took 0.20 GiB
+(EngineCore pid=3162) INFO 12-02 14:58:50 [gpu_worker.py:1175] Free memory on device (21.73/22.06 GiB) on startup. Desired GPU memory utilization is (0.9, 19.85 GiB). Actual usage is 5.96 GiB for consumed memory (weights + non-torch), 0.55 GiB for peak activation, and 0.2 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=13955137946` (13.0 GiB) to fit into requested memory, or `--kv-cache-memory=15971313664` (14.87 GiB) to fully utilize gpu memory. Current kv cache memory in use is 13.34 GiB.
+(EngineCore pid=3162) INFO 12-02 14:58:51 [jit_monitor.py:87] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(EngineCore pid=3162) INFO 12-02 14:58:52 [extensible_kv_cache.py:693] Memory after warmup: 15.5 GiB free, 0.07 GiB committed to the KV cache, 0.55 GiB kept for transient activations (0.55 GiB allocated at peak, 0.17 GiB of torch reservation growth); 23808 KV cache blocks (13.08 GiB) fit within the requested 19.85 GiB. Torch may reserve up to 8.0 GiB.
+(EngineCore pid=3162) INFO 12-02 14:58:52 [kv_cache_utils.py:1168] GPU KV cache size: 380,928 tokens, Maximum concurrency for 8,192 tokens per request: 46.50x
+(EngineCore pid=3162) INFO 12-02 14:58:52 [extensible_kv_cache.py:536] Extended KV cache to 23808 blocks (13.08 GiB).
+(EngineCore pid=3162) INFO 12-02 14:58:52 [core.py:451] init engine (profile, create kv cache, warmup model) took 39.48 s (compilation: 20.39 s)
+(EngineCore pid=3162) INFO 12-02 14:58:52 [kernel.py:517] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(APIServer pid=2864) INFO 12-02 14:58:52 [entry.py:135] Supported tasks: ['generate']
+(APIServer pid=2864) INFO 12-02 14:58:52 [factories.py:105] Scale-out endpoints are disabled. Restart vllm serve with --enable-scale-out to enable them.
+(APIServer pid=2864) INFO 12-02 14:58:53 [hf.py:743] Detected the chat template content format to be 'string'. You can set `--chat-template-content-format` to override this.
+(APIServer pid=2864) WARNING 12-02 14:58:53 [model.py:1931] Default vLLM sampling parameters have been overridden by the model's `generation_config.json`: `{'repetition_penalty': 1.05, 'temperature': 0.7, 'top_k': 20, 'top_p': 0.8}`. If this is not intended, please relaunch vLLM instance with `--generation-config vllm`.
+(APIServer pid=2864) INFO 12-02 14:58:53 [entry.py:139] Starting vLLM server on http://127.0.0.1:8102
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:188] Available routes are:
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /openapi.json, Methods: HEAD, GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /docs, Methods: HEAD, GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /docs/oauth2-redirect, Methods: HEAD, GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /redoc, Methods: HEAD, GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /load, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /version, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /kv_event_sources, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /health, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /metrics, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /tokenize, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /detokenize, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/models, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/systemone, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/decisions, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /ping, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /ping, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /invocations, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/chat/completions, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/chat/completions/batch, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/responses, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/responses/{response_id}, Methods: GET
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/responses/{response_id}/cancel, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/completions, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/messages, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/messages/count_tokens, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /generative_scoring, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /scale_elastic_ep, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /is_scaling_elastic_ep, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/chat/completions/render, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/messages/render, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/completions/render, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/responses/render, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/chat/completions/derender, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /v1/completions/derender, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /inference/v1/generate, Methods: POST
+(APIServer pid=2864) INFO 12-02 14:58:53 [launcher.py:197] Route: /inference/v1/abort_requests, Methods: POST
+INFO:     Started server process [2864]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     127.0.0.1:39228 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39230 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40424 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40432 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40444 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40456 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40464 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40468 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40474 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40476 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40488 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43184 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43186 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43188 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43192 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43204 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43212 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43224 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43240 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43246 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43252 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50768 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50778 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50792 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50798 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50808 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50824 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50838 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50840 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50852 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50868 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39446 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39456 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39458 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39462 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39472 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39486 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39490 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39506 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39522 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39528 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57640 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57652 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57656 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57662 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57670 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57678 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57686 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57700 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57710 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43884 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43898 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43902 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43906 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43914 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43928 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43932 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43948 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43960 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43964 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45782 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45786 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45788 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45792 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45798 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45800 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45810 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45824 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45834 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45840 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37022 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37030 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37046 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37060 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37064 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37070 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37080 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37088 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37096 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37108 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37114 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37122 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37128 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37144 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37146 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37154 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37170 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37180 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37194 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37210 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35006 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35018 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35030 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35036 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35040 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35048 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35058 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35062 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35072 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35074 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52946 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52962 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52966 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52974 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52980 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52994 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52998 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53004 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53016 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53022 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55490 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55492 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55506 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55520 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55528 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55540 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55546 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55550 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55566 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55580 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49682 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49698 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49710 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49720 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49730 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49736 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49748 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49752 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49762 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60440 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60448 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60456 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60460 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60472 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60478 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60486 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60492 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60496 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60498 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35432 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35438 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35440 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35446 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35450 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35454 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35462 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35478 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35492 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35498 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41748 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41752 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41758 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41766 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41774 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41790 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41792 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41804 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41806 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41820 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34348 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34352 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34364 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34368 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34376 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34380 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34386 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34402 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34408 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34424 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50134 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50140 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50152 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50166 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50168 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50176 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50180 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50188 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50200 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50212 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59428 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59440 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59442 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59446 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59458 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59466 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59478 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59482 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59496 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59500 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47012 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47026 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47038 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47054 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47062 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47064 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47074 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47088 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47098 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47108 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47110 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47122 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47134 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47144 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54990 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55006 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55010 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55020 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55036 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55044 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55046 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55060 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55068 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55076 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44586 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44600 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44612 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44626 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44628 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44638 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44654 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44656 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44668 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44682 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42300 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42316 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42326 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42342 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42356 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42362 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42374 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42378 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42382 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42384 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56026 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56036 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56048 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56064 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56072 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56088 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56090 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56092 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56094 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56106 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52486 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52498 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52502 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52512 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52514 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52526 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52534 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52536 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52540 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52544 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37686 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37694 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37706 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37718 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37734 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37746 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37754 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37760 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37764 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37776 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46698 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46714 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46716 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46718 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46734 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46736 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46744 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46752 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46764 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46774 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55706 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55708 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55718 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55734 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55738 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55752 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55754 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55770 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55776 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55788 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49510 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49520 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49526 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49536 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49548 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49554 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49568 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49572 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49578 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49588 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54840 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54842 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54844 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54848 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54852 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54860 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54864 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54876 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54880 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54888 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56502 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56510 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56512 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56522 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56532 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56534 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56548 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56556 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56560 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56568 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43098 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43114 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43124 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43140 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43146 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43160 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43174 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43178 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43184 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43192 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52296 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52300 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52316 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52330 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52344 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52360 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52372 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52388 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52400 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52410 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41588 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41604 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41606 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41610 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41616 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41628 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41640 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41644 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41658 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41660 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54134 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54144 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54150 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54156 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54162 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54164 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54180 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54194 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54198 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54212 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54220 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54226 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54234 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43446 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43450 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43462 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43474 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43486 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43498 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43512 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43514 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43530 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43534 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53344 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53346 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53354 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53370 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53374 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53376 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53386 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53390 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53402 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53414 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59050 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59062 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59072 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59088 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59098 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59114 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59118 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59124 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59140 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59146 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54712 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54728 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54744 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54752 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54762 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54770 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54774 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54790 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54794 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43702 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43706 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43716 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43720 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43736 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43748 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43756 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43762 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43770 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43780 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38862 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38876 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38892 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38900 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38912 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38918 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38922 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38928 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38940 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38946 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60034 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60042 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60044 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60056 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60064 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60076 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60088 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60104 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60108 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60114 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39178 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39184 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39200 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39214 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39218 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39230 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39242 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39252 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39268 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39272 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41462 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41478 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41482 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41488 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41492 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41494 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41508 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41516 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41530 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41538 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52806 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52816 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52826 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52828 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52830 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52834 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52840 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52842 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52852 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52858 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32942 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32954 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32956 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32962 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32978 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32980 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32996 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33006 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33016 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33032 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33076 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33090 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33094 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33096 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33110 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33116 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33118 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33134 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33148 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33158 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33906 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33910 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33924 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33934 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33942 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33948 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33964 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33970 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33984 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33996 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41576 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41578 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41594 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41604 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41620 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41626 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41640 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41648 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41650 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41664 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41666 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41678 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41690 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:07:13 [loggers.py:335] Engine 000: Avg prompt throughput: 1638.3 tokens/s, Avg generation throughput: 31.1 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 5.1%
+INFO:     127.0.0.1:41706 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41722 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41726 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41738 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41744 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41746 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41748 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41758 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42128 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42142 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42156 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42162 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42174 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41620 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42182 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42196 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42206 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42218 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42234 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42250 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42254 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41640 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42266 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:07:23 [loggers.py:335] Engine 000: Avg prompt throughput: 5324.3 tokens/s, Avg generation throughput: 155.9 tokens/s, Running: 15 reqs, Waiting: 2 reqs, GPU KV cache usage: 15.7%
+INFO:     127.0.0.1:41648 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42268 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42280 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42286 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42302 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42316 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42332 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42334 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41382 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41386 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41388 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41392 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41402 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41406 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41410 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41414 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41430 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41438 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41440 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41666 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41448 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41678 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41460 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41476 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41706 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41482 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41496 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:07:33 [loggers.py:335] Engine 000: Avg prompt throughput: 4914.7 tokens/s, Avg generation throughput: 192.2 tokens/s, Running: 24 reqs, Waiting: 7 reqs, GPU KV cache usage: 25.6%
+INFO:     127.0.0.1:41512 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41518 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41534 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41726 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41542 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41548 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39972 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39974 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39988 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41744 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39998 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40014 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40016 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40026 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40032 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41748 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40036 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40040 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:07:43 [loggers.py:335] Engine 000: Avg prompt throughput: 4095.7 tokens/s, Avg generation throughput: 222.6 tokens/s, Running: 31 reqs, Waiting: 4 reqs, GPU KV cache usage: 33.5%
+INFO:     127.0.0.1:40050 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40062 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42128 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40068 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40070 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40084 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42156 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40098 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42162 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36604 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36610 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41620 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36620 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42196 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36636 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36648 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36656 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36662 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36668 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:07:53 [loggers.py:335] Engine 000: Avg prompt throughput: 3686.3 tokens/s, Avg generation throughput: 234.4 tokens/s, Running: 29 reqs, Waiting: 6 reqs, GPU KV cache usage: 31.4%
+INFO:     127.0.0.1:36670 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36674 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36678 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36688 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36710 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36712 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58510 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58526 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58530 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58534 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58542 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58554 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58566 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58570 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58578 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58588 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58598 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58604 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58614 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58630 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58646 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:08:03 [loggers.py:335] Engine 000: Avg prompt throughput: 4095.7 tokens/s, Avg generation throughput: 215.9 tokens/s, Running: 22 reqs, Waiting: 8 reqs, GPU KV cache usage: 23.7%
+INFO:     127.0.0.1:58662 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58670 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58680 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58682 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58684 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58688 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58698 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58708 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52464 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52476 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52482 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52496 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52504 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52512 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52518 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52532 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52542 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52544 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52552 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52564 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52566 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52582 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:08:13 [loggers.py:335] Engine 000: Avg prompt throughput: 4505.6 tokens/s, Avg generation throughput: 213.4 tokens/s, Running: 26 reqs, Waiting: 10 reqs, GPU KV cache usage: 28.0%
+INFO:     127.0.0.1:52594 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52610 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52620 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52624 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52636 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52652 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52666 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52674 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52684 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52700 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53510 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53520 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53534 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53546 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53550 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53554 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53568 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53580 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53590 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53600 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53616 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53632 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53634 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53644 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53646 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:08:23 [loggers.py:335] Engine 000: Avg prompt throughput: 4096.1 tokens/s, Avg generation throughput: 214.1 tokens/s, Running: 25 reqs, Waiting: 15 reqs, GPU KV cache usage: 27.5%
+INFO:     127.0.0.1:53648 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53658 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53672 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53684 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53710 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53726 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53732 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53748 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45616 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45624 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45636 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45640 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45644 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45648 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45654 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45668 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45678 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45700 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45716 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45732 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:08:33 [loggers.py:335] Engine 000: Avg prompt throughput: 4505.1 tokens/s, Avg generation throughput: 216.1 tokens/s, Running: 24 reqs, Waiting: 16 reqs, GPU KV cache usage: 25.8%
+INFO:     127.0.0.1:45742 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45746 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45756 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45766 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45774 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45780 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45796 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45804 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45806 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36850 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36854 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36858 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36872 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36878 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36882 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36898 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36906 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36922 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36928 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36944 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36950 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:08:43 [loggers.py:335] Engine 000: Avg prompt throughput: 4505.8 tokens/s, Avg generation throughput: 200.3 tokens/s, Running: 22 reqs, Waiting: 17 reqs, GPU KV cache usage: 23.8%
+INFO:     127.0.0.1:36966 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36974 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36976 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36990 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36994 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37000 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37008 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37014 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37018 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44290 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44304 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44306 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44308 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44312 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44318 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44326 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44336 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44340 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44352 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44356 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44372 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44386 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44394 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44396 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44406 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:08:53 [loggers.py:335] Engine 000: Avg prompt throughput: 4914.9 tokens/s, Avg generation throughput: 192.2 tokens/s, Running: 19 reqs, Waiting: 19 reqs, GPU KV cache usage: 20.5%
+INFO:     127.0.0.1:44414 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44422 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44434 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44448 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44464 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44466 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44474 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44486 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44496 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59662 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59678 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59688 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59692 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59704 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59714 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59726 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59742 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59758 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59774 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59778 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59786 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59800 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:09:03 [loggers.py:335] Engine 000: Avg prompt throughput: 5324.7 tokens/s, Avg generation throughput: 184.3 tokens/s, Running: 20 reqs, Waiting: 19 reqs, GPU KV cache usage: 21.0%
+INFO:     127.0.0.1:59816 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59828 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59842 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59858 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59868 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59882 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59896 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59900 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45160 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45174 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45176 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45178 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45180 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45194 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45198 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45208 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45210 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45222 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45232 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45236 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45248 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45264 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45270 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:09:13 [loggers.py:335] Engine 000: Avg prompt throughput: 4915.1 tokens/s, Avg generation throughput: 188.3 tokens/s, Running: 20 reqs, Waiting: 20 reqs, GPU KV cache usage: 21.3%
+INFO:     127.0.0.1:45284 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45286 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45296 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45298 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45302 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45310 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45320 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45334 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45344 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45352 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47098 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47100 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47106 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47120 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47126 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47134 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47142 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47152 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:09:23 [loggers.py:335] Engine 000: Avg prompt throughput: 4915.2 tokens/s, Avg generation throughput: 184.6 tokens/s, Running: 18 reqs, Waiting: 16 reqs, GPU KV cache usage: 19.5%
+INFO:     127.0.0.1:47164 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47170 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47184 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47200 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60206 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60220 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60224 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60240 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60244 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60260 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:09:33 [loggers.py:335] Engine 000: Avg prompt throughput: 5324.8 tokens/s, Avg generation throughput: 174.1 tokens/s, Running: 18 reqs, Waiting: 3 reqs, GPU KV cache usage: 19.3%
+INFO:     127.0.0.1:60264 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60270 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60282 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60292 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53122 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53136 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53140 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53142 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53144 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53160 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53164 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53170 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:09:43 [loggers.py:335] Engine 000: Avg prompt throughput: 1637.9 tokens/s, Avg generation throughput: 353.3 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%
+INFO:     127.0.0.1:53178 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53188 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53198 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53210 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53240 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37744 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37758 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37760 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37764 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53188 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37776 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37780 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37788 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:09:53 [loggers.py:335] Engine 000: Avg prompt throughput: 2866.2 tokens/s, Avg generation throughput: 103.9 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 5.5%
+INFO:     127.0.0.1:37796 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37812 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37826 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37836 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60754 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60760 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53188 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60764 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60772 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37780 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60782 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60798 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60808 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:10:03 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.5 tokens/s, Avg generation throughput: 192.3 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 5.6%
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60810 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60816 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60824 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49194 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49206 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49216 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49230 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49232 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49244 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:10:13 [loggers.py:335] Engine 000: Avg prompt throughput: 1638.3 tokens/s, Avg generation throughput: 129.2 tokens/s, Running: 2 reqs, Waiting: 0 reqs, GPU KV cache usage: 2.3%
+INFO:     127.0.0.1:49258 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49264 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49274 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49284 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32908 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32916 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32924 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32936 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32940 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32954 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:10:23 [loggers.py:335] Engine 000: Avg prompt throughput: 2047.8 tokens/s, Avg generation throughput: 95.1 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 4.7%
+INFO:     127.0.0.1:32978 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32986 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32994 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33008 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41202 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41206 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41236 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41244 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41254 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41270 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41284 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41300 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:10:33 [loggers.py:335] Engine 000: Avg prompt throughput: 3275.7 tokens/s, Avg generation throughput: 166.5 tokens/s, Running: 8 reqs, Waiting: 0 reqs, GPU KV cache usage: 8.2%
+INFO:     127.0.0.1:41308 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41318 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41336 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41338 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33524 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33530 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33542 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33556 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33564 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41254 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33568 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33578 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:10:43 [loggers.py:335] Engine 000: Avg prompt throughput: 3276.8 tokens/s, Avg generation throughput: 215.1 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 5.5%
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33592 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33606 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33612 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34930 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34940 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53236 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34944 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34950 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34960 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34970 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37790 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34984 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:10:53 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.7 tokens/s, Avg generation throughput: 178.9 tokens/s, Running: 6 reqs, Waiting: 0 reqs, GPU KV cache usage: 6.1%
+INFO:     127.0.0.1:34994 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35008 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35020 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43616 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43618 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43622 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43624 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43630 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43644 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:11:03 [loggers.py:335] Engine 000: Avg prompt throughput: 2047.8 tokens/s, Avg generation throughput: 147.6 tokens/s, Running: 3 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.0%
+INFO:     127.0.0.1:43646 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43652 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43654 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43656 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40356 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40372 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40386 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40398 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40412 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40416 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40432 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:11:13 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.2 tokens/s, Avg generation throughput: 136.7 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 4.9%
+INFO:     127.0.0.1:40440 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40450 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40452 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43724 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43740 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43744 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43750 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43754 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43758 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43762 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:11:23 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.6 tokens/s, Avg generation throughput: 125.1 tokens/s, Running: 4 reqs, Waiting: 0 reqs, GPU KV cache usage: 4.4%
+INFO:     127.0.0.1:43768 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43782 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43786 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42878 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42882 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42892 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42904 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42908 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42914 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:11:33 [loggers.py:335] Engine 000: Avg prompt throughput: 2047.7 tokens/s, Avg generation throughput: 161.5 tokens/s, Running: 4 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.7%
+INFO:     127.0.0.1:42920 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42932 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42936 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42946 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55698 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55702 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55708 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55724 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55736 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55752 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:11:43 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.5 tokens/s, Avg generation throughput: 136.7 tokens/s, Running: 3 reqs, Waiting: 0 reqs, GPU KV cache usage: 3.3%
+INFO:     127.0.0.1:55768 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55776 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55790 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41322 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55796 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37518 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41222 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37530 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:32968 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37538 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37552 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53226 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37566 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37574 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37580 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37594 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:11:53 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.5 tokens/s, Avg generation throughput: 140.1 tokens/s, Running: 7 reqs, Waiting: 0 reqs, GPU KV cache usage: 6.9%
+INFO:     127.0.0.1:37610 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37614 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37622 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37632 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60500 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60514 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60524 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60532 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60544 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60560 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60570 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60572 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60584 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60592 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:12:03 [loggers.py:335] Engine 000: Avg prompt throughput: 1228.8 tokens/s, Avg generation throughput: 106.5 tokens/s, Running: 2 reqs, Waiting: 0 reqs, GPU KV cache usage: 2.2%
+INFO:     127.0.0.1:60608 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60646 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60670 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60696 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57422 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57436 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57448 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60572 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57456 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57472 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57484 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57500 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57510 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57514 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57526 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57540 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:12:13 [loggers.py:335] Engine 000: Avg prompt throughput: 4505.2 tokens/s, Avg generation throughput: 148.8 tokens/s, Running: 11 reqs, Waiting: 0 reqs, GPU KV cache usage: 12.1%
+INFO:     127.0.0.1:57548 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57556 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57558 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57564 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57578 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48976 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48978 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57422 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48986 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48998 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49014 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60572 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49016 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57456 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49028 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:12:23 [loggers.py:335] Engine 000: Avg prompt throughput: 3686.3 tokens/s, Avg generation throughput: 273.4 tokens/s, Running: 9 reqs, Waiting: 0 reqs, GPU KV cache usage: 10.0%
+INFO:     127.0.0.1:49036 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57484 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57510 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49048 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49062 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57526 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49076 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37952 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37960 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37966 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37978 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37990 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38002 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57422 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:12:33 [loggers.py:335] Engine 000: Avg prompt throughput: 3276.7 tokens/s, Avg generation throughput: 248.0 tokens/s, Running: 7 reqs, Waiting: 0 reqs, GPU KV cache usage: 7.8%
+INFO:     127.0.0.1:38016 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60572 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38032 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57456 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57484 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38038 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57510 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38044 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57526 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49832 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49836 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49842 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49846 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49862 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49868 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:12:43 [loggers.py:335] Engine 000: Avg prompt throughput: 2867.2 tokens/s, Avg generation throughput: 249.3 tokens/s, Running: 2 reqs, Waiting: 0 reqs, GPU KV cache usage: 2.3%
+INFO:     127.0.0.1:49880 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49892 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49900 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49910 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35246 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35248 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35252 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35266 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35272 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35286 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35292 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:12:53 [loggers.py:335] Engine 000: Avg prompt throughput: 2867.2 tokens/s, Avg generation throughput: 149.5 tokens/s, Running: 4 reqs, Waiting: 0 reqs, GPU KV cache usage: 4.0%
+INFO:     127.0.0.1:35294 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35298 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35308 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35314 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35252 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36082 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36096 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36118 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36134 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36140 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36152 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36174 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:13:03 [loggers.py:335] Engine 000: Avg prompt throughput: 4095.7 tokens/s, Avg generation throughput: 191.4 tokens/s, Running: 9 reqs, Waiting: 0 reqs, GPU KV cache usage: 10.0%
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36176 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36190 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60686 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36204 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36210 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46360 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46372 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35252 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36082 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46378 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46392 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46396 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46400 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:13:13 [loggers.py:335] Engine 000: Avg prompt throughput: 3276.6 tokens/s, Avg generation throughput: 233.8 tokens/s, Running: 6 reqs, Waiting: 0 reqs, GPU KV cache usage: 6.7%
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46414 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46430 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46432 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46446 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55672 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55674 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55688 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55690 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55706 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55712 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:13:23 [loggers.py:335] Engine 000: Avg prompt throughput: 2457.7 tokens/s, Avg generation throughput: 193.6 tokens/s, Running: 5 reqs, Waiting: 0 reqs, GPU KV cache usage: 5.1%
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55726 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55742 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55746 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55760 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43840 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43842 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43844 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43858 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43866 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43878 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:13:33 [loggers.py:335] Engine 000: Avg prompt throughput: 2867.0 tokens/s, Avg generation throughput: 198.9 tokens/s, Running: 4 reqs, Waiting: 0 reqs, GPU KV cache usage: 4.3%
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43886 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43896 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43912 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43928 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42644 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42656 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42666 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42678 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42686 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42688 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42690 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42698 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:13:43 [loggers.py:335] Engine 000: Avg prompt throughput: 4095.6 tokens/s, Avg generation throughput: 178.4 tokens/s, Running: 7 reqs, Waiting: 1 reqs, GPU KV cache usage: 6.9%
+INFO:     127.0.0.1:42710 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42714 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42716 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42730 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43188 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43204 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42678 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43206 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43212 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43218 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43234 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43238 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:13:53 [loggers.py:335] Engine 000: Avg prompt throughput: 3686.2 tokens/s, Avg generation throughput: 220.8 tokens/s, Running: 8 reqs, Waiting: 1 reqs, GPU KV cache usage: 8.5%
+INFO:     127.0.0.1:43242 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43248 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43256 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43262 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42698 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37568 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60660 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60586 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36110 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37578 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42678 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37584 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37600 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60622 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37608 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37620 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37630 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37632 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36148 - "POST /v1/completions HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:14:03 [loggers.py:335] Engine 000: Avg prompt throughput: 4095.8 tokens/s, Avg generation throughput: 207.1 tokens/s, Running: 10 reqs, Waiting: 1 reqs, GPU KV cache usage: 10.8%
+INFO:     127.0.0.1:36166 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37634 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43234 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37648 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37652 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37656 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37670 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44030 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44042 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44052 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42698 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60638 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44066 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44076 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44080 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:14:13 [loggers.py:335] Engine 000: Avg prompt throughput: 2867.1 tokens/s, Avg generation throughput: 311.1 tokens/s, Running: 2 reqs, Waiting: 0 reqs, GPU KV cache usage: 2.2%
+INFO:     127.0.0.1:44096 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44098 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44100 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44112 - "GET /metrics HTTP/1.1" 200 OK
+(APIServer pid=2864) INFO 12-02 15:14:16 [launcher.py:256] [shutdown] API server: shutdown triggered
+(EngineCore pid=3162) INFO 12-02 15:14:16 [core.py:1698] [shutdown] EngineCore: trigger received signal=SIGTERM
+(APIServer pid=2864) INFO 12-02 15:14:16 [launcher.py:269] [shutdown] API server: stopping engine client mode=abort timeout=0s
+(EngineCore pid=3162) INFO 12-02 15:14:16 [core.py:1889] [shutdown] EngineCore: start mode=abort timeout=0s
+(EngineCore pid=3162) INFO 12-02 15:14:16 [core.py:1920] [shutdown] EngineCore: request processing complete; starting resource teardown
+(EngineCore pid=3162) INFO 12-02 15:14:16 [core.py:1746] [shutdown] EngineCore: exiting busy loop
+(APIServer pid=2864) INFO 12-02 15:14:16 [core_client.py:822] [shutdown] MPClient: start timeout=0s
+(APIServer pid=2864) INFO 12-02 15:14:16 [core_client.py:824] [shutdown] MPClient: stopping engine manager
+(APIServer pid=2864) INFO 12-02 15:14:16 [utils.py:628] [shutdown] Process manager: send sigterm to process EngineCore
+(APIServer pid=2864) WARNING 12-02 15:14:16 [utils.py:648] [shutdown] Process manager: force killing remaining processes count=1
+(APIServer pid=2864) WARNING 12-02 15:14:16 [utils.py:653] [shutdown] Process manager: force killing remaining process EngineCore pid 3162
+(APIServer pid=2864) INFO 12-02 15:14:16 [core_client.py:826] [shutdown] MPClient: engine manager stopped
+(APIServer pid=2864) INFO 12-02 15:14:16 [core_client.py:827] [shutdown] MPClient: cleaning up background resources
+(APIServer pid=2864) INFO 12-02 15:14:16 [core_client.py:829] [shutdown] MPClient: complete
+(APIServer pid=2864) INFO 12-02 15:14:16 [launcher.py:278] [shutdown] API server: engine client stopped
+(APIServer pid=2864) INFO 12-02 15:14:16 [launcher.py:281] [shutdown] API server: signalling HTTP server shutdown
+(APIServer pid=2864) INFO 12-02 15:14:16 [launcher.py:304] [shutdown] API server: shutting down FastAPI HTTP server
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+/opt/kit/python/cpython-3.12.15-linux-x86_64-gnu/lib/python3.12/multiprocessing/resource_tracker.py:279: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

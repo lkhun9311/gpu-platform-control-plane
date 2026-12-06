@@ -258,6 +258,22 @@ The run record (a directory per session under `hack/gpu-kit-runs/`, named for th
 The platform serves one engine per `InferenceDeployment`, and its gateway routes a request to one backend; there is no two-phase prefill-then-decode route and no place for `kv_transfer_params` to pass between two backends.
 Serving P/D through the platform would need either llm-d's router or a gateway change; this page does not propose either, and the result decides whether it is worth an issue.
 
+## Registration amendment, 2026-12-02
+
+The pilot `hack/gpu-kit-runs/2026-12-02-pd-719-pilot-r2` (kit commit `17d6052a`) set these values before any main session.
+`experiments/pd-719/kit/registration.json` holds them, including the reference output token IDs, as `score.py registration` wrote them (sha256 `a626aa9f…`).
+No decision rule above changes.
+
+| value | registered |
+|---|---|
+| `SLO_TTFT`, `SLO_TPOT` | 1.59 s, 0.032 s (AGG1 idle p50 0.528 s and 0.0158 s, n = 20) |
+| transport | `cuda`; PD11 and PD31 gates PASSED |
+| `r_A` (AGG2 knee) | 1.125/s, failing at 1.688/s; block A goes |
+| `r_B` (AGG4 knee) | 3.375/s, failing at 5.062/s; block B goes |
+| projected main schedule | 3,024 s, inside 3,180 s |
+
+The first pilot, `2026-12-02-pd-719-pilot`, stopped at the NIXL import before any measurement and registered nothing.
+
 ## Revisions
 
 **First revision, 2026-11-29, after codex `gpt-6.2-astra` (high, read-only) reviewed the first draft.** Each finding was checked against the cited file before it was accepted.

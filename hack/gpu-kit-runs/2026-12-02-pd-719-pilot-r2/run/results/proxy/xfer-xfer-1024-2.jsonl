@@ -1,0 +1,1 @@
+{"rid": "xfer-1024-2", "mode": "pd", "recv": 1796220303.4598897, "producer": "127.0.0.1:8100", "prefill_sent": 1796220303.4598978, "prefill_status": 200, "prefill_resp": 1796220303.5846763, "kv_params": true, "decode_sent": 1796220303.5846806, "status": 200, "first_byte": 1796220303.7338946, "end": 1796220303.9689388}
