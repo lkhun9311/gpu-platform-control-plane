@@ -9,8 +9,8 @@
 #                                                     an existing, dedicated cluster; images are pushed to the prefix
 #
 # Writes hack/e2e-kind/runs/<UTC time>/ and scores it with score.py; the exit code is the scorer's.
-# run.sh only records: every step's exit code goes to steps.tsv and score.py decides, so a step that did not run is a
-# FAIL there and never a silent pass.
+# run.sh only records: each step writes 0 to steps.tsv when it reaches its end and 1 when a checked command fails it,
+# and score.py decides, so a step that did not run is a FAIL there and never a silent pass.
 #
 # On an existing cluster the run installs Kueue, the CRDs and the operator cluster-wide and uses the namespaces below,
 # so it is meant for a cluster made for it; it refuses a context whose namespaces already exist and deletes only the

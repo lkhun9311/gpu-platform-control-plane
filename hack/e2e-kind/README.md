@@ -14,8 +14,8 @@ The study page is [results/2026-12-06-e2e-control-plane](../../results/2026-12-0
 The record keeps no key, key prefix or full key hash: keys are matched on an 8-hex label of the hash, and before
 scoring the record is scanned with the repository's gitleaks rules (`scan-evidence.sh`) and searched for both keys and
 their hashes.
-Every step's exit code is written to `steps.tsv`; a step that is missing or non-zero fails the score, and so does a
-missing or empty artifact.
+Each step writes 0 to `steps.tsv` when it reaches its end and 1 when a checked command fails it; a step that is
+missing or 1 fails the score, and so does a missing or empty artifact.
 `test_score.py` breaks each rule on hand-made evidence and `mutate.py` removes each guard from `score.py` and checks
 a test fails; both run in `hack/python-ci.sh`.
 
