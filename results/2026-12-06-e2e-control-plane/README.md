@@ -10,7 +10,7 @@ Does one run show them working together, per request, and what does each part se
 - **Where:** a throwaway single-node kind cluster, CPU stub engine, no GPU; 2026-12-06, two runs at commit `1ffd5ca2`.
 - **Path:** control API (Spring Boot, Postgres) issues the key and writes its hash to the gateway's key Secret; the Go gateway serves the stream; the stub runs behind an InferenceDeployment the operator manages; the gateway's SQLite ledger is pulled into the control API's append-only Postgres ledger.
 - **Load:** after the gateway accepts the new key (one probe each time here), 60 streamed chat completions (64 tokens each, 4 at a time) on tenant `e2e`; then a revoke; then 100 issue-and-revoke rounds on tenant `probe`; then one 600-token stream whose engine Pod is deleted after its 20th content event.
-- **Scoring:** [`score.py`](../../hack/e2e-kind/score.py) joins every request id the client sent across both ledgers and fails on any missing step, missing or empty artifact, or row nobody sent; its tests and 45 mutants run in CI.
+- **Scoring:** [`score.py`](../../hack/e2e-kind/score.py) joins each authenticated `e2e` request id (streams and probes) across both ledgers, searches every row for the refused ones, and fails on any missing step, missing or empty required artifact, or row nobody sent; its tests and 45 mutants run in CI.
 
 ## Result
 
@@ -19,7 +19,7 @@ Does one run show them working together, per request, and what does each part se
 | Key stored | Hash in the Secret and in `api_keys`; plaintext (or its base64) 0 times in the Secret and in a 138 kB `pg_dump` | same |
 | Streams served | 60 of 60: 200, `[DONE]`, engine usage | same |
 | Ledger, tenant `e2e` | 65 requests sent with an accepted key (62 streams, 3 probes to a model nobody serves), 65 gateway rows, 65 Postgres rows, one per request id, same entry id in both | same |
-| Tokens | Ledger 540 in / 3,840 out = the engine usage the client parsed; stub served 60 = client's 60 | same |
+| Tokens, the 60 main streams | Ledger 540 in / 3,840 out = the engine usage the client parsed; stub served 60 = client's 60 | same |
 | Reconciliation and replay | Matched, 0 lost, 0 conflicts; a full replay of all 165 gateway rows inserted 0 | same |
 | Revoke, main key | First 401 17.5 ms after the revoke was sent; 20 more probes and a real stream all 401; none left a row in either ledger, under any tenant | 17.7 ms; same |
 | Revoke to first 401, 100 rounds | p50 13.2 ms, p90 19.4, p99 29.7, max 36.5 | p50 13.2 ms, p90 18.4, p99 22.5, max 23.8 |
@@ -31,8 +31,8 @@ The 100-round revoke figure agrees with the control API's own rehearsal (p99 29.
 
 ## What this shows, and two things it found
 
-- A request can be followed from key to bill: the id the client sent is the same row in the gateway's ledger and in Postgres, with the same entry id and counts, and no row exists that the client did not cause.
-- **A stream cut by an engine death looks finished to a careless client.** The gateway had sent 200 before the first token, and it ends the stream without an error event; only the missing `[DONE]` tells the client. A client that does not check for it takes a truncated answer as whole.
+- A request can be followed from key to bill: the id the client sent with an accepted key is the same row in the gateway's ledger and in Postgres, with the same entry id and counts, and no row exists that the client did not cause.
+- **A stream cut by an engine death looks finished to a careless client.** The gateway had sent 200 before the first token, and it ends the stream without an error event; only the missing `[DONE]` and `finish_reason` tell the client. A client that checks neither takes a truncated answer as whole.
 - **The cut stream is billed nothing.** The ledger records it honestly (`cut_short`, 21 events, accuracy `estimated`), but tokens are 0 and cost is null, because the stub sends usage only at the end and the ledger keeps counted events apart from tokens by design (#740). Pricing from events is a policy decision, not done here.
 
 ## What this does not show
