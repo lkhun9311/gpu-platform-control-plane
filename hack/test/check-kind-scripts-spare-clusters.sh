@@ -33,7 +33,8 @@ SCRIPTS=(
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
 declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
-  [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz)
+  [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1)
+# gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 : >"$TMP/chart.tgz"
 
 # Scripts that create or delete a kind cluster and are not run above, each for a stated reason.
