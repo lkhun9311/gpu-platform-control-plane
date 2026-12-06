@@ -163,7 +163,7 @@ func TestAFinishedDisplacedWorkloadDoesNotHoldTheFinalizer(t *testing.T) {
 func TestAnEmptyNodeNameReactivatesNothing(t *testing.T) {
 	ctx := context.Background()
 	stopped := workload("wl-stopped", "uid-9")
-	stopped.Spec.Active = ptr.To(false)
+	stopped.Spec.Active = new(false)
 	stopped.Annotations = map[string]string{"note": "deactivated by a person"}
 	meta.SetStatusCondition(&stopped.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadEvicted, Status: metav1.ConditionTrue, Reason: "Deactivated"})
 	meta.SetStatusCondition(&stopped.Status.Conditions, metav1.Condition{Type: kueuev1beta1.WorkloadQuotaReserved, Status: metav1.ConditionFalse, Reason: "Pending"})
