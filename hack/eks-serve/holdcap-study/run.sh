@@ -33,7 +33,10 @@ CELL_BUDGET=1500
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
 STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
 OUT="$EXDIR/holdcap-study"
+# shellcheck source=hack/eks-serve/holdcap-study/lib.sh
+. "$HERE/lib.sh"
 mkdir -p "$OUT/cells"
+refuse_used_output "$OUT/cells" || exit 1
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
@@ -323,13 +326,12 @@ for seed in "${SEEDS[@]}"; do
     CELL_END=$(($(date +%s) + CELL_BUDGET))
     log "== cell $CELL_NO: $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
     meta() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); json.dump(d, open(sys.argv[2],"w"), indent=1, sort_keys=True)' "$1" "$D/cell.json"; }
-    fail_cell() {
-      meta "{\"cell\":\"$name\",\"outcome\":\"failed: $1\"}"
-      { engine_pods_json; k -n "$SERVE_NS" get events --sort-by=.lastTimestamp; } >"$D/failure-state.txt" 2>&1 || true
-      stop "cell $name: $1"
-    }
+    # Set once the replay is launched, from when the collector may hold rows a failure must not lose.
+    REPLAY_STARTED=0
+    # Recovery copies share the cell's own end, which the start rule already fits before the teardown reserve.
+    cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1"; }
 
-    set_arm "$arm" "$PREV_ENGINE_UID" || fail_cell "no fresh engine in mode $arm within ${WAIT_ENGINE}s"
+    set_arm "$arm" "$PREV_ENGINE_UID" || cell_failed "no fresh engine in mode $arm within ${WAIT_ENGINE}s"
     read -r E_POD E_UID E_IP E_RESTARTS _ E_NODE <<<"$(engine_pods_json | live_one)"
     PREV_ENGINE_UID="$E_UID"
     modes=""
@@ -338,42 +340,42 @@ for seed in "${SEEDS[@]}"; do
       [[ "$modes" == "$([[ $arm == HoldCap ]] && echo hold-cap || echo gateway) off" ]] && break
       sleep 2
     done
-    [[ "$modes" == "$([[ $arm == HoldCap ]] && echo hold-cap || echo gateway) off" ]] || fail_cell "the gateway reports '$modes' for the backend"
+    [[ "$modes" == "$([[ $arm == HoldCap ]] && echo hold-cap || echo gateway) off" ]] || cell_failed "the gateway reports '$modes' for the backend"
     args="$(k -n "$SERVE_NS" logs "$E_POD" 2>/dev/null | grep -m1 'non-default args' || true)"
-    [[ -n "$args" ]] || fail_cell "the engine logged no non-default args"
+    [[ -n "$args" ]] || cell_failed "the engine logged no non-default args"
     [[ "$(k get gpuquotapolicy -o json | python3 -c '
 import json, sys
 items = json.load(sys.stdin)["items"]
 t = {}
 for p in items:
     t.setdefault(p["spec"]["tenant"], []).append((p.get("metadata", {}).get("annotations") or {}).get("platform.lkhun9311.github.io/tier", ""))
-print(t.get("premium-1") == ["premium"] and t.get("standard-noisy") == [""])')" == True ]] || fail_cell "the study tenants do not resolve to one policy each with the registered tiers"
+print(t.get("premium-1") == ["premium"] and t.get("standard-noisy") == [""])')" == True ]] || cell_failed "the study tenants do not resolve to one policy each with the registered tiers"
     [[ "$(k -n "$SERVE_NS" get endpointslices -l "kubernetes.io/service-name=$SERVE_INFD" -o json | python3 -c '
 import json, sys
 uids = {e.get("targetRef", {}).get("uid") for s in json.load(sys.stdin)["items"] for e in s.get("endpoints") or []}
-print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || fail_cell "the Service does not resolve to exactly the cell's engine Pod"
+print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service does not resolve to exactly the cell's engine Pod"
 
     for w in premium contender; do
       key="$([[ $w == premium ]] && echo "$PREMIUM_KEY" || echo "$CONTENDER_KEY")"
       want="$([[ $w == premium ]] && echo 64 || echo 16)"
       in_collector wget -qO "/study/warmup-$name-$w.out" -T 60 --header "Authorization: Bearer $key" \
         --header "Content-Type: application/json" --post-file "/study/warmup-$w.json" "$GW_URL/v1/chat/completions" ||
-        fail_cell "the $w warm-up request failed"
+        cell_failed "the $w warm-up request failed"
       frames="$(in_collector sh -c "grep -c '\"content\":\"[^\"]' /study/warmup-$name-$w.out; grep -c 'data: \[DONE\]' /study/warmup-$name-$w.out" | tr '\n' ' ')"
       read -r n done_n <<<"$frames"
-      [[ "$done_n" == 1 && "$n" -ge "$want" ]] || fail_cell "the $w warm-up did not complete in full ($frames)"
+      [[ "$done_n" == 1 && "$n" -ge "$want" ]] || cell_failed "the $w warm-up did not complete in full ($frames)"
     done
-    engine_idle "$E_IP" 120 || fail_cell "the engine was not idle before the replay"
-    metrics_of "$E_IP:8000" >"$D/metrics-engine-before.prom" || fail_cell "engine metrics before"
-    metrics_of "$GW_IP:8081" >"$D/metrics-gateway-before.prom" || fail_cell "gateway metrics before"
+    engine_idle "$E_IP" 120 || cell_failed "the engine was not idle before the replay"
+    metrics_of "$E_IP:8000" >"$D/metrics-engine-before.prom" || cell_failed "engine metrics before"
+    metrics_of "$GW_IP:8081" >"$D/metrics-gateway-before.prom" || cell_failed "gateway metrics before"
 
     case "$seed" in 851) i=1 ;; 852) i=2 ;; 853) i=3 ;; esac
     archived="$HERE/diagnostic/manifest-$([[ $arm == HoldCap ]] && echo hold-cap || echo off)-$i.yaml"
     E_IMAGE="$(rehearsal_ref "$(engine_pods_json | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin)["items"] if not p["metadata"].get("deletionTimestamp")][0]; print(p["status"]["containerStatuses"][0]["imageID"].split("://")[-1])')" engine)"
     python3 "$HERE/derive_manifest.py" "$archived" "$D/manifest.json" --arm "$arm" --gateway-url "$GW_URL" \
       --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" --study "$STUDY_ID" ||
-      fail_cell "derive manifest"
-    k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$name.json" >>"$OUT/run.log" 2>&1 || fail_cell "copy manifest"
+      cell_failed "derive manifest"
+    k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$name.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
 
     # Samples every 5 s until the replay returns, in the background; each is one JSON line.
     : >"$D/samples.jsonl"
@@ -409,10 +411,11 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     SAMPLER=$!
 
     meta "{\"cell\":\"$name\",\"outcome\":\"running\",\"startedUnixNanos\":$(date +%s%N),\"enginePodUID\":\"$E_UID\",\"engineNode\":\"$E_NODE\",\"engineNonDefaultArgs\":$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$args")}"
+    REPLAY_STARTED=1
     in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
       --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
       --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||
-      { touch "$D/.stop-sampling"; wait "$SAMPLER"; fail_cell "could not start the replay"; }
+      { touch "$D/.stop-sampling"; wait "$SAMPLER"; cell_failed "could not start the replay"; }
     # The replay may run until 300 s before the cell's end, which leaves the drain and the export their time.
     rc=""
     while (($(date +%s) < CELL_END - 300)); do
@@ -423,20 +426,17 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     touch "$D/.stop-sampling"
     wait "$SAMPLER" || true
     rm -f "$D/.stop-sampling"
-    [[ "$rc" == 0 ]] || fail_cell "the replay exited '${rc:-without finishing}'"
+    [[ "$rc" == 0 ]] || cell_failed "the replay exited '${rc:-without finishing}'"
     engine_idle "$E_IP" 120 || log "cell $name: the engine was not idle 120 s after the replay; the after metrics are read anyway"
-    metrics_of "$E_IP:8000" >"$D/metrics-engine-after.prom" || fail_cell "engine metrics after"
-    metrics_of "$GW_IP:8081" >"$D/metrics-gateway-after.prom" || fail_cell "gateway metrics after"
-    for f in "raw-$name.jsonl:raw.jsonl" "raw-$name.jsonl.sender.json:raw.jsonl.sender.json" "raw-$name.jsonl.status.json:raw.jsonl.status.json" "replay-$name.log:replay.log"; do
-      k -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || fail_cell "copy ${f%%:*}"
-    done
-    [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] || fail_cell "the copied raw rows differ from the collector's"
-    identity "$E_NODE" >"$D/identity-after.json" || fail_cell "identity after"
+    metrics_of "$E_IP:8000" >"$D/metrics-engine-after.prom" || cell_failed "engine metrics after"
+    metrics_of "$GW_IP:8081" >"$D/metrics-gateway-after.prom" || cell_failed "gateway metrics after"
+    export_replay_files "$name" "$D" "$CELL_END" || cell_failed "copy the replay files off the collector"
+    [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] || cell_failed "the copied raw rows differ from the collector's"
+    identity "$E_NODE" >"$D/identity-after.json" || cell_failed "identity after"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' "$D/cell.json" "$(date +%s%N)"
     (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom manifest.json identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
-    if ! cmp -s <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","node")}, sort_keys=True))' "$D/identity-after.json") \
-      <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","node")}, sort_keys=True))' "$OUT/identity-start.json"); then
+    if ! same_identity "$OUT/identity-start.json" "$D/identity-after.json"; then
       stop "the frozen identity changed after cell $name"
     fi
   done
