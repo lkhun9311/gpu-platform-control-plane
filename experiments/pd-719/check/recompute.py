@@ -41,6 +41,9 @@ def cell_figures(cell, slo_ttft, slo_tpot):
     rows = [r for r in cell["rows"] if r["population"] == "eval"]
     sent = [r for r in rows if r.get("sent_abs") is not None]
     done = [r for r in sent if r["done"]]
+    # A completed row must also meet the token contract, or the cell is reported as broken.
+    broken = [r["rid"] for r in done if r["status"] != 200 or r["error"] or r["finish_reason"] != "length"
+              or r["usage"] != {"prompt_tokens": 4096, "completion_tokens": 256}]
     failed = [r for r in sent if not r["done"]]
     rejected = [r for r in failed if r["status"] != 200]
     out = {
@@ -51,6 +54,7 @@ def cell_figures(cell, slo_ttft, slo_tpot):
         "rejected": len(rejected),
         "failed": len(failed) - len(rejected),
     }
+    out["contract_broken"] = len(broken)
     out["completion"] = len(done) / len(sent) if sent else 0.0
     ttft = [r["first_frame_t"] - r["sent_abs"] for r in done]
     gaps = [r["worst_gap_s"] for r in done]
@@ -71,12 +75,12 @@ def cell_figures(cell, slo_ttft, slo_tpot):
     # S1, S2 and S3 of the A10G contract.
     out["S1"] = out["completion"] >= 0.99
     out["S2"] = out["ttft_p99"] is not None and out["ttft_p99"] <= 2.0
-    # S3 splits the sent schedule into thirds and takes each third's completed requests.
-    by_time = sorted(sent, key=lambda r: r["sched_abs"])
-    third = len(by_time) // 3
-    first = [r["first_frame_t"] - r["sent_abs"] for r in by_time[:third] if r["done"]]
-    last = [r["first_frame_t"] - r["sent_abs"] for r in by_time[-third:] if r["done"]]
-    if third and first and last:
+    # S3 takes the completed requests scheduled in the first and the last third of the measured window.
+    start = cell["origin_abs"] + cell["warmup_s"]
+    span = cell["window_s"] / 3
+    first = [r["first_frame_t"] - r["sent_abs"] for r in done if r["sched_abs"] - start < span]
+    last = [r["first_frame_t"] - r["sent_abs"] for r in done if r["sched_abs"] - start >= 2 * span]
+    if first and last:
         out["S3"] = median_low(last) <= 2 * median_low(first) + 0.1
     else:
         out["S3"] = False
@@ -134,7 +138,10 @@ def main(root):
     mine = {}
 
     def check(where, got, want):
-        if got == math.inf and want == math.inf:
+        nonfinite = [x for x in (got, want) if isinstance(x, float) and not math.isfinite(x)]
+        if nonfinite:
+            if got != want:
+                mismatches.append((where, got, want))
             return
         if isinstance(want, float) or isinstance(got, float):
             same = want is not None and got is not None and abs(got - want) <= TOL * max(1.0, abs(want))
@@ -153,7 +160,7 @@ def main(root):
                     fig = cell_figures(cell, slo_ttft, slo_tpot)
                     mine[(b, arm, rate, seed)] = fig
                     want = score["blocks"][b]["cells"]["%s@%s" % (arm, rate)][seed]
-                    for k in ("planned", "unsent", "sent", "completed", "rejected", "failed", "completion",
+                    for k in ("planned", "unsent", "sent", "completed", "rejected", "failed", "contract_broken", "completion",
                               "ttft_p99", "ttft_p50", "worst_gap_p99", "tpot_p50", "goodput",
                               "output_tok_s", "S1", "S2", "S3", "stable"):
                         check("%s %s@%s s%s %s" % (b, arm, rate, seed, k), fig[k], want[k])

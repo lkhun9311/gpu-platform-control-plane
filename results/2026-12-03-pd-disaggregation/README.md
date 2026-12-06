@@ -90,7 +90,7 @@ Run it with `python3 -I experiments/pd-719/check/recompute.py .` from the reposi
 
 Two readings the scorer had to choose, and the check followed:
 
-- **S3's thirds** are thirds of the sent schedule, each taking its completed requests; thirds of the completed requests alone would pass S3 in PD31 at 5.062 in seed 1, a cell that fails S1 and S2 either way.
+- **S3's thirds** are the first and last thirds of the measured window by scheduled time, each taking its completed requests, as the A10G contract words it; thirds of the completed requests by count would pass S3 in PD31 at 5.062 in seed 1, a cell that fails S1 and S2 either way.
 - **TIMEOUT-SENSITIVE** was not applied at 5.062 in block B: one PD31 request in seed 3 timed out 0.272 s after its last frame, more than AGG4's 0.222 s completed p99, but no seed at that rate is comparable, so the word there stays NOT COMPARABLE and no block word moves.
 
 ## Sessions and cost
@@ -109,6 +109,7 @@ That is **about $9.98 for all six sessions** (pilots $2.32, main $7.67, of which
 The registered cap for #719 was $20.
 
 The serving cost per 1M output tokens at each cell's own Spot price is in the score JSON (`cost_node_per_1m`, `cost_share_per_1m`, `cost_slo_per_1m`); for example at 1.125 req/s in block A, AGG2 $3.29 to $3.81 node and $3.47 to $3.83 counting only SLO-meeting tokens, PD11 $3.31 to $3.83 node and $12.71 to $14.26 counting only SLO-meeting tokens.
+These use the Spot price alone and On-Demand at $6.97442/h, while the design registered both all in ($0.0683/h more for gp3 and IPv4, $7.04272/h On-Demand), so every serving-cost figure in the score is about 1% to 2% low; no rule uses them.
 
 ## What this does not show
 
