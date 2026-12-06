@@ -103,3 +103,14 @@ variable "allowed_account_ids" {
     error_message = "allowed_account_ids must name at least one twelve-digit account; an empty list would allow every account."
   }
 }
+
+variable "e2e_repositories" {
+  description = "ECR repositories the end-to-end harness pushes to under the gpu-platform-e2e/ prefix (hack/e2e-kind/run.sh)."
+  type        = set(string)
+  default = [
+    "gpu-platform-e2e/controller",
+    "gpu-platform-e2e/gateway",
+    "gpu-platform-e2e/benchharness",
+    "gpu-platform-e2e/control-api",
+  ]
+}
