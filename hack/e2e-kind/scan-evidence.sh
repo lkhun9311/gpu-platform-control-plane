@@ -9,14 +9,17 @@
 # The run records must never hold a key, a key's hash or a key's prefix; this is the gate that says so before a commit.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
-CPUSET=${CPUSET:-16-31}
+# The shared workstation's scans are kept on CPUs 16-31; a CI runner has fewer CPUs, so it runs unconfined.
+if [ -z "${CPUSET+x}" ]; then
+  if [ "$(nproc)" -ge 32 ]; then CPUSET=16-31; else CPUSET=""; fi
+fi
 # The same image and digest as .github/workflows/secret-scan.yml, so this scan and CI's read the same rules.
 IMAGE=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 grep -qF "$IMAGE" .github/workflows/secret-scan.yml || { echo "the gitleaks image here is not the one secret-scan.yml pins" >&2; exit 2; }
 command -v docker >/dev/null || { echo "docker is needed to run gitleaks" >&2; exit 2; }
 
 scan() {
-  docker run --rm --cpuset-cpus "$CPUSET" -v "$(realpath "$1"):/scan:ro" -v "$PWD/.gitleaks.toml:/cfg.toml:ro" \
+  docker run --rm ${CPUSET:+--cpuset-cpus "$CPUSET"} -v "$(realpath "$1"):/scan:ro" -v "$PWD/.gitleaks.toml:/cfg.toml:ro" \
     "$IMAGE" dir /scan --config /cfg.toml --redact --no-banner --exit-code 1
 }
 
