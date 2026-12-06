@@ -34,6 +34,9 @@
 #
 # Usage: KUSTOMIZE=/path/to/kustomize hack/gpu-alert-delivery.sh   (KEEP=1 leaves the cluster up)
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=${CLUSTER:-mon}
@@ -83,7 +86,7 @@ cleanup() {
   rm -rf "$WORK"
   if [ "$CREATED" = 1 ] && [ "$KEEP" != 1 ]; then
     log "deleting kind cluster $CLUSTER"
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "kind delete failed; delete $CLUSTER by hand"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "kind delete failed; delete $CLUSTER by hand"
   fi
 }
 trap cleanup EXIT
@@ -186,7 +189,7 @@ nodes:
   - role: control-plane
   - role: worker
 EOF
-kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 CREATED=1
 WORKER=$CLUSTER-worker
 echo "node_image=$(docker inspect "$WORKER" --format '{{.Config.Image}}')" >>"$OUT/provenance.txt"

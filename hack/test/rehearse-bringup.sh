@@ -15,6 +15,9 @@
 # This is not a stub of the user-data. It is the user-data, extracted verbatim, so a line that works here
 # and fails there is a difference between the two machines rather than between two copies of a script.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 RUNNER="${RUNNER:-hack/queuelab-gpu-session.sh}"
 # CLUSTER is read out of the span below, not written here.
@@ -77,7 +80,7 @@ cleanup() {
     say "KEEP=1, leaving cluster $CLUSTER and $KUBECONFIG_PATH in place"
   else
     say "deleting cluster $CLUSTER"
-    kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
+    ko_delete "$CLUSTER" "$KO_MARK" >/dev/null 2>&1 || true
     rm -f "$KUBECONFIG_PATH"
   fi
   rm -rf "$SPAN" "${WORKDIR:-}"
@@ -125,6 +128,8 @@ start=$(date +%s)
 set +e
 ( cd "$WORKDIR" && env -u HOME bash -x "$SPAN" )
 rc=$?
+# The name was free before the span ran, so whatever nodes now carry it are the span's, and so this run's to delete.
+ko_record "$CLUSTER" "$KO_MARK" || true
 set -e
 elapsed=$(( $(date +%s) - start ))
 

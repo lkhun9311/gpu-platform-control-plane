@@ -21,6 +21,9 @@
 # The cluster is its own (usage-ledger, host ports 30480 and 30482), created fresh and deleted at the end.
 # A cluster of that name that already exists is refused, never deleted: it is someone else's.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
@@ -55,7 +58,7 @@ k() { kubectl --context "$KCTX" "$@"; }
 teardown() {
   [ -n "$PF_PID" ] && kill "$PF_PID" 2>/dev/null
   rm -rf "$WORK"
-  if [ -n "$CREATED" ]; then run kind delete cluster --name "$CLUSTER"; fi
+  if [ -n "$CREATED" ]; then run ko_delete "$CLUSTER" "$KO_MARK"; fi
 }
 die() {
   log "FAILED at: $*"
@@ -93,7 +96,7 @@ nodes:
       - {containerPort: $STUB_PORT, hostPort: $STUB_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
 CREATED=1
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+run ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" || die "kind create"
 
 step "3. install Kueue v0.18.3 (the operator's caches need its CRDs)"
 k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml >>"$LOG" 2>&1 || die "kueue apply"

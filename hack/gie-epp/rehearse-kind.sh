@@ -18,6 +18,9 @@
 # It stops and deletes its cluster when MemAvailable falls below MEM_FLOOR_GB.
 # It refuses to start when a cluster of its name already exists, and it deletes only the cluster it created.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 CPUSET="${CPUSET:-16-31}"
 if [[ -z "${GIE_PINNED:-}" ]]; then
@@ -80,7 +83,7 @@ cleanup() {
     log "no cluster was created by this run"
   elif [[ "${KEEP:-0}" == 1 ]]; then
     log "KEEP=1: leaving $CLUSTER"
-  elif kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1; then
+  elif ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1; then
     log "deleted $CLUSTER"
   else
     log "could not delete $CLUSTER"
@@ -137,7 +140,7 @@ CHART_C="$EXDIR/tmp/chart-gateway/llm-d-router-gateway"
 log "cluster"
 mem_ok "kind create"
 CREATED=1
-kind create cluster --name "$CLUSTER" --config "$HERE/kind-config.yaml" --image "$KIND_NODE_IMAGE" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$HERE/kind-config.yaml" --image "$KIND_NODE_IMAGE" >>"$LOG" 2>&1 || die "kind create"
 NODES="$(kind get nodes --name "$CLUSTER")"
 for n in $NODES; do
   docker update --cpuset-cpus "$CPUSET" "$n" >>"$LOG" 2>&1 || die "pin $n to $CPUSET"

@@ -17,6 +17,9 @@
 #   EVENT_PROFILE  stub storage URI for the event arms (unset: the steady arms' short stream)
 # A longer EVENT_PROFILE stream keeps responses open when the event happens, so the run can show what it does to them.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 
 OUT=${1:?usage: run.sh <out-dir>}
@@ -60,7 +63,7 @@ run()  { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k()    { kubectl --kubeconfig "$KCFG" --context "kind-$CLUSTER" "$@"; }
 teardown() {
   if [ "${KEEP:-0}" != 1 ] && grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")"; then
-    kind delete cluster --name "$CLUSTER" --kubeconfig "$KCFG" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
+    ko_delete "$CLUSTER" "$KO_MARK" "$KCFG" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
   fi
   rm -rf "$WORK"
 }
@@ -97,7 +100,7 @@ nodes:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
       - {containerPort: $STUB_PORT, hostPort: $STUB_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
-run kind create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --config "$WORK/kind.yaml" || die "kind create"
+run ko_create "$CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" --config "$WORK/kind.yaml" || die "kind create"
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done

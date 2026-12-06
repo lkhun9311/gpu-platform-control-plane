@@ -8,6 +8,9 @@
 # with check.py into <out-dir>/verdict.json; check.py holds what each check must observe, not this script.
 # The design and the check list: docs/superpowers/specs/2026-11-07-tenant-boundary-design.md, "Proof".
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
@@ -36,7 +39,7 @@ LOG=$OUT/run.log
 WORK=$(mktemp -d)
 cleanup() {
   rm -rf "$WORK"
-  if [ "${KEEP:-0}" != 1 ]; then kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2; fi
+  if [ "${KEEP:-0}" != 1 ]; then ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2; fi
 }
 trap cleanup EXIT
 
@@ -90,7 +93,7 @@ nodes:
   - role: worker
   - role: worker
 EOF
-kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 curl -sSfL -o "$WORK/calico.yaml" "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml" >>"$LOG" 2>&1 ||
   die "fetch calico"
 echo "$CALICO_SHA256  $WORK/calico.yaml" | sha256sum -c >>"$LOG" 2>&1 || die "the calico manifest is not the pinned one"

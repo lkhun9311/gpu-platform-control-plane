@@ -2,6 +2,9 @@
 # Reproduces the cases of docs/superpowers/specs/2026-11-07-network-diagnosis-cases-design.md on a throwaway kind
 # cluster. Usage: hack/net-diag/run.sh [OUT_DIR]; REPS (default 3) and KEEP_CLUSTER=1 are honoured.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -24,7 +27,7 @@ exec > >(tee -a "$OUT/run.log") 2>&1
 # Only a cluster this invocation created is deleted: one already there belongs to someone else or to a kept run.
 CREATED=0
 cleanup() {
-  if [ "$CREATED" = 1 ] && [ "${KEEP_CLUSTER:-0}" != 1 ]; then kind delete cluster --name "$CLUSTER"; fi
+  if [ "$CREATED" = 1 ] && [ "${KEEP_CLUSTER:-0}" != 1 ]; then ko_delete "$CLUSTER" "$KO_MARK"; fi
 }
 trap cleanup EXIT
 if kind get clusters | grep -qx "$CLUSTER"; then
@@ -32,7 +35,7 @@ if kind get clusters | grep -qx "$CLUSTER"; then
   exit 1
 fi
 CREATED=1
-kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --wait 180s
+ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --wait 180s
 docker exec "$CLUSTER-control-plane" crictl pull "docker.io/$NETSHOOT" > /dev/null
 
 k() { kubectl --context "$CTX" "$@"; }

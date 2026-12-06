@@ -10,6 +10,9 @@
 # keeps it). It proves the apparatus, the scorer and the refusals; the fake is not DCGM, and the scorer labels the
 # result REHEARSAL from the recorded mode, so nothing here can be read as a measurement of DCGM.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=gpufault
@@ -42,7 +45,7 @@ cleanup() {
   local listed
   listed=$(kind get clusters 2>>"$GF_LOG") || gf_log "cleanup: kind get clusters failed"
   if grep -qx "$CLUSTER" <<<"$listed"; then
-    kind delete cluster --name "$CLUSTER" >>"$GF_LOG" 2>&1 || gf_log "cleanup: kind delete failed"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$GF_LOG" 2>&1 || gf_log "cleanup: kind delete failed"
     if grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$GF_LOG")"; then gf_log "cleanup: $CLUSTER STILL EXISTS"; else gf_log "cleanup: deleted $CLUSTER"; fi
   fi
 }
@@ -71,9 +74,10 @@ done
 
 gf_log "== cluster $CLUSTER"
 if grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$GF_LOG")"; then die "a cluster named $CLUSTER already exists; delete it first"; fi
-# Set before the create, because a create that fails halfway leaves nodes behind that are this run's to remove.
+# The cleanup still removes only what ko_create recorded, so a create that fails halfway leaves its nodes for a person.
+# Deleting them by name could remove a cluster another run made under the same name in between.
 CREATED=1
-kind create cluster --name "$CLUSTER" --config hack/kind-config-gpufault.yaml >>"$GF_LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config-gpufault.yaml >>"$GF_LOG" 2>&1 || die "kind create"
 # Loaded as single-platform archives: with Docker's containerd image store, `kind load docker-image` exports the
 # base image's multi-platform index and the node's import fails on a platform it was never given ("content digest
 # ... not found"); that voided two rehearsals.

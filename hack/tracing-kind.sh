@@ -8,6 +8,9 @@
 #
 # A run that cannot find the trace fails; a missing trace is not written down as an empty one.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=${CLUSTER:-tracing717}
@@ -48,7 +51,7 @@ cleanup() {
   rm -rf "$WORK"
   if [ "$CREATED" = 1 ] && [ "$KEEP" != 1 ]; then
     log "deleting kind cluster $CLUSTER"
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "kind delete failed; delete $CLUSTER by hand"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "kind delete failed; delete $CLUSTER by hand"
   fi
 }
 trap cleanup EXIT
@@ -88,7 +91,7 @@ docker build -q -t "$GW_IMG" -f Dockerfile.gateway . >>"$LOG" 2>&1 || die "build
 docker build -q -t "$STUB_IMG" -f Dockerfile.benchharness . >>"$LOG" 2>&1 || die "build $STUB_IMG"
 
 log "== cluster $CLUSTER"
-kind create cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
 CREATED=1
 # Only the images built here are side-loaded; the collector, Jaeger and busybox are pulled by the node, because kind
 # refuses to import a multi-platform public image whose other platforms' layers the local Docker never fetched.

@@ -15,6 +15,9 @@
 # attacks_check.py, not this script, decides what each record must show; a removal that does not turn its check into
 # a FAIL means the check is not looking at that protection.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
@@ -52,7 +55,7 @@ KCFG=$WORK/kubeconfig
 CREATED=0
 cleanup() {
   if [ "$CREATED" = 1 ] && [ "${KEEP:-0}" != 1 ]; then
-    kind delete cluster --name "$CLUSTER" --kubeconfig "$KCFG" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2
+    ko_delete "$CLUSTER" "$KO_MARK" "$KCFG" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2
   fi
   rm -rf "$WORK"
 }
@@ -133,7 +136,7 @@ nodes:
   - role: worker
 EOF
 CREATED=1
-kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" --kubeconfig "$KCFG" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" --kubeconfig "$KCFG" >>"$LOG" 2>&1 || die "kind create"
 curl -sSfL -o "$WORK/calico.yaml" "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml" >>"$LOG" 2>&1 ||
   die "fetch calico"
 echo "$CALICO_SHA256  $WORK/calico.yaml" | sha256sum -c >>"$LOG" 2>&1 || die "the calico manifest is not the pinned one"

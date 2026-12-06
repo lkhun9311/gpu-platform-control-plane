@@ -2,6 +2,9 @@
 # Reproduces the cases of docs/superpowers/specs/2026-11-07-linux-diagnosis-cases-design.md on two throwaway kind clusters.
 # Usage: hack/linux-diag/run.sh [OUT_DIR]; REPS (default 3) and KEEP_CLUSTERS=1 are honoured.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -44,9 +47,9 @@ EOF
     echo "refuse: cluster $name already exists; delete it first so its state is this run's" >&2
     exit 1
   fi
-  # Owned from the moment kind is asked, so a create that fails half-way is still cleaned up.
+  # Listed for the teardown, which removes only the nodes kind-owned recorded after a create that succeeded.
   CREATED+=("$name")
-  kind create cluster --name "$name" --image "$NODE_IMAGE" --config "$cfg" --wait 180s
+  ko_create "$name" "$KO_MARK.$name" --image "$NODE_IMAGE" --config "$cfg" --wait 180s
 }
 
 # Only the clusters this invocation created: one that was already there when it refused belongs to someone else, or to
@@ -56,7 +59,7 @@ delete_clusters() {
   [ "${KEEP_CLUSTERS:-0}" = 1 ] && return 0
   local c
   for c in "${CREATED[@]}"; do
-    if kind get clusters | grep -qx "$c"; then kind delete cluster --name "$c"; fi
+    ko_delete "$c" "$KO_MARK.$c"
   done
 }
 trap delete_clusters EXIT
