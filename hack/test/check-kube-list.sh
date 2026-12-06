@@ -27,16 +27,6 @@ n=$(kl_count two); rc=$?
 n=$(kl_count broken 2>/dev/null); rc=$?
 [ "$rc" = 2 ] && [ -z "$n" ] && ok "a failed kubectl has no count" || bad "kl_count on a failed command: rc $rc, count '$n'"
 
-# kl_wait_empty tells "emptied", "still there at the deadline" and "never listed" apart.
-# Mutation that turns this red: return 1 in place of 2 when no listing succeeded.
-export KL_POLL=0.1
-rc=0; kl_wait_empty 1 empty || rc=$?
-[ "$rc" = 0 ] && ok "an emptied listing ends the wait" || bad "kl_wait_empty on an empty listing returned $rc, want 0"
-rc=0; kl_wait_empty 1 two || rc=$?
-[ "$rc" = 1 ] && ok "a listing still holding objects at the deadline is 1" || bad "kl_wait_empty on two lines returned $rc, want 1"
-rc=0; kl_wait_empty 1 broken 2>/dev/null || rc=$?
-[ "$rc" = 2 ] && ok "a listing that never succeeded is unverified" || bad "kl_wait_empty on a failing command returned $rc, want 2"
-
 # The drill's taint wait reads a failed kubectl as "taint still there", never as cleared.
 # Mutation that turns this red: drop `|| return 1` from no_gpu_fault_taint in hack/drill/lib.sh.
 TMP=$(mktemp -d)

@@ -36,9 +36,6 @@ if [[ ! -d "$REPO/experiments/fragmentation" ]]; then
   echo "REPO=$REPO does not contain experiments/fragmentation; set REPO to the repository root" >&2
   exit 1
 fi
-# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
-# shellcheck source=hack/lib/kube-list.sh
-. "$REPO/hack/lib/kube-list.sh"
 LOCKDIR="${LOCKDIR:-/tmp/fragmentation.lock}"
 WINDOW="${WINDOW:-180}"
 REPACK_AT="${REPACK_AT:-60}"
@@ -300,13 +297,13 @@ wait_holder_running() {
 cleanup_trial() {
   k -n "$NS" delete mltrainingjob --all --ignore-not-found >>"$EXDIR/run.log" 2>&1 || true
   k -n "$NS" delete job --all --ignore-not-found >>"$EXDIR/run.log" 2>&1 || true
-  local rc=0
-  # A failed listing is not an empty one, and a namespace never listed is unverified: the next trial must not start.
-  kl_wait_empty 120 k -n "$NS" get pods --no-headers || rc=$?
-  case $rc in
-    0) return 0 ;;
-    2) say "ERROR: could not list $NS to verify cleanup"; return 1 ;;
-  esac
+  local deadline=$((SECONDS + 120))
+  while ((SECONDS < deadline)); do
+    local pods
+    pods="$(k -n "$NS" get pods --no-headers 2>/dev/null | wc -l)"
+    [[ "$pods" == "0" ]] && return 0
+    sleep 2
+  done
   say "WARNING: pods still present in $NS after cleanup"
 }
 

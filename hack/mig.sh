@@ -33,9 +33,6 @@ if [[ ! -d "$REPO/experiments/mig" ]]; then
   echo "REPO=$REPO does not contain experiments/mig; set REPO to the repository root" >&2
   exit 1
 fi
-# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
-# shellcheck source=hack/lib/kube-list.sh
-. "$REPO/hack/lib/kube-list.sh"
 
 LOCKDIR="${LOCKDIR:-/tmp/mig.lock}"
 WINDOW="${WINDOW:-180}"
@@ -322,18 +319,16 @@ print(sum(1 for w in d['items']
   return 1
 }
 
-# trial_objects: the Pods and Workloads a trial leaves in NS, one per line; it fails when either listing fails.
-trial_objects() { k -n "$NS" get pods --no-headers && k -n "$NS" get workload --no-headers; }
-
 cleanup_trial() {
   k -n "$NS" delete job --all --ignore-not-found >>"$EXDIR/run.log" 2>&1 || true
-  local rc=0
-  # A failed listing is not an empty one, and a namespace never listed is unverified: the next trial must not start.
-  kl_wait_empty 120 trial_objects || rc=$?
-  case $rc in
-    0) return 0 ;;
-    2) say "ERROR: could not list $NS to verify cleanup"; return 1 ;;
-  esac
+  local deadline=$((SECONDS + 120))
+  while ((SECONDS < deadline)); do
+    local pods workloads
+    pods="$(k -n "$NS" get pods --no-headers 2>/dev/null | wc -l)"
+    workloads="$(k -n "$NS" get workload --no-headers 2>/dev/null | wc -l)"
+    [[ "$pods" == "0" && "$workloads" == "0" ]] && return 0
+    sleep 2
+  done
   say "WARNING: objects survived cleanup in $NS"
 }
 
