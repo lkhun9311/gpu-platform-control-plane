@@ -214,6 +214,11 @@ def main(root):
                             print("note: %s %s s%s %s timeout lower bound %.4f > other arm's gap p99 %.4f"
                                   % (b, rate, seed, name, top, other["worst_gap_p99"]))
 
+        # A block word holds only if one word holds at every comparable rate and at least two rates are comparable.
+        for rule in ("R1", "R3"):
+            words = [w for w, _ in result[rule].values() if w != "NOT COMPARABLE"]
+            block = words[0] if len(words) >= 2 and len(set(words)) == 1 else None
+            check("%s %s block word" % (b, rule), block, score["blocks"][b][rule + " block"])
         per_seed = []
         for seed in SEEDS:
             pdf = [mine[(b, spec["pd"], r, seed)]["stable"] for r in spec["rates"]]
