@@ -51,7 +51,12 @@ type GPUQuotaPolicySpec struct {
 	// It is immutable: a policy enforces quota in exactly one namespace for its lifetime.
 	//
 	// Changing it would orphan the ResourceQuota already synced into the old namespace (the reconciler only ever reconciles the namespace named here), so migration is done by deleting and recreating the policy rather than mutating this field.
+	//
+	// It must name a namespace: an empty string would make the gateway's namespaced lookup list every namespace.
 	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="targetNamespace is immutable"
 	TargetNamespace string `json:"targetNamespace"`
 
