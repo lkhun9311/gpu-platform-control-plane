@@ -207,11 +207,12 @@ for i in $(seq 1 30); do
 done
 kubectl kustomize config/crd | k apply --server-side -f - >>"$LOG" 2>&1 || die "CRDs"
 k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
-kubectl kustomize config/operator | k apply --server-side -f - >>"$LOG" 2>&1 || die "operator"
+# --force-conflicts because a previous run on the same cluster left the image fields owned by kubectl set image.
+kubectl kustomize config/operator | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "operator"
 DEP=$(k -n "$NS" get deploy -o name | grep controller-manager | head -1)
 k -n "$NS" set image "$DEP" manager="$(image controller)" >>"$LOG" 2>&1 || die "operator image"
 k -n "$NS" rollout status "$DEP" --timeout=180s >>"$LOG" 2>&1 || die "operator rollout"
-kubectl kustomize config/gateway | k apply --server-side -f - >>"$LOG" 2>&1 || die "gateway"
+kubectl kustomize config/gateway | k apply --server-side --force-conflicts -f - >>"$LOG" 2>&1 || die "gateway"
 k -n "$NS" create secret generic gateway-api-keys >>"$LOG" 2>&1 || die "api keys Secret"
 CREATED_GW+=(secret/gateway-api-keys)
 k -n "$NS" create configmap usage-prices --from-file=usage-prices.json=config/gateway/usage-prices.json >>"$LOG" 2>&1 || die "prices"
