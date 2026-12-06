@@ -36,6 +36,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '  ps) want=${!#}; want=${want#label=io.x-k8s.kind.cluster=}' \
   '    for f in "$NODES"/*; do [ -f "$f" ] && [ "$(cat "$f")" = "$want" ] && basename "$f"; done; exit 0 ;;' \
   '  rm) id=${!#}; [ -f "$NODES/$id" ] || exit 1; rm -f "$NODES/$id" ;;' \
+  '  inspect) n=${!#}; [ -f "$NODES/$n" ] || exit 1; echo "$n" ;;' \
   'esac' \
   'exit 0' >"$TMP/bin/docker"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'exit 0' >"$TMP/bin/kubectl"
@@ -110,6 +111,28 @@ echo mine >"$NODES/added-later"
 rc=0; ko_delete mine "$MARK" 2>/dev/null || rc=$?
 if [ "$rc" = 1 ] && [ "$(removes)" = 0 ] && [ "$(nodes_of mine)" = 2 ]; then ok "a node added since create is refused"
 else bad "an added node: rc $rc, $(removes) removals"; fi
+
+# 10 A caller under set -e creates a free name, rather than exiting on the check that finds it free.
+reset; rc=0; (set -e; ko_create fresh "$MARK" 2>/dev/null; echo created >"$TMP/after") || rc=$?
+if [ "$rc" = 0 ] && [ -e "$TMP/after" ] && [ "$(nodes_of fresh)" = 1 ]; then ok "ko_create works under set -e"
+else bad "ko_create under set -e: rc $rc, after $([ -e "$TMP/after" ] && echo reached || echo not reached)"; fi
+rm -f "$TMP/after"
+
+# 11 A node this run removed already leaves the rest to ko_delete.
+reset; ko_create mine "$MARK" 2>/dev/null || bad "create mine failed"
+echo mine >"$NODES/id-mine-worker"; printf 'node=id-mine-worker\n' >>"$MARK"
+rm -f "$NODES/id-mine-worker"
+rc=0; ko_delete mine "$MARK" 2>/dev/null || rc=$?
+if [ "$rc" = 0 ] && [ "$(nodes_of mine)" = 0 ] && [ "$(nodes_of platform)" = 2 ]; then ok "a node already removed leaves the rest to delete"
+else bad "a partly removed cluster: rc $rc, $(nodes_of mine) nodes of mine left"; fi
+
+# 12 ko_rm_node removes a recorded node and refuses one it did not record.
+reset; ko_create mine "$MARK" 2>/dev/null || bad "create mine failed"
+own=$(basename "$(grep -lx mine "$NODES"/*)")
+rc=0; ko_rm_node mine "$MARK" theirs-1 2>/dev/null || rc=$?
+rc2=0; ko_rm_node mine "$MARK" "$own" 2>/dev/null || rc2=$?
+if [ "$rc" = 1 ] && [ -e "$NODES/theirs-1" ] && [ "$rc2" = 0 ] && [ ! -e "$NODES/$own" ]; then ok "ko_rm_node removes only a recorded node"
+else bad "ko_rm_node: foreign rc $rc, own rc $rc2"; fi
 
 if [ "$fail" != 0 ]; then echo "check-kind-owned: FAILED"; exit 1; fi
 echo "check-kind-owned: all cases passed"
