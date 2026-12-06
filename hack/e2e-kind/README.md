@@ -45,3 +45,6 @@ E2E_CONTEXT=<context> E2E_CONFIRM_CONTEXT=<context> E2E_IMAGE_PREFIX=<registry>/
 - The Postgres claim needs a default StorageClass.
 - The gateway and control API are reached by `kubectl port-forward`, so the revoke figures include the apiserver's
   tunnel, which the kind figures do not.
+- On a paid EKS session cluster, `STUDY=e2e` of `hack/eks-gitops-session.sh` runs it after the GitOps baseline: it
+  removes what Argo CD deployed, adds a default gp3 StorageClass, pushes to the four `gpu-platform-e2e/*` ECR
+  repositories (`infra/aws/bootstrap/ecr.tf`), and waits for the Postgres volume to be deleted before the destroy.
