@@ -209,6 +209,57 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * A replaced ledger that has already grown past the old cursor is still a different file, and is read from 0.
+     *
+     * <p>Mutation that turns this red: drop the ledger-id comparison from the puller's reset check, so only a file
+     * shorter than the cursor counts as replaced and the new file's rows below the cursor are never read.
+     */
+    @Test
+    void aReplacedLedgerLongerThanTheCursorIsReadFromZero() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "grow-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            for (int i = 0; i < 300; i++) {
+                gw.add("grow-t", 1, 2, T0.plusSeconds(i));
+            }
+            puller(gw, name, 100).pull(src);
+            gw.replaceLedger(List.of());
+            for (int i = 0; i < 400; i++) {
+                gw.add("grow-t", 1, 2, T0.plusSeconds(1000 + i));
+            }
+            UsagePuller.Pass p = puller(gw, name, 100).pull(src);
+            assertThat(p.resets()).isEqualTo(1);
+            assertThat(p.inserted()).isEqualTo(400);
+            assertThat(ledger.totals("grow-t", T0.minusHours(1), T0.plusHours(2)).requests()).isEqualTo(700);
+        }
+    }
+
+    /**
+     * A page read from a cursor another reader has since moved writes nothing, so two readers cannot both append it.
+     *
+     * <p>Mutation that turns this red: skip the cursor comparison in {@code appendPage}.
+     */
+    @Test
+    void aPageFromAStaleCursorIsNotAppended() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "stale-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            for (int i = 0; i < 10; i++) {
+                gw.add("stale-t", 1, 2, T0.plusSeconds(i));
+            }
+            puller(gw, name, 100).pull(src);
+            UsageLedger.Cursor now = ledger.cursor(name).orElseThrow();
+            UsageLedger.Cursor stale = new UsageLedger.Cursor(name, now.ledgerId(), now.lastSeq() - 5, now.resets());
+            GatewayLedger.Page page = new GatewayLedger.Page(now.ledgerId(), 11,
+                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))));
+
+            assertThat(ledger.appendPage(name, stale, page, false)).isEmpty();
+            assertThat(ledger.totals("stale-t", T0.minusHours(1), T0.plusHours(2)).requests()).isEqualTo(10);
+            assertThat(ledger.cursor(name).orElseThrow()).isEqualTo(now);
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),

@@ -79,8 +79,8 @@ rewrites it).
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-44 tests: `PermissionTest` (25), `UsageLedgerTest` (7), `KubernetesSecretPublisherTest` (7, fabric8 CRUD mock
-apiserver), `KeySnapshotSyncTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1).
+47 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `KubernetesSecretPublisherTest` (7, fabric8 CRUD mock
+apiserver), `KeySnapshotSyncTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1), `RevokeTwiceTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results
