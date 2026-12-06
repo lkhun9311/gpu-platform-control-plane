@@ -13,6 +13,9 @@
 # Pod, mounted by each worker's kernel client with the options AWS recommends for EFS:
 #   STORAGE=nfs hack/distributed-restart-kind.sh reference nfs-kill-before-fsync ...
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 STORAGE=${STORAGE:-hostpath}
@@ -84,8 +87,11 @@ cleanup() {
   [ -n "$PAUSED" ] && { docker unpause "$PAUSED" >>"$LOG" 2>&1 || log "cleanup: unpause $PAUSED failed"; }
   if [ "$STORAGE" = hostpath ]; then
     # Any running worker will do, since they all mount the same directory; a case may have killed one of them.
-    local emptied=""
+    # Only inside nodes this run created: a same-named cluster's workers are someone else's to empty.
+    local emptied="" n
+    [ -f "$KO_MARK" ] || log "cleanup: no ownership marker, so no node's /shared is touched"
     for n in "$CLUSTER-worker" "$CLUSTER-worker2" "$CLUSTER-worker3"; do
+      [ -f "$KO_MARK" ] && grep -qx "node=$(docker inspect -f '{{.Id}}' "$n" 2>>"$LOG")" "$KO_MARK" || continue
       [ "$(docker inspect -f '{{.State.Running}}' "$n" 2>>"$LOG")" = true ] || continue
       docker exec "$n" sh -c 'find /shared -mindepth 1 -delete' >>"$LOG" 2>&1 && { emptied=$n; break; }
     done
@@ -102,13 +108,13 @@ cleanup() {
     # The workers go first, while the server still answers: a worker removed after the server is gone keeps its exiting
     # processes waiting on the NFS client's goodbye to it, which a rehearsal saw last minutes and block the removal.
     for n in "$CLUSTER-worker" "$CLUSTER-worker2" "$CLUSTER-worker3"; do
-      docker rm -f "$n" >>"$LOG" 2>&1 || log "cleanup: removing $n failed"
+      ko_rm_node "$CLUSTER" "$KO_MARK" "$n" >>"$LOG" 2>&1 || log "cleanup: removing $n failed or was refused"
     done
   fi
   local listed
   listed=$(kind get clusters 2>>"$LOG") || log "cleanup: kind get clusters failed"
   if grep -qx "$CLUSTER" <<<"$listed"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
     listed=$(kind get clusters 2>>"$LOG")
     if grep -qx "$CLUSTER" <<<"$listed"; then log "cleanup: $CLUSTER STILL EXISTS"; else log "cleanup: deleted $CLUSTER"; fi
   else
@@ -202,13 +208,12 @@ make docker-build IMG=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>&1 || die "simulator image"
 
 log "== cluster $CLUSTER"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
 if [ "$STORAGE" = nfs ]; then
   cp hack/kind-config-restart-nfs.yaml "$OUT/kind-config.yaml"
 else
   sed "s|SHARED_DIR|$SHARED|" hack/kind-config-restart.yaml >"$OUT/kind-config.yaml"
 fi
-kind create cluster --name "$CLUSTER" --config "$OUT/kind-config.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind-config.yaml" >>"$LOG" 2>&1 || die "kind create"
 echo "node_image=$(docker inspect "$CLUSTER-worker" --format '{{.Config.Image}}')" >>"$OUT/provenance.txt"
 for img in controller:$TAG gpu-simulator:$TAG "$IMG"; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"

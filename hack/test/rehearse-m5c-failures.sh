@@ -26,6 +26,9 @@
 # were done. A refusal that does not say why is a refusal that has to be bought twice, and the second time
 # costs a card.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -85,7 +88,7 @@ docker info >/dev/null 2>&1 || fail "the docker daemon is not reachable"
 
 cleanup() {
   if [ "$KEEP" = "1" ]; then say "KEEP=1: cluster $CLUSTER and $WORK left in place"
-  else kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true; rm -rf "$WORK"; fi
+  else ko_delete "$CLUSTER" "$KO_MARK" >/dev/null 2>&1 || true; rm -rf "$WORK"; fi
 }
 trap cleanup EXIT
 
@@ -97,8 +100,7 @@ nodes:
   - role: worker
 KINDEOF
 say "cluster $CLUSTER"
-kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
-kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --wait 120s >/dev/null || fail "kind create cluster"
+ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" --wait 120s >/dev/null || fail "kind create cluster"
 
 kubectl kustomize config/crd | k apply -f - >/dev/null || fail "apply the CRDs"
 k create ns "$OPERATOR_NS" --dry-run=client -o yaml | k apply -f - >/dev/null

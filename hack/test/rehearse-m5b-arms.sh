@@ -40,6 +40,9 @@
 # NOT IN A CI GATE, deliberately. Makefile's harness-check says why for the three existing rehearsals: they
 # build a real kind cluster and do not belong in one. This is run by hand, and the defect record says so.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 cd "$(dirname "$0")/../.." || exit 1
 ROOT=$(pwd)
@@ -66,7 +69,7 @@ cleanup() {
   if [ "$KEEP" = 1 ]; then
     printf 'KEEP=1: cluster %s and %s are left in place\n' "$CLUSTER" "$WORK"
   else
-    kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
+    ko_delete "$CLUSTER" "$KO_MARK" >/dev/null 2>&1 || true
     rm -rf "$WORK"
   fi
   exit "$rc"
@@ -86,8 +89,7 @@ KUSTOMIZE="$ROOT/bin/kustomize"
 [ -x "$KUSTOMIZE" ] || fail "$KUSTOMIZE is missing; run 'make kustomize' first (the Makefile installs it into bin/)"
 
 say "cluster $CLUSTER"
-kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
-kind create cluster --name "$CLUSTER" --wait 120s >/dev/null || fail "kind create cluster"
+ko_create "$CLUSTER" "$KO_MARK" --wait 120s >/dev/null || fail "kind create cluster"
 ok "cluster up"
 
 say "CRDs"

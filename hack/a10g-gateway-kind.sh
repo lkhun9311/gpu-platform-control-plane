@@ -19,6 +19,9 @@
 #
 # The cluster is its own (a10g-gw, host ports 30280 and 30281), created fresh and deleted at the end.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
@@ -49,7 +52,7 @@ run()  { echo "+ $*" | tee -a "$LOG"; "$@" >>"$LOG" 2>&1; }
 k() { kubectl --context "$KCTX" "$@"; }
 teardown() {
   rm -rf "$WORK"
-  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then run kind delete cluster --name "$CLUSTER"; fi
+  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then run ko_delete "$CLUSTER" "$KO_MARK"; fi
 }
 # The cluster is deleted on failure too, so what explains the failure is copied into the record first.
 die() {
@@ -81,8 +84,7 @@ step "1. build capacityrun"
 run go build -o "$CR" ./cmd/capacityrun || die "build capacityrun"
 
 step "2. create the kind cluster"
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then run kind delete cluster --name "$CLUSTER"; fi
-run kind create cluster --name "$CLUSTER" --config experiments/a10g-capacity/gateway/kind-config.yaml || die "kind create"
+run ko_create "$CLUSTER" "$KO_MARK" --config experiments/a10g-capacity/gateway/kind-config.yaml || die "kind create"
 
 step "3. install Kueue v0.18.3 (the operator's caches need its CRDs)"
 k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml >>"$LOG" 2>&1 || die "kueue apply"

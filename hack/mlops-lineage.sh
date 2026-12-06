@@ -4,6 +4,9 @@
 # The registration (steps, readings, validity checks) is experiments/mlops-lineage/README.md.
 # The cluster is named `mlops` and is deleted at the end (KEEP=1 keeps it).
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=mlops
@@ -33,7 +36,7 @@ cleanup() {
   local listed
   listed=$(kind get clusters 2>>"$LOG") || log "cleanup: kind get clusters failed"
   if grep -qx "$CLUSTER" <<<"$listed"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
     if grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")"; then log "cleanup: $CLUSTER STILL EXISTS"; else log "cleanup: deleted $CLUSTER"; fi
   else
     log "cleanup: $CLUSTER not listed"
@@ -74,7 +77,6 @@ docker build -q -t "$IMG" "$EXP" >>"$LOG" 2>&1 || die "experiment image"
 # failed the same way, so the pinned tag is pulled from ghcr.io inside the node instead.
 make docker-build IMG=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>&1 || die "simulator image"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
 cat >"$OUT/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -85,7 +87,7 @@ nodes:
       - {containerPort: $PINNED_PORT, hostPort: $PINNED_PORT, listenAddress: "127.0.0.1", protocol: TCP}
       - {containerPort: $ALIAS_PORT, hostPort: $ALIAS_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
-kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config "$OUT/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
 for img in controller:$TAG gpu-simulator:$TAG "$IMG"; do
   kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"
 done

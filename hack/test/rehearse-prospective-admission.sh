@@ -30,6 +30,9 @@
 # NOT IN A CI GATE, for the reason Makefile's harness-check gives for the other rehearsals: it builds a kind
 # cluster. Run it by hand.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 
 CLUSTER="${CLUSTER:-prospective-rehearse}"
@@ -65,15 +68,14 @@ cleanup() {
   if [ "$KEEP" = "1" ]; then
     say "KEEP=1: leaving cluster $CLUSTER up. Delete it with: kind delete cluster --name $CLUSTER"
   else
-    kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
+    ko_delete "$CLUSTER" "$KO_MARK" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 
 say "cluster $CLUSTER"
-kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
-kind create cluster --name "$CLUSTER" --wait 120s >/dev/null || fail "kind create cluster"
+ko_create "$CLUSTER" "$KO_MARK" --wait 120s >/dev/null || fail "kind create cluster"
 kubectl kustomize config/crd | k apply -f - >/dev/null || fail "apply the CRDs"
 
 # The gateway's RBAC through its overlay, exactly as hack/test/rehearse-m5c-deploy.sh does and for its reasons.

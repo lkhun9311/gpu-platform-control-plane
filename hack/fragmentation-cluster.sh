@@ -15,6 +15,9 @@
 #   hack/fragmentation-cluster.sh down                    # delete it
 # Then: CLUSTER=frag EXDIR=ex/frag-r3 hack/fragmentation.sh fixture, and trials, as the registration lists.
 set -uo pipefail
+# up creates through kind-owned, so it refuses a name that is taken instead of deleting what holds it.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=frag
@@ -81,9 +84,10 @@ up() {
   echo "operator_image=$(docker image inspect controller:$TAG --format '{{.Id}}')" >>"$prov"
   echo "simulator_image=$(docker image inspect gpu-simulator:$TAG --format '{{.Id}}')" >>"$prov"
 
-  down >>"$log" 2>&1 || die "delete old cluster"
-  kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --config hack/kind-config.yaml >>"$log" 2>&1 ||
-    die "kind create"
+  # A cluster already under this name is refused rather than deleted, because up cannot tell that it made it.
+  # Removing it is left to an explicit down.
+  ko_create "$CLUSTER" "$EXDIR/kind-owner" --image "$NODE_IMAGE" --config hack/kind-config.yaml >>"$log" 2>&1 ||
+    die "kind create; a cluster named $CLUSTER that up did not create is left alone (run down to remove it)"
   echo "kubelet=$(k get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')" >>"$prov"
   # The target and holders run pause:3.10, which this node image already holds as its sandbox image; loading the
   # host's copy fails, since ctr cannot find the other platforms' content a single-platform pull lacks.

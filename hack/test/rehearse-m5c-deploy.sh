@@ -36,6 +36,9 @@
 # It is the counterpart of hack/test/rehearse-bringup.sh, which covers the cluster bring-up of the device
 # session for the same reason and after the same kind of loss.
 set -euo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
 
 cd "$(dirname "$0")/.." || exit 1
 cd .. || exit 1
@@ -68,15 +71,14 @@ cleanup() {
   if [ "$KEEP" = "1" ]; then
     say "KEEP=1: leaving cluster $CLUSTER up. Delete it with: kind delete cluster --name $CLUSTER"
   else
-    kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
+    ko_delete "$CLUSTER" "$KO_MARK" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 
 say "cluster $CLUSTER"
-kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
-kind create cluster --name "$CLUSTER" --wait 120s >/dev/null || fail "kind create cluster"
+ko_create "$CLUSTER" "$KO_MARK" --wait 120s >/dev/null || fail "kind create cluster"
 
 # CRDs applied with kustomize directly, NOT `make install`.
 #

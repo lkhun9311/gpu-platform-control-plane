@@ -5,6 +5,9 @@
 # It builds a throwaway cluster named gwlimit, so the shared `platform` cluster is never touched.
 # KEEP=1 leaves the cluster up afterwards for inspection.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=gwlimit
@@ -33,7 +36,7 @@ teardown() {
   rm -rf "$WORK"
   # The cluster list's stderr goes to the log: a sibling runner skipped its delete with nothing recorded about why.
   if [ "${KEEP:-0}" != 1 ] && grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || echo "teardown: kind delete failed" >>"$LOG"
   fi
 }
 # Every failure exits non-zero and names its step, so a broken setup cannot pass for a run with no breach.
@@ -60,7 +63,6 @@ run make docker-build-gateway GATEWAY_IMG=gateway:$TAG || die "gateway image"
 run make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMG" || die "stub image"
 
 log "== cluster $CLUSTER"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && run kind delete cluster --name "$CLUSTER"
 cat >"$WORK/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -70,7 +72,7 @@ nodes:
       - {containerPort: $GW_PORT, hostPort: $GW_PORT, listenAddress: "127.0.0.1", protocol: TCP}
       - {containerPort: $STUB_PORT, hostPort: $STUB_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
-run kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" || die "kind create"
+run ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" || die "kind create"
 for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done

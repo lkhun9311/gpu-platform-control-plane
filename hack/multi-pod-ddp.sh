@@ -8,6 +8,9 @@
 # Evidence goes to hack/multi-pod-ddp-<UTC>/, and experiments/multi-pod-ddp/analyze.py scores it.
 # Usage: hack/multi-pod-ddp.sh [arm ...]   (default: pass no-sync bad-address one-rank-fails)
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
 CLUSTER=ddp
@@ -37,7 +40,7 @@ cleanup() {
   local listed
   listed=$(kind get clusters 2>>"$LOG") || log "cleanup: kind get clusters failed"
   if grep -qx "$CLUSTER" <<<"$listed"; then
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "cleanup: kind delete failed"
     listed=$(kind get clusters 2>>"$LOG")
     if grep -qx "$CLUSTER" <<<"$listed"; then log "cleanup: $CLUSTER STILL EXISTS"; else log "cleanup: deleted $CLUSTER"; fi
   else
@@ -81,8 +84,7 @@ make docker-build IMG=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 make docker-build-gpu-simulator GPU_SIMULATOR_IMG=gpu-simulator:$TAG >>"$LOG" 2>&1 || die "simulator image"
 
 log "== cluster $CLUSTER"
-grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && { kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; }
-kind create cluster --name "$CLUSTER" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 echo "node_image=$(docker inspect "$CLUSTER-worker" --format '{{.Config.Image}}')" >>"$OUT/provenance.txt"
 echo "kubelet=$(k get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')" >>"$OUT/provenance.txt"
 for img in controller:$TAG gpu-simulator:$TAG "$IMG"; do

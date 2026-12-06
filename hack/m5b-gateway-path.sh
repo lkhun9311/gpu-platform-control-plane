@@ -14,6 +14,9 @@
 # It captures evidence to hack/m5b-gateway-path-evidence.log and tears the cluster down at the end, since
 # every number it reports is read back from a Service inside the cluster while the run is still going.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$PWD/bin:$PATH"
@@ -86,10 +89,7 @@ k() { kubectl --context "$KCTX" "$@"; }
 # document in this repository (docs/10_WHAT_I_GOT_WRONG.md).
 teardown() {
   rm -rf "$WORK"
-  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-    echo "+ kind delete cluster --name $CLUSTER" | tee -a "$LOG"
-    kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1
-  fi
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1
 }
 
 # stub_stats fetches one stub's counters as compact JSON.
@@ -134,15 +134,13 @@ step "1. build benchharness on the host"
 run go build -o "$BH" ./cmd/benchharness || die "build benchharness"
 
 step "2. recreate the kind cluster ($CLUSTER)"
-# Deleted unconditionally rather than reused.
+# Never reused, and never deleted when found: ko_create refuses a name that already exists.
 #
 # An earlier evidence document in this repository was invalidated because it was captured from a cluster the
 # script had reused, which still carried objects from a previous experiment.
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-  log "deleting the existing cluster $CLUSTER so this run starts from nothing"
-  run kind delete cluster --name "$CLUSTER"
-fi
-kind create cluster --name "$CLUSTER" --config hack/kind-config-gateway-path.yaml >>"$LOG" 2>&1 || die "kind create cluster"
+# Deleting a found cluster instead would remove one this run did not create (issue #702).
+ko_create "$CLUSTER" "$KO_MARK" --config hack/kind-config-gateway-path.yaml >>"$LOG" 2>&1 \
+  || die "kind create cluster; a cluster named $CLUSTER that this run did not create is left alone"
 cap k get nodes -o wide
 
 step "3. install Kueue v0.18.3"
