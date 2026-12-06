@@ -20,11 +20,12 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
-CLUSTER=prefixroute
+# The script deletes a cluster of this name before it creates one, so on a shared machine each run names its own.
+CLUSTER="${KIND_CLUSTER:-prefixroute}"
 CONTEXT=kind-$CLUSTER
 SYS=gpu-platform-control-plane-system
 NS=prefix-route
-TAG=prefixroute
+TAG="$CLUSTER"
 KUEUE_VERSION=v0.18.3
 # The stub's cache counts 16 tokens per 64 characters, so a 41,000-character request is 10,240 of its tokens and the
 # 77 prompts are about 770,000; 513,000 holds two thirds of them, the ratio the engine's capacity gives the real prompts.
