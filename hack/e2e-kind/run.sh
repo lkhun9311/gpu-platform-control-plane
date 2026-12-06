@@ -54,6 +54,7 @@ STEPS=$REC/steps.tsv
 : > "$STEPS"
 CREATED=""
 CREATED_NS=()
+CREATED_GW=()
 PF_PIDS=()
 CURRENT=""
 RUN_START=$(date +%s)
@@ -72,7 +73,10 @@ teardown() {
   fi
   if [ "$TARGET" = context ]; then
     for n in "${CREATED_NS[@]}"; do k delete namespace "$n" --wait=false >>"$LOG" 2>&1; done
+    # What this run created beside the gateway, so a second run on the same cluster starts from the same state.
+    for r in "${CREATED_GW[@]}"; do k -n "$NS" delete "$r" --ignore-not-found >>"$LOG" 2>&1; done
   fi
+  CREATED_GW=()
   rm -rf "$WORK"
   CREATED_NS=()
 }
@@ -133,6 +137,7 @@ if [ "$TARGET" = context ]; then
   for n in "$CNS" "$TENANT_NS" "$PROBE_TENANT-ns"; do
     k get namespace "$n" >/dev/null 2>&1 && die "namespace $n already exists on $CONTEXT; this run uses a cluster of its own"
   done
+  k -n "$NS" get secret gateway-api-keys >/dev/null 2>&1 && die "the gateway key Secret already exists on $CONTEXT; another run's or a real one"
 else
   for p in "$GW_PORT" "$API_PORT"; do
     # SO_REUSEADDR as Docker's own listener sets it, so the previous run's TIME_WAIT connections do not read as a listener.
@@ -208,8 +213,11 @@ k -n "$NS" set image "$DEP" manager="$(image controller)" >>"$LOG" 2>&1 || die "
 k -n "$NS" rollout status "$DEP" --timeout=180s >>"$LOG" 2>&1 || die "operator rollout"
 kubectl kustomize config/gateway | k apply --server-side -f - >>"$LOG" 2>&1 || die "gateway"
 k -n "$NS" create secret generic gateway-api-keys >>"$LOG" 2>&1 || die "api keys Secret"
+CREATED_GW+=(secret/gateway-api-keys)
 k -n "$NS" create configmap usage-prices --from-file=usage-prices.json=config/gateway/usage-prices.json >>"$LOG" 2>&1 || die "prices"
+CREATED_GW+=(configmap/usage-prices)
 k -n "$NS" create secret generic usage-token --from-file=token="$WORK/usage-token" >>"$LOG" 2>&1 || die "usage token"
+CREATED_GW+=(secret/usage-token)
 k -n "$NS" set image deploy/gateway gateway="$(image gateway)" >>"$LOG" 2>&1 || die "gateway image"
 k -n "$NS" patch deploy/gateway --type=json -p '[
   {"op":"add","path":"/spec/template/spec/containers/0/args","value":["--admission-mode=off","--usage-ledger-path=/var/lib/usage/usage.db","--usage-prices-path=/etc/usage/usage-prices.json","--usage-bearer-token-file=/etc/usage-token/token"]},
@@ -234,6 +242,7 @@ spec:
   selector: {app.kubernetes.io/name: gpu-platform-control-plane, app.kubernetes.io/component: gateway}
   ports: [{name: http, port: 8080, targetPort: http, nodePort: $GW_PORT}]
 EOF
+CREATED_GW+=(service/gateway-usage service/gateway-e2e)
 run k apply -f config/kueue/resourceflavor.yaml || die "resourceflavor"
 for t in "$TENANT" "$PROBE_TENANT"; do
   k create namespace "$t-ns" >>"$LOG" 2>&1 || die "namespace $t-ns"
@@ -332,6 +341,9 @@ jq '{annotations: .metadata.annotations, entries: (.data | keys)}' "$WORK/secret
 done_step
 
 step serve
+python3 -I hack/e2e-kind/client.py accept --gateway "$GW" --key-file "$WORK/key" --model no-such-model \
+  --prefix "e2e-$TS-accept-main" --out "$REC/accept-main.json" 2>>"$LOG" | tee -a "$LOG"
+[ "${PIPESTATUS[0]}" = 0 ] || die "the gateway never accepted the issued key"
 python3 -I hack/e2e-kind/client.py serve --gateway "$GW" --key-file "$WORK/key" --model "$FAST_MODEL" \
   --count "$SERVE_COUNT" --concurrency "$SERVE_CONCURRENCY" --prefix "e2e-$TS-serve" --out "$REC/serve.jsonl" 2>>"$LOG" | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" = 0 ] || die "serve"
@@ -370,6 +382,9 @@ step engine-kill
 api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' > "$WORK/issue2.json" || die "issue second key"
 jq -r .secret "$WORK/issue2.json" > "$WORK/key2"
 jq 'del(.secret)' "$WORK/issue2.json" > "$REC/key2-issued.json"
+python3 -I hack/e2e-kind/client.py accept --gateway "$GW" --key-file "$WORK/key2" --model no-such-model \
+  --prefix "e2e-$TS-accept-kill" --out "$REC/accept-kill.json" 2>>"$LOG" | tee -a "$LOG"
+[ "${PIPESTATUS[0]}" = 0 ] || die "the gateway never accepted the second key"
 k -n "$TENANT_NS" get pods -l app.kubernetes.io/instance=e2e-slow -o json | jq '[.items[].metadata.name]' > "$WORK/pods-before.json" || die "pods before"
 python3 -I hack/e2e-kind/client.py kill --gateway "$GW" --key-file "$WORK/key2" --model "$SLOW_MODEL" \
   --request-id "e2e-$TS-kill" --after-events "$KILL_AFTER_EVENTS" \
