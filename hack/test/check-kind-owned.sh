@@ -39,7 +39,9 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '  inspect) n=${!#}; [ -f "$NODES/$n" ] || exit 1; echo "$n" ;;' \
   'esac' \
   'exit 0' >"$TMP/bin/docker"
-printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' 'exit 0' >"$TMP/bin/kubectl"
+# kubectl names $CURRENT as the current context, as a kubeconfig kind create just wrote would.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "kubectl $*" >>"$CALLS"' \
+  'case " $* " in *" current-context "*) [[ " $* " == *" unset "* ]] || echo "${CURRENT:-}" ;; esac' 'exit 0' >"$TMP/bin/kubectl"
 chmod +x "$TMP"/bin/*
 export PATH=$TMP/bin:$PATH CALLS=$TMP/calls NODES=$TMP/nodes
 MARK=$TMP/owner
@@ -76,11 +78,17 @@ else bad "a failed create: rc $rc, marker $([ -e "$MARK" ] && echo yes || echo n
 
 # 4. Its own cluster is removed by ID, with its kubeconfig entries, and platform survives.
 reset; ko_create mine "$MARK" --kubeconfig "$TMP/kc" 2>/dev/null || bad "create mine failed"
-rc=0; ko_delete mine "$MARK" "$TMP/kc" 2>/dev/null || rc=$?
+rc=0; CURRENT=kind-mine ko_delete mine "$MARK" "$TMP/kc" 2>/dev/null || rc=$?
 if [ "$rc" = 0 ] && [ "$(nodes_of mine)" = 0 ] && [ "$(nodes_of platform)" = 2 ] && ! grep -q '^kind delete' "$CALLS" \
   && grep -q '^docker rm -f -v id-mine-' "$CALLS" && grep -q "^kubectl config --kubeconfig $TMP/kc delete-context kind-mine" "$CALLS" \
-  && [ ! -e "$MARK" ]; then ok "its own cluster is removed by container ID, with its kubeconfig context"
+  && grep -q "^kubectl config --kubeconfig $TMP/kc unset current-context" "$CALLS" \
+  && [ ! -e "$MARK" ]; then ok "its own cluster is removed by container ID, with its kubeconfig context, current one included"
 else bad "own delete: rc $rc: $(grep '^docker rm\|^kind delete\|^kubectl' "$CALLS" | tr '\n' ';')"; fi
+# 4b Another context the caller selected since stays selected.
+reset; ko_create mine "$MARK" 2>/dev/null || bad "create mine failed"
+CURRENT=kind-platform ko_delete mine "$MARK" 2>/dev/null || bad "delete mine failed"
+if ! grep -q 'unset current-context' "$CALLS"; then ok "a current context of another cluster is kept"
+else bad "the current context of another cluster was unset"; fi
 
 # 5 No marker: nothing removed, even though a cluster of that name exists.
 reset; rc=0; ko_delete platform "$MARK" 2>/dev/null || rc=$?
