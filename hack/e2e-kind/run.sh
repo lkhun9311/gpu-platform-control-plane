@@ -132,7 +132,8 @@ for tool in docker kubectl jq curl python3 go; do command -v "$tool" >/dev/null 
 [ "$TARGET" = context ] || command -v kind >/dev/null || die "missing kind"
 mem_kb=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
 log "MemAvailable ${mem_kb} kB"
-[ "$TARGET" = context ] || [ "$mem_kb" -ge $((8 * 1024 * 1024)) ] || die "MemAvailable is below 8G"
+MIN_AVAIL_GIB=${E2E_MIN_AVAIL_GIB:-8}
+[ "$TARGET" = context ] || [ "$mem_kb" -ge $((MIN_AVAIL_GIB * 1024 * 1024)) ] || die "MemAvailable is below ${MIN_AVAIL_GIB}G"
 # The whole tree, not a list of directories: go.mod, the Dockerfiles, .dockerignore and propagation.py are build or
 # run inputs too, and run.json names only HEAD.
 [ -z "$(git status --porcelain -- . ':!hack/e2e-kind/runs')" ] \
@@ -187,10 +188,10 @@ nodes:
       - {containerPort: $API_PORT, hostPort: $API_PORT, listenAddress: "127.0.0.1", protocol: TCP}
 EOF
   # ko_create refuses a name that is taken or cannot be listed, and records the nodes only once it made them.
-  # CREATED is set before it because a create that fails part way leaves nodes ko_delete may remove, and only its marker
-  # decides whether they are this run's.
-  CREATED=1
+  # CREATED is set only after it succeeds, so a refused name is neither deleted nor read for failure diagnostics.
+  # A create that fails part way writes no marker, and its nodes are left for a person, as kind-owned says.
   run ko_create "$CLUSTER" "$KO_MARK" --config "$WORK/kind.yaml" || die "kind create"
+  CREATED=1
   log "created kind cluster $CLUSTER"
   run docker update --cpuset-cpus "$CPUSET" "$CLUSTER-control-plane" || die "confine the kind node"
   for i in controller gateway benchharness control-api; do

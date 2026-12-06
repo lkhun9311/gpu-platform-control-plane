@@ -25,7 +25,8 @@ ko_listed() {
   }
   # kind prints this when there are none; it is an answer, not a cluster's name.
   listed=$(grep -v '^No kind clusters found\.$' <<<"$listed")
-  grep -qx -- "$1" <<<"$listed"
+  # Fixed-string, so a dot in a name matches only a dot.
+  grep -qxF -- "$1" <<<"$listed"
 }
 
 # ko_nodes NAME: the full container IDs of the nodes kind labels with NAME, sorted, one per line.
