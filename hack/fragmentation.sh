@@ -25,6 +25,9 @@ CLUSTER="${CLUSTER:-platform}"
 CONTEXT="${CONTEXT:-kind-$CLUSTER}"
 NS=frag
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
+# shellcheck source=hack/lib/kube-list.sh
+. "$ROOT/hack/lib/kube-list.sh"
 # Where the manifests live, which is not always where this script lives.
 #
 # Running an immutable copy out of a scratchpad -- so that editing the repository cannot disturb a run in
@@ -300,7 +303,8 @@ cleanup_trial() {
   local deadline=$((SECONDS + 120))
   while ((SECONDS < deadline)); do
     local pods
-    pods="$(k -n "$NS" get pods --no-headers 2>/dev/null | wc -l)"
+    # A failed listing is not an empty one: it retries until the deadline rather than reading as clean.
+    pods="$(kl_count k -n "$NS" get pods --no-headers)" || { sleep 2; continue; }
     [[ "$pods" == "0" ]] && return 0
     sleep 2
   done

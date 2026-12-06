@@ -23,6 +23,9 @@ CONTEXT="${CONTEXT:-kind-platform}"
 NS=mig
 PLUGIN_NS=mig-sim
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
+# shellcheck source=hack/lib/kube-list.sh
+. "$ROOT/hack/lib/kube-list.sh"
 # Manifests live in the repository, which is not always where this script is run from.
 #
 # The fragmentation runner was executed from an immutable copy in a scratchpad so that editing the repo
@@ -324,8 +327,9 @@ cleanup_trial() {
   local deadline=$((SECONDS + 120))
   while ((SECONDS < deadline)); do
     local pods workloads
-    pods="$(k -n "$NS" get pods --no-headers 2>/dev/null | wc -l)"
-    workloads="$(k -n "$NS" get workload --no-headers 2>/dev/null | wc -l)"
+    # A failed listing is not an empty one: it retries until the deadline rather than reading as clean.
+    pods="$(kl_count k -n "$NS" get pods --no-headers)" || { sleep 2; continue; }
+    workloads="$(kl_count k -n "$NS" get workload --no-headers)" || { sleep 2; continue; }
     [[ "$pods" == "0" && "$workloads" == "0" ]] && return 0
     sleep 2
   done
