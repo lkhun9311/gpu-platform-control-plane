@@ -30,12 +30,22 @@ EOF
 chmod +x "$work/bin/stub"
 for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
 
+# The session runs from a copy holding only what it sources, because it puts the checkout's bin/ ahead of PATH and a
+# tool there would answer in a stub's place.
+repo="$work/repo"
+mkdir -p "$repo/hack/lib" "$repo/hack/eks-serve/holdcap-study"
+cp hack/eks-gitops-session.sh "$repo/hack/"
+cp hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
+  hack/lib/train-session.sh hack/lib/gpu-ttl.sh "$repo/hack/lib/"
+cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
+
 # session <ttl minutes> <study id> runs the session to its TTL check and prints what it said.
 # HOME is a scratch directory because the session puts ~/.local/bin ahead of PATH, where the real aws may live.
+# The environment is emptied too, so no profile or token of this machine's reaches a stub or a real tool.
 session() {
   env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES="${STUB_CRED_MINUTES:-900}" SESSION_CONFIRM=yes \
     AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 STUDY=holdcap TTL_MINUTES="$1" STUDY_ID="$2" EXDIR="$work/ex-$1-$2" \
-    timeout 60 bash hack/eks-gitops-session.sh 2>&1
+    timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
 }
 
 # The repeat's 18 cells of 1,500s, with the node, plugin, readiness, setup and scale-down waits and the hour for the
@@ -48,7 +58,7 @@ else
 fi
 out="$(session 590 holdcap-product-repeat-2026-12-06)"
 if ! grep -q "needs TTL_MINUTES" <<<"$out"; then
-  ok "the repeat passes the TTL check at 590 minutes"
+  ok "the repeat passes the TTL check at 590 minutes, and stops at the stub: $(grep -m1 -o "stub gh refuses" <<<"$out")"
 else
   bad "the repeat refused 590 minutes: $(grep -m1 FATAL <<<"$out")"
 fi
