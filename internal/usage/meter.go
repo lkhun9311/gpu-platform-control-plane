@@ -66,25 +66,42 @@ func (u *engineUsage) valid() bool {
 		*u.PromptTokens >= 0 && *u.CompletionTokens >= 0 && *u.PromptTokens <= MaxTokens && *u.CompletionTokens <= MaxTokens
 }
 
-// streamChunk is the part of a chat-completion stream chunk the meter reads.
+// streamChunk is the envelope of a chat-completion stream chunk.
+// Each member is decoded on its own, so a malformed one cannot hide the others.
 type streamChunk struct {
-	Choices []struct {
-		Delta struct {
-			Content          *string `json:"content"`
-			ReasoningContent *string `json:"reasoning_content"`
-			// ToolCalls carries generated function arguments, which are output tokens like content.
-			ToolCalls []struct {
-				Function struct {
-					Arguments *string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"delta"`
-		FinishReason *string `json:"finish_reason"`
-		Index        int     `json:"index"`
-	} `json:"choices"`
-	// Usage and Error are decoded on their own, so a usage count of the wrong type cannot hide the rest of the chunk.
-	Usage json.RawMessage `json:"usage"`
-	Error json.RawMessage `json:"error"`
+	Choices json.RawMessage `json:"choices"`
+	Usage   json.RawMessage `json:"usage"`
+	Error   json.RawMessage `json:"error"`
+}
+
+// streamChoice is the part of one choice the meter reads.
+type streamChoice struct {
+	Delta struct {
+		Content          *string `json:"content"`
+		ReasoningContent *string `json:"reasoning_content"`
+		// ToolCalls carries generated function arguments, which are output tokens like content.
+		ToolCalls []struct {
+			Function struct {
+				Arguments *string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	} `json:"delta"`
+	FinishReason *string `json:"finish_reason"`
+	// Index is absent for the single choice some engines send without one, which is choice 0.
+	// It is decoded on its own, so a malformed index loses only the finish marker, not the content.
+	Index json.RawMessage `json:"index"`
+}
+
+// choiceIndex reads a choice's index: 0 when absent, and ok false when it is not a whole number.
+func choiceIndex(raw json.RawMessage) (int, bool) {
+	if len(raw) == 0 {
+		return 0, true
+	}
+	var i int
+	if json.Unmarshal(raw, &i) != nil {
+		return 0, false
+	}
+	return i, true
 }
 
 // isError reports whether an error member is an error object, as OpenAI-compatible engines send one.
@@ -103,8 +120,8 @@ func parseUsage(raw json.RawMessage) *engineUsage {
 	return &u
 }
 
-// maxChoices bounds the choice indices one stream's meter tracks.
-// Past it the stream ends only at [DONE], so a backend inventing indices cannot grow the meter without limit.
+// maxChoices bounds the choices a stream may end by finish_reason alone.
+// A request for more, or for an unknown number, ends only at [DONE], so the meter's set of finished choices stays small.
 const maxChoices = 128
 
 // Meter reads the response bytes that reached the client and finds the tokens they carried.
@@ -133,23 +150,39 @@ type Meter struct {
 	events int64
 	// ended is set by [DONE]: the engine said the response was over.
 	ended bool
-	// choices records each choice index seen, and whether that choice has had its finish_reason.
-	// The stream also ends when every choice it carried has finished.
-	choices map[int]bool
-	// tooManyChoices is set when a stream carried more than maxChoices indices; then only [DONE] ends it.
-	tooManyChoices bool
-	// want is how many choices the request asked for, 0 when unknown.
-	// A stream without [DONE] ends only when that many choices have each had a finish_reason.
+	// finished holds the requested choice indices, 0 to want-1, that have had their finish_reason.
+	// An index outside that range never counts, so it cannot stand in for a requested one.
+	finished map[int]bool
+	// want is how many choices the request asked for: 1 until ExpectChoices says otherwise, and -1 when unknown.
+	// A stream without [DONE] ends only when every requested choice has finished, and never when want is unknown or
+	// past maxChoices.
 	want int
+	// wantSet is set once ExpectChoices has been called, so the zero Meter means one choice.
+	wantSet bool
 	// errored is set by an event that carried an error object.
 	errored bool
 }
 
 // ExpectChoices tells the meter how many choices the request asked for (n), so a stream that finished only some of
 // them before it closed is not read as complete.
+// A count the gateway could not read is 0 or less, and then only [DONE] ends the stream.
 func (m *Meter) ExpectChoices(n int) {
-	if n > 0 {
-		m.want = n
+	m.wantSet = true
+	m.want = n
+	if n <= 0 {
+		m.want = -1
+	}
+}
+
+// requested is how many choices a stream may end by finish_reason alone, 0 when only [DONE] may end it.
+func (m *Meter) requested() int {
+	switch {
+	case !m.wantSet:
+		return 1
+	case m.want < 1 || m.want > maxChoices:
+		return 0
+	default:
+		return m.want
 	}
 }
 
@@ -277,10 +310,14 @@ func (m *Meter) dispatch() {
 	if isError(c.Error) {
 		m.errored = true
 	}
-	if m.choices == nil && len(c.Choices) > 0 {
-		m.choices = map[int]bool{}
-	}
-	for _, ch := range c.Choices {
+	var raws []json.RawMessage
+	// A malformed choices member loses its content and finish markers, not the chunk's error or usage.
+	_ = json.Unmarshal(c.Choices, &raws)
+	for _, raw := range raws {
+		var ch streamChoice
+		if json.Unmarshal(raw, &ch) != nil {
+			continue
+		}
 		toolArgs := false
 		for _, tc := range ch.Delta.ToolCalls {
 			toolArgs = toolArgs || nonEmpty(tc.Function.Arguments)
@@ -288,11 +325,13 @@ func (m *Meter) dispatch() {
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
 		}
-		if _, seen := m.choices[ch.Index]; !seen && len(m.choices) >= maxChoices {
-			m.tooManyChoices = true
-			continue
+		idx, ok := choiceIndex(ch.Index)
+		if ok && nonEmpty(ch.FinishReason) && idx >= 0 && idx < m.requested() {
+			if m.finished == nil {
+				m.finished = map[int]bool{}
+			}
+			m.finished[idx] = true
 		}
-		m.choices[ch.Index] = m.choices[ch.Index] || nonEmpty(ch.FinishReason)
 	}
 	if u := parseUsage(c.Usage); u != nil {
 		// Replaced, never added.
@@ -304,21 +343,11 @@ func (m *Meter) dispatch() {
 
 func nonEmpty(s *string) bool { return s != nil && *s != "" }
 
-// streamEnded reports whether the engine ended the stream: [DONE], or a finish_reason on every choice it carried.
+// streamEnded reports whether the engine ended the stream: [DONE], or a finish_reason on every requested choice.
 // One choice's finish_reason is not enough with n > 1, because another choice can still be generating.
 func (m *Meter) streamEnded() bool {
-	if m.ended {
-		return true
-	}
-	if len(m.choices) == 0 || m.tooManyChoices || len(m.choices) < m.want {
-		return false
-	}
-	for _, finished := range m.choices {
-		if !finished {
-			return false
-		}
-	}
-	return true
+	n := m.requested()
+	return m.ended || (n > 0 && len(m.finished) == n)
 }
 
 // Reading reports what the bytes seen so far establish.
@@ -352,15 +381,14 @@ func (m *Meter) Reading() Reading {
 		return Reading{Accuracy: AccuracyUnknown}
 	}
 	// A body that is not valid JSON was cut before its object closed.
-	// A whole body whose usage has the wrong type is still whole, so validity is judged apart from the fields.
-	if !json.Valid(m.body) {
-		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
-	}
+	// Both members are raw, so decoding fails only on JSON that is not whole, never on a field of the wrong type.
 	var body struct {
 		Usage json.RawMessage `json:"usage"`
 		Error json.RawMessage `json:"error"`
 	}
-	_ = json.Unmarshal(m.body, &body)
+	if json.Unmarshal(m.body, &body) != nil {
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
+	}
 	r := Reading{Accuracy: AccuracyUnknown, EngineError: isError(body.Error)}
 	// The engine's counts are kept beside an error, as the stream path keeps them, so the cost of a failed request
 	// that consumed tokens is not lost.

@@ -188,11 +188,12 @@ func TestMeterExpectedChoicesMustAllFinish(t *testing.T) {
 // Mutation that turns this red: drop the maxChoices bound.
 func TestMeterBoundsTrackedChoices(t *testing.T) {
 	var m Meter
+	m.ExpectChoices(maxChoices + 1)
 	for i := 0; i <= maxChoices; i++ {
 		m.Write([]byte(fmt.Sprintf("data: {\"choices\":[{\"index\":%d,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n", i)))
 	}
-	if len(m.choices) > maxChoices {
-		t.Fatalf("tracked %d choices, bound is %d", len(m.choices), maxChoices)
+	if len(m.finished) != 0 {
+		t.Fatalf("tracked %d choices for a request past the bound of %d", len(m.finished), maxChoices)
 	}
 	if got := m.Reading(); !got.Incomplete {
 		t.Fatalf("more choices than tracked and no [DONE]: got %+v, want incomplete", got)
@@ -200,6 +201,42 @@ func TestMeterBoundsTrackedChoices(t *testing.T) {
 	m.Write([]byte("data: [DONE]\n\n"))
 	if got := m.Reading(); got.Incomplete {
 		t.Fatalf("[DONE] after too many choices: got %+v, want complete", got)
+	}
+}
+
+// A count the gateway could not read leaves only [DONE] to end the stream, and an index outside the requested range
+// cannot stand in for a requested choice.
+// Mutations that turn this red: treat an unknown count as one choice, or count any index toward the requested ones.
+func TestMeterUnknownCountAndOutOfRangeIndex(t *testing.T) {
+	var unknown Meter
+	unknown.ExpectChoices(0)
+	unknown.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := unknown.Reading(); !got.Incomplete {
+		t.Fatalf("unknown choice count without [DONE]: got %+v, want incomplete", got)
+	}
+	var two Meter
+	two.ExpectChoices(2)
+	two.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[{\"index\":2,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := two.Reading(); !got.Incomplete {
+		t.Fatalf("n=2 with indices 0 and 2 finished: got %+v, want incomplete", got)
+	}
+}
+
+// A malformed choice index loses only that choice's finish marker; the content, the error and the usage beside it
+// are still read.
+// Mutations that turn this red: decode the index as an int with the rest of the choice, or decode the choices in one
+// typed struct with the error and usage.
+func TestMeterMalformedIndexKeepsTheRestOfTheChunk(t *testing.T) {
+	got := feed("data: {\"error\":{\"message\":\"x\"},\"choices\":[{\"index\":\"0\",\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\n")
+	want := Reading{ContentEvents: 1, Accuracy: AccuracyEstimated, Incomplete: true, EngineError: true}
+	if got != want {
+		t.Fatalf("malformed index: got %+v, want %+v", got, want)
+	}
+	got = feed("data: {\"error\":{\"message\":\"x\"},\"choices\":\"garbage\",\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n")
+	want = Reading{InputTokens: 3, OutputTokens: 1, Accuracy: AccuracyEnginePartial, Incomplete: true, EngineError: true}
+	if got != want {
+		t.Fatalf("malformed choices: got %+v, want %+v", got, want)
 	}
 }
 
@@ -211,11 +248,19 @@ func TestMeterMultiChoiceEndsWhenEveryChoiceFinished(t *testing.T) {
 	f0 := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
 	f1 := "data: {\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
 	u := "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n"
-	cut := feed(d0, d1, f0, u)
+	feed2 := func(chunks ...string) Reading {
+		var m Meter
+		m.ExpectChoices(2)
+		for _, c := range chunks {
+			m.Write([]byte(c))
+		}
+		return m.Reading()
+	}
+	cut := feed2(d0, d1, f0, u)
 	if !cut.Incomplete || cut.Accuracy != AccuracyEnginePartial {
 		t.Fatalf("cut after one of two choices finished: got %+v, want incomplete and engine_partial", cut)
 	}
-	whole := feed(d0, d1, f0, f1, u)
+	whole := feed2(d0, d1, f0, f1, u)
 	if whole.Incomplete || whole.Accuracy != AccuracyEngineFinal {
 		t.Fatalf("both choices finished: got %+v, want complete and engine_final", whole)
 	}
