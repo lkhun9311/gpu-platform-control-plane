@@ -1,0 +1,23 @@
+{
+ "request": {
+  "requestId": "e2e-20261206T051725Z-kill",
+  "model": "stub-slow",
+  "httpStatus": 200,
+  "done": false,
+  "contentEvents": 21,
+  "usage": null,
+  "finishReason": null,
+  "errorEvents": [],
+  "transportError": null,
+  "sendUnixNanos": 1796534375981551212,
+  "endUnixNanos": 1796534376422411245
+ },
+ "kill": {
+  "command": "kubectl --context kind-e2e-20261206t051725z -n e2e-ns delete pod -l app.kubernetes.io/instance=e2e-slow --wait=false",
+  "afterEvents": 20,
+  "firedAtEvent": 20,
+  "firedUnixNanos": 1796534376386630012,
+  "exit": 0,
+  "output": "pod \"e2e-slow-66bcc9579d-skg76\" deleted from e2e-ns namespace\n"
+ }
+}

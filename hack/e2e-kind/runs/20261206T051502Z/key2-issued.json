@@ -1,0 +1,17 @@
+{
+  "key": {
+    "id": "9de16139-64a8-4591-91e7-a3695c8ae94c",
+    "tenantId": "e2e",
+    "scopes": [
+      "inference"
+    ],
+    "version": 1,
+    "status": "active",
+    "createdAt": "2026-12-06T05:17:00.335372Z",
+    "createdBy": "root",
+    "revokedAt": null,
+    "revokedBy": null
+  },
+  "snapshotVersion": 203,
+  "published": true
+}
