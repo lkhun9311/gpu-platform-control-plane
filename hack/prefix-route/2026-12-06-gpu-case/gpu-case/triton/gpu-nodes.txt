@@ -1,0 +1,2 @@
+ip-10-0-52-241.ap-northeast-2.compute.internal
+ip-10-0-87-209.ap-northeast-2.compute.internal

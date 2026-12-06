@@ -1,0 +1,173 @@
+With `vllm serve`, you should provide the model as a positional argument or in a config file instead of via the `--model` option. The `--model` option will be removed in a future version.
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:347] 
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:347]        █     █     █▄   ▄█
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:347]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.31.0
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:347]   █▄█▀ █     █     █     █  model   Qwen/Qwen2.5-3B-Instruct
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:347]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:347] 
+(APIServer pid=1) INFO 12-06 03:57:23 [api_utils.py:286] non-default args: {'model_tag': 'Qwen/Qwen2.5-3B-Instruct', 'model': 'Qwen/Qwen2.5-3B-Instruct', 'dtype': 'half', 'revision': 'aa8e72537993ba99e69dfaafa59ed015b17504d1', 'max_model_len': 16384, 'gpu_memory_utilization': 0.9, 'enable_prefix_caching': False, 'max_num_batched_tokens': 512, 'max_num_seqs': 64, 'async_scheduling': False}
+(APIServer pid=1) WARNING 12-06 03:57:23 [interface.py:1355] Unknown vLLM environment variable detected: VLLM_SERVICE_HOST
+(APIServer pid=1) WARNING 12-06 03:57:23 [interface.py:1355] Unknown vLLM environment variable detected: VLLM_SERVICE_PORT
+(APIServer pid=1) WARNING 12-06 03:57:23 [interface.py:1355] Unknown vLLM environment variable detected: VLLM_PORT_8000_TCP
+(APIServer pid=1) WARNING 12-06 03:57:23 [interface.py:1355] Unknown vLLM environment variable detected: VLLM_PORT_8000_TCP_PORT
+(APIServer pid=1) WARNING 12-06 03:57:23 [interface.py:1355] Unknown vLLM environment variable detected: VLLM_PORT_8000_TCP_ADDR
+(APIServer pid=1) WARNING 12-06 03:57:23 [interface.py:1355] Unknown vLLM environment variable detected: VLLM_PORT_8000_TCP_PROTO
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+(APIServer pid=1) INFO 12-06 03:57:35 [model.py:699] Resolved architecture: Qwen2ForCausalLM
+(APIServer pid=1) WARNING 12-06 03:57:35 [model.py:2442] Casting torch.bfloat16 to torch.float16.
+(APIServer pid=1) INFO 12-06 03:57:35 [model.py:2109] Using max model len 16384
+(APIServer pid=1) INFO 12-06 03:57:35 [scheduler.py:308] Chunked prefill is enabled with max_num_batched_tokens=512.
+Parse safetensors files:   0%|          | 0/2 [00:00<?, ?it/s]Parse safetensors files:  50%|█████     | 1/2 [00:00<00:00,  1.69it/s]Parse safetensors files: 100%|██████████| 2/2 [00:00<00:00,  3.24it/s]
+(APIServer pid=1) INFO 12-06 03:57:36 [kernel.py:408] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native'])
+(EngineCore pid=89) INFO 12-06 03:57:49 [core.py:129] Initializing a V1 LLM engine (v0.31.0) with config: model='Qwen/Qwen2.5-3B-Instruct', speculative_config=None, tokenizer='Qwen/Qwen2.5-3B-Instruct', skip_tokenizer_init=False, tokenizer_mode=auto, revision=aa8e72537993ba99e69dfaafa59ed015b17504d1, tokenizer_revision=aa8e72537993ba99e69dfaafa59ed015b17504d1, trust_remote_code=False, dtype=torch.float16, max_seq_len=16384, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=None, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=Qwen/Qwen2.5-3B-Instruct, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.VLLM_COMPILE: 3>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['none'], 'ir_enable_torch_wrap': True, 'splitting_ops': ['vllm::unified_attention_with_output', 'vllm::unified_mla_attention_with_output', 'vllm::mamba_mixer2', 'vllm::mamba_mixer', 'vllm::short_conv', 'vllm::qwen4_exp_ple_short_conv', 'vllm::qwen4_exp_qsa_with_output', 'vllm::linear_attention', 'vllm::qwen_gdn_attention_core', 'vllm::qwen_gdn_attention_core_fused_norm_packed', 'vllm::gdn_attention_core_xpu', 'vllm::olmo_hybrid_gdn_full_forward', 'vllm::sparse_attn_indexer', 'vllm::rocm_aiter_sparse_attn_indexer', 'vllm::deepseek_v4_attention', 'vllm::hpc_rope_norm_forward', 'vllm::unified_kv_cache_update', 'vllm::unified_mla_kv_cache_update'], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'compile_sizes': [], 'compile_ranges_endpoints': [512], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128], 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': False, 'fuse_act_quant': False, 'fuse_attn_quant': False, 'enable_sp': False, 'fuse_gemm_comms': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 128, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['triton', 'native']), enable_flashinfer_autotune=True, enable_cutedsl_warmup=True, enable_jit_warmup=True, moe_backend='auto', sparse_indexer_topk_backend='auto', linear_backend='auto', linear_backend_per_quant=None)
+(EngineCore pid=89) INFO 12-06 03:57:52 [parallel_state.py:1825] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_1a87b96902334aa1b51f221c815e667b backend=nccl
+(EngineCore pid=89) INFO 12-06 03:57:52 [parallel_state.py:2269] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank N/A, EPLB rank N/A
+(EngineCore pid=89) INFO 12-06 03:57:52 [gpu_worker.py:479] Using V2 Model Runner
+(EngineCore pid=89) INFO 12-06 03:57:53 [model_runner.py:375] Loading model from scratch...
+(EngineCore pid=89) INFO 12-06 03:57:58 [cuda.py:526] Using FLASH_ATTN attention backend out of potential backends: ['FLASH_ATTN', 'FLASHINFER', 'TRITON_ATTN', 'FLEX_ATTENTION'].
+(EngineCore pid=89) INFO 12-06 03:57:58 [flash_attn.py:1167] Using FlashAttention version 2
+(EngineCore pid=89) INFO 12-06 03:58:37 [weight_utils.py:523] Time spent downloading weights for Qwen/Qwen2.5-3B-Instruct: 37.971934 seconds
+(EngineCore pid=89) INFO 12-06 03:58:37 [weight_utils.py:1063] Filesystem type for checkpoints: OVERLAY. Checkpoint size: 5.75 GiB. Available RAM: 11.44 GiB.
+(EngineCore pid=89) INFO 12-06 03:58:37 [weight_utils.py:1086] Auto-prefetch is disabled because the filesystem (OVERLAY) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+Loading safetensors checkpoint shards:   0% Completed | 0/2 [00:00<?, ?it/s]
+Loading safetensors checkpoint shards:  50% Completed | 1/2 [00:21<00:21, 21.56s/it]
+Loading safetensors checkpoint shards: 100% Completed | 2/2 [00:42<00:00, 21.44s/it]
+Loading safetensors checkpoint shards: 100% Completed | 2/2 [00:42<00:00, 21.46s/it]
+
+(EngineCore pid=89) INFO 12-06 03:59:20 [default_loader.py:484] Loading weights took 42.95 seconds
+(EngineCore pid=89) INFO 12-06 03:59:21 [model_runner.py:407] Model loading took 5.79 GiB memory and 87.886579 seconds
+(EngineCore pid=89) INFO 12-06 03:59:21 [topk_topp_sampler.py:124] Using FlashInfer for top-p & top-k sampling.
+(EngineCore pid=89) INFO 12-06 03:59:21 [torch_utils.py:286] Reducing Torch threads from 2 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=89) INFO 12-06 03:59:21 [utils.py:343] Using LBNHC KV cache layout.
+(EngineCore pid=89) INFO 12-06 03:59:34 [backends.py:1090] Using cache directory: /root/.cache/vllm/torch_compile_cache/9822819a86/rank_0_0/backbone for vLLM's torch.compile
+(EngineCore pid=89) INFO 12-06 03:59:34 [backends.py:1151] Dynamo bytecode transform time: 6.58 s
+(EngineCore pid=89) INFO 12-06 03:59:42 [backends.py:391] Compiling a graph for compile range (1, 512) takes 7.73 s
+(EngineCore pid=89) INFO 12-06 03:59:47 [backends.py:916] collected artifacts: 37 entries, 3 artifacts, 4789911 bytes total
+(EngineCore pid=89) INFO 12-06 03:59:47 [decorators.py:717] saved AOT compiled function to /root/.cache/vllm/torch_compile_cache/torch_aot_compile/61b6fac2a5dad448e25ce7c257cdf843e4ae1922d34447eacfa836a8386a225b/rank_0_0/model
+(EngineCore pid=89) INFO 12-06 03:59:47 [monitor.py:53] torch.compile took 19.38 s in total
+(EngineCore pid=89) INFO 12-06 03:59:47 [monitor.py:81] Initial profiling/warmup run took 0.25 s
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/19 [00:00<?, ?it/s]Capturing CUDA graphs (PIECEWISE):   5%|▌         | 1/19 [00:00<00:02,  8.90it/s]Capturing CUDA graphs (PIECEWISE):  16%|█▌        | 3/19 [00:00<00:01, 13.60it/s]Capturing CUDA graphs (PIECEWISE):  26%|██▋       | 5/19 [00:00<00:01, 13.81it/s]Capturing CUDA graphs (PIECEWISE):  37%|███▋      | 7/19 [00:00<00:00, 14.83it/s]Capturing CUDA graphs (PIECEWISE):  47%|████▋     | 9/19 [00:00<00:00, 13.99it/s]Capturing CUDA graphs (PIECEWISE):  58%|█████▊    | 11/19 [00:00<00:00, 14.64it/s]Capturing CUDA graphs (PIECEWISE):  68%|██████▊   | 13/19 [00:00<00:00, 15.03it/s]Capturing CUDA graphs (PIECEWISE):  79%|███████▉  | 15/19 [00:01<00:00, 15.31it/s]Capturing CUDA graphs (PIECEWISE):  89%|████████▉ | 17/19 [00:01<00:00, 15.66it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:01<00:00, 14.35it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:01<00:00, 14.44it/s]
+Capturing CUDA graphs (FULL):   0%|          | 0/2 [00:00<?, ?it/s]Capturing CUDA graphs (FULL): 100%|██████████| 2/2 [00:00<00:00, 14.43it/s]Capturing CUDA graphs (FULL): 100%|██████████| 2/2 [00:00<00:00, 14.41it/s]
+(EngineCore pid=89) INFO 12-06 03:59:51 [model_runner.py:1087] Graph capturing finished in 2 secs, took 0.16 GiB
+(EngineCore pid=89) INFO 12-06 03:59:52 [gpu_worker.py:692] Available KV cache memory: 13.31 GiB
+(EngineCore pid=89) INFO 12-06 03:59:52 [gpu_worker.py:707] CUDA graph memory profiling is enabled (default since v0.21.0). The current --gpu-memory-utilization=0.9000 is equivalent to --gpu-memory-utilization=0.8912 without CUDA graph memory profiling. To maintain the same effective KV cache size as before, increase --gpu-memory-utilization to 0.9088. To disable, set VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0.
+(EngineCore pid=89) INFO 12-06 03:59:52 [kv_cache_utils.py:2464] GPU KV cache size: 387,552 tokens, Maximum concurrency for 16,384 tokens per request: 23.65x
+(EngineCore pid=89) INFO 12-06 03:59:52 [kernel_warmup.py:172] JIT kernel warmup starting.
+(EngineCore pid=89) INFO 12-06 03:59:52 [kernel_warmup.py:185] JIT kernel warmup finished in 0.00s.
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/19 [00:00<?, ?it/s]Capturing CUDA graphs (PIECEWISE):  11%|█         | 2/19 [00:00<00:00, 18.28it/s]Capturing CUDA graphs (PIECEWISE):  21%|██        | 4/19 [00:00<00:00, 18.51it/s]Capturing CUDA graphs (PIECEWISE):  32%|███▏      | 6/19 [00:00<00:00, 18.65it/s]Capturing CUDA graphs (PIECEWISE):  42%|████▏     | 8/19 [00:00<00:00, 18.82it/s]Capturing CUDA graphs (PIECEWISE):  53%|█████▎    | 10/19 [00:00<00:00, 18.49it/s]Capturing CUDA graphs (PIECEWISE):  63%|██████▎   | 12/19 [00:00<00:00, 18.35it/s]Capturing CUDA graphs (PIECEWISE):  74%|███████▎  | 14/19 [00:00<00:00, 18.25it/s]Capturing CUDA graphs (PIECEWISE):  84%|████████▍ | 16/19 [00:00<00:00, 18.35it/s]Capturing CUDA graphs (PIECEWISE):  95%|█████████▍| 18/19 [00:00<00:00, 18.35it/s]Capturing CUDA graphs (PIECEWISE): 100%|██████████| 19/19 [00:01<00:00, 18.45it/s]
+Capturing CUDA graphs (FULL):   0%|          | 0/11 [00:00<?, ?it/s]Capturing CUDA graphs (FULL):  27%|██▋       | 3/11 [00:00<00:00, 21.91it/s]Capturing CUDA graphs (FULL):  55%|█████▍    | 6/11 [00:00<00:00, 21.47it/s]Capturing CUDA graphs (FULL):  82%|████████▏ | 9/11 [00:00<00:00, 21.76it/s]Capturing CUDA graphs (FULL): 100%|██████████| 11/11 [00:00<00:00, 21.83it/s]
+(EngineCore pid=89) INFO 12-06 03:59:59 [model_runner.py:1087] Graph capturing finished in 2 secs, took 0.08 GiB
+(EngineCore pid=89) INFO 12-06 03:59:59 [gpu_worker.py:892] CUDA graph pool memory: 0.08 GiB (actual), 0.2 GiB (estimated), difference: 0.11 GiB (138.1%).
+(EngineCore pid=89) INFO 12-06 03:59:59 [gpu_worker.py:955] Free memory on device (22.05/22.3 GiB) on startup. Desired GPU memory utilization is (0.9, 20.07 GiB). Actual usage is 5.99 GiB for consumed memory (weights + non-torch), 0.77 GiB for peak activation, and 0.08 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=14041446810` (13.08 GiB) to fit into requested memory, or `--kv-cache-memory=16167788544` (15.06 GiB) to fully utilize gpu memory. Current kv cache memory in use is 13.31 GiB.
+(EngineCore pid=89) INFO 12-06 04:00:01 [jit_monitor.py:84] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(EngineCore pid=89) INFO 12-06 04:00:02 [core.py:373] init engine (profile, create kv cache, warmup model) took 40.74 s (compilation: 19.38 s)
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433] EngineCore failed to start.
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433] Traceback (most recent call last):
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1395, in run_engine_core
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     engine_core = EngineCoreProc(*args, engine_index=dp_rank, **kwargs)
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     return func(*args, **kwargs)
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]            ^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1151, in __init__
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     super().__init__(
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 252, in __init__
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     enable_envs_cache()
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/envs.py", line 2267, in enable_envs_cache
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     __getattr__(key)
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/envs.py", line 2239, in __getattr__
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     return environment_variables[name]()
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]   File "/usr/local/lib/python3.12/dist-packages/vllm/envs.py", line 533, in get_vllm_port
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433]     raise ValueError(
+Process EngineCore:
+(EngineCore pid=89) ERROR 12-06 04:00:03 [core.py:1433] ValueError: VLLM_PORT 'tcp://172.20.232.198:8000' appears to be a URI. This may be caused by a Kubernetes service discovery issue,check the warning in: https://docs.vllm.ai/en/latest/configuration/env_vars.html
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/multiprocessing/process.py", line 314, in _bootstrap
+    self.run()
+  File "/usr/lib/python3.12/multiprocessing/process.py", line 108, in run
+    self._target(*self._args, **self._kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1437, in run_engine_core
+    raise e
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1395, in run_engine_core
+    engine_core = EngineCoreProc(*args, engine_index=dp_rank, **kwargs)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 1151, in __init__
+    super().__init__(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core.py", line 252, in __init__
+    enable_envs_cache()
+  File "/usr/local/lib/python3.12/dist-packages/vllm/envs.py", line 2267, in enable_envs_cache
+    __getattr__(key)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/envs.py", line 2239, in __getattr__
+    return environment_variables[name]()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/envs.py", line 533, in get_vllm_port
+    raise ValueError(
+ValueError: VLLM_PORT 'tcp://172.20.232.198:8000' appears to be a URI. This may be caused by a Kubernetes service discovery issue,check the warning in: https://docs.vllm.ai/en/latest/configuration/env_vars.html
+[rank0]:[W1206 04:00:03.060455594 ProcessGroupNCCL.cpp:1624] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())
+(APIServer pid=1) INFO 12-06 04:00:04 [utils.py:638] [shutdown] Process manager: send sigterm to process EngineCore
+Traceback (most recent call last):
+  File "/usr/local/bin/vllm", line 10, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/main.py", line 118, in main
+    args.dispatch_function(args)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/cli/serve.py", line 154, in cmd
+    uvloop.run(run_server(args))
+  File "/usr/local/lib/python3.12/dist-packages/uvloop/__init__.py", line 96, in run
+    return __asyncio.run(
+           ^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/runners.py", line 194, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "uvloop/loop.pyx", line 1515, in uvloop.loop.Loop.run_until_complete
+  File "/usr/local/lib/python3.12/dist-packages/uvloop/__init__.py", line 48, in wrapper
+    return await main
+           ^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/launchers/api_server/entry.py", line 172, in run_server
+    await run_server_worker(listen_address, sock, args, **uvicorn_kwargs)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/launchers/api_server/entry.py", line 185, in run_server_worker
+    async with build_async_engine_client(
+  File "/usr/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/launchers/api_server/entry.py", line 58, in build_async_engine_client
+    async with build_async_engine_client_from_engine_args(
+  File "/usr/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/entrypoints/launchers/api_server/entry.py", line 92, in build_async_engine_client_from_engine_args
+    async_llm = AsyncLLM.from_vllm_config(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/async_llm.py", line 248, in from_vllm_config
+    return cls(
+           ^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/async_llm.py", line 180, in __init__
+    self.engine_core = EngineCoreClient.make_async_mp_client(
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 167, in make_async_mp_client
+    return AsyncMPClient(
+           ^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/tracing/otel.py", line 175, in sync_wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 1100, in __init__
+    super().__init__(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/core_client.py", line 674, in __init__
+    with launch_core_engines(
+  File "/usr/lib/python3.12/contextlib.py", line 144, in __exit__
+    next(self.gen)
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1268, in launch_core_engines
+    wait_for_engine_startup(
+  File "/usr/local/lib/python3.12/dist-packages/vllm/v1/engine/utils.py", line 1348, in wait_for_engine_startup
+    raise RuntimeError(
+RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}

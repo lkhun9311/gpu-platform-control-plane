@@ -1,0 +1,35 @@
+{
+ "argo": {
+  "cert-manager": "v1.21.1",
+  "gpu-platform-crds": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-device-plugin": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-gateway": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-kueue": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-nvidia-device-plugin": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-observability": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-operator": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-policy": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-root": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-samples": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-serving": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-storage": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d",
+  "gpu-platform-training": "1398dcdbf6e5d280261bd2ffefeef7606ce0065d"
+ },
+ "gatewayArgs": [
+  [
+   "/gateway"
+  ]
+ ],
+ "gpuNodes": [
+  "aws:///ap-northeast-2a/i-02a140cff73f5764e",
+  "aws:///ap-northeast-2d/i-0d78e8bf5be3f46f2"
+ ],
+ "images": {
+  "gateway": [
+   "007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway@sha256:0051523fdcfe9b39d0ed5a92f39fa5aff24edfc9a3fd91e8d125e600eaebec2a"
+  ],
+  "operator": [
+   "007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-operator@sha256:dc5f9b3a24ba0dce1fa4beb25df65d97c9229a1b9c28530eef027e48b466b407"
+  ]
+ }
+}
