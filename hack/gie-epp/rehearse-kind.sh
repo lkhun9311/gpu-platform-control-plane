@@ -410,8 +410,10 @@ probes() {
     t0=$(date +%s%N)
     k -n "$ENG" scale "deploy/$(epp_deploy "$arm")" --replicas=1 >>"$LOG" 2>&1
     n=0
+    infra_n=0
     for i in $(seq 1 180); do
       read -r id code secs fin <<<"$(probe "$arm" "$pre-epprecover-$i" 16 5)"
+      [[ "$code" == infra ]] && infra_n=$((infra_n + 1))
       # Under fail-open the proxy answers without the picker, so a 200 alone shows nothing until the picker is
       # ready again; the scorer also requires the last request to carry the picker's destination.
       ready="$(k -n "$ENG" get "deploy/$(epp_deploy "$arm")" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
@@ -423,7 +425,13 @@ probes() {
     rolled=1
     state="$(epp_rollout "$(epp_deploy "$arm")")" || rolled=0
     read -ra st <<<"$state"
-    record "$P" epp-recover "mode=$mode" "recovered=$n" "rolloutComplete=$rolled" "${st[@]}" "ms=$(((t1 - t0) / 1000000))" "lastId=$id"
+    # The request the scorer reads is sent after that check, so it cannot predate the finished rollout.
+    read -r id code secs fin <<<"$(probe "$arm" "$pre-epprecover-final" 16 5)"
+    [[ "$code" == infra ]] && infra_n=$((infra_n + 1))
+    [[ "$code" == 200 && "$fin" == 1 ]] || n=0
+    # An exec failure in any attempt is kept, so a later success cannot hide it.
+    record "$P" epp-recover "mode=$mode" "recovered=$n" "rolloutComplete=$rolled" "${st[@]}" "ms=$(((t1 - t0) / 1000000))" "lastId=$id" \
+      "execFailures=$([[ $infra_n -gt 0 ]] && echo infra || echo 0)"
   fi
   [[ "$mode" == FailOpen ]] && return 0
 

@@ -344,7 +344,7 @@ def infra_failures(probes):
     return [p for p in probes if INFRA in p.values()]
 
 
-def evidence_gaps(cell_dir, cell, probes, stats):
+def evidence_gaps(cell_dir, cell, probes, stats, rows):
     """The artifacts a cell needs and does not have, as short descriptions; empty when the cell is complete."""
     gaps = []
     if not probes:
@@ -356,8 +356,8 @@ def evidence_gaps(cell_dir, cell, probes, stats):
     if cell.get("failureMode") != "FailOpen":
         if not stats:
             gaps.append("stats.jsonl is missing or empty")
-        if not os.path.exists(os.path.join(cell_dir, "raw.jsonl")):
-            gaps.append("raw.jsonl is missing")
+        if not rows:
+            gaps.append("raw.jsonl is missing or empty")
     return gaps
 
 
@@ -406,6 +406,7 @@ def main(argv):
             lines = stub_lines(cell_dir)
             entry = {"arm": cell["arm"], "failureMode": cell.get("failureMode"), "armReadyMs": cell.get("armReadyMs")}
             raw = os.path.join(cell_dir, "raw.jsonl")
+            rows = []
             if os.path.exists(raw):
                 rows = read_jsonl(raw)
                 replays.append((cell["cell"], rows))
@@ -420,7 +421,7 @@ def main(argv):
                 entry["overhead"] = overhead(stats)
             probes_path = os.path.join(cell_dir, "probes.jsonl")
             probes = read_jsonl(probes_path) if os.path.exists(probes_path) else []
-            gaps = evidence_gaps(cell_dir, cell, probes, stats)
+            gaps = evidence_gaps(cell_dir, cell, probes, stats, rows)
             broken = infra_failures(probes)
             if gaps or broken:
                 entry["evidence"] = {"verdict": "incomplete", "missing": gaps, "infraFailureRecords": len(broken)}

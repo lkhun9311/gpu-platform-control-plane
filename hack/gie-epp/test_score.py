@@ -375,6 +375,23 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(out["cells"]["B"]["evidence"]["verdict"], "incomplete")
 
+    def test_an_empty_replay_file_makes_the_cell_incomplete(self):
+        run = Run()
+        good_replays(run)
+        with open(os.path.join(run.dir, "cells", "B", "raw.jsonl"), "w"):
+            pass
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertIn("raw.jsonl is missing or empty", out["cells"]["B"]["evidence"]["missing"])
+
+    def test_an_exec_failure_in_an_early_recovery_attempt_is_not_hidden_by_a_later_success(self):
+        run = Run()
+        good_replays(run)
+        self._cell_x(run, lambda p: [dict(q, execFailures="infra") if q["probe"] == "epp-recover" else q for q in p])
+        rc, out = run.score()
+        self.assertEqual(rc, 1)
+        self.assertEqual(out["cells"]["X"]["evidence"]["infraFailureRecords"], 1)
+
     def test_a_complete_cell_reports_complete_evidence(self):
         run = Run()
         good_replays(run)
