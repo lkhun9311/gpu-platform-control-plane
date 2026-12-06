@@ -82,15 +82,30 @@ type streamChunk struct {
 		FinishReason *string `json:"finish_reason"`
 		Index        int     `json:"index"`
 	} `json:"choices"`
-	Usage *engineUsage    `json:"usage"`
+	// Usage and Error are decoded on their own, so a usage count of the wrong type cannot hide the rest of the chunk.
+	Usage json.RawMessage `json:"usage"`
 	Error json.RawMessage `json:"error"`
 }
 
-// isError reports whether an error member carries an error rather than being absent or null.
+// isError reports whether an error member is an error object, as OpenAI-compatible engines send one.
+// Absent, null, false or any other non-object value is not an error.
 func isError(raw json.RawMessage) bool {
 	t := bytes.TrimSpace(raw)
-	return len(t) > 0 && !bytes.Equal(t, []byte("null"))
+	return len(t) > 0 && t[0] == '{'
 }
+
+// parseUsage returns the usage object when it is one the meter can trust, and nil otherwise.
+func parseUsage(raw json.RawMessage) *engineUsage {
+	var u engineUsage
+	if len(raw) == 0 || json.Unmarshal(raw, &u) != nil || !u.valid() {
+		return nil
+	}
+	return &u
+}
+
+// maxChoices bounds the choice indices one stream's meter tracks.
+// Past it the stream ends only at [DONE], so a backend inventing indices cannot grow the meter without limit.
+const maxChoices = 128
 
 // Meter reads the response bytes that reached the client and finds the tokens they carried.
 //
@@ -121,8 +136,21 @@ type Meter struct {
 	// choices records each choice index seen, and whether that choice has had its finish_reason.
 	// The stream also ends when every choice it carried has finished.
 	choices map[int]bool
+	// tooManyChoices is set when a stream carried more than maxChoices indices; then only [DONE] ends it.
+	tooManyChoices bool
+	// want is how many choices the request asked for, 0 when unknown.
+	// A stream without [DONE] ends only when that many choices have each had a finish_reason.
+	want int
 	// errored is set by an event that carried an error object.
 	errored bool
+}
+
+// ExpectChoices tells the meter how many choices the request asked for (n), so a stream that finished only some of
+// them before it closed is not read as complete.
+func (m *Meter) ExpectChoices(n int) {
+	if n > 0 {
+		m.want = n
+	}
 }
 
 // Write feeds the meter the next bytes that reached the client.
@@ -260,14 +288,17 @@ func (m *Meter) dispatch() {
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
 		}
+		if _, seen := m.choices[ch.Index]; !seen && len(m.choices) >= maxChoices {
+			m.tooManyChoices = true
+			continue
+		}
 		m.choices[ch.Index] = m.choices[ch.Index] || nonEmpty(ch.FinishReason)
 	}
-	if c.Usage.valid() {
+	if u := parseUsage(c.Usage); u != nil {
 		// Replaced, never added.
 		// vLLM's continuous_usage_stats puts a running total on every chunk, and a final usage chunk restates the
 		// whole request, so adding them would bill the same tokens many times over.
-		u := *c.Usage
-		m.usage = &u
+		m.usage = u
 	}
 }
 
@@ -279,7 +310,7 @@ func (m *Meter) streamEnded() bool {
 	if m.ended {
 		return true
 	}
-	if len(m.choices) == 0 {
+	if len(m.choices) == 0 || m.tooManyChoices || len(m.choices) < m.want {
 		return false
 	}
 	for _, finished := range m.choices {
@@ -320,19 +351,21 @@ func (m *Meter) Reading() Reading {
 	if m.overflow {
 		return Reading{Accuracy: AccuracyUnknown}
 	}
-	var body struct {
-		Usage *engineUsage    `json:"usage"`
-		Error json.RawMessage `json:"error"`
-	}
-	// A body that does not parse was cut before its object closed.
-	if json.Unmarshal(m.body, &body) != nil {
+	// A body that is not valid JSON was cut before its object closed.
+	// A whole body whose usage has the wrong type is still whole, so validity is judged apart from the fields.
+	if !json.Valid(m.body) {
 		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
 	}
-	if isError(body.Error) {
-		return Reading{Accuracy: AccuracyUnknown, EngineError: true}
+	var body struct {
+		Usage json.RawMessage `json:"usage"`
+		Error json.RawMessage `json:"error"`
 	}
-	if !body.Usage.valid() {
-		return Reading{Accuracy: AccuracyUnknown}
+	_ = json.Unmarshal(m.body, &body)
+	r := Reading{Accuracy: AccuracyUnknown, EngineError: isError(body.Error)}
+	// The engine's counts are kept beside an error, as the stream path keeps them, so the cost of a failed request
+	// that consumed tokens is not lost.
+	if u := parseUsage(body.Usage); u != nil {
+		r.InputTokens, r.OutputTokens, r.Accuracy = *u.PromptTokens, *u.CompletionTokens, AccuracyEngineFinal
 	}
-	return Reading{InputTokens: *body.Usage.PromptTokens, OutputTokens: *body.Usage.CompletionTokens, Accuracy: AccuracyEngineFinal}
+	return r
 }

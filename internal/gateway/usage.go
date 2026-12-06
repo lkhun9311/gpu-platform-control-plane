@@ -214,6 +214,7 @@ func (u *usageTrace) requestUsage(r *http.Request, meta RequestMeta) error {
 	if u == nil {
 		return nil
 	}
+	u.meter.ExpectChoices(meta.Choices)
 	r.Header.Del("Accept-Encoding")
 	if !meta.Stream {
 		return nil

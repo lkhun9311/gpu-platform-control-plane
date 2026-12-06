@@ -205,6 +205,20 @@ var _ = Describe("the usage ledger", func() {
 		Expect(got.Completed).To(BeNumerically("==", 0))
 	})
 
+	// A request for two choices whose stream finished one and closed did not complete.
+	// Mutation that turns this red: drop the ExpectChoices call from requestUsage.
+	It("records an n=2 stream that finished only one choice before closing as incomplete", func() {
+		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\n"))
+		}))
+		body := strings.Replace(streamBody, `"stream":true`, `"stream":true,"n":2`, 1)
+		Expect(send(gw, body, "").StatusCode).To(Equal(http.StatusOK))
+		got := rows(1)
+		Expect(got.Incomplete).To(BeNumerically("==", 1))
+		Expect(got.Completed).To(BeNumerically("==", 0))
+	})
+
 	// A 200 with no body at all is not a served completion.
 	// Mutation that turns this red: report an undecided meter as whole.
 	It("records a 200 with an empty body as incomplete", func() {

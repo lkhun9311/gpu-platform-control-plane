@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -131,10 +132,74 @@ func TestMeterEngineErrorIsRead(t *testing.T) {
 			t.Fatalf("%s: got %+v, want EngineError", name, got)
 		}
 	}
-	// A null error member, which some engines send on every chunk, is not an error.
-	got := feed("data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n")
-	if got.EngineError || got.Incomplete {
-		t.Fatalf("null error member: got %+v", got)
+	// A null or false error member, which some engines send on every chunk, is not an error.
+	// Mutation that turns this red: treat any non-null error member as an error.
+	for _, v := range []string{"null", "false", `""`} {
+		got := feed("data: {\"error\":" + v + ",\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n")
+		if got.EngineError || got.Incomplete {
+			t.Fatalf("error member %s: got %+v", v, got)
+		}
+	}
+}
+
+// An error body that also carries the engine's usage keeps the counts, as a failed stream does.
+// Mutation that turns this red: return at the error before reading usage.
+func TestMeterJSONErrorKeepsUsage(t *testing.T) {
+	got := feed(`{"error":{"message":"cut"},"usage":{"prompt_tokens":9,"completion_tokens":4}}`)
+	want := Reading{InputTokens: 9, OutputTokens: 4, Accuracy: AccuracyEngineFinal, EngineError: true}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A whole JSON body whose usage has the wrong type is whole: its tokens are unknown, but it is not incomplete, and an
+// error beside it still counts.
+// Mutation that turns this red: judge completeness by decoding the usage fields.
+func TestMeterWholeJSONWithBadUsageIsNotIncomplete(t *testing.T) {
+	if got := feed(`{"choices":[],"usage":{"prompt_tokens":"9","completion_tokens":4}}`); got != (Reading{Accuracy: AccuracyUnknown}) {
+		t.Fatalf("bad usage type: got %+v, want unknown and complete", got)
+	}
+	if got := feed(`{"error":{"message":"no"},"usage":{"prompt_tokens":"9"}}`); got != (Reading{Accuracy: AccuracyUnknown, EngineError: true}) {
+		t.Fatalf("error beside bad usage: got %+v, want an engine error", got)
+	}
+	// In a stream, a chunk with a bad usage type still carries its error and its finish_reason.
+	got := feed("data: {\"error\":{\"message\":\"x\"},\"usage\":{\"prompt_tokens\":\"1\"},\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+	if !got.EngineError || got.Incomplete {
+		t.Fatalf("stream chunk with bad usage: got %+v", got)
+	}
+}
+
+// A request for n=2 whose stream finished choice 0 and closed before choice 1 appeared did not complete.
+// Mutation that turns this red: ignore ExpectChoices when judging the end of a stream.
+func TestMeterExpectedChoicesMustAllFinish(t *testing.T) {
+	var m Meter
+	m.ExpectChoices(2)
+	m.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := m.Reading(); !got.Incomplete {
+		t.Fatalf("one of two requested choices finished: got %+v, want incomplete", got)
+	}
+	m.Write([]byte("data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"b\"},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := m.Reading(); got.Incomplete {
+		t.Fatalf("both requested choices finished: got %+v, want complete", got)
+	}
+}
+
+// A backend that sends more choice indices than the meter tracks ends its stream only with [DONE].
+// Mutation that turns this red: drop the maxChoices bound.
+func TestMeterBoundsTrackedChoices(t *testing.T) {
+	var m Meter
+	for i := 0; i <= maxChoices; i++ {
+		m.Write([]byte(fmt.Sprintf("data: {\"choices\":[{\"index\":%d,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n", i)))
+	}
+	if len(m.choices) > maxChoices {
+		t.Fatalf("tracked %d choices, bound is %d", len(m.choices), maxChoices)
+	}
+	if got := m.Reading(); !got.Incomplete {
+		t.Fatalf("more choices than tracked and no [DONE]: got %+v, want incomplete", got)
+	}
+	m.Write([]byte("data: [DONE]\n\n"))
+	if got := m.Reading(); got.Incomplete {
+		t.Fatalf("[DONE] after too many choices: got %+v, want complete", got)
 	}
 }
 
