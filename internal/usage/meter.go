@@ -251,12 +251,7 @@ func firstNonSpace(b []byte) int {
 }
 
 func lastNonSpace(b []byte) int {
-	for i := len(b) - 1; i >= 0; i-- {
-		if c := b[i]; c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-			return i
-		}
-	}
-	return -1
+	return bytes.LastIndexFunc(b, func(r rune) bool { return r != ' ' && r != '\t' && r != '\r' && r != '\n' })
 }
 
 func (m *Meter) appendLine(b []byte) {
