@@ -328,7 +328,8 @@ for seed in "${SEEDS[@]}"; do
     meta() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); json.dump(d, open(sys.argv[2],"w"), indent=1, sort_keys=True)' "$1" "$D/cell.json"; }
     # Set once the replay is launched, from when the collector may hold rows a failure must not lose.
     REPLAY_STARTED=0
-    cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$1"; }
+    # Recovery copies share the cell's own end, which the start rule already fits before the teardown reserve.
+    cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1"; }
 
     set_arm "$arm" "$PREV_ENGINE_UID" || cell_failed "no fresh engine in mode $arm within ${WAIT_ENGINE}s"
     read -r E_POD E_UID E_IP E_RESTARTS _ E_NODE <<<"$(engine_pods_json | live_one)"
@@ -429,7 +430,7 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     engine_idle "$E_IP" 120 || log "cell $name: the engine was not idle 120 s after the replay; the after metrics are read anyway"
     metrics_of "$E_IP:8000" >"$D/metrics-engine-after.prom" || cell_failed "engine metrics after"
     metrics_of "$GW_IP:8081" >"$D/metrics-gateway-after.prom" || cell_failed "gateway metrics after"
-    export_replay_files "$name" "$D" || cell_failed "copy the replay files off the collector"
+    export_replay_files "$name" "$D" "$CELL_END" || cell_failed "copy the replay files off the collector"
     [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] || cell_failed "the copied raw rows differ from the collector's"
     identity "$E_NODE" >"$D/identity-after.json" || cell_failed "identity after"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' "$D/cell.json" "$(date +%s%N)"

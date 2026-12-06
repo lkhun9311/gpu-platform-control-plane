@@ -43,7 +43,14 @@ mkdir -p "$OUT" "$work/collector"
 cat >"$work/bin/kubectl" <<STUB
 #!/usr/bin/env bash
 while ((\$#)); do
-  if [[ "\$1" == cp ]]; then exec cp "$work/collector/\${2#collector:/study/}" "\$3"; fi
+  if [[ "\$1" == cp ]]; then
+    src="\${2#collector:/study/}"
+    echo "\$src" >>"$work/cp-calls"
+    sleep "\${STUB_SLEEP:-0}"
+    # STUB_BREAK names a file whose copy is cut off part way: it writes a fragment and fails, as a dropped stream does.
+    if [[ "\$src" == "\${STUB_BREAK:-}" ]]; then echo fragment >"\$3"; exit 1; fi
+    exec cp "$work/collector/\$src" "\$3"
+  fi
   shift
 done
 exit 1
@@ -62,7 +69,7 @@ mkdir -p "$CELL_DIR"
 echo '{"index":0}' >"$work/collector/raw-851-Off.jsonl"
 echo '{}' >"$work/collector/raw-851-Off.jsonl.sender.json"
 echo 'replay log' >"$work/collector/replay-851-Off.log"
-fail_cell 851-Off "$CELL_DIR" 1 "the replay exited '1'"
+fail_cell 851-Off "$CELL_DIR" 1 "$(($(date +%s) + 60))" "the replay exited '1'"
 if [[ -s "$CELL_DIR/raw.jsonl" && -s "$CELL_DIR/raw.jsonl.sender.json" && -s "$CELL_DIR/replay.log" ]] &&
   grep -q '"outcome":"failed' "$CELL_DIR/cell.json" && grep -q "851-Off" "$OUT/STOPPED"; then
   ok "a cell that fails after its replay keeps the rows, the sender record and the replay log"
@@ -78,11 +85,44 @@ fi
 # A cell that fails before its replay has nothing on the collector to copy, and none is attempted.
 CELL_DIR="$OUT/cells/852-HoldCap"
 mkdir -p "$CELL_DIR"
-fail_cell 852-HoldCap "$CELL_DIR" 0 "no fresh engine"
+fail_cell 852-HoldCap "$CELL_DIR" 0 "$(($(date +%s) + 60))" "no fresh engine"
 if [[ ! -e "$CELL_DIR/raw.jsonl" ]] && grep -q '"outcome":"failed: no fresh engine"' "$CELL_DIR/cell.json"; then
   ok "a cell that fails before its replay records the failure and copies nothing"
 else
   bad "a cell that failed before its replay was not recorded as such"
+fi
+
+# A retry after a copy that already succeeded never replaces the good file with a broken one.
+CELL_DIR="$OUT/cells/853-HoldCap"
+mkdir -p "$CELL_DIR"
+for f in raw-853-HoldCap.jsonl raw-853-HoldCap.jsonl.sender.json replay-853-HoldCap.log; do echo whole >"$work/collector/$f"; done
+export_replay_files 853-HoldCap "$CELL_DIR" "$(($(date +%s) + 60))"
+STUB_BREAK=raw-853-HoldCap.jsonl fail_cell 853-HoldCap "$CELL_DIR" 1 "$(($(date +%s) + 60))" "copy the replay files off the collector"
+if [[ "$(cat "$CELL_DIR/raw.jsonl")" == whole ]] && ! ls "$CELL_DIR" | grep -q part; then
+  ok "a copy cut off on the retry leaves the rows already copied whole"
+else
+  bad "a copy cut off on the retry replaced the rows with $(cat "$CELL_DIR/raw.jsonl")"
+fi
+
+# Every copy shares the one deadline it is given, so stalled copies cannot run past the cell's end one timeout each.
+CELL_DIR="$OUT/cells/851-HoldCap"
+mkdir -p "$CELL_DIR"
+: >"$work/cp-calls"
+t0=$SECONDS
+STUB_SLEEP=30 export_replay_files 851-HoldCap "$CELL_DIR" "$(($(date +%s) + 2))"
+rc=$?
+if ((rc != 0 && SECONDS - t0 < 10)); then
+  ok "four stalled copies with 2s left end within 10s, reported as failed"
+else
+  bad "four stalled copies took $((SECONDS - t0))s against a 2s deadline (exit $rc)"
+fi
+: >"$work/cp-calls"
+export_replay_files 851-HoldCap "$CELL_DIR" "$(($(date +%s) - 1))"
+rc=$?
+if ((rc != 0)) && [[ ! -s "$work/cp-calls" ]]; then
+  ok "no copy starts once the deadline has passed"
+else
+  bad "a copy started after the deadline (exit $rc, $(wc -l <"$work/cp-calls") call(s))"
 fi
 
 # The runner stops on the identity the scorer compares, Pods included, rather than buying cells the scorer will void.
