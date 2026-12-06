@@ -20,11 +20,11 @@ for pkg in $deps; do
   while IFS= read -r p; do
     case $p in
       */\*\*) [[ $pkg/ == "${p%\*\*}"* ]] && covered=1 ;;
+      # dir/*.go covers the package in dir itself, every file of it, without its subdirectories.
+      */\*.go) [ "${p%/\*.go}" = "$pkg" ] && covered=1 ;;
       *) [ "$p" = "$pkg" ] && covered=1 ;;
     esac
   done <<<"$paths"
-  # cmd itself is the operator's main.go, which the filter names as a file.
-  [ "$pkg" = cmd ] && grep -qx 'cmd/main.go' <<<"$paths" && covered=1
   if [ "$covered" = 1 ]; then echo "ok: $pkg"; else echo "FAIL: $pkg is built into an image but not in $WF's paths"; fail=1; fi
 done
 if [ "$fail" != 0 ]; then echo "check-serving-release-paths: FAILED"; exit 1; fi
