@@ -36,10 +36,11 @@ OUT="$EXDIR/holdcap-study"
 # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
 . "$HERE/lib.sh"
 REPEATS="$(holdcap_repeats "$STUDY_ID")" || { echo "STUDY_ID $STUDY_ID is not a registered run of this study" >&2; exit 1; }
+# The whole study directory must be empty, so neither layout can write over the other's cells or study records.
 mkdir -p "$OUT"
+refuse_used_output "$OUT" || exit 1
 for ((rep = 1; rep <= REPEATS; rep++)); do
   mkdir -p "$(repetition_dir "$OUT" "$rep" "$REPEATS")/cells"
-  refuse_used_output "$(repetition_dir "$OUT" "$rep" "$REPEATS")/cells" || exit 1
 done
 printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
 

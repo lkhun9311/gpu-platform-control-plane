@@ -28,13 +28,13 @@ collector_name() {
   if ((repeats == 1)); then echo "$name"; else echo "r$rep-$name"; fi
 }
 
-# refuse_used_output fails when the study's cells directory already holds anything.
+# refuse_used_output fails when a directory the study writes into already holds anything.
 # The cells are written under fixed names, so a second attempt into the same directory would overwrite the first in
 # place and leave six directories that mix the two.
 refuse_used_output() {
-  local cells=$1
-  if [[ -n "$(ls -A "$cells" 2>/dev/null)" ]]; then
-    printf 'refusing %s: it already holds cells from an earlier attempt, and every attempt is kept\n' "$cells" >&2
+  local dir=$1
+  if [[ -n "$(ls -A "$dir" 2>/dev/null)" ]]; then
+    printf 'refusing %s: it already holds an earlier attempt'"'"'s files, and every attempt is kept\n' "$dir" >&2
     return 1
   fi
 }

@@ -25,11 +25,21 @@ echo earlier-study >"$work/ex/holdcap-study/study-id.txt"
 PATH="$work/bin:$PATH" CONTEXT=no-such-context EXDIR="$work/ex" STUDY_DEADLINE=0 \
   timeout 120 bash hack/eks-serve/holdcap-study/run.sh >"$work/reuse.out" 2>&1
 rc=$?
-if [[ "$rc" != 0 ]] && grep -q "already holds cells" "$work/reuse.out" &&
+if [[ "$rc" != 0 ]] && grep -q "already holds" "$work/reuse.out" &&
   [[ "$(cat "$work/ex/holdcap-study/study-id.txt")" == earlier-study ]]; then
   ok "run.sh refuses a used output directory and leaves it as it was"
 else
   bad "run.sh did not refuse a used output directory untouched (exit $rc): $(tail -3 "$work/reuse.out")"
+fi
+# The repeat's layout puts its cells under repeat-<k>, so it must still see the earlier run's cells beside them.
+PATH="$work/bin:$PATH" CONTEXT=no-such-context EXDIR="$work/ex" STUDY_DEADLINE=0 STUDY_ID=holdcap-product-repeat-2026-12-06 \
+  timeout 120 bash hack/eks-serve/holdcap-study/run.sh >"$work/reuse-repeat.out" 2>&1
+rc=$?
+if [[ "$rc" != 0 ]] && grep -q "already holds" "$work/reuse-repeat.out" &&
+  [[ "$(cat "$work/ex/holdcap-study/study-id.txt")" == earlier-study && ! -e "$work/ex/holdcap-study/repeat-1" ]]; then
+  ok "the repeat refuses a directory an earlier single run used, and leaves it as it was"
+else
+  bad "the repeat wrote into an earlier run's directory (exit $rc): $(tail -3 "$work/reuse-repeat.out")"
 fi
 
 # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
