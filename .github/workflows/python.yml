@@ -25,6 +25,8 @@ on:
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - hack/eks-serve/gpu-case/**
+      - hack/prospective-pilot/**
       - .gitleaks.toml
       - .github/workflows/secret-scan.yml
   pull_request:
@@ -49,6 +51,8 @@ on:
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - hack/eks-serve/gpu-case/**
+      - hack/prospective-pilot/**
       - .gitleaks.toml
       - .github/workflows/secret-scan.yml
 

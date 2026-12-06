@@ -24,9 +24,36 @@ SUITES=(
   hack/eks-serve/holdcap-study
   hack/gie-epp
   hack/e2e-kind
+  hack/eks-serve/gpu-case
+  hack/prospective-pilot
 )
 LOG=$(mktemp -d)
 fails=0
+
+# Every committed test file must run somewhere: in a suite above, or in a Makefile target that names its file or directory.
+# Two suites sat outside both until 2026-12-06, so their 138 tests ran nowhere and nothing said so.
+# Upstream contribution kits under docs/oss/ and oss/ are run by their own kit scripts, not here.
+unrun=()
+# An empty listing would pass this check without reading a file, so a failed or empty git ls-files fails it.
+if ! tests=$(git ls-files '*test_*.py') || [ -z "$tests" ]; then
+  unrun+=("(git ls-files listed no test file)")
+fi
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  covered=0
+  for s in "${SUITES[@]}"; do
+    case $f in "$s"/*) covered=1 ;; esac
+  done
+  if [ "$covered" = 0 ] && ! grep -qF -e "$f" -e "$(dirname "$f") " Makefile; then
+    unrun+=("$f")
+  fi
+done < <(grep -vE '^(docs/oss|oss)/' <<<"$tests")
+if [ "${#unrun[@]}" = 0 ]; then
+  echo "ok   every committed test file is in a suite or a make target"
+else
+  echo "FAIL test files that nothing runs: ${unrun[*]}"
+  fails=$((fails + 1))
+fi
 
 # shellcheck disable=SC2086 # RUFF may be a command with arguments.
 $RUFF --version

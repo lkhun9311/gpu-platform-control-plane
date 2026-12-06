@@ -9,3 +9,8 @@ extend-exclude = ["experiments/a10g-capacity/runs"]
 select = ["E4", "E7", "E9", "F"]
 # A named lambda and the name l (last content) are this code's style, and the deployed copies above cannot be edited to match.
 ignore = ["E731", "E741"]
+
+# These scorers produced published results before their suites were linted, so they are kept as they ran.
+[lint.per-file-ignores]
+"hack/prospective-pilot/pilot_report.py" = ["E702", "F841"]
+"hack/eks-serve/gpu-case/score_routing.py" = ["F401"]
