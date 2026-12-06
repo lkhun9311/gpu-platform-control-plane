@@ -66,7 +66,8 @@ def run_by_make(path, cmds):
     p = PurePosixPath(path)
     for cmd in cmds:
         try:
-            words = shlex.split(cmd.replace(";", " ; ").replace("&&", " && "))
+            # comments=True drops a trailing shell comment, which runs nothing whatever it names.
+            words = shlex.split(cmd.replace(";", " ; ").replace("&&", " && "), comments=True)
         except ValueError:
             continue
         if path in words:

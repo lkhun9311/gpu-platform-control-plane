@@ -13,7 +13,7 @@ import check_tests_run as c  # noqa: E402
 MAKEFILE = "\n".join([
     "scorer-tests:",
     "\t@# python3 -m unittest experiments/mlops-w2/test_new.py is only a comment",
-    "\tcd hack/study && python3 -m unittest test_score",
+    "\tcd hack/study && python3 -m unittest test_score  # experiments/inline/test_c.py is not run",
     "\tpython3 -m unittest experiments/cpu-ddp/test_train.py \\",
     "\t\texperiments/wrapped/test_long.py",
     "",
@@ -73,6 +73,10 @@ class TestCheckTestsRun(unittest.TestCase):
         self.assertEqual(unrun({"experiments/mlops-w2/test_new.py": ""}), ["experiments/mlops-w2/test_new.py"])
 
     # Mutation that turns this red: read the Makefile line by line without joining continuations.
+    # Mutation that turns this red: tokenise recipe commands without dropping a trailing comment.
+    def test_a_path_in_a_trailing_comment_is_unrun(self):
+        self.assertEqual(unrun({"experiments/inline/test_c.py": ""}), ["experiments/inline/test_c.py"])
+
     def test_a_continued_recipe_line_counts(self):
         self.assertEqual(unrun({"experiments/wrapped/test_long.py": ""}), [])
 
