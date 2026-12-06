@@ -10,7 +10,14 @@
 # rather than reach AWS; the test tells the cases apart by the session's own messages.
 # The last case runs a copy with the e2e clause removed from the destroy-window guard and checks this test notices.
 set -uo pipefail
+self="$(readlink -f "$0")"
 cd "$(dirname "$0")/../.." || exit 1
+# TRAIN makes the session enter a delegated cgroup scope before any check, and under env -i it cannot reach the user
+# manager to make one, so the test enters a scope here, as check-train-session-refusals.sh does, and the session
+# finds itself already in one.
+# shellcheck source=hack/lib/phase-supervisor.sh
+. hack/lib/phase-supervisor.sh
+phase_supervisor_enter bash "$self" "$@" || exit 1
 
 fails=0
 ok() { echo "ok: $*"; }
@@ -89,8 +96,13 @@ if grep -q "STUDY=e2e runs on the CPU node and buys nothing" <<<"$out"; then
 else
   bad "SERVE=yes with STUDY=e2e was not refused: $(grep -m1 FATAL <<<"$out")"
 fi
-# No TRAIN case: TRAIN re-executes the session under a delegated cgroup scope first, which depends on the host
-# (it dropped this test's environment on the CI runner), and TRAIN's own check refuses any STUDY.
+out="$(session 200 TRAIN=ddp)"
+# TRAIN's own check refuses any STUDY first; either refusal stops the session before anything is built.
+if grep -qE "STUDY=e2e runs on the CPU node and buys nothing|TRAIN=ddp with SERVE or STUDY would buy GPUs" <<<"$out"; then
+  ok "TRAIN=ddp with STUDY=e2e is refused"
+else
+  bad "TRAIN=ddp with STUDY=e2e was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
 out="$(session 85 KEEP_UP=yes)"
 if grep -q "STUDY=e2e refuses KEEP_UP=yes" <<<"$out"; then
   ok "KEEP_UP=yes with STUDY=e2e is refused"

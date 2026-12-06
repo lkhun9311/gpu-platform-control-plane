@@ -47,4 +47,6 @@ E2E_CONTEXT=<context> E2E_CONFIRM_CONTEXT=<context> E2E_IMAGE_PREFIX=<registry>/
   tunnel, which the kind figures do not.
 - On a paid EKS session cluster, `STUDY=e2e` of `hack/eks-gitops-session.sh` runs it after the GitOps baseline: it
   removes what Argo CD deployed, adds a default gp3 StorageClass, pushes to the four `gpu-platform-e2e/*` ECR
-  repositories (`infra/aws/bootstrap/ecr.tf`), and waits for the Postgres volume to be deleted before the destroy.
+  repositories (`infra/aws/bootstrap/ecr.tf`), and waits up to 300s for the Postgres volume to be deleted before the
+  destroy. If the deletion cannot be confirmed in that time it records a failure naming the volume and the destroy goes
+  ahead, so the volume may be left billing and need deleting by hand.
