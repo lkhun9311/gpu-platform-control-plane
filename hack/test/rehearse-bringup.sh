@@ -129,7 +129,11 @@ set +e
 ( cd "$WORKDIR" && env -u HOME bash -x "$SPAN" )
 rc=$?
 # The name was free before the span ran, so whatever nodes now carry it are the span's, and so this run's to delete.
-ko_record "$CLUSTER" "$KO_MARK" || true
+# Without the record the cleanup would leave the cluster up, so a span that succeeded is not reported as passing.
+# A span that failed may have made no node to record, and its own failure is reported below.
+if ! ko_record "$CLUSTER" "$KO_MARK" && [ "$rc" -eq 0 ]; then
+  fail "could not record the nodes of $CLUSTER, so it is left up; find them with: docker ps -a --filter label=io.x-k8s.kind.cluster=$CLUSTER"
+fi
 set -e
 elapsed=$(( $(date +%s) - start ))
 
