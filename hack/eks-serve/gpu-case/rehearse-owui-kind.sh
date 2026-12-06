@@ -12,6 +12,9 @@
 # What it exercises for real: the gateway built from this checkout with --diagnostics-requests, its key Secret, two
 # tenants' rate limits, PrefixAffinity routing over two backends, and Open WebUI's own Filter and Action function APIs.
 set -uo pipefail
+# Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../../lib/kind-owned.sh" || exit 2
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -37,12 +40,16 @@ LOG="$EXDIR/rehearsal.log"
 log() { printf '%s  %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 PF_PIDS=()
+OWUI_ID=
 cleanup() {
   for p in "${PF_PIDS[@]}"; do kill "$p" 2>/dev/null; done
   if [[ "${KEEP:-0}" == 1 ]]; then log "KEEP=1: leaving $CLUSTER and $OWUI_NAME up"; return; fi
-  docker rm -f "$OWUI_NAME" >>"$LOG" 2>&1
-  docker volume rm "$OWUI_NAME" >>"$LOG" 2>&1
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
+  # Only the container and volume this run started, by ID, so a same-named pair someone else runs is left alone.
+  if [[ -n "$OWUI_ID" ]]; then
+    docker rm -f "$OWUI_ID" >>"$LOG" 2>&1
+    docker volume rm "$OWUI_NAME" >>"$LOG" 2>&1
+  fi
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
 }
 die() {
   log "REHEARSAL FAILED at: $*"
@@ -62,8 +69,7 @@ git rev-parse HEAD >"$EXDIR/commit.txt"
 git status --porcelain -- cmd internal hack/eks-serve/gpu-case >"$EXDIR/uncommitted.txt"
 
 log "cluster"
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "delete old cluster"; fi
-kind create cluster --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
 # This machine is shared, and other sessions hold CPUs 0-15, so every container this script creates stays on 16-31.
 docker update --cpuset-cpus "$CPUSET" "$CLUSTER-control-plane" >>"$LOG" 2>&1 || die "pin the kind node"
 for img in gateway:$TAG benchharness:$TAG; do kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "load $img"; done
@@ -87,17 +93,18 @@ for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$METRICS_PORT/r
 curl -fsS -o /dev/null "http://127.0.0.1:$METRICS_PORT/readyz" || die "gateway not reachable on $METRICS_PORT"
 
 log "Open WebUI, unmodified, against the gateway as both tenants"
-docker rm -f "$OWUI_NAME" >>"$LOG" 2>&1
-docker volume rm "$OWUI_NAME" >>"$LOG" 2>&1
+# A container or volume already under this name is refused, not removed, because this run did not start it.
+docker container inspect "$OWUI_NAME" >/dev/null 2>&1 && die "a container named $OWUI_NAME exists and this run did not start it"
+docker volume inspect "$OWUI_NAME" >/dev/null 2>&1 && die "a volume named $OWUI_NAME exists and this run did not make it"
 # Both connections are the gateway; they differ only in the tenant key, which is what screen 3 shows.
 # Sign-in is off so that nobody types a password to take the screenshots; HOST keeps the unauthenticated UI on loopback.
-docker run -d --name "$OWUI_NAME" --network host --cpuset-cpus "$CPUSET" -v "$OWUI_NAME:/app/backend/data" \
+OWUI_ID=$(docker run -d --name "$OWUI_NAME" --network host --cpuset-cpus "$CPUSET" -v "$OWUI_NAME:/app/backend/data" \
   -e HOST=127.0.0.1 -e PORT=$OWUI_PORT -e WEBUI_AUTH=False -e ENABLE_OLLAMA_API=False -e ENABLE_OPENAI_API=True \
   -e "OPENAI_API_BASE_URLS=http://127.0.0.1:$GW_PORT/v1;http://127.0.0.1:$GW_PORT/v1" -e "OPENAI_API_KEYS=$KEY_A;$KEY_B" \
   -e WEBUI_NAME="Inference platform demo" -e DEFAULT_LOCALE=en-US -e ANONYMIZED_TELEMETRY=False -e DO_NOT_TRACK=True \
   -e BYPASS_EMBEDDING_AND_RETRIEVAL=True -e ENABLE_TITLE_GENERATION=False -e ENABLE_FOLLOW_UP_GENERATION=False \
   -e ENABLE_TAGS_GENERATION=False -e ENABLE_AUTOCOMPLETE_GENERATION=False \
-  "$OWUI_IMAGE" >>"$LOG" 2>&1 || die "start Open WebUI"
+  "$OWUI_IMAGE" 2>>"$LOG") || die "start Open WebUI"
 for _ in $(seq 1 180); do curl -fs -o /dev/null "http://127.0.0.1:$OWUI_PORT/health" && break; sleep 2; done
 curl -fsS -o /dev/null "http://127.0.0.1:$OWUI_PORT/health" || die "Open WebUI never became healthy"
 
