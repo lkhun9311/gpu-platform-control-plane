@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Drives the GPU case's Triton phase (hack/eks-serve/gpu-case/triton.sh) Pod specs and readiness wait without a cluster.
+#
+# WHY THIS EXISTS
+#
+# On 2026-12-06 the paid Triton phase stopped at "round 1: vllm not Ready within 1500s".
+# Its Pod and its Service were both named vllm, so the kubelet gave the container VLLM_PORT=tcp://<cluster IP>:8000,
+# and vLLM 0.31.0 refused to start on it (gpu-case/triton/round1-vllm-failed.log).
+# The Pod had restartPolicy Never and sat Failed for 17 minutes while kubectl wait ran out its 1500s on two cards.
+#
+# WHAT IT REFUSES
+#
+#   - an engine or client Pod that takes the Services' link variables
+#   - a readiness wait that keeps waiting on a container that has terminated or a Pod that has failed
+#   - a failed wait that leaves no Pod YAML, describe, events and full log behind
+#
+# WHAT IT DOES NOT ESTABLISH
+#
+# That vLLM and Triton start on a card: that needs the paid run.
+# rehearse-triton-kind.sh runs the whole phase on kind with stub engines.
+set -uo pipefail
+
+cd "$(dirname "$0")/../.."
+
+failures=0
+say() { echo; echo "== $*"; }
+ok() { echo "   ok: $*"; }
+bad() {
+	echo "   FAIL: $*" >&2
+	failures=$((failures + 1))
+}
+
+SRC=hack/eks-serve/gpu-case/triton.sh
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+extract() {
+	awk -v fn="$1" '
+		$0 ~ "^" fn "\\(\\) \\{" { inside = 1 }
+		inside { print }
+		inside && /^\}/ { exit }
+	' "$SRC"
+}
+
+for fn in engine client pod_state wait_ready capture_failure; do
+	extract "$fn" >>"$WORK/fn.sh"
+	grep -q "^$fn() {" "$WORK/fn.sh" || bad "$fn was not extracted from $SRC; the harness is testing nothing"
+done
+
+# The stub kubectl: an applied object is saved, a Pod read returns STUB_POD, and the rest print a marker.
+cat >"$WORK/env.sh" <<'EOF'
+NS=gpu-case-engines
+MODEL=Qwen/Qwen2.5-3B-Instruct
+VLLM_IMAGE=vllm/vllm-openai@sha256:0
+TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:0
+VLLM_ARGS='["--port=8000"]'
+POLL=1
+GPU_LIMIT='"resources":{"limits":{"nvidia.com/gpu":1}}'
+k() {
+  case "$*" in
+    *" apply -f -"*) n=$(ls "$OUT"/applied-*.json 2>/dev/null | wc -l); cat >"$OUT/applied-$n.json" ;;
+    *" get pod "*" -o json"*) cat "$STUB_POD" ;;
+    *" get pod "*" -o yaml"*) echo "kind: Pod" ;;
+    *" describe pod "*) echo "Name: stub" ;;
+    *" get events"*) echo "LAST SEEN   TYPE   REASON" ;;
+    *" logs "*) echo "ValueError: VLLM_PORT 'tcp://10.0.0.1:8000' appears to be a URI." ;;
+    *) : ;;
+  esac
+}
+EOF
+
+say "every Pod the phase creates refuses the Services' link variables"
+OUT="$WORK/specs" STUB_POD=/dev/null bash -c '
+	mkdir -p "$OUT"
+	. "$1"; . "$2"
+	engine vllm node-a; engine triton node-b; client node-a
+' _ "$WORK/env.sh" "$WORK/fn.sh"
+pods=0
+for f in "$WORK"/specs/applied-*.json; do
+	kind=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["kind"])' "$f" 2>/dev/null) || {
+		bad "$f does not parse as JSON"
+		continue
+	}
+	[[ "$kind" == Pod ]] || continue
+	pods=$((pods + 1))
+	name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["metadata"]["name"])' "$f")
+	if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["spec"].get("enableServiceLinks") is False else 1)' "$f"; then
+		ok "$name: enableServiceLinks false"
+	else
+		bad "$name takes the link variables, so a Service named vllm hands it VLLM_PORT=tcp://..."
+	fi
+done
+((pods == 3)) && ok "three Pods rendered" || bad "$pods Pods rendered, not three"
+
+pod_json() {
+	python3 -c '
+import json, sys
+phase, state, ready = sys.argv[1:4]
+st = {"waiting": {"reason": "ContainerCreating"}} if state == "waiting" else \
+     {"running": {}} if state == "running" else \
+     {"terminated": {"exitCode": 1, "reason": "Error"}}
+print(json.dumps({"status": {"phase": phase, "containerStatuses": [{"name": "engine", "state": st, "restartCount": 0}],
+                             "conditions": [{"type": "Ready", "status": ready}]}}))' "$@"
+}
+
+# wait_in_stub PHASE STATE READY SECONDS: runs wait_ready on a Pod in that state and prints "rc elapsed reason".
+wait_in_stub() {
+	local d="$WORK/wait-$1-$2-$3"
+	mkdir -p "$d"
+	pod_json "$1" "$2" "$3" >"$d/pod.json"
+	OUT="$d" STUB_POD="$d/pod.json" bash -c '
+		. "$1"; . "$2"
+		t0=$SECONDS
+		why="$(wait_ready vllm "$3")" && rc=0 || rc=$?
+		echo "$rc $((SECONDS - t0)) $why"
+	' _ "$WORK/env.sh" "$WORK/fn.sh" "$4"
+}
+
+say "a Ready Pod"
+read -r rc secs why <<<"$(wait_in_stub Running running True 30)"
+[[ "$rc" == 0 ]] && ok "ready, $secs s" || bad "a Ready Pod was refused: $why"
+
+say "the run's Pod: restartPolicy Never, container terminated with an error"
+read -r rc secs why <<<"$(wait_in_stub Failed terminated False 30)"
+if [[ "$rc" != 0 ]] && ((secs < 10)); then ok "refused in ${secs}s, not at the 30s limit: $why"; else bad "rc $rc after ${secs}s: $why"; fi
+read -r rc secs why <<<"$(wait_in_stub Running terminated False 30)"
+if [[ "$rc" != 0 ]] && ((secs < 10)); then ok "a terminated container in a Running Pod is refused at once too"; else bad "rc $rc after ${secs}s: $why"; fi
+
+say "a Pod still starting is waited on until the limit"
+read -r rc secs why <<<"$(wait_in_stub Pending waiting False 3)"
+if [[ "$rc" != 0 ]] && ((secs >= 3)); then ok "refused after ${secs}s: $why"; else bad "rc $rc after ${secs}s: $why"; fi
+
+say "a failed wait leaves what explains it"
+OUT="$WORK/capture" bash -c 'mkdir -p "$OUT"; . "$1"; . "$2"; capture_failure vllm round1' _ "$WORK/env.sh" "$WORK/fn.sh"
+for f in pod.yaml describe.txt events.txt log.txt; do
+	[[ -s "$WORK/capture/round1-vllm-failed/$f" ]] && ok "round1-vllm-failed/$f" || bad "no round1-vllm-failed/$f"
+done
+
+echo
+if ((failures)); then
+	echo "check-triton-phase: $failures failure(s)" >&2
+	exit 1
+fi
+echo "check-triton-phase: every check passed"
