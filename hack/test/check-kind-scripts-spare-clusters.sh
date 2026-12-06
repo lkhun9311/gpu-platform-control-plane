@@ -91,6 +91,11 @@ for t in make kustomize helm curl; do
 done
 chmod +x "$TMP"/stubs/*
 names >"$TMP/names"
+# control-api-kind.sh builds through ./gradlew, which PATH does not reach, so the copy's wrapper is a stub too.
+# It is committed in the copy, so the scripts that refuse a dirty tree still see a clean one.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
+chmod +x "$R/services/control-api/gradlew"
+git -C "$R" -c user.name=t -c user.email=t@t commit -qam "stub gradlew"
 mkdir -p "$R/bin"
 cp "$TMP"/stubs/* "$R/bin/"
 
