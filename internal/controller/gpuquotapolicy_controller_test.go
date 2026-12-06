@@ -353,6 +353,21 @@ var _ = Describe("GPUQuotaPolicy Controller", func() {
 			Expect(err.Error()).To(ContainSubstring("targetNamespace is immutable"))
 		})
 
+		// An empty targetNamespace would make the gateway's namespaced model lookup list every namespace.
+		// Mutation that turns this red: drop the MinLength and Pattern markers on targetNamespace and regenerate the CRD.
+		It("refuses a policy whose targetNamespace is empty or not a namespace name", func() {
+			for _, ns := range []string{"", "Not_A_Namespace"} {
+				p := &platformv1.GPUQuotaPolicy{
+					ObjectMeta: metav1.ObjectMeta{Name: "bad-target-namespace"},
+					Spec: platformv1.GPUQuotaPolicySpec{Tenant: "bad-target", TargetNamespace: ns,
+						Limits: platformv1.GPUQuotaLimits{GPUCount: 1}},
+				}
+				err := k8sClient.Create(ctx, p)
+				Expect(err).To(HaveOccurred(), "targetNamespace %q was admitted", ns)
+				Expect(err.Error()).To(ContainSubstring("spec.targetNamespace"))
+			}
+		})
+
 		It("round-trips the optional rateLimit", func() {
 			p := &platformv1.GPUQuotaPolicy{}
 			Expect(k8sClient.Get(ctx, key, p)).To(Succeed())
