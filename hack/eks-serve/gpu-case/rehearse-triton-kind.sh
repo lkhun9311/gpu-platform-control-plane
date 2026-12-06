@@ -13,6 +13,9 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The cluster is created and deleted through kind-owned, so a cluster this run did not create is never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. "$HERE/../../lib/kind-owned.sh" || exit 2
 EX="${1:-$HERE/rehearsal-$(date -u +%Y%m%d)-triton}"
 CLUSTER="${KIND_CLUSTER:-gpucase-triton-$(date -u +%Y%m%d%H%M%S)}"
 CONTEXT="kind-$CLUSTER"
@@ -27,19 +30,19 @@ die() {
 }
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 
-# The machine is shared, so the run refuses to start below 8 GiB available rather than push another session out.
+# The machine is shared, so the run refuses to start below MIN_AVAIL_GIB (default 8) available rather than push another
+# session out; the ownership check in CI sets 0, since it creates nothing.
 avail_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
-((avail_kib >= 8 * 1024 * 1024)) || die "MemAvailable is $((avail_kib / 1024)) MiB, under 8 GiB"
-# A cluster of this name that already exists belongs to someone else, so it is never reused or deleted.
-kind get clusters 2>>"$LOG" | grep -qx "$CLUSTER" && die "a kind cluster named $CLUSTER already exists"
+((avail_kib >= ${MIN_AVAIL_GIB:-8} * 1024 * 1024)) || die "MemAvailable is $((avail_kib / 1024)) MiB, under ${MIN_AVAIL_GIB:-8} GiB"
 
 cleanup() {
-  if kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1; then log "deleted $CLUSTER"; else log "could not delete $CLUSTER"; fi
+  if ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1; then log "deleted $CLUSTER"; else log "could not delete $CLUSTER"; fi
 }
 trap cleanup EXIT
 
 log "cluster $CLUSTER"
-kind create cluster --name "$CLUSTER" --config - >>"$LOG" 2>&1 <<EOF || die "kind create"
+# ko_create refuses a name that already exists, since such a cluster is someone else's.
+ko_create "$CLUSTER" "$KO_MARK" --config - >>"$LOG" 2>&1 <<EOF || die "kind create"
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
