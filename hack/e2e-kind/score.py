@@ -139,9 +139,9 @@ def authenticated(ctx):
     out = {}
     for r in ctx["serve"]:
         out[r["requestId"]] = ("serve", r)
-    for p in ctx["revoke"]["polls"]:
+    for p in ctx["revoke"]["polls"] + ctx["acceptMain"]["polls"] + ctx["acceptKill"]["polls"]:
         if p.get("status") != 401:
-            out[p["requestId"]] = ("revoke-probe", p)
+            out[p["requestId"]] = ("probe", p)
     out[ctx["kill"]["request"]["requestId"]] = ("kill", ctx["kill"]["request"])
     for r in ctx["recovery"]:
         out[r["requestId"]] = ("recovery", r)
@@ -175,7 +175,7 @@ def check_ledger(run, ctx):
                        ("outputTokens", "output_tokens"), ("contentEvents", "content_events")):
             if g.get(gk) != p.get(pk):
                 return False, f"{rid}: {gk} {g.get(gk)!r} in the gateway, {p.get(pk)!r} in Postgres"
-        if kind == "revoke-probe" and p["outcome"] != "refused":
+        if kind == "probe" and p["outcome"] != "refused":
             return False, f"{rid}: a probe for a model nobody serves is recorded {p['outcome']!r}, not refused"
         if kind in ("serve", "recovery"):
             u = req.get("usage") or {}
@@ -184,11 +184,15 @@ def check_ledger(run, ctx):
             if (p["input_tokens"], p["output_tokens"]) != (u.get("promptTokens"), u.get("completionTokens")):
                 return False, (f"{rid}: ledger tokens {p['input_tokens']}/{p['output_tokens']}, engine usage "
                                f"{u.get('promptTokens')}/{u.get('completionTokens')}")
+    for name in ("acceptMain", "acceptKill"):
+        polls = ctx[name].get("polls") or []
+        if ctx[name].get("accepted") is not True or not polls or polls[-1].get("status") in (None, 401):
+            return False, f"{name}: the gateway never accepted the issued key"
     # The probes refused after the revoke are not in sent, so a row for one already failed above as a row nobody sent.
     refused = [p["requestId"] for p in ctx["revoke"]["polls"] if p.get("status") == 401]
     if not refused:
         return False, "no refused probe to check"
-    served_fast = sum(1 for k, r in sent.values() if k in ("serve", "revoke-probe") and r.get("httpStatus", r.get("status")) == 200)
+    served_fast = sum(1 for k, r in sent.values() if k in ("serve", "probe") and r.get("httpStatus", r.get("status")) == 200)
     stub = ctx["stub"].get("requestsServed")
     if stub != served_fast:
         return False, f"the stub served {stub!r} requests, the client counted {served_fast} answered 200"
@@ -283,6 +287,8 @@ def score(run):
         ctx["serve"] = load_jsonl(run, "serve.jsonl")
         ctx["recovery"] = load_jsonl(run, "recovery.jsonl")
         ctx["revoke"] = load_json(run, "revoke.json")
+        ctx["acceptMain"] = load_json(run, "accept-main.json")
+        ctx["acceptKill"] = load_json(run, "accept-kill.json")
         ctx["kill"] = load_json(run, "kill.json")
         ctx["propagation"] = load_jsonl(run, "propagation.jsonl")
         ctx["gateway"] = load_json(run, "gateway-records.json")

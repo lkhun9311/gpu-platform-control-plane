@@ -9,6 +9,7 @@
 serve sends N streamed chat completions, each with its own X-Request-Id, and writes one JSON row per request.
 kill sends one streamed request, runs the kill command once K content events have arrived, and keeps reading until
 the stream ends, so the row says what a client sees when the engine dies under it.
+accept polls until the gateway takes a newly issued key.
 revoke starts its clock, revokes the key through the control API, polls the gateway with that key until the first
 401, then sends N more probes that must all be 401.
 
@@ -150,6 +151,28 @@ def probe(gateway, key, model, request_id):
         conn.close()
 
 
+def cmd_accept(a):
+    """Polls until the gateway accepts a newly issued key, so a later step never meets the informer's lag as a 401.
+
+    The control API answers once the Secret is written, which is before the gateway's informer has read it.
+    Each poll carries its own request id and is written down, because an accepted one leaves a ledger row.
+    """
+    key = read_secret(a.key_file)
+    polls, t0 = [], time.monotonic()
+    while True:
+        rid = f"{a.prefix}-{len(polls) + 1:04d}"
+        s = probe(a.gateway, key, a.model, rid)
+        polls.append({"requestId": rid, "status": s, "ms": (time.monotonic() - t0) * 1000.0})
+        if s != 401 or time.monotonic() - t0 > a.timeout:
+            break
+        time.sleep(0.05)
+    accepted = polls[-1]["status"] != 401
+    with open(a.out, "w") as f:
+        json.dump({"accepted": accepted, "polls": polls}, f, indent=1)
+    print(json.dumps({"accepted": accepted, "polls": len(polls), "ms": round(polls[-1]["ms"], 1)}))
+    return 0 if accepted else 1
+
+
 def cmd_revoke(a):
     key = read_secret(a.key_file)
     password = read_secret(a.password_file)
@@ -234,6 +257,13 @@ def cmd_export(a):
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("accept")
+    c.add_argument("--gateway", required=True)
+    c.add_argument("--key-file", required=True)
+    c.add_argument("--model", required=True)
+    c.add_argument("--prefix", required=True)
+    c.add_argument("--timeout", type=float, default=60)
+    c.add_argument("--out", required=True)
     e = sub.add_parser("export")
     e.add_argument("--usage", required=True)
     e.add_argument("--token-file", required=True)
@@ -270,7 +300,7 @@ def main():
     r.add_argument("--timeout", type=float, default=30)
     r.add_argument("--out", required=True)
     a = p.parse_args()
-    return {"serve": cmd_serve, "kill": cmd_kill, "revoke": cmd_revoke, "export": cmd_export}[a.cmd](a)
+    return {"serve": cmd_serve, "kill": cmd_kill, "revoke": cmd_revoke, "export": cmd_export, "accept": cmd_accept}[a.cmd](a)
 
 
 if __name__ == "__main__":

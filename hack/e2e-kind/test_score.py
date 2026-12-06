@@ -57,7 +57,7 @@ def good():
         g, p = ledger_pair(seq, r["requestId"])
         gw.append(g)
         pg.append(p)
-    for rid in ("rv-1", "rv-2"):
+    for rid in ("rv-1", "rv-2", "acc-2", "acc-k1"):
         seq += 1
         g, p = ledger_pair(seq, rid, outcome="refused", inp=0, out=0, events=0)
         gw.append(g)
@@ -88,6 +88,9 @@ def good():
         "reconcile.json": {"matched": True, "gatewayLostRecords": 0, "conflicts": 0},
         "replay.json": {"pages": 1, "inserted": 0, "duplicates": len(gw), "conflicts": 0},
         "stub-stats.json": {"requestsServed": 3},
+        "accept-main.json": {"accepted": True, "polls": [{"requestId": "acc-1", "status": 401, "ms": 0.4},
+                                                         {"requestId": "acc-2", "status": 404, "ms": 50.9}]},
+        "accept-kill.json": {"accepted": True, "polls": [{"requestId": "acc-k1", "status": 404, "ms": 0.4}]},
         "secret-after-issue.json": {"annotations": {}, "entries": ["sha256-" + SHA]},
         "pg-api-keys.json": [{"key_hash": SHA, "tenant_id": TENANT, "status": "revoked"}],
         "plaintext-scan.json": {"secretDump": {"bytes": 900, "hits": 0}, "postgresDump": {"bytes": 9000, "hits": 0}},
@@ -144,7 +147,7 @@ class ScoreTest(unittest.TestCase):
 
     # Missing and empty artifacts.
     def test_missing_artifact(self):
-        for name in ("serve.jsonl", "pg-ledger.json", "gateway-records.json", "kill.json", "propagation.jsonl",
+        for name in ("accept-main.json", "accept-kill.json", "serve.jsonl", "pg-ledger.json", "gateway-records.json", "kill.json", "propagation.jsonl",
                      "replay.json", "stub-stats.json", "recovery.jsonl", "revoke.json", "reconcile.json"):
             f = good()
             f[name] = None
@@ -292,6 +295,25 @@ class ScoreTest(unittest.TestCase):
         f = good()
         f["pg-ledger.json"] = [p for p in f["pg-ledger.json"] if p["tenant_id"] != TENANT]
         self.assertFails(f, "ledger", "no ledger rows")
+
+    def test_key_never_accepted(self):
+        f = good()
+        f["accept-kill.json"] = {"accepted": False, "polls": [{"requestId": "acc-k1", "status": 401, "ms": 0.4}]}
+        f["gateway-records.json"] = [g for g in f["gateway-records.json"] if g["requestId"] != "acc-k1"]
+        f["pg-ledger.json"] = [p for p in f["pg-ledger.json"] if p["request_id"] != "acc-k1"]
+        self.assertFails(f, "ledger", "never accepted")
+
+    def test_accept_probe_without_row(self):
+        f = good()
+        f["pg-ledger.json"] = [p for p in f["pg-ledger.json"] if p["request_id"] != "acc-2"]
+        self.assertFails(f, "ledger", "acc-2")
+
+    def test_refused_accept_probe_with_row(self):
+        f = good()
+        g, p = ledger_pair(97, "acc-1", outcome="refused", inp=0, out=0, events=0)
+        f["gateway-records.json"].append(g)
+        f["pg-ledger.json"].append(p)
+        self.assertFails(f, "ledger", "acc-1")
 
     # Revoke.
     def test_no_401(self):
