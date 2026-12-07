@@ -70,7 +70,7 @@ mkdir -p "$R" "$TMP/stubs"
 names() { printf '%s\n' a10g-gw ckpt control-api partial rst rstnfs gpucase hcstudy prefixroute frag gwlimit gwshared \
   gie-epp gpufault platform m7-evidence mlops ddp netdiag rstlife krs stranded takeover-drill tenant-attack tenantlab \
   kueue-gitops m5b-arms-rehearse m5c-rehearse m5c-fail-rehearse m5c-matrix-rehearse prospective-rehearse train-session \
-  usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check; }
+  usage-ledger lddiag-group lddiag-single gwalert mon tracing717 kserve-backend kind-fourgpu gpucase-triton e2e-check weight-cache; }
 # kind lists every name and refuses to create a taken one, as the real kind does.
 # With RACE=1 it lists none until the script asks to create, as if another run took the name in between.
 printf '%s\n' '#!/usr/bin/env bash' 'echo "kind $*" >>"$CALLS"' \

@@ -8,13 +8,13 @@
 # The run records each check in summary.json:
 #   rendered   in an opted-in namespace, the engine's hf-cache is a hostPath at <dir>/<namespace>-<uid>, and the annotation says so
 #   created    the kubelet created that directory on the node for the first engine Pod
-#   survives   a file left there by the first Pod is still there after the Pod is replaced, and the new Pod mounts the same path
+#   survives   a file written into it on the node is still there after the first Pod is replaced, and the new Pod mounts the same path
 #   optin      a namespace without the opt-in label keeps the emptyDir; labelling it afterwards re-renders its engine to its own hostPath
 #   reused     a namespace deleted and created again under the same name gets a new directory, without the old one's file
 #   psa        an opted-in namespace enforcing Pod Security baseline keeps the emptyDir, says why, and still gets its engine Pod
 #   default    once the operator runs without the flag, an engine that had a hostPath is back on an emptyDir
 #
-# What it does not show: that vLLM reads the cached weights instead of downloading them, which needs a GPU.
+# What it does not show: that the engine container can write there, since the image is never pulled, and that vLLM reads the cached weights instead of downloading them, which needs a GPU.
 #
 #   OUT=dir      where logs and objects go
 #   KEEP=1       leaves the cluster up
