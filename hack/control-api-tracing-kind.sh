@@ -103,7 +103,9 @@ api() {
 } >"$OUT/provenance.txt"
 
 log "== images"
-(cd services/control-api && ./gradlew bootJar --max-workers=2 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
+# Gradle prints file:// links under the checkout, so the checkout's own path is cut before the log is committed.
+(cd services/control-api && ./gradlew bootJar --max-workers=2 --console=plain) 2>&1 | sed "s#file://$PWD/#./#g" >>"$LOG"
+[ "${PIPESTATUS[0]}" = 0 ] || die "bootJar"
 docker build -q -t "$GW_IMG" -f Dockerfile.gateway . >>"$LOG" 2>&1 || die "build $GW_IMG"
 docker build -q -t "$API_IMG" services/control-api >>"$LOG" 2>&1 || die "build $API_IMG"
 
