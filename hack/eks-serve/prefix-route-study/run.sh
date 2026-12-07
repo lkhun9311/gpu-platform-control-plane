@@ -78,7 +78,51 @@ stop() {
   python3 "$HERE/score.py" "$OUT" $SCORE_ARGS >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
   exit 1
 }
+# A command that fails outside any `|| stop` ends the script through set -e, which skips stop().
+# On 2026-12-07 one kubectl exec hit a TLS handshake timeout that way, and the study ended with no STOPPED and no verdict.
+# This writes STOPPED instead and attempts the scoring stop() does.
+# The command it names is $BASH_COMMAND, the last one bash ran, which for a wrapper such as k() is the wrapper's body.
+# A STOPPED left by an earlier run into the same directory makes it return without writing one.
+# An ERR trap would not do: without errtrace it misses failures inside functions, and with it, command substitutions
+# that are allowed to fail would each write a STOPPED.
+on_exit() {
+  local rc=$? cmd=$BASH_COMMAND
+  ((rc == 0)) || [[ -e "$OUT/STOPPED" ]] && return
+  trap - EXIT
+  stop "unhandled exit $rc after: $cmd"
+}
+trap on_exit EXIT
+# A TERM or HUP would otherwise end the shell without an exit status the handler can see, and leave no STOPPED.
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+# retry3 COMMAND...: three tries ten seconds apart, for a command that is safe to repeat.
+# It covers the collector setup before the first cell, so one dropped API connection there does not end a paid study.
+# The calls inside the cells are single tries.
+retry3() {
+  local try
+  for try in 1 2 3; do
+    "$@" >>"$OUT/run.log" 2>&1 && return 0
+    log "try $try of '$*' failed"
+    ((try == 3)) || sleep 10
+  done
+  return 1
+}
+in_collector_retry() { retry3 in_collector "$@"; }
+# collector_sha256 FILE: the file's checksum inside the collector, read with the same three tries.
+collector_sha256() {
+  local try out
+  for try in 1 2 3; do
+    if out="$(in_collector sha256sum "$1" 2>>"$OUT/run.log")"; then
+      printf '%s\n' "${out%% *}"
+      return 0
+    fi
+    # Its stdout is the checksum the caller captures, so the log line goes to stderr: through log's tee it would be captured.
+    log "try $try of the collector checksum of $1 failed" >&2
+    ((try == 3)) || sleep 10
+  done
+  return 1
+}
 
 # live_one prints "<name> <uid> <ip> <restarts> <ready> <node>" for the one live Pod in a list on stdin, or fails.
 live_one() {
@@ -411,11 +455,11 @@ if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300
   k describe nodes >"$OUT/nodes-describe.txt" 2>&1 || true
   stop "collector not Ready"
 fi
-in_collector mkdir -p /study
-k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
-in_collector chmod +x /study/benchharness
-[[ "$(in_collector sha256sum /study/benchharness | cut -d' ' -f1)" == "$(cat "$OUT/benchharness.sha256")" ]] ||
-  stop "the harness in the collector is not the one built"
+in_collector_retry mkdir -p /study || stop "make /study in the collector"
+retry3 k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness || stop "copy harness"
+in_collector_retry chmod +x /study/benchharness || stop "make the harness executable"
+got_sha="$(collector_sha256 /study/benchharness)" || stop "read the harness checksum in the collector"
+[[ "$got_sha" == "$(cat "$OUT/benchharness.sha256")" ]] || stop "the harness in the collector is not the one built"
 "$OUT/benchharness" print-prompt --chars 200 >"$OUT/.warmup-prompt.txt" || stop "print-prompt"
 python3 -c '
 import json, sys

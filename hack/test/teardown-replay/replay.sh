@@ -61,8 +61,10 @@ ok "the disarm decision extracted from $SRC ($n lines)"
 
 # 2. The stub must answer for every label the census asks about. A label the stub does not know falls through to an
 #    empty response, which reads as "nothing left" -- a false pass on the exact question this replay answers.
-labels="$(sed -n 's/^  _residue_still \([a-z0-9]*\) aws .*/\1/p' "$LIB")"
+labels="$(sed -n 's/^  _residue_still \(--owned \)\{0,1\}\([a-z0-9]*\) aws .*/\2/p' "$LIB")"
 [ -n "$labels" ] || { printf 'teardown-replay: no census label found in %s.\n' "$LIB" >&2; exit 1; }
+# The gpu-kit query is not a _residue_still label, but the stub needs its own branch for it all the same.
+labels="$labels gpukit"
 missing=""
 for label in $labels; do
   grep -q "svc=$label ;;" "$HERE/bin/aws" || missing="$missing $label"
