@@ -117,7 +117,8 @@ collector_sha256() {
       printf '%s\n' "${out%% *}"
       return 0
     fi
-    log "try $try of the collector checksum of $1 failed"
+    # Its stdout is the checksum the caller captures, so the log line goes to stderr: through log's tee it would be captured.
+    log "try $try of the collector checksum of $1 failed" >&2
     ((try == 3)) || sleep 10
   done
   return 1

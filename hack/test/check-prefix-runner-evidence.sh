@@ -307,18 +307,20 @@ run_d() {
 	OUT="$d" FAILS="$2" bash -c '
 		set -euo pipefail
 		COLLECTOR_NS=prefix-route-collector
-		log() { printf "%s\n" "$*" >>"$OUT/run.log"; }
+		# As in run.sh, log writes to stdout too, so a log line inside a captured function is captured with its output.
+		log() { printf "%s\n" "$*" | tee -a "$OUT/run.log"; }
 		stop() { log "STOP: $*"; printf "%s\n" "$*" >"$OUT/STOPPED"; exit 1; }
 		sleep() { :; }
 		k() {
 			local n; n=$(($(cat "$OUT/k.count" 2>/dev/null || echo 0) + 1)); echo "$n" >"$OUT/k.count"
 			((n > FAILS)) || { echo "Unable to connect to the server: net/http: TLS handshake timeout" >&2; return 1; }
+			[[ " $* " != *" sha256sum "* ]] || printf "%s  %s\n" 0123abcd "${@: -1}"
 		}
 		. "$1"
 		trap on_exit EXIT
 		eval "$2"
 		echo reached >"$OUT/after"
-	' _ "$WORK/fn-d.sh" "$3"
+	' _ "$WORK/fn-d.sh" "$3" >"$d/stdout"
 	echo $?
 }
 rc=$(run_d transient 2 'in_collector_retry mkdir -p /study || stop "make /study"')
@@ -335,9 +337,9 @@ rc=$(run_d unguarded 9 'in_collector mkdir -p /study')
 	ok "a failure with no stop of its own still writes STOPPED: $(cat "$WORK/d-unguarded/STOPPED")" ||
 	bad "unguarded: rc $rc, $(cat "$WORK/d-unguarded/STOPPED" 2>/dev/null || echo 'no STOPPED')"
 rc=$(run_d sha 2 'got=$(collector_sha256 /study/benchharness) || stop "read the checksum"; echo "$got" >"$OUT/got"')
-[[ $rc == 0 && "$(cat "$WORK/d-sha/k.count")" == 3 && ! -e "$WORK/d-sha/STOPPED" ]] &&
-	ok "the collector checksum is read again after two dropped connections" ||
-	bad "sha: rc $rc, $(cat "$WORK/d-sha/k.count" "$WORK/d-sha/STOPPED" 2>/dev/null)"
+[[ $rc == 0 && "$(cat "$WORK/d-sha/k.count")" == 3 && ! -e "$WORK/d-sha/STOPPED" && "$(cat "$WORK/d-sha/got")" == 0123abcd ]] &&
+	ok "the collector checksum is read again after two dropped connections, and nothing but the checksum is returned" ||
+	bad "sha: rc $rc, $(cat "$WORK/d-sha/k.count" "$WORK/d-sha/got" "$WORK/d-sha/STOPPED" 2>/dev/null)"
 rc=$(run_d term 0 'trap "exit 143" TERM; kill -TERM $$; sleep 5')
 [[ $rc == 1 ]] && grep -q '^unhandled exit 143 after: ' "$WORK/d-term/STOPPED" &&
 	ok "a TERM turned into exit 143 still writes STOPPED" ||
