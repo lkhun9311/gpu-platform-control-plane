@@ -1,4 +1,4 @@
-00:42:02Z  [session] API endpoint will admit 211.202.99.162/32 only
+00:42:02Z  [session] API endpoint will admit <operator-address>/32 only
 00:42:03Z  [session] cluster gpu-platform does not exist
 00:42:04Z  [session] TTL kill switch armed: PID 2550225, fires in 180m, log /home/lkhun9311/workspace/gpu-cp-ddp/ex/eks-session-20261022T004202Z/ttl-kill-switch.log
 00:42:04Z  [session] terraform init (cluster)

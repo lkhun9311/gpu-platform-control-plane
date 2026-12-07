@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -76,6 +77,11 @@ public class ApiKeyService {
     @Transactional
     public IssuedKey issue(Caller actor, String tenant, List<String> requested) {
         tenants.require(tenant);
+        // JSON lets an array hold null, and the TreeSet below would throw on it as a 500 rather than refuse it.
+        // contains(null) is not used because an immutable List.of from an in-process caller throws on it.
+        if (requested != null && requested.stream().anyMatch(Objects::isNull)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "scopes must not contain null; allowed: " + SCOPES);
+        }
         Set<String> scopes = new TreeSet<>(requested == null || requested.isEmpty() ? List.of("inference") : requested);
         if (!SCOPES.containsAll(scopes)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "unknown scope in " + scopes + "; allowed: " + SCOPES);

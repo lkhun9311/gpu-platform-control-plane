@@ -39,7 +39,8 @@
 #   KEEP_UP           set to `yes` to skip the destroy at the end (the kill switch still fires)
 #   STUDY             set to `holdcap` to run the hold-cap product transfer study on the card instead of the one
 #                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300; with
-#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590
+#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590;
+#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
@@ -151,7 +152,8 @@ if [[ -z "$EGRESS_CIDR" ]]; then
   [[ -n "$ip" ]] || die "could not determine this machine's public address; set EGRESS_CIDR"
   EGRESS_CIDR="$ip/32"
 fi
-log "API endpoint will admit $EGRESS_CIDR only"
+# The address itself stays out of the log, because session logs are committed as evidence and this one is the operator's.
+log "API endpoint will admit this machine's address only (/32)"
 
 # The session installs no tools, so the ones that ran are part of the record: a rehearsal on other versions
 # rehearses a different script, which is how a kubectl wait cost a paid run before.
@@ -263,6 +265,13 @@ WAIT_QUAL_RUN="${WAIT_QUAL_RUN:-1500}"
 # The registered budget per arm, as the kind harness's, and a minute each for its submission and its collection.
 TRAIN_ARM_BUDGET=300
 TF_TRAIN_VARS=""
+# The study's collector requests a whole CPU, and since Kueue joined the product the manifests' requests leave one t3.large less than that.
+# On 2026-12-07 the collector never became Ready and the study stopped before its first cell.
+# A second node of the same type gives it room without changing the type run 3 measured on.
+if [[ "$STUDY" == holdcap ]]; then
+  TF_TRAIN_VARS="-var=cpu_node_count=2"
+  log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+fi
 case "$TRAIN" in
   "") ;;
   ddp)

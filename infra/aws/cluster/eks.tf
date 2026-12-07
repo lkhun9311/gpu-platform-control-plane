@@ -114,7 +114,7 @@ module "eks" {
       instance_types = [var.node_instance_type]
       min_size       = 1
       max_size       = 2
-      desired_size   = 1
+      desired_size   = var.cpu_node_count
 
       # IMDSv2 required, single hop: blocks IMDS from pod-network containers.
       metadata_options = {
