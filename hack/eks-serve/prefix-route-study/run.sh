@@ -80,7 +80,9 @@ stop() {
 }
 # A command that fails outside any `|| stop` ends the script through set -e, which skips stop().
 # On 2026-12-07 one kubectl exec hit a TLS handshake timeout that way, and the study ended with no STOPPED and no verdict.
-# This records the failed command instead and scores what completed, as stop() does.
+# This writes STOPPED instead and attempts the scoring stop() does.
+# The command it names is $BASH_COMMAND, the last one bash ran, which for a wrapper such as k() is the wrapper's body.
+# A STOPPED left by an earlier run into the same directory makes it return without writing one.
 # An ERR trap would not do: without errtrace it misses failures inside functions, and with it, command substitutions
 # that are allowed to fail would each write a STOPPED.
 on_exit() {

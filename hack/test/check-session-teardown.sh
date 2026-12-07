@@ -471,4 +471,13 @@ else
   bad "the Argo root is given the session's cluster name and region in $argo_named of its apply and destroy"
 fi
 
+# What the census sets aside must reach the evidence and the log, or a teardown verified beside a still-billing gpu-kit
+# instance would leave no trace of it.
+if grep -qF 'printf '"'"'%s\n'"'"' "${billing_other:-none}" >"$EXDIR/billing-other-sessions.txt"' hack/eks-gitops-session.sh &&
+  grep -qF 'log "charging but another session'"'"'s gpu-kit run, not this session'"'"'s: $billing_other"' hack/eks-gitops-session.sh; then
+  ok "the session writes and logs what the census set aside"
+else
+  bad "the session does not write or log what the census set aside"
+fi
+
 if ((fails == 0)); then echo "check-session-teardown: all checks passed"; else echo "check-session-teardown: $fails check(s) failed"; exit 1; fi
