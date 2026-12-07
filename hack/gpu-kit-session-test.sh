@@ -41,8 +41,10 @@ if [ -n "${FAKE_PAUSE_ON:-}" ] && [[ "$*" == *"$FAKE_PAUSE_ON"* ]]; then
   for _ in $(seq 300); do [ -e "$FAKE_RESUME" ] && break; sleep 0.1; done
 fi
 case "$1 $2" in
+  "s3api head-object") [ -z "${FAKE_NO_DONE:-}" ] || { echo "An error occurred (404) when calling the HeadObject operation" >&2; exit 254; } ;;
   "ec2 terminate-instances") [ -z "${FAKE_TERMINATE_FAIL:-}" ] || { echo "An error occurred (UnauthorizedOperation)" >&2; exit 254; } ;;
-  "ec2 describe-instances") case "$*" in *State.Name\'*|*"State.Name --output"*) echo "${FAKE_STATE:-terminated}" ;; *) printf '%s\tx\tx\tx\tx\n' "${FAKE_STATE:-terminated}" ;; esac ;;
+  "ec2 describe-instances") [ -z "${FAKE_DESCRIBE_FAIL:-}" ] || { echo "An error occurred (RequestExpired) when calling DescribeInstances" >&2; exit 254; }
+    case "$*" in *State.Name\'*|*"State.Name --output"*) echo "${FAKE_STATE:-terminated}" ;; *) printf '%s\tx\tx\tx\tx\n' "${FAKE_STATE:-terminated}" ;; esac ;;
   "sts get-caller-identity") echo 007635145730 ;;
 esac
 EOF
@@ -282,6 +284,28 @@ m=$(mutant lenient 's/^  \[ "\$TERMINATION" = confirmed \] || exit 1$/  true/')
 mcheck "mutant: an --end-instance that ignores an unconfirmed termination is caught" "! unconfirmed_fails '$m'"
 check "the session ends on a failing status unless the termination was confirmed" \
   "command grep -qxF '[ \"\$TERMINATION\" = confirmed ] || exit 1' '$S'"
+
+# ---------------------------------------------------------------- the wait for DONE
+# The 2026-12-02 pd-719 seed 2 wait sat out its deadline after a Spot reclaim, with the state probe's errors discarded.
+# waits LOG LIMIT ENV...: the wait's status and printed state against the fake, with no DONE and no time passing between probes.
+waits() {
+  local log=$1 limit=$2; shift 2
+  fake env FAKE_NO_DONE=1 "$@" SPOT_WAIT_LOG="$log" SPOT_WAIT_UNKNOWN_LIMIT="$limit" bash -c \
+    '. "$1/hack/lib/spot-run.sh"; spot_wait_for_marker_until ap-northeast-2 b k i-0fake $(( $(date +%s) + 120 )) 0 30; echo " rc=$?"' _ "$ROOT"
+}
+w=$(waits "$WORK/probes.log" 3 FAKE_DESCRIBE_FAIL=1)
+check "three probes in a row that read no state end the wait with 4 ($w)" "[ '$w' = 'unreadable rc=4' ]"
+check "each probe is logged with the CLI's own error" \
+  "[ \$(command grep -c 'state=unknown err=An error occurred (RequestExpired)' '$WORK/probes.log') = 3 ]"
+w=$(waits "" "" FAKE_DESCRIBE_FAIL=1)
+check "without the opt-in the same probes run to the attempt cap, as the 12-02 wait did ($w)" "[ '$w' = ' rc=3' ]"
+w=$(waits "$WORK/probes2.log" 3 FAKE_STATE=terminated)
+check "a reclaimed instance ends the wait with 2 at the first probe ($w)" \
+  "[ '$w' = 'terminated rc=2' ] && [ \$(wc -l <'$WORK/probes2.log') = 1 ]"
+w=$(waits "$WORK/probes3.log" 3 FAKE_STATE=running)
+check "a running instance never counts as unreadable ($w)" "[ '$w' = ' rc=3' ] && ! command grep -qv 'state=running' '$WORK/probes3.log'"
+check "the session's wait opts into both the probe log and the unreadable limit" \
+  "command grep -qF 'SPOT_WAIT_LOG=\"\$OUT/wait-probes.log\" SPOT_WAIT_UNKNOWN_LIMIT=\$WAIT_UNKNOWN_LIMIT' '$S'"
 
 echo
 if [ "$failures" = 0 ]; then echo "all checks passed"; else echo "$failures check(s) failed" >&2; exit 1; fi

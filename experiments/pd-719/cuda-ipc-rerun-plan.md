@@ -1,0 +1,42 @@
+# P/D rerun with the KV read over cuda_ipc: plan
+
+Written before any paid session.
+The 12-03 result is [`results/2026-12-03-pd-disaggregation/README.md`](../../results/2026-12-03-pd-disaggregation/README.md); its KV reads went over UCX `tcp/lo` at 103 to 223 MB/s.
+
+## Why the 12-03 reads went over tcp/lo
+
+Read from the bundled UCX source (v1.23.0, the version in `nixl_cu13` 1.5.2) and the 12-03 logs, not measured on an instance yet.
+
+1. **cuda_ipc reads are off.**
+   `uct_cuda_ipc_iface_get_max_get_zcopy` returns 0 when NVML reports no NVLink and `UCX_CUDA_IPC_ENABLE_GET_ZCOPY` is not `y` ("cuda-ipc get zcopy disabled as no nvlinks detected").
+   NIXL's KV pull is a `ucp_get`, so cuda_ipc never entered the read protocol table and UCX emulated the read over TCP.
+2. **The consumer could not see the producer's GPU.**
+   Each engine ran with `CUDA_VISIBLE_DEVICES` set to its own GPU alone, and cuda_ipc maps the peer's memory into a device the process can see.
+3. **Peer access itself.**
+   cuda_ipc opens the peer's handle with `cuIpcOpenMemHandle(..., CU_IPC_MEM_LAZY_ENABLE_PEER_ACCESS)` on the local GPU, and the pilot's `nvidia-smi topo -p2p r` reports `NS` for every pair of the four A10Gs.
+   CUDA documents that such a mapping needs peer access, so on g5.12xlarge the read is expected to stay unreachable over cuda_ipc after 1 and 2 are fixed.
+   That expectation is what the first session tests.
+
+## The change
+
+- P/D engines get `UCX_CUDA_IPC_ENABLE_GET_ZCOPY=y` and every GPU visible with their own first (`1,0,2,3` for GPU 1), so they still run on their own GPU.
+- Aggregated engines are unchanged, and so is everything else: vLLM 0.34.0, NIXL 1.5.2, the model, flags, W2, rates, SLO, seeds and the registration.
+- **Guard:** after each P/D group's correctness gate, `engines.transport_guard` reads the consumer log's GPU-to-GPU read tables; unless every row is `cuda_ipc`, the session records no P/D cell and stops.
+  The guard's verdict, the transports seen and CUDA's own peer-access matrix go to `transport-guard-<group>.json`.
+  A P/D group that does not start or fails its gate also stops the session, with the guard run on the failed gate's log, since nothing would be left to pair the AGG cells with.
+- The session wait logs every state probe with the CLI's error and stops after nine unreadable probes in a row, since the 12-02 seed 2 wait missed a Spot reclaim with the probe's errors discarded.
+
+## Sessions and cost
+
+- **Instance:** g5.12xlarge Spot (48 vCPU, the whole G and VT Spot quota), ap-northeast-2, launched by `hack/gpu-kit-session.sh` under its $3.48/h cap; only 2c was under the cap on 2026-12-07 ($3.2154/h).
+- **Order:** seed 2 first, because its arm order starts with PD11, so the guard runs about a minute into the plan.
+- **If the guard refuses:** the session ends after setup and one PD11 start; about 10 to 15 minutes, **about $0.6 to $0.9**, and no further session is launched.
+- **If the guard passes:** seeds 2, 1 and 3, each about 2,150 s of kit like 12-03, about $2.5 to $2.8 each, **about $8 to $9 in all**, under the approved $10.
+- **Before each launch:** the cost already billed plus the session's $3.9623 worst case must stay at or under $10, or the next seed is not launched.
+- Spot only, no On-Demand fallback, stop on no capacity or a reclaim, self-shutdown and sweeper tag from the session, and a census at zero instances of this run's nonce after each session.
+
+## Pass rule and comparison
+
+- A session counts only with the guard at `CUDA_IPC` for PD11 and PD31, evidence returned and termination confirmed.
+- With three counted seeds, the registered R1 to R4 rules are scored unchanged and compared with 12-03: goodput (R3), idle TTFT added by P/D (R2), decode stalls (R1), the TTFT-bounded rate (R4), and the per-transfer rate in MB/s.
+- If the guard refuses, the result is that cuda_ipc cannot carry these reads on this instance, with the guard's tables and CUDA's peer-access matrix as the evidence, and no P/D number is reported.

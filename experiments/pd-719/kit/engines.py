@@ -7,6 +7,7 @@ Every engine runs the same flags except --kv-transfer-config, and every flag is 
 import http.client
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,6 +26,16 @@ GROUPS = {
     "PD11": [("producer", 0), ("consumer", 1)],
     "PD31": [("producer", 0), ("producer", 1), ("producer", 2), ("consumer", 3)],
 }
+
+
+def visible_devices(role, gpu, n=4):
+    """CUDA_VISIBLE_DEVICES for one engine: its own GPU alone for agg, every GPU with its own first for producer and consumer.
+    The engine still runs on its own GPU, which is device 0 inside the process either way.
+    A P/D engine also sees its peers, because cuda_ipc maps the peer's memory and cannot reach a GPU the process cannot see.
+    """
+    if role == "agg":
+        return str(gpu)
+    return ",".join(str(i) for i in [gpu] + [j for j in range(n) if j != gpu])
 
 
 def kv_config(role, buffer_device):
@@ -63,8 +74,11 @@ class Group:
         kv = kv_config(role, self.buffer_device)
         if kv:
             c += ["--kv-transfer-config", kv]
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), VLLM_NIXL_SIDE_CHANNEL_PORT=str(SIDE_CHANNEL_BASE + gpu),
-                   UCX_PROTO_INFO="y", HF_HUB_OFFLINE="1")
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES=visible_devices(role, gpu),
+                   VLLM_NIXL_SIDE_CHANNEL_PORT=str(SIDE_CHANNEL_BASE + gpu), UCX_PROTO_INFO="y", HF_HUB_OFFLINE="1")
+        if role != "agg":
+            # UCX 1.23 turns cuda_ipc reads off when NVML reports no NVLink, and NIXL's KV pull is a read.
+            env["UCX_CUDA_IPC_ENABLE_GET_ZCOPY"] = "y"
         # Each engine on its own eight cores, so the proxy and the sender (cores 32 to 47) never compete with an engine.
         return ["taskset", "-c", f"{8 * gpu}-{8 * gpu + 7}"] + c, env
 
@@ -92,6 +106,9 @@ class Group:
 
     def hostports(self, role=None):
         return [e["hostport"] for e in self.engines if role is None or e["role"] == role]
+
+    def logs(self, role):
+        return [e["log"] for e in self.engines if e["role"] == role]
 
     def by_name(self):
         return {f"{e['role']}-gpu{e['gpu']}": e["hostport"] for e in self.engines}
@@ -128,3 +145,43 @@ def log_facts(path):
     except OSError:
         pass
     return facts
+
+
+# One line of a UCX log: its "[time] [host:pid :thread]" prefix, then the text.
+# Every line of one UCX_PROTO_INFO table carries the same prefix, so a table is the lines sharing one.
+UCX_LINE = re.compile(r"^(\[\d+\.\d+\] \[[^\]]+\])\s+(.*)$")
+# One data row of a protocol table: a size range, a description and the transport ("Config") column.
+UCX_ROW = re.compile(r"^\|\s*(\d+(?:\.\.(?:\d+|inf))?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|$")
+
+
+def gpu_read_tables(path):
+    """Every UCX protocol table in one engine log for a read from GPU memory into GPU memory, with its transports."""
+    groups = {}
+    with open(path, errors="replace") as f:
+        for ln in f:
+            m = UCX_LINE.match(ln.rstrip("\n"))
+            if m:
+                groups.setdefault(m.group(1), []).append(m.group(2).strip())
+    tables = []
+    for key, lines in groups.items():
+        titles = [t for t in lines if "remote memory read by ucp_get" in t and "into cuda" in t and "from cuda" in t]
+        if not titles:
+            continue
+        rows = [UCX_ROW.match(t) for t in lines]
+        tables.append({"at": key, "title": titles[0].strip("| "),
+                       "rows": [{"range": r.group(1), "how": r.group(2), "transport": r.group(3)} for r in rows if r]})
+    return tables
+
+
+def transport_guard(path):
+    """CUDA_IPC only when the log has at least one GPU-to-GPU read table and every row of every such table is cuda_ipc."""
+    try:
+        tables = gpu_read_tables(path)
+    except OSError as e:
+        return {"word": "NO LOG", "log": path, "why": str(e), "tables": []}
+    if not tables:
+        return {"word": "NO GPU READ TABLE", "log": path, "tables": []}
+    seen = sorted({r["transport"] for t in tables for r in t["rows"]})
+    ok = all(t["rows"] and all("cuda_ipc" in r["transport"] and "tcp" not in r["transport"] for r in t["rows"])
+             for t in tables)
+    return {"word": "CUDA_IPC" if ok else "NOT CUDA_IPC", "log": path, "transports": seen, "tables": tables}

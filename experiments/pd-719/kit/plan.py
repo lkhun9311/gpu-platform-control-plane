@@ -180,6 +180,22 @@ class Session:
         self.log(f"gate {name}: {word} {[w for w, _ in per]}")
         return word, [f for _, f in per]
 
+    def transport_guard(self, g, wait_s=15):
+        """The consumer log's verdict on the GPU-to-GPU read transport, after the gate's transfers.
+        UCX prints a protocol table when it first uses it, so the log is read again for a short while until one appears.
+        """
+        log = g.logs("consumer")[0]
+        t = time.time()
+        while True:
+            guard = engines.transport_guard(log)
+            if guard["word"] != "NO GPU READ TABLE" or time.time() - t > wait_s:
+                break
+            time.sleep(1)
+        guard["peer_access"] = peer_access(self.py) if self.a.mode == "gpu" else None
+        self.save(f"transport-guard-{g.name}", guard)
+        self.log(f"transport guard {g.name}: {guard['word']} {guard.get('transports', [])}")
+        return guard
+
     def cell(self, g, arm, block, rate, seed):
         """One W2 cell; the snapshot interval is kept so a byte delta is divided by the time it was counted over."""
         mode = "agg" if arm.startswith("AGG") else "pd"
@@ -331,6 +347,8 @@ class Session:
         self.slo = reg["slo"]
         rec = self.record
         rec["registration"] = reg
+        # The GPU topology and peer-to-peer matrix, which decide whether cuda_ipc can reach a peer GPU at all.
+        rec["topology"] = topology(self.out) if self.a.mode == "gpu" else "offline"
         seed = self.a.seed
         blocks = {b: v for b, v in reg["blocks"].items() if v.get("go")}
         rates = {}
@@ -355,6 +373,9 @@ class Session:
             g = self.group(name, reg["transport"] if name != "AGG" else "cuda")
             if g is None:
                 rec.setdefault("skipped", []).append(f"{name}: did not start")
+                # A P/D engine that dies on cuda_ipc leaves nothing to pair, so the session stops rather than buy AGG cells alone.
+                if name != "AGG" and self.a.mode == "gpu":
+                    return self.end(f"{name}: did not start")
                 continue
             try:
                 if name == "AGG":
@@ -362,6 +383,16 @@ class Session:
                 else:
                     word, facts = self.gate(g, f"{name}-{reg['transport']}", reg["reference_token_ids"])
                     rec.setdefault("gates", {})[name] = {"word": word, "facts": facts}
+                    if self.a.mode == "gpu":
+                        # The guard runs on a failed gate too, so the read tables of a transfer cuda_ipc could not carry are kept.
+                        guard = self.transport_guard(g)
+                        rec.setdefault("transport_guard", {})[name] = guard
+                        if word != "PASSED":
+                            rec.setdefault("skipped", []).append(f"{name}: gate {word}")
+                            return self.end(f"{name}: gate {word}, transport guard {guard['word']}")
+                        # No P/D cell is recorded over any transport but cuda_ipc, and the session stops here.
+                        if guard["word"] != "CUDA_IPC":
+                            return self.end(f"{name}: transport guard {guard['word']} {guard.get('transports', [])}")
                     if word != "PASSED":
                         rec.setdefault("skipped", []).append(f"{name}: gate {word}")
                         continue
@@ -435,6 +466,19 @@ def go_rules(rec, setup_s, bound, limit_s=3180):
     out["projected_main_s"] = projected(goes) if goes else None
     out["projection_inputs"] = {"setup_s": setup_s, "start_s": start_s, "gates_probes_s": 120, "limit_s": limit_s}
     return out
+
+
+def peer_access(py):
+    """What CUDA itself answers for peer access between every ordered GPU pair, recorded beside the guard's verdict."""
+    code = ("import json,torch; n=torch.cuda.device_count(); "
+            "print(json.dumps({f'{a}->{b}': torch.cuda.can_device_access_peer(a, b) "
+            "for a in range(n) for b in range(n) if a != b}))")
+    try:
+        r = subprocess.run([py, "-I", "-c", code], capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, CUDA_VISIBLE_DEVICES="0,1,2,3"))
+        return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else {"rc": r.returncode, "err": r.stderr[-500:]}
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as e:
+        return {"error": str(e)}
 
 
 def topology(out):

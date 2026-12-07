@@ -257,6 +257,135 @@ class Sender(unittest.TestCase):
         self.assertEqual(row["error_kind"], "transport")
 
 
+class TransportGuard(unittest.TestCase):
+    """The guard that refuses a P/D session whose GPU-to-GPU KV reads did not go over cuda_ipc."""
+
+    FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+    def guard(self, name):
+        import engines as E
+        return E.transport_guard(os.path.join(self.FIX, name))
+
+    def test_the_12_03_tcp_lo_log_is_refused(self):
+        # The fixture is lines 1250 to 1300 of the 12-03 seed 3 PD11 consumer log, unedited.
+        g = self.guard("ucx-gpu-read-tcp-lo.log")
+        self.assertEqual(g["word"], "NOT CUDA_IPC")
+        self.assertEqual(g["transports"], ["tcp/lo"])
+        self.assertEqual(len(g["tables"]), 3)
+
+    def test_the_same_tables_over_cuda_ipc_pass(self):
+        # The same lines with only the GPU read rows' transport changed; the host-memory tables still say tcp/lo.
+        g = self.guard("ucx-gpu-read-cuda-ipc.log")
+        self.assertEqual(g["word"], "CUDA_IPC")
+        self.assertEqual(g["transports"], ["cuda_ipc/cuda"])
+
+    def test_one_tcp_row_in_one_table_is_refused(self):
+        import tempfile
+        import engines as E
+        with open(os.path.join(self.FIX, "ucx-gpu-read-cuda-ipc.log")) as f:
+            text = f.read()
+        # One more table, from another thread, whose read falls back to TCP.
+        extra = ("[1.5] [h:1 :9]   | remote memory read by ucp_get*(multi) into cuda/GPU0 from cuda |\n"
+                 "[1.5] [h:1 :9]   | 0..inf | software emulation | tcp/lo |\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as f:
+            f.write(text + extra)
+        self.addCleanup(os.unlink, f.name)
+        self.assertEqual(E.transport_guard(f.name)["word"], "NOT CUDA_IPC")
+
+    def test_a_log_without_a_gpu_read_or_without_a_file_is_not_a_pass(self):
+        import tempfile
+        import engines as E
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as f:
+            f.write("[1.0] [h:1 :0]   | remote memory write by ucp_put* from host memory to host |\n"
+                    "[1.0] [h:1 :0]   | 0..4294967295 | short | cuda_copy/cuda |\n")
+        self.addCleanup(os.unlink, f.name)
+        self.assertEqual(E.transport_guard(f.name)["word"], "NO GPU READ TABLE")
+        self.assertEqual(E.transport_guard(f.name + ".missing")["word"], "NO LOG")
+
+    def test_pd_engines_see_every_gpu_with_their_own_first(self):
+        import engines as E
+        self.assertEqual(E.visible_devices("agg", 2), "2")
+        self.assertEqual(E.visible_devices("consumer", 1), "1,0,2,3")
+        self.assertEqual(E.visible_devices("producer", 0), "0,1,2,3")
+        self.assertEqual(E.visible_devices("consumer", 3), "3,0,1,2")
+
+
+class GuardStopsTheSession(unittest.TestCase):
+    """In a GPU session a P/D group that is refused in any way ends the session before any cell, AGG ones included."""
+
+    def run_seed2(self, gate_word="PASSED", guard_word="CUDA_IPC", starts=True):
+        import types
+        import plan as P
+        calls = []
+
+        class FakeGroup:
+            name = "PD11"
+
+            def stop(self):
+                calls.append("stop")
+
+        class S(P.Session):
+            def __init__(self):
+                self.a = types.SimpleNamespace(registration=os.path.join(os.path.dirname(P.__file__), "registration.json"),
+                                               seed=2, mode="gpu", budget_s=10 ** 6)
+                self.t0 = 0
+                self.out = None
+                self.record = {}
+
+            def left(self):
+                return 10 ** 6
+
+            def group(self, name, buffer_device="cuda"):
+                calls.append(f"group {name}")
+                return FakeGroup() if starts else None
+
+            def gate(self, g, name, refs):
+                return gate_word, []
+
+            def transport_guard(self, g, wait_s=15):
+                calls.append("guard")
+                return {"word": guard_word}
+
+            def idle_probe(self, g, arm, tag):
+                calls.append("probe")
+                return {}
+
+            def cell(self, g, arm, block, rate, seed):
+                calls.append(f"cell {arm}")
+
+            def end(self, why):
+                calls.append(f"end {why}")
+                return 0 if why is None else 3
+
+        orig = P.topology
+        P.topology = lambda out: "stub"
+        self.addCleanup(setattr, P, "topology", orig)
+        return S().main(), calls
+
+    def test_a_tcp_guard_ends_the_session_before_any_cell(self):
+        rc, calls = self.run_seed2(guard_word="NOT CUDA_IPC")
+        self.assertEqual(rc, 3)
+        self.assertFalse([c for c in calls if c.startswith("cell") or c == "probe"], calls)
+        self.assertIn("stop", calls)
+
+    def test_a_failed_gate_runs_the_guard_and_ends_the_session(self):
+        rc, calls = self.run_seed2(gate_word="FAILED")
+        self.assertEqual(rc, 3)
+        self.assertIn("guard", calls)
+        self.assertFalse([c for c in calls if c.startswith("cell") or c == "group AGG"], calls)
+
+    def test_a_pd_group_that_does_not_start_ends_the_session(self):
+        rc, calls = self.run_seed2(starts=False)
+        self.assertEqual(rc, 3)
+        self.assertEqual([c for c in calls if c.startswith("group")], ["group PD11"])
+
+    def test_a_cuda_ipc_guard_lets_the_cells_run(self):
+        rc, calls = self.run_seed2()
+        self.assertEqual(rc, 0)
+        self.assertIn("cell PD11", calls)
+        self.assertIn("cell AGG2", calls)
+
+
 class Workloads(unittest.TestCase):
     def test_window_rule_and_hash(self):
         self.assertEqual(W.window_s(0.75), 200.0)
