@@ -39,7 +39,8 @@
 #   KEEP_UP           set to `yes` to skip the destroy at the end (the kill switch still fires)
 #   STUDY             set to `holdcap` to run the hold-cap product transfer study on the card instead of the one
 #                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300; with
-#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590
+#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590;
+#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh

@@ -68,6 +68,19 @@ if ! grep -q "needs TTL_MINUTES" <<<"$out"; then
 else
   bad "run 3's registration refused 300 minutes: $(grep -m1 FATAL <<<"$out")"
 fi
+# A session of the split repeat runs six cells, so it needs what run 3 needed, not the repeat's 590.
+out="$(session 290 holdcap-product-split-2026-12-07-r1)"
+if ! grep -q "needs TTL_MINUTES" <<<"$out"; then
+  ok "a split-repeat session fits in 290 minutes"
+else
+  bad "a split-repeat session refused 290 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 280 holdcap-product-split-2026-12-07-r3)"
+if grep -q "needs TTL_MINUTES of at least 290" <<<"$out"; then
+  ok "a split-repeat session refuses 280 minutes"
+else
+  bad "a split-repeat session did not ask for 290 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
 out="$(session 600 no-such-study)"
 if grep -q "STUDY_ID=no-such-study is not a registered run" <<<"$out"; then
   ok "an unknown study is refused before anything is bought"

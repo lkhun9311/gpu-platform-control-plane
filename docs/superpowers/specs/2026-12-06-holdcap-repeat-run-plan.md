@@ -101,3 +101,26 @@ Then the owner's explicit approval of the run and the ceiling. No engine's recom
 ## Out of scope
 
 New traces or seeds, a second card, a heavier load, and the model cache above.
+
+## Amendment, 2026-12-07: three sessions of one repetition
+
+Registered before any repetition ran, on the owner's approval the same day.
+Neither 2026-12-07 attempt reached a cell: the first ended at the engine's readiness step when the local session running it was killed, the second on a collector that was never Ready, so no row of the repeat exists to have informed this change.
+
+**What changes.** The three repetitions run as three sessions instead of one, each the six cells in the registered order, under its own ID: `holdcap-product-split-2026-12-07-r1`, `-r2` and `-r3`.
+Each ID is registered exactly as `holdcap-product-repeat-2026-12-06` is (and so as run 3 is), bound Off included; `internal/bench/study.go` copies the entry and `study_test.go` pins all three equal to run 3's but for the ID.
+Everything else above holds: the apparatus, the traces, the arm order, the validity checks, the per-repetition verdict, and never pooling.
+
+**Why.** One session needs a TTL of 590 minutes and a sign-in that outlives it and the destroy, so a credential renewed mid-afternoon cannot start it, and a Spot reclaim late in the session loses every repetition not yet finished.
+A six-cell session needs 290 minutes, as run 3 did.
+
+**What it costs in meaning.** The repeat asked whether run 3's verdict repeats on one card; three sessions buy three cards, usually on different days.
+Card-to-card and day-to-day variation is therefore inside the spread, and the result is reported as repeating, or not, across cards, which is a wider claim than the one registered above and is not compared to it.
+The three sessions are reported side by side in session order, and a missing session is reported as missing, never filled from another.
+
+**Cost.** Each session rebuilds the cluster and pulls the 9.1 GiB image again, so the three cost about $2 more than one: about $13.3 by the method above, under the $25 ceiling, which now caps the three together.
+Each session's worst case is the six-cell `SERVE_BUDGET`, about a third of the single session's.
+
+**The collector.** Each session runs with `cpu_node_count=2`, a second t3.large beside the first, because the 2026-12-07 collector never became Ready on one node beside the product as deployed now; the node type is run 3's.
+
+Launch, per session `<k>` in 1, 2, 3: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=holdcap STUDY_ID=holdcap-product-split-2026-12-07-r<k> TTL_MINUTES=290 MAX_SPOT_PRICE=1.00 hack/eks-gitops-session.sh`.
