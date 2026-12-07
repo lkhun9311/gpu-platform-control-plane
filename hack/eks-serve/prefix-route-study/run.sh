@@ -78,7 +78,30 @@ stop() {
   python3 "$HERE/score.py" "$OUT" $SCORE_ARGS >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
   exit 1
 }
+# A command that fails outside any `|| stop` ends the script through set -e, which skips stop().
+# On 2026-12-07 one kubectl exec hit a TLS handshake timeout that way, and the study ended with no STOPPED and no verdict.
+# This records the failed command instead and scores what completed, as stop() does.
+# An ERR trap would not do: without errtrace it misses failures inside functions, and with it, command substitutions
+# that are allowed to fail would each write a STOPPED.
+on_exit() {
+  local rc=$? cmd=$BASH_COMMAND
+  ((rc == 0)) || [[ -e "$OUT/STOPPED" ]] && return
+  trap - EXIT
+  stop "unhandled exit $rc after: $cmd"
+}
+trap on_exit EXIT
 in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+# in_collector_retry: for commands that are safe to repeat, three tries ten seconds apart, so one dropped API
+# connection does not end a paid study.
+in_collector_retry() {
+  local try
+  for try in 1 2 3; do
+    in_collector "$@" >>"$OUT/run.log" 2>&1 && return 0
+    log "collector: try $try of '$*' failed"
+    ((try == 3)) || sleep 10
+  done
+  return 1
+}
 
 # live_one prints "<name> <uid> <ip> <restarts> <ready> <node>" for the one live Pod in a list on stdin, or fails.
 live_one() {
@@ -411,9 +434,9 @@ if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300
   k describe nodes >"$OUT/nodes-describe.txt" 2>&1 || true
   stop "collector not Ready"
 fi
-in_collector mkdir -p /study
+in_collector_retry mkdir -p /study || stop "make /study in the collector"
 k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
-in_collector chmod +x /study/benchharness
+in_collector_retry chmod +x /study/benchharness || stop "make the harness executable"
 [[ "$(in_collector sha256sum /study/benchharness | cut -d' ' -f1)" == "$(cat "$OUT/benchharness.sha256")" ]] ||
   stop "the harness in the collector is not the one built"
 "$OUT/benchharness" print-prompt --chars 200 >"$OUT/.warmup-prompt.txt" || stop "print-prompt"

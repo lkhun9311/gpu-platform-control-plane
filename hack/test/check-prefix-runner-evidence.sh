@@ -17,6 +17,7 @@
 #   - a tick whose sample line is not the format score.py reads
 #   - a failed cell that does not try to save engine and gateway logs, previous logs, events as JSON and Pod conditions
 #   - a failed cell whose captures, all failing under set -e, keep the stop from recording its reason
+#   - a collector command that one dropped API connection ends, and a failure outside any stop that leaves no STOPPED
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -286,6 +287,58 @@ D="$WORK/c-bare" OUT="$WORK/c-bare" bash -c '
 ' _ "$WORK/fn.sh" && rc=0 || rc=$?
 [[ $rc == 0 && -f "$WORK/c-bare/after" ]] && ok "no capture ends a caller under set -e" ||
 	bad "failure_evidence ended its caller (rc $rc)"
+
+# ---------------------------------------------------------------------------------------------------------------------
+say "(d) a dropped API connection is retried, and a failure outside any stop still records why"
+# On 2026-12-07 `in_collector mkdir -p /study` met a TLS handshake timeout, set -e ended the runner, and the study left
+# no STOPPED and no verdict.
+for fn in on_exit in_collector_retry; do
+	extract "$fn" >>"$WORK/fn-d.sh"
+	grep -q "^$fn() {" "$WORK/fn-d.sh" || bad "$fn was not extracted from $SRC; the harness is testing nothing"
+done
+grep '^in_collector() {' "$SRC" >>"$WORK/fn-d.sh" || bad "in_collector was not found in $SRC"
+# run_d NAME FAILS BODY: k fails its first FAILS calls like the 2026-12-07 timeout, then BODY runs under set -e.
+run_d() {
+	local d="$WORK/d-$1"
+	rm -rf "$d" && mkdir -p "$d"
+	OUT="$d" FAILS="$2" bash -c '
+		set -euo pipefail
+		COLLECTOR_NS=prefix-route-collector
+		log() { printf "%s\n" "$*" >>"$OUT/run.log"; }
+		stop() { log "STOP: $*"; printf "%s\n" "$*" >"$OUT/STOPPED"; exit 1; }
+		sleep() { :; }
+		k() {
+			local n; n=$(($(cat "$OUT/k.count" 2>/dev/null || echo 0) + 1)); echo "$n" >"$OUT/k.count"
+			((n > FAILS)) || { echo "Unable to connect to the server: net/http: TLS handshake timeout" >&2; return 1; }
+		}
+		. "$1"
+		trap on_exit EXIT
+		eval "$2"
+		echo reached >"$OUT/after"
+	' _ "$WORK/fn-d.sh" "$3"
+	echo $?
+}
+rc=$(run_d transient 2 'in_collector_retry mkdir -p /study || stop "make /study"')
+[[ $rc == 0 && -f "$WORK/d-transient/after" && ! -e "$WORK/d-transient/STOPPED" ]] &&
+	[[ "$(grep -c 'collector: try [12] of' "$WORK/d-transient/run.log")" == 2 ]] &&
+	ok "two dropped connections are retried and the third try goes on" ||
+	bad "transient: rc $rc, $(cat "$WORK/d-transient/run.log" "$WORK/d-transient/STOPPED" 2>/dev/null)"
+rc=$(run_d down 9 'in_collector_retry mkdir -p /study || stop "make /study"')
+[[ $rc == 1 && "$(cat "$WORK/d-down/k.count")" == 3 ]] && grep -qx 'make /study' "$WORK/d-down/STOPPED" &&
+	ok "a connection that stays down is tried three times, then stops with its reason" ||
+	bad "down: rc $rc, $(cat "$WORK/d-down/k.count" "$WORK/d-down/STOPPED" 2>/dev/null)"
+rc=$(run_d unguarded 9 'in_collector mkdir -p /study')
+[[ $rc == 1 && ! -f "$WORK/d-unguarded/after" ]] && grep -q '^unhandled exit 1 after: ' "$WORK/d-unguarded/STOPPED" &&
+	ok "a failure with no stop of its own still writes STOPPED: $(cat "$WORK/d-unguarded/STOPPED")" ||
+	bad "unguarded: rc $rc, $(cat "$WORK/d-unguarded/STOPPED" 2>/dev/null || echo 'no STOPPED')"
+rc=$(run_d clean 0 'true')
+[[ $rc == 0 && ! -e "$WORK/d-clean/STOPPED" ]] && ok "a clean exit writes no STOPPED" || bad "clean: rc $rc"
+# The functions are only worth something if run.sh uses them.
+grep -qx 'trap on_exit EXIT' "$SRC" && ok "run.sh installs on_exit" || bad "run.sh does not install on_exit"
+for c in 'mkdir -p /study' 'chmod +x /study/benchharness'; do
+	grep -qF "in_collector_retry $c || stop " "$SRC" && ok "run.sh retries '$c' and stops if it never succeeds" ||
+		bad "run.sh does not run '$c' through in_collector_retry with a stop"
+done
 
 echo
 if ((failures)); then
