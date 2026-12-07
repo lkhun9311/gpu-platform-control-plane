@@ -155,6 +155,10 @@ type usageTrace struct {
 	// kept from the caller.
 	strip    bool
 	stripper *usageStripWriter
+	// servedModel is the model name as the caller sent it, which rec.Model holds only up to the bound.
+	// The price is looked up by it, because the engine served that name and the cut one may be priced differently or
+	// not at all.
+	servedModel string
 	// counted is set by Drain when it counted this request lost, under the ledger's lock.
 	counted bool
 }
@@ -200,7 +204,7 @@ func (u *usageTrace) tenant(t string) {
 
 func (u *usageTrace) model(m string) {
 	if u != nil {
-		u.rec.Model = boundID(m)
+		u.rec.Model, u.servedModel = boundID(m), m
 	}
 }
 
@@ -310,7 +314,8 @@ func (u *usageTrace) finish() {
 		reading.Accuracy, reading.InputTokens, reading.OutputTokens, reading.ContentEvents
 	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.EngineError, reading.Incomplete)
 	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
-		if c, src, ok := u.ledger.Prices.Cost(r.Model, r.InputTokens, r.OutputTokens); ok {
+		// The record keeps the price's source beside the cost, so the cost stays traceable though its model is cut.
+		if c, src, ok := u.ledger.Prices.Cost(u.servedModel, r.InputTokens, r.OutputTokens); ok {
 			r.CostUSD, r.PriceSource = &c, src
 		}
 	}

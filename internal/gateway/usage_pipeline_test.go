@@ -245,6 +245,34 @@ var _ = Describe("the usage ledger", func() {
 		Expect(n).To(Equal(usage.MaxIDBytes))
 	})
 
+	// The engine served the model the caller named, so its price is that name's, however much of the name the record
+	// keeps.
+	// The cut name may be priced differently or not at all, and either way the cost would not be what was served.
+	// Mutation that turns this red: price the record by its stored model, the name cut to the bound.
+	for _, cutPriced := range []bool{true, false} {
+		It(fmt.Sprintf("prices an overlong model by its full name, not the cut one (cut name priced: %v)", cutPriced), func() {
+			long := strings.Repeat("m", usage.MaxIDBytes+44)
+			gw := serve(func(s *Server) {
+				s.usage.Prices = usage.Prices{long: {OutputUSDPerMillion: 2, Source: "full name"}}
+				if cutPriced {
+					s.usage.Prices[long[:usage.MaxIDBytes]] = usage.Price{OutputUSDPerMillion: 1000, Source: "cut name"}
+				}
+			}, backend(vllmLike(3)))
+			send(gw, strings.Replace(streamBody, testModel, long, 1), "")
+			Expect(rows(1).EngineFinal).To(BeNumerically("==", 1))
+			db, err := sql.Open("sqlite", dbPath)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = db.Close() }()
+			var model, source string
+			var cost sql.NullFloat64
+			Expect(db.QueryRow(`SELECT model, cost_usd, price_source FROM usage_records`).Scan(&model, &cost, &source)).To(Succeed())
+			Expect(model).To(Equal(long[:usage.MaxIDBytes]))
+			Expect(cost.Valid).To(BeTrue())
+			Expect(cost.Float64).To(BeNumerically("~", 3*2/1e6, 1e-12))
+			Expect(source).To(Equal("full name"))
+		})
+	}
+
 	// Mutation that turns this red: meter nothing on a stream without a usage chunk, so a cut stream shows no events.
 	It("records a stream cut short with the events that reached the client and its real outcome", func() {
 		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
