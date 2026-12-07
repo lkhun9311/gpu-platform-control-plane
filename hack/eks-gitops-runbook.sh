@@ -390,6 +390,10 @@ verify() {
 
 SERVE_NS="${SERVE_NS:-serve-a}"
 SERVE_APP="${SERVE_APP:-gpu-platform-serving}"
+# Retries of the sync operation; 0 keeps the operation the registered sessions sent.
+# gpu-platform-serving-tenant needs them: the apiserver refuses the InferenceDeployment until the quota controller has
+# counted the fresh namespace's ResourceQuota, and an operation without retries ends Failed on that first refusal.
+SERVE_SYNC_RETRY="${SERVE_SYNC_RETRY:-0}"
 SERVE_INFD="${SERVE_INFD:-qwen25-3b-holdcap}"
 SERVE_POLICY="${SERVE_POLICY:-serve-a-quota}"
 SERVE_MODEL="${SERVE_MODEL:-Qwen/Qwen2.5-3B-Instruct}"
@@ -533,8 +537,12 @@ serve_sync() {
   local requested
   requested="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   sleep 1
+  local retry=""
+  # It is spliced into JSON, so anything but a count is refused rather than sent.
+  [[ "$SERVE_SYNC_RETRY" =~ ^[0-9]+$ ]] || { bad "SERVE_SYNC_RETRY is $SERVE_SYNC_RETRY, not a count of retries"; return 0; }
+  [[ "$SERVE_SYNC_RETRY" == 0 ]] || retry=',"retry":{"limit":'"$SERVE_SYNC_RETRY"',"backoff":{"duration":"10s","factor":2,"maxDuration":"1m"}}'
   if ! k -n argocd patch application "$SERVE_APP" --type json -p \
-    '[{"op":"add","path":"/operation","value":{"initiatedBy":{"username":"eks-gitops-runbook"},"sync":{"revision":"main"}}}]' \
+    '[{"op":"add","path":"/operation","value":{"initiatedBy":{"username":"eks-gitops-runbook"},"sync":{"revision":"main"}'"$retry"'}}]' \
     >>"$EXDIR/run.log" 2>&1; then
     bad "could not request a sync of $SERVE_APP; is it declared in config/argocd and created by the root?"
     return 0

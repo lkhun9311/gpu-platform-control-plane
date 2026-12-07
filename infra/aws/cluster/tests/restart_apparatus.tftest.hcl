@@ -274,7 +274,8 @@ run "network_policy_is_off_unless_asked_for" {
   }
 }
 
-run "network_policy_on_is_enforced_in_strict_mode" {
+# Standard, because strict would deny every Pod in a namespace that has no policy, the runners' and the platform's included.
+run "network_policy_on_is_enforced_in_standard_mode" {
   command = plan
 
   variables {
@@ -284,8 +285,8 @@ run "network_policy_on_is_enforced_in_strict_mode" {
   assert {
     condition = (
       jsondecode(local.vpc_cni_addon.configuration_values).enableNetworkPolicy == "true" &&
-      jsondecode(local.vpc_cni_addon.configuration_values).env.NETWORK_POLICY_ENFORCING_MODE == "strict"
+      jsondecode(local.vpc_cni_addon.configuration_values).env.NETWORK_POLICY_ENFORCING_MODE == "standard"
     )
-    error_message = "network_policy_enabled must turn on enforcement and strict mode in the VPC CNI add-on."
+    error_message = "network_policy_enabled must turn on enforcement in standard mode in the VPC CNI add-on."
   }
 }

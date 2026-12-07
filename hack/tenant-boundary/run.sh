@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The tenant boundary on a throwaway kind cluster with an enforcing CNI, free.
 #
-#   hack/tenant-boundary/run.sh <out-dir>            # builds kind-tenantlab, runs every check, deletes the cluster
+#   hack/tenant-boundary/run.sh <out-dir>            # builds kind-tb-<time>, runs every check, deletes the cluster
 #   KEEP=1 hack/tenant-boundary/run.sh <out-dir>     # leaves the cluster for inspection
 #
 # It records what happened in <out-dir>/results.jsonl and the run's facts in <out-dir>/run.json, and scores them
@@ -15,7 +15,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
 OUT=$1
-CLUSTER=tenantlab
+# A name of its own per run, so a run never meets another session's cluster, and a fixed one only when asked.
+CLUSTER=${CLUSTER:-tb-$(date -u +%Y%m%d%H%M%S)}
+# Each node container is held to this much memory, so a stuck run cannot take the host from other sessions' clusters.
+NODE_MEMORY=${NODE_MEMORY:-4g}
 CTX=kind-$CLUSTER
 NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 # NetworkPolicy is enforced by the CNI, and kindnet's enforcement is not what EKS runs, so the proof runs Calico at
@@ -94,6 +97,10 @@ nodes:
   - role: worker
 EOF
 ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+# By the IDs ko_create recorded, so only this run's nodes are touched.
+while IFS= read -r node; do
+  docker update --memory "$NODE_MEMORY" --memory-swap "$NODE_MEMORY" "$node" >>"$LOG" 2>&1 || die "limit node $node to $NODE_MEMORY"
+done < <(sed -n 's/^node=//p' "$KO_MARK")
 curl -sSfL -o "$WORK/calico.yaml" "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml" >>"$LOG" 2>&1 ||
   die "fetch calico"
 echo "$CALICO_SHA256  $WORK/calico.yaml" | sha256sum -c >>"$LOG" 2>&1 || die "the calico manifest is not the pinned one"
@@ -124,8 +131,21 @@ k apply -f "$WORK/platform-ns.yaml" >>"$LOG" 2>&1 || die "platform namespace"
 # Where Prometheus runs is the operator's choice; labelling it is the onboarding step the bundle relies on.
 k create namespace monitoring >>"$LOG" 2>&1 || die "monitoring namespace"
 k label namespace monitoring platform.lkhun9311.github.io/role=monitoring >>"$LOG" 2>&1 || die "label monitoring"
-for t in train-a serve-a; do
-  k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "tenant $t"
+# Each tenant is applied from the path its Argo CD Application names, so what is checked is what EKS would sync.
+for app in training-tenant:train-a serving-tenant:serve-a; do
+  t=${app#*:}
+  src=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["source"]["path"])' \
+    "$REPO/config/argocd/${app%:*}.yaml") || die "read the path of config/argocd/${app%:*}.yaml"
+  echo "$t from $src" >>"$OUT/tenant-sources.txt"
+  "$KUSTOMIZE" build "$REPO/$src" >"$WORK/$t.yaml" 2>>"$LOG" || die "render $src"
+  # The InferenceDeployment is refused until the quota controller has counted the new namespace's quota, as it would
+  # be under Argo CD, so the apply is repeated as the session's sync retries are.
+  applied=0
+  for _ in $(seq 60); do
+    if k apply -f "$WORK/$t.yaml" >>"$LOG" 2>&1; then applied=1; break; fi
+    sleep 2
+  done
+  [ "$applied" = 1 ] || die "apply $src"
   # Until the quota controller has computed the quota's usage, the apiserver refuses every create the quota covers
   # ("status unknown for quota"), so a tenant onboarded a moment ago is refused for a reason that is not the boundary.
   # Usage of a custom resource's count arrives later than the built-in ones, once the quota controller has discovered

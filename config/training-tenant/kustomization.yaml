@@ -1,0 +1,9 @@
+# train-a enrolled in the tenant boundary: config/training's quota policy inside config/tenants/train-a's bundle.
+#
+# The bundle defines the Namespace, so the bare one config/training carries is dropped one layer down; each object
+# then has exactly one definition, and the Application that names this path needs no CreateNamespace.
+# A separate path, not an edit to config/training, because the bundle's LimitRange, quota and NetworkPolicies change
+# what a registered training session's Pods run under; gpu-platform-training keeps that apparatus.
+resources:
+  - ../tenants/train-a
+  - without-namespace

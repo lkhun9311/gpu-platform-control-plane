@@ -21,3 +21,6 @@ resources:
   - samples.yaml
   - serving.yaml
   - training.yaml
+  # The same two tenants enrolled in the tenant boundary; each is synced instead of its bare twin, never beside it.
+  - serving-tenant.yaml
+  - training-tenant.yaml

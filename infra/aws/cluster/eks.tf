@@ -438,10 +438,10 @@ locals {
 locals {
   # NetworkPolicy objects do nothing on a CNI that does not enforce them, and nothing errors, so the tenant bundle's
   # isolation (config/tenant/) exists on EKS only when this is on.
-  # Strict mode is what closes the window between a Pod starting and its policies arriving: the default mode allows
-  # all traffic to a new Pod until then, and a tenant creating Pods repeatedly would reopen it each time.
-  # Strict mode also denies a new Pod's traffic until a policy allows it, so a namespace with no policies at all
-  # (the session runners' own) loses its networking under it; turn this on only with every namespace enrolled.
+  # Standard mode, not strict: strict denies every Pod's traffic until a policy allows it, so the namespaces that carry
+  # no policies (the session runners', the platform's own, kube-system) would lose their networking.
+  # Standard enforces only where a policy selects a Pod, and every enrolled namespace's default-deny selects all of its
+  # Pods; what it gives up is the moment between a new Pod starting and its policies being programmed, when the Pod is open.
   # The two keys follow the add-on's documented configuration; read them back with
   # `aws eks describe-addon-configuration --addon-name vpc-cni --addon-version <pin>` before the first apply.
   vpc_cni_addon = merge(
@@ -449,7 +449,7 @@ locals {
     var.network_policy_enabled ? {
       configuration_values = jsonencode({
         enableNetworkPolicy = "true"
-        env                 = { NETWORK_POLICY_ENFORCING_MODE = "strict" }
+        env                 = { NETWORK_POLICY_ENFORCING_MODE = "standard" }
       })
     } : {},
   )

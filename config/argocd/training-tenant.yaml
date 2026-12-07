@@ -1,0 +1,30 @@
+# gpu-platform-training's tenant, with train-a enrolled in the tenant boundary (config/tenant/).
+#
+# Manual, for gpu-platform-training's reason, and an alternative to it rather than an addition: both own train-a's
+# objects, so a cluster syncs one or the other, never both.
+# It is a second Application, not a change to the first, because the bundle's LimitRange, quota and NetworkPolicies
+# change what the registered training sessions' Pods run under; no session syncs it yet.
+# Synced as it stands it admits no work: the LimitRange gives every container CPU and memory requests, and the
+# generated ClusterQueue covers only GPUs, so Kueue refuses each workload until config/kueue-controller excludes those
+# resources (docs/superpowers/specs/2026-11-07-tenant-boundary-design.md, "Attacks through the real paths").
+# That fails closed, and changing Kueue's configuration is a change to every training session, so it is not made here.
+# No CreateNamespace: the bundle defines train-a, so the Namespace has one definition and carries its labels from the
+# first apply, not after a bare one Argo CD would create first.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gpu-platform-training-tenant
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
+    targetRevision: main
+    path: config/training-tenant
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: train-a

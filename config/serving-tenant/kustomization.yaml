@@ -1,0 +1,9 @@
+# serve-a enrolled in the tenant boundary: config/serving's policy and engine inside config/tenants/serve-a's bundle.
+#
+# The bundle defines the Namespace, so the bare one config/serving carries is dropped one layer down; each object
+# then has exactly one definition, and the Application that names this path needs no CreateNamespace.
+# A separate path, not an edit to config/serving, because the bundle's LimitRange and Pod Security change the engine
+# Pod a registered session measured; gpu-platform-serving keeps that apparatus until a session opts in.
+resources:
+  - ../tenants/serve-a
+  - without-namespace

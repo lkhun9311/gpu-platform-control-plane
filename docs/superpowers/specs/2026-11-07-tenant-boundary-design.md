@@ -57,21 +57,25 @@ The premium tier (`platform.lkhun9311.github.io/tier` on a GPUQuotaPolicy) and n
 2. Map the tenant's people to the group `tenant:<tenant>` and nothing else; never put an operator, a runner or a break-glass identity in a `tenant:` group.
 3. Label the namespace Prometheus runs in `platform.lkhun9311.github.io/role: monitoring`.
 4. Offer a tenant storage only through a StorageClass that provisions per claim; never stage a PersistentVolume of a shared filesystem's root for a tenant, and reserve any static volume with a `claimRef`.
-5. On EKS, turn on `network_policy_enabled` only once every namespace that must keep working has policies: strict mode denies a new Pod's traffic until a policy allows it.
+5. On EKS, turn on `network_policy_enabled` (standard mode) for the bundle's NetworkPolicies to do anything; namespaces with no policy keep their networking under it.
 
 ## Lab and production
 
 The bundle is identical in both profiles.
 What differs is only whether NetworkPolicy is enforced: a CNI must implement it.
 - kind: install Calico (pinned below) instead of kindnet for this proof.
-- EKS: enable network policy in the VPC CNI add-on in strict mode — `network_policy_enabled` in `infra/aws/cluster`, defaulting to off, not applied by this change.
-  Strict mode matters: the default (standard) mode allows all traffic to a new Pod until its policies are programmed, and a tenant creating Pods repeatedly would reopen that window each time.
+- EKS: enable network policy in the VPC CNI add-on in standard mode — `network_policy_enabled` in `infra/aws/cluster`, defaulting to off; `hack/eks-gitops-session.sh` turns it on with `TENANT_BOUNDARY=yes`.
+  Standard, not strict (changed 2026-12-07): strict denies every Pod's traffic until a policy allows it, so the namespaces with no policy at all (the session runners', the platform's, `kube-system`) would lose their networking.
+  What standard gives up is the window between a new Pod starting and its policies being programmed, during which that Pod is open; strict becomes possible once every namespace carries policies.
   The two configuration keys follow the add-on's documentation and are pinned by a plan-time test, but have not been read back from `aws eks describe-addon-configuration` for the pinned version; that is the first step of any apply.
 A NetworkPolicy object on a CNI that does not enforce it does nothing, and nothing errors; the proof below runs on an enforcing CNI for that reason.
 
-The bundle is not yet applied to any existing namespace.
-`config/training`, `config/serving` and `config/kueue` still create `train-a`, `serve-a`, `tenant-a` and `tenant-b` as bare namespaces, and the paid session runners create their own.
-Enrolling them is a separate change, because it changes what those paths run under: the runners' direct vLLM manifests carry neither engine label the rules select, and one pilot renderer mounts a hostPath that baseline refuses.
+On the Argo CD path the bundle is opt-in (2026-12-07).
+`gpu-platform-serving-tenant` (`config/serving-tenant`) and `gpu-platform-training-tenant` (`config/training-tenant`) sync the same objects as `gpu-platform-serving` and `gpu-platform-training`, with the tenant's Namespace taken from its bundle instead of a bare one, so each Namespace has one definition; a cluster syncs one of each pair, never both.
+The bare pair stays because the bundle changes the Pods the registered sessions measured: its LimitRange gives the engine a 4 GiB memory limit it never had, and its Pod Security level and token setting change the Pod spec.
+`hack/eks-gitops-session.sh` syncs the serving one with `TENANT_BOUNDARY=yes`, which it refuses beside `STUDY` or `TRAIN`; no session syncs the training one, which admits no work until Kueue stops counting the LimitRange's CPU and memory (see "Attacks through the real paths").
+`config/kueue`'s `tenant-a` and `tenant-b` are kind-only; `config/kueue-controller` deletes them from the EKS render.
+The paid session runners still create their own namespaces, unenrolled: the runners' direct vLLM manifests carry neither engine label the rules select, and the pilot renderer in `hack/lib/prospective-pilot.sh` (used by `hack/m5c-matrix.sh` in `m5c-a` and `m5c-b`, on kind on an EC2 instance) mounts a hostPath that baseline refuses.
 
 ## Proof (kind, free)
 
@@ -130,7 +134,8 @@ What the run found that the design did not say:
 - Per-tenant gateway credentials and their rotation.
 - Offboarding: deleting the bundle removes the access; retained PVCs and finished work are the operator's to clean up.
 - Kueue's runtime refusal of a foreign LocalQueue, and the real gateway and generated engines: closed on 2026-12-04, see "Attacks through the real paths".
-- EKS: nothing here ran on EKS, including the strict-mode keys.
+- EKS: nothing here ran on EKS, including the standard-mode keys, the VPC CNI's treatment of kubelet probes under a default deny, and the engine under the bundle's 4 GiB memory default.
+- On EKS Prometheus runs in the platform namespace, labelled `role: platform`, not `role: monitoring`, so with enforcement on it cannot scrape tenant Pods other than through the manager rule.
 - Node disk reserved for the platform (kubelet eviction thresholds) beyond the per-container limit.
 
 ## Review by gpt-6-astra (2026-11-07, read-only, against this page and the tree)
@@ -140,7 +145,7 @@ The prompt asked only what would let one tenant reach or affect another, escalat
 | # | finding | taken? | what changed |
 |---|---|---|---|
 | 1 | orphan deletion (`--cascade=orphan`) frees the parent's count and keeps its Service and Deployment | taken | the quota counts services, deployments, replicasets, jobs and Kueue workloads |
-| 2 | EKS stays fail-open; standard mode allows a new Pod's traffic until policies arrive | taken | the switch sets strict mode; the page says no namespace is enrolled yet and nothing ran on EKS |
+| 2 | EKS stays fail-open; standard mode allows a new Pod's traffic until policies arrive | taken, then reversed 2026-12-07 | the switch set strict mode; it now sets standard, because strict cut off every namespace without policies, and the open window for a new Pod is stated under "Lab and production" |
 | 3 | ephemeral storage is unbounded, so one container can put a node into DiskPressure | taken | ephemeral-storage defaults, maximum and quota; node-level reservation is listed as not covered |
 | 4 | a claim with `volumeName` or a selector binds an unreserved PV, including a hostPath one | taken | `tenant-claim-binding` refuses both for tenant identities |
 | 5 | a shared EFS root is not separated by namespaces | taken as an onboarding rule | rule 4; the claim policy leaves only dynamic provisioning |

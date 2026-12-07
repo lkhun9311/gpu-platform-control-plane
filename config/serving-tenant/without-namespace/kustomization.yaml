@@ -1,0 +1,15 @@
+# config/serving less its bare Namespace, which ../../tenants/serve-a defines with the boundary's labels.
+#
+# A layer of its own, because kustomize refuses two resources with one id before any patch runs.
+resources:
+  - ../../serving
+patches:
+  - target:
+      kind: Namespace
+      name: serve-a
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: serve-a

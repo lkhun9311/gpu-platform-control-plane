@@ -38,6 +38,7 @@ SCRIPTS=(
 declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
+  [hack/tenant-boundary/run.sh]=CLUSTER=tenantlab
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work")
 # gie-epp re-executes itself under taskset on CPUs a CI runner lacks, so it is told it is already pinned.
 # The Triton rehearsal names a new cluster per run and gates on free memory, so it gets a fixed name and no gate.

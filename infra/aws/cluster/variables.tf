@@ -287,12 +287,12 @@ variable "allowed_account_ids" {
 }
 
 variable "network_policy_enabled" {
-  description = "Enforce NetworkPolicy in the VPC CNI add-on, in strict mode, so the tenant bundle's network isolation applies. Off unless the tenants are enrolled."
+  description = "Enforce NetworkPolicy in the VPC CNI add-on, in standard mode, so the tenant bundle's network isolation applies. Off unless a session enrolls its tenants (TENANT_BOUNDARY=yes)."
   type        = bool
   nullable    = false
 
-  # Off, so every existing session plans exactly the add-on it planned before this variable existed.
-  # The runner namespaces carry no policies, and strict mode would cut their Pods off; see local.vpc_cni_addon.
+  # Off, so every registered session plans exactly the add-on it planned before this variable existed.
+  # Standard mode leaves the namespaces with no policies as they were; see local.vpc_cni_addon.
   default = false
 }
 

@@ -49,6 +49,8 @@
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
+#   TENANT_BOUNDARY   set to `yes` to sync gpu-platform-serving-tenant instead of gpu-platform-serving and turn on the
+#                     VPC CNI's NetworkPolicy enforcement (standard mode); with SERVE or alone, never with STUDY or TRAIN
 #   TRAIN             set to `ddp` to buy two g5.xlarge in the `gpu` group and run the multi-Pod DDP arms on them with
 #                     NCCL (docs/superpowers/specs/2026-10-16-nccl-groundwork-design.md, section 5); only on a cluster
 #                     this session creates, never with SERVE or KEEP_UP, and needs TTL_MINUTES of about 180 and gh
@@ -436,6 +438,23 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     TF_TRAIN_VARS="$TF_TRAIN_VARS -var=gpu_capacity_type=SPOT"
   fi
 fi
+# --- TENANT_BOUNDARY=yes: serve-a enrolled in the tenant boundary, opt-in ---------------------------------------
+#
+# The bundle's LimitRange, Pod Security level and token setting change the engine Pod, and the VPC CNI's enforcement
+# changes the cluster's networking, so a registered study or training run would measure an apparatus its registration
+# does not name; only the unregistered paths may opt in.
+TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
+case "$TENANT_BOUNDARY" in
+  "") ;;
+  yes)
+    [[ -z "$STUDY$TRAIN" ]] || die "TENANT_BOUNDARY=yes with STUDY or TRAIN would change a registered apparatus; run it with SERVE or alone"
+    export SERVE_APP=gpu-platform-serving-tenant SERVE_SYNC_RETRY=5
+    # In TF_TRAIN_VARS, because every apply, destroy and the watchdog's destroy read that one list.
+    TF_TRAIN_VARS="$TF_TRAIN_VARS -var=network_policy_enabled=true"
+    ;;
+  *) die "TENANT_BOUNDARY=$TENANT_BOUNDARY is not yes or unset" ;;
+esac
+
 # The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
 GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 

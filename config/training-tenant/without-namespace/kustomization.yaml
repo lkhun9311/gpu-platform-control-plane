@@ -1,0 +1,15 @@
+# config/training less its bare Namespace, which ../../tenants/train-a defines with the boundary's labels.
+#
+# A layer of its own, because kustomize refuses two resources with one id before any patch runs.
+resources:
+  - ../../training
+patches:
+  - target:
+      kind: Namespace
+      name: train-a
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: train-a

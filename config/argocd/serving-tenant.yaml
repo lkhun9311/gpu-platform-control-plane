@@ -1,0 +1,26 @@
+# gpu-platform-serving's tenant and engine, with serve-a enrolled in the tenant boundary (config/tenant/).
+#
+# Manual, for gpu-platform-serving's reason, and an alternative to it rather than an addition: both own serve-a's
+# objects, so a cluster syncs one or the other, never both.
+# It is a second Application, not a change to the first, because the bundle's LimitRange, Pod Security and token
+# setting change the engine Pod the hold-cap sessions measured; a session opts in with TENANT_BOUNDARY=yes.
+# No CreateNamespace: the bundle defines serve-a, so the Namespace has one definition and carries its labels from the
+# first apply, not after a bare one Argo CD would create first.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gpu-platform-serving-tenant
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git
+    targetRevision: main
+    path: config/serving-tenant
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: serve-a
