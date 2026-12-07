@@ -56,6 +56,10 @@ mock_provider "aws" {
     target = data.aws_iam_role.ci_apply
     values = { arn = "arn:aws:iam::000000000000:role/test-ci-apply" }
   }
+  override_data {
+    target = data.aws_iam_role.ci_destroy
+    values = { arn = "arn:aws:iam::000000000000:role/test-ci-destroy" }
+  }
   # The provider checks ARN shape at plan even under a mock, and the role's ARN reaches the addon entry.
   override_resource {
     target = aws_iam_role.efs_csi

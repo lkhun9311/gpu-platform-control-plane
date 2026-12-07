@@ -17,7 +17,7 @@ GitHub repo (public — Argo CD reads it anonymously; source of truth)
   ├── ci.yml      ──(OIDC: image-push role)──>  ECR  <──(pull by digest)── EKS nodes
   ├── infra.yml   ──(OIDC: plan role on PR / apply role on merge, manual gate)──> Terraform
   ├── gpu.yml     ──(workflow_dispatch: apply role, gpu_desired=0|1)──> GPU node group switch   [NOT WRITTEN]
-  └── destroy.yml ──(nightly cron + workflow_dispatch: apply role)──>
+  └── destroy.yml ──(nightly cron + workflow_dispatch: destroy role, infra-destroy environment)──>
         [if API reachable] delete Argo apps -> destroy argo-bootstrap state -> destroy cluster state -> residue check
 
 Terraform (3 separate states; bootstrap starts on LOCAL state, then migrates into its own bucket)
@@ -36,7 +36,7 @@ VPC (one subnet pair per AZ the instance types share; 8 subnets on 2026-09-18. N
         S3 gateway endpoint (free) -- ECR layers live in S3, so image pulls bypass the NAT
 
 EKS (private endpoint always; public endpoint only for explicitly named CIDRs -- default none)
-  auth = EKS access entries: dev admin + CI apply role
+  auth = EKS access entries: dev admin + CI apply role + CI destroy role
   ├── managed add-ons (Terraform-owned, pinned): VPC CNI, CoreDNS, kube-proxy
   ├── operator + gateway (Kustomize config/, deployed by Argo CD, image by digest)
   ├── Argo CD app-of-apps: crds -> operator/gateway -> [profiles: observability, device-plugin, samples]
@@ -290,10 +290,11 @@ The rule, stated so it survives the next edit: **the reasoning is public, the co
 |----------------------|----------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | CI (image push)      | GitHub OIDC → image-push role                                  | Trust pins `aud=sts.amazonaws.com` + `sub` (repo/ref/environment)                                                                                                                                                                                                                                                              |
 | CI (terraform plan)  | GitHub OIDC → plan role (PR context)                           | **`terraform plan` is not read-only on untrusted input:** `init` fetches and executes providers and modules named by the pull request's own configuration, inside a job holding account-wide `ReadOnlyAccess` and state-key decrypt. The workflow therefore refuses to hand credentials to a pull request whose head is not this repository (`head.repo.full_name == github.repository`), rather than relying on whether GitHub issues `id-token: write` to fork workflows |
-| CI (terraform apply) | GitHub OIDC → apply role, gated on the `infra-apply` environment | Separate role and trust from plan. The environment now exists with a deployment branch policy of `main` only, which is what makes the `sub` condition mean something. It did not until 2026-08-28: **GitHub creates a referenced-but-missing environment *without* protection rules**, so until then the condition proved only that a job had named `infra-apply`. **No required reviewer** — see below. All three trusts additionally pin `repository_id` and `repository_owner_id`, which are immutable — an earlier note here claimed AWS could match only `aud`/`sub` and that `job_workflow_ref` was unusable; AWS's current documentation lists all of these as GitHub OIDC context keys, so that note was stale |
+| CI (terraform apply) | GitHub OIDC → apply role, gated on the `infra-apply` environment | Separate role and trust from plan. The environment now exists with a deployment branch policy of `main` only, which is what makes the `sub` condition mean something. It did not until 2026-08-28: **GitHub creates a referenced-but-missing environment *without* protection rules**, so until then the condition proved only that a job had named `infra-apply`. **No required reviewer** — see below. Every CI trust additionally pins `repository_id` and `repository_owner_id`, which are immutable — an earlier note here claimed AWS could match only `aud`/`sub` and that `job_workflow_ref` was unusable; AWS's current documentation lists all of these as GitHub OIDC context keys, so that note was stale |
+| CI (nightly teardown) | GitHub OIDC → destroy role, gated on the `infra-destroy` environment | Trust pins `sub` to `environment:infra-destroy` only. The environment is `main`-only with no reviewer, so the teardown stays unattended. The role reads, writes only the cluster and argo-bootstrap state objects, and deletes the resource kinds the cluster root builds (EC2 deletes unscoped by resource). It holds no IAM create, put, attach, update or `iam:PassRole`, so a stolen teardown session cannot widen its own permissions |
 | Operator             | **No IRSA**                                                    | The manager calls only the Kubernetes API — an AWS role would be attack surface with no function                                                                                                                                                                                                                               |
 | Node instances       | IMDSv2: `httpTokens=required` + `httpPutResponseHopLimit=1`    | An **instance** option, not a pod control: it blocks IMDS from pod-network containers (extra hop), but hostNetwork pods still reach it — that exception is documented, not hidden. Node bootstrap/ECR pull must be tested at hop-limit 1                                                                                       |
-| Cluster access       | **EKS access entries**: dev admin entry + CI apply-role entry  | The apply role needs kubectl to run pre-destroy (delete Argo apps) — without its access entry, `destroy.yml` cannot do ordered teardown                                                                                                                                                                                        |
+| Cluster access       | **EKS access entries**: dev admin entry + CI apply-role entry + CI destroy-role entry | The destroy role needs kubectl to run pre-destroy (delete Argo apps, destroy the argo-bootstrap release) — without its access entry, `destroy.yml` cannot do ordered teardown |
 
 ### The one long-lived credential, and how it goes away
 
@@ -317,8 +318,8 @@ policies are unaffected, because the credential is how a human reaches AWS, not 
 
 A reviewer gate was configured and then removed the same day, and the reason is worth keeping.
 
-`destroy.yml` runs on a nightly cron and deploys to the same `infra-apply` environment, because its OIDC token
-has to satisfy the apply role's `sub` condition. A required reviewer therefore does not gate only the applies
+`destroy.yml` ran on a nightly cron and deployed to the same `infra-apply` environment, because its OIDC token
+had to satisfy the apply role's `sub` condition. A required reviewer therefore did not gate only the applies
 — it gates the **unattended teardown**, which would sit waiting for approval while a GPU node bills by the
 hour. The control that exists to stop an overnight bill would have been disarmed by the control meant to stop
 an unreviewed apply.
@@ -328,9 +329,10 @@ is a speed bump rather than separation of duties. The branch policy is the half 
 only a workflow running on `main` can deploy to this environment, and that is what the apply role's `sub`
 condition rests on.
 
-If a second contributor ever exists, the right shape is the one this repository's bootstrap README already
-describes: a separate `infra-destroy` environment with its own role, pinned to that environment and
-reviewer-free, so the reviewer gate can go back on `infra-apply` without costing the teardown.
+That shape is now in place: `destroy.yml` deploys to a separate `infra-destroy` environment and assumes its own
+destroy role, pinned to that environment and reviewer-free, so the reviewer gate can go back on `infra-apply`
+without costing the teardown. The destroy role holds reads and deletes for what the cluster root builds and no
+create, attach or `iam:PassRole`; see `infra/aws/bootstrap/destroy.tf`.
 
 ## Cluster add-ons (ownership explicit, same rule as CRDs)
 

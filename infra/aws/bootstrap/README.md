@@ -5,7 +5,7 @@ the CI IAM roles, and the ECR repository. This root is the chicken-and-egg base:
 it begins on local state, then migrates into the bucket it just created.
 
 This root **is applied**, and is the one piece of AWS that stays applied between sessions: the state bucket,
-its KMS key, the GitHub OIDC provider, the three CI roles, the ECR repositories and the budget. Everything
+its KMS key, the GitHub OIDC provider, the CI roles, the ECR repositories and the budget. Everything
 else in `infra/aws/` is built ephemeral and torn down. The procedure below is how it was created and how it
 would be recreated, not a description of something that has yet to happen.
 
@@ -64,14 +64,26 @@ In the repository settings, create an Environment named `infra-apply` with:
 Without this Environment protection, the sub condition alone does not prevent a
 workflow edited in a fork from assuming the apply role.
 
-## Unattended teardown note
+## Unattended teardown
 
-`destroy.yml` runs on a nightly schedule but uses the `infra-apply` environment
-so its OIDC token can assume the apply role. If `infra-apply` requires a
-reviewer, the scheduled teardown will pause for manual approval. For fully
-unattended teardown, provision a separate `infra-destroy` environment and a
-dedicated destroy role whose trust pins `sub` to that environment, without a
-reviewer gate.
+`destroy.yml` runs on a nightly schedule in its own `infra-destroy` environment
+and assumes the destroy role (`gpu-platform-ci-destroy`, defined in
+`destroy.tf`), whose trust pins `sub` to
+`repo:<owner/name>:environment:infra-destroy` and nothing else. The role reads
+broadly, writes only the cluster and argo-bootstrap state objects and their
+locks, and deletes the resource kinds `infra/aws/cluster` builds. IAM, EKS, KMS
+and log deletes are scoped to the cluster's names; EC2 deletes are not scoped
+by resource, and EFS deletes cover any file system in the account and region.
+It has no IAM create, put, attach, update or `iam:PassRole` action.
+
+Create the `infra-destroy` Environment with a deployment branch policy
+restricting it to `main` and **no** required reviewer: a teardown that waits for
+approval is not a cost backstop. With the teardown on its own environment,
+`infra-apply` can take a required reviewer without stalling it.
+
+Order matters. Apply this root and configure `infra-destroy` and
+`CI_DESTROY_ROLE_ARN` before the change to `destroy.yml` reaches `main`, or the
+next nightly run cannot assume any role.
 
 ## Required repository secrets and variables (one-time, manual)
 
@@ -81,6 +93,7 @@ the workflows can assume the roles and complete the cluster backend:
 Secrets:
 - `CI_PLAN_ROLE_ARN` from output `ci_plan_role_arn`
 - `CI_APPLY_ROLE_ARN` from output `ci_apply_role_arn`
+- `CI_DESTROY_ROLE_ARN` from output `ci_destroy_role_arn`
 - `CI_IMAGE_PUSH_ROLE_ARN` from output `ci_image_push_role_arn`
 
 Variables:

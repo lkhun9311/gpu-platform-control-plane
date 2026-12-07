@@ -51,6 +51,10 @@ mock_provider "aws" {
     target = data.aws_iam_role.ci_apply
     values = { arn = "arn:aws:iam::000000000000:role/test-ci-apply" }
   }
+  override_data {
+    target = data.aws_iam_role.ci_destroy
+    values = { arn = "arn:aws:iam::000000000000:role/test-ci-destroy" }
+  }
 }
 
 # The private subnet IDs name their zone, so an assertion can say which zone a subnet is without a lookup.

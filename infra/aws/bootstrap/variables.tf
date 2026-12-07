@@ -13,6 +13,15 @@ variable "region" {
   default = "ap-northeast-2"
 }
 
+# The cluster root's var.cluster_name, which the destroy role's resource ARNs are built from.
+#
+# The two roots share no state, so the name is carried by hand; a mismatch makes the teardown's deletes fail with AccessDenied rather than widen.
+variable "cluster_name" {
+  description = "EKS cluster name the destroy role may tear down; must equal infra/aws/cluster var.cluster_name."
+  type        = string
+  default     = "gpu-platform"
+}
+
 variable "state_bucket_name" {
   description = "Globally unique S3 bucket name for Terraform state."
   type        = string

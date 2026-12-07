@@ -23,6 +23,11 @@ output "ci_apply_role_arn" {
   value       = aws_iam_role.ci_apply.arn
 }
 
+output "ci_destroy_role_arn" {
+  description = "IAM role ARN for the nightly teardown (infra-destroy environment)."
+  value       = aws_iam_role.ci_destroy.arn
+}
+
 output "ci_image_push_role_arn" {
   description = "IAM role ARN for pushing the operator image to ECR."
   value       = aws_iam_role.ci_image_push.arn

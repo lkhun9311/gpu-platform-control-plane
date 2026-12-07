@@ -179,6 +179,16 @@ variable "ci_apply_role_name" {
   default = "gpu-platform-ci-apply"
 }
 
+variable "ci_destroy_role_name" {
+  description = "Name of the CI destroy role (created by infra/aws/bootstrap) granted cluster admin via an access entry. Empty disables the entry."
+  type        = string
+
+  # Looked up by name for the reason ci_apply_role_name is: a value carried by hand between states is a value that gets dropped.
+  #
+  # The lookup fails the plan until infra/aws/bootstrap has created the role, which is the intended order.
+  default = "gpu-platform-ci-destroy"
+}
+
 variable "api_public_access_cidrs" {
   description = "CIDRs allowed to reach the EKS public API endpoint. Empty disables the public endpoint entirely."
   type        = list(string)

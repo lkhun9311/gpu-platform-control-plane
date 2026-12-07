@@ -22,11 +22,10 @@ jobs:
   destroy:
     name: Ordered teardown
     runs-on: ubuntu-latest
-    # This job uses the infra-apply environment so the OIDC token sub matches the apply role trust.
+    # This job deploys to the infra-destroy environment, whose OIDC sub is the only one the destroy role trusts.
     #
-    # If that environment has a required-reviewer rule, this scheduled run pauses for manual approval.
-    #
-    # For fully unattended nightly teardown, provision a separate infra-destroy environment and role without a reviewer gate.
+    # It used infra-apply and the apply role until the destroy role existed, so a required reviewer on infra-apply would have paused this unattended run while a cluster billed.
+    # infra-destroy carries a main-only branch policy and no reviewer, because a teardown that waits for a human is not a backstop.
     #
     # Skip cleanly until the bootstrap state bucket exists, so the nightly cron does not fail before AWS is provisioned.
     # The teardown gets its own switch, separate from INFRA_ENABLED.
@@ -39,7 +38,7 @@ jobs:
     # One value doing two jobs is the defect shape this repository keeps finding, and the two jobs here are
     # unrelated: one stops spend, the other publishes images.
     if: vars.DESTROY_ENABLED == 'true'
-    environment: infra-apply
+    environment: infra-destroy
     timeout-minutes: 45
     concurrency:
       group: terraform-cluster-state
@@ -58,10 +57,11 @@ jobs:
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
-      - name: Configure AWS credentials via OIDC (apply role)
+      # The destroy role reads, deletes and writes the two state objects, and holds no IAM create, attach or PassRole.
+      - name: Configure AWS credentials via OIDC (destroy role)
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: ${{ secrets.CI_APPLY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.CI_DESTROY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       # A re-run after the cluster is gone should no-op, not fail into break-glass.
@@ -133,7 +133,7 @@ jobs:
 
       # Delete the Argo CD Applications first so Argo stops reconciling as resources are removed.
       #
-      # The apply role reaches the cluster through the access entry created in the cluster root.
+      # The destroy role reaches the cluster through the access entry created in the cluster root.
       #
       # Teardown halts here if the Applications do not finish deleting within the timeout.
       - name: Delete Argo CD applications

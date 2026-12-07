@@ -7,9 +7,9 @@ data "aws_iam_role" "ci_apply" {
   name  = var.ci_apply_role_name
 }
 
-# The CI apply role needs kubectl to run pre-destroy teardown in a later increment.
+# The CI apply role's entry was added so destroy.yml could delete Argo apps in order while it ran as the apply role.
 #
-# Without this access entry, destroy.yml cannot delete Argo apps in order.
+# destroy.yml now runs as the destroy role and uses the ci_destroy entry below; this one is left for a separate decision rather than removed here.
 #
 # The entry is created only when the role ARN is supplied, so validate and plan work before bootstrap exists.
 resource "aws_eks_access_entry" "ci_apply" {
@@ -33,6 +33,36 @@ resource "aws_eks_access_policy_association" "ci_apply_admin" {
   #
   # The two resources share no attribute, so this explicit dependency is what orders them.
   depends_on = [aws_eks_access_entry.ci_apply]
+}
+
+# The nightly teardown runs as its own role since destroy.yml moved to the infra-destroy environment.
+#
+# Its ordered phase deletes the Argo CD Applications with kubectl and destroys the argo-bootstrap Helm release, and both go through the Kubernetes API, so the role needs an access entry of its own.
+# Cluster admin rather than a namespaced policy, because uninstalling the Argo CD release removes its cluster-scoped RBAC as well as the argocd namespace's objects.
+data "aws_iam_role" "ci_destroy" {
+  count = var.ci_destroy_role_name == "" ? 0 : 1
+  name  = var.ci_destroy_role_name
+}
+
+resource "aws_eks_access_entry" "ci_destroy" {
+  count         = var.ci_destroy_role_name == "" ? 0 : 1
+  cluster_name  = module.eks.cluster_name
+  principal_arn = data.aws_iam_role.ci_destroy[0].arn
+  type          = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "ci_destroy_admin" {
+  count         = var.ci_destroy_role_name == "" ? 0 : 1
+  cluster_name  = module.eks.cluster_name
+  principal_arn = data.aws_iam_role.ci_destroy[0].arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  # The association references the entry's principal, which AWS refuses until the entry exists.
+  depends_on = [aws_eks_access_entry.ci_destroy]
 }
 
 # The EBS CSI driver's role, assumed through IRSA rather than carried on the node role.
