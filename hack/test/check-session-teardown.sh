@@ -99,7 +99,9 @@ cat >"$dir/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 echo "aws $*" >>"$(dirname "$0")/../aws.calls"
 case "$1 $2" in
-  "ec2 describe-instances") printf '%s' "${TTL_RESIDUE_EC2:-}" ;;
+  "ec2 describe-instances") if [[ " $* " == *" Name=tag:purpose,Values=gpu-kit-runner "* ]]; then
+      printf '%s' "${TTL_RESIDUE_GPUKIT:-}"
+    else printf '%b' "${TTL_RESIDUE_EC2:-}"; fi ;;
   "scheduler list-schedules") printf '%s' "${TTL_RESIDUE_SCHEDULE:-}" ;;
   "eks list-clusters") [[ -n "${TTL_RESIDUE_EKS_RC:-}" ]] && { echo "ExpiredTokenException" >&2; exit "$TTL_RESIDUE_EKS_RC"; } ;;
   # The session lease the watchdog reads when its TTL fires: LEASE_STATE is held, gone or unreadable.
@@ -267,6 +269,17 @@ for residue in left unasked clean; do
     bad "the census $residue: deleted=$deleted, $(grep '\[ttl\]' "$dir/kill.log" | tail -1)"
   fi
 done
+# Another session's gpu-kit instance does not hold the watchdog's teardown back, and is written down rather than hidden.
+: >"$dir/kill.log"
+: >"$dir/aws.calls"
+TTL_RESIDUE_GPUKIT=i-0feedfacecafe0001 TTL_RESIDUE_EC2='i-0feedfacecafe0001\ti-0feedfacecafe0001\n' \
+  TTL_RESIDUE_SCHEDULE="gpu-ttl-gpu-platform-gpu-20261107000000" PATH="$dir/bin:$PATH" bash -c "$(program 30)"
+if grep -q 'force-destroy SUCCEEDED' "$dir/kill.log" &&
+  grep -q "another session's gpu-kit run, not this session's: ec2=i-0feedfacecafe0001;" "$dir/kill.log"; then
+  ok "the watchdog's census sets another session's gpu-kit instance aside and logs it"
+else
+  bad "the gpu-kit instance at the watchdog: $(grep '\[ttl\]' "$dir/kill.log" | tail -2 | tr '\n' ' ')"
+fi
 rm -f "$dir/gpu-ttl-schedule.txt"
 
 # A watchdog armed by an earlier session is found, so the next session refuses to build into the state it would destroy,

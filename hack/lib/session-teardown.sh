@@ -279,10 +279,13 @@ if [ "$ttl_rc" = 0 ]; then
   teardown_residue "$REGION" "$CLUSTER" "$EXDIR/ttl-residue"
   # The session's own GPU deadline is still registered at this point, and is removed below only once the rest is clean.
   [ -n "$gpu_ttl" ] && billing_left="${billing_left/"schedule=$gpu_ttl; "/}"
+  # What another session's gpu-kit run still charges does not hold this teardown back, but is written down.
+  [ -z "${billing_other// /}" ] ||
+    echo "[ttl] $(date -u +%H:%M:%SZ) charging but another session's gpu-kit run, not this session's: ${billing_other}" >>"$KILL_LOG" 2>&1
   if [ -n "${unasked// /}" ] || [ -n "${billing_left// /}" ]; then
     echo "[ttl] $(date -u +%H:%M:%SZ) force-destroy INCOMPLETE: the destroy returned zero, but left=[${billing_left}] unasked=[${unasked}]; the GPU deadline is kept -- the account may still be billing" >>"$KILL_LOG" 2>&1
   else
-    echo "[ttl] $(date -u +%H:%M:%SZ) force-destroy SUCCEEDED: the destroy returned zero and every residue query was answered empty" >>"$KILL_LOG" 2>&1
+    echo "[ttl] $(date -u +%H:%M:%SZ) force-destroy SUCCEEDED: the destroy returned zero and no residue query found this session's resources" >>"$KILL_LOG" 2>&1
     # The GPU deadline is removed only after a verified teardown: with the cluster gone it can only fire against
     # nothing, and left in place it makes the next session refuse to arm its own.
     [ -n "$gpu_ttl" ] && aws scheduler delete-schedule --name "$gpu_ttl" >>"$KILL_LOG" 2>&1
