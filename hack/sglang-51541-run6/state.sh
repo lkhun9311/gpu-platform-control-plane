@@ -351,6 +351,8 @@ elif [ "$MODE" = e2e ] || [ "$MODE" = e2e-noref ]; then
   kv e2e_rc "$?"
   # SGLang's idle check runs when the scheduler has nothing to do, so the servers sit idle before they stop.
   sleep "$IDLE_S"
+  # A decode server silent until it is stopped logs nothing after its last batch line, so the stop time closes that last gap for the verdict.
+  kv decode_stop_epoch "$(date +%s)"
   stop_all
   if [ "$MODE" = e2e-noref ]; then
     kv ref_rc "none-by-design"

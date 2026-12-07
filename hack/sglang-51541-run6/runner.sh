@@ -1,7 +1,14 @@
 #!/bin/bash
 # The on-instance part of hack/sglang-51541-session.sh: swap, pull, image identity, model download, then every cycle in its own fresh container.
 #
-#   runner.sh <dir with the fetched inputs> <out dir> <harness-end epoch> <step: 0, 0b, 0c, 0c-smoke, 0d, 0d-smoke or 5>
+#   runner.sh <dir with the fetched inputs> <out dir> <harness-end epoch> <step: 0, 0b, 0c, 0c-smoke, 0d, 0d-smoke, 5 or 6>
+#
+# Run 6 (2026-12-07) is run 5 on a decode pool B fits in.
+# Its calibration runs the fix arm alone, one cycle per size in RUN6_POOLS, and keeps the smallest size where B finishes with 64 cached tokens.
+# Run 5 already showed 1,024 failing that in 3 of 3 cycles, so the sizes start at 1,536.
+# If no size passes, the run stops there, since the request forbids enlarging past 3,072.
+# Then three rounds at the kept size, where B (the fix) carries the round's reference instead of A.
+# Run 5's base stalled before it wrote B's prompt, so a reference tied to A never ran; the fix writes B's prompt, and A's prompt and answer are the same on both trees.
 #
 # Run 5 (2026-12-07) is three rounds on a decode pool shrunk to RUN5_DECODE_POOL, with run 4's prompts.
 # Each round holds arm A (the base, interval 1) with its reference pair and arm B (the fix, interval 1) without one.
@@ -23,8 +30,8 @@ IN=$1
 D=$2
 HE=$3
 STEP=${4:-}
-case $STEP in 0 | 0b | 0c | 0c-smoke | 0d | 0d-smoke | 5) ;; *) echo "the step is '$STEP', not 0, 0b, 0c, 0c-smoke, 0d, 0d-smoke or 5" >&2; exit 2 ;; esac
-case $STEP in 0d | 0d-smoke) PROMPTS=natural-prefix ;; 5) PROMPTS=run4 ;; *) PROMPTS=natural ;; esac
+case $STEP in 0 | 0b | 0c | 0c-smoke | 0d | 0d-smoke | 5 | 6) ;; *) echo "the step is '$STEP', not 0, 0b, 0c, 0c-smoke, 0d, 0d-smoke, 5 or 6" >&2; exit 2 ;; esac
+case $STEP in 0d | 0d-smoke) PROMPTS=natural-prefix ;; 5 | 6) PROMPTS=run4 ;; *) PROMPTS=natural ;; esac
 # lmsysorg/sglang nightly-cu134-20261119-01497af, linux/amd64, pinned by the platform manifest's digest.
 IMG="lmsysorg/sglang@sha256:dfc0e3a74305101c059fb8d2ebe2d0e277d478fede7f229540ff314110a9b915"
 IMAGE_COMMIT=01497afbd4c6fba300435eb991a21b0839daeb73
@@ -61,6 +68,8 @@ B0_E2E_POOL=24576
 # Run 5's decode pool, a quarter of run 4's E2E pool.
 # After A and the smoke about 548 never-used slots remain, so B's and the fillers' allocations must take slots the window already freed.
 RUN5_DECODE_POOL=1024
+# Run 6's calibration sizes, smallest first, from the run 6 request (storage commit d7e95ef5).
+RUN6_POOLS="1536 2048 3072"
 E2E_S=$(( SETUP_S + 2 * (2 * UP_S + SMOKE_S) + 2 * E2E_WORK_S + 2 * IDLE_S + 2 * STOP_S + CHECK_S ))
 PERF_S=$(( SETUP_S + 2 * UP_S + SMOKE_S + PERF_WORK_S + IDLE_S + STOP_S + CHECK_S ))
 # The first cycle may start a pair that does not come up (Mooncake) before the one that does, and its first smoke request waits on kernel compiles.
@@ -152,7 +161,48 @@ cycle() {
   [ "$rc" = 3 ] && { step "cycle $name refused; stopping the run"; exit 2; }
   [ "$rc" = 0 ] || failed=$(( failed + 1 ))
 }
-if [ "$STEP" = 5 ]; then
+# b_fits CYCLE: whether the cycle's B came back whole (64 tokens, no error) with 64 decode cached tokens.
+b_fits() {
+  python3.12 - "$D/$1/run/b.json" <<'PY'
+import json, sys
+try:
+    b = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit(1)
+ids = b.get("output_ids") or b.get("logprob_ids") or []
+ok = len(ids) == 64 and b.get("cached_tokens") == 64 and not b.get("decode_error") and not b.get("prefill_error")
+sys.exit(0 if ok else 1)
+PY
+}
+if [ "$STEP" = 6 ]; then
+  pool=""
+  first=$FIRST_EXTRA_S
+  for p in $RUN6_POOLS; do
+    cycle "cal6-B-$p" B e2e-noref "$(( E2E_NOREF_S + first ))" "$E2E_WORK_S" "$p" actual mooncake "$PROMPTS"
+    first=0
+    if b_fits "cal6-B-$p"; then pool=$p; break; fi
+    step "calibration: B did not finish with 64 cached tokens at $p"
+  done
+  if [ -z "$pool" ]; then
+    echo "pool=none" > "$D/calibration.txt"
+    step "calibration: no size up to 3072 admitted B; stopping, as the request says"
+    exit 0
+  fi
+  echo "pool=$pool" > "$D/calibration.txt"
+  step "calibration: B finished with 64 cached tokens at $pool"
+  # Three rounds; B carries the round's reference, and the order alternates A B, B A, A B.
+  for r in 1 2 3; do
+    case $r in 2) order="B A" ;; *) order="A B" ;; esac
+    for a in $order; do
+      if [ "$a" = A ]; then
+        cycle "e2e6-A$r" A e2e-noref "$E2E_NOREF_S" "$E2E_WORK_S" "$pool" actual mooncake "$PROMPTS"
+      else
+        cycle "e2e6-B$r" B e2e "$E2E_S" "$E2E_WORK_S" "$pool" actual mooncake "$PROMPTS"
+      fi
+    done
+    step "round $r done"
+  done
+elif [ "$STEP" = 5 ]; then
   # Three rounds; A carries the round's reference, and the order alternates A B, B A, A B.
   for r in 1 2 3; do
     case $r in 2) order="B A" ;; *) order="A B" ;; esac
