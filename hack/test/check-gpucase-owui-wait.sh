@@ -4,14 +4,16 @@
 # WHY THIS EXISTS
 #
 # On 2026-12-07 the routing phase stopped under 30 s after creating its engines, so Open WebUI met engines still on
-# their first start, and its fixed 300 s wait stopped the phase; the first start had taken 468 s on the run before.
+# their first start, and its fixed 300 s wait stopped the phase.
+# On the run before, the first start had taken about 685 s from creating the engines to both Ready.
 #
 # WHAT IT REFUSES
 #
 #   - a wait that cannot cover a first start when the deadline allows one
-#   - a wait that eats the 1,380 s the phase needs after the engines are Ready
-#   - a wait shorter than the 300 s it used to be
-#   - an owui-eks.sh that does not use the computed wait, or that stops without saving the engines' Pods and events
+#   - a wait that eats the 1,380 s the phase needs after the engines are Ready, while more than 1,680 s are left
+#   - a wait shorter than the 300 s it used to be, which below 1,680 s left is taken from that 1,380 s
+#   - an owui-eks.sh that does not use the computed wait, that waits on a selector before its Pods exist, or that does
+#     not stop, with the engines' Pods and events saved, when the wait runs out
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -41,8 +43,17 @@ done
 
 grep -q 'wait_s=$(engine_wait "$(left)")' "$SRC" && ok "the wait is computed from the time left" ||
 	bad "owui-eks.sh does not compute its wait with engine_wait"
-grep -qF -- "-l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' --timeout=\"\${wait_s}s\"" "$SRC" &&
-	ok "the engines' wait uses it" || bad "the engines' wait does not use wait_s"
+grep -qF 'wait_end=$(($(date +%s) + wait_s))' "$SRC" &&
+	grep -qF -- '--for=condition=Ready pod -l "$ENGINES" --timeout="${rest}s"' "$SRC" &&
+	ok "the engines' wait uses it, less the time already spent" || bad "the engines' wait does not use wait_s"
+grep -qF 'get pod -l "$ENGINES" -o name' "$SRC" && ok "the Pods are waited for before kubectl wait -l, which fails at once on none" ||
+	bad "owui-eks.sh runs kubectl wait -l without waiting for the Pods to exist"
+# The block that runs when the wait runs out: its captures, then the stop, which must be there and must not be skippable.
+block="$(awk '/^if ! engines_ready; then$/ { inside = 1 } inside { print } inside && /^fi$/ { exit }' "$SRC")"
+[[ "$(printf '%s\n' "$block" | grep -c ' || true$')" == 3 ]] && ok "each capture keeps its own error" ||
+	bad "a capture can end the phase before its stop"
+printf '%s\n' "$block" | grep -qx '  stop "the routing cells'"'"' engines are not Ready within ${wait_s}s"' &&
+	ok "a wait that runs out stops the phase" || bad "a wait that runs out does not stop the phase"
 for f in engines-pods.txt engines-describe.txt engines-events.json; do
 	grep -q "\"\$OUT/$f\"" "$SRC" && ok "a timed-out wait saves $f" || bad "a timed-out wait does not save $f"
 done
