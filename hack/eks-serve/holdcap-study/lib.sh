@@ -86,7 +86,8 @@ fail_cell() {
 
 # failure_diagnostics keeps what the session's teardown would otherwise delete with the cluster: every namespace's
 # events, the nodes with their capacity type, zone and instance, and the engine Pods' logs.
-# On 2026-12-07 852-Off's engine Pod was on another GPU node than the earlier cells', and only serve-a's events were kept.
+# On 2026-12-07 852-Off's engine Pod was on another GPU node than the earlier cells', and the cluster-wide events and
+# node details that might say why were not kept.
 # The runner makes no AWS calls of its own, so each node's providerID is what names its instance here.
 # Every capture may fail on its own, and under set -e a failure would exit before stop records why the cell ended.
 failure_diagnostics() {
@@ -96,7 +97,7 @@ failure_diagnostics() {
     -L node.kubernetes.io/instance-type -L eks.amazonaws.com/nodegroup >"$dir/nodes.txt" 2>&1 || true
   k get nodes -o custom-columns=NAME:.metadata.name,PROVIDER:.spec.providerID,CREATED:.metadata.creationTimestamp \
     >>"$dir/nodes.txt" 2>&1 || true
-  : >"$dir/engine-logs.txt"
+  : >"$dir/engine-logs.txt" || true
   # Every engine Pod the label still lists, because the one that failed to come up need not be the only one.
   for pod in $(k -n "$SERVE_NS" get pod -l "app.kubernetes.io/instance=$SERVE_INFD" -o name 2>>"$dir/engine-logs.txt" || true); do
     { echo "=== $pod"; k -n "$SERVE_NS" logs "$pod" --all-containers --tail=300; } >>"$dir/engine-logs.txt" 2>&1 || true

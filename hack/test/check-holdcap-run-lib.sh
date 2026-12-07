@@ -233,11 +233,12 @@ run_set_arm() {
   )
 }
 
-# The stop quotes the wait set_arm applied, which on 2026-12-07 was 700 s while the message said WAIT_ENGINE's 1200 s.
+# The stop quotes set_arm's wait budget, which on 2026-12-07 was about 700 s while the message said WAIT_ENGINE's 1200 s.
 # 803 s before the cell's end leaves at most 3 s after the 800 s the rest of the cell needs, and the mode never arrives.
+# The budget is 1 to 3 s, not exactly 3, because the clock may tick between the test's date and set_arm's.
 read -r rc waited _ <<<"$(run_set_arm 803 Off 0)"
 if [[ "$rc" == 1 && "$waited" =~ ^[1-3]$ ]]; then
-  ok "set_arm reports the ${waited}s it waited, not WAIT_ENGINE's 1200s"
+  ok "set_arm reports its wait budget of ${waited}s, not WAIT_ENGINE's 1200s"
 else
   bad "set_arm with 803s left reported rc $rc and a wait of '$waited'"
 fi
@@ -255,8 +256,8 @@ else
 fi
 # The runner's stop must quote that wait; a grep, because the cell loop is not a function the check can call.
 run_sh="$(cat hack/eks-serve/holdcap-study/run.sh)"
-if [[ "$run_sh" == *'no fresh engine in mode $arm within ${ENGINE_WAIT}s'* && "$run_sh" != *'within ${WAIT_ENGINE}s'* ]]; then
-  ok "the cell's stop quotes the wait set_arm applied"
+if [[ "$run_sh" == *'no fresh engine in mode $arm within its wait budget of ${ENGINE_WAIT}s'* && "$run_sh" != *'within ${WAIT_ENGINE}s'* ]]; then
+  ok "the cell's stop quotes the wait budget set_arm applied"
 else
   bad "the cell's stop does not quote ENGINE_WAIT, or still quotes WAIT_ENGINE as the wait"
 fi
@@ -275,7 +276,7 @@ ready_line="$(grep -m1 'after the cell start' hack/eks-serve/holdcap-study/run.s
   CELL_BUDGET=1500 CELL_END=$((ready_at - 200 + 1500)) ENGINE_READY_AT=$ready_at name=852-Off E_POD=engine-2 E_NODE=node-b
   eval "$ready_line"
 )
-if [[ "$(grep -c . "$OUT/run.log")" == 1 ]] && grep -q "852-Off.*engine-2.*node-b.* 200 s after the cell start" "$OUT/run.log"; then
+if [[ "$(grep -c . "$OUT/run.log")" == 1 ]] && grep -q "852-Off.*engine-2.*node-b.* 200s after the cell start" "$OUT/run.log"; then
   ok "the cell logs its engine's readiness as 200 s after a cell start 200 s before it"
 else
   bad "the readiness line logged: $(cat "$OUT/run.log")"

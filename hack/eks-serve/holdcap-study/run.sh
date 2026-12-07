@@ -301,7 +301,8 @@ set_arm() {
   # the margin before the card's deadline.
   local budget=$((CELL_END - $(date +%s) - 800))
   ((budget > WAIT_ENGINE)) && budget=$WAIT_ENGINE
-  # The stop quotes this, not WAIT_ENGINE: on 2026-12-07 852-Off waited 700 s and its stop said 1200 s.
+  # The stop quotes this wait budget, not WAIT_ENGINE: on 2026-12-07 852-Off's was about 700 s and its stop said 1200 s.
+  # It is the budget, not the time spent: the poll's sleep and API calls can run a little past it.
   ENGINE_WAIT=$((budget > 0 ? budget : 0))
   ((budget > 0)) || return 1
   local deadline=$((SECONDS + budget)) line st
@@ -357,13 +358,13 @@ for seed in "${SEEDS[@]}"; do
 
     if ! set_arm "$arm" "$PREV_ENGINE_UID"; then
       if [[ -n "$ENGINE_WAIT" ]]; then
-        cell_failed "no fresh engine in mode $arm within ${ENGINE_WAIT}s (the wait this cell's budget left, capped at WAIT_ENGINE=${WAIT_ENGINE}s)"
+        cell_failed "no fresh engine in mode $arm within its wait budget of ${ENGINE_WAIT}s (what this cell's budget left, capped at WAIT_ENGINE=${WAIT_ENGINE}s)"
       fi
       cell_failed "could not ask for a fresh engine in mode $arm"
     fi
     read -r E_POD E_UID E_IP E_RESTARTS _ E_NODE <<<"$(engine_pods_json | live_one)"
     # Engine load time varied widely between the cells of 2026-12-07, and nothing recorded it per cell.
-    log "cell $name: engine $E_POD ready on $E_NODE $((ENGINE_READY_AT - (CELL_END - CELL_BUDGET))) s after the cell start (seen by a 10 s poll)"
+    log "cell $name: engine $E_POD ready on $E_NODE $((ENGINE_READY_AT - (CELL_END - CELL_BUDGET)))s after the cell start (when the readiness poll first saw it)"
     PREV_ENGINE_UID="$E_UID"
     modes=""
     for _ in $(seq 1 30); do
