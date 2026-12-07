@@ -168,6 +168,38 @@ var _ = Describe("the usage ledger", func() {
 		})
 	}
 
+	// An engine that sends its whole stream at once may declare its length, and that length counts the usage chunk.
+	// The caller who did not ask gets the stream without it, so a passed-on Content-Length promises bytes that never
+	// come, and the client reads an unexpected EOF.
+	// Mutation that turns this red: pass the upstream Content-Length through while the chunk is stripped.
+	It("does not pass on a Content-Length that counted the usage chunk it stripped", func() {
+		var stream strings.Builder
+		stream.WriteString(strings.Repeat(frame, 3))
+		fmt.Fprintf(&stream, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":3}}\n\n", prompt)
+		stream.WriteString("data: [DONE]\n\n")
+		gw := serve(nil, backend(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Content-Length", fmt.Sprint(stream.Len()))
+			_, _ = w.Write([]byte(stream.String()))
+		}))
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(streamBody))
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		client, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		Expect(string(client)).NotTo(ContainSubstring(`"usage"`))
+		Expect(strings.Count(string(client), frame)).To(Equal(3))
+		Expect(string(client)).To(HaveSuffix("data: [DONE]\n\n"))
+		if cl := resp.Header.Get("Content-Length"); cl != "" {
+			Expect(cl).To(Equal(fmt.Sprint(len(client))))
+		}
+		Expect(rows(1).InputTokens).To(BeNumerically("==", prompt))
+	})
+
 	It("passes the usage chunk to a caller who asked for it", func() {
 		gw := serve(nil, backend(vllmLike(2)))
 		body := strings.Replace(streamBody, `"stream":true`, `"stream":true,"stream_options":{"include_usage":true}`, 1)

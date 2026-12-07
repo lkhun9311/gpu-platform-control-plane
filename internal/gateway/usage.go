@@ -349,6 +349,7 @@ const maxHeldEvent = 64 << 10
 type usageStripWriter struct {
 	http.ResponseWriter
 	decided, sse bool
+	wroteHeader  bool
 	held         []byte
 	// passing is set when the current event outgrew maxHeldEvent, so it is written through to its end.
 	passing bool
@@ -358,7 +359,23 @@ type usageStripWriter struct {
 	cr bool
 }
 
+// WriteHeader drops the upstream's Content-Length, because that length counted the usage chunk this writer may take out.
+// Passed on, it would promise the client bytes that never come, and the client would read an unexpected EOF.
+// Without it the server frames the body itself, which costs a response that is not an event stream nothing it needs.
+// An informational 1xx header is not the final one, so it leaves the length to be dropped when the final one is sent.
+func (w *usageStripWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.Header().Del("Content-Length")
+		w.wroteHeader = code >= http.StatusOK
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
 func (w *usageStripWriter) Write(b []byte) (int, error) {
+	// A Write with no WriteHeader before it sends the header implicitly, so the length is dropped here as well.
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
 	if !w.decided {
 		i := bytes.IndexFunc(b, func(r rune) bool { return r != ' ' && r != '\t' && r != '\r' && r != '\n' })
 		if i < 0 {
