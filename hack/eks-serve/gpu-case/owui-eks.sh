@@ -99,8 +99,27 @@ EOF
 for e in qwen-a qwen-b; do
   k -n "$NS" patch inferencedeployment "$e" --type merge -p '{"spec":{"routing":{"policy":"PrefixAffinity"}}}' >>"$OUT/owui.log" 2>&1 || stop "policy on $e"
 done
-k -n "$NS" wait --for=condition=Ready pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' --timeout=300s >>"$OUT/owui.log" 2>&1 ||
-  stop "the routing cells' engines are not Ready"
+# The engines are warm only when the routing cells ran; on 2026-12-07 routing stopped under 30 s after creating them, and a
+# 300 s wait ended this phase during their first start, which took 468 s on the run before.
+# So the wait allows a first start, up to the routing runner's own 1,500 s, but leaves what follows it:
+# 300 s for Open WebUI, 900 s for the killed engines to come back and the 180 s hold, 1,380 s in all.
+# DEADLINE already excludes the phases after this one, so a longer wait here takes nothing from them.
+# engine_wait LEFT: seconds to wait for the engines, given LEFT seconds to the deadline.
+engine_wait() {
+  local w=$(($1 - 1380))
+  ((w > 1500)) && w=1500
+  ((w < 300)) && w=300
+  echo "$w"
+}
+wait_s=$(engine_wait "$(left)")
+log "waiting up to ${wait_s}s for the routing cells' engines"
+if ! k -n "$NS" wait --for=condition=Ready pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' --timeout="${wait_s}s" >>"$OUT/owui.log" 2>&1; then
+  # Each capture keeps its own error, and none may skip the stop.
+  k -n "$NS" get pod -o wide >"$OUT/engines-pods.txt" 2>&1 || true
+  k -n "$NS" describe pod >"$OUT/engines-describe.txt" 2>&1 || true
+  k -n "$NS" get events -o json >"$OUT/engines-events.json" 2>&1 || true
+  stop "the routing cells' engines are not Ready within ${wait_s}s"
+fi
 k -n "$UI_NS" wait --for=condition=Ready pod/open-webui --timeout="$(($(left) > 660 ? 300 : 60))s" >>"$OUT/owui.log" 2>&1 || stop "Open WebUI not Ready"
 k -n "$SYS" port-forward svc/gateway "$GW_PORT:8080" >>"$OUT/owui.log" 2>&1 & PF+=($!)
 k -n "$SYS" port-forward deploy/gateway "$METRICS_PORT:8081" >>"$OUT/owui.log" 2>&1 & PF+=($!)
