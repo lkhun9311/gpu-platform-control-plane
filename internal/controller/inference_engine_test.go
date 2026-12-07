@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/engineargs"
@@ -322,7 +323,7 @@ func TestRenderedEngineAnnotationIsWhatTheContainerRuns(t *testing.T) {
 		"async-on":     experimentalInfD(platformv1.AsyncSchedulingEnabled),
 	} {
 		dep := &appsv1.Deployment{}
-		if !mutateEngineDeployment(infd, dep) {
+		if !mutateEngineDeployment(infd, dep, "") {
 			t.Fatalf("%s has no rendering", name)
 		}
 		raw, ok := dep.Spec.Template.Annotations[renderedEngineAnnotation]
@@ -407,7 +408,7 @@ func TestPodArgsAreTheSharedRendererOutput(t *testing.T) {
 		infd.Spec.Image = platformv1.VLLMV0320Image
 		infd.Spec.Engine.VLLM.Experimental.Release = platformv1.VLLMReleaseV0320
 		dep := &appsv1.Deployment{}
-		if !mutateEngineDeployment(infd, dep) {
+		if !mutateEngineDeployment(infd, dep, "") {
 			t.Fatalf("async %s rendered nothing", async)
 		}
 		profile, err := engineargs.ProfileArgs(platformv1.VLLMReleaseV0320, async == platformv1.AsyncSchedulingEnabled)
@@ -420,6 +421,59 @@ func TestPodArgsAreTheSharedRendererOutput(t *testing.T) {
 		})
 		if got := dep.Spec.Template.Spec.Containers[0].Args; !slices.Equal(got, want) {
 			t.Fatalf("async %s: Pod args %v, the shared renderer gives %v", async, got, want)
+		}
+	}
+}
+
+// The default must stay the per-Pod emptyDir every registered study measured with.
+// With a directory, each namespace gets its own hostPath, so one tenant's engines never read weights another tenant's engines wrote.
+func TestEngineWeightCacheVolume(t *testing.T) {
+	cache := func(ns, dir string) corev1.Volume {
+		infd := engineInfD("")
+		infd.Namespace = ns
+		dep := &appsv1.Deployment{}
+		if !mutateEngineDeployment(infd, dep, dir) {
+			t.Fatalf("%s rendered nothing", ns)
+		}
+		for _, v := range dep.Spec.Template.Spec.Volumes {
+			if v.Name == "hf-cache" {
+				return v
+			}
+		}
+		t.Fatalf("%s has no hf-cache volume", ns)
+		return corev1.Volume{}
+	}
+
+	if v := cache("serve-a", ""); v.EmptyDir == nil || v.HostPath != nil {
+		t.Fatalf("default cache %+v, want an emptyDir and no hostPath", v.VolumeSource)
+	}
+	a, b := cache("serve-a", "/var/lib/gpuaas/hf-cache"), cache("serve-b", "/var/lib/gpuaas/hf-cache")
+	for ns, v := range map[string]corev1.Volume{"serve-a": a, "serve-b": b} {
+		if v.HostPath == nil || v.EmptyDir != nil {
+			t.Fatalf("%s cache %+v, want only a hostPath", ns, v.VolumeSource)
+		}
+		if want := "/var/lib/gpuaas/hf-cache/" + ns; v.HostPath.Path != want {
+			t.Fatalf("%s cache path %q, want %q", ns, v.HostPath.Path, want)
+		}
+		if v.HostPath.Type == nil || *v.HostPath.Type != corev1.HostPathDirectoryOrCreate {
+			t.Fatalf("%s cache type %v, want DirectoryOrCreate so the first engine on a node can create it", ns, v.HostPath.Type)
+		}
+	}
+}
+
+// A hostPath reaches the node's own files, so the flag accepts only a directory below the platform's own root.
+func TestValidateEngineWeightCacheDir(t *testing.T) {
+	for _, dir := range []string{"", "/var/lib/gpuaas/hf-cache", "/var/lib/gpuaas/a/b"} {
+		if err := ValidateEngineWeightCacheDir(dir); err != nil {
+			t.Errorf("%q refused: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{
+		"/", "/var/lib", "/var/lib/gpuaas", "/var/lib/gpuaas/", "/var/lib/kubelet/hf", "/var/lib/gpuaas-other/hf",
+		"/var/lib/gpuaas/../kubelet", "/var/lib/gpuaas/./hf", "var/lib/gpuaas/hf", "/etc/gpuaas/hf",
+	} {
+		if err := ValidateEngineWeightCacheDir(dir); err == nil {
+			t.Errorf("%q accepted", dir)
 		}
 	}
 }

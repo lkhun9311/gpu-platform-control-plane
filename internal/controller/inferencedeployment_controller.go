@@ -70,6 +70,10 @@ type InferenceDeploymentReconciler struct {
 	// It needs KServe's CRDs on the cluster, so it is off unless the manager is started with --enable-kserve-backend.
 	KServeEnabled bool
 
+	// EngineWeightCacheDir is the node directory under which engines keep downloaded weights across Pod replacements.
+	// Empty keeps the per-Pod emptyDir, which is what every registered study measured with; --engine-weight-cache-dir sets it.
+	EngineWeightCacheDir string
+
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
 	Signals EngineSignalReader
 
@@ -370,7 +374,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 
 	if infd.Spec.Engine != nil {
 		// The CRD admits only combinations with a rendering, so this is a code defect, and a panic is what a test sees.
-		if !mutateEngineDeployment(infd, dep) {
+		if !mutateEngineDeployment(infd, dep, r.EngineWeightCacheDir) {
 			panic(fmt.Sprintf("vLLM profile %q passed the CRD validation and has no rendering", infd.Spec.Engine.VLLM.Profile))
 		}
 		applyDrain(infd, dep)

@@ -2,6 +2,8 @@ package controller
 
 import (
 	"encoding/json"
+	"fmt"
+	"path"
 	"strconv"
 	"strings"
 
@@ -151,7 +153,8 @@ func admissionLabel(infd *platformv1.InferenceDeployment) string {
 
 // mutateEngineDeployment renders the pinned engine onto the Deployment.
 // It returns false for a combination with no rendering, which the CRD's enums and CEL rules make unreachable and the parity tests keep so.
-func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) bool {
+// weightCacheDir is the node directory under which each namespace's engines share their downloaded weights, or empty for a cache that dies with the Pod.
+func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, weightCacheDir string) bool {
 	p, ok := engineProfile(infd)
 	if !ok {
 		return false
@@ -194,7 +197,7 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	dep.Spec.Template.Spec.Volumes = []corev1.Volume{
 		// The engine's ring buffer needs more than a container's default 64 MiB /dev/shm.
 		{Name: "dshm", EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &shm}},
-		{Name: "hf-cache", EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		engineWeightCache(infd.Namespace, weightCacheDir),
 	}
 	// Matches the taint infra/aws/cluster/eks.tf puts on the GPU node groups.
 	dep.Spec.Template.Spec.Tolerations = []corev1.Toleration{{
@@ -212,6 +215,41 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	}}
 	return true
 }
+
+// engineWeightCache is the volume the engine downloads weights into.
+// By default it is an emptyDir, so every replaced Pod downloads the model again.
+// On 2026-12-07 that download took 372 s instead of 38 s and cost a study cell.
+// With a directory set, it is a hostPath one level per namespace, so a replaced Pod on the same node reads what an earlier one downloaded.
+// The namespace level keeps one tenant's engines from reading files another tenant's engines wrote.
+func engineWeightCache(namespace, dir string) corev1.Volume {
+	if dir == "" {
+		return corev1.Volume{Name: "hf-cache", EmptyDir: &corev1.EmptyDirVolumeSource{}}
+	}
+	kind := corev1.HostPathDirectoryOrCreate
+	return corev1.Volume{Name: "hf-cache", HostPath: &corev1.HostPathVolumeSource{
+		Path: path.Join(dir, namespace), Type: &kind,
+	}}
+}
+
+// ValidateEngineWeightCacheDir refuses a cache directory the operator should not hand to hostPath.
+// A relative path has no meaning on the node.
+// The root or a system directory such as /var/lib/kubelet would expose the node's own files to every engine.
+// So only a directory below /var/lib/gpuaas, which nothing else on the node owns, is accepted.
+func ValidateEngineWeightCacheDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if !path.IsAbs(dir) || path.Clean(dir) != dir {
+		return fmt.Errorf("engine weight cache dir %q must be an absolute, clean path", dir)
+	}
+	if !strings.HasPrefix(dir, engineWeightCacheRoot+"/") {
+		return fmt.Errorf("engine weight cache dir %q must be below %s, such as %s/hf-cache", dir, engineWeightCacheRoot, engineWeightCacheRoot)
+	}
+	return nil
+}
+
+// engineWeightCacheRoot is the node directory this platform owns for engine caches.
+const engineWeightCacheRoot = "/var/lib/gpuaas"
 
 // clearEngineResidue removes what mutateEngineDeployment set, when a Deployment it rendered goes back to the generic container.
 // Only a template carrying the annotation is touched, so a legacy Deployment keeps whatever else manages it.

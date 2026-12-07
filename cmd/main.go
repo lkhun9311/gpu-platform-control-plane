@@ -98,6 +98,11 @@ func main() {
 	flag.BoolVar(&enableKServeBackend, "enable-kserve-backend", false,
 		"Render InferenceDeployments with spec.backend KServe as KServe InferenceServices. "+
 			"Needs KServe's CRDs on the cluster (docs/18_KSERVE_BACKEND.md pins the version); without the flag such deployments report KServeBackendDisabled.")
+	var engineWeightCacheDir string
+	flag.StringVar(&engineWeightCacheDir, "engine-weight-cache-dir", "",
+		"Keep vLLM engines' downloaded weights in a hostPath directory per namespace below this node path, such as "+
+			"/var/lib/gpuaas/hf-cache, so a replaced engine Pod on the same node does not download the model again. "+
+			"Empty keeps a per-Pod emptyDir. A hostPath volume is refused by Pod Security baseline, so leave it empty for namespaces that enforce it.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -105,6 +110,11 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	if err := controller.ValidateEngineWeightCacheDir(engineWeightCacheDir); err != nil {
+		setupLog.Error(err, "Refusing --engine-weight-cache-dir")
+		os.Exit(1)
+	}
 
 	// Off unless OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set (issue #717).
 	shutdownTracing, err := tracing.Setup(context.Background(), "gpu-platform-operator", os.Getenv)
@@ -272,6 +282,8 @@ func main() {
 		Scheme:        mgr.GetScheme(),
 		APIReader:     mgr.GetAPIReader(),
 		KServeEnabled: enableKServeBackend,
+
+		EngineWeightCacheDir: engineWeightCacheDir,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "inferencedeployment")
 		os.Exit(1)
