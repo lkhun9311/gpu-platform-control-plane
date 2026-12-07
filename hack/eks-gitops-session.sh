@@ -1581,7 +1581,8 @@ if [[ -n "${billing_left// /}" ]]; then
   bad "something that charges is still alive: $billing_left"
 fi
 if [[ -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
-  ok "nothing that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system"
+  # The census is region-wide, so this claims only this session's resources; another session's gpu-kit run is logged above.
+  ok "nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system"
 fi
 
 # Disarmed only on a VERIFIED teardown, never on an attempted one -- and "verified" is a fact about the
@@ -1605,7 +1606,7 @@ if [[ -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
     bad "could not remove the session lease $(lease_name "$LEASE_KEY"); the next session refuses until it is gone"
   fi
   if disarm; then
-    log "kill switch disarmed: destroy returned zero, every residue query was answered, and all were empty"
+    log "kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources"
   else
     log "kill switch NOT disarmed: a watchdog process survived; see the failure above"
   fi
