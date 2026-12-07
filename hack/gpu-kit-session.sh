@@ -21,23 +21,26 @@
 #
 # THE CLOCK.
 # Every deadline counts from EC2's LaunchTime, which the session writes to the run's S3 prefix for the instance to read.
+# The kit's own time is the type's: 4,500 s on the one-GPU types and 3,300 s on g5.12xlarge, whose cost cap a longer kit would break.
 #   bring-up: boot, the GPU preflight, uv and Python                 300 s
-#   the kit's run.sh (the requester budgets about 2,700 s)           3,300 s
-#   so the kit ends by 300 + 3,300                                 = 3,600 s
-#   evidence upload                                                    60 s -> 3,660
-# The launch carries the sweeper's study-deadline tag at the request plus 3,660 s, rewritten to LaunchTime plus 3,690 s once LaunchTime is known.
-# The instance shuts itself down at 3,720 s, and the termination is to be confirmed by 4,020 s, the sweeper's five-minute period after its tag plus 30 s.
+#   the kit's run.sh                                               4,500 s (g5.12xlarge 3,300 s)
+#   so the kit ends by 300 + 4,500                                 = 4,800 s (3,600 s)
+#   evidence upload                                                    60 s -> 4,860 (3,660)
+# The launch carries the sweeper's study-deadline tag at the request plus the evidence deadline, rewritten to LaunchTime plus 30 s more once LaunchTime is known.
+# The instance shuts itself down 60 s after the evidence deadline, 4,920 s (3,720 s).
+# The termination is to be confirmed by 5,220 s (4,020 s), the sweeper's five-minute period after its tag plus 30 s.
+# By run 4's measured phases sglang#51541 run 5 (2026-12-07) needs about 3,550 s of kit time, so 3,300 s would cut its third round.
 #
 # THE COST.
-# The worst case bills to the termination deadline, 4,020 s.
+# The worst case bills to the termination deadline.
 # It assumes EC2 confirms the termination by then; one that is not confirmed is reported as such, and billing past it is not bounded here.
-# Ten minutes past it would still cost $0.9860 on g5.2xlarge, under $1.00, but $4.5537 on g5.12xlarge, over its $4.00.
-# Each type has its own Spot cap and its own cost cap, and every type adds $0.0683/h for 120 GB gp3 with 500 MiB/s and 6,000 IOPS and a public IPv4.
-#   g5.xlarge:   the $0.70/h cap is $0.7683/h all in, and $0.8579, under $1.00.
-#   g5.2xlarge:  the $0.80/h cap is $0.8683/h all in, and $0.9696, under $1.00.
-#   g5.12xlarge: the $3.48/h cap is $3.5483/h all in, and $3.9623, under $4.00.
-# Any cap of $0.8272/h or more would put a one-GPU type at $1.00 or more, and any cap of $3.5138/h or more would put g5.12xlarge at $4.00 or more.
-# On-Demand g5.12xlarge ($6.97442/h in Seoul on 2026-11-21) would be $7.8644, so the session buys Spot only.
+# Ten minutes past it would still cost $1.4214 on g5.2xlarge, under $1.50, but $4.5676 on g5.12xlarge, over its $4.00.
+# Each type has its own Spot cap and its own cost cap, and every type adds $0.0792/h for 200 GB gp3 with 500 MiB/s and 6,000 IOPS and a public IPv4.
+#   g5.xlarge:   the $0.70/h cap is $0.7792/h all in, and $1.1298 at 5,220 s, under $1.50.
+#   g5.2xlarge:  the $0.80/h cap is $0.8792/h all in, and $1.2748 at 5,220 s, under $1.50.
+#   g5.12xlarge: the $3.48/h cap is $3.5592/h all in, and $3.9744 at 4,020 s, under $4.00.
+# Any cap of $0.9553/h or more would put a one-GPU type at $1.50 or more, and any cap of $3.5029/h or more would put g5.12xlarge at $4.00 or more.
+# On-Demand g5.12xlarge ($6.97442/h in Seoul on 2026-11-21) would be $7.8765, so the session buys Spot only.
 # The script refuses to run if any listed type's constants stop giving a worst case under that type's cost cap.
 #
 # NOTHING HERE IS A DEFAULT A CALLER CAN MOVE: a caller who sets one of the constants' names is refused rather than ignored.
@@ -46,28 +49,31 @@ cd "$(dirname "$0")/.." || exit 1
 
 REGION=ap-northeast-2
 INSTANCE_TYPE_FIXED=${INSTANCE_TYPE:-g5.xlarge}
-# type_rates TYPE: the type's Spot cap, its all-in rate (the cap plus EBS_IP_RATE), its vCPUs, its A10G count and its cost cap in USD.
+# type_rates TYPE: the type's Spot cap, its all-in rate (the cap plus EBS_IP_RATE), its vCPUs, its A10G count, its cost cap in USD and its kit seconds.
 # A type not listed gives nothing.
 # g5.xlarge Spot was $0.61-0.63/h in ap-northeast-2 on 2026-11-19, and g5.2xlarge $0.68-0.71/h the same evening.
 # g5.12xlarge Spot was $3.27-3.29/h in 2c and $3.45-3.48/h in 2a and 2d on 2026-11-19 to 21.
 # A zone above the cap is not used.
 type_rates() {
   case "$1" in
-    g5.xlarge) echo "0.70 0.7683 4 1 1.00" ;;
-    g5.2xlarge) echo "0.80 0.8683 8 1 1.00" ;;
-    g5.12xlarge) echo "3.48 3.5483 48 4 4.00" ;;
+    g5.xlarge) echo "0.70 0.7792 4 1 1.50 4500" ;;
+    g5.2xlarge) echo "0.80 0.8792 8 1 1.50 4500" ;;
+    g5.12xlarge) echo "3.48 3.5592 48 4 4.00 3300" ;;
   esac
 }
+# termination_s KIT_S: the termination deadline from LaunchTime for a kit of KIT_S seconds, the same sum TERMINATION_S below makes for this run's type.
+termination_s() { echo $(( BRINGUP_S + $1 + EVIDENCE_UPLOAD_S + 30 + 330 )); }
 TYPES_LISTED="g5.xlarge g5.2xlarge g5.12xlarge"
 # The Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016 that the earlier A10G sessions used.
 AMI_ID_FIXED=ami-097edab977037f65f
 AMI_NAME_FIXED="Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016"
-# The AMI's root snapshot is 75 GB, and the kit adds a vLLM clone, a venv, uv's cache and 15.8 GiB of weights.
-VOLUME_GB=120
+# The AMI's root snapshot is 75 GB with about 50 GB used, and a kit adds clones, venvs, caches, weights and sometimes a container image.
+# At 120 GB sglang#51541 run 5's first attempt (2026-12-07) ran out of space extracting its image after a 16 GiB swap file; runs 3 and 4 had 200 GB.
+VOLUME_GB=200
 EBS_THROUGHPUT_MIBPS=500
 EBS_IOPS=6000
-# 120 GB gp3 and a public IPv4 ($0.0214/h, at the per-GB rate the llm-d session used), plus the provisioned throughput and IOPS ($0.0468/h).
-EBS_IP_RATE=0.0683
+# 200 GB gp3 and a public IPv4 ($0.0324/h, at the per-GB rate the llm-d session used), plus the provisioned throughput and IOPS ($0.0468/h), rounded up.
+EBS_IP_RATE=0.0792
 # No type's own cost cap may exceed this, the largest cap a run of this session has been approved for (g5.12xlarge, 2026-11-21).
 COST_CAP_CEILING_USD=4.00
 # uv and the Python it installs, pinned; the tarball's sha256 is the one its release publishes.
@@ -79,7 +85,9 @@ MIN_FREE_GB=60
 STACK=gpukit
 PURPOSE=gpu-kit-runner
 BRINGUP_S=300
-KIT_S=3300
+# An unlisted type has no kit seconds; 3,300 keeps the arithmetic below defined until the type check refuses it.
+read -r _ _ _ _ _ KIT_S <<<"$(type_rates "$INSTANCE_TYPE_FIXED")"
+KIT_S=${KIT_S:-3300}
 EVIDENCE_UPLOAD_S=60
 HARNESS_END_S=$(( BRINGUP_S + KIT_S ))
 EVIDENCE_S=$(( HARNESS_END_S + EVIDENCE_UPLOAD_S ))
@@ -101,11 +109,12 @@ fail() { echo "SESSION REFUSED: $*" | { if [ -d "$OUT" ]; then tee -a "$OUT/sess
 spot_say() { say "$@"; }
 spot_fail() { fail "$@"; }
 
-worst_usd() { python3 -c 'import sys; print(f"{float(sys.argv[1]) / 3600 * float(sys.argv[2]):.4f}")' "$TERMINATION_S" "$1"; }
-# under_cap ALL_IN COST_CAP: whether the worst case at ALL_IN $/h is under COST_CAP, and COST_CAP is not above the ceiling.
+# worst_usd ALL_IN [TERMINATION]: the worst case at ALL_IN $/h, to this run's termination deadline unless another type's is given.
+worst_usd() { python3 -c 'import sys; print(f"{float(sys.argv[1]) / 3600 * float(sys.argv[2]):.4f}")' "${2:-$TERMINATION_S}" "$1"; }
+# under_cap ALL_IN COST_CAP TERMINATION: whether the worst case at ALL_IN $/h is under COST_CAP, and COST_CAP is not above the ceiling.
 under_cap() {
   python3 -c 'import sys; t, r, c, top = map(float, sys.argv[1:]); sys.exit(0 if t / 3600 * r < c <= top else 1)' \
-    "$TERMINATION_S" "$1" "$2" "$COST_CAP_CEILING_USD"
+    "$3" "$1" "$2" "$COST_CAP_CEILING_USD"
 }
 
 # render_user_data FILE BUCKET RUN_ID INPUTS_SHA COMMIT RUN_NONCE: the instance's script, from the constants above.
@@ -262,11 +271,13 @@ for v in MAX_SPOT_PRICE HARD_STOP_SECONDS AMI_ID VOLUME KIT_SECONDS PURCHASE; do
 done
 # Every listed type is held under the cap, whichever one this run buys, so no type sits in the table unchecked.
 for t in $TYPES_LISTED; do
-  read -r cap all_in _ gpus cost_cap <<<"$(type_rates "$t")"
-  [ -n "${cost_cap:-}" ] || fail "the listed type $t has no rates"
+  read -r cap all_in _ gpus cost_cap kit_s <<<"$(type_rates "$t")"
+  [ -n "${kit_s:-}" ] || fail "the listed type $t has no rates"
   [[ $gpus =~ ^[1-8]$ ]] || fail "the listed type $t has GPU count '$gpus'"
-  under_cap "$all_in" "$cost_cap" ||
-    fail "the $t worst case, $TERMINATION_S s at \$$all_in/h, is \$$(worst_usd "$all_in"), not under \$$cost_cap, or that cap is over \$$COST_CAP_CEILING_USD"
+  [[ $kit_s =~ ^[1-9][0-9]{2,4}$ ]] || fail "the listed type $t has kit seconds '$kit_s'"
+  term=$(termination_s "$kit_s")
+  under_cap "$all_in" "$cost_cap" "$term" ||
+    fail "the $t worst case, $term s at \$$all_in/h, is \$$(worst_usd "$all_in" "$term"), not under \$$cost_cap, or that cap is over \$$COST_CAP_CEILING_USD"
   [ "$(python3 -c 'import sys; print(round(float(sys.argv[1]) + float(sys.argv[2]), 6))' "$cap" "$EBS_IP_RATE")" = "$all_in" ] ||
     fail "the $t all-in rate $all_in is not its Spot cap $cap plus EBS_IP_RATE $EBS_IP_RATE"
 done
@@ -296,7 +307,7 @@ if [ -n "${KIT_ENV:-}" ]; then
     KIT_ENV_WORDS="$KIT_ENV_WORDS$name='$value' "
   done
 fi
-read -r MAX_PRICE_FIXED SPOT_ALL_IN_RATE TYPE_VCPUS TYPE_GPUS COST_CAP_USD <<<"$(type_rates "$INSTANCE_TYPE_FIXED")"
+read -r MAX_PRICE_FIXED SPOT_ALL_IN_RATE TYPE_VCPUS TYPE_GPUS COST_CAP_USD _ <<<"$(type_rates "$INSTANCE_TYPE_FIXED")"
 [ -n "${COST_CAP_USD:-}" ] || fail "INSTANCE_TYPE '$INSTANCE_TYPE_FIXED' has no rates"
 if [ "${1:-}" = --print-schedule ]; then
   echo "instance_type=$INSTANCE_TYPE_FIXED harness_end_s=$HARNESS_END_S evidence_s=$EVIDENCE_S stop_s=$STOP_FROM_LAUNCH_S termination_s=$TERMINATION_S worst_case_usd=$(worst_usd "$SPOT_ALL_IN_RATE")"
