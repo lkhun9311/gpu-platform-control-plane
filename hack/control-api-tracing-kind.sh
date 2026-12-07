@@ -53,8 +53,13 @@ log() { echo "$(now) $*" | tee -a "$LOG"; }
 die() {
   log "ABORT: $*"
   if [ "$CREATED" = 1 ]; then
-    { k -n "$CNS" logs deploy/control-api --tail=300; k -n "$SYS" logs deploy/gateway --tail=100; k get pods -A -o wide; } \
-      >"$OUT/failure-cluster.txt" 2>&1
+    { k -n "$CNS" logs deploy/control-api --tail=300; k -n "$SYS" logs deploy/gateway --tail=100; k get pods -A -o wide;
+      k -n tracing logs deploy/otel-collector --tail=100; } >"$OUT/failure-cluster.txt" 2>&1
+    # What Jaeger held when the expected span was missing, so a miss can be told from an export that never happened.
+    { jaeger /api/services; echo; jaeger "/api/traces?service=control-api&limit=20" | python3 -c '
+import json, sys
+for t in json.load(sys.stdin)["data"]:
+    print(t["traceID"], sorted({s["operationName"] for s in t["spans"]}))'; } >"$OUT/failure-jaeger.txt" 2>&1
   fi
   exit 1
 }
