@@ -92,3 +92,25 @@ targetRules = ["curl-auth-header"]
 regexes = [
   '''^(premium-key|standard-key|gate-probe-not-a-real-key|runbook-probe-not-a-real-key)$''',
 ]
+
+[[rules]]
+# The EKS runbook seeds a gateway API key of this form, and the default rules do not recognise it.
+# Five distributed-restart archives committed one before this rule existed; it is here so the next one fails the scan.
+id = "gpuaas-runbook-gateway-key"
+description = "a gateway API key seeded by hack/eks-gitops-runbook.sh"
+regex = '''runbook-[0-9a-f]{24}'''
+keywords = ["runbook-"]
+
+[[allowlists]]
+# The five dead keys, each from a session whose cluster was destroyed.
+# Matched by exact path, not commit, because merge commits carry the same files under other SHAs.
+# The files were removed and the paths are gitignored; rewriting public history would not unpublish them.
+description = "the dead runbook keys in five removed distributed-restart archive files"
+targetRules = ["gpuaas-runbook-gateway-key"]
+paths = [
+  '''^hack/distributed-restart-eks/2026-11-02-smoke/session/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-04-full/session/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-05-retarget/session/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-06-corelimit/session/runbook-seed-key/seeded-key\.txt$''',
+]

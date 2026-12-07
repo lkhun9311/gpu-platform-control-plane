@@ -151,7 +151,8 @@ if [[ -z "$EGRESS_CIDR" ]]; then
   [[ -n "$ip" ]] || die "could not determine this machine's public address; set EGRESS_CIDR"
   EGRESS_CIDR="$ip/32"
 fi
-log "API endpoint will admit $EGRESS_CIDR only"
+# The address itself stays out of the log, because session logs are committed as evidence and this one is the operator's.
+log "API endpoint will admit this machine's address only (/32)"
 
 # The session installs no tools, so the ones that ran are part of the record: a rehearsal on other versions
 # rehearses a different script, which is how a kubectl wait cost a paid run before.
