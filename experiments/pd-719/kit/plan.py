@@ -404,6 +404,13 @@ class Session:
                             rec.setdefault("skipped", []).append(f"{arm} at {rate}: no time")
                             continue
                         self.cell(g, arm, b, rate, seed)
+                if name != "AGG" and self.a.mode == "gpu":
+                    # The log is read again after the cells, since a table UCX first printed during the load is not in the gate's verdict.
+                    after = engines.transport_guard(g.logs("consumer")[0])
+                    self.save(f"transport-guard-{name}-after", after)
+                    rec.setdefault("transport_guard_after", {})[name] = after
+                    if after["word"] != "CUDA_IPC":
+                        return self.end(f"{name}: transport guard after the cells {after['word']} {after.get('transports', [])}")
             finally:
                 g.stop()
         return self.end(None)

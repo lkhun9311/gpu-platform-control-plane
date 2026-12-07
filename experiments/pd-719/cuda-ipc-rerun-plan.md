@@ -23,6 +23,7 @@ Read from the bundled UCX source (v1.23.0, the version in `nixl_cu13` 1.5.2) and
 - Aggregated engines are unchanged, and so is everything else: vLLM 0.34.0, NIXL 1.5.2, the model, flags, W2, rates, SLO, seeds and the registration.
 - **Guard:** after each P/D group's correctness gate, `engines.transport_guard` reads the consumer log's GPU-to-GPU read tables; unless every row is `cuda_ipc`, the session records no P/D cell and stops.
   The guard's verdict, the transports seen and CUDA's own peer-access matrix go to `transport-guard-<group>.json`.
+  The consumer log is read again after the group's cells, `transport-guard-<group>-after.json`, and a table first printed under load that is not all `cuda_ipc` stops the session there and voids that group's cells.
   A P/D group that does not start or fails its gate also stops the session, with the guard run on the failed gate's log, since nothing would be left to pair the AGG cells with.
 - The session wait logs every state probe with the CLI's error and stops after nine unreadable probes in a row, since the 12-02 seed 2 wait missed a Spot reclaim with the probe's errors discarded.
 

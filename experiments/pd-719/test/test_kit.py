@@ -313,7 +313,7 @@ class TransportGuard(unittest.TestCase):
 class GuardStopsTheSession(unittest.TestCase):
     """In a GPU session a P/D group that is refused in any way ends the session before any cell, AGG ones included."""
 
-    def run_seed2(self, gate_word="PASSED", guard_word="CUDA_IPC", starts=True):
+    def run_seed2(self, gate_word="PASSED", guard_word="CUDA_IPC", starts=True, after_word="CUDA_IPC"):
         import types
         import plan as P
         calls = []
@@ -323,6 +323,9 @@ class GuardStopsTheSession(unittest.TestCase):
 
             def stop(self):
                 calls.append("stop")
+
+            def logs(self, role):
+                return [f"engine-{role}.log"]
 
         class S(P.Session):
             def __init__(self):
@@ -353,13 +356,18 @@ class GuardStopsTheSession(unittest.TestCase):
             def cell(self, g, arm, block, rate, seed):
                 calls.append(f"cell {arm}")
 
+            def save(self, name, obj):
+                pass
+
             def end(self, why):
                 calls.append(f"end {why}")
                 return 0 if why is None else 3
 
-        orig = P.topology
+        orig, orig_guard = P.topology, P.engines.transport_guard
         P.topology = lambda out: "stub"
+        P.engines.transport_guard = lambda path: calls.append("guard after") or {"word": after_word}
         self.addCleanup(setattr, P, "topology", orig)
+        self.addCleanup(setattr, P.engines, "transport_guard", orig_guard)
         return S().main(), calls
 
     def test_a_tcp_guard_ends_the_session_before_any_cell(self):
@@ -384,6 +392,13 @@ class GuardStopsTheSession(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("cell PD11", calls)
         self.assertIn("cell AGG2", calls)
+        self.assertEqual(calls.count("guard after"), 2)
+
+    def test_a_table_first_printed_during_the_cells_ends_the_session_after_them(self):
+        rc, calls = self.run_seed2(after_word="NOT CUDA_IPC")
+        self.assertEqual(rc, 3)
+        self.assertIn("cell PD11", calls)
+        self.assertFalse([c for c in calls if c.startswith("group PD31") or c == "cell AGG2"], calls)
 
 
 class Workloads(unittest.TestCase):
