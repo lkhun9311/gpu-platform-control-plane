@@ -46,6 +46,17 @@ declare -A ORDER=(
 )
 # A cell: two engine starts, 600 s of replay, the idle waits and the export; the registration's 1,500 s.
 CELL_BUDGET=1500
+# What a cell keeps after its fresh engines are up: the replay, the idle waits and the export.
+# fresh_pods gives the engines whatever is left of the cell beyond this, capped by WAIT_ENGINE.
+CELL_AFTER_FRESH=900
+FRESH_BUDGET=$((CELL_BUDGET - CELL_AFTER_FRESH))
+((FRESH_BUDGET > WAIT_ENGINE)) && FRESH_BUDGET=$WAIT_ENGINE
+# A first-start weight download over half the fresh budget stops the study before its first cell.
+# Every cell re-downloads the weights (the engines' hf-cache is an emptyDir).
+# On 2026-12-07 the time outside the download, from the cell's start to vLLM serving, was 116 and 131 s.
+# Half the budget leaves room for that and for the download being slower in a cell than it was at the first start.
+# On 2026-12-06 the downloads took 37 to 39 s, and on 2026-12-07 360 to 372 s, after which a cell missed its 600 s.
+DOWNLOAD_LIMIT=$((FRESH_BUDGET / 2))
 # A subset names only registered blocks and arms, so a typo cannot silently run nothing.
 for c in ${PREFIX_CELLS:-}; do
   [[ " ${BLOCKS[*]} " == *" ${c%%:*} "* && " ${ORDER[${c%%:*}]:-} " == *" ${c#*:} "* ]] ||
@@ -99,6 +110,8 @@ engine_load() {
   # Piped into the parser with `|| echo -`, pipefail made a read that failed after the parser printed print a second
   # "-", and the 2026-12-06 GPU case lost samples to '-\n-' and '1.0\n-'.
   text="$(metrics_of "$1:8000" 4 2>>"$OUT/sampler.err")" && rc=0 || rc=$?
+  # The sampler asks for the read's own status, since this function exits 0 so that its callers' assignments survive set -e.
+  [[ -z "${2:-}" ]] || echo "$rc" >"$2"
   if ((rc != 0)); then
     # A failed read gives no load even when both gauges arrived before it failed, since the body may be cut short.
     # The exit status is written because `timeout` kills the read silently, and that run's sampler.err was empty.
@@ -145,6 +158,132 @@ print(json.dumps({"t": int(t), "engineAUID": a[1], "engineARestarts": a[3], "eng
                   "gatewayUID": g[1], "gatewayRestarts": g[3], "engineALoad": num(la), "engineBLoad": num(lb)}))' \
     "$@" 2>>"$OUT/sampler.err" ||
     printf '{"t": %s, "samplerError": "the sample could not be written"}\n' "$1"
+}
+
+# timed_read OUT LABEL TICK CMD... runs one of a tick's reads, keeps what it printed in OUT and its status in OUT.rc.
+# It appends the read's elapsed milliseconds and exit status to the cell's sampler-reads.tsv.
+# A tick's length is then explained read by read, where before only the gap between samples showed it.
+timed_read() {
+  local out=$1 label=$2 tick=$3 t0 rc
+  shift 3
+  t0="$(date +%s%N)"
+  "$@" >"$out" 2>>"$D/sampler.err" && rc=0 || rc=$?
+  echo "$rc" >"$out.rc"
+  printf '%s\t%s\t%s\t%s\n' "$tick" "$label" "$((($(date +%s%N) - t0) / 1000000))" "$rc" >>"$D/sampler-reads.tsv"
+}
+pod_read() { engine_pods_json "$1" | live_one; }
+gateway_read() { gateway_pods_json | live_one; }
+# load_read prints engine_load's one line and exits with the status of the metrics read under it.
+# engine_load itself exits 0, so without this a timed-out read would be recorded as a success.
+load_read() {
+  local rc
+  engine_load "$1" "$2"
+  rc="$(cat "$2" 2>/dev/null)" || rc=1
+  return "${rc:-1}"
+}
+# tick_pod FILE prints a pod read's live_one line, or six dashes when the read failed, as the sequential sampler did.
+tick_pod() {
+  if [[ "$(cat "$1.rc" 2>/dev/null)" == 0 ]]; then cat "$1"; else echo "- - - - - -"; fi
+}
+
+# sample_tick T A_IP B_IP writes the sample line of the tick that began at T, in unix nanoseconds.
+# The five reads run at once and the tick waits for all of them, so a tick lasts as long as its slowest read.
+# In sequence their times added up: on 2026-12-07 four sample intervals ran 15.1 to 17.2 s, past the scorer's 15 s gap
+# line, three of them after a tick none of whose reads failed, and that session's sampler.err holds five metrics reads
+# that ended in timeout's exit 124.
+# Each read keeps its own timeout, and the sample line keeps the format score.py reads.
+sample_tick() {
+  local t=$1 w="$D/.tick" a b g la lb
+  rm -rf "$w"
+  mkdir -p "$w"
+  timed_read "$w/a" engine-a-pod "$t" pod_read qwen-a &
+  timed_read "$w/b" engine-b-pod "$t" pod_read qwen-b &
+  timed_read "$w/g" gateway-pod "$t" gateway_read &
+  timed_read "$w/la" engine-a-load "$t" load_read "$2" "$w/la.read" &
+  timed_read "$w/lb" engine-b-load "$t" load_read "$3" "$w/lb.read" &
+  wait
+  a="$(tick_pod "$w/a")"
+  b="$(tick_pod "$w/b")"
+  g="$(tick_pod "$w/g")"
+  # An absent load file is a read that never finished, which sample_line writes as null.
+  la="$(cat "$w/la" 2>/dev/null)" || la=-
+  lb="$(cat "$w/lb" 2>/dev/null)" || lb=-
+  sample_line "$t" "$a" "$b" "$g" "$la" "$lb" >>"$D/samples.jsonl"
+}
+
+# failure_evidence DIR tries to save what a failed cell needs for its diagnosis.
+# It saves every engine and gateway Pod's log and previous log, both namespaces' Pods with their condition transition
+# times, and both namespaces' events as JSON, whose timestamps are absolute.
+# The failed cell of 2026-12-07 kept only `get pod` and events aged in minutes, which could not say why an engine was late.
+# Each capture tolerates its own failure, so that the stop after it still records its reason.
+failure_evidence() {
+  local d=$1 ns p
+  local -a sel
+  date -u +%Y-%m-%dT%H:%M:%S.%3NZ >"$d/failure-time.txt" || true
+  for ns in "$NS" "$GW_NS"; do
+    k -n "$ns" get pod -o json >"$d/failure-pods-$ns.json" 2>"$d/failure-pods-$ns.err" || true
+    k -n "$ns" get events -o json >"$d/failure-events-$ns.json" 2>"$d/failure-events-$ns.err" || true
+    python3 -c '
+import json, sys
+for p in json.load(open(sys.argv[1]))["items"]:
+    m, st = p["metadata"], p.get("status", {})
+    for c in st.get("conditions") or []:
+        print(m["name"], "condition", c.get("type"), c.get("status"), c.get("lastTransitionTime"), c.get("reason") or "")
+    for c in st.get("containerStatuses") or []:
+        for when in ("state", "lastState"):
+            for kind, v in (c.get(when) or {}).items():
+                print(m["name"], when, c.get("name"), kind, v.get("startedAt") or "-", v.get("finishedAt") or "-",
+                      v.get("reason") or "", v.get("exitCode", ""))
+' "$d/failure-pods-$ns.json" >>"$d/failure-conditions.txt" 2>>"$d/failure-conditions.err" || true
+  done
+  # The study namespace holds only the engines, ready or not; the system namespace is narrowed to the gateway.
+  for ns in "$NS" "$GW_NS"; do
+    sel=()
+    [[ "$ns" == "$GW_NS" ]] && sel=(-l app.kubernetes.io/component=gateway)
+    for p in $(k -n "$ns" get pod "${sel[@]}" -o name 2>>"$d/failure-logs.err" || true); do
+      p="${p#pod/}"
+      k -n "$ns" logs "$p" --all-containers --tail=2000 >"$d/failure-log-$p.log" 2>&1 || true
+      k -n "$ns" logs "$p" --all-containers --tail=2000 --previous >"$d/failure-log-$p-previous.log" 2>&1 || true
+    done
+  done
+}
+
+# fail_cell REASON marks the current cell failed, tries to keep its evidence, and stops the study.
+fail_cell() {
+  printf '{"cell":"%s","outcome":"failed: %s"}\n' "$name" "$1" >"$D/cell.json"
+  { k -n "$NS" get pod -o wide; k -n "$NS" get events --sort-by=.lastTimestamp; } >"$D/failure-state.txt" 2>&1 || true
+  failure_evidence "$D" || true
+  stop "cell $name: $1"
+}
+
+# download_seconds FILE prints the seconds vLLM's log says it spent downloading weights, or nothing.
+download_seconds() {
+  sed -n '/Time spent downloading weights for /{s/.*Time spent downloading weights for [^ ]*: \([0-9][0-9.]*\) seconds.*/\1/p;q}' "$1"
+}
+
+# first_start_downloads records each engine's first-start weight download in run.log.
+# It stops the study before its first cell when one took more than DOWNLOAD_LIMIT, since every cell downloads again.
+# A log without the line is recorded as not judged rather than stopped on: the line is evidence of a slow download, and
+# its absence is not, and the cell's own fresh-engine budget still bounds the start.
+first_start_downloads() {
+  local e f pod secs slow=""
+  for e in "${ENGINES[@]}"; do
+    f="$OUT/first-start-$e.log"
+    if ! pod="$(engine_pods_json "$e" | live_one | cut -d' ' -f1)" || ! k -n "$NS" logs "$pod" >"$f" 2>>"$OUT/run.log"; then
+      log "engine $e: its first-start log is unreadable; its weight download is not judged"
+      continue
+    fi
+    secs="$(download_seconds "$f")"
+    if [[ -z "$secs" ]]; then
+      log "engine $e: its first-start log has no 'Time spent downloading weights' line; its weight download is not judged"
+      continue
+    fi
+    log "engine $e downloaded its weights in $secs s at the first start (limit $DOWNLOAD_LIMIT s, half the $FRESH_BUDGET s fresh-engine budget)"
+    if awk -v s="$secs" -v l="$DOWNLOAD_LIMIT" 'BEGIN { exit !(s > l) }'; then
+      slow+=" $e ${secs} s;"
+    fi
+  done
+  [[ -z "$slow" ]] || stop "first-start weight downloads over ${DOWNLOAD_LIMIT} s, half the ${FRESH_BUDGET} s each cell has to start fresh engines:${slow%;}; every cell downloads again, so no cell is started"
 }
 
 # engine_idle succeeds when the engine has reported nothing running or waiting for ten consecutive seconds.
@@ -304,7 +443,7 @@ fresh_pods() {
     k -n "$NS" delete pod -l "app.kubernetes.io/instance=$e" --wait=false >>"$OUT/run.log" 2>&1 || return 1
   done
   k -n "$GW_NS" delete pod -l app.kubernetes.io/component=gateway --wait=false >>"$OUT/run.log" 2>&1 || return 1
-  budget=$((CELL_END - $(date +%s) - 900))
+  budget=$((CELL_END - $(date +%s) - CELL_AFTER_FRESH))
   ((budget > WAIT_ENGINE)) && budget=$WAIT_ENGINE
   ((budget > 0)) || return 1
   deadline=$((SECONDS + budget))
@@ -363,6 +502,7 @@ while ((SECONDS < first_deadline)); do
 done
 [[ -n "$first_start_ok" ]] || stop "the engines' first start did not finish within ${FIRST_START} s"
 log "both engines started once"
+first_start_downloads
 
 IDENTITY_DONE=""
 for block in "${BLOCKS[@]}"; do
@@ -378,11 +518,6 @@ for block in "${BLOCKS[@]}"; do
     mkdir -p "$D"
     CELL_END=$(($(date +%s) + CELL_BUDGET))
     log "== cell $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
-    fail_cell() {
-      printf '{"cell":"%s","outcome":"failed: %s"}\n' "$name" "$1" >"$D/cell.json"
-      { k -n "$NS" get pod -o wide; k -n "$NS" get events --sort-by=.lastTimestamp; } >"$D/failure-state.txt" 2>&1 || true
-      stop "cell $name: $1"
-    }
     set_policy "$arm" || fail_cell "could not set routing policy $arm on both engines"
     fresh_pods || fail_cell "no two fresh ready engines and a fresh gateway within the cell's budget"
     read -r A_POD A_UID A_IP A_RS _ _ <<<"$(engine_pods_json qwen-a | live_one)"
@@ -427,17 +562,14 @@ for block in "${BLOCKS[@]}"; do
     k -n "$COLLECTOR_NS" cp "$D/manifest-collector.yaml" "collector:/study/manifest-$name.yaml" >>"$OUT/run.log" 2>&1 || fail_cell "copy manifest"
 
     : >"$D/samples.jsonl"
+    printf 'tick_unix_ns\tread\telapsed_ms\texit\n' >"$D/sampler-reads.tsv"
     (
       while [[ ! -f "$D/.stop-sampling" ]]; do
-        t="$(date +%s%N)"
         # A failed read replaces what it printed instead of adding a line to it, the defect engine_load had.
         # live_one already refuses two live Pods, so a rollout overlap is written as "-" and score.py drops the sample.
-        a="$(engine_pods_json qwen-a 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err")" || a="- - - - - -"
-        b="$(engine_pods_json qwen-b 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err")" || b="- - - - - -"
-        g="$(gateway_pods_json 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err")" || g="- - - - - -"
-        la="$(engine_load "$A_IP")"
-        lb="$(engine_load "$B_IP")"
-        sample_line "$t" "$a" "$b" "$g" "$la" "$lb" >>"$D/samples.jsonl"
+        # A tick that fails as a whole is reported rather than allowed to end the sampler, which would leave only a gap.
+        sample_tick "$(date +%s%N)" "$A_IP" "$B_IP" ||
+          printf '%s sample_tick exited %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$?" >>"$D/sampler.err"
         sleep 5
       done
     ) &
@@ -458,7 +590,7 @@ for block in "${BLOCKS[@]}"; do
     done
     touch "$D/.stop-sampling"
     wait "$SAMPLER" || true
-    rm -f "$D/.stop-sampling"
+    rm -rf "$D/.stop-sampling" "$D/.tick"
     [[ "$rc" == 0 ]] || fail_cell "the replay exited '${rc:-without finishing}'"
     engine_idle "$A_IP" 120 || log "cell $name: engine a was not idle 120 s after the replay; the after metrics are read anyway"
     engine_idle "$B_IP" 120 || log "cell $name: engine b was not idle 120 s after the replay; the after metrics are read anyway"
@@ -473,7 +605,7 @@ for block in "${BLOCKS[@]}"; do
     identity >"$D/identity-after.json" || fail_cell "identity after"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' \
       "$D/cell.json" "$(date +%s%N)"
-    (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom engine-*-args.txt manifest.yaml trace.jsonl identity-after.json cell.json >SHA256SUMS)
+    (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl sampler-reads.tsv metrics-*.prom engine-*-args.txt manifest.yaml trace.jsonl identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
     if ! cmp -s <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","images","gatewayArgs","gpuNodes")}, sort_keys=True))' "$D/identity-after.json") \
       <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","images","gatewayArgs","gpuNodes")}, sort_keys=True))' "$OUT/identity-start.json"); then
