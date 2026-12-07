@@ -118,8 +118,12 @@ A six-cell session needs 290 minutes, as run 3 did.
 Card-to-card and day-to-day variation is therefore inside the spread, and the result is reported as repeating, or not, across cards, which is a wider claim than the one registered above and is not compared to it.
 The three sessions are reported side by side in session order, and a missing session is reported as missing, never filled from another.
 
-**Cost.** Each session rebuilds the cluster and pulls the 9.1 GiB image again, so the three cost about $2 more than one: about $13.3 by the method above, under the $25 ceiling, which now caps the three together.
-Each session's worst case is the six-cell `SERVE_BUDGET`, about a third of the single session's.
+**Cost**, by the method above with a second t3.large at its $0.104 list price.
+Each session builds its own cluster, pulls the 9.1 GiB image once and starts the engine seven times, so its NAT data is about 52.4 GiB, $3.3.
+Expected per session: 1.38 h of card at $0.645 ($0.9), 2.38 h of cluster at $0.364 an hour ($0.9) and NAT ($3.3), about $5.1; for three, about **$15.2**.
+Worst per session: the six-cell `SERVE_BUDGET` of 13,800 s (43% of the single session's 31,800 s), 3.83 h of card at the $1.00 gate ($3.8), the cluster an hour longer ($1.8) and NAT ($3.3), about $8.9; for three, about **$26.7**, over the $25 ceiling.
+The ceiling still caps the three together, so it is kept by a start rule rather than by the worst case: **session 3 starts only if sessions 1 and 2 actually cost $16.09 or less** (Cost Explorer for their days, or the instance-hour and NAT-byte records each session keeps), so that its own worst case still fits.
+The first 2026-12-07 version of this section said $13.3 and "about a third", which left out each session's own NAT cost; it was corrected before session 1 finished.
 
 **The collector.** Each session runs with `cpu_node_count=2`, a second t3.large beside the first, because the 2026-12-07 collector never became Ready on one node beside the product as deployed now; the node type is run 3's.
 
