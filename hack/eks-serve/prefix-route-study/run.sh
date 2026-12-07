@@ -52,7 +52,8 @@ CELL_AFTER_FRESH=900
 FRESH_BUDGET=$((CELL_BUDGET - CELL_AFTER_FRESH))
 ((FRESH_BUDGET > WAIT_ENGINE)) && FRESH_BUDGET=$WAIT_ENGINE
 # A first-start weight download over half the fresh budget stops the study before its first cell.
-# Every cell re-downloads the weights (the engines' hf-cache is an emptyDir).
+# A cell starts fresh engines, which download the weights again unless the operator gives them a node cache.
+# The runner records which cache volume each engine got, from the operator's engine-weight-cache annotation, beside the download time.
 # On 2026-12-07 the time outside the download, from the cell's start to vLLM serving, was 116 and 131 s.
 # Half the budget leaves room for that and for the download being slower in a cell than it was at the first start.
 # On 2026-12-06 the downloads took 37 to 39 s, and on 2026-12-07 360 to 372 s, after which a cell missed its 600 s.
@@ -262,12 +263,16 @@ download_seconds() {
 }
 
 # first_start_downloads records each engine's first-start weight download in run.log.
-# It stops the study before its first cell when one took more than DOWNLOAD_LIMIT, since every cell downloads again.
+# It stops the study before its first cell when one took more than DOWNLOAD_LIMIT, since a cell's fresh engines may download again.
 # A log without the line is recorded as not judged rather than stopped on: the line is evidence of a slow download, and
 # its absence is not, and the cell's own fresh-engine budget still bounds the start.
 first_start_downloads() {
-  local e f pod secs slow=""
+  local e f pod secs cache slow=""
   for e in "${ENGINES[@]}"; do
+    # An operator from before the annotation writes none, and its engines always had an emptyDir.
+    cache="$(k -n "$NS" get deploy "$e" -o jsonpath='{.metadata.annotations.platform\.lkhun9311\.github\.io/engine-weight-cache}' 2>>"$OUT/run.log")" ||
+      cache="unreadable"
+    log "engine $e weight cache: ${cache:-none recorded, so an emptyDir}"
     f="$OUT/first-start-$e.log"
     if ! pod="$(engine_pods_json "$e" | live_one | cut -d' ' -f1)" || ! k -n "$NS" logs "$pod" >"$f" 2>>"$OUT/run.log"; then
       log "engine $e: its first-start log is unreadable; its weight download is not judged"
@@ -283,7 +288,7 @@ first_start_downloads() {
       slow+=" $e ${secs} s;"
     fi
   done
-  [[ -z "$slow" ]] || stop "first-start weight downloads over ${DOWNLOAD_LIMIT} s, half the ${FRESH_BUDGET} s each cell has to start fresh engines:${slow%;}; every cell downloads again, so no cell is started"
+  [[ -z "$slow" ]] || stop "first-start weight downloads over ${DOWNLOAD_LIMIT} s, half the ${FRESH_BUDGET} s each cell has to start fresh engines:${slow%;}; a cell's fresh engines may download again, so no cell is started"
 }
 
 # engine_idle succeeds when the engine has reported nothing running or waiting for ten consecutive seconds.

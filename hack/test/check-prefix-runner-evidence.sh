@@ -61,6 +61,25 @@ eval "$budget_lines"
 	ok "the fresh-engine budget is 600 s and the download limit 300 s" ||
 	bad "budget ${FRESH_BUDGET:-unset}, limit ${DOWNLOAD_LIMIT:-unset}; the registration gives each cell 600 s"
 
+# The functions above are tested by calling them, which says nothing about whether run.sh still calls them.
+# These read the call sites, so deleting a call or a "&" fails here.
+start_line=$(grep -n '^log "both engines started once"$' "$SRC" | cut -d: -f1)
+call_line=$(grep -n '^first_start_downloads$' "$SRC" | cut -d: -f1)
+# The cell loop is the first loop over the blocks after the first start; an earlier one only checks the subset.
+loop_line=$(grep -n '^for block in "\${BLOCKS\[@\]}"; do$' "$SRC" | cut -d: -f1 | awk -v s="${start_line:-0}" '$1 > s' | head -1)
+[[ -n "$start_line" && -n "$call_line" && -n "$loop_line" && $(grep -c '^first_start_downloads$' "$SRC") == 1 ]] &&
+	((start_line < call_line && call_line < loop_line)) &&
+	ok "run.sh calls first_start_downloads once, after the first start and before the first cell" ||
+	bad "first_start_downloads is not called between the first start (line ${start_line:-none}) and the first cell (line ${loop_line:-none}): call at ${call_line:-none}"
+grep -qE '^\s+sample_tick "\$\(date \+%s%N\)" "\$A_IP" "\$B_IP" \|\|$' "$SRC" &&
+	ok "the sampler loop calls sample_tick" || bad "the sampler loop does not call sample_tick"
+reads=$(extract sample_tick | grep -c '^\s*timed_read ')
+backgrounded=$(extract sample_tick | grep -cE '^\s*timed_read .*&$')
+[[ $reads == 5 && $backgrounded == 5 ]] && ok "all five of sample_tick's reads run in the background" ||
+	bad "sample_tick has $reads reads, $backgrounded of them in the background"
+grep -E '^\s+\(cd "\$D" && sha256sum .*>SHA256SUMS\)$' "$SRC" | grep -q ' sampler-reads.tsv ' &&
+	ok "a completed cell's SHA256SUMS covers sampler-reads.tsv" || bad "SHA256SUMS does not cover sampler-reads.tsv"
+
 GAUGES=$'vllm:num_requests_running{engine="0"} 1.0\nvllm:num_requests_waiting{engine="0"} 2.0\n'
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -143,10 +162,11 @@ run_tick() {
 	' _ "$WORK/fn.sh"
 }
 export GAUGES
-t0=$SECONDS
+t0=$(date +%s%N)
 run_tick par 2 && rc=0 || rc=$?
-took=$((SECONDS - t0))
-[[ $rc == 0 ]] && ((took < 6)) && ok "five 2 s reads took ${took} s, not 10 s" || bad "a tick of five 2 s reads took ${took} s (rc $rc)"
+took=$((($(date +%s%N) - t0) / 1000000))
+# Two of the reads sleep 2 s, so one of them run in sequence makes the tick at least 4 s.
+[[ $rc == 0 ]] && ((took < 3500)) && ok "a tick whose reads sleep 2 s took ${took} ms" || bad "a tick whose reads sleep 2 s took ${took} ms (rc $rc); some read ran in sequence"
 python3 -c '
 import json, sys
 lines = open(sys.argv[1]).read().splitlines()
