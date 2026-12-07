@@ -1,7 +1,7 @@
 #!/bin/bash
 # One cycle of hack/sglang-51541-session.sh, run inside a fresh container of the pinned SGLang image.
 #
-#   state.sh <cycle> <before|after> <e2e|perf|stall|refsmoke> <server-up seconds> <work seconds> <idle seconds> <decode eviction interval> \
+#   state.sh <cycle> <before|after> <e2e|e2e-noref|perf|stall|refsmoke> <server-up seconds> <work seconds> <idle seconds> <decode eviction interval> \
 #            <decode pool> <filler pool|actual> <transfer backends to try> [<prompt set: run4|natural|natural-prefix>]
 #
 # /in holds the inputs read-only, /models the model, /cache the Triton and FlashInfer caches the cycles share, and /out/<cycle> receives the record.
@@ -10,6 +10,7 @@
 # The tree is then checked blob for blob against the state's commit, and after the servers stop every file they imported is checked again.
 # One prefill and one decode server share the one GPU; the client sends each request to both, as the PD load balancer does.
 # e2e runs A, the fillers and B on a decode server with its radix cache, then the reference on fresh servers whose decode side has none.
+# e2e-noref is run 5's: e2e's first phase alone, judged against the reference its round's e2e cycle computed.
 # perf runs the seeded multi-turn workload once, after a warm-up.
 # refsmoke is step 0c's and 0d's smoke: one pair as the reference runs it, decode radix cache off and interval 1, and A's and B's prose prompts.
 # stall runs e2e's first phase alone and records, with no reference, what decode admission did; its work bound cuts it short by design.
@@ -36,7 +37,7 @@ O=$OUT_ROOT/$CYCLE
 PY=python3
 mkdir -p "$O/loaded" "$O/transfer"
 case $S in before | after) ;; *) echo "unknown state $S" >&2; exit 4 ;; esac
-case $MODE in e2e | perf | stall | refsmoke) ;; *) echo "unknown mode $MODE" >&2; exit 4 ;; esac
+case $MODE in e2e | e2e-noref | perf | stall | refsmoke) ;; *) echo "unknown mode $MODE" >&2; exit 4 ;; esac
 [[ "$EVI" =~ ^[1-9][0-9]*$ ]] || { echo "the eviction interval $EVI is not a positive integer" >&2; exit 4; }
 DECODE_POOL=$8
 FILLER_POOL=$9
@@ -343,7 +344,7 @@ elif [ "$MODE" = stall ]; then
   kv stall_rc "$?"
   sleep "$IDLE_S"
   stop_all
-elif [ "$MODE" = e2e ]; then
+elif [ "$MODE" = e2e ] || [ "$MODE" = e2e-noref ]; then
   step "e2e: A, fillers, B"
   mark ""
   timeout --kill-after=10 "$WORK_S" $PY "$IN/workload.py" e2e "$O/run" "$MODEL" --pool "$POOL" --prompt "$PROMPT_SET" >> "$O/workload.log" 2>&1
@@ -351,6 +352,9 @@ elif [ "$MODE" = e2e ]; then
   # SGLang's idle check runs when the scheduler has nothing to do, so the servers sit idle before they stop.
   sleep "$IDLE_S"
   stop_all
+  if [ "$MODE" = e2e-noref ]; then
+    kv ref_rc "none-by-design"
+  else
   step "e2e: reference on fresh servers, decode radix cache off"
   if pair "-ref" off "$TB" 1; then
     mark "-ref"
@@ -362,6 +366,7 @@ elif [ "$MODE" = e2e ]; then
     kv ref_rc "pair-failed"
   fi
   stop_all
+  fi
 else
   step "perf: warm-up, then the seeded multi-turn workload"
   mark ""

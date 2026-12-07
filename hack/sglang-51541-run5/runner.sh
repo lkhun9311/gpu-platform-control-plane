@@ -1,7 +1,11 @@
 #!/bin/bash
 # The on-instance part of hack/sglang-51541-session.sh: swap, pull, image identity, model download, then every cycle in its own fresh container.
 #
-#   runner.sh <dir with the fetched inputs> <out dir> <harness-end epoch> <step: 0, 0b, 0c, 0c-smoke, 0d or 0d-smoke>
+#   runner.sh <dir with the fetched inputs> <out dir> <harness-end epoch> <step: 0, 0b, 0c, 0c-smoke, 0d, 0d-smoke or 5>
+#
+# Run 5 (2026-12-07) is three rounds on a decode pool shrunk to RUN5_DECODE_POOL, with run 4's prompts.
+# Each round holds arm A (the base, interval 1) with its reference pair and arm B (the fix, interval 1) without one.
+# The reference is the decode-radix-cache-off arm, so each arm gets three cycles; the order inside a round alternates so no arm always runs first.
 #
 # Run 4 has three arms: A is the base with eviction interval 1, B the fix with interval 1, C the fix with an interval so large that decode never retires window rows.
 # Step 0's cycles are E2E A and E2E C, then nine perf cycles in the order A B C, C A B, B C A.
@@ -19,8 +23,8 @@ IN=$1
 D=$2
 HE=$3
 STEP=${4:-}
-case $STEP in 0 | 0b | 0c | 0c-smoke | 0d | 0d-smoke) ;; *) echo "the step is '$STEP', not 0, 0b, 0c, 0c-smoke, 0d or 0d-smoke" >&2; exit 2 ;; esac
-case $STEP in 0d | 0d-smoke) PROMPTS=natural-prefix ;; *) PROMPTS=natural ;; esac
+case $STEP in 0 | 0b | 0c | 0c-smoke | 0d | 0d-smoke | 5) ;; *) echo "the step is '$STEP', not 0, 0b, 0c, 0c-smoke, 0d, 0d-smoke or 5" >&2; exit 2 ;; esac
+case $STEP in 0d | 0d-smoke) PROMPTS=natural-prefix ;; 5) PROMPTS=run4 ;; *) PROMPTS=natural ;; esac
 # lmsysorg/sglang nightly-cu134-20261119-01497af, linux/amd64, pinned by the platform manifest's digest.
 IMG="lmsysorg/sglang@sha256:dfc0e3a74305101c059fb8d2ebe2d0e277d478fede7f229540ff314110a9b915"
 IMAGE_COMMIT=01497afbd4c6fba300435eb991a21b0839daeb73
@@ -54,10 +58,15 @@ PERF_DECODE_POOL=24576
 # Run 4's sixteen fillers need at most 10,596 tokens at any admission even if no row is ever freed or evicted (the session's header derives it); this is 2.3 times that.
 # It is the perf pool run 4 already brought up beside the prefill on this GPU.
 B0_E2E_POOL=24576
+# Run 5's decode pool, a quarter of run 4's E2E pool.
+# After A and the smoke about 548 never-used slots remain, so B's and the fillers' allocations must take slots the window already freed.
+RUN5_DECODE_POOL=1024
 E2E_S=$(( SETUP_S + 2 * (2 * UP_S + SMOKE_S) + 2 * E2E_WORK_S + 2 * IDLE_S + 2 * STOP_S + CHECK_S ))
 PERF_S=$(( SETUP_S + 2 * UP_S + SMOKE_S + PERF_WORK_S + IDLE_S + STOP_S + CHECK_S ))
 # The first cycle may start a pair that does not come up (Mooncake) before the one that does, and its first smoke request waits on kernel compiles.
 FIRST_EXTRA_S=$(( 2 * UP_S + FIRST_SMOKE_S + FIRST_SMOKE_S - SMOKE_S ))
+# A run 5 cycle without its own reference brings up one pair.
+E2E_NOREF_S=$(( SETUP_S + 2 * UP_S + SMOKE_S + E2E_WORK_S + IDLE_S + STOP_S + CHECK_S ))
 STALL_S=$(( SETUP_S + 2 * UP_S + SMOKE_S + STALL_WORK_S + IDLE_S + STOP_S + CHECK_S ))
 # Step 0b pins Mooncake, run 4's transport, so its first cycle has no failed pair to wait out, only the longer first smoke.
 if [ "$STEP" != 0 ]; then FIRST_EXTRA_S=$(( FIRST_SMOKE_S - SMOKE_S )); fi
@@ -143,7 +152,22 @@ cycle() {
   [ "$rc" = 3 ] && { step "cycle $name refused; stopping the run"; exit 2; }
   [ "$rc" = 0 ] || failed=$(( failed + 1 ))
 }
-if [ "$STEP" = 0c-smoke ] || [ "$STEP" = 0d-smoke ]; then
+if [ "$STEP" = 5 ]; then
+  # Three rounds; A carries the round's reference, and the order alternates A B, B A, A B.
+  for r in 1 2 3; do
+    case $r in 2) order="B A" ;; *) order="A B" ;; esac
+    for a in $order; do
+      extra=0
+      [ "$r" = 1 ] && [ "$a" = A ] && extra=$FIRST_EXTRA_S
+      if [ "$a" = A ]; then
+        cycle "e2e5-A$r" A e2e "$(( E2E_S + extra ))" "$E2E_WORK_S" "$RUN5_DECODE_POOL" actual mooncake "$PROMPTS"
+      else
+        cycle "e2e5-B$r" B e2e-noref "$E2E_NOREF_S" "$E2E_WORK_S" "$RUN5_DECODE_POOL" actual mooncake "$PROMPTS"
+      fi
+    done
+    step "round $r done"
+  done
+elif [ "$STEP" = 0c-smoke ] || [ "$STEP" = 0d-smoke ]; then
   cycle refsmoke-C C refsmoke "$(( REFSMOKE_S + FIRST_EXTRA_S ))" "$E2E_WORK_S" "$B0_E2E_POOL" "$RUN4_E2E_POOL" mooncake "$PROMPTS"
   step "refsmoke cycle done"
 elif [ "$STEP" = 0c ] || [ "$STEP" = 0d ]; then
