@@ -153,8 +153,6 @@ UCX_LINE = re.compile(r"^(\[\d+\.\d+\] \[[^\]]+\])\s+(.*)$")
 # One data row of a protocol table: a size range, a description and the transport ("Config") column.
 # UCX prints a range with unit suffixes such as 1K..inf or 8K..64K, so the range is digits followed by any letters.
 UCX_ROW = re.compile(r"^\|\s*(\d[0-9A-Za-z]*(?:\.\.(?:\d[0-9A-Za-z]*|inf))?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|$")
-# Any line with three cells; one that is neither the header nor a parsed row makes its table fail rather than drop out.
-UCX_CELLS3 = re.compile(r"^\|([^|]*)\|([^|]*)\|([^|]*)\|$")
 
 
 def gpu_read_tables(path):
@@ -172,8 +170,9 @@ def gpu_read_tables(path):
             continue
         rows, unparsed = [], []
         for t in lines:
-            c = UCX_CELLS3.match(t)
-            if not c or c.group(1).strip() == "Range":
+            # A one-cell line is a title and the Range line is the header; any other line in cells must parse as a row.
+            # Such a line that does not parse makes its table unverified rather than dropping out of it.
+            if not t.startswith("|") or t.count("|") == 2 or t.strip("| ").startswith("Range "):
                 continue
             r = UCX_ROW.match(t)
             if r:
@@ -185,7 +184,10 @@ def gpu_read_tables(path):
 
 
 def transport_guard(path):
-    """CUDA_IPC only when the log has at least one GPU-to-GPU read table and every row of every such table is cuda_ipc."""
+    """CUDA_IPC only when the log has at least one GPU-to-GPU read table and every row of every such table is cuda_ipc.
+    NOT CUDA_IPC names a parsed row over another transport; UNVERIFIED a table with no row or a row that did not parse.
+    Every word but CUDA_IPC refuses, and only NOT CUDA_IPC says which transport the reads took.
+    """
     try:
         tables = gpu_read_tables(path)
     except OSError as e:
@@ -193,7 +195,10 @@ def transport_guard(path):
     if not tables:
         return {"word": "NO GPU READ TABLE", "log": path, "tables": []}
     seen = sorted({r["transport"] for t in tables for r in t["rows"]})
-    ok = all(t["rows"] and not t["unparsed"]
-             and all("cuda_ipc" in r["transport"] and "tcp" not in r["transport"] for r in t["rows"])
-             for t in tables)
-    return {"word": "CUDA_IPC" if ok else "NOT CUDA_IPC", "log": path, "transports": seen, "tables": tables}
+    if any(not ("cuda_ipc" in r["transport"] and "tcp" not in r["transport"]) for t in tables for r in t["rows"]):
+        word = "NOT CUDA_IPC"
+    elif any(not t["rows"] or t["unparsed"] for t in tables):
+        word = "UNVERIFIED"
+    else:
+        word = "CUDA_IPC"
+    return {"word": word, "log": path, "transports": seen, "tables": tables}

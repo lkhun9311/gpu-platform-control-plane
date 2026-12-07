@@ -23,7 +23,9 @@ Read from the bundled UCX source (v1.23.0, the version in `nixl_cu13` 1.5.2) and
 - Aggregated engines are unchanged, and so is everything else: vLLM 0.34.0, NIXL 1.5.2, the model, flags, W2, rates, SLO, seeds and the registration.
 - **Guard:** after each P/D group's correctness gate, `engines.transport_guard` reads the consumer log's GPU-to-GPU read tables; unless every row is `cuda_ipc`, the session records no P/D cell and stops.
   The guard's verdict, the transports seen and CUDA's own peer-access matrix go to `transport-guard-<group>.json`.
-  The consumer log is read again after the group's cells, `transport-guard-<group>-after.json`, and a table first printed under load that is not all `cuda_ipc` stops the session there and voids that group's cells.
+  The guard's words are `CUDA_IPC`, `NOT CUDA_IPC` (a parsed row over another transport), `UNVERIFIED` (a table with no row or a row that did not parse), `NO GPU READ TABLE` and `NO LOG`; every word but `CUDA_IPC` refuses.
+  The consumer log is rescanned after the group's cells, `transport-guard-<group>-after.json`, so a GPU read table first logged under load that is not all `cuda_ipc` stops the session there and voids that group's cells.
+  The rescan includes the tables the first check already passed, so it finds a new fallback table; it does not show per transfer which transport carried a read.
   A P/D group that does not start or fails its gate also stops the session, with the guard run on the failed gate's log, since nothing would be left to pair the AGG cells with.
 - The session wait logs every state probe with the CLI's error and stops after nine unreadable probes in a row, since the 12-02 seed 2 wait missed a Spot reclaim with the probe's errors discarded.
 
@@ -40,4 +42,5 @@ Read from the bundled UCX source (v1.23.0, the version in `nixl_cu13` 1.5.2) and
 
 - A session counts only with the guard at `CUDA_IPC` for PD11 and PD31, evidence returned and termination confirmed.
 - With three counted seeds, the registered R1 to R4 rules are scored unchanged and compared with 12-03: goodput (R3), idle TTFT added by P/D (R2), decode stalls (R1), the TTFT-bounded rate (R4), and the per-transfer rate in MB/s.
-- If the guard refuses, the result is that cuda_ipc cannot carry these reads on this instance, with the guard's tables and CUDA's peer-access matrix as the evidence, and no P/D number is reported.
+- If the guard says `NOT CUDA_IPC`, the result is that UCX fell back to the transport it names for these reads on this instance, with the guard's tables and CUDA's peer-access matrix as the evidence, and no P/D number is reported.
+- Any other refusal (`UNVERIFIED`, no table, no log, a gate failure or an engine that did not start) is reported as "could not verify the transport", with whatever the session returned, and no P/D number.

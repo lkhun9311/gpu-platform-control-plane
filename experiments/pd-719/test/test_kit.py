@@ -311,10 +311,13 @@ class TransportGuard(unittest.TestCase):
         self.assertEqual(self.guard_of_rows("| 0..8K | zero-copy | cuda_ipc/cuda |",
                                             "| 8K..inf | zero-copy | cuda_ipc/cuda |")["word"], "CUDA_IPC")
 
-    def test_a_row_the_parser_cannot_read_fails_the_table(self):
-        g = self.guard_of_rows("| 0..1023 | zero-copy | cuda_ipc/cuda |", "| ?? | software emulation | tcp/lo |")
-        self.assertEqual(g["word"], "NOT CUDA_IPC")
-        self.assertEqual(len(g["tables"][0]["unparsed"]), 1)
+    def test_a_row_the_parser_cannot_read_leaves_the_table_unverified(self):
+        for bad in ("| ?? | software emulation | tcp/lo |", "| 1K..inf | software emulation | tcp/lo | extra |",
+                    "| 1K..inf | tcp/lo |"):
+            g = self.guard_of_rows("| 0..1023 | zero-copy | cuda_ipc/cuda |", bad)
+            self.assertEqual(g["word"], "UNVERIFIED", bad)
+            self.assertEqual(g["tables"][0]["unparsed"], [bad])
+        self.assertEqual(self.guard_of_rows()["word"], "UNVERIFIED")
 
     def test_a_log_without_a_gpu_read_or_without_a_file_is_not_a_pass(self):
         import tempfile
