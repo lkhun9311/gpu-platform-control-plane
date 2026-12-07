@@ -131,14 +131,16 @@ k -n "$SYS" create secret generic gateway-api-keys >>"$LOG" 2>&1 || die "api key
 k -n "$SYS" create configmap usage-prices --from-file=usage-prices.json=config/gateway/usage-prices.json >>"$LOG" 2>&1 || die "prices"
 k -n "$SYS" create secret generic usage-token --from-literal=token="$USAGE_TOKEN" >>"$LOG" 2>&1 || die "usage token"
 k -n "$SYS" set image deploy/gateway gateway="$GW_IMG" >>"$LOG" 2>&1 || die "gateway image"
+# The tracing variables are in the same patch as everything else, so one rollout makes the Pod the reads will reach.
+k -n "$SYS" patch deploy/gateway --type=strategic -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"gateway\",
+  \"env\":[{\"name\":\"OTEL_EXPORTER_OTLP_ENDPOINT\",\"value\":\"$OTLP\"},{\"name\":\"OTEL_EXPORTER_OTLP_INSECURE\",\"value\":\"true\"}]}]}}}}" \
+  >>"$LOG" 2>&1 || die "tracing env on the gateway"
 k -n "$SYS" patch deploy/gateway --type=json -p '[
   {"op":"add","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"Never"},
   {"op":"add","path":"/spec/template/spec/containers/0/args","value":["--admission-mode=off","--usage-ledger-path=/var/lib/usage/usage.db","--usage-prices-path=/etc/usage/usage-prices.json","--usage-bearer-token-file=/etc/usage-token/token"]},
   {"op":"add","path":"/spec/template/spec/volumes","value":[{"name":"usage","emptyDir":{}},{"name":"prices","configMap":{"name":"usage-prices"}},{"name":"usage-token","secret":{"secretName":"usage-token"}}]},
   {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts","value":[{"name":"usage","mountPath":"/var/lib/usage"},{"name":"prices","mountPath":"/etc/usage","readOnly":true},{"name":"usage-token","mountPath":"/etc/usage-token","readOnly":true}]}
 ]' >>"$LOG" 2>&1 || die "gateway patch"
-k -n "$SYS" set env deploy/gateway OTEL_EXPORTER_OTLP_ENDPOINT="$OTLP" OTEL_EXPORTER_OTLP_INSECURE=true >>"$LOG" 2>&1 ||
-  die "tracing env on the gateway"
 k -n "$SYS" rollout status deploy/gateway --timeout=300s >>"$LOG" 2>&1 || die "gateway rollout"
 # The metrics port is kept off the gateway's Service on purpose; this run's own Service is how the control API reaches it.
 k apply -f - >>"$LOG" 2>&1 <<EOF || die "gateway usage service"
@@ -165,11 +167,18 @@ control-api:
       - {name: gateway, url: "http://gateway-usage.$SYS.svc:8081", token-file: /etc/usage-token/token}
 EOF
 k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 || die "config"
-sed -e "s/GATEWAY_NS/$SYS/g" -e "s/control-api:TAG/$API_IMG/" services/control-api/deploy/kind.yaml | k apply -f - >>"$LOG" 2>&1 ||
-  die "control API manifests"
 # The only switch: Spring Boot's own tracing properties, as environment variables.
-k -n "$CNS" set env deploy/control-api MANAGEMENT_TRACING_ENABLED=true MANAGEMENT_OTLP_TRACING_ENDPOINT="$OTLP" >>"$LOG" 2>&1 ||
-  die "tracing env on the control API"
+# They go into the manifest before its first apply, because a set env afterwards rolls a second Pod, and a request in
+# the hand-over can reach the first one, which has tracing off or is already shutting down; two runs failed that way.
+sed -e "s/GATEWAY_NS/$SYS/g" -e "s/control-api:TAG/$API_IMG/" services/control-api/deploy/kind.yaml | python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+for d in docs:
+    if d["kind"] == "Deployment" and d["metadata"]["name"] == "control-api":
+        d["spec"]["template"]["spec"]["containers"][0]["env"] += [
+            {"name": "MANAGEMENT_TRACING_ENABLED", "value": "true"},
+            {"name": "MANAGEMENT_OTLP_TRACING_ENDPOINT", "value": sys.argv[1]}]
+print(yaml.safe_dump_all(docs))' "$OTLP" | k apply -f - >>"$LOG" 2>&1 || die "control API manifests"
 k -n "$CNS" rollout status deploy/postgres --timeout=300s >>"$LOG" 2>&1 || die "postgres rollout"
 k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API rollout"
 
