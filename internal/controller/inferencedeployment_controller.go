@@ -72,6 +72,7 @@ type InferenceDeploymentReconciler struct {
 
 	// EngineWeightCacheDir is the node directory under which engines keep downloaded weights across Pod replacements.
 	// Empty keeps the per-Pod emptyDir, which is what every registered study measured with; --engine-weight-cache-dir sets it.
+	// Even when set, a namespace gets the directory only as engineCacheFor allows.
 	EngineWeightCacheDir string
 
 	// Signals reads an engine's autoscaling signals; nil reads its /metrics over HTTP.
@@ -175,11 +176,16 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
+	cache, err := r.engineCache(ctx, infd.Namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// The check above is only an early answer: the copy synced here is checked again, because the name can change hands in between.
 	dep, conflict, err := syncOwnedChild(ctx, r.Client, r.apiReader(), r.Scheme, &infd, req.NamespacedName, true,
 		func() *appsv1.Deployment { return &appsv1.Deployment{} },
 		func(d *appsv1.Deployment, _ bool) {
-			r.mutateDeployment(&infd, d, queue)
+			r.mutateDeployment(&infd, d, queue, cache)
 			if scaling != nil {
 				d.Spec.Replicas = new(scaling.replicas)
 			}
@@ -343,7 +349,9 @@ func infdLabels(infd *platformv1.InferenceDeployment) map[string]string {
 // mutateDeployment sets only the fields this controller manages on the Deployment.
 //
 // The selector is set once and never changed, because it is immutable after create.
-func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, queue string) {
+//
+// cache is the weight cache Reconcile resolved for the namespace; the KServe backend passes the zero value, the emptyDir.
+func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, queue string, cache engineCache) {
 	labels := infdLabels(infd)
 	// The queue label puts this Deployment's Pods on the tenant's quota, and Kueue propagates it down to them
 	// along with its own managed marker.
@@ -374,7 +382,7 @@ func (r *InferenceDeploymentReconciler) mutateDeployment(infd *platformv1.Infere
 
 	if infd.Spec.Engine != nil {
 		// The CRD admits only combinations with a rendering, so this is a code defect, and a panic is what a test sees.
-		if !mutateEngineDeployment(infd, dep, r.EngineWeightCacheDir) {
+		if !mutateEngineDeployment(infd, dep, cache) {
 			panic(fmt.Sprintf("vLLM profile %q passed the CRD validation and has no rendering", infd.Spec.Engine.VLLM.Profile))
 		}
 		applyDrain(infd, dep)
@@ -605,6 +613,11 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 		// to the Deployment — and nothing here was listening for one.
 		// For and the two Owns watches fire on the serving objects alone.
 		Watches(&platformv1.GPUQuotaPolicy{}, handler.EnqueueRequestsFromMapFunc(r.mapPolicyToInferenceDeployments))
+	// The weight cache depends on the namespace's labels, so a label an administrator adds or removes re-renders its engines.
+	// Without the flag no namespace can change the answer, and the manager keeps no Namespace informer for this controller.
+	if r.EngineWeightCacheDir != "" {
+		b = b.Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.mapNamespaceToInferenceDeployments))
+	}
 	// Only a manager started for KServe watches its kinds, because a watch on a kind the cluster lacks keeps the manager from starting.
 	if r.KServeEnabled {
 		b = b.Owns(newInferenceService()).
@@ -615,6 +628,33 @@ func (r *InferenceDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error
 		Named("inferencedeployment").
 		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
 		Complete(tracing.Reconciler("inferencedeployment", r, nil))
+}
+
+// engineCache resolves the weight cache for engines in ns.
+// A namespace that cannot be read is an error rather than an emptyDir, so a passing API hiccup does not flip every engine's volume and restart it.
+func (r *InferenceDeploymentReconciler) engineCache(ctx context.Context, ns string) (engineCache, error) {
+	if r.EngineWeightCacheDir == "" {
+		return engineCacheFor("", nil), nil
+	}
+	var namespace corev1.Namespace
+	if err := r.Get(ctx, types.NamespacedName{Name: ns}, &namespace); err != nil {
+		return engineCache{}, fmt.Errorf("read namespace %s for the engine weight cache: %w", ns, err)
+	}
+	return engineCacheFor(r.EngineWeightCacheDir, &namespace), nil
+}
+
+// mapNamespaceToInferenceDeployments enqueues every InferenceDeployment in the namespace whose labels changed.
+func (r *InferenceDeploymentReconciler) mapNamespaceToInferenceDeployments(ctx context.Context, obj client.Object) []reconcile.Request {
+	var list platformv1.InferenceDeploymentList
+	if err := r.List(ctx, &list, client.InNamespace(obj.GetName())); err != nil {
+		logf.FromContext(ctx).Error(err, "list InferenceDeployments for a namespace change", "namespace", obj.GetName())
+		return nil
+	}
+	reqs := make([]reconcile.Request, 0, len(list.Items))
+	for i := range list.Items {
+		reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+	}
+	return reqs
 }
 
 // mapPolicyToInferenceDeployments enqueues every InferenceDeployment whose queue label this policy decides.

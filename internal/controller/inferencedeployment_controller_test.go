@@ -873,7 +873,7 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			infd.Spec.Admission = &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap, MaxHold: &metav1.Duration{Duration: 25 * time.Second}}
 			Expect(k8sClient.Update(ctx, infd)).To(Succeed())
 			infd = mustGet(ctx, key)
-			r.mutateDeployment(infd, stale, "")
+			r.mutateDeployment(infd, stale, "", engineCache{})
 			stale.Annotations[renderedGenerationAnnotation] = staleStamp
 
 			direct, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})

@@ -100,9 +100,12 @@ func main() {
 			"Needs KServe's CRDs on the cluster (docs/18_KSERVE_BACKEND.md pins the version); without the flag such deployments report KServeBackendDisabled.")
 	var engineWeightCacheDir string
 	flag.StringVar(&engineWeightCacheDir, "engine-weight-cache-dir", "",
-		"Keep vLLM engines' downloaded weights in a hostPath directory per namespace below this node path, such as "+
+		"Lab profile only. Keep vLLM engines' downloaded weights in a hostPath directory per namespace below this node path, such as "+
 			"/var/lib/gpuaas/hf-cache, so a replaced engine Pod on the same node does not download the model again. "+
-			"Empty keeps a per-Pod emptyDir. A hostPath volume is refused by Pod Security baseline, so leave it empty for namespaces that enforce it.")
+			"A namespace gets it only when labelled platform.lkhun9311.github.io/engine-weight-cache=hostPath and enforcing no Pod Security level "+
+			"or privileged; every other namespace keeps a per-Pod emptyDir, and the Deployment's engine-weight-cache annotation says why. "+
+			"Nothing bounds or removes the directories, and turning the flag on or off restarts every engine in an opted-in namespace. "+
+			"Empty keeps the emptyDir everywhere.")
 	opts := zap.Options{
 		Development: true,
 	}

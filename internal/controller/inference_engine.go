@@ -153,8 +153,8 @@ func admissionLabel(infd *platformv1.InferenceDeployment) string {
 
 // mutateEngineDeployment renders the pinned engine onto the Deployment.
 // It returns false for a combination with no rendering, which the CRD's enums and CEL rules make unreachable and the parity tests keep so.
-// weightCacheDir is the node directory under which each namespace's engines share their downloaded weights, or empty for a cache that dies with the Pod.
-func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, weightCacheDir string) bool {
+// cache says where the engine keeps downloaded weights; its zero value is the per-Pod emptyDir.
+func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, cache engineCache) bool {
 	p, ok := engineProfile(infd)
 	if !ok {
 		return false
@@ -163,6 +163,7 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 		dep.Annotations = map[string]string{}
 	}
 	dep.Annotations[renderedGenerationAnnotation] = strconv.FormatInt(infd.Generation, 10)
+	dep.Annotations[weightCacheAnnotation] = cache.describe()
 	// Recreate, so a capped and an uncapped engine never serve behind the Service at the same time.
 	dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	if dep.Spec.Template.Annotations == nil {
@@ -197,7 +198,7 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	dep.Spec.Template.Spec.Volumes = []corev1.Volume{
 		// The engine's ring buffer needs more than a container's default 64 MiB /dev/shm.
 		{Name: "dshm", EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &shm}},
-		engineWeightCache(infd.Namespace, weightCacheDir),
+		cache.volume(),
 	}
 	// Matches the taint infra/aws/cluster/eks.tf puts on the GPU node groups.
 	dep.Spec.Template.Spec.Tolerations = []corev1.Toleration{{
@@ -216,19 +217,56 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	return true
 }
 
-// engineWeightCache is the volume the engine downloads weights into.
+// engineCache is where an engine keeps the weights it downloads.
 // By default it is an emptyDir, so every replaced Pod downloads the model again.
-// On 2026-12-07 that download took 372 s instead of 38 s and cost a study cell.
-// With a directory set, it is a hostPath one level per namespace, so a replaced Pod on the same node reads what an earlier one downloaded.
-// The namespace level keeps one tenant's engines from reading files another tenant's engines wrote.
-func engineWeightCache(namespace, dir string) corev1.Volume {
-	if dir == "" {
+// On 2026-12-07 the engines' first downloads took about ten times as long as the day before, inside a cell whose fresh-engine budget is 600s.
+// A hostPath lets a replaced Pod on the same node read what an earlier one downloaded.
+// It is chosen only by resolveEngineCache, which hands one out only where an administrator asked for it and Pod Security allows it.
+type engineCache struct {
+	// hostPath is the node directory, or empty for the emptyDir.
+	hostPath string
+	// why says why the emptyDir was kept, for the annotation an operator reads.
+	why string
+}
+
+// volume is the hf-cache volume this cache renders to.
+func (c engineCache) volume() corev1.Volume {
+	if c.hostPath == "" {
 		return corev1.Volume{Name: "hf-cache", EmptyDir: &corev1.EmptyDirVolumeSource{}}
 	}
 	kind := corev1.HostPathDirectoryOrCreate
-	return corev1.Volume{Name: "hf-cache", HostPath: &corev1.HostPathVolumeSource{
-		Path: path.Join(dir, namespace), Type: &kind,
-	}}
+	return corev1.Volume{Name: "hf-cache", HostPath: &corev1.HostPathVolumeSource{Path: c.hostPath, Type: &kind}}
+}
+
+// describe is the annotation value, so the volume an engine got and the reason are readable without opening the Pod spec.
+func (c engineCache) describe() string {
+	if c.hostPath != "" {
+		return "hostPath " + c.hostPath
+	}
+	if c.why == "" {
+		return "emptyDir"
+	}
+	return "emptyDir: " + c.why
+}
+
+// engineCacheFor decides the cache for engines in ns, given the operator's --engine-weight-cache-dir.
+// The directory is keyed by the namespace's UID as well as its name.
+// Engines in one namespace share the directory, and engines in another namespace never see it.
+// A namespace deleted and created again under the same name gets a new UID, so it never reads weights the earlier one left.
+// Pod Security baseline and restricted refuse a hostPath volume, so only a namespace enforcing nothing or privileged gets one.
+// Any other level, including one this code does not know, keeps the emptyDir rather than getting a Deployment that can create no Pod.
+// That label is the only Pod Security the operator can see; a cluster-wide default set in the API server's admission configuration is not, which is why the opt-in label is required as well.
+func engineCacheFor(dir string, ns *corev1.Namespace) engineCache {
+	if dir == "" {
+		return engineCache{why: "the operator runs without --engine-weight-cache-dir"}
+	}
+	if ns.Labels[weightCacheOptInLabel] != weightCacheOptInHostPath {
+		return engineCache{why: fmt.Sprintf("namespace %s is not labelled %s=%s", ns.Name, weightCacheOptInLabel, weightCacheOptInHostPath)}
+	}
+	if level := ns.Labels[podSecurityEnforceLabel]; level != "" && level != "privileged" {
+		return engineCache{why: fmt.Sprintf("namespace %s enforces Pod Security %q, which refuses hostPath volumes", ns.Name, level)}
+	}
+	return engineCache{hostPath: path.Join(dir, ns.Name+"-"+string(ns.UID))}
 }
 
 // ValidateEngineWeightCacheDir refuses a cache directory the operator should not hand to hostPath.
@@ -248,8 +286,20 @@ func ValidateEngineWeightCacheDir(dir string) error {
 	return nil
 }
 
-// engineWeightCacheRoot is the node directory this platform owns for engine caches.
-const engineWeightCacheRoot = "/var/lib/gpuaas"
+const (
+	// engineWeightCacheRoot is the node directory this platform owns for engine caches.
+	engineWeightCacheRoot = "/var/lib/gpuaas"
+
+	// weightCacheAnnotation records on the Deployment which cache volume its engines got and, for an emptyDir, why.
+	weightCacheAnnotation = "platform.lkhun9311.github.io/engine-weight-cache"
+
+	// weightCacheOptInLabel on a Namespace is an administrator's consent to node-local weight caching there.
+	// Tenants cannot label their own namespace, so a tenant cannot turn on a volume that outlives its Pods and is not counted against its ephemeral-storage quota.
+	weightCacheOptInLabel    = "platform.lkhun9311.github.io/engine-weight-cache"
+	weightCacheOptInHostPath = "hostPath"
+
+	podSecurityEnforceLabel = "pod-security.kubernetes.io/enforce"
+)
 
 // clearEngineResidue removes what mutateEngineDeployment set, when a Deployment it rendered goes back to the generic container.
 // Only a template carrying the annotation is touched, so a legacy Deployment keeps whatever else manages it.

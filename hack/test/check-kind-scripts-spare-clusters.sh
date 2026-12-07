@@ -29,13 +29,14 @@ SCRIPTS=(
   hack/test/rehearse-m5c-failures.sh hack/test/rehearse-m5c-matrix.sh hack/test/rehearse-prospective-admission.sh
   hack/test/rehearse-train-session.sh hack/usage-ledger-kind.sh hack/gateway-alert-delivery.sh hack/gpu-alert-delivery.sh
   hack/tracing-kind.sh hack/kserve-backend-kind.sh hack/test/rehearse-four-gpu.sh hack/eks-serve/gpu-case/rehearse-triton-kind.sh
-  hack/e2e-kind/run.sh
+  hack/e2e-kind/run.sh hack/engine-weight-cache-kind.sh
 )
 # A script whose default name is new per run is given a fixed one, so it too finds its name taken.
 # The alert scripts read a chart they never get to install here, so an empty file stands in for it.
 # e2e-kind also gates on free memory and free host ports, which the stubbed kind never uses, so both gates are off;
 # its target and work directory are pinned so a caller's E2E_CONTEXT or E2E_WORK cannot take it elsewhere.
-declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
+declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engine-weight-cache-kind.sh]=CLUSTER=weight-cache
+  [hack/gateway-alert-delivery.sh]=CHART=$TMP/chart.tgz
   [hack/gpu-alert-delivery.sh]=CHART=$TMP/chart.tgz [hack/gie-epp/rehearse-kind.sh]=GIE_PINNED=1
   [hack/eks-serve/gpu-case/rehearse-triton-kind.sh]="KIND_CLUSTER=gpucase-triton MIN_AVAIL_GIB=0"
   [hack/e2e-kind/run.sh]="E2E_CLUSTER=e2e-check E2E_MIN_AVAIL_GIB=0 E2E_PORT_CHECK=0 E2E_CONTEXT= E2E_WORK=$TMP/e2e-work")
