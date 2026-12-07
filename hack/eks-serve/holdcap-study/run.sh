@@ -279,6 +279,9 @@ GATEWAY_IMAGE="$(rehearsal_ref "$GATEWAY_IMAGE" gateway)"
 # set_arm brings a fresh engine up in the arm's mode: a mode change Recreates it, the same mode deletes its Pod.
 set_arm() {
   local arm=$1 before_uid=$2 current
+  # Cleared first, so a failure before the wait is not reported as a wait that ran out.
+  ENGINE_WAIT=""
+  ENGINE_READY_AT=""
   if [[ -n "$STUDY_REHEARSAL" ]]; then
     "$HERE/rehearse-kind.sh" set-arm "$arm" >>"$OUT/run.log" 2>&1 || return 1
   else
@@ -298,6 +301,8 @@ set_arm() {
   # the margin before the card's deadline.
   local budget=$((CELL_END - $(date +%s) - 800))
   ((budget > WAIT_ENGINE)) && budget=$WAIT_ENGINE
+  # The stop quotes this, not WAIT_ENGINE: on 2026-12-07 852-Off waited 700 s and its stop said 1200 s.
+  ENGINE_WAIT=$((budget > 0 ? budget : 0))
   ((budget > 0)) || return 1
   local deadline=$((SECONDS + budget)) line st
   while ((SECONDS < deadline)); do
@@ -312,7 +317,11 @@ set_arm() {
     [[ "$ec" == "True $g" ]] || continue
     line="$(engine_pods_json | live_one)" || continue
     read -r _ uid _ _ ready _ <<<"$line"
-    [[ "$ready" == ready && "$uid" != "$before_uid" ]] && return 0
+    if [[ "$ready" == ready && "$uid" != "$before_uid" ]]; then
+      # When the poll first saw it, so each cell's run.log line shows how long the engine took to load.
+      ENGINE_READY_AT=$(date +%s)
+      return 0
+    fi
   done
   return 1
 }
@@ -346,8 +355,15 @@ for seed in "${SEEDS[@]}"; do
     # Recovery copies share the cell's own end, which the start rule already fits before the teardown reserve.
     cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1" "$CN"; }
 
-    set_arm "$arm" "$PREV_ENGINE_UID" || cell_failed "no fresh engine in mode $arm within ${WAIT_ENGINE}s"
+    if ! set_arm "$arm" "$PREV_ENGINE_UID"; then
+      if [[ -n "$ENGINE_WAIT" ]]; then
+        cell_failed "no fresh engine in mode $arm within ${ENGINE_WAIT}s (the wait this cell's budget left, capped at WAIT_ENGINE=${WAIT_ENGINE}s)"
+      fi
+      cell_failed "could not ask for a fresh engine in mode $arm"
+    fi
     read -r E_POD E_UID E_IP E_RESTARTS _ E_NODE <<<"$(engine_pods_json | live_one)"
+    # Engine load time varied widely between the cells of 2026-12-07, and nothing recorded it per cell.
+    log "cell $name: engine $E_POD ready on $E_NODE $((ENGINE_READY_AT - (CELL_END - CELL_BUDGET))) s after the cell start (seen by a 10 s poll)"
     PREV_ENGINE_UID="$E_UID"
     modes=""
     for _ in $(seq 1 30); do

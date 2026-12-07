@@ -2,7 +2,7 @@
 # Functions run.sh sources, kept apart so hack/test/check-holdcap-run-lib.sh can run them against a stub kubectl.
 #
 # The caller defines k (kubectl bound to the context), log, stop, meta and engine_pods_json, and sets CONTEXT, OUT,
-# COLLECTOR_NS and SERVE_NS.
+# COLLECTOR_NS, SERVE_NS and SERVE_INFD.
 
 # holdcap_repeats prints how many repetitions of the six cells a study registers, and fails for a study it does not know.
 # The repeat registers three (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md); every earlier run one.
@@ -80,7 +80,28 @@ fail_cell() {
       log "cell $name: not every replay file could be copied off the collector after the failure"
   fi
   { engine_pods_json; k -n "$SERVE_NS" get events --sort-by=.lastTimestamp; } >"$dir/failure-state.txt" 2>&1 || true
+  failure_diagnostics "$dir"
   stop "cell $name: $why"
+}
+
+# failure_diagnostics keeps what the session's teardown would otherwise delete with the cluster: every namespace's
+# events, the nodes with their capacity type, zone and instance, and the engine Pods' logs.
+# On 2026-12-07 852-Off's engine Pod was on another GPU node than the earlier cells', and only serve-a's events were kept.
+# The runner makes no AWS calls of its own, so each node's providerID is what names its instance here.
+# Every capture may fail on its own, and under set -e a failure would exit before stop records why the cell ended.
+failure_diagnostics() {
+  local dir=$1 pod
+  k get events -A --sort-by=.lastTimestamp >"$dir/events-all.txt" 2>&1 || true
+  k get nodes -o wide -L eks.amazonaws.com/capacityType -L karpenter.sh/capacity-type -L topology.kubernetes.io/zone \
+    -L node.kubernetes.io/instance-type -L eks.amazonaws.com/nodegroup >"$dir/nodes.txt" 2>&1 || true
+  k get nodes -o custom-columns=NAME:.metadata.name,PROVIDER:.spec.providerID,CREATED:.metadata.creationTimestamp \
+    >>"$dir/nodes.txt" 2>&1 || true
+  : >"$dir/engine-logs.txt"
+  # Every engine Pod the label still lists, because the one that failed to come up need not be the only one.
+  for pod in $(k -n "$SERVE_NS" get pod -l "app.kubernetes.io/instance=$SERVE_INFD" -o name 2>>"$dir/engine-logs.txt" || true); do
+    { echo "=== $pod"; k -n "$SERVE_NS" logs "$pod" --all-containers --tail=300; } >>"$dir/engine-logs.txt" 2>&1 || true
+    { echo "=== $pod --previous"; k -n "$SERVE_NS" logs "$pod" --all-containers --previous --tail=300; } >>"$dir/engine-logs.txt" 2>&1 || true
+  done
 }
 
 # same_identity succeeds when two identity records freeze the same Argo revisions, node and Pods.
