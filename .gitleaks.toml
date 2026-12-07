@@ -38,7 +38,8 @@ regexes = [
 # Reported on 2026-12-07 for the SGLang 51541 run 5 and run 6 kits (4 matches, no secret).
 # One is the public Unlimited-OCR tokenizer's sha256 the workload pins; the other is an SGLang call whose keyword arguments
 # the rule's entropy check mistook for a key, copied unchanged from SGLang's radix_cache.py into the kit's overlay.
-# Each regex matches the exact form found, so another value on these lines is still reported.
+# The allowance has no path filter, so any generic-api-key finding on a line these regexes match is suppressed anywhere in the repository.
+# The digest regex is unanchored, so a key written onto the same line as such an assignment would be suppressed too; other rules still apply there.
 description = "the SGLang 51541 kits' tokenizer digest and an SGLang keyword-argument line"
 targetRules = ["generic-api-key"]
 regexTarget = "line"
