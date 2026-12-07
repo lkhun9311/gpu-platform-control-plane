@@ -98,6 +98,13 @@ run_downloads() {
 		engine_pods_json() { echo "$1"; }
 		live_one() { read -r e; echo "$e-pod uid 10.0.0.1 0 ready node"; }
 		k() {
+			# The cache read answers only the exact annotation key, so a misspelt key reads as none rather than as the stub'"'"'s answer.
+			# qwen-a is on an operator that wrote the annotation, qwen-b on one from before it.
+			if [[ "$3 $4" == "get deploy" ]]; then
+				[[ "${*: -1}" == "jsonpath={.metadata.annotations.platform\\.lkhun9311\\.github\\.io/engine-weight-cache}" ]] || return 0
+				[[ "$5" == qwen-a ]] && printf "hostPath /var/lib/gpuaas/hf-cache/prefix-route-u1"
+				return 0
+			fi
 			local pod="${*: -1}" s
 			s=$([[ "$pod" == qwen-a-pod ]] && echo "$SECS_A" || echo "$SECS_B")
 			echo "(APIServer pid=1) INFO 12-07 10:02:15 [api_utils.py:345]  version 0.27.1"
@@ -117,6 +124,10 @@ run_downloads fast 37.500726 38.553966 && rc=0 || rc=$?
 grep -q 'engine qwen-a downloaded its weights in 37.500726 s' "$WORK/a-fast/run.log" &&
 	grep -q 'engine qwen-b downloaded its weights in 38.553966 s' "$WORK/a-fast/run.log" &&
 	ok "run.log records each engine's download seconds" || bad "run.log: $(cat "$WORK/a-fast/run.log")"
+grep -qx 'engine qwen-a weight cache: hostPath /var/lib/gpuaas/hf-cache/prefix-route-u1' "$WORK/a-fast/run.log" &&
+	grep -qx 'engine qwen-b weight cache: none recorded, so an emptyDir' "$WORK/a-fast/run.log" &&
+	ok "run.log records each engine's weight cache, and an older operator's silence as an emptyDir" ||
+	bad "run.log's weight cache lines: $(grep 'weight cache' "$WORK/a-fast/run.log")"
 
 run_downloads slow 371.838990 360.024991 && rc=0 || rc=$?
 [[ $rc != 0 ]] && grep -q 'qwen-a 371.838990 s; qwen-b 360.024991 s' "$WORK/a-slow/STOPPED" &&
@@ -165,7 +176,7 @@ export GAUGES
 t0=$(date +%s%N)
 run_tick par 2 && rc=0 || rc=$?
 took=$((($(date +%s%N) - t0) / 1000000))
-# Two of the reads sleep 2 s, so one of them run in sequence makes the tick at least 4 s.
+# Every read sleeps 2 s, so any one of them run in sequence makes the tick at least 4 s.
 [[ $rc == 0 ]] && ((took < 3500)) && ok "a tick whose reads sleep 2 s took ${took} ms" || bad "a tick whose reads sleep 2 s took ${took} ms (rc $rc); some read ran in sequence"
 python3 -c '
 import json, sys
