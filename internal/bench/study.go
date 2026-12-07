@@ -2,6 +2,7 @@ package bench
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -1294,13 +1295,10 @@ func init() {
 	for _, id := range []string{StudyHoldCapProductSplitR1, StudyHoldCapProductSplitR2, StudyHoldCapProductSplitR3} {
 		s := repeat
 		s.ID = id
-		s.Arms = append([]string(nil), repeat.Arms...)
+		s.Arms = slices.Clone(repeat.Arms)
 		frozen := *repeat.Frozen
 		s.Frozen = &frozen
-		s.FrozenExactTokens = make(map[int]int, len(repeat.FrozenExactTokens))
-		for k, v := range repeat.FrozenExactTokens {
-			s.FrozenExactTokens[k] = v
-		}
+		s.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
 		studies[id] = s
 	}
 }
