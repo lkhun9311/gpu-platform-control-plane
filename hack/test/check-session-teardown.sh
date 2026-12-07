@@ -42,15 +42,24 @@ if [[ "$out" == "left=[] unasked=[] other=[]" ]]; then ok "an account with nothi
 
 # On 2026-12-07 another session's gpu-kit instance, its root volume and its Spot request failed a complete teardown.
 kit=i-0feedfacecafe0001
-out="$(GPUKIT_OUT="$kit" EC2_OUT="$kit\t$kit\n" EBS_OUT="vol-0feedfacecafe0002\t$kit\n" SPOT_OUT="sir-feedface\t$kit\n" census other)"
+# The gpu-kit query answers "INSTANCE DEADLINE", the deadline being its study-deadline tag.
+live="$kit\t$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)\n"
+out="$(GPUKIT_OUT="$live" EC2_OUT="$kit\t$kit\n" EBS_OUT="vol-0feedfacecafe0002\t$kit\n" SPOT_OUT="sir-feedface\t$kit\n" census other)"
 if [[ "$out" == "left=[] unasked=[] other=[ec2=$kit; ebs=vol-0feedfacecafe0002; spot=sir-feedface; ]" ]]; then
   ok "another session's gpu-kit instance, volume and Spot request are reported apart, not as left behind"
 else bad "the gpu-kit run: $out"; fi
 # The session's own leftovers beside it still fail: untagged, unattached or not yet fulfilled.
-out="$(GPUKIT_OUT="$kit" EC2_OUT="$kit\t$kit\ni-0aaa\ti-0aaa\n" EBS_OUT="vol-0bbb\tNone\nvol-0ccc\ti-0aaa\n" SPOT_OUT="sir-open\tNone\n" census mixed)"
+out="$(GPUKIT_OUT="$live" EC2_OUT="$kit\t$kit\ni-0aaa\ti-0aaa\n" EBS_OUT="vol-0bbb\tNone\nvol-0ccc\ti-0aaa\n" SPOT_OUT="sir-open\tNone\n" census mixed)"
 if [[ "$out" == "left=[ec2=i-0aaa; ebs=vol-0bbb vol-0ccc; spot=sir-open; ] unasked=[] other=[ec2=$kit; ]" ]]; then
   ok "an untagged instance, an unattached volume and an unfulfilled Spot request still count as this session's"
 else bad "mixed: $out"; fi
+# A gpu-kit instance past its own deadline, or with no readable one, is an abandoned run and fails the teardown as before.
+for deadline in "$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)" None; do
+  out="$(GPUKIT_OUT="$kit\t$deadline\n" EC2_OUT="$kit\t$kit\n" EBS_OUT="vol-0feedfacecafe0002\t$kit\n" census "past-$deadline")"
+  if [[ "$out" == "left=[ec2=$kit; ebs=vol-0feedfacecafe0002; ] unasked=[] other=[]" ]]; then
+    ok "a gpu-kit instance whose deadline is $deadline is not set aside"
+  else bad "the gpu-kit instance with deadline $deadline: $out"; fi
+done
 # When gpu-kit cannot be listed, nothing is set aside and the teardown is unverified.
 out="$(GPUKIT_RC=254 EC2_OUT="$kit\t$kit\n" census kit-refused)"
 if [[ "$out" == "left=[ec2=$kit; ] unasked=[gpukit(rc=254: UnauthorizedOperation"*"other=[]" ]]; then
@@ -100,7 +109,7 @@ cat >"$dir/bin/aws" <<'EOF'
 echo "aws $*" >>"$(dirname "$0")/../aws.calls"
 case "$1 $2" in
   "ec2 describe-instances") if [[ " $* " == *" Name=tag:purpose,Values=gpu-kit-runner "* ]]; then
-      printf '%s' "${TTL_RESIDUE_GPUKIT:-}"
+      printf '%b' "${TTL_RESIDUE_GPUKIT:-}"
     else printf '%b' "${TTL_RESIDUE_EC2:-}"; fi ;;
   "scheduler list-schedules") printf '%s' "${TTL_RESIDUE_SCHEDULE:-}" ;;
   "eks list-clusters") [[ -n "${TTL_RESIDUE_EKS_RC:-}" ]] && { echo "ExpiredTokenException" >&2; exit "$TTL_RESIDUE_EKS_RC"; } ;;
@@ -272,7 +281,7 @@ done
 # Another session's gpu-kit instance does not hold the watchdog's teardown back, and is written down rather than hidden.
 : >"$dir/kill.log"
 : >"$dir/aws.calls"
-TTL_RESIDUE_GPUKIT=i-0feedfacecafe0001 TTL_RESIDUE_EC2='i-0feedfacecafe0001\ti-0feedfacecafe0001\n' \
+TTL_RESIDUE_GPUKIT="i-0feedfacecafe0001\t$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)\n" TTL_RESIDUE_EC2='i-0feedfacecafe0001\ti-0feedfacecafe0001\n' \
   TTL_RESIDUE_SCHEDULE="gpu-ttl-gpu-platform-gpu-20261107000000" PATH="$dir/bin:$PATH" bash -c "$(program 30)"
 if grep -q 'force-destroy SUCCEEDED' "$dir/kill.log" &&
   grep -q "another session's gpu-kit run, not this session's: ec2=i-0feedfacecafe0001;" "$dir/kill.log"; then

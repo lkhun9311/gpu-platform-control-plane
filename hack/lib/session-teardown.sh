@@ -20,22 +20,32 @@ KILL_DESTROY_MINUTES=40
 # billing_other names what charges but belongs to a gpu-kit run (hack/gpu-kit-session.sh), which is not this session's.
 # The census asks the whole region, so on 2026-12-07 another session's gpu-kit instance, its volume and its Spot request
 # failed a teardown that was complete and left the kill switch armed.
-# Only an instance tagged purpose=gpu-kit-runner, and the volume and Spot request attached to it, are set aside; an
-# untagged instance, or a Spot request with no instance yet, still counts as this session's.
+# Only an instance tagged purpose=gpu-kit-runner whose study-deadline tag is still ahead, and the volume and Spot request
+# attached to it, are set aside; an untagged instance, or a Spot request with no instance yet, still counts as this session's.
+# The deadline is what tells a live gpu-kit run from one that died and left its instance behind: the tag alone says only
+# who launched it, and a gpu-kit instance past its own deadline fails this teardown as it did before.
 # When the gpu-kit instances cannot be listed, nothing is set aside and that query is unasked.
 teardown_residue() {
-  local region="$1" cluster="$2" exdir="$3" gpukit="" rc=0
+  local region="$1" cluster="$2" exdir="$3" gpukit="" rows="" rc=0 iid deadline now
   billing_left=""
   billing_other=""
   unasked=""
-  gpukit="$(aws ec2 describe-instances --region "$region" \
+  rows="$(aws ec2 describe-instances --region "$region" \
     --filters "Name=tag:purpose,Values=gpu-kit-runner" "Name=instance-state-name,Values=running,pending,stopping,shutting-down" \
-    --query 'Reservations[].Instances[].InstanceId' --output text 2>"$exdir/aws-gpukit.err")" || rc=$?
+    --query 'Reservations[].Instances[].[InstanceId,Tags[?Key==`study-deadline`]|[0].Value]' --output text \
+    2>"$exdir/aws-gpukit.err")" || rc=$?
   if ((rc != 0)); then
     unasked="${unasked}gpukit(rc=$rc: $(tr '\n' ' ' <"$exdir/aws-gpukit.err" | cut -c1-110)); "
-    gpukit=""
+    rows=""
   fi
-  gpukit=" $(printf '%s' "$gpukit" | tr '\t\n' '  ') "
+  now=$(date +%s)
+  while read -r iid deadline _; do
+    # A missing tag reads as None; an instance without a readable deadline is not set aside.
+    [[ -n "$iid" && "$deadline" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || continue
+    deadline=$(date -u -d "$deadline" +%s) || continue
+    if ((deadline > now)); then gpukit="$gpukit $iid"; fi
+  done <<<"$rows"
+  gpukit="$gpukit "
   # _residue_still [--owned] LABEL COMMAND...: with --owned, COMMAND prints one "ID INSTANCE" line per resource, and a
   # resource whose instance is a gpu-kit one goes to billing_other.
   _residue_still() {
