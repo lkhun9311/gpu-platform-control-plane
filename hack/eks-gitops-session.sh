@@ -263,6 +263,13 @@ WAIT_QUAL_RUN="${WAIT_QUAL_RUN:-1500}"
 # The registered budget per arm, as the kind harness's, and a minute each for its submission and its collection.
 TRAIN_ARM_BUDGET=300
 TF_TRAIN_VARS=""
+# The study's collector requests a whole CPU, and since Kueue joined the product the manifests' requests leave one t3.large less than that.
+# On 2026-12-07 the collector never became Ready and the study stopped before its first cell.
+# A second node of the same type gives it room without changing the type run 3 measured on.
+if [[ "$STUDY" == holdcap ]]; then
+  TF_TRAIN_VARS="-var=cpu_node_count=2"
+  log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+fi
 case "$TRAIN" in
   "") ;;
   ddp)

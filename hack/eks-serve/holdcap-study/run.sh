@@ -240,7 +240,13 @@ spec:
         requests: {cpu: "1", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}
 EOF
-k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1 || stop "collector not Ready"
+if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
+  # The teardown deletes the cluster, so the cause is kept here or not at all; on 2026-12-07 the stop named none.
+  k -n "$COLLECTOR_NS" describe pod collector >"$OUT/collector-describe.txt" 2>&1
+  k get events -A --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1
+  k describe nodes >"$OUT/nodes-describe.txt" 2>&1
+  stop "collector not Ready (collector-describe.txt, events.txt, nodes-describe.txt)"
+fi
 k -n "$COLLECTOR_NS" get pod collector -o json >"$OUT/collector-pod.json"
 in_collector mkdir -p /study
 k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
