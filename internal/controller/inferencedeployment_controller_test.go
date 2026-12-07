@@ -771,6 +771,7 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			r := reconciler()
 			reconcileOK(r)
 			Expect(getDep().Spec.Strategy.Type).To(Equal(appsv1.RecreateDeploymentStrategyType))
+			Expect(getDep().Annotations).To(HaveKey(weightCacheAnnotation))
 			infd := mustGet(ctx, key)
 			infd.Spec.Engine = nil
 			infd.Spec.Image = "vllm/vllm-openai:test"
@@ -781,6 +782,8 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			// A generic container left carrying it would trace a benchmark row to an engine that no longer runs.
 			Expect(dep.Spec.Template.Annotations).NotTo(HaveKey(renderedEngineAnnotation))
 			Expect(dep.Annotations).NotTo(HaveKey(renderedGenerationAnnotation))
+			// A generic container has no hf-cache volume, so an annotation naming one would describe a mount that is gone.
+			Expect(dep.Annotations).NotTo(HaveKey(weightCacheAnnotation))
 			Expect(dep.Spec.Strategy.Type).To(Equal(appsv1.RollingUpdateDeploymentStrategyType))
 			Expect(dep.Spec.Template.Spec.Volumes).To(BeEmpty())
 			Expect(dep.Spec.Template.Spec.Tolerations).To(BeEmpty())

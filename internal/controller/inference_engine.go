@@ -310,6 +310,7 @@ func clearEngineResidue(dep *appsv1.Deployment) {
 	delete(dep.Spec.Template.Annotations, admissionAnnotation)
 	delete(dep.Spec.Template.Annotations, renderedEngineAnnotation)
 	delete(dep.Annotations, renderedGenerationAnnotation)
+	delete(dep.Annotations, weightCacheAnnotation)
 	// The zero strategy is defaulted back to RollingUpdate, which a generic multi-replica service relies on.
 	dep.Spec.Strategy = appsv1.DeploymentStrategy{}
 	dep.Spec.Template.Spec.Volumes = nil
