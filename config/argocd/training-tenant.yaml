@@ -4,10 +4,9 @@
 # objects, so a cluster syncs one or the other, never both.
 # It is a second Application, not a change to the first, because the bundle's LimitRange, quota and NetworkPolicies
 # change what the registered training sessions' Pods run under; no session syncs it yet.
-# Synced as it stands it admits no work: the LimitRange gives every container CPU and memory requests, and the
-# generated ClusterQueue covers only GPUs, so Kueue refuses each workload until config/kueue-controller excludes those
-# resources (docs/superpowers/specs/2026-11-07-tenant-boundary-design.md, "Attacks through the real paths").
-# That fails closed, and changing Kueue's configuration is a change to every training session, so it is not made here.
+# Kueue already leaves the LimitRange's CPU, memory and ephemeral-storage requests out of its accounting
+# (config/kueue-controller/controller_manager_config.yaml), but no run has synced this Application or admitted work
+# through it, so its training path is unverified.
 # No CreateNamespace: the bundle defines train-a, so the Namespace has one definition and carries its labels from the
 # first apply, not after a bare one Argo CD would create first.
 apiVersion: argoproj.io/v1alpha1

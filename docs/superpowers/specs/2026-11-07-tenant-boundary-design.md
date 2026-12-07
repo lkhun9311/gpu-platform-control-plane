@@ -73,7 +73,7 @@ A NetworkPolicy object on a CNI that does not enforce it does nothing, and nothi
 On the Argo CD path the bundle is opt-in (2026-12-07).
 `gpu-platform-serving-tenant` (`config/serving-tenant`) and `gpu-platform-training-tenant` (`config/training-tenant`) sync the same objects as `gpu-platform-serving` and `gpu-platform-training`, with the tenant's Namespace taken from its bundle instead of a bare one, so each Namespace has one definition; a cluster syncs one of each pair, never both.
 The bare pair stays because the bundle changes the Pods the registered sessions measured: its LimitRange gives the engine a 4 GiB memory limit it never had, and its Pod Security level and token setting change the Pod spec.
-`hack/eks-gitops-session.sh` syncs the serving one with `TENANT_BOUNDARY=yes`, which it refuses beside `STUDY` or `TRAIN`; no session syncs the training one, which admits no work until Kueue stops counting the LimitRange's CPU and memory (see "Attacks through the real paths").
+`hack/eks-gitops-session.sh` syncs the serving one with `TENANT_BOUNDARY=yes`, which it refuses beside `STUDY` or `TRAIN`; no session syncs the training one, so training admission under the bundle on EKS is unverified, although `config/kueue-controller` already leaves the LimitRange's CPU, memory and ephemeral storage out of Kueue's accounting.
 `config/kueue`'s `tenant-a` and `tenant-b` are kind-only; `config/kueue-controller` deletes them from the EKS render.
 The paid session runners still create their own namespaces, unenrolled: the runners' direct vLLM manifests carry neither engine label the rules select, and the pilot renderer in `hack/lib/prospective-pilot.sh` (used by `hack/m5c-matrix.sh` in `m5c-a` and `m5c-b`, on kind on an EC2 instance) mounts a hostPath that baseline refuses.
 
@@ -144,7 +144,7 @@ What the run found that the design did not say:
 - Offboarding: deleting the bundle removes the access; retained PVCs and finished work are the operator's to clean up.
 - Kueue's runtime refusal of a foreign LocalQueue, and the real gateway and generated engines: closed on 2026-12-04, see "Attacks through the real paths".
 - EKS: nothing here ran on EKS, including the standard-mode keys, the VPC CNI's treatment of kubelet probes under a default deny, and the engine under the bundle's 4 GiB memory default.
-- On EKS Prometheus runs in the platform namespace, labelled `role: platform`, not `role: monitoring`, so with enforcement on it cannot scrape tenant Pods other than through the manager rule.
+- This repository deploys no Prometheus on EKS; one installed there must run in a namespace labelled `platform.lkhun9311.github.io/role: monitoring`, or with enforcement on it cannot scrape tenant Pods (onboarding rule 3).
 - Node disk reserved for the platform (kubelet eviction thresholds) beyond the per-container limit.
 
 ## Review by gpt-6-astra (2026-11-07, read-only, against this page and the tree)
