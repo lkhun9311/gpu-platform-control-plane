@@ -464,3 +464,6 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 4. The engine receives the trace in `traceparent`, with the `gateway.upstream` span as its parent, so an engine that exports traces to the same backend appears under that span.
 5. A slow serving or quota reconcile is `reconcile.inferencedeployment` or `reconcile.gpuquotapolicy` under service `gpu-platform-operator`; its children are the writes it made (`k8s.create Deployment`, `k8s.update ResourceQuota`, `k8s.update_status ...`), each with its error when the apiserver refused it.
    Reads come from the informer cache and are not spans.
+6. The control API exports under service `control-api` once `MANAGEMENT_TRACING_ENABLED=true` and `MANAGEMENT_OTLP_TRACING_ENDPOINT` are set on its Deployment (`services/control-api/README.md`).
+   A slow reconciliation shows its gateway reads as `GET /usage/records` and `GET /usage`, each with the gateway's `gateway.usage` span under it, and a slow key request shows its Secret write as `publish key snapshot`.
+   On kind, `hack/control-api-tracing-kind.sh` records both; `hack/control-api-tracing-kind-20261207T073825Z/` is one such run, without a GPU or an inference backend.

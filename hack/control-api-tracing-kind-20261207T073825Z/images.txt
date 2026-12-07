@@ -1,0 +1,17 @@
+control-api/control-api-6d5b688d79-nn64l	docker.io/library/control-api:cap-trace docker.io/library/import-2026-12-07@sha256:ba55e7051592a7fc1e965404d95365fc5a257a2867b96195ff3317ec6a5bccfb
+control-api/postgres-6d5c5f8487-psfwm	docker.io/library/postgres:16-alpine docker.io/library/postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+gpu-platform-control-plane-system/gateway-668ff7486b-xpgh9	docker.io/library/gateway:cap-trace docker.io/library/import-2026-12-07@sha256:ad36864fd96dd40ed3bbd0391bdc14889e17cdc2e2fd51790c581645a58b053f
+kube-system/coredns-559f6c778d-fpghj	registry.k8s.io/coredns/coredns:v1.14.6 sha256:520212b8b0fcd9309d7362d592f513b72880fa5a4e9e8b91442e7ee3b622c6a9
+kube-system/coredns-559f6c778d-vh8pt	registry.k8s.io/coredns/coredns:v1.14.6 sha256:520212b8b0fcd9309d7362d592f513b72880fa5a4e9e8b91442e7ee3b622c6a9
+kube-system/etcd-cap-trace-control-plane	registry.k8s.io/etcd:3.7.0-0 sha256:270fbeb69717150d82de2f31e6d6a93a6a60f8843d63df68cebe33c4b59c5f78
+kube-system/kindnet-qfcds	docker.io/kindest/kindnetd:v20260820-69b56db7 sha256:4626fe10df5b930638e6e1662143ee1c7a698de6174fdb61a8ce658e688be2cd
+kube-system/kube-apiserver-cap-trace-control-plane	registry.k8s.io/kube-apiserver-amd64:v1.37.0 docker.io/library/import-2026-08-26@sha256:eff360f86083f21c9ceaa64cbaa2e4d439d9e7e1d6834c21d25daac35e58015b
+kube-system/kube-controller-manager-cap-trace-control-plane	registry.k8s.io/kube-controller-manager-amd64:v1.37.0 docker.io/library/import-2026-08-26@sha256:79bd77de40aa3294690796f94cdc8a08c4cf6a51a6a3500425c56c9e13622cc7
+kube-system/kube-proxy-46wlp	registry.k8s.io/kube-proxy-amd64:v1.37.0 docker.io/library/import-2026-08-26@sha256:1aa5cce2a7d436c309f705cf2a32a50f8378a2b6f2e5dd4bb26f81c714dd0b86
+kube-system/kube-scheduler-cap-trace-control-plane	registry.k8s.io/kube-scheduler-amd64:v1.37.0 docker.io/library/import-2026-08-26@sha256:213e68034d4be2f89076d1d446501434d1bfdff862916392708f095f5fecb6e1
+local-path-storage/local-path-provisioner-75f7fc7dc5-xttb7	docker.io/kindest/local-path-provisioner:v20260820-69b56db7 sha256:c82008e2cd0186ef96bfd05d6b49d3286768fae5bd7a961f70bd485a3785c006
+tracing/jaeger-595f7558ff-mtc8b	docker.io/jaegertracing/all-in-one:1.76.0 docker.io/jaegertracing/all-in-one@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac
+tracing/otel-collector-798c484df5-sbmhh	docker.io/otel/opentelemetry-collector:0.140.0 docker.io/otel/opentelemetry-collector@sha256:6852803128c97a37fd2bafb989a04a10e3af920737d8eee998eefdfcebc698be
+tracing/probe-6b44499f5f-h65sb	docker.io/library/busybox:1.37.0 docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+local gateway:cap-trace sha256:ebcc1c06f60065aceb3288d14608dcbc0bd5fda5968b3e7ef14c3759ae6f7e08
+local control-api:cap-trace sha256:4627cd70231b3f8142040f42c4d45fe2f482144b4be2bb7d869ac8fbb5c65aa8
