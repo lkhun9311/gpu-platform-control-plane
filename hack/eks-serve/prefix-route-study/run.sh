@@ -90,14 +90,32 @@ on_exit() {
   stop "unhandled exit $rc after: $cmd"
 }
 trap on_exit EXIT
+# A TERM or HUP would otherwise end the shell without an exit status the handler can see, and leave no STOPPED.
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
-# in_collector_retry: for commands that are safe to repeat, three tries ten seconds apart, so one dropped API
-# connection does not end a paid study.
-in_collector_retry() {
+# retry3 COMMAND...: three tries ten seconds apart, for a command that is safe to repeat.
+# It covers the collector setup before the first cell, so one dropped API connection there does not end a paid study.
+# The calls inside the cells are single tries.
+retry3() {
   local try
   for try in 1 2 3; do
-    in_collector "$@" >>"$OUT/run.log" 2>&1 && return 0
-    log "collector: try $try of '$*' failed"
+    "$@" >>"$OUT/run.log" 2>&1 && return 0
+    log "try $try of '$*' failed"
+    ((try == 3)) || sleep 10
+  done
+  return 1
+}
+in_collector_retry() { retry3 in_collector "$@"; }
+# collector_sha256 FILE: the file's checksum inside the collector, read with the same three tries.
+collector_sha256() {
+  local try out
+  for try in 1 2 3; do
+    if out="$(in_collector sha256sum "$1" 2>>"$OUT/run.log")"; then
+      printf '%s\n' "${out%% *}"
+      return 0
+    fi
+    log "try $try of the collector checksum of $1 failed"
     ((try == 3)) || sleep 10
   done
   return 1
@@ -435,10 +453,10 @@ if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300
   stop "collector not Ready"
 fi
 in_collector_retry mkdir -p /study || stop "make /study in the collector"
-k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
+retry3 k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness || stop "copy harness"
 in_collector_retry chmod +x /study/benchharness || stop "make the harness executable"
-[[ "$(in_collector sha256sum /study/benchharness | cut -d' ' -f1)" == "$(cat "$OUT/benchharness.sha256")" ]] ||
-  stop "the harness in the collector is not the one built"
+got_sha="$(collector_sha256 /study/benchharness)" || stop "read the harness checksum in the collector"
+[[ "$got_sha" == "$(cat "$OUT/benchharness.sha256")" ]] || stop "the harness in the collector is not the one built"
 "$OUT/benchharness" print-prompt --chars 200 >"$OUT/.warmup-prompt.txt" || stop "print-prompt"
 python3 -c '
 import json, sys

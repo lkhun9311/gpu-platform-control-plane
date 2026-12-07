@@ -292,11 +292,14 @@ D="$WORK/c-bare" OUT="$WORK/c-bare" bash -c '
 say "(d) a dropped API connection is retried, and a failure outside any stop still records why"
 # On 2026-12-07 `in_collector mkdir -p /study` met a TLS handshake timeout, set -e ended the runner, and the study left
 # no STOPPED and no verdict.
-for fn in on_exit in_collector_retry; do
+for fn in on_exit retry3 collector_sha256; do
 	extract "$fn" >>"$WORK/fn-d.sh"
 	grep -q "^$fn() {" "$WORK/fn-d.sh" || bad "$fn was not extracted from $SRC; the harness is testing nothing"
 done
-grep '^in_collector() {' "$SRC" >>"$WORK/fn-d.sh" || bad "in_collector was not found in $SRC"
+# The one-line functions end on their own line, so they are taken whole by grep rather than by extract.
+for fn in in_collector in_collector_retry; do
+	grep "^$fn() { .*; }$" "$SRC" >>"$WORK/fn-d.sh" || bad "$fn was not found in $SRC as a one-line function"
+done
 # run_d NAME FAILS BODY: k fails its first FAILS calls like the 2026-12-07 timeout, then BODY runs under set -e.
 run_d() {
 	local d="$WORK/d-$1"
@@ -320,7 +323,7 @@ run_d() {
 }
 rc=$(run_d transient 2 'in_collector_retry mkdir -p /study || stop "make /study"')
 [[ $rc == 0 && -f "$WORK/d-transient/after" && ! -e "$WORK/d-transient/STOPPED" ]] &&
-	[[ "$(grep -c 'collector: try [12] of' "$WORK/d-transient/run.log")" == 2 ]] &&
+	[[ "$(grep -c '^try [12] of' "$WORK/d-transient/run.log")" == 2 ]] &&
 	ok "two dropped connections are retried and the third try goes on" ||
 	bad "transient: rc $rc, $(cat "$WORK/d-transient/run.log" "$WORK/d-transient/STOPPED" 2>/dev/null)"
 rc=$(run_d down 9 'in_collector_retry mkdir -p /study || stop "make /study"')
@@ -331,10 +334,25 @@ rc=$(run_d unguarded 9 'in_collector mkdir -p /study')
 [[ $rc == 1 && ! -f "$WORK/d-unguarded/after" ]] && grep -q '^unhandled exit 1 after: ' "$WORK/d-unguarded/STOPPED" &&
 	ok "a failure with no stop of its own still writes STOPPED: $(cat "$WORK/d-unguarded/STOPPED")" ||
 	bad "unguarded: rc $rc, $(cat "$WORK/d-unguarded/STOPPED" 2>/dev/null || echo 'no STOPPED')"
+rc=$(run_d sha 2 'got=$(collector_sha256 /study/benchharness) || stop "read the checksum"; echo "$got" >"$OUT/got"')
+[[ $rc == 0 && "$(cat "$WORK/d-sha/k.count")" == 3 && ! -e "$WORK/d-sha/STOPPED" ]] &&
+	ok "the collector checksum is read again after two dropped connections" ||
+	bad "sha: rc $rc, $(cat "$WORK/d-sha/k.count" "$WORK/d-sha/STOPPED" 2>/dev/null)"
+rc=$(run_d term 0 'trap "exit 143" TERM; kill -TERM $$; sleep 5')
+[[ $rc == 1 ]] && grep -q '^unhandled exit 143 after: ' "$WORK/d-term/STOPPED" &&
+	ok "a TERM turned into exit 143 still writes STOPPED" ||
+	bad "term: rc $rc, $(cat "$WORK/d-term/STOPPED" 2>/dev/null || echo 'no STOPPED')"
 rc=$(run_d clean 0 'true')
 [[ $rc == 0 && ! -e "$WORK/d-clean/STOPPED" ]] && ok "a clean exit writes no STOPPED" || bad "clean: rc $rc"
 # The functions are only worth something if run.sh uses them.
 grep -qx 'trap on_exit EXIT' "$SRC" && ok "run.sh installs on_exit" || bad "run.sh does not install on_exit"
+# on_exit clears itself before it stops; any other `trap - EXIT` would switch it off for the rest of the run.
+[[ "$(grep -c 'trap - EXIT' "$SRC")" == 1 ]] && ok "only on_exit removes the EXIT trap" ||
+	bad "run.sh removes the EXIT trap outside on_exit"
+grep -qx "trap 'exit 143' TERM" "$SRC" && grep -qx "trap 'exit 129' HUP" "$SRC" &&
+	ok "TERM and HUP become exits on_exit can see" || bad "run.sh does not turn TERM and HUP into exits"
+grep -qF 'retry3 k -n "$COLLECTOR_NS" cp ' "$SRC" && grep -qF 'got_sha="$(collector_sha256 /study/benchharness)" || stop ' "$SRC" &&
+	ok "the harness copy and its checksum are retried" || bad "the harness copy or its checksum is not retried"
 for c in 'mkdir -p /study' 'chmod +x /study/benchharness'; do
 	grep -qF "in_collector_retry $c || stop " "$SRC" && ok "run.sh retries '$c' and stops if it never succeeds" ||
 		bad "run.sh does not run '$c' through in_collector_retry with a stop"
