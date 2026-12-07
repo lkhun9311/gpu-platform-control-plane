@@ -1570,6 +1570,10 @@ fi
 teardown_residue "$REGION" "$CLUSTER" "$EXDIR"
 printf '%s\n' "${billing_left:-none}" >"$EXDIR/billing-after-destroy.txt"
 printf '%s\n' "${unasked:-none}" >"$EXDIR/billing-unasked.txt"
+printf '%s\n' "${billing_other:-none}" >"$EXDIR/billing-other-sessions.txt"
+if [[ -n "${billing_other// /}" ]]; then
+  log "charging but another session's gpu-kit run, not this session's: $billing_other"
+fi
 if [[ -n "${unasked// /}" ]]; then
   bad "could not ask whether these still charge: $unasked -- the teardown is unverified, not confirmed"
 fi

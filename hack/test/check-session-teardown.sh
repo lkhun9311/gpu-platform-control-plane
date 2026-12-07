@@ -18,20 +18,44 @@ cat >"$work/bin/aws" <<'EOF'
 case "$1 $2" in
   "efs describe-file-systems") [[ " $* " == *" --creation-token gpu-platform-restart "* ]] || { echo "wrong creation token: $*" >&2; exit 9; }
     printf '%s' "${EFS_OUT:-}"; [[ "${EFS_RC:-0}" == 0 ]] || echo "AccessDeniedException" >&2; exit "${EFS_RC:-0}" ;;
+  # The gpu-kit query is told apart by its tag filter, and answers as AWS text output does: tab-separated ids.
+  "ec2 describe-instances") if [[ " $* " == *" Name=tag:purpose,Values=gpu-kit-runner "* ]]; then
+      [[ "${GPUKIT_RC:-0}" == 0 ]] || { echo "UnauthorizedOperation" >&2; exit "$GPUKIT_RC"; }
+      printf '%b' "${GPUKIT_OUT:-}"
+    else printf '%b' "${EC2_OUT:-}"; fi ;;
+  "ec2 describe-volumes") printf '%b' "${EBS_OUT:-}" ;;
+  "ec2 describe-spot-instance-requests") printf '%b' "${SPOT_OUT:-}" ;;
 esac
 exit 0
 EOF
 chmod +x "$work/bin/aws"
 census() {
-  PATH="$work/bin:$PATH" bash -c '. hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
-    echo "left=[$billing_left] unasked=[$unasked]"' _ "$work/census-$1"
+  PATH="$work/bin:$PATH" bash -c 'set -euo pipefail; . hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
+    echo "left=[$billing_left] unasked=[$unasked] other=[$billing_other]"' _ "$work/census-$1"
 }
 out="$(EFS_OUT="fs-0534b759b7494261a" census left)"
 if [[ "$out" == *"left=[efs=fs-0534b759b7494261a; ]"*"unasked=[]"* ]]; then ok "a file system the destroy left behind is reported as still charging"; else bad "the EFS left behind: $out"; fi
 out="$(EFS_RC=254 census refused)"
 if [[ "$out" == *"left=[]"*"unasked=[efs(rc=254: AccessDeniedException"* ]]; then ok "an EFS query that was refused is unasked, not nothing left"; else bad "the refused EFS query: $out"; fi
 out="$(census clean)"
-if [[ "$out" == "left=[] unasked=[]" ]]; then ok "an account with nothing left reads as nothing left"; else bad "the clean account: $out"; fi
+if [[ "$out" == "left=[] unasked=[] other=[]" ]]; then ok "an account with nothing left reads as nothing left"; else bad "the clean account: $out"; fi
+
+# On 2026-12-07 another session's gpu-kit instance, its root volume and its Spot request failed a complete teardown.
+kit=i-0feedfacecafe0001
+out="$(GPUKIT_OUT="$kit" EC2_OUT="$kit\t$kit\n" EBS_OUT="vol-0feedfacecafe0002\t$kit\n" SPOT_OUT="sir-feedface\t$kit\n" census other)"
+if [[ "$out" == "left=[] unasked=[] other=[ec2=$kit; ebs=vol-0feedfacecafe0002; spot=sir-feedface; ]" ]]; then
+  ok "another session's gpu-kit instance, volume and Spot request are reported apart, not as left behind"
+else bad "the gpu-kit run: $out"; fi
+# The session's own leftovers beside it still fail: untagged, unattached or not yet fulfilled.
+out="$(GPUKIT_OUT="$kit" EC2_OUT="$kit\t$kit\ni-0aaa\ti-0aaa\n" EBS_OUT="vol-0bbb\tNone\nvol-0ccc\ti-0aaa\n" SPOT_OUT="sir-open\tNone\n" census mixed)"
+if [[ "$out" == "left=[ec2=i-0aaa; ebs=vol-0bbb vol-0ccc; spot=sir-open; ] unasked=[] other=[ec2=$kit; ]" ]]; then
+  ok "an untagged instance, an unattached volume and an unfulfilled Spot request still count as this session's"
+else bad "mixed: $out"; fi
+# When gpu-kit cannot be listed, nothing is set aside and the teardown is unverified.
+out="$(GPUKIT_RC=254 EC2_OUT="$kit\t$kit\n" census kit-refused)"
+if [[ "$out" == "left=[ec2=$kit; ] unasked=[gpukit(rc=254: UnauthorizedOperation"*"other=[]" ]]; then
+  ok "a gpu-kit query that was refused sets nothing aside and leaves the teardown unasked"
+else bad "the refused gpu-kit query: $out"; fi
 
 # --- the kill switch's program --------------------------------------------------------------------------------------
 # A stub terraform that hangs until it is killed, or succeeds; its directory's name holds an apostrophe, as a checkout
