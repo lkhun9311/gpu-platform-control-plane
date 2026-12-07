@@ -1,4 +1,4 @@
-09:47:47Z  [session] API endpoint will admit 211.202.99.162/32 only
+09:47:47Z  [session] API endpoint will admit <operator-address>/32 only
 09:47:47Z  [session] the working tree is clean at db5a2303
 09:47:47Z  [session] TRAIN_AZ: pinned to ap-northeast-2a
 09:47:47Z  [session] the core-limit arms are the stage's own and /home/lkhun9311/workspace/gpu-cp-followups/ex/eks-session-20261106T094747Z/restart is new
