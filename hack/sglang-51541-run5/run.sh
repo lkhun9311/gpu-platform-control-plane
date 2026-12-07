@@ -8,8 +8,8 @@
 set -u
 K=$(cd "$(dirname "$0")" && pwd)
 : "${OUT:?OUT is not set}"
-# The session's harness end, from LaunchTime, which the session records next to OUT before the kit starts.
-SESSION_HARNESS_END_S=3600
+# The session's harness end from LaunchTime on a one-GPU type (300 s of bring-up plus its 4,500 s kit), which hack/gpu-kit-session.sh --print-schedule prints.
+SESSION_HARNESS_END_S=4800
 MARGIN_S=90
 mkdir -p "$OUT"
 L=$(sed -n 's/^launch_time_epoch=//p' "$OUT/../instance-provenance.txt" 2>/dev/null | head -n 1)
