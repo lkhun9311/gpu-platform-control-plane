@@ -55,6 +55,17 @@ variable "node_instance_type" {
   default     = "t3.large"
 }
 
+variable "cpu_node_count" {
+  description = "Nodes the CPU managed node group starts with. The hold-cap study asks for two, because its collector requests a whole CPU that one t3.large no longer has free beside the product."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.cpu_node_count >= 1 && var.cpu_node_count <= 2
+    error_message = "cpu_node_count is 1 or 2; the group's max_size is 2."
+  }
+}
+
 variable "gpu_shared_node_instance_type" {
   description = "Instance type for the sharing node group M5-c runs its matrix on."
   type        = string
