@@ -35,6 +35,20 @@ regexes = [
 ]
 
 [[allowlists]]
+# Reported on 2026-12-07 for the SGLang 51541 run 5 and run 6 kits (4 matches, no secret).
+# One is the public Unlimited-OCR tokenizer's sha256 the workload pins; the other is an SGLang call whose keyword arguments
+# the rule's entropy check mistook for a key, copied unchanged from SGLang's radix_cache.py into the kit's overlay.
+# The allowance has no path filter, so any generic-api-key finding on a line these regexes match is suppressed anywhere in the repository.
+# The digest regex is unanchored, so a key written onto the same line as such an assignment would be suppressed too; other rules still apply there.
+description = "the SGLang 51541 kits' tokenizer digest and an SGLang keyword-argument line"
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = [
+  '''UOCR_TOKENIZER_SHA256 = "[0-9a-f]{64}"''',
+  '''^\s*req, token_ids, key_limit=key_limit, split_prompt=True\s*$''',
+]
+
+[[allowlists]]
 # Same report: SGLang's JIT build cache, copied into run evidence, lists each kernel source file with its content hash.
 # The path is the cache's own layout, so the allowance cannot reach a file anywhere else.
 description = "SGLang JIT cache dependency lists in GPU run evidence"
