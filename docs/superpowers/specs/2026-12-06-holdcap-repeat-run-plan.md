@@ -101,3 +101,30 @@ Then the owner's explicit approval of the run and the ceiling. No engine's recom
 ## Out of scope
 
 New traces or seeds, a second card, a heavier load, and the model cache above.
+
+## Amendment, 2026-12-07: three sessions of one repetition
+
+Registered before any repetition ran, on the owner's approval the same day.
+Neither 2026-12-07 attempt reached a cell: the first ended at the engine's readiness step when the local session running it was killed, the second on a collector that was never Ready, so no row of the repeat exists to have informed this change.
+
+**What changes.** The three repetitions run as three sessions instead of one, each the six cells in the registered order, under its own ID: `holdcap-product-split-2026-12-07-r1`, `-r2` and `-r3`.
+Each ID is registered exactly as `holdcap-product-repeat-2026-12-06` is (and so as run 3 is), bound Off included; `internal/bench/study.go` copies the entry and `study_test.go` pins all three equal to run 3's but for the ID.
+Everything else above holds: the apparatus, the traces, the arm order, the validity checks, the per-repetition verdict, and never pooling.
+
+**Why.** One session needs a TTL of 590 minutes and a sign-in that outlives it and the destroy, so a credential renewed mid-afternoon cannot start it, and a Spot reclaim late in the session loses every repetition not yet finished.
+A six-cell session needs 290 minutes, as run 3 did.
+
+**What it costs in meaning.** The repeat asked whether run 3's verdict repeats on one card; three sessions buy three cards, usually on different days.
+Card-to-card and day-to-day variation is therefore inside the spread, and the result is reported as repeating, or not, across cards, which is a wider claim than the one registered above and is not compared to it.
+The three sessions are reported side by side in session order, and a missing session is reported as missing, never filled from another.
+
+**Cost**, by the method above with a second t3.large at its $0.104 list price.
+Each session builds its own cluster, pulls the 9.1 GiB image once and starts the engine seven times, so its NAT data is about 52.4 GiB, $3.3.
+Expected per session: 1.38 h of card at $0.645 ($0.9), 2.38 h of cluster at $0.364 an hour ($0.9) and NAT ($3.3), about $5.1; for three, about **$15.2**.
+Worst per session: the six-cell `SERVE_BUDGET` of 13,800 s (43% of the single session's 31,800 s), 3.83 h of card at the $1.00 gate ($3.8), the cluster an hour longer ($1.8) and NAT ($3.3), about $8.9; for three, about **$26.7**, over the $25 ceiling.
+The ceiling still caps the three together, so it is kept by a start rule rather than by the worst case: **session 3 starts only if sessions 1 and 2 actually cost $16.09 or less** (Cost Explorer for their days, or the instance-hour and NAT-byte records each session keeps), so that its own worst case still fits.
+The first 2026-12-07 version of this section said $13.3 and "about a third", which left out each session's own NAT cost; it was corrected before session 1 finished.
+
+**The collector.** Each session runs with `cpu_node_count=2`, a second t3.large beside the first, because the 2026-12-07 collector never became Ready on one node beside the product as deployed now; the node type is run 3's.
+
+Launch, per session `<k>` in 1, 2, 3: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=holdcap STUDY_ID=holdcap-product-split-2026-12-07-r<k> TTL_MINUTES=290 MAX_SPOT_PRICE=1.00 hack/eks-gitops-session.sh`.

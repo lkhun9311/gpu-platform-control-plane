@@ -25,7 +25,9 @@ STUDY = "holdcap-product-transfer-2026-10-15"
 BOUND_OFF = "holdcap-product-transfer-bound-off-2026-10-21"
 # The repeat runs run 3's registration three times in one session; each repetition is a run directory of its own.
 REPEAT = "holdcap-product-repeat-2026-12-06"
-STUDIES = (STUDY, "holdcap-product-transfer-r2-2026-10-15", BOUND_OFF, REPEAT)
+# The split repeat runs one repetition per session, each session under its own ID and scored as a run of its own.
+SPLIT = tuple(f"holdcap-product-split-2026-12-07-r{k}" for k in (1, 2, 3))
+STUDIES = (STUDY, "holdcap-product-transfer-r2-2026-10-15", BOUND_OFF, REPEAT) + SPLIT
 SEEDS = (851, 852, 853)
 ARMS = ("Off", "HoldCap")
 PREMIUM, CONTENDER = "premium-1", "standard-noisy"
@@ -59,7 +61,7 @@ PRIORITY = {"Off": {PREMIUM: "", CONTENDER: ""}, "HoldCap": {PREMIUM: "0", CONTE
 # After #365 the gateway binds the tier on a rendered engine in Off too, so the bound-Off run's Off carries the same
 # priorities as HoldCap; the first two runs measured the Off that bound nothing.
 BOUND = {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTENDER: "1"}}
-PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND}
+PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, **{s: BOUND for s in SPLIT}}
 
 
 def expected_priority(study: str, arm: str, tenant: str) -> str:
