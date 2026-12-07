@@ -292,6 +292,30 @@ class TransportGuard(unittest.TestCase):
         self.addCleanup(os.unlink, f.name)
         self.assertEqual(E.transport_guard(f.name)["word"], "NOT CUDA_IPC")
 
+    def guard_of_rows(self, *rows):
+        import tempfile
+        import engines as E
+        p = "[2.5] [h:1 :7]   "
+        text = p + "| remote memory read by ucp_get*(multi) into cuda/GPU0 from cuda |\n" + \
+            p + "| Range  |    Description     |   Config   |\n" + "".join(p + r + "\n" for r in rows)
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        return E.transport_guard(f.name)
+
+    def test_a_range_with_a_unit_suffix_is_read_not_skipped(self):
+        # UCX prints ranges such as 1K..inf; a tcp row there once dropped out of the table and the guard passed.
+        g = self.guard_of_rows("| 0..1023 | zero-copy | cuda_ipc/cuda |", "| 1K..inf | software emulation | tcp/lo |")
+        self.assertEqual(g["word"], "NOT CUDA_IPC")
+        self.assertEqual(g["transports"], ["cuda_ipc/cuda", "tcp/lo"])
+        self.assertEqual(self.guard_of_rows("| 0..8K | zero-copy | cuda_ipc/cuda |",
+                                            "| 8K..inf | zero-copy | cuda_ipc/cuda |")["word"], "CUDA_IPC")
+
+    def test_a_row_the_parser_cannot_read_fails_the_table(self):
+        g = self.guard_of_rows("| 0..1023 | zero-copy | cuda_ipc/cuda |", "| ?? | software emulation | tcp/lo |")
+        self.assertEqual(g["word"], "NOT CUDA_IPC")
+        self.assertEqual(len(g["tables"][0]["unparsed"]), 1)
+
     def test_a_log_without_a_gpu_read_or_without_a_file_is_not_a_pass(self):
         import tempfile
         import engines as E
