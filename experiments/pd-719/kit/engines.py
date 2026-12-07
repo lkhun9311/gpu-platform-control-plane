@@ -170,9 +170,10 @@ def gpu_read_tables(path):
             continue
         rows, unparsed = [], []
         for t in lines:
-            # A one-cell line is a title and the Range line is the header; any other line in cells must parse as a row.
-            # Such a line that does not parse makes its table unverified rather than dropping out of it.
-            if not t.startswith("|") or t.count("|") == 2 or t.strip("| ").startswith("Range "):
+            # A whole one-cell line is a title and the Range line is the header; any other line in cells must parse as a row.
+            # Such a line that does not parse, a row cut by another process's output included, makes its table unverified.
+            title = t.count("|") == 2 and t.endswith("|")
+            if not t.startswith("|") or title or t.strip("| ").startswith("Range "):
                 continue
             r = UCX_ROW.match(t)
             if r:

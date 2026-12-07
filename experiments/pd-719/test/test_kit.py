@@ -313,7 +313,7 @@ class TransportGuard(unittest.TestCase):
 
     def test_a_row_the_parser_cannot_read_leaves_the_table_unverified(self):
         for bad in ("| ?? | software emulation | tcp/lo |", "| 1K..inf | software emulation | tcp/lo | extra |",
-                    "| 1K..inf | tcp/lo |"):
+                    "| 1K..inf | tcp/lo |", "| 0..inf | software emulINFO: 127.0.0.1:37928 - \"POST /v1/completions\" 200 OK"):
             g = self.guard_of_rows("| 0..1023 | zero-copy | cuda_ipc/cuda |", bad)
             self.assertEqual(g["word"], "UNVERIFIED", bad)
             self.assertEqual(g["tables"][0]["unparsed"], [bad])
