@@ -1,6 +1,6 @@
 # Tenant boundary: what a tenant may do, reach and consume
 
-Written 2026-11-07. Status: **implemented on `feat/tenant-boundary`, proven on kind (run 1 PASS, 23 of 23; see "Proof"); not applied to any existing namespace or to EKS.**
+Written 2026-11-07. Status: **implemented on `feat/tenant-boundary`, proven on kind (run 1 PASS, 23 of 23; run 2 through the Argo CD paths PASS, 23 of 23; see "Proof"); on EKS opt-in through `gpu-platform-serving-tenant` and `gpu-platform-training-tenant`, and never run there.**
 The owner decided on 2026-11-07 that a GPU-as-a-service platform gives every tenant its own RBAC ("tenant마다 rbac 부여도 해야 gpuaas 플랫폼").
 A read-only review of the Kubernetes basics (storage `gpu-platform-control-plane/engineering/2026-11-07-쿠버네티스-기본-요소-공백과-왜-Kueue인가.md`) found that multi-tenancy here had been defined by quota alone: no tenant RBAC, no NetworkPolicy beyond the operator's metrics, no Pod Security labels, no CPU or memory quota, and every generated ClusterQueue accepting every namespace.
 It read that as an omission from the multi-tenancy contract rather than a documented exclusion; this page closes it.
@@ -115,6 +115,15 @@ The archived `verdict.json` is from the scorer at the branch head, which after t
 Two findings of the runs themselves, both now in the runner:
 - A ResourceQuota refuses every create it covers with "status unknown for quota" until the quota controller has computed its usage, and a custom resource's count arrives later than the built-in ones; the first run's first create was refused this way. A tenant onboarded moments ago sees the same refusal.
 - `kubectl annotate`, `label` and `patch` read the object before writing it, so a tenant without read access is refused at the read; the proof PUTs the edited object so the refused verb is the write.
+
+### Run 2: the Argo CD paths (2026-12-07)
+
+Run 2 (`hack/tenant-boundary/2026-12-07-argo-path/`, commit `4c15ecd5`, clean tree, cluster `tb-20261207105423`): **PASS, 23 of 23.**
+It is run 1's runner with three changes: each tenant is applied from the path its `-tenant` Application names (`config/training-tenant`, `config/serving-tenant`), so `serve-a` also carries its GPUQuotaPolicy and InferenceDeployment; the cluster name is new per run; and each node container is held to 4 GiB.
+The deliberate breaks, uncommitted, in a separate worktree, are under `mutations/`:
+- every NetworkPolicy removed from `serve-a`'s render only: all 23 checks still passed, `tenant-to-other-engine` included, because `train-a`'s own egress policies hold the connection at the client's end; the run failed only on its dirty tree, so this break is one the proof cannot see, as the 2026-12-04 attacks also found;
+- every NetworkPolicy removed from both renders: `tenant-to-other-engine`, `tenant-to-gateway-metrics` and `trainer-to-own-engine` each FAIL with "the request succeeded", and Pod Security still refuses the privileged Pod.
+Two of five runs on this host stopped before any check at "quota status in train-a never covered every resource", the runner's 240 s wait for the quota controller; neither is in the record.
 
 ## Attacks through the real paths (2026-12-04)
 
