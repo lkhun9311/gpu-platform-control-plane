@@ -57,6 +57,7 @@ const (
 	// annGPUFaultObservedAt is when the first scrape carrying the latched fingerprint returned.
 	annGPUFaultObservedAt = gpuFaultAnnotationPrefix + "observed-at"
 	// annGPUFaultTaintedAt is written after the Node patch that added the taint succeeded.
+	// A new fingerprint replacing a latched one does not move it, because the taint never came off.
 	annGPUFaultTaintedAt = gpuFaultAnnotationPrefix + "tainted-at"
 	// annGPUFaultClearedAt is when a fresh scrape without the fault, or an acknowledgement, released the latch.
 	annGPUFaultClearedAt = gpuFaultAnnotationPrefix + "cleared-at"
@@ -296,7 +297,11 @@ func (r *NodeHealthReconciler) recordGPUFault(ctx context.Context, nh *platformv
 	case d.newLatch:
 		nh.Annotations[annGPUFaultFingerprint] = d.latch
 		nh.Annotations[annGPUFaultObservedAt] = stamp(d.observedAt)
-		delete(nh.Annotations, annGPUFaultTaintedAt)
+		// A fingerprint replacing a latched one keeps the taint on throughout, so tainted-at stays the start of that taint (issue #825).
+		// Clearing it here would restamp it below and record an observe-to-taint sample for a taint nobody applied.
+		if prevLatch == "" {
+			delete(nh.Annotations, annGPUFaultTaintedAt)
+		}
 		delete(nh.Annotations, annGPUFaultClearedAt)
 		gpuFaultTransitionsTotal.WithLabelValues(d.healthy.Reason).Inc()
 		cfg.event(nh, corev1.EventTypeWarning, "GPUFaultObserved", "Observe", "node %s: %s", nh.Spec.NodeName, d.latch)
