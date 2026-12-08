@@ -45,6 +45,8 @@ const (
 	spanRequest   = "gateway.request"
 	spanAdmission = "gateway.admission"
 	spanUpstream  = "gateway.upstream"
+	// spanUsage is a read of the usage report or export on the metrics port, by the control API.
+	spanUsage = "gateway.usage"
 )
 
 // tracer is the gateway's tracer, from the Server's provider when a test set one and the global one otherwise.

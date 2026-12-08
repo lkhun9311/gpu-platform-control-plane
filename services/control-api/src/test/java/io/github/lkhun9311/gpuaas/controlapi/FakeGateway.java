@@ -36,6 +36,8 @@ public final class FakeGateway implements AutoCloseable {
     volatile boolean scramble;
     /** When not negative, page requests past this many are answered 503, as a gateway dying mid-pull would. */
     volatile int failAfterPages = -1;
+    /** Each request's path and the traceparent it carried, or null, so a test can see what was propagated. */
+    final List<String[]> traceparents = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public FakeGateway() {
         try {
@@ -44,6 +46,7 @@ public final class FakeGateway implements AutoCloseable {
             throw new UncheckedIOException(e);
         }
         server.createContext("/usage/records", ex -> {
+            traceparents.add(new String[] {"/usage/records", ex.getRequestHeaders().getFirst("traceparent")});
             if (!("Bearer " + TOKEN).equals(ex.getRequestHeaders().getFirst("Authorization"))) {
                 ex.sendResponseHeaders(401, -1);
                 ex.close();
@@ -78,6 +81,7 @@ public final class FakeGateway implements AutoCloseable {
             send(ex, json.writeValueAsBytes(page));
         });
         server.createContext("/usage", ex -> {
+            traceparents.add(new String[] {"/usage", ex.getRequestHeaders().getFirst("traceparent")});
             Map<String, String> q = query(ex.getRequestURI());
             OffsetDateTime from = OffsetDateTime.parse(q.get("from"));
             OffsetDateTime to = OffsetDateTime.parse(q.get("to"));

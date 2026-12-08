@@ -27,6 +27,11 @@ dependencies {
     implementation 'org.flywaydb:flyway-database-postgresql'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-api:2.8.13'
     implementation 'io.fabric8:kubernetes-client:7.3.1'
+    // Tracing is Spring Boot's own Micrometer Tracing over the OpenTelemetry bridge, so no Java agent rewrites bytecode.
+    implementation 'io.micrometer:micrometer-tracing-bridge-otel'
+    implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+    // Spring Boot 3.5 observes no JDBC on its own; this wraps the DataSource so each query is a span under the request.
+    implementation 'net.ttddyy.observation:datasource-micrometer-spring-boot:1.5.1'
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -35,6 +40,7 @@ dependencies {
     testImplementation 'org.testcontainers:junit-jupiter'
     testImplementation 'org.testcontainers:postgresql'
     testImplementation 'io.fabric8:kubernetes-server-mock:7.3.1'
+    testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

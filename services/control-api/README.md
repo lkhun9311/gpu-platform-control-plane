@@ -73,14 +73,31 @@ the resolved caller, so an OIDC resource server would replace only the lookup.
 `openapi.json` is the served spec; `OpenApiSpecTest` fails when they differ (`./gradlew test -DupdateOpenApi=true`
 rewrites it).
 
+## Tracing
+
+Off by default.
+`MANAGEMENT_TRACING_ENABLED=true` turns it on and `MANAGEMENT_OTLP_TRACING_ENDPOINT` names the OTLP/gRPC collector; with no endpoint nothing is exported.
+It is Spring Boot's Micrometer Tracing over the OpenTelemetry bridge, parent-based sampling at probability 1.0 and baggage off.
+Unlike the gateway's inference port, a caller's `traceparent` is honoured before authentication, so an unauthenticated caller can choose the parent and, with a sampled flag of 00, keep its request out of the trace backend.
+
+- Inbound HTTP requests are server spans, and a caller's `traceparent` is their parent.
+- Each JDBC connection, statement and result set is a span (`datasource-micrometer`); statements are recorded with their `?` placeholders, not their values.
+- The gateway reads (`GET /usage/records`, `GET /usage`) are client spans, and the gateway's `gateway.usage` span is their child, so a reconciliation is one trace across both services.
+- The Secret write is a `publish key snapshot` span, and its apiserver requests carry `traceparent` on their first attempt; a retry the client runs on another thread may not.
+
+The gateway never calls this API, so the link runs one way only.
+`hack/control-api-tracing-kind.sh` records one key issue and one reconciliation on kind; the run in
+`hack/control-api-tracing-kind-20261207T073825Z/` holds both traces, their trees and the image digests.
+That run is kind with no GPU and no inference backend, so its durations say nothing about EKS.
+
 ## Tests
 
 ```
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-56 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
-fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
+59 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 

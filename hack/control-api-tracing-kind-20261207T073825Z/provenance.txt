@@ -1,0 +1,5 @@
+commit=9caf86f39eb72c6a42bbbfc9d1df9773ce3f78be
+dirty_tracked_files=0
+key_trace_id=9497b96019d6b2f915a026665bbcca19
+reconcile_trace_id=ffe23af6600f8cd689728b3a72fe3809
+environment=kind v0.33.0, one node capped at 6g, no GPU and no inference backend
