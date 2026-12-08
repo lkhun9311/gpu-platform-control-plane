@@ -41,6 +41,9 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
     systemProperty 'updateOpenApi', System.getProperty('updateOpenApi', 'false')
+    // GatewayExportContractTest reads the gateway's export golden from outside this project.
+    // Without declaring it, a changed golden leaves the test task up to date and its old pass stands.
+    inputs.file('../../internal/usage/testdata/export-page.json')
     testLogging {
         events 'failed'
         exceptionFormat 'full'

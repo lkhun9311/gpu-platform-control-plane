@@ -21,7 +21,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -132,5 +134,55 @@ func TestExportHandlerServesCostAndTimes(t *testing.T) {
 	}
 	if second.CostUSD != nil || second.Outcome != OutcomeRefused {
 		t.Fatalf("second record %+v", second)
+	}
+}
+
+// exportGolden is the export's wire format, shared with the control API, which reads it with types of its own.
+// The control API's GatewayExportContractTest reads the same file, so a field renamed on either side fails a test.
+const exportGolden = "testdata/export-page.json"
+
+// goldenLedgerID stands in for the ledger id, which is minted per file and so cannot be pinned.
+const goldenLedgerID = "LEDGER_ID"
+
+// The test above decodes into the type the handler encodes, so a renamed JSON tag passes it.
+// This one compares the handler's bytes with a file no Go type produced, so a renamed, added or dropped field fails.
+// Run with UPDATE_EXPORT_GOLDEN=1 to rewrite the golden after an intended change, which the control API must follow.
+func TestExportWireFormatMatchesGolden(t *testing.T) {
+	s := openTemp(t)
+	// One priced engine record and one cut-short estimated one, so every field holds a value that is not its zero.
+	mustAppend(t, s, priced(rec("1", "t", OutcomeCompleted, 10, 20, t0), 0.5), rec("2", "t", OutcomeCutShort, 0, 7, t0))
+	rr := httptest.NewRecorder()
+	ExportHandler(s).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	// Only a ledgerId under its own name is replaced, so a renamed key still differs from the golden.
+	if _, ok := got["ledgerId"]; ok {
+		got["ledgerId"] = goldenLedgerID
+	}
+	if os.Getenv("UPDATE_EXPORT_GOLDEN") != "" {
+		b, err := json.MarshalIndent(got, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(exportGolden, append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(exportGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(any(got), want) {
+		b, _ := json.MarshalIndent(got, "", "  ")
+		t.Fatalf("the export no longer matches %s, which the control API reads; it wrote:\n%s", exportGolden, b)
 	}
 }

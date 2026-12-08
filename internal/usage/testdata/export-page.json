@@ -1,0 +1,42 @@
+{
+  "ledgerId": "LEDGER_ID",
+  "maxSeq": 2,
+  "records": [
+    {
+      "accuracy": "engine_final",
+      "contentEvents": 0,
+      "costUSD": 0.5,
+      "cutShort": "",
+      "endedAt": "2026-12-02T10:15:00Z",
+      "entryId": "1",
+      "inputTokens": 10,
+      "model": "m",
+      "outcome": "completed",
+      "outputTokens": 20,
+      "priceSource": "test",
+      "requestId": "rid-1",
+      "seq": 1,
+      "startedAt": "2026-12-02T10:14:59Z",
+      "status": 200,
+      "tenant": "t"
+    },
+    {
+      "accuracy": "estimated",
+      "contentEvents": 7,
+      "costUSD": null,
+      "cutShort": "upstream_aborted",
+      "endedAt": "2026-12-02T10:15:00Z",
+      "entryId": "2",
+      "inputTokens": 0,
+      "model": "m",
+      "outcome": "cut_short",
+      "outputTokens": 0,
+      "priceSource": "",
+      "requestId": "rid-2",
+      "seq": 2,
+      "startedAt": "2026-12-02T10:14:59Z",
+      "status": 200,
+      "tenant": "t"
+    }
+  ]
+}
