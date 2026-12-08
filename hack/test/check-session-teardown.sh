@@ -25,6 +25,7 @@ case "$1 $2" in
     else printf '%b' "${EC2_OUT:-}"; fi ;;
   "ec2 describe-volumes") printf '%b' "${EBS_OUT:-}" ;;
   "ec2 describe-spot-instance-requests") printf '%b' "${SPOT_OUT:-}" ;;
+  "scheduler list-schedules") printf '%b' "${SCHED_OUT:-}" ;;
 esac
 exit 0
 EOF
@@ -65,6 +66,49 @@ out="$(GPUKIT_RC=254 EC2_OUT="$kit\t$kit\n" census kit-refused)"
 if [[ "$out" == "left=[ec2=$kit; ] unasked=[gpukit(rc=254: UnauthorizedOperation"*"other=[]" ]]; then
   ok "a gpu-kit query that was refused sets nothing aside and leaves the teardown unasked"
 else bad "the refused gpu-kit query: $out"; fi
+
+# The session's own GPU deadline is set aside only when it is the one schedule found (2026-12-08: no node was bought,
+# and that schedule alone failed the teardown and kept the lease held).
+own=gpu-ttl-gpu-platform-gpu-20261208000000
+echo "$own" >"$work/own-gpu-ttl.txt"
+own_census() {
+  PATH="$work/bin:$PATH" bash -c 'set -euo pipefail; . hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
+    residue_own_gpu_ttl "$2"; echo "left=[$billing_left] own=[$own_gpu_ttl]"' _ "$work/census-own-$1" "$2"
+}
+out="$(SCHED_OUT="$own" own_census alone "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[] own=[$own]" ]]; then ok "the session's own GPU deadline, alone, is set aside"; else bad "the own deadline alone: $out"; fi
+out="$(SCHED_OUT="$own\tgpu-ttl-gpu-platform-gpu-20261101000000" own_census two "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[schedule=$own gpu-ttl-gpu-platform-gpu-20261101000000; ] own=[]" ]]; then
+  ok "a second schedule beside the session's own keeps both counted"
+else bad "two schedules: $out"; fi
+out="$(SCHED_OUT="gpu-ttl-gpu-platform-gpu-20261101000000" own_census other "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[schedule=gpu-ttl-gpu-platform-gpu-20261101000000; ] own=[]" ]]; then
+  ok "another session's schedule is still counted"
+else bad "another session's schedule: $out"; fi
+out="$(SCHED_OUT="$own" own_census nofile "$work/no-such-file.txt")"
+if [[ "$out" == "left=[schedule=$own; ] own=[]" ]]; then
+  ok "without the session's record of its deadline, the schedule is still counted"
+else bad "no record: $out"; fi
+out="$(EC2_OUT="i-0aaa\ti-0aaa\n" SCHED_OUT="$own" own_census with-ec2 "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[ec2=i-0aaa; ] own=[$own]" ]]; then
+  ok "setting the own deadline aside leaves an instance counted"
+else bad "own deadline beside an instance: $out"; fi
+
+# The foreground teardown sets its own deadline aside after the census and before the verdict is written, deletes it only on
+# a clean census, and counts it again when that is not so or when the delete fails.
+s=hack/eks-gitops-session.sh
+census_at=$(grep -n '^teardown_residue "\$REGION" "\$CLUSTER" "\$EXDIR"$' "$s" | cut -d: -f1)
+own_at=$(grep -n '^residue_own_gpu_ttl "\$GPU_TTL_FILE"$' "$s" | cut -d: -f1)
+verdict_at=$(grep -n 'billing-after-destroy.txt' "$s" | head -1 | cut -d: -f1)
+if [[ -n "$census_at" && -n "$own_at" && -n "$verdict_at" ]] && ((census_at < own_at && own_at < verdict_at)); then
+  ok "the foreground teardown sets its own GPU deadline aside between the census and the verdict"
+else bad "the foreground teardown's own deadline: census=$census_at own=$own_at verdict=$verdict_at"; fi
+block="$(sed -n "${own_at:-1},${verdict_at:-1}p" "$s")"
+if grep -q 'own_gpu_ttl" && -z "${unasked// /}" && -z "${billing_left// /}" ]]; then' <<<"$block" &&
+  grep -q 'aws scheduler delete-schedule --region "\$REGION" --name "\$own_gpu_ttl"' <<<"$block" &&
+  [[ "$(grep -c 'billing_left="${billing_left}schedule=\$own_gpu_ttl; "' <<<"$block")" == 2 ]]; then
+  ok "the own deadline is deleted only on a clean census, and counted again otherwise or when the delete fails"
+else bad "the own deadline's deletion block"; fi
 
 # --- the kill switch's program --------------------------------------------------------------------------------------
 # A stub terraform that hangs until it is killed, or succeeds; its directory's name holds an apostrophe, as a checkout
