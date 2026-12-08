@@ -591,7 +591,9 @@ KILL_PIDFILE="$EXDIR/ttl.pid"
 rm -f "$KILL_PIDFILE" && [[ ! -e "$KILL_PIDFILE" ]] || die "could not remove the stale $KILL_PIDFILE before arming the kill switch"
 # This session's pid goes with it, so a session still running at the TTL is stopped before the destroy, rather than left
 # holding the state lock the destroy needs.
-setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
+# Under systemd-run the watchdog gets a scope of its own, or the unit's stop would kill it with the session.
+mapfile -t KILL_SCOPE < <(killswitch_scope "$(basename "$EXDIR")")
+"${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
   $((KILL_DESTROY_MINUTES * 60)) "$AWS_PROFILE" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
   "$(lease_name "$LEASE_KEY")")" >/dev/null 2>&1 &
 # The watchdog reports its own pid, because `$!` here is the setsid process and not the watchdog.
@@ -602,12 +604,15 @@ setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $(
 # cluster existed then. So the watchdog writes its pid and the disarm reads it back, and refusing to build
 # without one is deliberate: a session with no working kill switch is the thing this file exists to prevent.
 KILL_PID=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# Five seconds, since registering a systemd scope takes longer than a bare setsid.
+for _ in $(seq 25); do
   KILL_PID="$(cat "$KILL_PIDFILE" 2>/dev/null || true)"
   [[ -n "$KILL_PID" ]] && break
   sleep 0.2
 done
 [[ -n "$KILL_PID" ]] || die "the TTL watchdog never reported its pid; refusing to create anything without a kill switch"
+killswitch_outside_unit "$KILL_PID" ||
+  die "the TTL watchdog (pid $KILL_PID) is in this session's systemd unit and would die with it; refusing to create anything"
 log "TTL kill switch armed: PID $KILL_PID, fires in ${TTL_MINUTES}m, log $KILL_LOG"
 # When it fires, so the GPU deadline can be set to beat it rather than to a fresh TTL of its own.
 KILL_AT=$(($(date +%s) + TTL_MINUTES * 60))
