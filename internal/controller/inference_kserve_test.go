@@ -158,7 +158,7 @@ var _ = Describe("the KServe backend", func() {
 
 		By("running the same container the native backend renders, under KServe's container name")
 		native := &appsv1.Deployment{}
-		reconciler().mutateDeployment(owner, native, kueueQueueName(ns))
+		reconciler().mutateDeployment(owner, native, kueueQueueName(ns), engineCache{})
 		want := native.Spec.Template.Spec.Containers[0]
 		want.Name = kserveContainerName
 		want.Ports[0].Protocol = corev1.ProtocolTCP
@@ -401,7 +401,7 @@ var _ = Describe("the KServe backend", func() {
 		reconcileOnce(reconciler(), key)
 
 		native := &appsv1.Deployment{}
-		reconciler().mutateDeployment(getInfD(key), native, "")
+		reconciler().mutateDeployment(getInfD(key), native, "", engineCache{})
 		pred, _, _ := unstructured.NestedMap(getISVC(key).Object, "spec", "predictor")
 		Expect(pred["deploymentStrategy"]).To(Equal(map[string]any{"type": "Recreate"}))
 		Expect(pred["annotations"]).To(HaveKeyWithValue(admissionAnnotation, platformv1.AdmissionModeOff))
