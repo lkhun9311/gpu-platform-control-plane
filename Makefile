@@ -86,7 +86,7 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # report a confusing start failure, and neither reads as "the download did not happen".
 	@ASSETS="$$("$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)"; \
 	[ -n "$$ASSETS" ] || { echo "Error: envtest reported no assets path; refusing to run against whatever is in $(LOCALBIN)/k8s"; exit 1; }; \
-	KUBEBUILDER_ASSETS="$$ASSETS" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$$ASSETS" go test $(GO_TEST_FLAGS) $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
