@@ -92,6 +92,7 @@ LAUNCHTIME_WAIT_S=180
 PARTIAL_SYNC_S=60
 WAIT_INTERVAL_S=20
 WAIT_ATTEMPTS=$(( STOP_FROM_LAUNCH_S / WAIT_INTERVAL_S + 2 ))
+WAIT_UNKNOWN_LIMIT=9
 SWEEPER_MIN_RUNS=4
 CRED_MIN_MINUTES=$(( TERMINATION_S / 60 + 30 ))
 
@@ -512,7 +513,10 @@ else
 fi
 
 # ---------------------------------------------------------------- the wait, and the end
-spot_wait_for_marker_until "$REGION" "$BUCKET" "$RUN_ID/DONE" "$IID" $(( L + STOP_FROM_LAUNCH_S )) "$WAIT_INTERVAL_S" "$WAIT_ATTEMPTS" >"$OUT/wait.txt"
+# Every state probe is logged with the CLI's error, since the 2026-12-02 seed 2 wait missed a Spot reclaim with none kept.
+# Nine probes in a row without a state (about three minutes) end the wait, and the instance is then terminated below.
+SPOT_WAIT_LOG="$OUT/wait-probes.log" SPOT_WAIT_UNKNOWN_LIMIT=$WAIT_UNKNOWN_LIMIT \
+  spot_wait_for_marker_until "$REGION" "$BUCKET" "$RUN_ID/DONE" "$IID" $(( L + STOP_FROM_LAUNCH_S )) "$WAIT_INTERVAL_S" "$WAIT_ATTEMPTS" >"$OUT/wait.txt"
 wait_rc=$?
 say "the wait ended with status $wait_rc ($(cat "$OUT/wait.txt"))"
 SPOT_TERMINATE_WAIT=$(( L + TERMINATION_S - $(date +%s) ))

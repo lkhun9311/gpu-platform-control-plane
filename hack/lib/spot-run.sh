@@ -487,9 +487,16 @@ spot_wait_for_marker() {
 # own per-call CLI timeouts. max_attempts still caps the loop, because under a stubbed sleep no time passes and a
 # deadline alone would never be reached. Endings and statuses are spot_wait_for_marker's: 0, 2 with the state,
 # and 3 when the deadline or the cap came first.
+#
+# Two settings a caller may opt into; both are off when unset, so every other session behaves as before.
+# SPOT_WAIT_LOG names a file that gets one line per state probe, with the CLI's own error when the state was not read.
+# The 2026-12-02 pd-719 seed 2 session waited out its deadline after a Spot reclaim, with this probe's stderr discarded.
+# SPOT_WAIT_UNKNOWN_LIMIT ends the wait with status 4 and "unreadable" after that many probes in a row read no state.
 spot_wait_for_marker_until() {
   local region="$1" bucket="$2" key="$3" instance_id="$4" deadline="$5" interval="$6" max_attempts="$7"
-  local n left state
+  local n left state unknown=0 log="${SPOT_WAIT_LOG:-}" limit="${SPOT_WAIT_UNKNOWN_LIMIT:-0}" err=/dev/null
+  # The probe's stderr is kept beside the log, one probe at a time, and still discarded when no log is asked for.
+  [ -z "$log" ] || err="$log.stderr"
   for n in $(seq 1 "$max_attempts"); do
     left=$(( deadline - $(date +%s) ))
     [ "$left" -gt 0 ] || return 3
@@ -502,9 +509,16 @@ spot_wait_for_marker_until() {
     [ "$left" -gt 0 ] || return 3
     state=$(timeout "$left" aws ec2 describe-instances --region "$region" --instance-ids "$instance_id" \
       --cli-connect-timeout 5 --cli-read-timeout 10 \
-      --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || echo unknown)
+      --query 'Reservations[0].Instances[0].State.Name' --output text 2>"$err" || echo unknown)
+    if [ -n "$log" ]; then
+      printf '%s probe=%s state=%s err=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$n" "$state" \
+        "$(tail -n 1 "$err" 2>&1 | tr -d '\r')" >>"$log"
+    fi
     case "$state" in
       terminated|shutting-down) printf '%s' "$state"; return 2 ;;
+      pending|running) unknown=0 ;;
+      *) unknown=$(( unknown + 1 ))
+         if [ "$limit" -gt 0 ] && [ "$unknown" -ge "$limit" ]; then printf 'unreadable'; return 4; fi ;;
     esac
     left=$(( deadline - $(date +%s) ))
     [ "$left" -gt 0 ] || return 3
