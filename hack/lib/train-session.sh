@@ -47,30 +47,83 @@ print(f"{itype} Spot at most ${top:.4f} an hour over every zone, ceiling ${ceili
 
 # train_spot_quota_gate REGION ADD: the Spot G and VT quota holds ADD more vCPU beside every Spot G or VT instance running.
 train_spot_quota_gate() {
-  local region="$1" add="$2" quota raw
+  local region="$1" add="$2" quota
   quota="$(aws service-quotas get-service-quota --region "$region" --service-code ec2 --quota-code "$TRAIN_GPU_SPOT_QUOTA_CODE" \
     --query Quota.Value --output text 2>&1)" || {
     echo "could not read quota $TRAIN_GPU_SPOT_QUOTA_CODE: ${quota:0:300}"
     return 1
   }
+  if [[ ! "$quota" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "quota $TRAIN_GPU_SPOT_QUOTA_CODE read as '$quota', which is not a number"
+    return 1
+  fi
+  local used
+  used="$(train_gvt_vcpu_in_use "$region" spot)" || {
+    echo "$used"
+    return 1
+  }
+  local n="${used%% *}" which="${used#* }"
+  if ! awk -v u="$n" -v a="$add" -v q="$quota" 'BEGIN { exit !(u + a <= q) }'; then
+    echo "the Spot G and VT quota is $quota vCPU, $n in use ($which), and $add more are needed"
+    return 1
+  fi
+  echo "the Spot G and VT quota is $quota vCPU, $n in use ($which), $add more fit"
+}
+
+# train_gvt_vcpu_in_use REGION spot|on-demand: prints the vCPU the running G and VT instances of that lifecycle are
+# charged against their quota, then what was counted, as "N i-x type vcpu; ..." or "0 none".
+#
+# The quota is charged the type's default vCPU, whatever CPU options an instance was launched with.
+# The Spot gate counted cores times threads until 2026-12-08, so an instance launched with SMT off counted half.
+train_gvt_vcpu_in_use() {
+  local region="$1" lifecycle="$2" raw counted types_raw="[]" used
   raw="$(aws ec2 describe-instances --region "$region" --filters Name=instance-state-name,Values=pending,running \
-    --query 'Reservations[].Instances[].[InstanceType,InstanceLifecycle,CpuOptions.CoreCount,CpuOptions.ThreadsPerCore]' \
-    --output json 2>&1)" || {
+    --query 'Reservations[].Instances[].[InstanceId,InstanceType,InstanceLifecycle]' --output json 2>&1)" || {
     echo "could not list running instances: ${raw:0:300}"
     return 1
   }
-  python3 -c '
+  # The two quotas split by lifecycle, and the G and VT families are every type starting g or vt.
+  counted="$(python3 -c '
 import json, sys
 try:
-    quota, add = float(sys.argv[1]), int(sys.argv[2])
     rows = json.loads(sys.stdin.read())
 except Exception as exc:
-    sys.exit(f"the quota or the instance list does not parse: {exc}")
-used = sum((c or 0) * (t or 1) for itype, life, c, t in rows if life == "spot" and (itype.startswith("g") or itype.startswith("vt")))
-if used + add > quota:
-    sys.exit(f"the Spot G and VT quota is {quota:g} vCPU, {used} in use, and {add} more are needed")
-print(f"the Spot G and VT quota is {quota:g} vCPU, {used} in use, {add} more fit")
-' "$quota" "$add" <<<"$raw" 2>&1
+    sys.exit(f"the instance list does not parse: {exc}")
+spot = sys.argv[1] == "spot"
+for iid, itype, lifecycle in rows:
+    if (lifecycle == "spot") == spot and (itype.startswith("g") or itype.startswith("vt")):
+        print(iid, itype)
+' "$lifecycle" <<<"$raw" 2>&1)" || {
+    echo "could not read the instance list: $counted"
+    return 1
+  }
+  if [[ -n "$counted" ]]; then
+    # shellcheck disable=SC2046
+    types_raw="$(aws ec2 describe-instance-types --region "$region" --instance-types $(awk '{print $2}' <<<"$counted" | sort -u) \
+      --query 'InstanceTypes[].[InstanceType,VCpuInfo.DefaultVCpus]' --output json 2>&1)" || {
+      echo "could not read the default vCPU of $(awk '{print $2}' <<<"$counted" | sort -u | paste -sd' '): ${types_raw:0:300}"
+      return 1
+    }
+  fi
+  used="$(python3 -c '
+import json, sys
+try:
+    vcpus = dict(json.loads(sys.argv[1]))
+except Exception as exc:
+    sys.exit(f"the instance types do not parse: {exc}")
+total, seen = 0, []
+for line in sys.argv[2].splitlines():
+    iid, itype = line.split()
+    if not vcpus.get(itype):
+        sys.exit(f"{itype} has no default vCPU in the answer, so {iid} cannot be counted")
+    total += vcpus[itype]
+    seen.append(f"{iid} {itype} {vcpus[itype]}")
+print(total, "; ".join(seen) or "none")
+' "$types_raw" "$counted" 2>&1)" || {
+    echo "could not count running G and VT vCPU: $used"
+    return 1
+  }
+  echo "$used"
 }
 # Seconds between polls; the test sets 0.
 TRAIN_POLL="${TRAIN_POLL:-15}"
@@ -167,7 +220,7 @@ print(dims[0]["pricePerUnit"]["USD"])
 # would refuse exactly when the account is idle. This is a read, not a reservation: a launch between it and the
 # scale-up can still take the headroom, and the per-node qualification is what shows the capacity arrived.
 train_quota_gate() {
-  local region="$1" add="$2" quota raw used
+  local region="$1" add="$2" quota used
   quota="$(aws service-quotas get-service-quota --region "$region" --service-code ec2 --quota-code "$TRAIN_GPU_QUOTA_CODE" \
     --query Quota.Value --output text 2>&1)" || {
     echo "could not read quota $TRAIN_GPU_QUOTA_CODE: ${quota:0:300}"
@@ -177,52 +230,8 @@ train_quota_gate() {
     echo "quota $TRAIN_GPU_QUOTA_CODE read as '$quota', which is not a number"
     return 1
   fi
-  raw="$(aws ec2 describe-instances --region "$region" --filters Name=instance-state-name,Values=pending,running \
-    --query 'Reservations[].Instances[].[InstanceId,InstanceType,InstanceLifecycle]' --output json 2>&1)" || {
-    echo "could not list running instances: ${raw:0:300}"
-    return 1
-  }
-  # Spot instances count against a different quota; the G and VT families are every type starting g or vt.
-  local counted types_raw="[]"
-  counted="$(python3 -c '
-import json, sys
-try:
-    rows = json.loads(sys.stdin.read())
-except Exception as exc:
-    sys.exit(f"the instance list does not parse: {exc}")
-for iid, itype, lifecycle in rows:
-    if lifecycle != "spot" and (itype.startswith("g") or itype.startswith("vt")):
-        print(iid, itype)
-' <<<"$raw" 2>&1)" || {
-    echo "could not read the instance list: $counted"
-    return 1
-  }
-  # The quota is charged the type's default vCPU, whatever CPU options an instance was launched with, so the
-  # count comes from the type and not from the instance's cores and threads, which undercount a customised one.
-  if [[ -n "$counted" ]]; then
-    # shellcheck disable=SC2046
-    types_raw="$(aws ec2 describe-instance-types --region "$region" --instance-types $(awk '{print $2}' <<<"$counted" | sort -u) \
-      --query 'InstanceTypes[].[InstanceType,VCpuInfo.DefaultVCpus]' --output json 2>&1)" || {
-      echo "could not read the default vCPU of $(awk '{print $2}' <<<"$counted" | sort -u | paste -sd' '): ${types_raw:0:300}"
-      return 1
-    }
-  fi
-  used="$(python3 -c '
-import json, sys
-try:
-    vcpus = dict(json.loads(sys.argv[1]))
-except Exception as exc:
-    sys.exit(f"the instance types do not parse: {exc}")
-total, seen = 0, []
-for line in sys.argv[2].splitlines():
-    iid, itype = line.split()
-    if not vcpus.get(itype):
-        sys.exit(f"{itype} has no default vCPU in the answer, so {iid} cannot be counted")
-    total += vcpus[itype]
-    seen.append(f"{iid} {itype} {vcpus[itype]}")
-print(total, "; ".join(seen) or "none")
-' "$types_raw" "$counted" 2>&1)" || {
-    echo "could not count running G and VT vCPU: $used"
+  used="$(train_gvt_vcpu_in_use "$region" on-demand)" || {
+    echo "$used"
     return 1
   }
   local n="${used%% *}" which="${used#* }"
