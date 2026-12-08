@@ -10,7 +10,9 @@ Private (RFC 1918) addresses are left as written, and nothing else in the logs w
 
 ## Outcome
 
-Every cell completed 200 of 200 requests with none failed, 204,800 input tokens and 25,600 output tokens, so both engines did the same work.
+Every cell completed 200 of 200 requests with none failed, and the client reported 204,800 input tokens and 25,600 output tokens in each.
+204,800 is 200 requests of the requested 1,024 input tokens, and the client could not check it against Triton's tokenizer: every Triton cell's output says `WARNING: /tokenize unavailable, skipping alignment.`, and no vLLM cell's does.
+So equal input work is established for the requests as sent, not from Triton's own count.
 
 | round | concurrency | vLLM TTFT p50 / p99 ms | Triton TTFT p50 / p99 ms | vLLM output tok/s | Triton output tok/s |
 |---|---|---|---|---|---|
@@ -46,4 +48,5 @@ Every cell completed 200 of 200 requests with none failed, 204,800 input tokens 
 - **The two engines did not sample alike.** vLLM's log records its defaults overridden by the model's `generation_config.json` (`repetition_penalty` 1.05, `temperature` 0.7, `top_k` 20, `top_p` 0.8), and the client set `repetition_penalty` to 1.0 for vLLM only.
   Triton's log records no sampling defaults, so what Triton sampled with is not established here.
   Output length is fixed at 128 tokens by `ignore_eos`, so the token counts match, but the generated text and any sampling cost do not have to.
+- **vLLM ran first in both rounds.** The rounds swap the engines' nodes but not their order (`gpu-case/run.log`), so the gap is not shown to be independent of which engine runs first.
 - **One run.** Each cell ran once in each round, and nothing here is a confidence interval.
