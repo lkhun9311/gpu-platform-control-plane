@@ -2,6 +2,7 @@ package bench
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -419,6 +420,13 @@ const (
 	// repetition scored on its own, docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md.
 	// Its own ID so its rows cannot be pooled with run 3's or with each other's under one stamp.
 	StudyHoldCapProductRepeat = "holdcap-product-repeat-2026-12-06"
+
+	// The split repeat replaces the three-in-one-session repeat with three sessions of one repetition each, registered
+	// before any of them ran, docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md, "Amendment, 2026-12-07".
+	// Each session has its own ID, so a repetition's rows cannot be pooled with another session's under one stamp.
+	StudyHoldCapProductSplitR1 = "holdcap-product-split-2026-12-07-r1"
+	StudyHoldCapProductSplitR2 = "holdcap-product-split-2026-12-07-r2"
+	StudyHoldCapProductSplitR3 = "holdcap-product-split-2026-12-07-r3"
 
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
@@ -1277,6 +1285,22 @@ func CanonicalStudyID(id string) string {
 		return StudyM5BGateway
 	}
 	return id
+}
+
+// The split repeat's three sessions are the repeat's registration under three IDs.
+// They are copied from it rather than written out three times, so no one of them can drift from the others.
+// The slice, map and pointer are copied too, so a change to one entry's value cannot reach another's.
+func init() {
+	repeat := studies[StudyHoldCapProductRepeat]
+	for _, id := range []string{StudyHoldCapProductSplitR1, StudyHoldCapProductSplitR2, StudyHoldCapProductSplitR3} {
+		s := repeat
+		s.ID = id
+		s.Arms = slices.Clone(repeat.Arms)
+		frozen := *repeat.Frozen
+		s.Frozen = &frozen
+		s.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
+		studies[id] = s
+	}
 }
 
 // LookupStudy returns the study with this ID.

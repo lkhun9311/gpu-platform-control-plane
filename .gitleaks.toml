@@ -35,6 +35,20 @@ regexes = [
 ]
 
 [[allowlists]]
+# Reported on 2026-12-07 for the SGLang 51541 run 5 and run 6 kits (4 matches, no secret).
+# One is the public Unlimited-OCR tokenizer's sha256 the workload pins; the other is an SGLang call whose keyword arguments
+# the rule's entropy check mistook for a key, copied unchanged from SGLang's radix_cache.py into the kit's overlay.
+# The allowance has no path filter, so any generic-api-key finding on a line these regexes match is suppressed anywhere in the repository.
+# The digest regex is unanchored, so a key written onto the same line as such an assignment would be suppressed too; other rules still apply there.
+description = "the SGLang 51541 kits' tokenizer digest and an SGLang keyword-argument line"
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = [
+  '''UOCR_TOKENIZER_SHA256 = "[0-9a-f]{64}"''',
+  '''^\s*req, token_ids, key_limit=key_limit, split_prompt=True\s*$''',
+]
+
+[[allowlists]]
 # Same report: SGLang's JIT build cache, copied into run evidence, lists each kernel source file with its content hash.
 # The path is the cache's own layout, so the allowance cannot reach a file anywhere else.
 description = "SGLang JIT cache dependency lists in GPU run evidence"
@@ -77,4 +91,26 @@ description = "fixed keys the local gateway checks send; none is a credential an
 targetRules = ["curl-auth-header"]
 regexes = [
   '''^(premium-key|standard-key|gate-probe-not-a-real-key|runbook-probe-not-a-real-key)$''',
+]
+
+[[rules]]
+# The EKS runbook seeds a gateway API key of this form, and the default rules do not recognise it.
+# Five distributed-restart archives committed one before this rule existed; it is here so the next one fails the scan.
+id = "gpuaas-runbook-gateway-key"
+description = "a gateway API key seeded by hack/eks-gitops-runbook.sh"
+regex = '''runbook-[0-9a-f]{24}'''
+keywords = ["runbook-"]
+
+[[allowlists]]
+# The five dead keys, each from a session whose cluster was destroyed.
+# Matched by exact path, not commit, because merge commits carry the same files under other SHAs.
+# The files were removed and the paths are gitignored; rewriting public history would not unpublish them.
+description = "the dead runbook keys in five removed distributed-restart archive files"
+targetRules = ["gpuaas-runbook-gateway-key"]
+paths = [
+  '''^hack/distributed-restart-eks/2026-11-02-smoke/session/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-04-full/session/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-05-retarget/session/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/runbook-seed-key/seeded-key\.txt$''',
+  '''^hack/distributed-restart-eks/2026-11-06-corelimit/session/runbook-seed-key/seeded-key\.txt$''',
 ]

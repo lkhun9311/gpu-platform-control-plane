@@ -5,11 +5,13 @@
 # COLLECTOR_NS and SERVE_NS.
 
 # holdcap_repeats prints how many repetitions of the six cells a study registers, and fails for a study it does not know.
-# The repeat registers three (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md); every earlier run one.
+# The repeat registers three (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md); every earlier run one,
+# and so does each session of the split repeat that replaced it.
 holdcap_repeats() {
   case "$1" in
     holdcap-product-repeat-2026-12-06) echo 3 ;;
     holdcap-product-transfer-2026-10-15 | holdcap-product-transfer-r2-2026-10-15 | holdcap-product-transfer-bound-off-2026-10-21) echo 1 ;;
+    holdcap-product-split-2026-12-07-r1 | holdcap-product-split-2026-12-07-r2 | holdcap-product-split-2026-12-07-r3) echo 1 ;;
     *) return 1 ;;
   esac
 }
