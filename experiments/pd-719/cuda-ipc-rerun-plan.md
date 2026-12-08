@@ -38,6 +38,16 @@ Read from the bundled UCX source (v1.23.0, the version in `nixl_cu13` 1.5.2) and
 - **Before each launch:** the cost already billed plus the session's $3.9623 worst case must stay at or under $10, or the next seed is not launched.
 - Spot only, no On-Demand fallback, stop on no capacity or a reclaim, self-shutdown and sweeper tag from the session, and a census at zero instances of this run's nonce after each session.
 
+### Amendment, 2026-12-08: On-Demand
+
+- **Why:** Seoul had no g5.12xlarge Spot capacity for 133 launch attempts between about 01:40Z and 14:15Z, with a placement score of 1 in every zone.
+  The owner approved On-Demand for the three seeds that day, after an estimate of about 16,400 KRW expected and 30,760 KRW at worst.
+- **Instance:** g5.12xlarge On-Demand, launched by `hack/gpu-kit-session.sh` with `MARKET=on-demand`, at the listed $6.97442/h, which the session checks against the live price before buying.
+  Its worst case is $7.8644 a session, under the session's On-Demand cap of $8.00.
+- **Before each launch:** the cost already billed plus $7.8644 must stay at or under $24, three worst cases, or the next seed is not launched.
+- **Unchanged:** the kit, its commit, the seeds and their order, the guard and the pass rule.
+  On-Demand removes the Spot reclaim as a way a session can end, and nothing else in the plan depends on the purchase option.
+
 ## Pass rule and comparison
 
 - A session counts only with the guard at `CUDA_IPC` for PD11 and PD31, evidence returned and termination confirmed.
