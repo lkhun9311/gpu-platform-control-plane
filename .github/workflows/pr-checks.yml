@@ -17,13 +17,16 @@ jobs:
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
           BODY: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           status=0
           if ! grep -qE '(^| )kind/' <<<"$LABELS"; then
             echo "::error::Add a kind/* label (bug, feature, cleanup, documentation, test, experiment)."
             status=1
           fi
-          if ! grep -qiE '(fixes|closes|resolves|part of) #[0-9]+' <<<"$BODY"; then
+          # Dependabot's version bumps have no issue to link, and it rewrites its own body on every rebase.
+          # Only the issue link is waived for it; the kind label comes from .github/dependabot.yml.
+          if [[ "$AUTHOR" != "dependabot[bot]" ]] && ! grep -qiE '(fixes|closes|resolves|part of) #[0-9]+' <<<"$BODY"; then
             echo "::error::Link the issue in the description with 'Fixes #N' or 'Part of #N'."
             status=1
           fi
@@ -34,6 +37,8 @@ jobs:
           exit $status
 
       - name: Set the size label from the diff
+        # A run started by Dependabot gets a read-only token, so it could not set the label.
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
