@@ -151,6 +151,22 @@ else
 	bad "${utils[0]} asks for $(awk -v u="${utils[0]}" 'BEGIN { printf "%.2f", u * 22.3 }') GiB; Triton leaves 18.97 GiB free"
 fi
 
+say "both engines are removed before a round creates either, so the swap never lands on a card still held"
+# On 2026-12-08 round 2 created vllm on the node round 1's triton still held, and the kubelet failed it at admission.
+loop=$(grep -n '^for round in 1 2; do$' "$SRC" | cut -d: -f1)
+del=$(grep -n 'delete pod vllm triton --ignore-not-found --wait=true' "$SRC" | cut -d: -f1 | head -1)
+first=$(grep -n '^  engine vllm "\$vnode"' "$SRC" | cut -d: -f1)
+if [[ -n "$loop" && -n "$del" && -n "$first" ]] && ((loop < del && del < first)); then
+	ok "inside the round loop, both engines are deleted (line $del) before vllm is created (line $first)"
+else
+	bad "the round loop does not delete both engines before creating one: loop=$loop delete=$del create=$first"
+fi
+if sed -n "${del:-1},${first:-1}p" "$SRC" | grep -q 'stop "round \$round: the previous round'"'"'s engines were not removed"'; then
+	ok "a delete that does not finish stops the round"
+else
+	bad "a delete that does not finish is not a stop"
+fi
+
 echo
 if ((failures)); then
 	echo "check-triton-phase: $failures failure(s)" >&2
