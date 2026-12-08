@@ -4,7 +4,8 @@
 Evidence: [`../2026-12-06-gpu-case/`](../2026-12-06-gpu-case/README.md).
 
 **Plan, 2026-12-05.** Approved to run on Spot only within $25; worst case about $19.3 at `TTL_MINUTES=355` (section 7).
-The registration in force is section 2 as amended by the "Amended after codex's" paragraphs in section 6 and by section 7; the stop recorded below was the state on 2026-12-04 and is kept as history.
+**Triton rerun, registered 2026-12-08 before purchase (section 9):** Triton against vLLM alone, on `/v1/completions`, possibly on g5.2xlarge.
+The registration in force is section 2 as amended by the "Amended after codex's" paragraphs in section 6, by section 7 and, for the Triton rerun, by section 9; the stop recorded below was the state on 2026-12-04 and is kept as history.
 Pre-registered routing predictions, P1 to P5, are judged by `hack/eks-serve/gpu-case/score_routing.py`:
 - P1: PrefixAffinity's prefix-cache hit ratio exceeds LeastQueue's by at least 0.2.
 - P2: PrefixAffinity's TTFT p99 over the requests that are not compulsory misses (a compulsory miss is the first request for its prefix group) is lower.
@@ -212,3 +213,22 @@ Bought with `TTL_MINUTES=355` from `main` at `1398dcdb`; evidence and the full a
 - Cost: an estimate of at most about $10 (cards at most $2.32, cluster about $0.60, NAT data unmeasured and at most about $6.8).
 
 A rerun after #789 and #790 is the owner's decision; its scope and cost are not registered here.
+
+## 9. 2026-12-08: the Triton-only rerun, registered before purchase
+
+The 2026-12-08 run ([`../2026-12-08-gpu-case/`](../2026-12-08-gpu-case/README.md)) completed routing and Open WebUI, and Triton served 0 of 200.
+The owner approved a paid rerun on 2026-12-08, Spot only and within the $25 cap.
+
+- **Scope.** `GPUCASE_PHASES=triton` only.
+  Routing and Open WebUI stand as reported for 2026-12-08 and are not rerun.
+- **Client, superseding section 2.** Both servers are benchmarked with `vllm bench serve --backend openai --endpoint /v1/completions` (#850), not `--backend openai-chat`.
+  Triton 26.10's OpenAI frontend passed list-of-parts chat content into the Qwen chat template, which raised `TypeError` on every request.
+  Neither arm applies a chat template now, so the comparison no longer covers chat templating.
+- **Instance type.** `GPUCASE_INSTANCE_TYPE=g5.2xlarge` if g5.xlarge Spot still has no capacity.
+  At 09:20Z the Spot placement score of two g5.xlarge was 1 in every Seoul zone, and of two g5.2xlarge 9 in two of them.
+  Both carry one A10G 24 GB; g5.2xlarge has 8 vCPU and 32 GiB against 4 and 16.
+- **What stays comparable.** Both arms run on the same type in the same session, with the nodes swapped between rounds, so the Triton-against-vLLM comparison is internal.
+  On g5.2xlarge its absolute TTFT, throughput, ready time and memory are not comparable with the routing and Open WebUI phases or the a10g profile, which ran on g5.xlarge.
+  Triton's OpenAI frontend runs on the CPU, so more vCPU may narrow a gap in Triton's favour; that is a hypothesis, not a measurement.
+  If the run is on g5.2xlarge, no g5.xlarge Triton number exists, and the report says so.
+- **Cost.** The session's GPU deadline does not shrink with the phases, so the worst case is section 7's, about $19.3 at the $0.80 ceiling.

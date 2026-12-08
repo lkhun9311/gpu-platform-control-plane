@@ -425,6 +425,15 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # The Triton phase starts the frontend that only a runtime check has shown to import, so no card is bought without a
   # passing record of that check for the image triton.sh pins.
   if [[ "$STUDY" == gpucase ]]; then
+    # Both types carry one A10G; g5.2xlarge has twice the vCPU and memory.
+    # It exists because Seoul had no g5.xlarge Spot capacity on 2026-12-08 while g5.2xlarge did.
+    # Anything else is refused, since every gate and the one-card qualification below assume one A10G per node.
+    GPUCASE_INSTANCE_TYPE="${GPUCASE_INSTANCE_TYPE:-g5.xlarge}"
+    case "$GPUCASE_INSTANCE_TYPE" in
+      g5.xlarge | g5.2xlarge) TRAIN_INSTANCE_TYPE="$GPUCASE_INSTANCE_TYPE" ;;
+      *) die "STUDY=gpucase: GPUCASE_INSTANCE_TYPE=$GPUCASE_INSTANCE_TYPE is not g5.xlarge or g5.2xlarge, the one-A10G types the case qualifies" ;;
+    esac
+    log "STUDY=gpucase: $PREFIX_NODES x $TRAIN_INSTANCE_TYPE on Spot"
     # The watchdog's destroy runs on this machine with this credential, so one that expires first leaves the cluster and
     # its NAT gateway billing with only the AWS-side GPU deadline to stop the cards.
     # shellcheck source=hack/lib/restart-session.sh
@@ -1408,7 +1417,7 @@ print(f"the collector requests {need}m: {report}")
     bad "could not scale $TRAIN_GROUP up"
     return 1
   }
-  # One card per g5.xlarge; the gate requires the count, so a node advertising none is refused rather than qualified.
+  # One card per node, on either type the case allows; the gate requires the count, so a node advertising none is refused rather than qualified.
   ids="$(train_qualify_nodes "$CLUSTER" "$TRAIN_GROUP" "$PREFIX_NODES" $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN)) 1)" || {
     bad "P3: $ids"
     return 1

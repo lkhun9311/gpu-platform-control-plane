@@ -206,6 +206,13 @@ session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
   TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=355 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=355 TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The instance type is chosen from two one-A10G types; a four-card type would pass the price gate and fail qualification
+# only after the nodes were billing.
+session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=355 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=355 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=355 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
