@@ -213,6 +213,15 @@ session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xl
 session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=355 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
   TRAIN= STUDY=gpucase TTL_MINUTES=355 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+# The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
+# another.
+# Mutation that turns it red: drop -var=gpu_single_node_instance_type from the holdcap terraform variables.
+session "holdcap: a type with more than one card" "SERVE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 SERVE_INSTANCE_TYPE=g5.12xlarge
+session "holdcap: the default type" "-var=cpu_node_count=2 -var=gpu_single_node_instance_type=g5.xlarge" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290
+session "holdcap: g5.2xlarge is taken" "-var=cpu_node_count=2 -var=gpu_single_node_instance_type=g5.2xlarge" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 SERVE_INSTANCE_TYPE=g5.2xlarge
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
