@@ -12,6 +12,10 @@
 # g5.12xlarge has four A10Gs, for a kit that needs more than one GPU, such as a prefill and a decode server on separate GPUs.
 # The instance's preflight requires exactly the type's number of GPUs, every one an A10G.
 #
+# MARKET is spot unless set to on-demand, and On-Demand is accepted only for the types in on_demand_rates below.
+# It exists because Seoul had no g5.12xlarge Spot capacity for 133 attempts over 13 hours on 2026-12-08, and the owner approved
+# On-Demand for the P/D seeds that day.
+#
 # WHAT RUNS WHERE.
 # The kit is shipped as the kit repository's committed tree at HEAD, and the session refuses a kit with uncommitted or untracked files.
 # The instance gets Python 3.12 from a pinned uv release (sha256-checked) as a standalone build under /opt/kit, so the AMI's own Python is untouched.
@@ -37,7 +41,8 @@
 #   g5.2xlarge:  the $0.80/h cap is $0.8683/h all in, and $0.9696, under $1.00.
 #   g5.12xlarge: the $3.48/h cap is $3.5483/h all in, and $3.9623, under $4.00.
 # Any cap of $0.8272/h or more would put a one-GPU type at $1.00 or more, and any cap of $3.5138/h or more would put g5.12xlarge at $4.00 or more.
-# On-Demand g5.12xlarge ($6.97442/h in Seoul on 2026-11-21) would be $7.8644, so the session buys Spot only.
+# On-Demand g5.12xlarge is $6.97442/h in Seoul (2026-11-21, read again on 2026-12-08), $7.04272/h all in, and $7.8644, under its $8.00.
+# On-Demand has no cap to bid, so the session reads the live On-Demand price before the purchase and refuses one above the listed rate.
 # The script refuses to run if any listed type's constants stop giving a worst case under that type's cost cap.
 #
 # NOTHING HERE IS A DEFAULT A CALLER CAN MOVE: a caller who sets one of the constants' names is refused rather than ignored.
@@ -59,6 +64,16 @@ type_rates() {
   esac
 }
 TYPES_LISTED="g5.xlarge g5.2xlarge g5.12xlarge"
+MARKET_FIXED=${MARKET:-spot}
+# on_demand_rates TYPE: the same five fields for On-Demand, the first being the listed On-Demand price rather than a cap.
+on_demand_rates() {
+  case "$1" in
+    g5.12xlarge) echo "6.97442 7.04272 48 4 8.00" ;;
+  esac
+}
+ON_DEMAND_TYPES_LISTED="g5.12xlarge"
+# rates TYPE: the type's row for the market this run buys in.
+rates() { if [ "$MARKET_FIXED" = on-demand ]; then on_demand_rates "$1"; else type_rates "$1"; fi; }
 # The Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016 that the earlier A10G sessions used.
 AMI_ID_FIXED=ami-097edab977037f65f
 AMI_NAME_FIXED="Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016"
@@ -70,6 +85,8 @@ EBS_IOPS=6000
 EBS_IP_RATE=0.0683
 # No type's own cost cap may exceed this, the largest cap a run of this session has been approved for (g5.12xlarge, 2026-11-21).
 COST_CAP_CEILING_USD=4.00
+# The same for On-Demand, approved for g5.12xlarge on 2026-12-08.
+ON_DEMAND_COST_CAP_CEILING_USD=8.00
 # uv and the Python it installs, pinned; the tarball's sha256 is the one its release publishes.
 UV_VERSION=0.12.22
 UV_SHA256=b9980552309f09c15172b8be828555e375097f16deb459795ce7bfd200380f0b
@@ -103,10 +120,10 @@ spot_say() { say "$@"; }
 spot_fail() { fail "$@"; }
 
 worst_usd() { python3 -c 'import sys; print(f"{float(sys.argv[1]) / 3600 * float(sys.argv[2]):.4f}")' "$TERMINATION_S" "$1"; }
-# under_cap ALL_IN COST_CAP: whether the worst case at ALL_IN $/h is under COST_CAP, and COST_CAP is not above the ceiling.
+# under_cap ALL_IN COST_CAP CEILING: whether the worst case at ALL_IN $/h is under COST_CAP, and COST_CAP is not above CEILING.
 under_cap() {
   python3 -c 'import sys; t, r, c, top = map(float, sys.argv[1:]); sys.exit(0 if t / 3600 * r < c <= top else 1)' \
-    "$TERMINATION_S" "$1" "$2" "$COST_CAP_CEILING_USD"
+    "$TERMINATION_S" "$1" "$2" "$3"
 }
 
 # render_user_data FILE BUCKET RUN_ID INPUTS_SHA COMMIT RUN_NONCE: the instance's script, from the constants above.
@@ -266,14 +283,28 @@ for t in $TYPES_LISTED; do
   read -r cap all_in _ gpus cost_cap <<<"$(type_rates "$t")"
   [ -n "${cost_cap:-}" ] || fail "the listed type $t has no rates"
   [[ $gpus =~ ^[1-8]$ ]] || fail "the listed type $t has GPU count '$gpus'"
-  under_cap "$all_in" "$cost_cap" ||
+  under_cap "$all_in" "$cost_cap" "$COST_CAP_CEILING_USD" ||
     fail "the $t worst case, $TERMINATION_S s at \$$all_in/h, is \$$(worst_usd "$all_in"), not under \$$cost_cap, or that cap is over \$$COST_CAP_CEILING_USD"
   [ "$(python3 -c 'import sys; print(round(float(sys.argv[1]) + float(sys.argv[2]), 6))' "$cap" "$EBS_IP_RATE")" = "$all_in" ] ||
     fail "the $t all-in rate $all_in is not its Spot cap $cap plus EBS_IP_RATE $EBS_IP_RATE"
 done
-case " $TYPES_LISTED " in
+for t in $ON_DEMAND_TYPES_LISTED; do
+  read -r price all_in _ gpus cost_cap <<<"$(on_demand_rates "$t")"
+  [ -n "${cost_cap:-}" ] || fail "the On-Demand type $t has no rates"
+  [[ $gpus =~ ^[1-8]$ ]] || fail "the On-Demand type $t has GPU count '$gpus'"
+  under_cap "$all_in" "$cost_cap" "$ON_DEMAND_COST_CAP_CEILING_USD" ||
+    fail "the On-Demand $t worst case, $TERMINATION_S s at \$$all_in/h, is \$$(worst_usd "$all_in"), not under \$$cost_cap, or that cap is over \$$ON_DEMAND_COST_CAP_CEILING_USD"
+  [ "$(python3 -c 'import sys; print(round(float(sys.argv[1]) + float(sys.argv[2]), 6))' "$price" "$EBS_IP_RATE")" = "$all_in" ] ||
+    fail "the On-Demand $t all-in rate $all_in is not its price $price plus EBS_IP_RATE $EBS_IP_RATE"
+done
+case "$MARKET_FIXED" in
+  spot) listed=$TYPES_LISTED listed_name="listed types" ;;
+  on-demand) listed=$ON_DEMAND_TYPES_LISTED listed_name="listed On-Demand types" ;;
+  *) fail "MARKET '$MARKET_FIXED' is not spot or on-demand" ;;
+esac
+case " $listed " in
   *" $INSTANCE_TYPE_FIXED "*) ;;
-  *) fail "INSTANCE_TYPE '$INSTANCE_TYPE_FIXED' is not one of the listed types ($TYPES_LISTED)" ;;
+  *) fail "INSTANCE_TYPE '$INSTANCE_TYPE_FIXED' is not one of the $listed_name ($listed)" ;;
 esac
 # KIT_ENV passes a kit its own settings, as NAME=value pairs separated by ';'.
 # Values are limited to letters, digits, spaces and . _ - so that they need no quoting beyond single quotes.
@@ -297,9 +328,13 @@ if [ -n "${KIT_ENV:-}" ]; then
     KIT_ENV_WORDS="$KIT_ENV_WORDS$name='$value' "
   done
 fi
-read -r MAX_PRICE_FIXED SPOT_ALL_IN_RATE TYPE_VCPUS TYPE_GPUS COST_CAP_USD <<<"$(type_rates "$INSTANCE_TYPE_FIXED")"
+# For On-Demand the first field is the listed price, which the purchase checks against the live one, and the all-in name keeps
+# its Spot spelling because every report below prints it.
+read -r MAX_PRICE_FIXED SPOT_ALL_IN_RATE TYPE_VCPUS TYPE_GPUS COST_CAP_USD <<<"$(rates "$INSTANCE_TYPE_FIXED")"
 [ -n "${COST_CAP_USD:-}" ] || fail "INSTANCE_TYPE '$INSTANCE_TYPE_FIXED' has no rates"
 if [ "${1:-}" = --print-schedule ]; then
+  # The Spot line is unchanged from before On-Demand existed, so only an On-Demand run names its market.
+  [ "$MARKET_FIXED" = spot ] || printf 'market=%s ' "$MARKET_FIXED"
   echo "instance_type=$INSTANCE_TYPE_FIXED harness_end_s=$HARNESS_END_S evidence_s=$EVIDENCE_S stop_s=$STOP_FROM_LAUNCH_S termination_s=$TERMINATION_S worst_case_usd=$(worst_usd "$SPOT_ALL_IN_RATE")"
   exit 0
 fi
@@ -356,18 +391,46 @@ say "hard stop $STOP_FROM_LAUNCH_S s after LaunchTime; worst case $TERMINATION_S
 ami=$(aws ec2 describe-images --region "$REGION" --image-ids "$AMI_ID_FIXED" --query 'Images[0].[Name,State]' --output text 2>&1) ||
   fail "could not describe $AMI_ID_FIXED: $ami"
 [ "$ami" = "$AMI_NAME_FIXED	available" ] || fail "$AMI_ID_FIXED is '$ami', not an available '$AMI_NAME_FIXED'"
-prices=$(aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$INSTANCE_TYPE_FIXED" \
-  --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output text 2>&1) || fail "could not read the Spot price: $prices"
-printf '%s\n' "$prices" >"$OUT/spot-prices.txt"
-# The cheapest zone under the cap first.
-ZONES=$(awk -v cap="$MAX_PRICE_FIXED" 'NF == 2 && $2 + 0 > 0 && $2 + 0 <= cap + 0 {print $2, $1}' <<<"$prices" | sort -n | awk '{print $2}' | paste -sd' ')
-[ -n "$ZONES" ] || fail "no zone offers $INSTANCE_TYPE_FIXED Spot at or under \$$MAX_PRICE_FIXED/h: $(paste -sd' ' <<<"$prices")"
-say "Spot $INSTANCE_TYPE_FIXED under \$$MAX_PRICE_FIXED/h, cheapest first: $ZONES ($(paste -sd' ' <<<"$prices"))"
-quota=$(aws service-quotas get-service-quota --region "$REGION" --service-code ec2 --quota-code L-3819A6DF \
-  --query 'Quota.Value' --output text 2>&1) || fail "could not read the G and VT Spot quota: $quota"
+if [ "$MARKET_FIXED" = on-demand ]; then
+  # The price list answers from us-east-1 for every Region.
+  od=$(aws pricing get-products --region us-east-1 --service-code AmazonEC2 \
+    --filters "Type=TERM_MATCH,Field=instanceType,Value=$INSTANCE_TYPE_FIXED" "Type=TERM_MATCH,Field=regionCode,Value=$REGION" \
+    "Type=TERM_MATCH,Field=operatingSystem,Value=Linux" "Type=TERM_MATCH,Field=tenancy,Value=Shared" \
+    "Type=TERM_MATCH,Field=preInstalledSw,Value=NA" "Type=TERM_MATCH,Field=capacitystatus,Value=Used" \
+    --query 'PriceList' --output json 2>&1) || fail "could not read the On-Demand price: $od"
+  od_price=$(python3 -c '
+import json, sys
+items = [json.loads(p) for p in json.loads(sys.argv[1])]
+assert len(items) == 1, f"{len(items)} price list entries"
+terms = list(items[0]["terms"]["OnDemand"].values())
+dims = [d for t in terms for d in t["priceDimensions"].values()]
+assert len(dims) == 1, f"{len(dims)} price dimensions"
+print(dims[0]["pricePerUnit"]["USD"])' "$od" 2>&1) || fail "the On-Demand price list is not one price: $od_price"
+  printf '%s\n' "$od_price" >"$OUT/on-demand-price.txt"
+  python3 -c 'import sys; sys.exit(0 if 0 < float(sys.argv[1]) <= float(sys.argv[2]) else 1)' "$od_price" "$MAX_PRICE_FIXED" ||
+    fail "the On-Demand $INSTANCE_TYPE_FIXED price is \$$od_price/h, above the listed \$$MAX_PRICE_FIXED/h the cost cap was set from"
+  ZONES=$(aws ec2 describe-instance-type-offerings --region "$REGION" --location-type availability-zone \
+    --filters "Name=instance-type,Values=$INSTANCE_TYPE_FIXED" --query 'InstanceTypeOfferings[].Location' --output text 2>&1) ||
+    fail "could not list the zones offering $INSTANCE_TYPE_FIXED: $ZONES"
+  ZONES=$(tr -s '[:space:]' '\n' <<<"$ZONES" | grep -E "^$REGION[a-z]$" | LC_ALL=C sort | paste -sd' ')
+  [ -n "$ZONES" ] || fail "no zone offers $INSTANCE_TYPE_FIXED"
+  say "On-Demand $INSTANCE_TYPE_FIXED at \$$od_price/h, listed \$$MAX_PRICE_FIXED/h, in: $ZONES"
+  QUOTA_CODE=L-DB2E81BA QUOTA_NAME="G and VT On-Demand"
+else
+  prices=$(aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$INSTANCE_TYPE_FIXED" \
+    --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output text 2>&1) || fail "could not read the Spot price: $prices"
+  printf '%s\n' "$prices" >"$OUT/spot-prices.txt"
+  # The cheapest zone under the cap first.
+  ZONES=$(awk -v cap="$MAX_PRICE_FIXED" 'NF == 2 && $2 + 0 > 0 && $2 + 0 <= cap + 0 {print $2, $1}' <<<"$prices" | sort -n | awk '{print $2}' | paste -sd' ')
+  [ -n "$ZONES" ] || fail "no zone offers $INSTANCE_TYPE_FIXED Spot at or under \$$MAX_PRICE_FIXED/h: $(paste -sd' ' <<<"$prices")"
+  say "Spot $INSTANCE_TYPE_FIXED under \$$MAX_PRICE_FIXED/h, cheapest first: $ZONES ($(paste -sd' ' <<<"$prices"))"
+  QUOTA_CODE=L-3819A6DF QUOTA_NAME="G and VT Spot"
+fi
+quota=$(aws service-quotas get-service-quota --region "$REGION" --service-code ec2 --quota-code "$QUOTA_CODE" \
+  --query 'Quota.Value' --output text 2>&1) || fail "could not read the $QUOTA_NAME quota: $quota"
 python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)' "$quota" "$TYPE_VCPUS" ||
-  fail "the G and VT Spot quota is $quota vCPU and one $INSTANCE_TYPE_FIXED needs $TYPE_VCPUS"
+  fail "the $QUOTA_NAME quota is $quota vCPU and one $INSTANCE_TYPE_FIXED needs $TYPE_VCPUS"
 sw_state=$(aws lambda get-function --region "$REGION" --function-name gpu-platform-study-sweeper \
   --query 'Configuration.State' --output text 2>&1) || fail "the termination sweeper could not be read: $sw_state"
 [ "$sw_state" = Active ] || fail "the termination sweeper is $sw_state, not Active"
@@ -417,7 +480,8 @@ BUCKET="$STACK-$ACCOUNT"
   echo "ami_name=$AMI_NAME_FIXED"
   echo "region=$REGION"
   echo "instance_type=$INSTANCE_TYPE_FIXED"
-  echo "max_spot_price=$MAX_PRICE_FIXED"
+  echo "market=$MARKET_FIXED"
+  if [ "$MARKET_FIXED" = on-demand ]; then echo "on_demand_price=$od_price listed $MAX_PRICE_FIXED"; else echo "max_spot_price=$MAX_PRICE_FIXED"; fi
   echo "gpus=$TYPE_GPUS"
   echo "cost_cap_usd=$COST_CAP_USD"
   echo "volume=${VOLUME_GB} GB gp3, ${EBS_THROUGHPUT_MIBPS} MiB/s, ${EBS_IOPS} IOPS"
@@ -476,20 +540,24 @@ cred_check "before the purchase"
 request_epoch=$(date +%s)
 TAG_DEADLINE=$(date -u -d "@$(( request_epoch + TAG_AT_LAUNCH_S ))" +%Y-%m-%dT%H:%M:%SZ)
 TAGS="ResourceType=instance,Tags=[{Key=Name,Value=$STACK},{Key=purpose,Value=$PURPOSE},{Key=run,Value=$RUN_NONCE},{Key=study-deadline,Value=$TAG_DEADLINE}]"
-say "launching $INSTANCE_TYPE_FIXED Spot (cap \$$MAX_PRICE_FIXED/h, \$$SPOT_ALL_IN_RATE/h all in), study-deadline $TAG_DEADLINE -- the instance bills from here"
+if [ "$MARKET_FIXED" = on-demand ]; then
+  say "launching $INSTANCE_TYPE_FIXED On-Demand (\$$od_price/h, \$$SPOT_ALL_IN_RATE/h all in), study-deadline $TAG_DEADLINE -- the instance bills from here"
+else
+  say "launching $INSTANCE_TYPE_FIXED Spot (cap \$$MAX_PRICE_FIXED/h, \$$SPOT_ALL_IN_RATE/h all in), study-deadline $TAG_DEADLINE -- the instance bills from here"
+fi
 for z in $ZONES; do
   SUBNET=$(spot_subnet_in_zone "$REGION" "$z") || continue
   token="gpukit-$RUN_NONCE-$z"
   LAUNCH_UNCERTAIN="$token"; LAUNCH_UNCERTAIN_SUBNET="$SUBNET"
   IID=$(spot_launch "$REGION" "$AMI_ID_FIXED" "$INSTANCE_TYPE_FIXED" "$SUBNET" "$STACK" "$MAX_PRICE_FIXED" "$VOLUME_GB" \
-    "$UD" "$TAGS" "$token" "" "" "$EBS_THROUGHPUT_MIBPS" "$EBS_IOPS" spot 2>"$OUT/launch-error-$z.txt") || IID=""
+    "$UD" "$TAGS" "$token" "" "" "$EBS_THROUGHPUT_MIBPS" "$EBS_IOPS" "$MARKET_FIXED" 2>"$OUT/launch-error-$z.txt") || IID=""
   cat "$OUT/launch-error-$z.txt" >>"$OUT/launch-errors.txt"
   if [ -n "$IID" ] && [ "$IID" != None ]; then LAUNCH_UNCERTAIN=""; break; fi
   IID=""
   if command grep -qiE 'InsufficientInstanceCapacity|capacity-not-available' "$OUT/launch-error-$z.txt"; then LAUNCH_UNCERTAIN=""; continue; fi
   fail "the launch in $z was refused for a reason that is not capacity; see $OUT/launch-errors.txt"
 done
-[ -n "$IID" ] || fail "no zone had $INSTANCE_TYPE_FIXED Spot capacity; nothing was launched"
+[ -n "$IID" ] || fail "no zone had $INSTANCE_TYPE_FIXED $MARKET_FIXED capacity; nothing was launched"
 echo "$IID" >"$OUT/instance-id"
 say "launched $IID in $z"
 launch=""
