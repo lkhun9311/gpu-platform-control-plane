@@ -262,6 +262,13 @@ else:
       capture_failure "client-$n" "round$round"
       stop "round $round: client on $n: $why"
     }
+    # vLLM 0.31.0's completions client sends repetition_penalty, and Triton 26.10 answers every such request 422.
+    # bench-client-patch.py drops the field from requests to Triton only; the stub client sends no such field.
+    if [[ -z "$STUB_IMAGE" ]]; then
+      why="$(k -n "$NS" exec -i "client-$n" -- python3 - <"$(dirname "$0")/bench-client-patch.py" 2>&1)" ||
+        stop "round $round: could not patch the client on $n: $why"
+      log "round $round: client on $n: $why"
+    fi
   done
   for target in vllm triton; do
     if [[ "$target" == vllm ]]; then cnode=$tnode; else cnode=$vnode; fi

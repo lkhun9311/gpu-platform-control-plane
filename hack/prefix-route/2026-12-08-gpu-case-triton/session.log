@@ -1,0 +1,88 @@
+12:29:51Z  [session] API endpoint will admit this machine's address only (/32)
+12:29:52Z  [session] STUDY=gpucase: 2 x g5.2xlarge on Spot
+12:29:52Z  [session] the credential expires in 529 minutes, at least the 395 the session needs
+12:29:52Z  [session] cluster gpu-platform does not exist
+12:29:53Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+12:30:00Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261208T122951Z-20261208T122957Z, reaped from 2026-12-08T19:19:57Z if nothing tears down first
+12:30:00Z  [session] TTL kill switch armed: PID 1090444, fires in 355m, log ~/workspace/temp/gpucase-1208t/ex/eks-session-20261208T122951Z/ttl-kill-switch.log
+12:30:00Z  [session] terraform init (cluster)
+12:30:46Z  [session] terraform apply (cluster) -- this is where the billing starts
+12:42:30Z  [session] cluster up in 704s
+12:42:38Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+12:44:19Z  [session] runbook: apply
+2026-12-08T12:44:19.887Z  context: gpu-platform
+2026-12-08T12:44:19.850Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-08T12:45:05.343Z  root resolved revision: 503801d4069956750131ad35fff94d920f218cb0 (targetRevision is the mutable branch main)
+2026-12-08T12:45:05.344Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-08T12:46:08.563Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+12:46:08Z  [session] runbook: seed-key
+2026-12-08T12:46:08.589Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+12:46:09Z  [session] runbook: verify
+2026-12-08T12:46:09.331Z  context: gpu-platform
+2026-12-08T12:46:09.694Z  probing gateway-66d8cb698f-xqtg6 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-08T12:46:10.225Z     forwarding 127.0.0.1:36289 -> 8080 and 127.0.0.1:41813 -> 8081
+2026-12-08T12:46:10.705Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+   ok   P1: g5.2xlarge Spot at most $0.7382 an hour over every zone, ceiling $0.80 (ap-northeast-2a $0.6870, ap-northeast-2c $0.7127, ap-northeast-2d $0.7382)
+   ok   P2: the Spot G and VT quota is 64 vCPU, 0 in use, 16 more fit
+   ok   P4: the collector requests 250m: node-a 910m unrequested
+12:46:13Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu goes to desiredSize=0 at 2026-12-08T17:41:14Z (in 295m), schedule gpu-ttl-gpu-platform-gpu-20261208124614
+   ok   GPU deadline armed for 295 min: gpu-ttl-gpu-platform-gpu-20261208124614
+12:46:16Z  [session] scaling gpu to 2 -- the nodes start billing here
+{
+    "update": {
+        "id": "9effa0b8-b29d-3f7a-bfa4-eaa3388496ba",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "2"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "2"
+            }
+        ],
+        "createdAt": "2026-12-08T21:46:17.338000+09:00",
+        "errors": []
+    }
+}
+   ok   P3: node-b i-redacted1;node-c i-redacted2
+12:47:53Z  [session] study: gpucase, until 17:41:16Z less a 10 min margin
+gpu case: triton: both rounds ran; 
+round | engine | concurrency | completed | TTFT p50 ms | TTFT p99 ms | output tok/s | ready s
+1 | vllm | 1 | 200 | 130.8 | 132.5 | 59.5 | 363
+1 | vllm | 4 | 200 | 207.1 | 317.3 | 195.2 | 363
+1 | vllm | 16 | 200 | 270.6 | 1872.6 | 490.6 | 363
+1 | triton | 1 | 200 | 132.9 | 135.2 | 59.0 | 460
+1 | triton | 4 | 200 | 209.3 | 323.1 | 193.5 | 460
+1 | triton | 16 | 200 | 275.7 | 1893.8 | 485.8 | 460
+2 | vllm | 1 | 200 | 130.8 | 133.4 | 59.5 | 129
+2 | vllm | 4 | 200 | 206.9 | 316.8 | 195.2 | 129
+2 | vllm | 16 | 200 | 270.5 | 1874.7 | 489.8 | 129
+2 | triton | 1 | 200 | 132.9 | 135.7 | 59.0 | 481
+2 | triton | 4 | 200 | 209.4 | 322.1 | 193.3 | 481
+2 | triton | 16 | 200 | 276.1 | 1908.1 | 486.1 | 481
+   ok   gpu case: gpu case: triton: both rounds ran; 
+13:54:08Z  [session] scaling gpu to 0
+   ok   S6 (GPU half): gpu scaled to 0 and i-redacted2 i-redacted1 terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu-20261208124614
+14:01:21Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+14:12:55Z  [session] session lease removed
+14:12:55Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+14:12:55Z  [session] evidence in ~/workspace/temp/gpucase-1208t/ex/eks-session-20261208T122951Z

@@ -1,0 +1,1 @@
+g5.2xlarge Spot at most $0.7382 an hour over every zone, ceiling $0.80 (ap-northeast-2a $0.6870, ap-northeast-2c $0.7127, ap-northeast-2d $0.7382)
