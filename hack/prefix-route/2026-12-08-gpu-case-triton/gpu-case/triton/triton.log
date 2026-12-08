@@ -1,0 +1,41 @@
+namespace/gpu-case-engines created
+configmap/triton-model created
+2026-12-08T12:47:55Z  round 1: vllm on node-b, triton on node-c
+pod/vllm created
+service/vllm created
+pod/triton created
+service/triton created
+2026-12-08T12:54:05Z  round 1: vllm Ready
+2026-12-08T12:55:40Z  round 1: triton Ready
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/client-node-b created
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/client-node-c created
+2026-12-08T13:00:12Z  round 1: vllm at concurrency 1, client on node-c
+2026-12-08T13:07:58Z  round 1: vllm at concurrency 4, client on node-c
+2026-12-08T13:10:26Z  round 1: vllm at concurrency 16, client on node-c
+2026-12-08T13:11:34Z  round 1: triton at concurrency 1, client on node-b
+2026-12-08T13:19:11Z  round 1: triton at concurrency 4, client on node-b
+2026-12-08T13:21:39Z  round 1: triton at concurrency 16, client on node-b
+2026-12-08T13:22:50Z  round 2: vllm on node-c, triton on node-b
+pod "vllm" deleted from gpu-case-engines namespace
+pod "triton" deleted from gpu-case-engines namespace
+pod/vllm created
+service/vllm unchanged
+pod/triton created
+service/triton unchanged
+2026-12-08T13:25:23Z  round 2: vllm Ready
+2026-12-08T13:31:18Z  round 2: triton Ready
+pod/client-node-b configured
+pod/client-node-c configured
+2026-12-08T13:31:25Z  round 2: vllm at concurrency 1, client on node-b
+2026-12-08T13:38:52Z  round 2: vllm at concurrency 4, client on node-b
+2026-12-08T13:41:19Z  round 2: vllm at concurrency 16, client on node-b
+2026-12-08T13:42:27Z  round 2: triton at concurrency 1, client on node-c
+2026-12-08T13:49:57Z  round 2: triton at concurrency 4, client on node-c
+2026-12-08T13:52:26Z  round 2: triton at concurrency 16, client on node-c
+pod "vllm" deleted from gpu-case-engines namespace
+pod "triton" deleted from gpu-case-engines namespace
+pod "client-node-b" deleted from gpu-case-engines namespace
+pod "client-node-c" deleted from gpu-case-engines namespace
+2026-12-08T13:54:08Z  triton phase complete

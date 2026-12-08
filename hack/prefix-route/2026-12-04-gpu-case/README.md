@@ -232,3 +232,11 @@ The owner approved a paid rerun on 2026-12-08, Spot only and within the $25 cap.
   Triton's OpenAI frontend runs on the CPU, so more vCPU may narrow a gap in Triton's favour; that is a hypothesis, not a measurement.
   If the run is on g5.2xlarge, no g5.xlarge Triton number exists, and the report says so.
 - **Cost.** The session's GPU deadline does not shrink with the phases, so the worst case is section 7's, about $19.3 at the $0.80 ceiling.
+
+## 10. 2026-12-08: the Triton rerun's result
+
+Run on two g5.2xlarge Spot instances from `dev` at `2cdb537b`; evidence and the full account in [`../2026-12-08-gpu-case-triton/README.md`](../2026-12-08-gpu-case-triton/README.md).
+
+- Both engines completed 200 of 200 requests in all twelve cells, with equal token totals.
+- Triton's median TTFT was 1.1% to 2.1% above vLLM's, and its output throughput 0.8% to 1.0% below, in both rounds.
+- The client was patched on the cluster to leave `repetition_penalty` out of Triton's requests, and the two engines did not sample alike; both are described there.
