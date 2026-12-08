@@ -60,6 +60,7 @@ jobs:
     name: Race detector
     runs-on: ubuntu-latest
     # Under -race on a workstation on 2026-12-09 the slowest package, cmd/queuelabrun, took 450 s.
+    # On ubuntu-latest internal/bench ran past go test's default 10 m in both runs of PR #867, so the package limit is raised below.
     timeout-minutes: 40
     steps:
       - name: Clone the code
@@ -73,4 +74,4 @@ jobs:
           go-version-file: go.mod
 
       - name: Running Tests under the race detector
-        run: make test GO_TEST_FLAGS=-race
+        run: make test GO_TEST_FLAGS='-race -timeout=30m'
