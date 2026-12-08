@@ -71,6 +71,9 @@ if [[ -n "$STUB_IMAGE" ]]; then
   k -n "$NS" create configmap triton-stub --from-file="$(dirname "$0")/triton-stub" >>"$OUT/triton.log" 2>&1 || stop "stub scripts"
 fi
 # One list of engine settings: the measured A10G profile's, minus priority scheduling, which Triton's backend does not expose.
+# GPU memory utilization is 0.80, not the profile's 0.90, and the same for both servers.
+# Inside the Triton container vLLM found 18.97 of 22.3 GiB free on 2026-12-07 at 10:52Z and at 14:36Z, on two nodes,
+# so its startup check refused 0.90 (20.07 GiB) both times; 0.80 asks for 17.84 GiB.
 k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF || stop "model repository"
 apiVersion: v1
 kind: ConfigMap
@@ -81,9 +84,9 @@ data:
     instance_group [{ count: 1, kind: KIND_MODEL }]
   model.json: |
     {"model": "$MODEL", "revision": "$REVISION", "dtype": "half", "max_model_len": 16384, "max_num_seqs": 64,
-     "gpu_memory_utilization": 0.90, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
+     "gpu_memory_utilization": 0.80, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
 EOF
-VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.90","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
+VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
 
 # engine NAME NODE: one engine pinned to one node, created fresh, and its creation-to-Ready time recorded.
 engine() {

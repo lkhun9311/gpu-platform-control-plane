@@ -13,6 +13,8 @@
 #   - an engine or client Pod that takes the Services' link variables
 #   - a readiness wait that keeps waiting on a container that has terminated or a Pod that has failed
 #   - a failed wait that leaves no Pod YAML, describe, events and full log behind
+#   - GPU memory utilization that differs between the servers, or that asks for more than the 18.97 GiB vLLM found free
+#     inside the Triton container on both paid attempts of 2026-12-07
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -135,6 +137,19 @@ OUT="$WORK/capture" bash -c 'mkdir -p "$OUT"; . "$1"; . "$2"; capture_failure vl
 for f in pod.yaml describe.txt events.txt log.txt; do
 	[[ -s "$WORK/capture/round1-vllm-failed/$f" ]] && ok "round1-vllm-failed/$f" || bad "no round1-vllm-failed/$f"
 done
+
+say "both servers ask for the same GPU memory, and it fits what Triton leaves free on an A10G"
+# The paid runs of 2026-12-07 measured 18.97 of 22.3 GiB free inside the Triton container, twice.
+mapfile -t utils < <(grep -oE '"gpu_memory_utilization": [0-9.]+|--gpu-memory-utilization=[0-9.]+' "$SRC" | grep -oE '[0-9.]+$')
+if ((${#utils[@]} != 2)); then
+	bad "expected the setting twice in $SRC, found ${#utils[@]}"
+elif [[ "${utils[0]}" != "${utils[1]}" ]]; then
+	bad "model.json asks for ${utils[0]} and the vLLM flags for ${utils[1]}"
+elif awk -v u="${utils[0]}" 'BEGIN { exit !(u * 22.3 < 18.97) }'; then
+	ok "both ${utils[0]}: $(awk -v u="${utils[0]}" 'BEGIN { printf "%.2f", u * 22.3 }') GiB of the 18.97 GiB free"
+else
+	bad "${utils[0]} asks for $(awk -v u="${utils[0]}" 'BEGIN { printf "%.2f", u * 22.3 }') GiB; Triton leaves 18.97 GiB free"
+fi
 
 echo
 if ((failures)); then
