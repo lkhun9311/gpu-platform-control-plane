@@ -47,11 +47,16 @@ source hack/eks-serve/holdcap-study/lib.sh
 OUT="$work/out"
 COLLECTOR_NS=holdcap-study
 SERVE_NS=serve-a
+SERVE_INFD=qwen25-3b-holdcap
 mkdir -p "$OUT" "$work/collector"
 # Only cp is answered: "cp collector:/study/<file> <dest>" copies from the stand-in collector; anything else fails.
+# The one exception lists a single engine Pod by name, so the failure diagnostics have a Pod whose logs they ask for.
+# Every call is recorded, so a test can see which captures were attempted even though they all fail.
 # It is a program on PATH, not a function, because the runner bounds each copy with timeout.
 cat >"$work/bin/kubectl" <<STUB
 #!/usr/bin/env bash
+echo "\$*" >>"$work/kubectl-calls"
+if [[ "\$*" == *" get pod "*"-o name"* ]]; then echo pod/engine-1; exit 0; fi
 while ((\$#)); do
   if [[ "\$1" == cp ]]; then
     src="\${2#collector:/study/}"
@@ -172,6 +177,110 @@ if same_identity "$work/start.json" "$work/same.json" && ! same_identity "$work/
   ok "a gateway restart with the same Argo revision and node is an identity change"
 else
   bad "same_identity does not compare the frozen Pods"
+fi
+
+# A failed cell keeps the cluster-wide evidence the teardown deletes, and every capture failing under the runner's
+# set -e still lets stop record the reason: the stub fails every call but the Pod listing.
+CELL_DIR="$OUT/cells/852-Off"
+mkdir -p "$CELL_DIR"
+rm -f "$OUT/STOPPED"
+: >"$work/kubectl-calls"
+(
+  set -e
+  fail_cell 852-Off "$CELL_DIR" 0 "$(($(date +%s) + 60))" "no fresh engine"
+)
+calls="$(cat "$work/kubectl-calls")"
+if grep -q "852-Off: no fresh engine" "$OUT/STOPPED" 2>/dev/null; then
+  ok "a failed cell under set -e still records why it stopped when every diagnostic capture fails"
+else
+  bad "under set -e a failed capture ended fail_cell before stop: $(cat "$OUT/STOPPED" 2>/dev/null || echo 'no STOPPED')"
+fi
+if [[ "$calls" == *"get events -A"* && "$calls" == *"get nodes -o wide -L eks.amazonaws.com/capacityType"* &&
+  "$calls" == *"topology.kubernetes.io/zone"* && "$calls" == *".spec.providerID"* &&
+  "$calls" == *"logs pod/engine-1 --all-containers --tail=300"* &&
+  "$calls" == *"logs pod/engine-1 --all-containers --previous --tail=300"* &&
+  -e "$CELL_DIR/events-all.txt" && -e "$CELL_DIR/nodes.txt" && -e "$CELL_DIR/engine-logs.txt" ]]; then
+  ok "a failed cell asks for every namespace's events, the nodes with capacity type, zone and instance, and the engine logs"
+else
+  bad "a failed cell did not attempt every diagnostic capture: $(tr '\n' ';' <"$work/kubectl-calls")"
+fi
+
+# set_arm is taken from run.sh itself, so the checks below run the runner's own wait rather than a copy of it.
+# The stubs answer just enough of the InferenceDeployment and the engine Pod for the wait to see a fresh engine or not.
+set_arm_src="$(sed -n '/^set_arm() {$/,/^}$/p' hack/eks-serve/holdcap-study/run.sh)"
+if [[ -z "$set_arm_src" ]]; then
+  bad "set_arm could not be found in run.sh"
+fi
+# run_set_arm runs set_arm in a subshell with stub answers and prints "<rc> <ENGINE_WAIT> <ENGINE_READY_AT>".
+# Its arguments are the seconds left before the cell's end, the mode the stub reports, and whether the patch succeeds.
+run_set_arm() {
+  (
+    left=$1 stub_mode=$2 patch_rc=$3
+    STUDY_REHEARSAL="" WAIT_ENGINE=1200 CELL_END=$(($(date +%s) + left)) OUT="$work/out"
+    eval "$set_arm_src"
+    k() {
+      case "$*" in
+        *"{.spec.admission.mode}"*) echo Off ;;
+        *patch*) return "$patch_rc" ;;
+        *EngineInForce*) printf 'True 2' ;;
+        *"{.status.admission.mode}"*) printf '%s 2 2' "$stub_mode" ;;
+        *) return 1 ;;
+      esac
+    }
+    engine_pods_json() { echo '{}'; }
+    live_one() { echo "engine-2 uid-2 10.0.0.2 0 ready node-b"; }
+    set_arm HoldCap uid-1
+    echo "$? ${ENGINE_WAIT:--} ${ENGINE_READY_AT:--}"
+  )
+}
+
+# The stop quotes set_arm's wait budget, which on 2026-12-07 was about 700 s while the message said WAIT_ENGINE's 1200 s.
+# 803 s before the cell's end leaves at most 3 s after the 800 s the rest of the cell needs, and the mode never arrives.
+# The budget is 1 to 3 s, not exactly 3, because the clock may tick between the test's date and set_arm's.
+read -r rc waited _ <<<"$(run_set_arm 803 Off 0)"
+if [[ "$rc" == 1 && "$waited" =~ ^[1-3]$ ]]; then
+  ok "set_arm reports its wait budget of ${waited}s, not WAIT_ENGINE's 1200s"
+else
+  bad "set_arm with 803s left reported rc $rc and a wait of '$waited'"
+fi
+read -r rc waited _ <<<"$(run_set_arm 100 Off 0)"
+if [[ "$rc" == 1 && "$waited" == 0 ]]; then
+  ok "a cell with no time left to wait reports a wait of 0s"
+else
+  bad "set_arm with 100s left reported rc $rc and a wait of '$waited'"
+fi
+read -r rc waited _ <<<"$(run_set_arm 1500 Off 1)"
+if [[ "$rc" == 1 && "$waited" == - ]]; then
+  ok "a patch that fails is not reported as a wait that ran out"
+else
+  bad "set_arm with a failing patch reported rc $rc and a wait of '$waited'"
+fi
+# The runner's stop must quote that wait; a grep, because the cell loop is not a function the check can call.
+run_sh="$(cat hack/eks-serve/holdcap-study/run.sh)"
+if [[ "$run_sh" == *'no fresh engine in mode $arm within its wait budget of ${ENGINE_WAIT}s'* && "$run_sh" != *'within ${WAIT_ENGINE}s'* ]]; then
+  ok "the cell's stop quotes the wait budget set_arm applied"
+else
+  bad "the cell's stop does not quote ENGINE_WAIT, or still quotes WAIT_ENGINE as the wait"
+fi
+
+# Each cell logs how long its engine took to be seen ready, from the cell's start, in one run.log line.
+t0=$(date +%s)
+read -r rc _ ready_at <<<"$(run_set_arm 1500 HoldCap 0)"
+if [[ "$rc" == 0 && "$ready_at" =~ ^[0-9]+$ ]] && ((ready_at >= t0 && ready_at <= $(date +%s))); then
+  ok "set_arm records when it saw the fresh engine ready"
+else
+  bad "set_arm with a ready engine reported rc $rc and a ready time of '$ready_at'"
+fi
+ready_line="$(grep -m1 'after the cell start' hack/eks-serve/holdcap-study/run.sh)"
+: >"$OUT/run.log"
+(
+  CELL_BUDGET=1500 CELL_END=$((ready_at - 200 + 1500)) ENGINE_READY_AT=$ready_at name=852-Off E_POD=engine-2 E_NODE=node-b
+  eval "$ready_line"
+)
+if [[ "$(grep -c . "$OUT/run.log")" == 1 ]] && grep -q "852-Off.*engine-2.*node-b.* 200s after the cell start" "$OUT/run.log"; then
+  ok "the cell logs its engine's readiness as 200 s after a cell start 200 s before it"
+else
+  bad "the readiness line logged: $(cat "$OUT/run.log")"
 fi
 
 if ((fails)); then
