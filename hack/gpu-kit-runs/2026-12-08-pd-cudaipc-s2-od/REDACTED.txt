@@ -1,0 +1,16 @@
+The AWS account id is replaced by <account-id> and the operator's home directory by ~ in: log.txt, run/instance.log, session.log, session-provenance.txt, user-data.sh.
+evidence.tgz and partial.tgz are not committed: their contents are the extracted run/ directory, and they carry the account id.
+The unredacted originals are kept off-tree on the machine that ran the session; their sha256s:
+30b13e5c00372dd0f78f0409ef3b92861f6a67ad29dfb00132e2ffeb8f08c4c6  evidence.tgz
+eb055fb960898529f80cedb00912e83a9c996f6e89c603ad650071088de8dd45  partial.tgz
+d6fd9b143c257723542f94904b10f89d87173e6593e1e1ca06750fe64ad6dbbd  log.txt
+b78fa10d994c5db6afb2268a3ef78e358ef066296cd59338d8ef426348dee4ec  run/instance.log
+5360ee87e43f317beec11c94d1b4e39225ebd6e76da41f882854ee5e46fedc75  session.log
+df574d09ab9987c00114a24e89b100c04fbeb8a9e1d048e477a413836a166e0e  session-provenance.txt
+04cb1c9eb197faad3affe356c7b2580446eb7f41ab41b60d8eb9af08ef39e569  user-data.sh
+
+The instance's EC2 host name is replaced by node-a in: run/results/engine-PD11-consumer-gpu1.log, run/results/engine-PD11-producer-gpu0.log, run/results/main.json, run/results/transport-guard-PD11.json; their unredacted sha256s:
+0f0d63f40cbdb92a2ff638bc23486d000f505f93fa1d3e5e8606d3a16e625f85  run/results/engine-PD11-consumer-gpu1.log
+e3e759366577f78418e78f4c34154e4849bd92b3efc9e487435bc9cb68527899  run/results/engine-PD11-producer-gpu0.log
+069daf0119b1123c26168b2ec7ae162b308097979503ba752a2a27e931fb73b3  run/results/main.json
+b151ae7c016a09759cf7fee183eb2856184bddc75a9980fe06413b6be0c8cb51  run/results/transport-guard-PD11.json

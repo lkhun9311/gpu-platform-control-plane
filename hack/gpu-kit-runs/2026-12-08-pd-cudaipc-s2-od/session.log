@@ -1,0 +1,83 @@
+== gpu kit experiments/pd-719/kit at a1b7ad18150167521f90fc19164ea97fe85e66da, from a1b7ad18150167521f90fc19164ea97fe85e66da, into ~/workspace/temp/pd-od/s2-a1
+== hard stop 3720 s after LaunchTime; worst case 4020 s at $7.04272/h all in, $7.8644, under $8.00
+== On-Demand g5.12xlarge at $6.9744200000/h, listed $6.97442/h, in: ap-northeast-2a ap-northeast-2c ap-northeast-2d
+== the termination sweeper: Active, ENABLED rate(5 minutes), 6 run(s) and 0 error(s) in the last 30 minutes
+== before the purchase checks: credentials expire in 401 minutes
+== before the purchase: credentials expire in 401 minutes
+== launching g5.12xlarge On-Demand ($6.9744200000/h, $7.04272/h all in), study-deadline 2026-12-08T15:39:30Z -- the instance bills from here
+== launched i-079fc86296559adfb in ap-northeast-2a
+== LaunchTime 2026-12-08T14:38:32+00:00; the sweeper's deadline moved to 2026-12-08T15:40:02Z
+== the wait ended with status 0 ()
+== waiting up to 3745s for EC2 to report the instance terminated
+== terminating i-079fc86296559adfb
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is shutting-down
+== i-079fc86296559adfb is terminated
+== evidence returned; termination confirmed; run.sh exit 3

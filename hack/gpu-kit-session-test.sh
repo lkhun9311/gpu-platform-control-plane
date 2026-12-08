@@ -111,8 +111,26 @@ check "an unlisted instance type is refused before anything is checked or bought
   "unlisted_refused '$S' && command grep -qF \"INSTANCE_TYPE 'g5.4xlarge' is not one of the listed types\" '$WORK/type.out'"
 m=$(mutant ratesonly 's/^    g5.2xlarge) echo "0.80 0.8683 8 1 1.00" ;;$/&\n    g5.4xlarge) echo "1.50 1.5683 16 1 1.00" ;;/')
 mcheck "mutant: rates for an unlisted g5.4xlarge, whose \$1.75 worst case nothing checked, still do not let it run" "unlisted_refused '$m'"
-m=$(mutant unlisted 's/^    g5.2xlarge) echo "0.80 0.8683 8 1 1.00" ;;$/&\n    g5.4xlarge) echo "1.50 1.5683 16 1 1.00" ;;/; /is not one of the listed types/d')
+m=$(mutant unlisted 's/^    g5.2xlarge) echo "0.80 0.8683 8 1 1.00" ;;$/&\n    g5.4xlarge) echo "1.50 1.5683 16 1 1.00" ;;/; /is not one of the \$listed_name/d')
 mcheck "mutant: without the listed-type guard an unlisted g5.4xlarge runs, and the check catches it" "! unlisted_refused '$m'"
+
+# ---------------------------------------------------------------- On-Demand
+# On-Demand was approved for g5.12xlarge only, at a cap of its own; every other type and every other market word is refused.
+schedod=$(MARKET=on-demand INSTANCE_TYPE=g5.12xlarge bash "$S" --print-schedule 2>&1)
+check "On-Demand g5.12xlarge keeps the 4,020 s schedule and its worst case is \$7.8644, under its \$8.00 ($schedod)" \
+  "[ \"$schedod\" = 'market=on-demand instance_type=g5.12xlarge harness_end_s=3600 evidence_s=3660 stop_s=3720 termination_s=4020 worst_case_usd=7.8644' ]"
+check "On-Demand g5.xlarge is refused, since only g5.12xlarge was approved for it" \
+  "! MARKET=on-demand bash '$S' --print-schedule >'$WORK/od1' 2>&1 && command grep -qF \"INSTANCE_TYPE 'g5.xlarge' is not one of the listed On-Demand types\" '$WORK/od1'"
+check "a market that is neither spot nor on-demand is refused" \
+  "! MARKET=reserved INSTANCE_TYPE=g5.12xlarge bash '$S' --print-schedule >'$WORK/od2' 2>&1 && command grep -qF \"MARKET 'reserved' is not spot or on-demand\" '$WORK/od2'"
+m=$(mutant odcap 's/^    g5.12xlarge) echo "6.97442 7.04272 48 4 8.00" ;;$/    g5.12xlarge) echo "6.97442 7.04272 48 4 7.80" ;;/')
+mcheck "mutant: an On-Demand cost cap below its worst case is refused" "cost_refused '$m'"
+m=$(mutant odceiling 's/^ON_DEMAND_COST_CAP_CEILING_USD=8.00$/ON_DEMAND_COST_CAP_CEILING_USD=7.00/')
+mcheck "mutant: an On-Demand cap above the approved ceiling is refused" "cost_refused '$m'"
+m=$(mutant odsum 's/^    g5.12xlarge) echo "6.97442 7.04272 48 4 8.00" ;;$/    g5.12xlarge) echo "6.97442 7.00000 48 4 8.00" ;;/')
+mcheck "mutant: an On-Demand all-in rate that is not the price plus EBS_IP_RATE is refused" "cost_refused '$m'"
+check "the purchase passes the market to the launch, and checks the live On-Demand price against the listed one" \
+  "command grep -qF '\"\$EBS_IOPS\" \"\$MARKET_FIXED\"' '$S' && command grep -qF 'above the listed' '$S' && command grep -qF 'QUOTA_CODE=L-DB2E81BA' '$S'"
 
 # ---------------------------------------------------------------- refusals
 fake bash "$S" kit-x >"$WORK/noconfirm" 2>&1; rc=$?
