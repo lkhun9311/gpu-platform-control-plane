@@ -1,0 +1,32 @@
+namespace/gpu-case-engines created
+configmap/triton-model created
+2026-12-08T02:03:49Z  round 1: vllm on node-a.ap-northeast-2.compute.internal, triton on node-b.ap-northeast-2.compute.internal
+pod/vllm created
+service/vllm created
+pod/triton created
+service/triton created
+2026-12-08T02:11:30Z  round 1: vllm Ready
+2026-12-08T02:13:46Z  round 1: triton Ready
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/client-node-a.ap-northeast-2.compute.internal created
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/client-node-b.ap-northeast-2.compute.internal created
+2026-12-08T02:19:35Z  round 1: vllm at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:27:36Z  round 1: vllm at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:30:06Z  round 1: vllm at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:31:17Z  round 1: triton at concurrency 1, client on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:31:50Z  round 1: triton at concurrency 4, client on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:32:07Z  round 1: triton at concurrency 16, client on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:32:25Z  round 2: vllm on node-b.ap-northeast-2.compute.internal, triton on node-a.ap-northeast-2.compute.internal
+pod "vllm" deleted from gpu-case-engines namespace
+pod/vllm created
+service/vllm unchanged
+pod "triton" deleted from gpu-case-engines namespace
+pod/triton created
+service/triton unchanged
+2026-12-08T02:32:48Z  STOP: round 2: vllm: the Pod is Failed
+pod "client-node-a.ap-northeast-2.compute.internal" deleted from gpu-case-engines namespace
+pod "client-node-b.ap-northeast-2.compute.internal" deleted from gpu-case-engines namespace
+pod "triton" deleted from gpu-case-engines namespace
+pod "vllm" deleted from gpu-case-engines namespace
+error: timed out waiting for the condition on pods/triton

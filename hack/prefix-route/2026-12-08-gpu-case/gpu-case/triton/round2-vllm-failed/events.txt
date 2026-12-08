@@ -1,0 +1,23 @@
+LAST SEEN   TYPE      REASON                     OBJECT                                                      MESSAGE
+28m         Warning   ClusterIPNotAllocated      service/vllm                                                Cluster IP [IPv4]: 172.20.120.81 is not allocated; repairing
+28m         Normal    Pulling                    pod/vllm                                                    Pulling image "vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3"
+28m         Normal    Pulling                    pod/triton                                                  Pulling image "nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b"
+24m         Normal    Created                    pod/vllm                                                    Container created
+24m         Normal    Pulled                     pod/vllm                                                    Successfully pulled image "vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3" in 4m15.816s (4m15.816s including waiting). Image size: 9035266183 bytes.
+24m         Normal    Started                    pod/vllm                                                    Container started
+22m         Normal    Pulled                     pod/triton                                                  Successfully pulled image "nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b" in 6m9.127s (6m9.127s including waiting). Image size: 11572845589 bytes.
+22m         Normal    Created                    pod/triton                                                  Container created
+22m         Normal    Started                    pod/triton                                                  Container started
+18m         Normal    Pulled                     pod/client-node-a.ap-northeast-2.compute.internal   Container image "vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3" already present on machine and can be accessed by the pod
+18m         Normal    Created                    pod/client-node-a.ap-northeast-2.compute.internal   Container created
+18m         Normal    Started                    pod/client-node-a.ap-northeast-2.compute.internal   Container started
+18m         Normal    Pulling                    pod/client-node-b.ap-northeast-2.compute.internal    Pulling image "vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3"
+13m         Normal    Pulled                     pod/client-node-b.ap-northeast-2.compute.internal    Successfully pulled image "vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3" in 5m14.39s (5m14.39s including waiting). Image size: 9035266183 bytes.
+13m         Normal    Created                    pod/client-node-b.ap-northeast-2.compute.internal    Container created
+13m         Normal    Started                    pod/client-node-b.ap-northeast-2.compute.internal    Container started
+22s         Warning   Unhealthy                  pod/vllm                                                    Readiness probe failed: Get "http://10.0.55.153:8000/health": dial tcp 10.0.55.153:8000: connect: connection refused
+22s         Normal    Killing                    pod/vllm                                                    Stopping container engine
+19s         Warning   UnexpectedAdmissionError   pod/vllm                                                    Allocate failed due to requested number of devices unavailable for nvidia.com/gpu. Requested: 1, Available: 0, which is unexpected
+18s         Normal    Killing                    pod/triton                                                  Stopping container engine
+4s          Warning   Unhealthy                  pod/triton                                                  Readiness probe failed: Get "http://10.0.93.99:8000/health/ready": dial tcp 10.0.93.99:8000: connect: connection refused
+1s          Normal    Pulling                    pod/triton                                                  Pulling image "nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b"

@@ -1,0 +1,13 @@
+{
+  "study": "prefix-route-2026-10-27",
+  "arm": "LeastQueue",
+  "connMode": "pooled",
+  "maxIdleConnsPerHost": 600,
+  "drainForReuse": true,
+  "timeoutMs": 30000,
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "priorities": {},
+  "requestIdPrefix": "study-shared-941-LeastQueue",
+  "binarySha256": "4e64699387f5d4c9c9bb05f47c61a4d6baa21305c37462694fa1a293ad57d564"
+}

@@ -1,0 +1,187 @@
+namespace/gpu-case-ui created
+pod/open-webui created
+2026-12-08T03:45:25Z  Argo: automated sync off for the root and the gateway, so the gateway's added flag is not reverted
+application.argoproj.io/gpu-platform-root patched
+application.argoproj.io/gpu-platform-gateway patched
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+2026-12-08T03:45:40Z  two tenants on the routing cells' engines
+secret/gateway-api-keys patched
+gpuquotapolicy.platform.lkhun9311.github.io/gpucase-team-a created
+gpuquotapolicy.platform.lkhun9311.github.io/gpucase-team-b created
+inferencedeployment.platform.lkhun9311.github.io/qwen-a patched (no change)
+inferencedeployment.platform.lkhun9311.github.io/qwen-b patched (no change)
+2026-12-08T03:45:42Z  waiting up to 1500s for the routing cells' engines
+pod/qwen-a-6b6cc67674-bmp2c condition met
+pod/qwen-b-7cf67f4bf5-m52rg condition met
+pod/open-webui condition met
+Forwarding from 127.0.0.1:18080 -> 8080
+Forwarding from [::1]:18080 -> 8080
+Forwarding from 127.0.0.1:13000 -> 8080
+Forwarding from [::1]:13000 -> 8080
+Forwarding from 127.0.0.1:18081 -> 8081
+Forwarding from [::1]:18081 -> 8081
+Handling connection for 13000
+2026-12-08T03:45:45Z  scenarios
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 18080
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 18080
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 18080
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 18080
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 18081
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 18081
+Handling connection for 18080
+2026-12-08T03:48:41Z  scenarios exited 0; holding 180s for screenshots at http://127.0.0.1:13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+Handling connection for 13000
+error: lost connection to pod
+error: lost connection to pod
+error: lost connection to pod
