@@ -1,4 +1,4 @@
-02:17:21Z  [session] API endpoint will admit 211.202.99.162/32 only
+02:17:21Z  [session] API endpoint will admit <operator-address>/32 only
 02:17:21Z  [session] the credential expires in 708 minutes, at least the 395 the session needs
 02:17:22Z  [session] cluster gpu-platform does not exist
 02:17:28Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261206T021721Z-20261206T021726Z, reaped from 2026-12-06T09:07:26Z if nothing tears down first

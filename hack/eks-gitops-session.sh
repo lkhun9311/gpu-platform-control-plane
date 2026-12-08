@@ -39,7 +39,8 @@
 #   KEEP_UP           set to `yes` to skip the destroy at the end (the kill switch still fires)
 #   STUDY             set to `holdcap` to run the hold-cap product transfer study on the card instead of the one
 #                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300; with
-#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590
+#                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590;
+#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
@@ -151,7 +152,8 @@ if [[ -z "$EGRESS_CIDR" ]]; then
   [[ -n "$ip" ]] || die "could not determine this machine's public address; set EGRESS_CIDR"
   EGRESS_CIDR="$ip/32"
 fi
-log "API endpoint will admit $EGRESS_CIDR only"
+# The address itself stays out of the log, because session logs are committed as evidence and this one is the operator's.
+log "API endpoint will admit this machine's address only (/32)"
 
 # The session installs no tools, so the ones that ran are part of the record: a rehearsal on other versions
 # rehearses a different script, which is how a kubectl wait cost a paid run before.
@@ -263,6 +265,13 @@ WAIT_QUAL_RUN="${WAIT_QUAL_RUN:-1500}"
 # The registered budget per arm, as the kind harness's, and a minute each for its submission and its collection.
 TRAIN_ARM_BUDGET=300
 TF_TRAIN_VARS=""
+# The study's collector requests a whole CPU, and since Kueue joined the product the manifests' requests leave one t3.large less than that.
+# On 2026-12-07 the collector never became Ready and the study stopped before its first cell.
+# A second node of the same type gives it room without changing the type run 3 measured on.
+if [[ "$STUDY" == holdcap ]]; then
+  TF_TRAIN_VARS="-var=cpu_node_count=2"
+  log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+fi
 case "$TRAIN" in
   "") ;;
   ddp)
@@ -1559,8 +1568,27 @@ if [[ "$tag_now" != "UNKNOWN" ]] && ! grep -qx UNKNOWN "$EXDIR/tagged-before-des
 fi
 
 teardown_residue "$REGION" "$CLUSTER" "$EXDIR"
+# The session's own GPU deadline is set aside, and removed only once nothing else is left or unasked.
+# A failed removal counts it again, so the teardown is not called verified over a schedule that is still there.
+residue_own_gpu_ttl "$GPU_TTL_FILE"
+if [[ -n "$own_gpu_ttl" && -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
+  if aws scheduler delete-schedule --region "$REGION" --name "$own_gpu_ttl" >>"$EXDIR/session.log" 2>&1; then
+    log "removed this session's own GPU deadline $own_gpu_ttl, which the cluster's destroy left with nothing to act on"
+    rm -f "$GPU_TTL_FILE"
+    TTL_SCHEDULE_NAME=""
+    GPU_ARMED=""
+  else
+    billing_left="${billing_left}schedule=$own_gpu_ttl; "
+  fi
+elif [[ -n "$own_gpu_ttl" ]]; then
+  billing_left="${billing_left}schedule=$own_gpu_ttl; "
+fi
 printf '%s\n' "${billing_left:-none}" >"$EXDIR/billing-after-destroy.txt"
 printf '%s\n' "${unasked:-none}" >"$EXDIR/billing-unasked.txt"
+printf '%s\n' "${billing_other:-none}" >"$EXDIR/billing-other-sessions.txt"
+if [[ -n "${billing_other// /}" ]]; then
+  log "charging but another session's gpu-kit run, not this session's: $billing_other"
+fi
 if [[ -n "${unasked// /}" ]]; then
   bad "could not ask whether these still charge: $unasked -- the teardown is unverified, not confirmed"
 fi
@@ -1568,7 +1596,8 @@ if [[ -n "${billing_left// /}" ]]; then
   bad "something that charges is still alive: $billing_left"
 fi
 if [[ -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
-  ok "nothing that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system"
+  # The census is region-wide, so this claims only this session's resources; another session's gpu-kit run is logged above.
+  ok "nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system"
 fi
 
 # Disarmed only on a VERIFIED teardown, never on an attempted one -- and "verified" is a fact about the
@@ -1592,7 +1621,7 @@ if [[ -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
     bad "could not remove the session lease $(lease_name "$LEASE_KEY"); the next session refuses until it is gone"
   fi
   if disarm; then
-    log "kill switch disarmed: destroy returned zero, every residue query was answered, and all were empty"
+    log "kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources"
   else
     log "kill switch NOT disarmed: a watchdog process survived; see the failure above"
   fi

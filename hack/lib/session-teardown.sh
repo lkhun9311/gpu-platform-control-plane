@@ -16,19 +16,57 @@ KILL_DESTROY_MINUTES=40
 # empty and read as "nothing left" -- and the kill switch was disarmed on the strength of it.
 # EFS is asked for by its creation token: it was missing from this census, so a file system the destroy left behind
 # would have read as nothing left (codex census before the full stage).
+#
+# billing_other names what charges but belongs to a gpu-kit run (hack/gpu-kit-session.sh), which is not this session's.
+# The census asks the whole region, so on 2026-12-07 another session's gpu-kit instance, its volume and its Spot request
+# failed a teardown that was complete and left the kill switch armed.
+# Only an instance tagged purpose=gpu-kit-runner whose study-deadline tag is still ahead, and the volume and Spot request
+# attached to it, are set aside; an untagged instance, or a Spot request with no instance yet, still counts as this session's.
+# The deadline is what tells a live gpu-kit run from one that died and left its instance behind: the tag alone says only
+# who launched it, and a gpu-kit instance past its own deadline fails this teardown as it did before.
+# When the gpu-kit instances cannot be listed, nothing is set aside and that query is unasked.
 teardown_residue() {
-  local region="$1" cluster="$2" exdir="$3"
+  local region="$1" cluster="$2" exdir="$3" gpukit="" rows="" rc=0 iid deadline now
   billing_left=""
+  billing_other=""
   unasked=""
+  rows="$(aws ec2 describe-instances --region "$region" \
+    --filters "Name=tag:purpose,Values=gpu-kit-runner" "Name=instance-state-name,Values=running,pending,stopping,shutting-down" \
+    --query 'Reservations[].Instances[].[InstanceId,Tags[?Key==`study-deadline`]|[0].Value]' --output text \
+    2>"$exdir/aws-gpukit.err")" || rc=$?
+  if ((rc != 0)); then
+    unasked="${unasked}gpukit(rc=$rc: $(tr '\n' ' ' <"$exdir/aws-gpukit.err" | cut -c1-110)); "
+    rows=""
+  fi
+  now=$(date +%s)
+  while read -r iid deadline _; do
+    # A missing tag reads as None; an instance without a readable deadline is not set aside.
+    [[ -n "$iid" && "$deadline" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || continue
+    deadline=$(date -u -d "$deadline" +%s) || continue
+    if ((deadline > now)); then gpukit="$gpukit $iid"; fi
+  done <<<"$rows"
+  gpukit="$gpukit "
+  # _residue_still [--owned] LABEL COMMAND...: with --owned, COMMAND prints one "ID INSTANCE" line per resource, and a
+  # resource whose instance is a gpu-kit one goes to billing_other.
   _residue_still() {
+    local owned=0
+    [[ "$1" == --owned ]] && { owned=1; shift; }
     local label="$1"
     shift
     # The status has to be collected in the same list as the command that produced it.
     #
     # `rc=$?` on its own line never ran: under `set -e` a plain assignment whose command substitution fails takes that
     # status and ends the shell right there, so an expired token was never once classified.
-    local out rc=0
+    local out rc=0 id owner mine="" theirs=""
     out="$("$@" 2>"$exdir/aws-$label.err")" || rc=$?
+    if ((rc == 0 && owned)); then
+      while read -r id owner _; do
+        [[ -n "$id" ]] || continue
+        if [[ -n "${owner:-}" && "$gpukit" == *" $owner "* ]]; then theirs="$theirs $id"; else mine="$mine $id"; fi
+      done <<<"$out"
+      out="${mine# }"
+      [[ -z "$theirs" ]] || billing_other="$billing_other$label=${theirs# }; "
+    fi
     out="$(printf '%s' "$out" | tr '\t' ' ')"
     if ((rc != 0)); then
       unasked="$unasked$label(rc=$rc: $(tr '\n' ' ' <"$exdir/aws-$label.err" | cut -c1-110)); "
@@ -38,13 +76,14 @@ teardown_residue() {
     return 0
   }
   _residue_still eks aws eks list-clusters --region "$region" --query 'clusters' --output text
-  _residue_still ec2 aws ec2 describe-instances --region "$region" \
+  _residue_still --owned ec2 aws ec2 describe-instances --region "$region" \
     --filters "Name=instance-state-name,Values=running,pending,stopping,shutting-down" \
-    --query 'Reservations[].Instances[].InstanceId' --output text
+    --query 'Reservations[].Instances[].[InstanceId,InstanceId]' --output text
   _residue_still nat aws ec2 describe-nat-gateways --region "$region" \
     --filter "Name=state,Values=available,pending" --query 'NatGateways[].NatGatewayId' --output text
   _residue_still eip aws ec2 describe-addresses --region "$region" --query 'Addresses[].PublicIp' --output text
-  _residue_still ebs aws ec2 describe-volumes --region "$region" --query 'Volumes[].VolumeId' --output text
+  _residue_still --owned ebs aws ec2 describe-volumes --region "$region" \
+    --query 'Volumes[].[VolumeId,Attachments[0].InstanceId]' --output text
   _residue_still asg aws autoscaling describe-auto-scaling-groups --region "$region" \
     --query 'AutoScalingGroups[].AutoScalingGroupName' --output text
   _residue_still elb aws elbv2 describe-load-balancers --region "$region" \
@@ -53,8 +92,9 @@ teardown_residue() {
   _residue_still elbclassic aws elb describe-load-balancers --region "$region" \
     --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text
   # The GPU case buys its nodes on Spot, and a request left open can launch an instance after the census.
-  _residue_still spot aws ec2 describe-spot-instance-requests --region "$region" \
-    --filters "Name=state,Values=open,active" --query 'SpotInstanceRequests[].SpotInstanceRequestId' --output text
+  _residue_still --owned spot aws ec2 describe-spot-instance-requests --region "$region" \
+    --filters "Name=state,Values=open,active" --query 'SpotInstanceRequests[].[SpotInstanceRequestId,InstanceId]' \
+    --output text
   _residue_still schedule aws scheduler list-schedules --region "$region" --name-prefix "gpu-ttl-$cluster-" \
     --query 'Schedules[].Name' --output text
   _residue_still logs aws logs describe-log-groups --region "$region" --log-group-name-prefix "/aws/eks/$cluster/" \
@@ -62,6 +102,24 @@ teardown_residue() {
   _residue_still efs aws efs describe-file-systems --region "$region" --creation-token "$cluster-restart" \
     --query 'FileSystems[].FileSystemId' --output text
   unset -f _residue_still
+}
+
+# residue_own_gpu_ttl FILE: takes the session's own GPU deadline, named in FILE, out of billing_left into own_gpu_ttl.
+#
+# It sets variables rather than printing, because a command substitution would change billing_left in a subshell only.
+# The census counts every gpu-ttl schedule of the cluster, the session's own included.
+# Its own is still registered whenever S6 could not show the nodes gone, which is also the case when none was ever bought.
+# On 2026-12-08 Spot had no g5 capacity and no node joined.
+# That schedule alone then failed a teardown that had left nothing, and kept the kill switch armed and the lease held.
+# The kill switch's own program already sets it aside the same way; with the cluster gone it can only fire against nothing.
+# It is set aside only when it is the one schedule found, so a second one, the session's or not, still fails the teardown.
+residue_own_gpu_ttl() {
+  local own=""
+  own_gpu_ttl=""
+  [[ -f "$1" ]] && own="$(cat "$1")"
+  [[ -n "$own" && "$billing_left" == *"schedule=$own; "* ]] || return 0
+  billing_left="${billing_left/"schedule=$own; "/}"
+  own_gpu_ttl="$own"
 }
 
 # killswitch_program PIDFILE LOG WORKDIR TTL_SECONDS DESTROY_SECONDS PROFILE REGION CLUSTER_DIR CLUSTER TF_VARS EXDIR
@@ -249,10 +307,13 @@ if [ "$ttl_rc" = 0 ]; then
   teardown_residue "$REGION" "$CLUSTER" "$EXDIR/ttl-residue"
   # The session's own GPU deadline is still registered at this point, and is removed below only once the rest is clean.
   [ -n "$gpu_ttl" ] && billing_left="${billing_left/"schedule=$gpu_ttl; "/}"
+  # What another session's gpu-kit run still charges does not hold this teardown back, but is written down.
+  [ -z "${billing_other// /}" ] ||
+    echo "[ttl] $(date -u +%H:%M:%SZ) charging but another session's gpu-kit run, not this session's: ${billing_other}" >>"$KILL_LOG" 2>&1
   if [ -n "${unasked// /}" ] || [ -n "${billing_left// /}" ]; then
     echo "[ttl] $(date -u +%H:%M:%SZ) force-destroy INCOMPLETE: the destroy returned zero, but left=[${billing_left}] unasked=[${unasked}]; the GPU deadline is kept -- the account may still be billing" >>"$KILL_LOG" 2>&1
   else
-    echo "[ttl] $(date -u +%H:%M:%SZ) force-destroy SUCCEEDED: the destroy returned zero and every residue query was answered empty" >>"$KILL_LOG" 2>&1
+    echo "[ttl] $(date -u +%H:%M:%SZ) force-destroy SUCCEEDED: the destroy returned zero and no residue query found this session's resources" >>"$KILL_LOG" 2>&1
     # The GPU deadline is removed only after a verified teardown: with the cluster gone it can only fire against
     # nothing, and left in place it makes the next session refuse to arm its own.
     [ -n "$gpu_ttl" ] && aws scheduler delete-schedule --name "$gpu_ttl" >>"$KILL_LOG" 2>&1

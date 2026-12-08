@@ -139,6 +139,7 @@ fi
 # Every earlier study keeps one repetition laid out as before, so its runner and its archives read as they did.
 if [[ "$(holdcap_repeats holdcap-product-repeat-2026-12-06)" == 3 &&
   "$(holdcap_repeats holdcap-product-transfer-bound-off-2026-10-21)" == 1 &&
+  "$(holdcap_repeats holdcap-product-split-2026-12-07-r1)" == 1 && "$(holdcap_repeats holdcap-product-split-2026-12-07-r3)" == 1 &&
   "$(repetition_dir /o 2 3)" == /o/repeat-2 && "$(repetition_dir /o 1 1)" == /o &&
   "$(collector_name 851-Off 2 3)" == r2-851-Off && "$(collector_name 851-Off 1 1)" == 851-Off ]]; then
   ok "the repeat lays out three repetitions and every earlier study one, as before"

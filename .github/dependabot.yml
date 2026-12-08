@@ -4,6 +4,11 @@
 # week, against dev (feat/* -> dev -> main). Grouped and weekly because a pipeline that opens its own PRs on
 # every change is one this repository has already had to stop.
 # govulncheck and the image scan in CI are the gates; this file only proposes the upgrades they would ask for.
+#
+# Every version update carries kind/cleanup, since pr-checks requires a kind/* label, and commits as "chore: bump ...".
+# The default "chore(deps):" put a parenthesised scope in the history, which this repository's commit format does not use.
+# Setting labels replaces Dependabot's defaults, so dependencies is listed again.
+# Dependabot reads this file from the default branch, so it takes effect once it reaches main.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -12,6 +17,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
+    labels: [dependencies, kind/cleanup]
+    commit-message:
+      prefix: chore
     groups:
       go-modules:
         patterns: ["*"]
@@ -21,6 +29,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
+    labels: [dependencies, kind/cleanup]
+    commit-message:
+      prefix: chore
     groups:
       base-images:
         patterns: ["*"]
@@ -30,6 +41,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
+    labels: [dependencies, kind/cleanup]
+    commit-message:
+      prefix: chore
     groups:
       actions:
         patterns: ["*"]

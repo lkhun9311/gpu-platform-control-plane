@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/engineargs"
@@ -322,7 +324,7 @@ func TestRenderedEngineAnnotationIsWhatTheContainerRuns(t *testing.T) {
 		"async-on":     experimentalInfD(platformv1.AsyncSchedulingEnabled),
 	} {
 		dep := &appsv1.Deployment{}
-		if !mutateEngineDeployment(infd, dep) {
+		if !mutateEngineDeployment(infd, dep, engineCache{}) {
 			t.Fatalf("%s has no rendering", name)
 		}
 		raw, ok := dep.Spec.Template.Annotations[renderedEngineAnnotation]
@@ -407,7 +409,7 @@ func TestPodArgsAreTheSharedRendererOutput(t *testing.T) {
 		infd.Spec.Image = platformv1.VLLMV0320Image
 		infd.Spec.Engine.VLLM.Experimental.Release = platformv1.VLLMReleaseV0320
 		dep := &appsv1.Deployment{}
-		if !mutateEngineDeployment(infd, dep) {
+		if !mutateEngineDeployment(infd, dep, engineCache{}) {
 			t.Fatalf("async %s rendered nothing", async)
 		}
 		profile, err := engineargs.ProfileArgs(platformv1.VLLMReleaseV0320, async == platformv1.AsyncSchedulingEnabled)
@@ -420,6 +422,73 @@ func TestPodArgsAreTheSharedRendererOutput(t *testing.T) {
 		})
 		if got := dep.Spec.Template.Spec.Containers[0].Args; !slices.Equal(got, want) {
 			t.Fatalf("async %s: Pod args %v, the shared renderer gives %v", async, got, want)
+		}
+	}
+}
+
+// The cache is a hostPath only with the flag, an administrator's opt-in label and a Pod Security level that admits hostPath.
+// Every other case keeps the per-Pod emptyDir every registered study measured with, and says why.
+func TestEngineCacheFor(t *testing.T) {
+	const dir = "/var/lib/gpuaas/hf-cache"
+	ns := func(name, uid string, labels map[string]string) *corev1.Namespace {
+		n := &corev1.Namespace{}
+		n.Name, n.UID, n.Labels = name, types.UID(uid), labels
+		return n
+	}
+	optIn := map[string]string{weightCacheOptInLabel: weightCacheOptInHostPath}
+	with := func(k, v string) map[string]string {
+		return map[string]string{weightCacheOptInLabel: weightCacheOptInHostPath, k: v}
+	}
+	for _, tc := range []struct {
+		name     string
+		dir      string
+		ns       *corev1.Namespace
+		hostPath string
+		why      string
+	}{
+		{"no flag", "", ns("serve-a", "u1", optIn), "", "without --engine-weight-cache-dir"},
+		{"no opt-in", dir, ns("serve-a", "u1", nil), "", "is not labelled"},
+		{"opt-in with another value", dir, ns("serve-a", "u1", map[string]string{weightCacheOptInLabel: "true"}), "", "is not labelled"},
+		{"baseline", dir, ns("serve-a", "u1", with(podSecurityEnforceLabel, "baseline")), "", `Pod Security "baseline"`},
+		{"restricted", dir, ns("serve-a", "u1", with(podSecurityEnforceLabel, "restricted")), "", `Pod Security "restricted"`},
+		{"unknown level", dir, ns("serve-a", "u1", with(podSecurityEnforceLabel, "Baseline")), "", `Pod Security "Baseline"`},
+		{"privileged", dir, ns("serve-a", "u1", with(podSecurityEnforceLabel, "privileged")), dir + "/serve-a-u1", ""},
+		{"no level", dir, ns("serve-a", "u1", optIn), dir + "/serve-a-u1", ""},
+		{"same name, new namespace", dir, ns("serve-a", "u2", optIn), dir + "/serve-a-u2", ""},
+	} {
+		c := engineCacheFor(tc.dir, tc.ns)
+		if c.hostPath != tc.hostPath {
+			t.Errorf("%s: hostPath %q, want %q", tc.name, c.hostPath, tc.hostPath)
+		}
+		v := c.volume()
+		if tc.hostPath == "" {
+			if v.EmptyDir == nil || v.HostPath != nil || !strings.Contains(c.describe(), tc.why) || !strings.HasPrefix(c.describe(), "emptyDir: ") {
+				t.Errorf("%s: volume %+v, annotation %q, want an emptyDir saying %q", tc.name, v.VolumeSource, c.describe(), tc.why)
+			}
+			continue
+		}
+		if v.HostPath == nil || v.EmptyDir != nil || v.HostPath.Path != tc.hostPath || c.describe() != "hostPath "+tc.hostPath {
+			t.Errorf("%s: volume %+v, annotation %q, want only a hostPath at %s", tc.name, v.VolumeSource, c.describe(), tc.hostPath)
+		}
+		if v.HostPath.Type == nil || *v.HostPath.Type != corev1.HostPathDirectoryOrCreate {
+			t.Errorf("%s: type %v, want DirectoryOrCreate so the first engine on a node can create it", tc.name, v.HostPath.Type)
+		}
+	}
+}
+
+// A hostPath reaches the node's own files, so the flag accepts only a directory below the platform's own root.
+func TestValidateEngineWeightCacheDir(t *testing.T) {
+	for _, dir := range []string{"", "/var/lib/gpuaas/hf-cache", "/var/lib/gpuaas/a/b"} {
+		if err := ValidateEngineWeightCacheDir(dir); err != nil {
+			t.Errorf("%q refused: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{
+		"/", "/var/lib", "/var/lib/gpuaas", "/var/lib/gpuaas/", "/var/lib/kubelet/hf", "/var/lib/gpuaas-other/hf",
+		"/var/lib/gpuaas/../kubelet", "/var/lib/gpuaas/./hf", "var/lib/gpuaas/hf", "/etc/gpuaas/hf",
+	} {
+		if err := ValidateEngineWeightCacheDir(dir); err == nil {
+			t.Errorf("%q accepted", dir)
 		}
 	}
 }

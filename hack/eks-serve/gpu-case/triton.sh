@@ -71,6 +71,9 @@ if [[ -n "$STUB_IMAGE" ]]; then
   k -n "$NS" create configmap triton-stub --from-file="$(dirname "$0")/triton-stub" >>"$OUT/triton.log" 2>&1 || stop "stub scripts"
 fi
 # One list of engine settings: the measured A10G profile's, minus priority scheduling, which Triton's backend does not expose.
+# GPU memory utilization is 0.80, not the profile's 0.90, and the same for both servers.
+# Inside the Triton container vLLM found 18.97 of 22.3 GiB free on 2026-12-07 at 10:52Z and at 14:36Z, on two nodes,
+# so its startup check refused 0.90 (20.07 GiB) both times; 0.80 asks for 17.84 GiB.
 k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF || stop "model repository"
 apiVersion: v1
 kind: ConfigMap
@@ -81,9 +84,9 @@ data:
     instance_group [{ count: 1, kind: KIND_MODEL }]
   model.json: |
     {"model": "$MODEL", "revision": "$REVISION", "dtype": "half", "max_model_len": 16384, "max_num_seqs": 64,
-     "gpu_memory_utilization": 0.90, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
+     "gpu_memory_utilization": 0.80, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
 EOF
-VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.90","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
+VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
 
 # engine NAME NODE: one engine pinned to one node, created fresh, and its creation-to-Ready time recorded.
 engine() {
@@ -210,6 +213,13 @@ for round in 1 2; do
   if ((round == 1)); then vnode=${NODES[0]}; tnode=${NODES[1]}; else vnode=${NODES[1]}; tnode=${NODES[0]}; fi
   ((($(left)) > WAIT_READY + 900)) || stop "round $round would not finish before the phase's deadline"
   log "round $round: vllm on $vnode, triton on $tnode"
+  # Round 2 swaps the nodes, so each engine's new node is the one where the other engine still holds the only card.
+  # On 2026-12-08 vllm was created on triton's node while round 1's triton was still there.
+  # The Pod names its node, so no scheduler waited for the card, and the kubelet failed it at admission
+  # (UnexpectedAdmissionError, requested 1, available 0).
+  # Both engines are gone before either is created again.
+  k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
+    stop "round $round: the previous round's engines were not removed"
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"
   for p in vllm triton; do
