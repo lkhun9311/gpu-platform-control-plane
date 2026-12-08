@@ -47,6 +47,11 @@
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
 #                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 350, and a passing Triton runtime check
+#                     STUDY=e2e buys nothing: after the GitOps baseline it clears what Argo CD deployed and runs the
+#                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
+#                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
+#                     and TTL_MINUTES of at least (E2E_BUDGET + 3000) / 60
+#   E2E_BUDGET        with STUDY=e2e, the seconds the harness may run before it is stopped (default 2100)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
@@ -207,7 +212,9 @@ case "$STUDY" in
   gpucase)
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + WAIT_GPU_GONE + 300))
     ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase)" ;;
+  # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
+  e2e) ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, e2e)" ;;
 esac
 if [[ "$SERVE" == yes ]]; then
   # The build, the baseline and the destroy are measured at 25 minutes for the whole 2026-09-25 cycle; an hour
@@ -448,7 +455,38 @@ fi
 # The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
 GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 
-if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
+# --- STUDY=e2e: what must hold before anything is built ----------------------------------------------------
+#
+# The harness pushes its four images to <registry>/gpu-platform-e2e/{controller,gateway,benchharness,control-api}
+# (infra/aws/bootstrap/ecr.tf) and refuses a dirty tree, so both are checked here, before the cluster bills.
+E2E_BUDGET="${E2E_BUDGET:-2100}"
+E2E_REPOS=(gpu-platform-e2e/controller gpu-platform-e2e/gateway gpu-platform-e2e/benchharness gpu-platform-e2e/control-api)
+if [[ "$STUDY" == e2e ]]; then
+  [[ -z "$SERVE$TRAIN" ]] || die "STUDY=e2e runs on the CPU node and buys nothing; it does not combine with SERVE or TRAIN"
+  [[ "${KEEP_UP:-}" != yes ]] ||
+    die "STUDY=e2e refuses KEEP_UP=yes: it clears what Argo CD deployed, so the cluster it would leave up is not the GitOps one"
+  [[ "$E2E_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "E2E_BUDGET must be a whole number of seconds; it is '$E2E_BUDGET'"
+  # About 25 minutes for the cluster, Argo CD and the baseline, then at most 15 for clearing it and 10 for releasing the
+  # Postgres volume (e2e_clear_gitops and e2e_release_volumes).
+  if ((TTL_MINUTES * 60 < E2E_BUDGET + 3000)); then
+    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+  fi
+  # shellcheck source=hack/lib/restart-session.sh
+  . hack/lib/restart-session.sh
+  why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=e2e: $why"
+  log "$why"
+  command -v docker >/dev/null 2>&1 || die "STUDY=e2e needs docker to build the harness's images"
+  dirty="$(git status --porcelain -- . ':!hack/e2e-kind/runs' 2>&1)" || die "STUDY=e2e could not read the tree: ${dirty:0:200}"
+  [[ -z "$dirty" ]] || die "STUDY=e2e: the working tree has uncommitted changes, and the harness runs only a commit"
+  repos_out="$(aws ecr describe-repositories --region "$REGION" --repository-names "${E2E_REPOS[@]}" \
+    --query 'repositories[].repositoryName' --output text 2>&1)" ||
+    die "STUDY=e2e could not read its ECR repositories (${E2E_REPOS[*]}); apply them in infra/aws/bootstrap first: ${repos_out:0:200}"
+  for r in "${E2E_REPOS[@]}"; do
+    grep -qw -- "$r" <<<"$repos_out" || die "STUDY=e2e: ECR repository $r is missing"
+  done
+fi
+
+if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == gpucase || "$STUDY" == e2e ]]; then
   # The nightly destroy removes the whole cluster and neither deadline covers it. Its cron has been seen to drift
   # by hours, so a time window is not enough: a destroy run queued or in progress refuses too, and the residual
   # risk -- a late cron firing inside the session -- is the operator's to rule out by disabling the workflow.
@@ -1451,6 +1489,186 @@ if [[ "$SERVE" == yes ]]; then
     fi
   fi
   gpu_down
+fi
+
+# --- STUDY=e2e: the control-plane end-to-end harness on this cluster ----------------------------------------
+#
+# The harness (hack/e2e-kind/run.sh) installs Kueue v0.18.3, the CRDs, the operator and the gateway itself.
+# It refuses a cluster holding its namespaces or the gateway's key Secret.
+# What Argo CD deployed would fight it: the operator-webhook Deployment has the harness's operator's name and self-heal
+# would revert its image and the gateway's args, the GitOps Kueue carries a patched ConfigMap a server-side apply
+# conflicts on, and seed-key made the key Secret.
+# So the root Application goes first with its children (all but crds and kueue carry the cascade finalizer), then the
+# GitOps Kueue and the operator namespace.
+# The platform CRDs stay; the harness applies the same ones server-side.
+E2E_DIR="$EXDIR/e2e"
+E2E_SC=e2e-gp3
+E2E_VOLUMES="$E2E_DIR/volumes.txt"
+
+# e2e_wait SECONDS CMD...: true once CMD succeeds and prints nothing, false otherwise after SECONDS.
+# A failed CMD is never read as an empty answer: an apiserver that cannot be reached says nothing about what is gone.
+e2e_wait() {
+  local limit="$1" end out
+  shift
+  end=$(($(date +%s) + limit))
+  while :; do
+    if out="$("$@" 2>/dev/null)"; then
+      [[ -z "$out" ]] && return 0
+    fi
+    (($(date +%s) >= end)) && return 1
+    sleep 10
+  done
+}
+
+e2e_clear_gitops() {
+  mkdir -p "$E2E_DIR"
+  kc -n argocd get applications -o name >"$E2E_DIR/applications-before.txt" 2>&1 || true
+  kc -n argocd delete application gpu-platform-root --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 ||
+    return 1
+  # The root's finalizer deletes the children and each child's finalizer its resources; crds and kueue go at once.
+  e2e_wait 600 kc -n argocd get applications -o name || {
+    kc -n argocd get applications -o wide >>"$E2E_DIR/clear.log" 2>&1
+    return 1
+  }
+  # Kueue's webhooks and its visibility APIService first: a namespace whose APIService has no backend cannot finish
+  # deleting, and a webhook with no backend refuses every Deployment the harness applies.
+  # Each inventory must be read: a failed read is not an empty one, and would leave a stale object behind.
+  local o list
+  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations,apiservices -o name 2>>"$E2E_DIR/clear.log")" ||
+    return 1
+  for o in $(grep -E 'kueue' <<<"$list" || true); do
+    kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  done
+  kc delete namespace kueue-system gpu-platform-control-plane-system --ignore-not-found --wait=false \
+    >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  e2e_wait 300 kc get namespace kueue-system gpu-platform-control-plane-system --ignore-not-found -o name || return 1
+  list="$(kc get crd -o name 2>>"$E2E_DIR/clear.log")" || return 1
+  for o in $(grep -E '\.kueue\.x-k8s\.io$' <<<"$list" || true); do
+    kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  done
+  # Whatever the operator-webhook Application left behind would still call a Service that is gone.
+  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$E2E_DIR/clear.log")" ||
+    return 1
+  for o in $(grep -E 'gpu-platform' <<<"$list" || true); do
+    kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  done
+  kc get namespaces -o name >"$E2E_DIR/namespaces-after-clear.txt" 2>&1 || true
+}
+
+# The harness's Postgres claim names no class, and the GitOps gp3 class is not default and left with its Application.
+e2e_storage_class() {
+  cat <<EOF | kc apply -f - >>"$E2E_DIR/clear.log" 2>&1
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: $E2E_SC
+  annotations: {storageclass.kubernetes.io/is-default-class: "true"}
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+parameters: {type: gp3, encrypted: "true"}
+EOF
+}
+
+# e2e_record_volumes: every EBS volume a claim in control-api has been bound to, appended while the harness runs,
+# because the harness deletes the namespace on exit and the volume ID would go with the PersistentVolume.
+# It stops by itself after the harness's budget, so a session that dies meanwhile does not leave it polling.
+e2e_record_volumes() {
+  local end=$(($(date +%s) + E2E_BUDGET + 300))
+  while (($(date +%s) < end)); do
+    kc get pv -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="control-api")]}{.spec.csi.volumeHandle}{"\n"}{end}' \
+      >>"$E2E_VOLUMES.raw" 2>/dev/null || true
+    sleep 10
+  done
+}
+
+# e2e_volume_state ID: the volume's state, or `deleted` once EC2 no longer knows it, or nothing if EC2 could not answer.
+e2e_volume_state() {
+  local out
+  if out="$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$1" --query 'Volumes[0].State' --output text 2>&1)"; then
+    echo "$out"
+  elif [[ "$out" == *InvalidVolume.NotFound* ]]; then
+    echo deleted
+  fi
+}
+
+# e2e_release_volumes: the claim's volumes deleted before the cluster is, because a volume the CSI driver has not yet
+# deleted when its node goes is left detached, untagged by Terraform, and billing.
+e2e_release_volumes() {
+  local v state end
+  kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
+  e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
+  # The CSI driver tags each volume with its claim's namespace, which finds one the watcher's 10s polls missed.
+  # Only volumes created since the harness started count: the session refuses to start beside any other cluster, so
+  # those are this run's, and an older one left by another cluster is not waited on here.
+  aws ec2 describe-volumes --region "$REGION" \
+    --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=control-api" \
+    --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$E2E_DIR/clear.log" |
+    awk -v since="$E2E_STARTED" '($2 "") >= (since "") {print $1}' >>"$E2E_VOLUMES.raw" || true
+  sort -u "$E2E_VOLUMES.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$E2E_VOLUMES" || true
+  if [[ ! -s "$E2E_VOLUMES" ]]; then
+    bad "e2e: no volume of the Postgres claim was recorded, so none can be shown deleted"
+    return 1
+  fi
+  end=$(($(date +%s) + 300))
+  while read -r v; do
+    while :; do
+      state="$(e2e_volume_state "$v")"
+      [[ "$state" == deleted ]] && break
+      if (($(date +%s) >= end)); then
+        bad "e2e: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
+        return 1
+      fi
+      sleep 10
+    done
+    printf '%s\tdeleted\t%s\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$E2E_DIR/volumes-deleted.tsv"
+    ok "e2e: Postgres volume $v deleted"
+  done <"$E2E_VOLUMES"
+  kc delete storageclass "$E2E_SC" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || true
+}
+
+e2e_run() {
+  local registry rc watcher before after
+  mkdir -p "$E2E_DIR"
+  # A reused EXDIR holds an earlier run's volume IDs, whose deletion would pass for this run's.
+  : >"$E2E_VOLUMES.raw" && : >"$E2E_VOLUMES" && : >"$E2E_DIR/volumes-deleted.tsv" ||
+    { bad "e2e: could not empty the volume records in $E2E_DIR"; return 1; }
+  log "e2e: clearing what Argo CD deployed"
+  e2e_clear_gitops || { bad "e2e: Argo CD's applications or the GitOps Kueue did not clear (see $E2E_DIR/clear.log)"; return 1; }
+  ok "e2e: Argo CD's applications, the GitOps Kueue and the operator namespace removed"
+  e2e_storage_class || { bad "e2e: the default StorageClass $E2E_SC was not created"; return 1; }
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  # The password goes from the CLI to docker on a pipe and is written nowhere in the record.
+  aws ecr get-login-password --region "$REGION" 2>>"$E2E_DIR/clear.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$E2E_DIR/clear.log" 2>&1 ||
+    { bad "e2e: docker could not log in to $registry"; return 1; }
+  e2e_record_volumes &
+  watcher=$!
+  before="$(ls hack/e2e-kind/runs 2>/dev/null | sort)"
+  E2E_STARTED="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  log "e2e: harness, at most ${E2E_BUDGET}s"
+  rc=0
+  E2E_CONTEXT="$CLUSTER" E2E_CONFIRM_CONTEXT="$CLUSTER" E2E_IMAGE_PREFIX="$registry/gpu-platform-e2e" \
+    timeout --signal=TERM --kill-after=120 "$E2E_BUDGET" bash hack/e2e-kind/run.sh >"$E2E_DIR/harness.log" 2>&1 || rc=$?
+  after="$(ls hack/e2e-kind/runs 2>/dev/null | sort)"
+  comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") >"$E2E_DIR/record.txt"
+  if ((rc == 0)); then
+    ok "e2e: the harness scored PASS ($(tr '\n' ' ' <"$E2E_DIR/record.txt"))"
+  else
+    bad "e2e: the harness exited $rc ($(tr '\n' ' ' <"$E2E_DIR/record.txt")); see $E2E_DIR/harness.log"
+  fi
+  e2e_release_volumes || true
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  return 0
+}
+
+if [[ "$STUDY" == e2e ]]; then
+  if ((failures > 0)); then
+    bad "the GitOps baseline failed ($failures check(s)), so the end-to-end harness is not run"
+  else
+    e2e_run || true
+  fi
 fi
 
 # stderr to its own file, and a baseline nobody could read is marked as such rather than left to pass as one.
