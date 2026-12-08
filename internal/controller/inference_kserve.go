@@ -182,7 +182,7 @@ func (r *InferenceDeploymentReconciler) reconcileKServe(ctx context.Context, inf
 // Writing them back as unset would differ from the stored copy on every reconcile and update it forever.
 func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.InferenceDeployment, u *unstructured.Unstructured, queue string) {
 	scratch := &appsv1.Deployment{}
-	r.mutateDeployment(infd, scratch, queue)
+	r.mutateDeployment(infd, scratch, queue, engineCache{})
 	tpl := scratch.Spec.Template
 
 	// KServe copies the InferenceService's labels onto the predictor Deployment and its Pods.
@@ -347,7 +347,7 @@ func (r *InferenceDeploymentReconciler) predictorDeployment(ctx context.Context,
 // Every field the rendering sets on the Pod is compared, except what KServe adds around it: its own labels and annotations, and the cpu and memory its webhook defaults.
 func predictorRendered(r *InferenceDeploymentReconciler, infd *platformv1.InferenceDeployment, dep *appsv1.Deployment, queue string) bool {
 	scratch := &appsv1.Deployment{}
-	r.mutateDeployment(infd, scratch, queue)
+	r.mutateDeployment(infd, scratch, queue, engineCache{})
 	want := scratch.Spec.Template
 	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != infd.Spec.Replicas {
 		return false

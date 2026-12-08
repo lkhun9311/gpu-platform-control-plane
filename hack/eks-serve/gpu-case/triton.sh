@@ -71,6 +71,9 @@ if [[ -n "$STUB_IMAGE" ]]; then
   k -n "$NS" create configmap triton-stub --from-file="$(dirname "$0")/triton-stub" >>"$OUT/triton.log" 2>&1 || stop "stub scripts"
 fi
 # One list of engine settings: the measured A10G profile's, minus priority scheduling, which Triton's backend does not expose.
+# GPU memory utilization is 0.80, not the profile's 0.90, and the same for both servers.
+# Inside the Triton container vLLM found 18.97 of 22.3 GiB free on 2026-12-07 at 10:52Z and at 14:36Z, on two nodes,
+# so its startup check refused 0.90 (20.07 GiB) both times; 0.80 asks for 17.84 GiB.
 k -n "$NS" apply -f - >>"$OUT/triton.log" 2>&1 <<EOF || stop "model repository"
 apiVersion: v1
 kind: ConfigMap
@@ -81,9 +84,9 @@ data:
     instance_group [{ count: 1, kind: KIND_MODEL }]
   model.json: |
     {"model": "$MODEL", "revision": "$REVISION", "dtype": "half", "max_model_len": 16384, "max_num_seqs": 64,
-     "gpu_memory_utilization": 0.90, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
+     "gpu_memory_utilization": 0.80, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
 EOF
-VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.90","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
+VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
 
 # engine NAME NODE: one engine pinned to one node, created fresh, and its creation-to-Ready time recorded.
 engine() {
@@ -102,9 +105,11 @@ engine() {
   if [[ -n "${STUB_IMAGE:-}" ]]; then
     # The vLLM stub refuses a URI in VLLM_PORT as vLLM 0.31.0 does (vllm/envs.py, get_vllm_port), the check that
     # stopped the 2026-12-06 run, so the rehearsal fails where the paid run failed if the link variables come back.
-    # Triton's own reading of TRITON_* variables is not known, so its stub checks nothing.
+    # Triton's own reading of TRITON_* variables is not known, so its stub checks none of them.
+    # The Triton stub refuses a chat whose content is a list of parts, as Triton 26.10's frontend did on 2026-12-08.
     local refuse=""
     [[ "$name" == vllm ]] && refuse=',"--refuse-uri-vllm-port"'
+    [[ "$name" == triton ]] && refuse=',"--refuse-list-content"'
     spec='"image":"'"$STUB_IMAGE"'","command":["python3","/stub/engine.py","--port","8000"'"$refuse"'],
       "ports":[{"containerPort":8000}],"volumeMounts":[{"name":"stub","mountPath":"/stub"}],
       "readinessProbe":{"httpGet":{"path":"'"$([[ $name == vllm ]] && echo /health || echo /health/ready)"'","port":8000},"periodSeconds":5}'
@@ -210,6 +215,13 @@ for round in 1 2; do
   if ((round == 1)); then vnode=${NODES[0]}; tnode=${NODES[1]}; else vnode=${NODES[1]}; tnode=${NODES[0]}; fi
   ((($(left)) > WAIT_READY + 900)) || stop "round $round would not finish before the phase's deadline"
   log "round $round: vllm on $vnode, triton on $tnode"
+  # Round 2 swaps the nodes, so each engine's new node is the one where the other engine still holds the only card.
+  # On 2026-12-08 vllm was created on triton's node while round 1's triton was still there.
+  # The Pod names its node, so no scheduler waited for the card, and the kubelet failed it at admission
+  # (UnexpectedAdmissionError, requested 1, available 0).
+  # Both engines are gone before either is created again.
+  k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
+    stop "round $round: the previous round's engines were not removed"
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"
   for p in vllm triton; do
@@ -261,14 +273,24 @@ else:
       # No benchmark may outlive the phase: it gets what is left, less a minute for copying its result.
       budget=$(($(left) - 60))
       ((budget > 60)) || stop "round $round: no time left for $target at $c"
-      timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- "${BENCH[@]}" --backend openai-chat --base-url "http://$target.$NS.svc:8000" \
-        --endpoint /v1/chat/completions --model "$served" --tokenizer "$MODEL" --dataset-name random \
+      # Both servers are measured on /v1/completions.
+      # `--backend openai-chat` sends the content as a list of text parts; vLLM accepts that, but Triton 26.10's
+      # frontend passes the list to the Qwen chat template, which raises TypeError.
+      # On 2026-12-08 that failed all 600 Triton requests of round 1 with HTTP 500.
+      # A completion takes the prompt as it is, with no chat template on either server, so both see the same tokens.
+      timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- "${BENCH[@]}" --backend openai --base-url "http://$target.$NS.svc:8000" \
+        --endpoint /v1/completions --model "$served" --tokenizer "$MODEL" --dataset-name random \
         --random-input-len "$INPUT_LEN" --random-output-len "$OUTPUT_LEN" --num-prompts "$PROMPTS" --max-concurrency "$c" \
         --ignore-eos --seed "$SEED" --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \
         --save-result --result-dir /tmp/bench --result-filename "r$round-$target-c$c.json" \
         >"$OUT/round$round-$target-c$c.txt" 2>&1 || stop "round $round: the client against $target at $c failed"
       k -n "$NS" exec "client-$cnode" -- cat "/tmp/bench/r$round-$target-c$c.json" >"$OUT/round$round-$target-c$c.json" ||
         stop "round $round: could not copy the result for $target at $c"
+      # The client exits 0 with every request failed, so its result is read before it is kept as a measurement.
+      # On 2026-12-08 three Triton results with 0 completed and 200 failed were kept, and their zero latencies looked like data.
+      done_n="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("completed", 0))' "$OUT/round$round-$target-c$c.json" 2>&1)"
+      [[ "$done_n" == "$PROMPTS" ]] ||
+        stop "round $round: $target at $c completed ${done_n} of $PROMPTS requests; see round$round-$target-c$c.txt"
     done
   done
   for p in vllm triton; do

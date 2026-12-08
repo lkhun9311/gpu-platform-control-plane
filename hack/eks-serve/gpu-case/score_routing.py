@@ -165,7 +165,9 @@ def main(argv):
     if missing:
         print("verdict: incomplete, " + "; ".join(missing))
     elif all(verdicts):
-        print("verdict: P1 to P4 held in both blocks")
+        # P3 is registered for shared-942 only, so the summary names where each prediction was judged.
+        # On 2026-12-08 the old wording, "P1 to P4 held in both blocks", claimed a P3 result for shared-941 that was never judged.
+        print("verdict: P1, P2 and P4 held in both blocks, and P3 in shared-942")
     else:
         print("verdict: not met, " + ", ".join(l.split(":")[0] for l in lines if ": FAIL" in l))
     for l in lines:

@@ -1,0 +1,7 @@
+W1202 23:25:03.910000 2686 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1202 23:25:03.910000 2686 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1202 23:25:03.911000 2686 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+NIXL was already imported, we can't reset UCX_RCACHE_MAX_UNRELEASED. Please set it to '1024' manually.
+nixl=/opt/pd719/venv/lib/python3.12/site-packages/nixl/__init__.py backend=nixl_cu13._api
+vllm nixl_utils: NixlWrapper and nixl_agent_config resolve
+nixl-import exit=0 t=24

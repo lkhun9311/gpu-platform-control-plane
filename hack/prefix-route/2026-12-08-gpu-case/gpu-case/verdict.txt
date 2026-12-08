@@ -1,0 +1,16 @@
+gpu case: triton stopped: round 2: vllm: the Pod is Failed; routing: verdict: P1 to P4 held in both blocks; owui: every scenario check passed; 
+verdict: P1 to P4 held in both blocks
+P1 hit ratio shared-941: PASS  H 0.8201 against 0.5589
+P2 p99 without compulsory misses shared-941: PASS  749.7 against 2012.6 ms
+P4 goodput shared-941: PASS  0.809 against 0.796 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-941: lower  1384.4 against 2058.5 ms
+P1 hit ratio shared-942: PASS  H 0.8191 against 0.5310
+P2 p99 without compulsory misses shared-942: PASS  1114.3 against 1996.2 ms
+P3 tail set by cold misses shared-942: PASS  PrefixAffinity 5 of 5, LeastQueue 5 of 5
+P4 goodput shared-942: PASS  0.789 against 0.779 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-942: not lower  3165.0 against 3142.6 ms
+arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s
+LeastQueue | shared-941 | 485 | 0.5589 | 137.9 | 2058.5 | 2012.6 | 0.796 | 0.25, 2.5
+PrefixAffinity | shared-941 | 485 | 0.8201 | 80.5 | 1384.4 | 749.7 | 0.809 | 0.1, 1.5
+LeastQueue | shared-942 | 482 | 0.5310 | 201.9 | 3142.6 | 1996.2 | 0.779 | 0.25, 5
+PrefixAffinity | shared-942 | 482 | 0.8191 | 81.2 | 3165.0 | 1114.3 | 0.789 | 0.1, 5

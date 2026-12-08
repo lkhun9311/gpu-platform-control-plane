@@ -116,3 +116,47 @@ resource "aws_ecr_repository" "mirror" {
 # A mirror holds a handful of upstream releases pinned by digest from the manifests, and expiring one would
 # break a cluster build for a version the tree still references. They are deleted by hand when the manifest
 # stops naming them.
+
+# The control-plane end-to-end harness's images (hack/e2e-kind/run.sh), pushed by STUDY=e2e of
+# hack/eks-gitops-session.sh under one prefix: <registry>/gpu-platform-e2e/{controller,gateway,benchharness,control-api}.
+#
+# Each run pushes four images under a fresh e2e-<UTC time> tag that nothing references after the run's record is
+# written, so every image expires 14 days after its push, tagged or not.
+# The settings are the operator's otherwise, for the same reasons.
+resource "aws_ecr_repository" "e2e" {
+  for_each = var.e2e_repositories
+
+  name                 = each.key
+  image_tag_mutability = "IMMUTABLE"
+  tags                 = var.tags
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "KMS"
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "e2e" {
+  for_each = aws_ecr_repository.e2e
+
+  repository = each.value.name
+
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Expire every image 14 days after its push."
+      selection = {
+        tagStatus   = "any"
+        countType   = "sinceImagePushed"
+        countUnit   = "days"
+        countNumber = 14
+      }
+      action = {
+        type = "expire"
+      }
+    }]
+  })
+}

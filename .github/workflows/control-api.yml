@@ -1,16 +1,20 @@
 name: Control API
 
+# internal/usage writes the export this service reads, and GatewayExportContractTest reads its golden, so a change
+# there runs this suite too.
 on:
   push:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
       - hack/check-control-api-test-count.py
+      - internal/usage/**
   pull_request:
     paths:
       - .github/workflows/control-api.yml
       - services/control-api/**
       - hack/check-control-api-test-count.py
+      - internal/usage/**
 
 permissions: {}
 

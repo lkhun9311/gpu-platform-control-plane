@@ -1,0 +1,1 @@
+terminated	User initiated (2026-12-03 07:13:42 GMT)	Client.UserInitiatedShutdown	2026-12-03T06:35:39+00:00	ap-northeast-2d

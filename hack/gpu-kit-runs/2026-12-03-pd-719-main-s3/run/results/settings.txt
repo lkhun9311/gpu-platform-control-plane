@@ -1,0 +1,6 @@
+vllm=vllm-0.34.0-cp38-abi3-manylinux_2_28_x86_64.whl sha256=79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
+nixl=nixl_cu13-1.5.2-cp312-cp312-manylinux_2_28_x86_64.whl sha256=591eda3f14b72769590cd71b6b46fc5e483ef1b5a90a29a8ff464310c9cf6af2
+nixl_meta=nixl-1.5.2-py3-none-any.whl sha256=e4ef5e16f60be11622030e23333387bd73101102fc9f62efa1c99021d51550a6
+model=Qwen/Qwen2.5-3B-Instruct@aa8e72537993ba99e69dfaafa59ed015b17504d1
+stage=main seed=3 budget_s=3150
+registration_sha256=a626aa9fe1866927fdeb3e695865d8dcc725958b6adf1eb4799bb6b966c6d991

@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"v1","kind":"Pod","metadata":{"annotations":{},"labels":{"app":"vllm"},"name":"vllm","namespace":"gpu-case-engines"},"spec":{"containers":[{"args":["--model=Qwen/Qwen2.5-3B-Instruct","--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"],"image":"vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3","name":"engine","ports":[{"containerPort":8000}],"readinessProbe":{"httpGet":{"path":"/health","port":8000},"periodSeconds":5},"resources":{"limits":{"nvidia.com/gpu":1}}}],"enableServiceLinks":false,"nodeName":"node-b.ap-northeast-2.compute.internal","restartPolicy":"Never","tolerations":[{"effect":"NoSchedule","key":"nvidia.com/gpu","operator":"Exists"}],"volumes":[{"configMap":{"name":"triton-model"},"name":"repo"},{"emptyDir":{"medium":"Memory","sizeLimit":"2Gi"},"name":"shm"},{"configMap":{"name":"triton-stub","optional":true},"name":"stub"}]}}
+  creationTimestamp: "2026-12-08T02:32:29Z"
+  generation: 1
+  labels:
+    app: vllm
+    topology.kubernetes.io/region: ap-northeast-2
+    topology.kubernetes.io/zone: ap-northeast-2d
+  name: vllm
+  namespace: gpu-case-engines
+  resourceVersion: "13452"
+  uid: b4ea7855-2c2e-4c9f-bde1-1b87a8b6563e
+spec:
+  containers:
+  - args:
+    - --model=Qwen/Qwen2.5-3B-Instruct
+    - --revision=aa8e72537993ba99e69dfaafa59ed015b17504d1
+    - --dtype=half
+    - --max-model-len=16384
+    - --max-num-seqs=64
+    - --gpu-memory-utilization=0.80
+    - --no-enable-prefix-caching
+    - --max-num-batched-tokens=512
+    - --no-async-scheduling
+    - --port=8000
+    image: vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3
+    imagePullPolicy: IfNotPresent
+    name: engine
+    ports:
+    - containerPort: 8000
+      protocol: TCP
+    readinessProbe:
+      failureThreshold: 3
+      httpGet:
+        path: /health
+        port: 8000
+        scheme: HTTP
+      periodSeconds: 5
+      successThreshold: 1
+      timeoutSeconds: 1
+    resources:
+      limits:
+        nvidia.com/gpu: "1"
+      requests:
+        nvidia.com/gpu: "1"
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
+    volumeMounts:
+    - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      name: kube-api-access-2csgg
+      readOnly: true
+  dnsPolicy: ClusterFirst
+  enableServiceLinks: false
+  nodeName: node-b.ap-northeast-2.compute.internal
+  preemptionPolicy: PreemptLowerPriority
+  priority: 0
+  restartPolicy: Never
+  schedulerName: default-scheduler
+  securityContext: {}
+  serviceAccount: default
+  serviceAccountName: default
+  terminationGracePeriodSeconds: 30
+  tolerations:
+  - effect: NoSchedule
+    key: nvidia.com/gpu
+    operator: Exists
+  - effect: NoExecute
+    key: node.kubernetes.io/not-ready
+    operator: Exists
+    tolerationSeconds: 300
+  - effect: NoExecute
+    key: node.kubernetes.io/unreachable
+    operator: Exists
+    tolerationSeconds: 300
+  volumes:
+  - configMap:
+      defaultMode: 420
+      name: triton-model
+    name: repo
+  - emptyDir:
+      medium: Memory
+      sizeLimit: 2Gi
+    name: shm
+  - configMap:
+      defaultMode: 420
+      name: triton-stub
+      optional: true
+    name: stub
+  - name: kube-api-access-2csgg
+    projected:
+      defaultMode: 420
+      sources:
+      - serviceAccountToken:
+          expirationSeconds: 3607
+          path: token
+      - configMap:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          name: kube-root-ca.crt
+      - downwardAPI:
+          items:
+          - fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.namespace
+            path: namespace
+status:
+  message: 'Pod was rejected: Allocate failed due to requested number of devices unavailable
+    for nvidia.com/gpu. Requested: 1, Available: 0, which is unexpected'
+  observedGeneration: 1
+  phase: Failed
+  qosClass: BestEffort
+  reason: UnexpectedAdmissionError
+  startTime: "2026-12-08T02:32:29Z"

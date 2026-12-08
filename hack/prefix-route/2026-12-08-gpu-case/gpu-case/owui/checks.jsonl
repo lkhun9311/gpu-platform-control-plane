@@ -1,0 +1,23 @@
+{"check": "admin session", "pass": true, "seen": "HTTP 200"}
+{"check": "two gateway connections, one per tenant key", "pass": true, "seen": "HTTP 200"}
+{"check": "function gateway_diagnostics installed", "pass": true, "seen": "HTTP 200 "}
+{"check": "function gateway_diagnostics toggle", "pass": true, "seen": "HTTP 200"}
+{"check": "function gateway_diagnostics toggle/global", "pass": true, "seen": "HTTP 200"}
+{"check": "function gateway_diagnostics valves set", "pass": true, "seen": "HTTP 200 "}
+{"check": "function view_trace installed", "pass": true, "seen": "HTTP 200 "}
+{"check": "function view_trace toggle", "pass": true, "seen": "HTTP 200"}
+{"check": "function view_trace toggle/global", "pass": true, "seen": "HTTP 200"}
+{"check": "function view_trace valves set", "pass": true, "seen": "HTTP 200 "}
+{"check": "both tenant models listed", "pass": true, "seen": ["team-a.Qwen/Qwen2.5-3B-Instruct", "team-b.Qwen/Qwen2.5-3B-Instruct"]}
+{"check": "team-a chat answered through Open WebUI and the gateway", "pass": true, "seen": "HTTP 200, done True, error none"}
+{"check": "the filter's correlation id reached the gateway", "pass": true, "seen": "HTTP 200 {'requestId': 'a6992b370f8dee36c3ac8b1bd4e3ae6e', 'correlation': 'owui-f3dbdb4e-9533-4b82-811d-fa5803b54c52', 'tenant': 'team-a', 'status': 200, 'routingPolicy': 'PrefixAffinity', 'backend': 'prefix-route/qwen-a', 'routingReason': 'prefix_none', 'routingMatch': '0/0', 'routingLoad': '0/0', 'admissionWaitMs': 0.008, 'firstContentMs': 28.78, 'endedUnixNanos': 1796701547729992039}"}
+{"check": "the diagnostics card is on the stored reply", "pass": true, "seen": "card True, 776 chars"}
+{"check": "the card never labels gateway timing TTFT", "pass": true, "seen": "no TTFT label"}
+{"check": "a repeated long prefix is routed by prefix match after its first request", "pass": true, "seen": [{"backend": "prefix-route/qwen-b", "reason": "prefix_none", "match": "0/9", "chat_id": "1e789582-4ab1-4bd7-8705-8b63aca1189b"}, {"backend": "prefix-route/qwen-b", "reason": "prefix_match", "match": "9/9", "chat_id": "da322faf-699b-4d3d-a8af-8f29104b8855"}, {"backend": "prefix-route/qwen-b", "reason": "prefix_match", "match": "9/9", "chat_id": "7db21530-3a2f-4c64-aa66-91f88ac0eea2"}]}
+{"check": "team-b is refused with 429 once past its limit", "pass": true, "seen": [{"http": 200, "done": true, "error": "", "chat_id": "d29bd20c-51d0-4cbf-a99f-3eb39de95347"}, {"http": 200, "done": true, "error": "", "chat_id": "8cb2587d-e535-4629-971c-61c09afc2c5a"}, {"http": 429, "done": false, "error": "{\"error\":{\"code\":\"rate_limited\",\"message\":\"Too Many Requests\"}}", "chat_id": null}, {"http": 429, "done": false, "error": "{\"error\":{\"code\":\"rate_limited\",\"message\":\"Too Many Requests\"}}", "chat_id": null}]}
+{"check": "team-a keeps streaming meanwhile", "pass": true, "seen": {"http": 200, "done": true, "error": "", "chat_id": "7051afdf-f15c-41b8-a7b8-9ed37adbd059"}}
+{"check": "team-a key removed from the gateway's key Secret", "pass": true, "seen": "removed"}
+{"check": "a chat with the revoked key is refused with 401", "pass": true, "seen": {"http": 401, "error": "{\"error\":{\"code\":\"unauthorized\",\"message\":\"Unauthorized\"}}", "chat_id": null}}
+{"check": "team-a key restored", "pass": true, "seen": "restored"}
+{"check": "the reply Open WebUI stored is cut short", "pass": true, "seen": "0 chars stored, done None, error {\"detail\":\"Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>\"}"}
+{"check": "the gateway records it cut short by its upstream", "pass": true, "seen": "counter +1.0, record upstream_aborted"}

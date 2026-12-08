@@ -1,0 +1,7 @@
+The AWS account id is replaced by <account-id> in: user-data.sh.
+The SESSION REFUSED line in session.log came from a duplicate launch attempt that the lock refused; it is not part of this run.
+partial.tgz is not committed: its contents are the extracted run/ directory.
+Spot interruption: Server.SpotInstanceTermination at 2026-12-02T23:40:22Z, about 17 min after LaunchTime 23:23:09Z; billed about $1.02 at $3.5483/h all in.
+The unredacted originals are kept off-tree on the machine that ran the session; their sha256s:
+3c2f4b082a9a42805d9caeebea722f94d41788c3bc4e0c224df73c8ec6da19c5  partial.tgz
+dc85be13b6606454fc9e04822547be6e01a66b8615f798f18d1875c4d747c19e  user-data.sh

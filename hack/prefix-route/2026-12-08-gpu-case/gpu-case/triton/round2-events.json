@@ -1,0 +1,796 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:13:52Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-a.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8007",
+                "uid": "8f1f1eb2-3601-407a-b164-1254b04bb726"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:13:52Z",
+            "message": "Container image \"vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3\" already present on machine and can be accessed by the pod",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:13:52Z",
+                "name": "client-node-a.ap-northeast-2.compute.internal.18ef2585af5f69ea",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8013",
+                "uid": "c52a95c3-32c7-42a9-bccc-d6cb0c50c715"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:13:52Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-a.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8007",
+                "uid": "8f1f1eb2-3601-407a-b164-1254b04bb726"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:13:52Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:13:52Z",
+                "name": "client-node-a.ap-northeast-2.compute.internal.18ef2585b0d94703",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8016",
+                "uid": "c8a11e75-db8a-40b6-b863-5dcce49afadd"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:13:53Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-a.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8007",
+                "uid": "8f1f1eb2-3601-407a-b164-1254b04bb726"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:13:53Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:13:53Z",
+                "name": "client-node-a.ap-northeast-2.compute.internal.18ef2585d6cc61c7",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8021",
+                "uid": "168e6db4-b191-453a-9173-e2c3253c59ea"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:32:49Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-a.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8007",
+                "uid": "8f1f1eb2-3601-407a-b164-1254b04bb726"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:49Z",
+            "message": "Stopping container client",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:32:49Z",
+                "name": "client-node-a.ap-northeast-2.compute.internal.18ef268e6438a7db",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13570",
+                "uid": "5cfa9e99-45ae-4185-8218-57afd85a273d"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:14:05Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-b.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8066",
+                "uid": "cc560caf-d785-446a-bfe8-553910f50319"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:14:05Z",
+            "message": "Pulling image \"vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:14:05Z",
+                "name": "client-node-b.ap-northeast-2.compute.internal.18ef2588cc198e67",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8085",
+                "uid": "fa91352d-13d6-4abc-9c7c-a8bec7419b8b"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:19:20Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-b.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8066",
+                "uid": "cc560caf-d785-446a-bfe8-553910f50319"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:19:20Z",
+            "message": "Successfully pulled image \"vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3\" in 5m14.39s (5m14.39s including waiting). Image size: 9035266183 bytes.",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:19:20Z",
+                "name": "client-node-b.ap-northeast-2.compute.internal.18ef25d1ff3ea561",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "9609",
+                "uid": "5bc5ef6f-bcaa-4a0b-83e3-4111bbbc5f1a"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:19:20Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-b.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8066",
+                "uid": "cc560caf-d785-446a-bfe8-553910f50319"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:19:20Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:19:20Z",
+                "name": "client-node-b.ap-northeast-2.compute.internal.18ef25d21cde17a1",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "9612",
+                "uid": "8ffc8f82-94fa-48b6-ab6c-be0dcacae907"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:19:24Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-b.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8066",
+                "uid": "cc560caf-d785-446a-bfe8-553910f50319"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:19:24Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:19:24Z",
+                "name": "client-node-b.ap-northeast-2.compute.internal.18ef25d3154f9c40",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "9634",
+                "uid": "2f81905a-1412-4359-9933-43006a6d30a4"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:32:49Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{client}",
+                "kind": "Pod",
+                "name": "client-node-b.ap-northeast-2.compute.internal",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "8066",
+                "uid": "cc560caf-d785-446a-bfe8-553910f50319"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:49Z",
+            "message": "Stopping container client",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:32:49Z",
+                "name": "client-node-b.ap-northeast-2.compute.internal.18ef268e650452cf",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13573",
+                "uid": "9d53756c-0537-40d6-977e-6029e474a6e5"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:03:53Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4940",
+                "uid": "d3653a57-e639-49d1-ae2d-d34d49542087"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:03:53Z",
+            "message": "Pulling image \"nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:03:53Z",
+                "name": "triton.18ef24fa56e1daa8",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4943",
+                "uid": "c0556689-b2f4-43f7-8933-32e06dff846f"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:10:03Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4940",
+                "uid": "d3653a57-e639-49d1-ae2d-d34d49542087"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:10:03Z",
+            "message": "Successfully pulled image \"nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b\" in 6m9.127s (6m9.127s including waiting). Image size: 11572845589 bytes.",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:10:03Z",
+                "name": "triton.18ef255048957230",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "6877",
+                "uid": "ab2e1755-8e0c-48f3-b2e8-d38b4445a23a"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:10:03Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4940",
+                "uid": "d3653a57-e639-49d1-ae2d-d34d49542087"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:10:03Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:10:03Z",
+                "name": "triton.18ef255052c5fe07",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "6878",
+                "uid": "52937e06-67b4-42ae-bcb0-40bfbd16687b"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:10:10Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4940",
+                "uid": "d3653a57-e639-49d1-ae2d-d34d49542087"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:10:10Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:10:10Z",
+                "name": "triton.18ef255218b2f75f",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "6914",
+                "uid": "f0e7c4f2-3df2-4f9c-b4ac-a2ce1295a548"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 47,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:10:10Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4940",
+                "uid": "d3653a57-e639-49d1-ae2d-d34d49542087"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:44Z",
+            "message": "Readiness probe failed: Get \"http://10.0.93.99:8000/health/ready\": dial tcp 10.0.93.99:8000: connect: connection refused",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:10:10Z",
+                "name": "triton.18ef25521a26ef29",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13529",
+                "uid": "9805948a-4d0f-4493-bbe8-8ca921531b1d"
+            },
+            "reason": "Unhealthy",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:32:30Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4940",
+                "uid": "d3653a57-e639-49d1-ae2d-d34d49542087"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:30Z",
+            "message": "Stopping container engine",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:32:30Z",
+                "name": "triton.18ef2689ecb3f1be",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13460",
+                "uid": "8d9c304e-1b48-4b88-b409-b52afb0ebae5"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:32:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "triton",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13548",
+                "uid": "bd2d913c-f784-4a44-86bd-6bff6d5cdccd"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:47Z",
+            "message": "Pulling image \"nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:32:47Z",
+                "name": "triton.18ef268dde94608d",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13554",
+                "uid": "9199ec5e-b9e6-4bdb-9553-d26c4840697d"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:03:51Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4921",
+                "uid": "426d9a22-e096-40b9-aae5-516ebcb67a53"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:03:51Z",
+            "message": "Pulling image \"vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:03:51Z",
+                "name": "vllm.18ef24f9ce106633",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4927",
+                "uid": "2dc19e1d-71c8-467d-b017-85da9cc31bbf"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "action": "ClusterIPAllocation",
+            "apiVersion": "v1",
+            "eventTime": "2026-12-08T02:03:51.895400Z",
+            "firstTimestamp": null,
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Service",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4930",
+                "uid": "49daf082-d803-4c35-8eb6-77cddcc3bef6"
+            },
+            "kind": "Event",
+            "lastTimestamp": null,
+            "message": "Cluster IP [IPv4]: 172.20.120.81 is not allocated; repairing",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:03:51Z",
+                "name": "vllm.18ef24f9dbb1896f",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4933",
+                "uid": "af3c24bc-5540-4597-81df-e4fbd3b92d2d"
+            },
+            "reason": "ClusterIPNotAllocated",
+            "reportingComponent": "ipallocator-repair-controller",
+            "reportingInstance": "ipallocator-repair-controller-control-plane-1.ap-northeast-2.compute.internal",
+            "source": {},
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:08:07Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4921",
+                "uid": "426d9a22-e096-40b9-aae5-516ebcb67a53"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:08:07Z",
+            "message": "Successfully pulled image \"vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3\" in 4m15.816s (4m15.816s including waiting). Image size: 9035266183 bytes.",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:08:07Z",
+                "name": "vllm.18ef25355e5d0529",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "6276",
+                "uid": "c4fde54b-4595-4d89-951d-58dccb06d992"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:08:07Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4921",
+                "uid": "426d9a22-e096-40b9-aae5-516ebcb67a53"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:08:07Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:08:07Z",
+                "name": "vllm.18ef253577d97b27",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "6278",
+                "uid": "8bce9db9-35e3-4b17-865d-621d54657b42"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:08:12Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4921",
+                "uid": "426d9a22-e096-40b9-aae5-516ebcb67a53"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:08:12Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:08:12Z",
+                "name": "vllm.18ef2536a626df63",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "6303",
+                "uid": "69030304-9390-4eec-8cd7-7b6daac8cd4b"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 41,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:08:13Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4921",
+                "uid": "426d9a22-e096-40b9-aae5-516ebcb67a53"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:26Z",
+            "message": "Readiness probe failed: Get \"http://10.0.55.153:8000/health\": dial tcp 10.0.55.153:8000: connect: connection refused",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:08:13Z",
+                "name": "vllm.18ef2536c474ff43",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13431",
+                "uid": "2f486cfd-e73d-43e6-b4b7-5f6d2e044697"
+            },
+            "reason": "Unhealthy",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:32:26Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{engine}",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "4921",
+                "uid": "426d9a22-e096-40b9-aae5-516ebcb67a53"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:26Z",
+            "message": "Stopping container engine",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:32:26Z",
+                "name": "vllm.18ef2688f99a5481",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13425",
+                "uid": "0e34dd33-9c57-4a92-b421-d498a46586ce"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-a.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-a.ap-northeast-2.compute.internal"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-08T02:32:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "vllm",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13450",
+                "uid": "b4ea7855-2c2e-4c9f-bde1-1b87a8b6563e"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-08T02:32:29Z",
+            "message": "Allocate failed due to requested number of devices unavailable for nvidia.com/gpu. Requested: 1, Available: 0, which is unexpected",
+            "metadata": {
+                "creationTimestamp": "2026-12-08T02:32:29Z",
+                "name": "vllm.18ef2689aa26899b",
+                "namespace": "gpu-case-engines",
+                "resourceVersion": "13451",
+                "uid": "7021098f-7c89-432b-a9a5-8a3f12b6f034"
+            },
+            "reason": "UnexpectedAdmissionError",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "node-b.ap-northeast-2.compute.internal",
+            "source": {
+                "component": "kubelet",
+                "host": "node-b.ap-northeast-2.compute.internal"
+            },
+            "type": "Warning"
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

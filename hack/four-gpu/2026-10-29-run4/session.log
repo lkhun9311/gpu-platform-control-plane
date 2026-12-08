@@ -1,4 +1,4 @@
-04:17:34Z  [session] API endpoint will admit 211.202.99.162/32 only
+04:17:34Z  [session] API endpoint will admit <operator-address>/32 only
 04:17:35Z  [session] TRAIN_AZ: no zone pin: the nodes may land in any zone that offers the type, and the record says which they did
 04:17:35Z  [session] cluster gpu-platform does not exist
 04:17:35Z  [session] TRAIN=allreduce: 1 x g5.12xlarge of 4 GPUs, price ceiling $6.98, GPU budget 13800s

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	dto "github.com/prometheus/client_model/go"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -235,6 +236,49 @@ func TestGPUFaultLatchesTaintsAndStampsEachHop(t *testing.T) {
 	if nh.Annotations[annGPUFaultFingerprint] != "" || nh.Annotations[annGPUFaultClearedAt] == "" {
 		t.Fatalf("annotations after clear: %v", nh.Annotations)
 	}
+}
+
+// A rising double-bit count gives a new fingerprint on a node that is already tainted for the old one (issue #825).
+// The new fingerprint must not be covered by an earlier acknowledgement, but no taint is applied either, so
+// tainted-at must keep the start of the continuous taint and the latency histogram must get no sample.
+func TestGPUFaultRisingECCKeepsTheTaintStart(t *testing.T) {
+	g := newGFRig(t, false)
+	g.scrape(faultAssessment(0, 1))
+	g.now = gfT0.Add(30 * time.Millisecond)
+	g.reconcile()
+	nh, _ := g.state()
+	start := nh.Annotations[annGPUFaultTaintedAt]
+	if start == "" {
+		t.Fatalf("the first fault was not stamped tainted-at: %v", nh.Annotations)
+	}
+	samples := observeToTaintSamples(t)
+
+	g.now = gfT0.Add(3 * time.Second)
+	g.scrape(faultAssessment(0, 2))
+	g.reconcile()
+	nh, node := g.state()
+	if nh.Annotations[annGPUFaultFingerprint] != "GPU-a/"+gpufault.FieldECCDoubleBit+"=2" {
+		t.Fatalf("the rising count did not latch a new fingerprint: %q", nh.Annotations[annGPUFaultFingerprint])
+	}
+	if !slices.ContainsFunc(node.Spec.Taints, isGPUFaultTaint) {
+		t.Fatalf("the node lost its gpu-fault taint: %v", node.Spec.Taints)
+	}
+	if got := nh.Annotations[annGPUFaultTaintedAt]; got != start {
+		t.Fatalf("tainted-at moved from %s to %s while the taint never came off", start, got)
+	}
+	if got := observeToTaintSamples(t); got != samples {
+		t.Fatalf("observe-to-taint got %d new sample(s) though no taint was applied", got-samples)
+	}
+}
+
+// observeToTaintSamples reads how many samples the observe-to-taint histogram holds.
+func observeToTaintSamples(t *testing.T) uint64 {
+	t.Helper()
+	var m dto.Metric
+	if err := gpuFaultObserveToTaintSeconds.Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetHistogram().GetSampleCount()
 }
 
 // The last-Xid field holds one Xid; an application Xid replacing a fatal one is not a repair and must not clear.

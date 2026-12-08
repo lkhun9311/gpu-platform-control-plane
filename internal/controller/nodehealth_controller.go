@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -53,6 +54,70 @@ type NodeHealthReconciler struct {
 // +kubebuilder:rbac:groups=kueue.x-k8s.io,resources=workloads,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
+// finalize removes this NodeHealth's taints from its node, requeues the work it displaced, and only then drops the
+// finalizer.
+// The finalizer stays while any Workload it displaced is still inactive, read past the cache: one whose eviction Kueue
+// has not finished, one whose Pod still holds the node, or one the cache has not seen yet.
+// Once the NodeHealth is gone nothing else would requeue that work.
+func (r *NodeHealthReconciler) finalize(ctx context.Context, nh *platformv1.NodeHealth) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+	// The displaced work is settled first, and the taints stay while it is not, so the faulted node takes no new GPU
+	// work during the wait.
+	if r.GPUFault != nil {
+		if _, err := r.reactivateDisplaced(ctx, nh); err != nil {
+			return ctrl.Result{}, err
+		}
+		pending, err := r.displacedStillInactive(ctx, nh)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if pending {
+			return ctrl.Result{RequeueAfter: displacedPodPoll}, nil
+		}
+	}
+	var node corev1.Node
+	switch err := r.Get(ctx, types.NamespacedName{Name: nh.Spec.NodeName}, &node); {
+	case err == nil:
+		base := node.DeepCopy()
+		// The gpu-fault taint is this resource's too, so it goes with the resource whether or not the
+		// fault path is still enabled; a taint nobody will ever remove is the worse failure.
+		removedGPU := removeGPUFaultTaint(&node)
+		if removeUnhealthyTaint(&node) || removedGPU {
+			// Locked for the reason the quarantine patch below is: the taints list is replaced whole.
+			if err := r.Patch(ctx, &node, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+				return ctrl.Result{}, fmt.Errorf("remove unhealthy taint from node %s on deletion: %w", node.Name, err)
+			}
+			log.Info("Removed unhealthy taint on deletion", "node", node.Name)
+		}
+	case apierrors.IsNotFound(err):
+		// Node already gone; nothing to clean up.
+	default:
+		return ctrl.Result{}, fmt.Errorf("get node %s on deletion: %w", nh.Spec.NodeName, err)
+	}
+	controllerutil.RemoveFinalizer(nh, nodeHealthFinalizer)
+	if err := r.Update(ctx, nh); err != nil {
+		return ctrl.Result{}, fmt.Errorf("remove finalizer from nodehealth %s: %w", nh.Name, err)
+	}
+	return ctrl.Result{}, nil
+}
+
+// heldGPUFault is the GPU fault that keeps the node quarantined, "" for none.
+// With the fault path on it is the decision's latch.
+// With the path off there is no decision, but a fault it latched before, whose taint is still on the node, still holds
+// it: the taint stays, as the runbook keeps a faulted card out of service until it is repaired or acknowledged, and
+// the status says so rather than Ready beside the taint.
+// Turning the path on again resumes from that latch.
+func (r *NodeHealthReconciler) heldGPUFault(nh *platformv1.NodeHealth, node *corev1.Node, d *gpuFaultDecision,
+	nodeFound bool) string {
+	if d != nil {
+		return d.latch
+	}
+	if r.GPUFault != nil || !nodeFound || !slices.ContainsFunc(node.Spec.Taints, isGPUFaultTaint) {
+		return ""
+	}
+	return nh.Annotations[annGPUFaultFingerprint]
+}
+
 // Reconcile observes the target Node, reflects its readiness into NodeHealth status, and enforces quarantine:
 // a not-ready node is tainted so the scheduler stops placing GPU workloads on it,
 // and the taint is removed when the node recovers or the NodeHealth is deleted.
@@ -66,32 +131,10 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	// Handle deletion: remove our taint from the node, then drop the finalizer.
 	if !nh.DeletionTimestamp.IsZero() {
-		if controllerutil.ContainsFinalizer(&nh, nodeHealthFinalizer) {
-			var node corev1.Node
-			switch err := r.Get(ctx, types.NamespacedName{Name: nh.Spec.NodeName}, &node); {
-			case err == nil:
-				base := node.DeepCopy()
-				// The gpu-fault taint is this resource's too, so it goes with the resource whether or not the
-				// fault path is still enabled; a taint nobody will ever remove is the worse failure.
-				removedGPU := removeGPUFaultTaint(&node)
-				if removeUnhealthyTaint(&node) || removedGPU {
-					// Locked for the reason the quarantine patch below is: the taints list is replaced whole.
-					if err := r.Patch(ctx, &node, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-						return ctrl.Result{}, fmt.Errorf("remove unhealthy taint from node %s on deletion: %w", node.Name, err)
-					}
-					log.Info("Removed unhealthy taint on deletion", "node", node.Name)
-				}
-			case apierrors.IsNotFound(err):
-				// Node already gone; nothing to clean up.
-			default:
-				return ctrl.Result{}, fmt.Errorf("get node %s on deletion: %w", nh.Spec.NodeName, err)
-			}
-			controllerutil.RemoveFinalizer(&nh, nodeHealthFinalizer)
-			if err := r.Update(ctx, &nh); err != nil {
-				return ctrl.Result{}, fmt.Errorf("remove finalizer from nodehealth %s: %w", nh.Name, err)
-			}
+		if !controllerutil.ContainsFinalizer(&nh, nodeHealthFinalizer) {
+			return ctrl.Result{}, nil
 		}
-		return ctrl.Result{}, nil
+		return r.finalize(ctx, &nh)
 	}
 
 	// Ensure the finalizer is present before doing work.
@@ -120,6 +163,7 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		d := r.decideGPUFaultFor(&nh)
 		gpuDecision = &d
 	}
+	heldFault := r.heldGPUFault(&nh, &node, gpuDecision, err == nil)
 	// readinessTaint is "applied" or "removed" when the readiness taint changed, for the metric that counts only it.
 	readinessTaint := ""
 	switch {
@@ -132,9 +176,9 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, fmt.Errorf("get node %s: %w", nh.Spec.NodeName, err)
 	case isNodeReady(&node):
 		nodeBase = node.DeepCopy()
-		if gpuDecision != nil && gpuDecision.latch != "" {
+		if heldFault != "" {
 			setPhase(desired, phaseQuarantine)
-			desired.FaultSignal = &platformv1.FaultSignal{Source: faultSourceDCGM, Code: gpuDecision.latch}
+			desired.FaultSignal = &platformv1.FaultSignal{Source: faultSourceDCGM, Code: heldFault}
 		} else {
 			setPhase(desired, phaseReady)
 			desired.FaultSignal = nil
@@ -178,6 +222,16 @@ func (r *NodeHealthReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	// After the Node patch, so that tainted-at is a time the taint existed.
 	var result ctrl.Result
+	// A deleted node is the usual end of a faulted card, and the work displaced from it must still be requeued.
+	if r.GPUFault != nil && apierrors.IsNotFound(err) {
+		waiting, rerr := r.reactivateDisplaced(ctx, &nh)
+		if rerr != nil {
+			return ctrl.Result{}, rerr
+		}
+		if waiting {
+			result.RequeueAfter = displacedPodPoll
+		}
+	}
 	if gpuDecision != nil {
 		requeue, err := r.recordGPUFault(ctx, &nh, *gpuDecision, &node)
 		if err != nil {

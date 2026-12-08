@@ -27,6 +27,20 @@ management:
     health:
       probes:
         enabled: true
+  # Tracing is off unless MANAGEMENT_TRACING_ENABLED=true, and nothing is exported unless MANAGEMENT_OTLP_TRACING_ENDPOINT is set.
+  # Off is the default because the Go gateway and operator make the same choice: a cluster with no collector pays nothing.
+  tracing:
+    enabled: false
+    # Every trace is kept, as the Go binaries' parent-based always-on sampler keeps them; a busy deployment lowers this.
+    sampling:
+      probability: 1.0
+    # Baggage is left out, as the gateway leaves it out: it is caller-chosen data no hop here needs.
+    baggage:
+      enabled: false
+  otlp:
+    tracing:
+      # gRPC, because the collector in config/tracing-kind listens for OTLP on 4317 only, as the Go exporters use it.
+      transport: grpc
 
 springdoc:
   api-docs:

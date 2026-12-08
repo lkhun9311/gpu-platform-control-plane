@@ -24,9 +24,17 @@ SUITES=(
   hack/eks-serve/holdcap-study
   hack/gie-epp
   hack/e2e-kind
+  hack/eks-serve/gpu-case
+  hack/prospective-pilot
+  hack/python-ci-check
+  experiments/pd-719/test
 )
 LOG=$(mktemp -d)
 fails=0
+
+# Every committed test file must run somewhere: in a suite above that discovers it, or in a Makefile recipe that runs it.
+# Two suites sat outside both until 2026-12-06, so their 138 tests ran nowhere and nothing said so.
+"$PY" -I -B hack/python-ci-check/check_tests_run.py "${SUITES[@]}" || fails=$((fails + 1))
 
 # shellcheck disable=SC2086 # RUFF may be a command with arguments.
 $RUFF --version

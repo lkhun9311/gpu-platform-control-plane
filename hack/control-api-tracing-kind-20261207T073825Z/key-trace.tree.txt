@@ -1,0 +1,25 @@
+trace 9497b96019d6b2f915a026665bbcca19
+http post /api/v1/tenants/{tenant}/keys  [control-api]  183.680ms
+  security filterchain before  [control-api]  0.748ms
+    authenticate usernamepassword  [control-api]  0.176ms
+    authorize request  [control-api]  0.142ms
+  secured request  [control-api]  182.107ms
+    authorize method  [control-api]  0.736ms
+    connection  [control-api]  12.980ms
+    query  [control-api]  0.370ms
+    result-set  [control-api]  0.299ms
+    query  [control-api]  0.839ms
+    query  [control-api]  0.382ms
+    result-set  [control-api]  0.324ms
+    query  [control-api]  0.226ms
+    query  [control-api]  0.314ms
+    result-set  [control-api]  2.479ms
+    connection  [control-api]  1.896ms
+    query  [control-api]  0.200ms
+    result-set  [control-api]  0.105ms
+    query  [control-api]  0.279ms
+    result-set  [control-api]  0.086ms
+    publish key snapshot  [control-api]  157.867ms
+    connection  [control-api]  2.089ms
+    query  [control-api]  1.635ms
+  security filterchain after  [control-api]  0.144ms

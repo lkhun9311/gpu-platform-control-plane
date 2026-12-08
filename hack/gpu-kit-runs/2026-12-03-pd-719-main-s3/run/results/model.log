@@ -1,0 +1,4 @@
+Fetching 12 files:   0%|          | 0/12 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 12 files:   8%|▊         | 1/12 [00:00<00:02,  4.62it/s]Fetching 12 files:  58%|█████▊    | 7/12 [00:00<00:00, 19.06it/s]Fetching 12 files:  92%|█████████▏| 11/12 [00:19<00:02,  2.28s/it]Fetching 12 files: 100%|██████████| 12/12 [00:25<00:00,  2.68s/it]Fetching 12 files: 100%|██████████| 12/12 [00:25<00:00,  2.09s/it]
+/opt/pd719/model
+model exit=0 t=49

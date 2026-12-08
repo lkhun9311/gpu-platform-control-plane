@@ -24,7 +24,7 @@ How much load does one A10G running vLLM take before its time to first token (TT
 | Recovery after the overload | 60 s | 60 s |
 
 No request was rejected or failed in any stage of either session.
-Cost at the Spot price recorded before launch ($0.5895/h), over the measured window: $0.1661 per 1M output tokens at 8 req/s.
+Cost at the Spot price recorded before launch ($0.5895/h), over the measured window: $0.1661 per 1M output tokens at 8 req/s over the 50 s pilot window, and $0.1577 over the 135 s window of the saturation stage, which did not hold ([cost report](../../experiments/a10g-capacity/cost/REPORT.md)).
 
 ## What this does not show
 

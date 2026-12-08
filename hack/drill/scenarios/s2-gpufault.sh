@@ -68,9 +68,9 @@ PY
     # A later timestamp than the fault's, as a card reset leaves every field at zero.
     dcgm_inject "$node" 230 0 >/dev/null
     k -n "$NS" delete mltrainingjob s2-train --ignore-not-found --wait=true --timeout=120s >/dev/null
-    wait_until 120 sh -c "! kubectl --context $CONTEXT get node $node -o jsonpath='{.spec.taints[*].key}' | grep -q gpu-fault" ||
+    wait_until 120 no_gpu_fault_taint "$node" ||
       fail "the gpu-fault taint on $node did not clear after the field went to 0"
-    wait_until 120 sh -c "[ -z \"\$(kubectl --context $CONTEXT -n $NS get pods -o name)\" ]" || fail "pods left in $NS"
+    wait_until 120 kl_empty k -n "$NS" get pods -o name || fail "pods left in $NS"
     say "S2 reset"
     ;;
   *) sed -n '2,10p' "$0"; exit 2 ;;

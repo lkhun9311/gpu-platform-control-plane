@@ -1,0 +1,25 @@
+trace ffe23af6600f8cd689728b3a72fe3809
+http get /api/v1/usage/reconciliation  [control-api]  21.011ms
+  security filterchain before  [control-api]  0.693ms
+    authenticate usernamepassword  [control-api]  0.161ms
+    authorize request  [control-api]  0.131ms
+  secured request  [control-api]  19.494ms
+    authorize method  [control-api]  0.515ms
+    connection  [control-api]  1.831ms
+    query  [control-api]  0.533ms
+    result-set  [control-api]  0.817ms
+    GET /usage/records  [control-api]  1.717ms
+      gateway.usage  [gpuaas-gateway]  0.195ms
+    connection  [control-api]  4.062ms
+    query  [control-api]  0.404ms
+    result-set  [control-api]  0.213ms
+    query  [control-api]  0.375ms
+    GET /usage  [control-api]  3.127ms
+      gateway.usage  [gpuaas-gateway]  0.354ms
+    connection  [control-api]  1.678ms
+    query  [control-api]  1.012ms
+    result-set  [control-api]  0.085ms
+    connection  [control-api]  0.865ms
+    query  [control-api]  0.473ms
+    result-set  [control-api]  0.099ms
+  security filterchain after  [control-api]  0.159ms

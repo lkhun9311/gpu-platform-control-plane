@@ -57,6 +57,7 @@ const (
 	// annGPUFaultObservedAt is when the first scrape carrying the latched fingerprint returned.
 	annGPUFaultObservedAt = gpuFaultAnnotationPrefix + "observed-at"
 	// annGPUFaultTaintedAt is written after the Node patch that added the taint succeeded.
+	// A new fingerprint replacing a latched one does not move it, because the taint never came off.
 	annGPUFaultTaintedAt = gpuFaultAnnotationPrefix + "tainted-at"
 	// annGPUFaultClearedAt is when a fresh scrape without the fault, or an acknowledgement, released the latch.
 	annGPUFaultClearedAt = gpuFaultAnnotationPrefix + "cleared-at"
@@ -296,7 +297,11 @@ func (r *NodeHealthReconciler) recordGPUFault(ctx context.Context, nh *platformv
 	case d.newLatch:
 		nh.Annotations[annGPUFaultFingerprint] = d.latch
 		nh.Annotations[annGPUFaultObservedAt] = stamp(d.observedAt)
-		delete(nh.Annotations, annGPUFaultTaintedAt)
+		// A fingerprint replacing a latched one keeps the taint on throughout, so tainted-at stays the start of that taint (issue #825).
+		// Clearing it here would restamp it below and record an observe-to-taint sample for a taint nobody applied.
+		if prevLatch == "" {
+			delete(nh.Annotations, annGPUFaultTaintedAt)
+		}
 		delete(nh.Annotations, annGPUFaultClearedAt)
 		gpuFaultTransitionsTotal.WithLabelValues(d.healthy.Reason).Inc()
 		cfg.event(nh, corev1.EventTypeWarning, "GPUFaultObserved", "Observe", "node %s: %s", nh.Spec.NodeName, d.latch)
@@ -462,6 +467,30 @@ func requestsGPU(p *corev1.Pod) bool {
 	return false
 }
 
+// displacedStillInactive reports whether a Workload this NodeHealth displaced is still inactive and not handed to the
+// restart lifecycle, read through the API reader so a deactivation the cache has not seen yet still counts.
+// A NodeHealth being deleted keeps its finalizer while one is, because no other object will requeue it.
+// A finished Workload has nothing left to requeue, so it does not hold the finalizer.
+func (r *NodeHealthReconciler) displacedStillInactive(ctx context.Context, nh *platformv1.NodeHealth) (bool, error) {
+	// An empty node name would match every Workload without the annotation, so it displaced nothing.
+	if nh.Spec.NodeName == "" {
+		return false, nil
+	}
+	var wls kueuev1beta1.WorkloadList
+	if err := r.GPUFault.APIReader.List(ctx, &wls); err != nil {
+		return false, fmt.Errorf("list workloads displaced from %s: %w", nh.Spec.NodeName, err)
+	}
+	for i := range wls.Items {
+		wl := &wls.Items[i]
+		if wl.Annotations[annWorkloadDeactivatedNode] == nh.Spec.NodeName && wl.Annotations[annWorkloadReactivatedAt] == "" &&
+			wl.Annotations[AnnRestartHandoff] == "" && !ptr.Deref(wl.Spec.Active, true) &&
+			!meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadFinished) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // reactivateDisplaced reactivates each Workload this platform deactivated for this node, once Kueue has
 // finished evicting it.
 //
@@ -476,6 +505,10 @@ func requestsGPU(p *corev1.Pod) bool {
 // Waiting here rather than skipping terminating Pods in displaceGPUWork is what also keeps the quota from being
 // handed out while the device is still held.
 func (r *NodeHealthReconciler) reactivateDisplaced(ctx context.Context, nh *platformv1.NodeHealth) (bool, error) {
+	// An empty node name would match every Workload without the annotation, so it displaced nothing.
+	if nh.Spec.NodeName == "" {
+		return false, nil
+	}
 	cfg := r.GPUFault
 	var wls kueuev1beta1.WorkloadList
 	if err := r.List(ctx, &wls); err != nil {
@@ -501,9 +534,11 @@ func (r *NodeHealthReconciler) reactivateDisplaced(ctx context.Context, nh *plat
 	for i := range wls.Items {
 		wl := &wls.Items[i]
 		// A Workload handed to the restart lifecycle is that lifecycle's: its attempt is retired and a new one admitted.
+		// A finished one has nothing left to run, and Kueue would not admit it again.
 		if wl.Annotations[annWorkloadDeactivatedNode] != nh.Spec.NodeName || wl.Annotations[annWorkloadReactivatedAt] != "" ||
 			wl.Annotations[AnnRestartHandoff] != "" ||
 			ptr.Deref(wl.Spec.Active, true) ||
+			meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadFinished) ||
 			!meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadEvicted) ||
 			meta.IsStatusConditionTrue(wl.Status.Conditions, kueuev1beta1.WorkloadQuotaReserved) {
 			continue

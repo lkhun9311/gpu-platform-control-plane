@@ -318,3 +318,10 @@ infra/aws/bootstrap/.build/
 # The vLLM #58420 session's working directory, so a refused attempt does not leave the tree dirty for the next one.
 # A run's evidence is committed under a directory of its own name, as the readiness preflight's are.
 /hack/vllm-58420-[0-9]*T[0-9]*Z/
+# Session files that hold a credential or the operator's address, so an evidence archive cannot commit them by accident.
+# Five distributed-restart archives did; their hashes are kept in NOT-COMMITTED.sha256, as the other archives do.
+/hack/**/seeded-key.txt
+/hack/**/serve-key.txt
+/hack/**/*-key.txt
+/hack/**/terraform.log
+/hack/**/ttl.pid

@@ -11,6 +11,15 @@ TRUTH=$DRILL_STATE/truth
 mkdir -p "$TRUTH"
 
 k() { kubectl --context "$CONTEXT" "$@"; }
+# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
+# shellcheck source=hack/lib/kube-list.sh
+. hack/lib/kube-list.sh
+# no_gpu_fault_taint NODE: 0 when NODE carries no gpu-fault taint; 1 when it carries one or kubectl failed.
+no_gpu_fault_taint() {
+  local t
+  t=$(k get node "$1" -o jsonpath='{.spec.taints[*].key}') || return 1
+  ! grep -q gpu-fault <<<"$t"
+}
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 fail() {
   say "FAILED: $*" >&2

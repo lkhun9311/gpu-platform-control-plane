@@ -609,7 +609,7 @@ Terraform will perform the following actions:
           [31m-[0m[0m endpoint_private_access   = true [90m-> null[0m[0m
           [31m-[0m[0m endpoint_public_access    = true [90m-> null[0m[0m
           [31m-[0m[0m public_access_cidrs       = [
-              [31m-[0m[0m "211.202.99.162/32",
+              [31m-[0m[0m "<operator-address>/32",
             ] [90m-> null[0m[0m
           [31m-[0m[0m security_group_ids        = [
               [31m-[0m[0m "sg-017e285410c3ac14c",

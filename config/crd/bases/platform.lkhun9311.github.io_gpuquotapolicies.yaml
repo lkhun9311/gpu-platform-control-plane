@@ -106,6 +106,11 @@ spec:
                   It is immutable: a policy enforces quota in exactly one namespace for its lifetime.
 
                   Changing it would orphan the ResourceQuota already synced into the old namespace (the reconciler only ever reconciles the namespace named here), so migration is done by deleting and recreating the policy rather than mutating this field.
+
+                  It must name a namespace: an empty string would make the gateway's namespaced lookup list every namespace.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
                 x-kubernetes-validations:
                 - message: targetNamespace is immutable

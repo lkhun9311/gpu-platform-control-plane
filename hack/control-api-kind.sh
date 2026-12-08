@@ -20,6 +20,9 @@ set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
+# Listings are read through kube-list, so a failed kubectl is never read as an empty namespace.
+# shellcheck source=hack/lib/kube-list.sh
+. "$(dirname "$0")/lib/kube-list.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
@@ -276,7 +279,7 @@ PG_AT=$(date -u +%H:%M:%S.%N)
 k -n "$CNS" scale deploy/postgres --replicas=0 >>"$LOG" 2>&1 || die "scale postgres down"
 sleep 5
 api_down=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$API/actuator/health" || true)
-pods_down=$(k -n "$CNS" get pods --no-headers 2>/dev/null | wc -l)
+pods_down=$(kl_count k -n "$CNS" get pods --no-headers) || die "could not list the pods in $CNS to confirm the kill"
 log "control API killed at $KILL_AT, Postgres at $PG_AT; health answered '$api_down', pods in $CNS: $pods_down"
 [ "$pods_down" = 0 ] || die "the control namespace still has pods; the kill did not take"
 wait "$STAGE_PID"

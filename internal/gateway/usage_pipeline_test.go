@@ -168,6 +168,38 @@ var _ = Describe("the usage ledger", func() {
 		})
 	}
 
+	// An engine that sends its whole stream at once may declare its length, and that length counts the usage chunk.
+	// The caller who did not ask gets the stream without it, so a passed-on Content-Length promises bytes that never
+	// come, and the client reads an unexpected EOF.
+	// Mutation that turns this red: pass the upstream Content-Length through while the chunk is stripped.
+	It("does not pass on a Content-Length that counted the usage chunk it stripped", func() {
+		var stream strings.Builder
+		stream.WriteString(strings.Repeat(frame, 3))
+		fmt.Fprintf(&stream, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":3}}\n\n", prompt)
+		stream.WriteString("data: [DONE]\n\n")
+		gw := serve(nil, backend(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Content-Length", fmt.Sprint(stream.Len()))
+			_, _ = w.Write([]byte(stream.String()))
+		}))
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(streamBody))
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		client, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		Expect(string(client)).NotTo(ContainSubstring(`"usage"`))
+		Expect(strings.Count(string(client), frame)).To(Equal(3))
+		Expect(string(client)).To(HaveSuffix("data: [DONE]\n\n"))
+		if cl := resp.Header.Get("Content-Length"); cl != "" {
+			Expect(cl).To(Equal(fmt.Sprint(len(client))))
+		}
+		Expect(rows(1).InputTokens).To(BeNumerically("==", prompt))
+	})
+
 	It("passes the usage chunk to a caller who asked for it", func() {
 		gw := serve(nil, backend(vllmLike(2)))
 		body := strings.Replace(streamBody, `"stream":true`, `"stream":true,"stream_options":{"include_usage":true}`, 1)
@@ -192,6 +224,45 @@ var _ = Describe("the usage ledger", func() {
 		Expect(got.OutputTokens).To(BeNumerically("==", 0))
 	})
 
+	// An engine that reports an error inside a 200 stream and then sends [DONE] did not serve the request.
+	// Mutation that turns this red: drop the engineError case from recordOutcome.
+	It("records a stream that carried an engine error event as failed, though [DONE] followed", func() {
+		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(frame + "data: {\"error\":{\"message\":\"engine died\",\"code\":500}}\n\ndata: [DONE]\n\n"))
+		}))
+		Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
+		got := rows(1)
+		Expect(got.Failed).To(BeNumerically("==", 1))
+		Expect(got.Completed).To(BeNumerically("==", 0))
+	})
+
+	// A request for two choices whose stream finished one and closed did not complete.
+	// Mutation that turns this red: drop the ExpectChoices call from requestUsage.
+	It("records an n=2 stream that finished only one choice before closing as incomplete", func() {
+		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\n"))
+		}))
+		body := strings.Replace(streamBody, `"stream":true`, `"stream":true,"n":2`, 1)
+		Expect(send(gw, body, "").StatusCode).To(Equal(http.StatusOK))
+		got := rows(1)
+		Expect(got.Incomplete).To(BeNumerically("==", 1))
+		Expect(got.Completed).To(BeNumerically("==", 0))
+	})
+
+	// A 200 with no body at all is not a served completion.
+	// Mutation that turns this red: report an undecided meter as whole.
+	It("records a 200 with an empty body as incomplete", func() {
+		gw := serve(nil, backend(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		Expect(send(gw, streamBody, "").StatusCode).To(Equal(http.StatusOK))
+		got := rows(1)
+		Expect(got.Incomplete).To(BeNumerically("==", 1))
+		Expect(got.Completed).To(BeNumerically("==", 0))
+	})
+
 	// The request id comes from a header and the model from the body, so both are bounded before they are stored.
 	// Mutation that turns this red: store the caller's request id as it came.
 	It("stores a caller's overlong request id cut to the bound", func() {
@@ -205,6 +276,34 @@ var _ = Describe("the usage ledger", func() {
 		Expect(db.QueryRow(`SELECT length(request_id) FROM usage_records`).Scan(&n)).To(Succeed())
 		Expect(n).To(Equal(usage.MaxIDBytes))
 	})
+
+	// The engine served the model the caller named, so its price is that name's, however much of the name the record
+	// keeps.
+	// The cut name may be priced differently or not at all, and either way the cost would not be what was served.
+	// Mutation that turns this red: price the record by its stored model, the name cut to the bound.
+	for _, cutPriced := range []bool{true, false} {
+		It(fmt.Sprintf("prices an overlong model by its full name, not the cut one (cut name priced: %v)", cutPriced), func() {
+			long := strings.Repeat("m", usage.MaxIDBytes+44)
+			gw := serve(func(s *Server) {
+				s.usage.Prices = usage.Prices{long: {OutputUSDPerMillion: 2, Source: "full name"}}
+				if cutPriced {
+					s.usage.Prices[long[:usage.MaxIDBytes]] = usage.Price{OutputUSDPerMillion: 1000, Source: "cut name"}
+				}
+			}, backend(vllmLike(3)))
+			send(gw, strings.Replace(streamBody, testModel, long, 1), "")
+			Expect(rows(1).EngineFinal).To(BeNumerically("==", 1))
+			db, err := sql.Open("sqlite", dbPath)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = db.Close() }()
+			var model, source string
+			var cost sql.NullFloat64
+			Expect(db.QueryRow(`SELECT model, cost_usd, price_source FROM usage_records`).Scan(&model, &cost, &source)).To(Succeed())
+			Expect(model).To(Equal(long[:usage.MaxIDBytes]))
+			Expect(cost.Valid).To(BeTrue())
+			Expect(cost.Float64).To(BeNumerically("~", 3*2/1e6, 1e-12))
+			Expect(source).To(Equal("full name"))
+		})
+	}
 
 	// Mutation that turns this red: meter nothing on a stream without a usage chunk, so a cut stream shows no events.
 	It("records a stream cut short with the events that reached the client and its real outcome", func() {

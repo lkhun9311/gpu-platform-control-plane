@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -98,14 +99,211 @@ func TestMeterJSONBody(t *testing.T) {
 // Mutation that turns this red: drop the MaxTokens bound from valid.
 func TestMeterNoUsage(t *testing.T) {
 	for _, body := range []string{
-		`{"error":{"message":"no"}}`,
+		`{"choices":[{"message":{"content":"hi"}}]}`,
 		`{"usage":{"completion_tokens":3}}`,
 		`{"usage":{"prompt_tokens":1000000000000000,"completion_tokens":1}}`,
-		"",
 	} {
 		if got := feed(body); got != (Reading{Accuracy: AccuracyUnknown}) {
 			t.Fatalf("%q: got %+v, want unknown", body, got)
 		}
+	}
+}
+
+// A response with no body, or a JSON body cut inside its object, did not reach its end.
+// Mutation that turns this red: report an undecided or unparseable body as whole.
+func TestMeterEmptyOrCutJSONBodyIsIncomplete(t *testing.T) {
+	for _, body := range []string{"", "   \n", `{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tok`} {
+		if got := feed(body); got != (Reading{Accuracy: AccuracyUnknown, Incomplete: true}) {
+			t.Fatalf("%q: got %+v, want unknown and incomplete", body, got)
+		}
+	}
+}
+
+// An error object from the engine is an error, whether it is the whole JSON body or one event of a stream that then
+// sends [DONE].
+// Mutation that turns this red: ignore the error member when decoding a chunk or a body.
+func TestMeterEngineErrorIsRead(t *testing.T) {
+	cases := map[string][]string{
+		"json body": {`{"error":{"message":"no","code":500}}`},
+		"stream":    {contentFrame, "data: {\"error\":{\"message\":\"engine died\"}}\n\n", "data: [DONE]\n\n"},
+	}
+	for name, chunks := range cases {
+		if got := feed(chunks...); !got.EngineError {
+			t.Fatalf("%s: got %+v, want EngineError", name, got)
+		}
+	}
+	// A null or false error member, which some engines send on every chunk, is not an error.
+	// Mutation that turns this red: treat any non-null error member as an error.
+	for _, v := range []string{"null", "false", `""`} {
+		got := feed("data: {\"error\":" + v + ",\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n")
+		if got.EngineError || got.Incomplete {
+			t.Fatalf("error member %s: got %+v", v, got)
+		}
+	}
+}
+
+// An error body that also carries the engine's usage keeps the counts, as a failed stream does.
+// Mutation that turns this red: return at the error before reading usage.
+func TestMeterJSONErrorKeepsUsage(t *testing.T) {
+	got := feed(`{"error":{"message":"cut"},"usage":{"prompt_tokens":9,"completion_tokens":4}}`)
+	want := Reading{InputTokens: 9, OutputTokens: 4, Accuracy: AccuracyEngineFinal, EngineError: true}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// A whole JSON body whose usage has the wrong type is whole: its tokens are unknown, but it is not incomplete, and an
+// error beside it still counts.
+// Mutation that turns this red: judge completeness by decoding the usage fields.
+func TestMeterWholeJSONWithBadUsageIsNotIncomplete(t *testing.T) {
+	if got := feed(`{"choices":[],"usage":{"prompt_tokens":"9","completion_tokens":4}}`); got != (Reading{Accuracy: AccuracyUnknown}) {
+		t.Fatalf("bad usage type: got %+v, want unknown and complete", got)
+	}
+	if got := feed(`{"error":{"message":"no"},"usage":{"prompt_tokens":"9"}}`); got != (Reading{Accuracy: AccuracyUnknown, EngineError: true}) {
+		t.Fatalf("error beside bad usage: got %+v, want an engine error", got)
+	}
+	// In a stream, a chunk with a bad usage type still carries its error and its finish_reason.
+	got := feed("data: {\"error\":{\"message\":\"x\"},\"usage\":{\"prompt_tokens\":\"1\"},\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+	if !got.EngineError || got.Incomplete {
+		t.Fatalf("stream chunk with bad usage: got %+v", got)
+	}
+}
+
+// A request for n=2 whose stream finished choice 0 and closed before choice 1 appeared did not complete.
+// Mutation that turns this red: ignore ExpectChoices when judging the end of a stream.
+func TestMeterExpectedChoicesMustAllFinish(t *testing.T) {
+	var m Meter
+	m.ExpectChoices(2)
+	m.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := m.Reading(); !got.Incomplete {
+		t.Fatalf("one of two requested choices finished: got %+v, want incomplete", got)
+	}
+	m.Write([]byte("data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"b\"},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := m.Reading(); got.Incomplete {
+		t.Fatalf("both requested choices finished: got %+v, want complete", got)
+	}
+}
+
+// A backend that sends more choice indices than the meter tracks ends its stream only with [DONE].
+// Mutation that turns this red: drop the maxChoices bound.
+func TestMeterBoundsTrackedChoices(t *testing.T) {
+	var m Meter
+	m.ExpectChoices(maxChoices + 1)
+	for i := 0; i <= maxChoices; i++ {
+		m.Write([]byte(fmt.Sprintf("data: {\"choices\":[{\"index\":%d,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n", i)))
+	}
+	if len(m.finished) != 0 {
+		t.Fatalf("tracked %d choices for a request past the bound of %d", len(m.finished), maxChoices)
+	}
+	if got := m.Reading(); !got.Incomplete {
+		t.Fatalf("more choices than tracked and no [DONE]: got %+v, want incomplete", got)
+	}
+	m.Write([]byte("data: [DONE]\n\n"))
+	if got := m.Reading(); got.Incomplete {
+		t.Fatalf("[DONE] after too many choices: got %+v, want complete", got)
+	}
+}
+
+// A count the gateway could not read leaves only [DONE] to end the stream, and an index outside the requested range
+// cannot stand in for a requested choice.
+// Mutations that turn this red: treat an unknown count as one choice, or count any index toward the requested ones.
+func TestMeterUnknownCountAndOutOfRangeIndex(t *testing.T) {
+	var unknown Meter
+	unknown.ExpectChoices(0)
+	unknown.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := unknown.Reading(); !got.Incomplete {
+		t.Fatalf("unknown choice count without [DONE]: got %+v, want incomplete", got)
+	}
+	var two Meter
+	two.ExpectChoices(2)
+	two.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[{\"index\":2,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+	if got := two.Reading(); !got.Incomplete {
+		t.Fatalf("n=2 with indices 0 and 2 finished: got %+v, want incomplete", got)
+	}
+}
+
+// With n=2, a finish marker whose index is null or absent names no choice, so it cannot complete choice 0.
+// Mutations that turn this red: read a null index as 0, or let an absent index name choice 0 whatever n is.
+func TestMeterUnidentifiedFinishDoesNotCompleteAChoice(t *testing.T) {
+	for _, idx := range []string{`"index":null,`, ``} {
+		var m Meter
+		m.ExpectChoices(2)
+		m.Write([]byte("data: {\"choices\":[{" + idx + "\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+		if got := m.Reading(); !got.Incomplete {
+			t.Fatalf("finish with %q and index 1, n=2: got %+v, want incomplete", idx, got)
+		}
+	}
+}
+
+// A JSON body too large to buffer is still read as cut when it does not end with its closing brace.
+// Mutation that turns this red: report an oversized body as whole whatever its last byte.
+func TestMeterOversizedJSONBodyCutIsIncomplete(t *testing.T) {
+	big := `{"choices":[{"message":{"content":"` + strings.Repeat("x", maxJSONBody) + `"}}]}`
+	if got := feed(big[:len(big)-10]); !got.Incomplete {
+		t.Fatalf("oversized body cut mid-string: got %+v, want incomplete", got)
+	}
+	if got := feed(big, "\n"); got.Incomplete {
+		t.Fatalf("oversized whole body: got %+v, want complete", got)
+	}
+	// Cut right after an inner closing brace, the body ends in '}' but its outer object never closed.
+	// Mutation that turns this red: judge an oversized body by its last byte.
+	if got := feed(big[:len(big)-2]); !got.Incomplete {
+		t.Fatalf("oversized body cut after an inner brace: got %+v, want incomplete", got)
+	}
+	// The part buffered before the bound was crossed counts toward the nesting too.
+	// Mutation that turns this red: follow the nesting only from the write that crossed the bound.
+	if got := feed(big[:100], big[100:]); got.Incomplete {
+		t.Fatalf("oversized whole body in two writes: got %+v, want complete", got)
+	}
+	// A brace inside a string does not close anything.
+	quoted := `{"choices":[{"message":{"content":"` + strings.Repeat("}", maxJSONBody) + `"}}]}`
+	if got := feed(quoted); got.Incomplete {
+		t.Fatalf("oversized whole body with braces in a string: got %+v, want complete", got)
+	}
+}
+
+// A malformed choice index loses only that choice's finish marker; the content, the error and the usage beside it
+// are still read.
+// Mutations that turn this red: decode the index as an int with the rest of the choice, or decode the choices in one
+// typed struct with the error and usage.
+func TestMeterMalformedIndexKeepsTheRestOfTheChunk(t *testing.T) {
+	got := feed("data: {\"error\":{\"message\":\"x\"},\"choices\":[{\"index\":\"0\",\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}\n\n")
+	want := Reading{ContentEvents: 1, Accuracy: AccuracyEstimated, Incomplete: true, EngineError: true}
+	if got != want {
+		t.Fatalf("malformed index: got %+v, want %+v", got, want)
+	}
+	got = feed("data: {\"error\":{\"message\":\"x\"},\"choices\":\"garbage\",\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n")
+	want = Reading{InputTokens: 3, OutputTokens: 1, Accuracy: AccuracyEnginePartial, Incomplete: true, EngineError: true}
+	if got != want {
+		t.Fatalf("malformed choices: got %+v, want %+v", got, want)
+	}
+}
+
+// With several choices, one choice's finish_reason does not end the stream while another is still generating.
+// Mutation that turns this red: end the stream on any choice's finish_reason.
+func TestMeterMultiChoiceEndsWhenEveryChoiceFinished(t *testing.T) {
+	d0 := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n"
+	d1 := "data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"b\"}}]}\n\n"
+	f0 := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	f1 := "data: {\"choices\":[{\"index\":1,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
+	u := "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n"
+	feed2 := func(chunks ...string) Reading {
+		var m Meter
+		m.ExpectChoices(2)
+		for _, c := range chunks {
+			m.Write([]byte(c))
+		}
+		return m.Reading()
+	}
+	cut := feed2(d0, d1, f0, u)
+	if !cut.Incomplete || cut.Accuracy != AccuracyEnginePartial {
+		t.Fatalf("cut after one of two choices finished: got %+v, want incomplete and engine_partial", cut)
+	}
+	whole := feed2(d0, d1, f0, f1, u)
+	if whole.Incomplete || whole.Accuracy != AccuracyEngineFinal {
+		t.Fatalf("both choices finished: got %+v, want complete and engine_final", whole)
 	}
 }
 

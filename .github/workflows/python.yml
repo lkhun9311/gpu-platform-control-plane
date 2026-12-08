@@ -25,6 +25,13 @@ on:
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - hack/eks-serve/gpu-case/**
+      - hack/prospective-pilot/**
+      - hack/lib/prospective-pilot.sh
+      - hack/python-ci-check/**
+      - experiments/pd-719/**
+      - "**/test_*.py"
+      - Makefile
       - .gitleaks.toml
       - .github/workflows/secret-scan.yml
   pull_request:
@@ -49,6 +56,13 @@ on:
       - hack/eks-serve/holdcap-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
+      - hack/eks-serve/gpu-case/**
+      - hack/prospective-pilot/**
+      - hack/lib/prospective-pilot.sh
+      - hack/python-ci-check/**
+      - experiments/pd-719/**
+      - "**/test_*.py"
+      - Makefile
       - .gitleaks.toml
       - .github/workflows/secret-scan.yml
 

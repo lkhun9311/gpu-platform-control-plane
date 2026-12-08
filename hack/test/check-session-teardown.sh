@@ -18,20 +18,97 @@ cat >"$work/bin/aws" <<'EOF'
 case "$1 $2" in
   "efs describe-file-systems") [[ " $* " == *" --creation-token gpu-platform-restart "* ]] || { echo "wrong creation token: $*" >&2; exit 9; }
     printf '%s' "${EFS_OUT:-}"; [[ "${EFS_RC:-0}" == 0 ]] || echo "AccessDeniedException" >&2; exit "${EFS_RC:-0}" ;;
+  # The gpu-kit query is told apart by its tag filter, and answers as AWS text output does: tab-separated ids.
+  "ec2 describe-instances") if [[ " $* " == *" Name=tag:purpose,Values=gpu-kit-runner "* ]]; then
+      [[ "${GPUKIT_RC:-0}" == 0 ]] || { echo "UnauthorizedOperation" >&2; exit "$GPUKIT_RC"; }
+      printf '%b' "${GPUKIT_OUT:-}"
+    else printf '%b' "${EC2_OUT:-}"; fi ;;
+  "ec2 describe-volumes") printf '%b' "${EBS_OUT:-}" ;;
+  "ec2 describe-spot-instance-requests") printf '%b' "${SPOT_OUT:-}" ;;
+  "scheduler list-schedules") printf '%b' "${SCHED_OUT:-}" ;;
 esac
 exit 0
 EOF
 chmod +x "$work/bin/aws"
 census() {
-  PATH="$work/bin:$PATH" bash -c '. hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
-    echo "left=[$billing_left] unasked=[$unasked]"' _ "$work/census-$1"
+  PATH="$work/bin:$PATH" bash -c 'set -euo pipefail; . hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
+    echo "left=[$billing_left] unasked=[$unasked] other=[$billing_other]"' _ "$work/census-$1"
 }
 out="$(EFS_OUT="fs-0534b759b7494261a" census left)"
 if [[ "$out" == *"left=[efs=fs-0534b759b7494261a; ]"*"unasked=[]"* ]]; then ok "a file system the destroy left behind is reported as still charging"; else bad "the EFS left behind: $out"; fi
 out="$(EFS_RC=254 census refused)"
 if [[ "$out" == *"left=[]"*"unasked=[efs(rc=254: AccessDeniedException"* ]]; then ok "an EFS query that was refused is unasked, not nothing left"; else bad "the refused EFS query: $out"; fi
 out="$(census clean)"
-if [[ "$out" == "left=[] unasked=[]" ]]; then ok "an account with nothing left reads as nothing left"; else bad "the clean account: $out"; fi
+if [[ "$out" == "left=[] unasked=[] other=[]" ]]; then ok "an account with nothing left reads as nothing left"; else bad "the clean account: $out"; fi
+
+# On 2026-12-07 another session's gpu-kit instance, its root volume and its Spot request failed a complete teardown.
+kit=i-0feedfacecafe0001
+# The gpu-kit query answers "INSTANCE DEADLINE", the deadline being its study-deadline tag.
+live="$kit\t$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)\n"
+out="$(GPUKIT_OUT="$live" EC2_OUT="$kit\t$kit\n" EBS_OUT="vol-0feedfacecafe0002\t$kit\n" SPOT_OUT="sir-feedface\t$kit\n" census other)"
+if [[ "$out" == "left=[] unasked=[] other=[ec2=$kit; ebs=vol-0feedfacecafe0002; spot=sir-feedface; ]" ]]; then
+  ok "another session's gpu-kit instance, volume and Spot request are reported apart, not as left behind"
+else bad "the gpu-kit run: $out"; fi
+# The session's own leftovers beside it still fail: untagged, unattached or not yet fulfilled.
+out="$(GPUKIT_OUT="$live" EC2_OUT="$kit\t$kit\ni-0aaa\ti-0aaa\n" EBS_OUT="vol-0bbb\tNone\nvol-0ccc\ti-0aaa\n" SPOT_OUT="sir-open\tNone\n" census mixed)"
+if [[ "$out" == "left=[ec2=i-0aaa; ebs=vol-0bbb vol-0ccc; spot=sir-open; ] unasked=[] other=[ec2=$kit; ]" ]]; then
+  ok "an untagged instance, an unattached volume and an unfulfilled Spot request still count as this session's"
+else bad "mixed: $out"; fi
+# A gpu-kit instance past its own deadline, or with no readable one, is an abandoned run and fails the teardown as before.
+for deadline in "$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)" None; do
+  out="$(GPUKIT_OUT="$kit\t$deadline\n" EC2_OUT="$kit\t$kit\n" EBS_OUT="vol-0feedfacecafe0002\t$kit\n" census "past-$deadline")"
+  if [[ "$out" == "left=[ec2=$kit; ebs=vol-0feedfacecafe0002; ] unasked=[] other=[]" ]]; then
+    ok "a gpu-kit instance whose deadline is $deadline is not set aside"
+  else bad "the gpu-kit instance with deadline $deadline: $out"; fi
+done
+# When gpu-kit cannot be listed, nothing is set aside and the teardown is unverified.
+out="$(GPUKIT_RC=254 EC2_OUT="$kit\t$kit\n" census kit-refused)"
+if [[ "$out" == "left=[ec2=$kit; ] unasked=[gpukit(rc=254: UnauthorizedOperation"*"other=[]" ]]; then
+  ok "a gpu-kit query that was refused sets nothing aside and leaves the teardown unasked"
+else bad "the refused gpu-kit query: $out"; fi
+
+# The session's own GPU deadline is set aside only when it is the one schedule found (2026-12-08: no node was bought,
+# and that schedule alone failed the teardown and kept the lease held).
+own=gpu-ttl-gpu-platform-gpu-20261208000000
+echo "$own" >"$work/own-gpu-ttl.txt"
+own_census() {
+  PATH="$work/bin:$PATH" bash -c 'set -euo pipefail; . hack/lib/session-teardown.sh; mkdir -p "$1"; teardown_residue ap-northeast-2 gpu-platform "$1"
+    residue_own_gpu_ttl "$2"; echo "left=[$billing_left] own=[$own_gpu_ttl]"' _ "$work/census-own-$1" "$2"
+}
+out="$(SCHED_OUT="$own" own_census alone "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[] own=[$own]" ]]; then ok "the session's own GPU deadline, alone, is set aside"; else bad "the own deadline alone: $out"; fi
+out="$(SCHED_OUT="$own\tgpu-ttl-gpu-platform-gpu-20261101000000" own_census two "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[schedule=$own gpu-ttl-gpu-platform-gpu-20261101000000; ] own=[]" ]]; then
+  ok "a second schedule beside the session's own keeps both counted"
+else bad "two schedules: $out"; fi
+out="$(SCHED_OUT="gpu-ttl-gpu-platform-gpu-20261101000000" own_census other "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[schedule=gpu-ttl-gpu-platform-gpu-20261101000000; ] own=[]" ]]; then
+  ok "another session's schedule is still counted"
+else bad "another session's schedule: $out"; fi
+out="$(SCHED_OUT="$own" own_census nofile "$work/no-such-file.txt")"
+if [[ "$out" == "left=[schedule=$own; ] own=[]" ]]; then
+  ok "without the session's record of its deadline, the schedule is still counted"
+else bad "no record: $out"; fi
+out="$(EC2_OUT="i-0aaa\ti-0aaa\n" SCHED_OUT="$own" own_census with-ec2 "$work/own-gpu-ttl.txt")"
+if [[ "$out" == "left=[ec2=i-0aaa; ] own=[$own]" ]]; then
+  ok "setting the own deadline aside leaves an instance counted"
+else bad "own deadline beside an instance: $out"; fi
+
+# The foreground teardown sets its own deadline aside after the census and before the verdict is written, deletes it only on
+# a clean census, and counts it again when that is not so or when the delete fails.
+s=hack/eks-gitops-session.sh
+census_at=$(grep -n '^teardown_residue "\$REGION" "\$CLUSTER" "\$EXDIR"$' "$s" | cut -d: -f1)
+own_at=$(grep -n '^residue_own_gpu_ttl "\$GPU_TTL_FILE"$' "$s" | cut -d: -f1)
+verdict_at=$(grep -n 'billing-after-destroy.txt' "$s" | head -1 | cut -d: -f1)
+if [[ -n "$census_at" && -n "$own_at" && -n "$verdict_at" ]] && ((census_at < own_at && own_at < verdict_at)); then
+  ok "the foreground teardown sets its own GPU deadline aside between the census and the verdict"
+else bad "the foreground teardown's own deadline: census=$census_at own=$own_at verdict=$verdict_at"; fi
+block="$(sed -n "${own_at:-1},${verdict_at:-1}p" "$s")"
+if grep -q 'own_gpu_ttl" && -z "${unasked// /}" && -z "${billing_left// /}" ]]; then' <<<"$block" &&
+  grep -q 'aws scheduler delete-schedule --region "\$REGION" --name "\$own_gpu_ttl"' <<<"$block" &&
+  [[ "$(grep -c 'billing_left="${billing_left}schedule=\$own_gpu_ttl; "' <<<"$block")" == 2 ]]; then
+  ok "the own deadline is deleted only on a clean census, and counted again otherwise or when the delete fails"
+else bad "the own deadline's deletion block"; fi
 
 # --- the kill switch's program --------------------------------------------------------------------------------------
 # A stub terraform that hangs until it is killed, or succeeds; its directory's name holds an apostrophe, as a checkout
@@ -75,7 +152,9 @@ cat >"$dir/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 echo "aws $*" >>"$(dirname "$0")/../aws.calls"
 case "$1 $2" in
-  "ec2 describe-instances") printf '%s' "${TTL_RESIDUE_EC2:-}" ;;
+  "ec2 describe-instances") if [[ " $* " == *" Name=tag:purpose,Values=gpu-kit-runner "* ]]; then
+      printf '%b' "${TTL_RESIDUE_GPUKIT:-}"
+    else printf '%b' "${TTL_RESIDUE_EC2:-}"; fi ;;
   "scheduler list-schedules") printf '%s' "${TTL_RESIDUE_SCHEDULE:-}" ;;
   "eks list-clusters") [[ -n "${TTL_RESIDUE_EKS_RC:-}" ]] && { echo "ExpiredTokenException" >&2; exit "$TTL_RESIDUE_EKS_RC"; } ;;
   # The session lease the watchdog reads when its TTL fires: LEASE_STATE is held, gone or unreadable.
@@ -243,6 +322,17 @@ for residue in left unasked clean; do
     bad "the census $residue: deleted=$deleted, $(grep '\[ttl\]' "$dir/kill.log" | tail -1)"
   fi
 done
+# Another session's gpu-kit instance does not hold the watchdog's teardown back, and is written down rather than hidden.
+: >"$dir/kill.log"
+: >"$dir/aws.calls"
+TTL_RESIDUE_GPUKIT="i-0feedfacecafe0001\t$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)\n" TTL_RESIDUE_EC2='i-0feedfacecafe0001\ti-0feedfacecafe0001\n' \
+  TTL_RESIDUE_SCHEDULE="gpu-ttl-gpu-platform-gpu-20261107000000" PATH="$dir/bin:$PATH" bash -c "$(program 30)"
+if grep -q 'force-destroy SUCCEEDED' "$dir/kill.log" &&
+  grep -q "another session's gpu-kit run, not this session's: ec2=i-0feedfacecafe0001;" "$dir/kill.log"; then
+  ok "the watchdog's census sets another session's gpu-kit instance aside and logs it"
+else
+  bad "the gpu-kit instance at the watchdog: $(grep '\[ttl\]' "$dir/kill.log" | tail -2 | tr '\n' ' ')"
+fi
 rm -f "$dir/gpu-ttl-schedule.txt"
 
 # A watchdog armed by an earlier session is found, so the next session refuses to build into the state it would destroy,
@@ -423,6 +513,15 @@ if [[ "$argo_named" == 2 ]]; then
   ok "the Argo root's apply and destroy are both given the session's cluster name and region"
 else
   bad "the Argo root is given the session's cluster name and region in $argo_named of its apply and destroy"
+fi
+
+# What the census sets aside must reach the evidence and the log, or a teardown verified beside a still-billing gpu-kit
+# instance would leave no trace of it.
+if grep -qF 'printf '"'"'%s\n'"'"' "${billing_other:-none}" >"$EXDIR/billing-other-sessions.txt"' hack/eks-gitops-session.sh &&
+  grep -qF 'log "charging but another session'"'"'s gpu-kit run, not this session'"'"'s: $billing_other"' hack/eks-gitops-session.sh; then
+  ok "the session writes and logs what the census set aside"
+else
+  bad "the session does not write or log what the census set aside"
 fi
 
 if ((fails == 0)); then echo "check-session-teardown: all checks passed"; else echo "check-session-teardown: $fails check(s) failed"; exit 1; fi

@@ -200,6 +200,12 @@ func serviceConflicted(d *platformv1.InferenceDeployment) bool {
 // Requests must not bounce between backends in that case, so exactly one is chosen by a deterministic rule (oldest wins, ties break on ascending name) and the duplicate is logged.
 // backendsFor returns every backend serving the model, ordered, head first.
 func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPolicy, model string) ([]*BackendRef, error) {
+	// An empty namespace makes client.InNamespace list every namespace, which would route this tenant to another
+	// tenant's deployment of the same model.
+	// The CRD refuses one, and this refuses it again for objects admitted before that rule.
+	if policy.Spec.TargetNamespace == "" {
+		return nil, ErrNoRoute
+	}
 	var list platformv1.InferenceDeploymentList
 	if err := s.Client.List(ctx, &list,
 		client.InNamespace(policy.Spec.TargetNamespace),

@@ -1,0 +1,162 @@
+2026-12-07T07:38:25.961Z == images
+> Task :compileJava UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :resolveMainClassName UP-TO-DATE
+> Task :bootJar UP-TO-DATE
+
+[Incubating] Problems report is available at: ./services/control-api/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 447ms
+4 actionable tasks: 4 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.0/userguide/configuration_cache_enabling.html
+sha256:ebcc1c06f60065aceb3288d14608dcbc0bd5fda5968b3e7ef14c3759ae6f7e08
+sha256:4627cd70231b3f8142040f42c4d45fe2f482144b4be2bb7d869ac8fbb5c65aa8
+2026-12-07T07:38:27.291Z == cluster cap-trace
+Creating cluster "cap-trace" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-cap-trace"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-cap-trace
+
+Thanks for using kind! 😊
+cap-trace-control-plane
+Image: "gateway:cap-trace" with ID "sha256:ebcc1c06f60065aceb3288d14608dcbc0bd5fda5968b3e7ef14c3759ae6f7e08" not yet present on node "cap-trace-control-plane", loading...
+Image: "control-api:cap-trace" with ID "sha256:4627cd70231b3f8142040f42c4d45fe2f482144b4be2bb7d869ac8fbb5c65aa8" not yet present on node "cap-trace-control-plane", loading...
+2026-12-07T07:38:41.295Z == collector and Jaeger
+namespace/tracing created
+configmap/otel-collector created
+service/jaeger created
+service/otel-collector created
+deployment.apps/jaeger created
+deployment.apps/otel-collector created
+deployment.apps/probe created
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "otel-collector" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "otel-collector" rollout to finish: 0 of 1 updated replicas are available...
+deployment "otel-collector" successfully rolled out
+Waiting for deployment "jaeger" rollout to finish: 0 of 1 updated replicas are available...
+deployment "jaeger" successfully rolled out
+deployment "probe" successfully rolled out
+2026-12-07T07:39:12.593Z == gateway with the usage ledger, tracing on
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+configmap/usage-prices created
+secret/usage-token created
+deployment.apps/gateway image updated
+deployment.apps/gateway patched
+deployment.apps/gateway patched
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+service/gateway-usage created
+2026-12-07T07:39:25.362Z == control API and Postgres, tracing on
+namespace/control-api created
+secret/control-api-db created
+secret/usage-token created
+secret/control-api-config created
+Warning: resource namespaces/control-api is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by kubectl apply. kubectl apply should only be used on resources created declaratively by either kubectl create --save-config or kubectl apply. The missing annotation will be patched automatically.
+namespace/control-api configured
+serviceaccount/control-api created
+role.rbac.authorization.k8s.io/control-api-key-writer created
+rolebinding.rbac.authorization.k8s.io/control-api-key-writer created
+persistentvolumeclaim/postgres created
+deployment.apps/postgres created
+service/postgres created
+deployment.apps/control-api created
+service/control-api created
+Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
+deployment "postgres" successfully rolled out
+Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "control-api" successfully rolled out
+2026-12-07T07:39:59.412Z == a tenant, then one key issue with trace 9497b96019d6b2f915a026665bbcca19
+2026-12-07T07:39:59.773Z == one usage reconciliation with trace ffe23af6600f8cd689728b3a72fe3809
+wget: server returned error: HTTP/1.1 404 Not Found
+command terminated with exit code 1
+trace 9497b96019d6b2f915a026665bbcca19
+http post /api/v1/tenants/{tenant}/keys  [control-api]  183.680ms
+  security filterchain before  [control-api]  0.748ms
+    authenticate usernamepassword  [control-api]  0.176ms
+    authorize request  [control-api]  0.142ms
+  secured request  [control-api]  182.107ms
+    authorize method  [control-api]  0.736ms
+    connection  [control-api]  12.980ms
+    query  [control-api]  0.370ms
+    result-set  [control-api]  0.299ms
+    query  [control-api]  0.839ms
+    query  [control-api]  0.382ms
+    result-set  [control-api]  0.324ms
+    query  [control-api]  0.226ms
+    query  [control-api]  0.314ms
+    result-set  [control-api]  2.479ms
+    connection  [control-api]  1.896ms
+    query  [control-api]  0.200ms
+    result-set  [control-api]  0.105ms
+    query  [control-api]  0.279ms
+    result-set  [control-api]  0.086ms
+    publish key snapshot  [control-api]  157.867ms
+    connection  [control-api]  2.089ms
+    query  [control-api]  1.635ms
+  security filterchain after  [control-api]  0.144ms
+trace ffe23af6600f8cd689728b3a72fe3809
+http get /api/v1/usage/reconciliation  [control-api]  21.011ms
+  security filterchain before  [control-api]  0.693ms
+    authenticate usernamepassword  [control-api]  0.161ms
+    authorize request  [control-api]  0.131ms
+  secured request  [control-api]  19.494ms
+    authorize method  [control-api]  0.515ms
+    connection  [control-api]  1.831ms
+    query  [control-api]  0.533ms
+    result-set  [control-api]  0.817ms
+    GET /usage/records  [control-api]  1.717ms
+      gateway.usage  [gpuaas-gateway]  0.195ms
+    connection  [control-api]  4.062ms
+    query  [control-api]  0.404ms
+    result-set  [control-api]  0.213ms
+    query  [control-api]  0.375ms
+    GET /usage  [control-api]  3.127ms
+      gateway.usage  [gpuaas-gateway]  0.354ms
+    connection  [control-api]  1.678ms
+    query  [control-api]  1.012ms
+    result-set  [control-api]  0.085ms
+    connection  [control-api]  0.865ms
+    query  [control-api]  0.473ms
+    result-set  [control-api]  0.099ms
+  security filterchain after  [control-api]  0.159ms
+2026-12-07T07:40:03.118Z PASS: hack/control-api-tracing-kind-20261207T073825Z/key-trace.json and hack/control-api-tracing-kind-20261207T073825Z/reconcile-trace.json
+2026-12-07T07:40:03.120Z deleting kind cluster cap-trace
+6f401ac99f77494536b4d982d7ae58ec6ef77720f1891dfd8d27f4f8fbb43321

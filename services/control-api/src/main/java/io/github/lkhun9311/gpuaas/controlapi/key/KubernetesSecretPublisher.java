@@ -4,6 +4,8 @@ import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
@@ -31,15 +33,29 @@ public class KubernetesSecretPublisher implements KeySnapshotPublisher {
     private final KubernetesClient client;
     private final String namespace;
     private final String name;
+    private final ObservationRegistry observations;
 
     public KubernetesSecretPublisher(KubernetesClient client, String namespace, String name) {
+        this(client, namespace, name, ObservationRegistry.NOOP);
+    }
+
+    public KubernetesSecretPublisher(KubernetesClient client, String namespace, String name,
+            ObservationRegistry observations) {
         this.client = client;
         this.namespace = namespace;
         this.name = name;
+        this.observations = observations;
     }
 
+    /** Observed as one span, so a key request's trace shows the Secret write and its conflict retries under it. */
     @Override
     public long publish(long version, Map<String, String> entries) {
+        return Observation.createNotStarted("control_api.key_snapshot.publish", observations)
+                .contextualName("publish key snapshot")
+                .observe(() -> publishWithRetries(version, entries));
+    }
+
+    private long publishWithRetries(long version, Map<String, String> entries) {
         KubernetesClientException last = null;
         for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
             try {

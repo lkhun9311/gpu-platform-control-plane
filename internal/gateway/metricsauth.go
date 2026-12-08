@@ -24,6 +24,12 @@ import (
 	"os"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
 
@@ -100,7 +106,31 @@ func (s *Server) requireUsageToken(next http.Handler) http.Handler {
 			http.Error(w, "the usage report needs a bearer token and none is configured", http.StatusServiceUnavailable)
 		})
 	}
-	return requireBearer(digest, next)
+	return requireBearer(digest, s.traceUsage(next))
+}
+
+// traceUsage opens a server span for a usage read that already passed the usage token.
+//
+// The caller's traceparent is the span's parent, unlike on the inference port, because only a holder of the usage token reaches here.
+// That caller is the control API, whose client span of the read then holds this one, so a reconciliation is one trace across both services.
+// It sits behind the token check so that a request without the token never chooses a parent or writes a span.
+func (s *Server) traceUsage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := tracing.Propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := s.tracer().Start(ctx, spanUsage, trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(attribute.String("http.request.method", r.Method), attribute.String("url.path", r.URL.Path)))
+		defer span.End()
+		sw := &spanStatusWriter{ResponseWriter: w}
+		next.ServeHTTP(sw, r.WithContext(ctx))
+		code := sw.code
+		if code == 0 {
+			code = http.StatusOK
+		}
+		span.SetAttributes(attribute.Int("http.response.status_code", code))
+		if code >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, "usage read failed")
+		}
+	})
 }
 
 // requireBearer wraps next so that only a request carrying the configured token reaches it.

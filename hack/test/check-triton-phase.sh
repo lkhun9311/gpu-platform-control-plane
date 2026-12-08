@@ -13,6 +13,8 @@
 #   - an engine or client Pod that takes the Services' link variables
 #   - a readiness wait that keeps waiting on a container that has terminated or a Pod that has failed
 #   - a failed wait that leaves no Pod YAML, describe, events and full log behind
+#   - GPU memory utilization that differs between the servers, or that asks for more than the 18.97 GiB vLLM found free
+#     inside the Triton container on both paid attempts of 2026-12-07
 #
 # WHAT IT DOES NOT ESTABLISH
 #
@@ -135,6 +137,68 @@ OUT="$WORK/capture" bash -c 'mkdir -p "$OUT"; . "$1"; . "$2"; capture_failure vl
 for f in pod.yaml describe.txt events.txt log.txt; do
 	[[ -s "$WORK/capture/round1-vllm-failed/$f" ]] && ok "round1-vllm-failed/$f" || bad "no round1-vllm-failed/$f"
 done
+
+say "both servers ask for the same GPU memory, and it fits what Triton leaves free on an A10G"
+# The paid runs of 2026-12-07 measured 18.97 of 22.3 GiB free inside the Triton container, twice.
+mapfile -t utils < <(grep -oE '"gpu_memory_utilization": [0-9.]+|--gpu-memory-utilization=[0-9.]+' "$SRC" | grep -oE '[0-9.]+$')
+if ((${#utils[@]} != 2)); then
+	bad "expected the setting twice in $SRC, found ${#utils[@]}"
+elif [[ "${utils[0]}" != "${utils[1]}" ]]; then
+	bad "model.json asks for ${utils[0]} and the vLLM flags for ${utils[1]}"
+elif awk -v u="${utils[0]}" 'BEGIN { exit !(u * 22.3 < 18.97) }'; then
+	ok "both ${utils[0]}: $(awk -v u="${utils[0]}" 'BEGIN { printf "%.2f", u * 22.3 }') GiB of the 18.97 GiB free"
+else
+	bad "${utils[0]} asks for $(awk -v u="${utils[0]}" 'BEGIN { printf "%.2f", u * 22.3 }') GiB; Triton leaves 18.97 GiB free"
+fi
+
+say "both engines are removed before a round creates either, so the swap never lands on a card still held"
+# On 2026-12-08 round 2 created vllm on the node round 1's triton still held, and the kubelet failed it at admission.
+loop=$(grep -n '^for round in 1 2; do$' "$SRC" | cut -d: -f1)
+del=$(grep -n 'delete pod vllm triton --ignore-not-found --wait=true' "$SRC" | cut -d: -f1 | head -1)
+first=$(grep -n '^  engine vllm "\$vnode"' "$SRC" | cut -d: -f1)
+if [[ -n "$loop" && -n "$del" && -n "$first" ]] && ((loop < del && del < first)); then
+	ok "inside the round loop, both engines are deleted (line $del) before vllm is created (line $first)"
+else
+	bad "the round loop does not delete both engines before creating one: loop=$loop delete=$del create=$first"
+fi
+if sed -n "${del:-1},${first:-1}p" "$SRC" | grep -q 'stop "round \$round: the previous round'"'"'s engines were not removed"'; then
+	ok "a delete that does not finish stops the round"
+else
+	bad "a delete that does not finish is not a stop"
+fi
+
+say "both servers are measured on /v1/completions, and a result short of every request is a stop"
+# On 2026-12-08 every Triton chat failed with HTTP 500 and its result files were kept as measurements.
+if grep -q -- '--backend openai --base-url' "$SRC" && grep -q -- '--endpoint /v1/completions ' "$SRC" &&
+	! grep -v '^[[:space:]]*#' "$SRC" | grep -q -- 'openai-chat\|/v1/chat/completions'; then
+	ok "the client uses --backend openai on /v1/completions, and nothing sends a chat"
+else
+	bad "the client still sends a chat, or not on /v1/completions"
+fi
+if grep -q '\[\[ "\$done_n" == "\$PROMPTS" \]\] ||' "$SRC" &&
+	grep -A1 '\[\[ "\$done_n" == "\$PROMPTS" \]\] ||' "$SRC" | grep -q 'stop "round \$round: \$target at \$c completed'; then
+	ok "a result whose completed count is not the number sent stops the round"
+else
+	bad "a result with failed requests is not a stop"
+fi
+# The stubs reproduce the failure: the Triton stub refuses list content as the real frontend did, and the client stub
+# counts refused requests instead of crashing, so the guard above has something to catch in the kind rehearsal.
+STUB="$(dirname "$SRC")/triton-stub"
+port=$((20000 + RANDOM % 20000))
+python3 -I "$STUB/engine.py" --port "$port" --refuse-list-content >/dev/null 2>&1 &
+stub_pid=$!
+for _ in $(seq 50); do curl -fs -o /dev/null "http://127.0.0.1:$port/health" && break; sleep 0.1; done
+bench() { python3 -I "$STUB/bench.py" --base-url "http://127.0.0.1:$port" --endpoint "$1" --model m --random-output-len 2 \
+	--num-prompts 4 --max-concurrency 2 --result-dir "$WORK/bench" --result-filename "$2.json" >/dev/null 2>&1; }
+bench /v1/chat/completions chat
+bench /v1/completions completions
+kill "$stub_pid" 2>/dev/null
+chat=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["completed"], d["failed"])' "$WORK/bench/chat.json" 2>&1)
+comp=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["completed"], d["failed"])' "$WORK/bench/completions.json" 2>&1)
+[[ "$chat" == "0 4" ]] && ok "the Triton stub refuses list-content chats, and the client stub records 0 completed, 4 failed" ||
+	bad "list-content chats against the Triton stub: completed failed = $chat"
+[[ "$comp" == "4 0" ]] && ok "completions against the Triton stub: 4 completed, 0 failed" ||
+	bad "completions against the Triton stub: completed failed = $comp"
 
 echo
 if ((failures)); then

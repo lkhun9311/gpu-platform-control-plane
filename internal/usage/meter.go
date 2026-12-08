@@ -44,8 +44,12 @@ type Reading struct {
 	// ContentEvents is how many content events reached the client, set only when Accuracy is estimated.
 	ContentEvents int64
 	Accuracy      string
-	// Incomplete is an event stream that ended without [DONE] and without a finish_reason.
+	// Incomplete is a response that did not reach its end.
+	// For an event stream that is one without [DONE] and without a finish_reason on every choice it carried.
+	// For any other body it is one that never started or does not parse.
 	Incomplete bool
+	// EngineError is set when the engine sent an error object, as the whole body or as an event of a stream.
+	EngineError bool
 }
 
 // engineUsage is the OpenAI usage object as vLLM and SGLang send it.
@@ -62,23 +66,72 @@ func (u *engineUsage) valid() bool {
 		*u.PromptTokens >= 0 && *u.CompletionTokens >= 0 && *u.PromptTokens <= MaxTokens && *u.CompletionTokens <= MaxTokens
 }
 
-// streamChunk is the part of a chat-completion stream chunk the meter reads.
+// streamChunk is the envelope of a chat-completion stream chunk.
+// Each member is decoded on its own, so a malformed one cannot hide the others.
 type streamChunk struct {
-	Choices []struct {
-		Delta struct {
-			Content          *string `json:"content"`
-			ReasoningContent *string `json:"reasoning_content"`
-			// ToolCalls carries generated function arguments, which are output tokens like content.
-			ToolCalls []struct {
-				Function struct {
-					Arguments *string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"delta"`
-		FinishReason *string `json:"finish_reason"`
-	} `json:"choices"`
-	Usage *engineUsage `json:"usage"`
+	Choices json.RawMessage `json:"choices"`
+	Usage   json.RawMessage `json:"usage"`
+	Error   json.RawMessage `json:"error"`
 }
+
+// streamChoice is the part of one choice the meter reads.
+type streamChoice struct {
+	Delta struct {
+		Content          *string `json:"content"`
+		ReasoningContent *string `json:"reasoning_content"`
+		// ToolCalls carries generated function arguments, which are output tokens like content.
+		ToolCalls []struct {
+			Function struct {
+				Arguments *string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	} `json:"delta"`
+	FinishReason *string `json:"finish_reason"`
+	// Index is absent for the single choice some engines send without one, which is choice 0.
+	// It is decoded on its own, so a malformed index loses only the finish marker, not the content.
+	Index json.RawMessage `json:"index"`
+}
+
+// choiceIndex reads the index of a choice that finished, and ok false when it does not name one of the requested choices.
+func (m *Meter) choiceIndex(raw json.RawMessage) (int, bool) {
+	n := m.requested()
+	t := bytes.TrimSpace(raw)
+	// An absent index names choice 0 only when one choice was requested; with more it identifies nothing.
+	if len(t) == 0 {
+		return 0, n == 1
+	}
+	var i int
+	// json.Unmarshal leaves an int untouched for null, so null is refused before it can read as choice 0.
+	if bytes.Equal(t, []byte("null")) || json.Unmarshal(t, &i) != nil || i < 0 || i >= n {
+		return 0, false
+	}
+	return i, true
+}
+
+// isError reports whether an error member is an error object, as OpenAI-compatible engines send one.
+// Absent, null, false or any other non-object value is not an error.
+func isError(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && t[0] == '{'
+}
+
+// parseUsage returns the usage object when it is one the meter can trust, and nil otherwise.
+func parseUsage(raw json.RawMessage) *engineUsage {
+	// Only an object can carry counts, so the null most content chunks send is skipped without a decode.
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || t[0] != '{' {
+		return nil
+	}
+	var u engineUsage
+	if json.Unmarshal(t, &u) != nil || !u.valid() {
+		return nil
+	}
+	return &u
+}
+
+// maxChoices bounds the choices a stream may end by finish_reason alone.
+// A request for more, or for an unknown number, ends only at [DONE], so the meter's set of finished choices stays small.
+const maxChoices = 128
 
 // Meter reads the response bytes that reached the client and finds the tokens they carried.
 //
@@ -91,6 +144,8 @@ type Meter struct {
 
 	body     []byte
 	overflow bool
+	// shape follows the nesting of a JSON body once it is too large to buffer.
+	shape jsonShape
 
 	line      []byte
 	data      []byte
@@ -104,8 +159,42 @@ type Meter struct {
 
 	usage  *engineUsage
 	events int64
-	// ended is set by [DONE] or a finish_reason: the engine said the response was over.
+	// ended is set by [DONE]: the engine said the response was over.
 	ended bool
+	// finished holds the requested choice indices, 0 to want-1, that have had their finish_reason.
+	// An index outside that range never counts, so it cannot stand in for a requested one.
+	finished map[int]bool
+	// want is how many choices the request asked for: 1 until ExpectChoices says otherwise, and -1 when unknown.
+	// A stream without [DONE] ends only when every requested choice has finished, and never when want is unknown or
+	// past maxChoices.
+	want int
+	// wantSet is set once ExpectChoices has been called, so the zero Meter means one choice.
+	wantSet bool
+	// errored is set by an event that carried an error object.
+	errored bool
+}
+
+// ExpectChoices tells the meter how many choices the request asked for (n), so a stream that finished only some of
+// them before it closed is not read as complete.
+// A count the gateway could not read is 0 or less, and then only [DONE] ends the stream.
+func (m *Meter) ExpectChoices(n int) {
+	m.wantSet = true
+	m.want = n
+	if n <= 0 {
+		m.want = -1
+	}
+}
+
+// requested is how many choices a stream may end by finish_reason alone, 0 when only [DONE] may end it.
+func (m *Meter) requested() int {
+	switch {
+	case !m.wantSet:
+		return 1
+	case m.want < 1 || m.want > maxChoices:
+		return 0
+	default:
+		return m.want
+	}
 }
 
 // Write feeds the meter the next bytes that reached the client.
@@ -122,9 +211,13 @@ func (m *Meter) Write(b []byte) {
 	}
 	if !m.sse {
 		if m.overflow {
+			// Past the buffer bound only the nesting is followed, so a body cut inside its outer object is still seen as cut.
+			m.shape.scan(b)
 			return
 		}
 		if len(m.body)+len(b) > maxJSONBody {
+			m.shape.scan(m.body)
+			m.shape.scan(b)
 			m.overflow, m.body = true, nil
 			return
 		}
@@ -161,6 +254,42 @@ func firstNonSpace(b []byte) int {
 	}
 	return -1
 }
+
+// jsonShape follows a JSON text's nesting across writes without keeping it, so a body too large to buffer can still
+// be told whole or cut.
+// It does not validate the text; it only says whether every object, array and string that opened has closed.
+type jsonShape struct {
+	depth    int
+	opened   bool
+	inString bool
+	escaped  bool
+}
+
+func (s *jsonShape) scan(b []byte) {
+	for _, c := range b {
+		switch {
+		case s.inString:
+			switch {
+			case s.escaped:
+				s.escaped = false
+			case c == '\\':
+				s.escaped = true
+			case c == '"':
+				s.inString = false
+			}
+		case c == '"':
+			s.inString = true
+		case c == '{' || c == '[':
+			s.depth++
+			s.opened = true
+		case c == '}' || c == ']':
+			s.depth--
+		}
+	}
+}
+
+// closed reports whether the outermost value opened and every nesting it began has ended.
+func (s *jsonShape) closed() bool { return s.opened && s.depth == 0 && !s.inString }
 
 func (m *Meter) appendLine(b []byte) {
 	if m.lineLimit {
@@ -225,11 +354,36 @@ func (m *Meter) dispatch() {
 		m.ended = true
 		return
 	}
-	var c streamChunk
-	if json.Unmarshal(data, &c) != nil {
-		return
+	// The ordinary chunk decodes in one pass.
+	// Only a chunk that fails it is decoded member by member, so a malformed member loses only itself.
+	var fast struct {
+		Choices []streamChoice  `json:"choices"`
+		Usage   json.RawMessage `json:"usage"`
+		Error   json.RawMessage `json:"error"`
 	}
-	for _, ch := range c.Choices {
+	var choices []streamChoice
+	var usageRaw, errorRaw json.RawMessage
+	if json.Unmarshal(data, &fast) == nil {
+		choices, usageRaw, errorRaw = fast.Choices, fast.Usage, fast.Error
+	} else {
+		var c streamChunk
+		if json.Unmarshal(data, &c) != nil {
+			return
+		}
+		usageRaw, errorRaw = c.Usage, c.Error
+		var raws []json.RawMessage
+		_ = json.Unmarshal(c.Choices, &raws)
+		for _, raw := range raws {
+			var ch streamChoice
+			if json.Unmarshal(raw, &ch) == nil {
+				choices = append(choices, ch)
+			}
+		}
+	}
+	if isError(errorRaw) {
+		m.errored = true
+	}
+	for _, ch := range choices {
 		toolArgs := false
 		for _, tc := range ch.Delta.ToolCalls {
 			toolArgs = toolArgs || nonEmpty(tc.Function.Arguments)
@@ -237,20 +391,32 @@ func (m *Meter) dispatch() {
 		if nonEmpty(ch.Delta.Content) || nonEmpty(ch.Delta.ReasoningContent) || toolArgs {
 			m.events++
 		}
-		if nonEmpty(ch.FinishReason) {
-			m.ended = true
+		if !nonEmpty(ch.FinishReason) {
+			continue
+		}
+		if idx, ok := m.choiceIndex(ch.Index); ok {
+			if m.finished == nil {
+				m.finished = map[int]bool{}
+			}
+			m.finished[idx] = true
 		}
 	}
-	if c.Usage.valid() {
+	if u := parseUsage(usageRaw); u != nil {
 		// Replaced, never added.
 		// vLLM's continuous_usage_stats puts a running total on every chunk, and a final usage chunk restates the
 		// whole request, so adding them would bill the same tokens many times over.
-		u := *c.Usage
-		m.usage = &u
+		m.usage = u
 	}
 }
 
 func nonEmpty(s *string) bool { return s != nil && *s != "" }
+
+// streamEnded reports whether the engine ended the stream: [DONE], or a finish_reason on every requested choice.
+// One choice's finish_reason is not enough with n > 1, because another choice can still be generating.
+func (m *Meter) streamEnded() bool {
+	n := m.requested()
+	return m.ended || (n > 0 && len(m.finished) == n)
+}
 
 // Reading reports what the bytes seen so far establish.
 //
@@ -261,12 +427,13 @@ func nonEmpty(s *string) bool { return s != nil && *s != "" }
 // count of tokens.
 func (m *Meter) Reading() Reading {
 	if m.sse {
-		r := Reading{Incomplete: !m.ended, Accuracy: AccuracyUnknown}
+		ended := m.streamEnded()
+		r := Reading{Incomplete: !ended, EngineError: m.errored, Accuracy: AccuracyUnknown}
 		switch {
 		case m.usage != nil:
 			r.InputTokens, r.OutputTokens = *m.usage.PromptTokens, *m.usage.CompletionTokens
 			r.Accuracy = AccuracyEnginePartial
-			if m.ended {
+			if ended {
 				r.Accuracy = AccuracyEngineFinal
 			}
 		case m.events > 0:
@@ -274,14 +441,28 @@ func (m *Meter) Reading() Reading {
 		}
 		return r
 	}
-	if !m.decided || m.overflow {
-		return Reading{Accuracy: AccuracyUnknown}
+	// A body that never started did not reach its end.
+	if !m.decided {
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
 	}
+	if m.overflow {
+		// Too large to parse: a body whose outer object did not close was cut.
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: !m.shape.closed()}
+	}
+	// A body that is not valid JSON was cut before its object closed.
+	// Both members are raw, so decoding fails only on JSON that is not whole, never on a field of the wrong type.
 	var body struct {
-		Usage *engineUsage `json:"usage"`
+		Usage json.RawMessage `json:"usage"`
+		Error json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal(m.body, &body) != nil || !body.Usage.valid() {
-		return Reading{Accuracy: AccuracyUnknown}
+	if json.Unmarshal(m.body, &body) != nil {
+		return Reading{Accuracy: AccuracyUnknown, Incomplete: true}
 	}
-	return Reading{InputTokens: *body.Usage.PromptTokens, OutputTokens: *body.Usage.CompletionTokens, Accuracy: AccuracyEngineFinal}
+	r := Reading{Accuracy: AccuracyUnknown, EngineError: isError(body.Error)}
+	// The engine's counts are kept beside an error, as the stream path keeps them, so the cost of a failed request
+	// that consumed tokens is not lost.
+	if u := parseUsage(body.Usage); u != nil {
+		r.InputTokens, r.OutputTokens, r.Accuracy = *u.PromptTokens, *u.CompletionTokens, AccuracyEngineFinal
+	}
+	return r
 }
