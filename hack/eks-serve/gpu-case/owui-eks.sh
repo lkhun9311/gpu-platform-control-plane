@@ -99,8 +99,40 @@ EOF
 for e in qwen-a qwen-b; do
   k -n "$NS" patch inferencedeployment "$e" --type merge -p '{"spec":{"routing":{"policy":"PrefixAffinity"}}}' >>"$OUT/owui.log" 2>&1 || stop "policy on $e"
 done
-k -n "$NS" wait --for=condition=Ready pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' --timeout=300s >>"$OUT/owui.log" 2>&1 ||
-  stop "the routing cells' engines are not Ready"
+# The engines are warm only when the routing cells ran; on 2026-12-07 routing stopped under 30 s after creating them, and a
+# 300 s wait ended this phase during their first start.
+# On the run before, that first start took about 685 s from creating the engines to both Ready (09:50:20Z to 10:01:45Z).
+# So the wait allows a first start, up to the routing runner's own 1,500 s, and leaves what follows it when it can:
+# 300 s for Open WebUI, 900 s for the killed engines to come back and the 180 s hold, 1,380 s in all.
+# With fewer than 1,680 s left, the 300 s floor eats into that 1,380 s rather than give up on engines that may be close.
+# DEADLINE already excludes the phases after this one, so a longer wait here takes nothing from them.
+# engine_wait LEFT: seconds to wait for the engines, given LEFT seconds to the deadline.
+engine_wait() {
+  local w=$(($1 - 1380))
+  ((w > 1500)) && w=1500
+  ((w < 300)) && w=300
+  echo "$w"
+}
+ENGINES='app.kubernetes.io/instance in (qwen-a,qwen-b)'
+wait_s=$(engine_wait "$(left)")
+wait_end=$(($(date +%s) + wait_s))
+log "waiting up to ${wait_s}s for the routing cells' engines"
+# `kubectl wait -l` fails at once when no Pod matches yet, so both engines' Pods are waited for first, within the same time.
+while (($(k -n "$NS" get pod -l "$ENGINES" -o name 2>>"$OUT/owui.log" | wc -l) < 2 && $(date +%s) < wait_end)); do
+  sleep 10
+done
+engines_ready() {
+  local rest=$((wait_end - $(date +%s)))
+  ((rest > 0)) || return 1
+  k -n "$NS" wait --for=condition=Ready pod -l "$ENGINES" --timeout="${rest}s" >>"$OUT/owui.log" 2>&1
+}
+if ! engines_ready; then
+  # Each capture keeps its own error, and none may skip the stop.
+  k -n "$NS" get pod -o wide >"$OUT/engines-pods.txt" 2>&1 || true
+  k -n "$NS" describe pod >"$OUT/engines-describe.txt" 2>&1 || true
+  k -n "$NS" get events -o json >"$OUT/engines-events.json" 2>&1 || true
+  stop "the routing cells' engines are not Ready within ${wait_s}s"
+fi
 k -n "$UI_NS" wait --for=condition=Ready pod/open-webui --timeout="$(($(left) > 660 ? 300 : 60))s" >>"$OUT/owui.log" 2>&1 || stop "Open WebUI not Ready"
 k -n "$SYS" port-forward svc/gateway "$GW_PORT:8080" >>"$OUT/owui.log" 2>&1 & PF+=($!)
 k -n "$SYS" port-forward deploy/gateway "$METRICS_PORT:8081" >>"$OUT/owui.log" 2>&1 & PF+=($!)
