@@ -200,6 +200,42 @@ comp=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["
 [[ "$comp" == "4 0" ]] && ok "completions against the Triton stub: 4 completed, 0 failed" ||
 	bad "completions against the Triton stub: completed failed = $comp"
 
+# On 2026-12-08 Triton 26.10 answered the real client's completions 422, for the repetition_penalty vLLM 0.31.0 adds.
+# The stubs cannot show that, so the patch is tested on the real client's function, copied from the paid run's Pod.
+PATCH="$(dirname "$SRC")/bench-client-patch.py"
+FIX=hack/test/triton-phase/vllm-0.31.0-openai-completions.py
+cp "$FIX" "$WORK/erf.py"
+out="$(python3 -I "$PATCH" "$WORK/erf.py" 2>&1)"
+if [[ "$out" == patched:* ]] && ! grep -q '^        "repetition_penalty": 1.0,$' "$WORK/erf.py" && python3 -I -m py_compile "$WORK/erf.py"; then
+	ok "the client's completions function is patched and still compiles"
+else
+	bad "patching the v0.31.0 client: $out"
+fi
+# The patched line itself decides per URL: a request to Triton drops the field, one to vLLM keeps it as sent before.
+line="$(grep -F '"//triton." in api_url' "$WORK/erf.py" | sed -E 's/^ +//; s/,$//')"
+got="$(python3 -I -c 'import sys
+for api_url in ("http://triton.gpu-case-engines.svc:8000/v1/completions", "http://vllm.gpu-case-engines.svc:8000/v1/completions"):
+    print(sorted(eval("{" + sys.argv[1] + "}")))' "$line" 2>&1)"
+[[ "$got" == $'[]\n[\'repetition_penalty\']' ]] && ok "a request to Triton omits repetition_penalty, one to vLLM keeps it" ||
+	bad "the patched payload line per URL: $got"
+out="$(python3 -I "$PATCH" "$WORK/erf.py" 2>&1)"
+[[ "$out" == "already patched:"* ]] && ok "a second patch changes nothing" || bad "a second patch: $out"
+cp "$FIX" "$WORK/twice.py"
+grep '^        "repetition_penalty": 1.0,$' "$FIX" >>"$WORK/twice.py"
+cp "$WORK/twice.py" "$WORK/twice.orig"
+out="$(python3 -I "$PATCH" "$WORK/twice.py" 2>&1)"
+(($? == 1)) && cmp -s "$WORK/twice.py" "$WORK/twice.orig" && grep -q "found it 2 times" <<<"$out" &&
+	ok "a client with the line twice is refused and left unchanged" || bad "a doubled line: $out"
+sed 's/api_url = request_func_input.api_url/url = request_func_input.api_url/' "$FIX" >"$WORK/noname.py"
+out="$(python3 -I "$PATCH" "$WORK/noname.py" 2>&1)"
+(($? == 1)) && grep -q "does not name api_url" <<<"$out" && ok "a client without api_url is refused" || bad "no api_url: $out"
+if grep -q 'exec -i "client-$n" -- python3 - <"$(dirname "$0")/bench-client-patch.py"' "$SRC" &&
+	grep -A1 'bench-client-patch.py" 2>&1)" ||' "$SRC" | grep -q 'stop "round $round: could not patch the client'; then
+	ok "the phase patches each paid client and stops if it cannot"
+else
+	bad "triton.sh does not patch each client, or goes on when the patch fails"
+fi
+
 echo
 if ((failures)); then
 	echo "check-triton-phase: $failures failure(s)" >&2
