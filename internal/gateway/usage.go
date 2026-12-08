@@ -155,6 +155,10 @@ type usageTrace struct {
 	// kept from the caller.
 	strip    bool
 	stripper *usageStripWriter
+	// servedModel is the model name as the caller sent it, which rec.Model holds only up to the bound.
+	// The price is looked up by it, because the engine served that name and the cut one may be priced differently or
+	// not at all.
+	servedModel string
 	// counted is set by Drain when it counted this request lost, under the ledger's lock.
 	counted bool
 }
@@ -200,7 +204,7 @@ func (u *usageTrace) tenant(t string) {
 
 func (u *usageTrace) model(m string) {
 	if u != nil {
-		u.rec.Model = boundID(m)
+		u.rec.Model, u.servedModel = boundID(m), m
 	}
 }
 
@@ -310,7 +314,8 @@ func (u *usageTrace) finish() {
 		reading.Accuracy, reading.InputTokens, reading.OutputTokens, reading.ContentEvents
 	r.Outcome = recordOutcome(r.CutShort, r.Status, reading.EngineError, reading.Incomplete)
 	if r.Accuracy == usage.AccuracyEngineFinal || r.Accuracy == usage.AccuracyEnginePartial {
-		if c, src, ok := u.ledger.Prices.Cost(r.Model, r.InputTokens, r.OutputTokens); ok {
+		// The record keeps the price's source beside the cost, so the cost stays traceable though its model is cut.
+		if c, src, ok := u.ledger.Prices.Cost(u.servedModel, r.InputTokens, r.OutputTokens); ok {
 			r.CostUSD, r.PriceSource = &c, src
 		}
 	}
@@ -349,6 +354,7 @@ const maxHeldEvent = 64 << 10
 type usageStripWriter struct {
 	http.ResponseWriter
 	decided, sse bool
+	wroteHeader  bool
 	held         []byte
 	// passing is set when the current event outgrew maxHeldEvent, so it is written through to its end.
 	passing bool
@@ -358,7 +364,23 @@ type usageStripWriter struct {
 	cr bool
 }
 
+// WriteHeader drops the upstream's Content-Length, because that length counted the usage chunk this writer may take out.
+// Passed on, it would promise the client bytes that never come, and the client would read an unexpected EOF.
+// Without it the server frames the body itself, which costs a response that is not an event stream nothing it needs.
+// An informational 1xx header is not the final one, so it leaves the length to be dropped when the final one is sent.
+func (w *usageStripWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.Header().Del("Content-Length")
+		w.wroteHeader = code >= http.StatusOK
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
 func (w *usageStripWriter) Write(b []byte) (int, error) {
+	// A Write with no WriteHeader before it sends the header implicitly, so the length is dropped here as well.
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
 	if !w.decided {
 		i := bytes.IndexFunc(b, func(r rune) bool { return r != ' ' && r != '\t' && r != '\r' && r != '\n' })
 		if i < 0 {
