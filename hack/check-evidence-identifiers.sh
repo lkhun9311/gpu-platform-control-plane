@@ -18,18 +18,18 @@ set -uo pipefail
 mode="${1:-}"
 case "$mode" in
 --staged)
-	changed() { git diff --cached --name-status --no-renames; }
+	changed() { git diff --cached --name-status --no-renames -z; }
 	read_file() { git show ":$1"; }
 	exists() { git cat-file -e ":$1" 2>/dev/null; }
-	files_under() { git ls-files -- "$1"; }
+	files_under() { git ls-files -z -- "$1"; }
 	;;
 --range)
 	range="${2:?--range needs A...B}"
 	head="${range##*...}"
-	changed() { git diff --name-status --no-renames "$range"; }
+	changed() { git diff --name-status --no-renames -z "$range"; }
 	read_file() { git show "$head:$1"; }
 	exists() { git cat-file -e "$head:$1" 2>/dev/null; }
-	files_under() { git ls-tree -r --name-only "$head" -- "$1"; }
+	files_under() { git ls-tree -r -z --name-only "$head" -- "$1"; }
 	;;
 *)
 	echo "usage: $0 --staged | --range A...B" >&2
@@ -56,7 +56,7 @@ archive_of() {
 # Each kind is one extended regular expression.
 # A private address is not here: it names nothing outside a destroyed VPC, and the archives' analyses need them.
 kinds=(
-	"aws account id|arn:aws:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:|[0-9]{12}\.dkr\.ecr\."
+	"aws account id|arn:aws:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:|[0-9]{12}\.dkr\.ecr\.|\"Account\"[[:space:]]*:[[:space:]]*\"[0-9]{12}\"|s3://[A-Za-z0-9.-]*[0-9]{12}|[Aa]ccount[_ -]?([Ii][Dd])?[=: \"]{1,3}[0-9]{12}([^0-9]|$)"
 	"home directory|/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+"
 	"sso role|AWSReservedSSO_"
 	"ec2 host name|(^|[^A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}([^0-9]|$)"
@@ -65,15 +65,25 @@ kinds=(
 
 # The list is taken before the loop, so a git that cannot produce it stops the check instead of reading as nothing changed.
 # --no-renames turns a move into a deletion and an addition, so a file moved into an archive is read like a new one.
-if ! list="$(changed)"; then
+# Names are read NUL-separated: git quotes a non-ASCII name otherwise, and a quoted name matched no archive and was skipped.
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+if ! changed >"$tmp"; then
 	echo "check-evidence-identifiers: git could not list the changes, so nothing was checked" >&2
 	exit 2
 fi
+statuses=()
+paths=()
+while IFS= read -r -d '' st && IFS= read -r -d '' f; do
+	statuses+=("$st")
+	paths+=("$f")
+done <"$tmp"
 
 failures=0
 declare -A archives=()
-while IFS=$'\t' read -r status f; do
-	[[ -n "$f" ]] || continue
+for i in "${!paths[@]}"; do
+	status="${statuses[$i]}"
+	f="${paths[$i]}"
 	a="$(archive_of "$f")"
 	[[ -n "$a" ]] || continue
 	archives["$a"]=1
@@ -90,15 +100,15 @@ while IFS=$'\t' read -r status f; do
 			failures=$((failures + 1))
 		fi
 	done
-done <<<"$list"
+done
 
 # Every SHA256SUMS inside a touched archive is read, a cell's included, since each is checked on its own on a checkout.
 for a in "${!archives[@]}"; do
-	if ! under="$(files_under "$a")"; then
+	if ! files_under "$a" >"$tmp"; then
 		echo "check-evidence-identifiers: git could not list $a, so its manifests were not checked" >&2
 		exit 2
 	fi
-	while IFS= read -r m; do
+	while IFS= read -r -d '' m; do
 		[[ "$m" == */SHA256SUMS || "$m" == SHA256SUMS ]] || continue
 		d="$(dirname "$m")"
 		while read -r _ p; do
@@ -109,7 +119,7 @@ for a in "${!archives[@]}"; do
 				failures=$((failures + 1))
 			fi
 		done < <(read_file "$m")
-	done <<<"$under"
+	done <"$tmp"
 done
 
 if ((failures)); then

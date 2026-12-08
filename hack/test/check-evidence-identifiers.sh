@@ -42,6 +42,8 @@ ACCT=123456789012
 declare -A cases=(
 	["aws account id, in an ARN"]="arn:aws:eks:ap-northeast-2:$ACCT:cluster/x"
 	["aws account id, in an ECR host"]="$ACCT.dkr.ecr.ap-northeast-2.amazonaws.com/x@sha256:00"
+	["aws account id, in an identity's Account field"]="{\"UserId\": \"x\", \"Account\": \"$ACCT\"}"
+	["aws account id, in an S3 bucket"]="upload: s3://verready-gpu-$ACCT/run/log.txt"
 	["home directory"]="wrote /home/someone/workspace/ex/run.log"
 	["sso role"]="arn:aws:iam::<account>:role/AWSReservedSSO_AdministratorAccess_0000"
 	["ec2 host name"]="node ip-10-0-61-170.ap-northeast-2.compute.internal Ready"
@@ -114,6 +116,13 @@ out="$(cd "$WORK/r" && "$SRC" --range no-such-rev...HEAD 2>&1)"
 rc=$?
 ((rc == 2)) && grep -q 'nothing was checked' <<<"$out" && ok "a range git cannot read stops the check (exit 2)" ||
 	bad "an unreadable range: exit $rc, output: $out"
+
+echo "== a non-ASCII file name is read, not skipped as git quotes it"
+for mode in staged range; do
+	repo
+	out="$(run "$mode" "ev/cell/결과.txt" "wrote /home/someone/x")"
+	(($? == 1)) && grep -q '(home directory)' <<<"$out" && ok "결과.txt ($mode) is read" || bad "a non-ASCII name ($mode) passed: $out"
+done
 
 echo
 if ((failures)); then
