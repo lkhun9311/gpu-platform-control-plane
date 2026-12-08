@@ -32,9 +32,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	kueuev1beta1 "sigs.k8s.io/kueue/apis/kueue/v1beta1"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -423,9 +427,38 @@ func (r *GPUQuotaPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ResourceQuota{}).
 		Owns(&kueuev1beta1.ClusterQueue{}).
 		Owns(&kueuev1beta1.LocalQueue{}).
+		// A namespace that lost its enforcement label must wake its policy, or the guards stay off for it while the policy reads Synced (issue #824).
+		// Only a namespace missing the label passes, so the reconciler's own patch and unrelated label churn enqueue nothing.
+		Watches(&corev1.Namespace{},
+			handler.EnqueueRequestsFromMapFunc(r.mapNamespaceToPolicies),
+			builder.WithPredicates(predicate.NewPredicateFuncs(namespaceNotEnforced))).
 		Named("gpuquotapolicy").
 		// One span per reconcile, so a slow one can be found in a trace (issue #717); off unless the environment turns tracing on.
 		Complete(tracing.Reconciler("gpuquotapolicy", r, nil))
+}
+
+// namespaceNotEnforced reports whether a namespace lacks the label that turns its admission guards on.
+func namespaceNotEnforced(obj client.Object) bool {
+	return obj.GetLabels()[platformv1.QuotaEnforcedLabel] != platformv1.QuotaEnforcedValue
+}
+
+// mapNamespaceToPolicies enqueues every policy whose targetNamespace is the given namespace.
+//
+// Policies are cluster-scoped and few, so filtering a list here is simpler to keep correct than a field index.
+func (r *GPUQuotaPolicyReconciler) mapNamespaceToPolicies(ctx context.Context, obj client.Object) []reconcile.Request {
+	var list platformv1.GPUQuotaPolicyList
+	if err := r.List(ctx, &list); err != nil {
+		// A map function cannot return an error, and dropping it silently would leave the namespace unguarded with nothing saying why.
+		logf.FromContext(ctx).Error(err, "Could not list GPUQuotaPolicies for Namespace event", "namespace", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for i := range list.Items {
+		if list.Items[i].Spec.TargetNamespace == obj.GetName() {
+			reqs = append(reqs, reconcile.Request{Name: list.Items[i].Name})
+		}
+	}
+	return reqs
 }
 
 // ensureNamespaceEnforced stamps the guard's selector label on the policy's target namespace.
@@ -440,8 +473,9 @@ func (r *GPUQuotaPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // cache.
 // Leaving a namespace guarded after its policy is gone costs a refusal message that names a ClusterQueue
 // nobody is using; removing it costs the guarantee.
-// An operator who genuinely wants the namespace unguarded can remove one label by hand, which is the correct
-// amount of friction for that direction.
+// An operator who genuinely wants the namespace unguarded can remove one label by hand once no policy targets
+// it, which is the correct amount of friction for that direction.
+// While a policy still targets it, the Namespace watch puts the label back.
 func (r *GPUQuotaPolicyReconciler) ensureNamespaceEnforced(ctx context.Context, name string) error {
 	var ns corev1.Namespace
 	if err := r.Get(ctx, types.NamespacedName{Name: name}, &ns); err != nil {

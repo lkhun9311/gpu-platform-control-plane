@@ -1,4 +1,4 @@
-15:44:54Z  [session] API endpoint will admit 211.202.99.162/32 only
+15:44:54Z  [session] API endpoint will admit <operator-address>/32 only
 15:44:54Z  [session] the working tree is clean at ddf5ce5c
 15:44:54Z  [session] TRAIN_AZ: pinned to ap-northeast-2a
 15:44:54Z  [session] RESTART_STAGE=retarget: TTL_MINUTES 340 covers its 337, and with the destroy fits the 700-minute credential limit
