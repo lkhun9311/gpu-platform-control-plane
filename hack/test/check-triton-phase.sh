@@ -167,6 +167,39 @@ else
 	bad "a delete that does not finish is not a stop"
 fi
 
+say "both servers are measured on /v1/completions, and a result short of every request is a stop"
+# On 2026-12-08 every Triton chat failed with HTTP 500 and its result files were kept as measurements.
+if grep -q -- '--backend openai --base-url' "$SRC" && grep -q -- '--endpoint /v1/completions ' "$SRC" &&
+	! grep -v '^[[:space:]]*#' "$SRC" | grep -q -- 'openai-chat\|/v1/chat/completions'; then
+	ok "the client uses --backend openai on /v1/completions, and nothing sends a chat"
+else
+	bad "the client still sends a chat, or not on /v1/completions"
+fi
+if grep -q '\[\[ "\$done_n" == "\$PROMPTS" \]\] ||' "$SRC" &&
+	grep -A1 '\[\[ "\$done_n" == "\$PROMPTS" \]\] ||' "$SRC" | grep -q 'stop "round \$round: \$target at \$c completed'; then
+	ok "a result whose completed count is not the number sent stops the round"
+else
+	bad "a result with failed requests is not a stop"
+fi
+# The stubs reproduce the failure: the Triton stub refuses list content as the real frontend did, and the client stub
+# counts refused requests instead of crashing, so the guard above has something to catch in the kind rehearsal.
+STUB="$(dirname "$SRC")/triton-stub"
+port=$((20000 + RANDOM % 20000))
+python3 -I "$STUB/engine.py" --port "$port" --refuse-list-content >/dev/null 2>&1 &
+stub_pid=$!
+for _ in $(seq 50); do curl -fs -o /dev/null "http://127.0.0.1:$port/health" && break; sleep 0.1; done
+bench() { python3 -I "$STUB/bench.py" --base-url "http://127.0.0.1:$port" --endpoint "$1" --model m --random-output-len 2 \
+	--num-prompts 4 --max-concurrency 2 --result-dir "$WORK/bench" --result-filename "$2.json" >/dev/null 2>&1; }
+bench /v1/chat/completions chat
+bench /v1/completions completions
+kill "$stub_pid" 2>/dev/null
+chat=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["completed"], d["failed"])' "$WORK/bench/chat.json" 2>&1)
+comp=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["completed"], d["failed"])' "$WORK/bench/completions.json" 2>&1)
+[[ "$chat" == "0 4" ]] && ok "the Triton stub refuses list-content chats, and the client stub records 0 completed, 4 failed" ||
+	bad "list-content chats against the Triton stub: completed failed = $chat"
+[[ "$comp" == "4 0" ]] && ok "completions against the Triton stub: 4 completed, 0 failed" ||
+	bad "completions against the Triton stub: completed failed = $comp"
+
 echo
 if ((failures)); then
 	echo "check-triton-phase: $failures failure(s)" >&2
