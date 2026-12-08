@@ -118,8 +118,12 @@ scene() {
   put zero "0"
   put igw "igw-0abc"
   put rtb "rtb-0assoc"
-  put spots $'t3.medium\t1\t2\ng5.2xlarge\t4\t2'
-  put spotsmall $'t3.medium\t1\t2'
+  put spots $'t3.medium\tg5.2xlarge'
+  put spotsmall $'t3.medium'
+  # A g5.12xlarge started with one thread per core reports 24 cores and 1 thread, and the quota still charges its 48.
+  put spots12 $'g5.12xlarge'
+  put vcpu8 "8"
+  put vcpu48 "48"
   put owned "slurm-ec2"
   put foreign "someone"
   put nospot ""
@@ -137,6 +141,8 @@ base_rules() {
   rule "ec2 describe-images*--image-ids $GAMI*" gami
   rule "ec2 describe-spot-price-history*" prices
   rule "service-quotas get-service-quota*" quota
+  rule "ec2 describe-instance-types*g5.2xlarge*" vcpu8
+  rule "ec2 describe-instance-types*g5.12xlarge*" vcpu48
   rule "lambda get-function-configuration*" swrole
   rule "lambda get-function*" active
   rule "iam simulate-principal-policy*" allowed
@@ -216,6 +222,9 @@ rule "ec2 describe-spot-price-history*" split; base_rules; refused "no zone with
 scene; put q4 "4.0"; rule "service-quotas get-service-quota*" q4; base_rules; refused "too little Spot quota" "two g5.xlarge need 8"
 scene; put q12 "12.0"; rule "service-quotas get-service-quota*" q12; rule "ec2 describe-instances*instance-lifecycle*" spots; base_rules
 refused "a quota mostly used by another purpose's GPU instance" "two g5.xlarge need 8 and 4 are free"
+# Mutation that turns it red: count CpuOptions cores times threads, which reads this instance as 24.
+scene; put q52 "52.0"; rule "service-quotas get-service-quota*" q52; rule "ec2 describe-instances*instance-lifecycle*" spots12; base_rules
+refused "a GPU instance launched with fewer threads per core, charged its default vCPUs" "two g5.xlarge need 8 and 4 are free"
 scene; put q16 "16.0"; rule "service-quotas get-service-quota*" q16; rule "ec2 describe-instances*instance-lifecycle*" spots; base_rules; void_evidence
 session "a quota with room for both beside another purpose's"
 launched && ok "8 free vCPUs beside another purpose's 8 are enough" || bad "free quota 8: exit $rc, $(tail -2 <<<"$out")"
