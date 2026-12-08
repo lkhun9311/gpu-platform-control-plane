@@ -5,9 +5,10 @@
 # every change is one this repository has already had to stop.
 # govulncheck and the image scan in CI are the gates; this file only proposes the upgrades they would ask for.
 #
-# Every update carries kind/cleanup, which pr-checks requires, and commits as "chore: bump ...".
-# The default "chore(deps):" put a parenthesised scope in the history, which CLAUDE.md forbids.
+# Every version update carries kind/cleanup, since pr-checks requires a kind/* label, and commits as "chore: bump ...".
+# The default "chore(deps):" put a parenthesised scope in the history, which this repository's commit format does not use.
 # Setting labels replaces Dependabot's defaults, so dependencies is listed again.
+# Dependabot reads this file from the default branch, so it takes effect once it reaches main.
 version: 2
 updates:
   - package-ecosystem: gomod
