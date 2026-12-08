@@ -2,7 +2,7 @@
 
 The third paid session of #776, planned in [`../2026-12-04-gpu-case/README.md`](../2026-12-04-gpu-case/README.md), run with `STUDY=gpucase` on two g5.xlarge Spot instances.
 The session's scripts and scorers ran from `dev` at `03d688e9`; Argo synced the cluster's gateway and operator from `main` at `c6f929ae` (`runbook-apply/resolved-revision.txt`).
-This directory is the session's evidence directory as it was written, less the files listed in `NOT-COMMITTED.sha256` (Terraform's log, the three files holding API keys, the TTL watchdog's PID, the harness binary, whose hash `prefix-route-study/benchharness.sha256` also records, and the two `tagged-*-destroy.txt` inventories, which list the whole account's tagged resources rather than this session's).
+This directory is the session's evidence directory as it was written, less the files listed in `NOT-COMMITTED.sha256` (Terraform's log, the three files holding API keys, the TTL watchdog's PID, the harness binary, whose hash `prefix-route-study/benchharness.sha256` also records, and the two `tagged-*-destroy.txt` inventories, which list every resource in the region carrying the project's tag, not only this session's).
 In the committed files, the AWS account ID was replaced with `<account>`, the operator's home directory with `~`, the three node names with `node-a`, `node-b` and `node-c`,
 and the EC2, VPC and KMS resource IDs and the EKS control plane's hostname with numbered placeholders such as `vpc-redacted1`.
 Private (RFC 1918) pod, node and service addresses, Kubernetes UIDs and AWS operation IDs are left as written, and nothing else in the logs was changed.
