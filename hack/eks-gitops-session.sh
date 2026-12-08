@@ -176,6 +176,13 @@ log "API endpoint will admit this machine's address only (/32)"
 SERVE="${SERVE:-}"
 NODEGROUP="${NODEGROUP:-gpu_single}"
 SERVE_INSTANCE_TYPE="${SERVE_INSTANCE_TYPE:-g5.xlarge}"
+# Both types carry one A10G; g5.2xlarge has twice the vCPU and memory.
+# It is allowed because Seoul had no g5.xlarge Spot capacity on 2026-12-08 while g5.2xlarge did.
+# Anything else is refused: the engine's node affinity, the price gate and the hold-cap sizing all assume one A10G.
+case "$SERVE_INSTANCE_TYPE" in
+  g5.xlarge | g5.2xlarge) ;;
+  *) die "SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE is not g5.xlarge or g5.2xlarge, the one-A10G types gpu_single serves on" ;;
+esac
 export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 WAIT_GPU_NODE="${WAIT_GPU_NODE:-900}"
 WAIT_GPU_PLUGIN="${WAIT_GPU_PLUGIN:-600}"
@@ -276,7 +283,9 @@ TF_TRAIN_VARS=""
 # On 2026-12-07 the collector never became Ready and the study stopped before its first cell.
 # A second node of the same type gives it room without changing the type run 3 measured on.
 if [[ "$STUDY" == holdcap ]]; then
-  TF_TRAIN_VARS="-var=cpu_node_count=2"
+  # The card is bought by terraform's gpu_single group, so the type the price gate checked has to reach it too.
+  # Without this a session priced g5.2xlarge would still buy g5.xlarge, the type the variable defaults to.
+  TF_TRAIN_VARS="-var=cpu_node_count=2 -var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
   log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
 fi
 case "$TRAIN" in
