@@ -1,0 +1,10 @@
+{
+  "status": "complete",
+  "scheduled": 485,
+  "recorded": 485,
+  "dispositions": {
+    "completed": 485
+  },
+  "traceChecksum": "2bdd82f10730e9e2d1408add4092ced7a09d51ce493cab5956f877df282f9efe",
+  "rawSha256": "54588cb176583f265242dcbb23f8c85b3e2896d5019aa38e3281158ed9627d86"
+}

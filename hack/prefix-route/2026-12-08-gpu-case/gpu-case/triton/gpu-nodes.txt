@@ -1,0 +1,2 @@
+node-a.ap-northeast-2.compute.internal
+node-b.ap-northeast-2.compute.internal

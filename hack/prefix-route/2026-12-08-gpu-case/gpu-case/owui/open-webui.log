@@ -1,0 +1,1032 @@
+No WEBUI_SECRET_KEY environment variable set, loading from file.
+Generating new WEBUI_SECRET_KEY...
+Loading WEBUI_SECRET_KEY from .webui_secret_key
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 7e5b5dc7342b
+INFO  [alembic.runtime.migration] Running upgrade 7e5b5dc7342b -> ca81bd47c050, Add config table.
+INFO  [alembic.runtime.migration] Running upgrade ca81bd47c050 -> c0fbf31ca0db, Update file table
+INFO  [alembic.runtime.migration] Running upgrade c0fbf31ca0db -> 6a39f3d8e55c, Add knowledge table
+Creating knowledge table
+Migrating data from document table to knowledge table
+INFO  [alembic.runtime.migration] Running upgrade 6a39f3d8e55c -> 242a2047eae0, Update chat table
+Converting 'chat' column to JSON
+Renaming 'chat' column to 'old_chat'
+Adding new 'chat' column of type JSON
+Dropping 'old_chat' column
+INFO  [alembic.runtime.migration] Running upgrade 242a2047eae0 -> 1af9b942657b, Migrate tags
+INFO  [alembic.runtime.migration] Running upgrade 1af9b942657b -> 3ab32c4b8f59, Update tags
+Primary Key: {'constrained_columns': ['id'], 'name': None}
+Unique Constraints: [{'name': 'uq_id_user_id', 'column_names': ['id', 'user_id']}]
+Indexes: []
+Creating new primary key with 'id' and 'user_id'.
+Dropping unique constraint: uq_id_user_id
+/usr/local/lib/python3.12/contextlib.py:144: SAWarning: Table '_alembic_tmp_tag' specifies columns 'id' as primary_key=True, not matching locally specified columns 'id', 'user_id'; setting the current primary key columns to 'id', 'user_id'. This warning may become an exception in a future release
+  next(self.gen)
+INFO  [alembic.runtime.migration] Running upgrade 3ab32c4b8f59 -> c69f45358db4, Add folder table
+INFO  [alembic.runtime.migration] Running upgrade c69f45358db4 -> c29facfe716b, Update file table path
+INFO  [alembic.runtime.migration] Running upgrade c29facfe716b -> af906e964978, Add feedback table
+INFO  [alembic.runtime.migration] Running upgrade af906e964978 -> 4ace53fd72c8, Update folder table and change DateTime to BigInteger for timestamp fields
+INFO  [alembic.runtime.migration] Running upgrade 4ace53fd72c8 -> 922e7a387820, Add group table
+INFO  [alembic.runtime.migration] Running upgrade 922e7a387820 -> 57c599a3cb57, Add channel table
+INFO  [alembic.runtime.migration] Running upgrade 57c599a3cb57 -> 7826ab40b532, Update file table
+INFO  [alembic.runtime.migration] Running upgrade 7826ab40b532 -> 3781e22d8b01, Update message & channel tables
+INFO  [alembic.runtime.migration] Running upgrade 3781e22d8b01 -> 9f0c9cd09105, Add note table
+INFO  [alembic.runtime.migration] Running upgrade 9f0c9cd09105 -> d31026856c01, Update folder table data
+INFO  [alembic.runtime.migration] Running upgrade d31026856c01 -> 018012973d35, Add indexes
+INFO  [alembic.runtime.migration] Running upgrade 018012973d35 -> 3af16a1c9fb6, update user table
+INFO  [alembic.runtime.migration] Running upgrade 3af16a1c9fb6 -> 38d63c18f30f, Add oauth_session table
+INFO  [alembic.runtime.migration] Running upgrade 38d63c18f30f -> a5c220713937, Add reply_to_id column to message
+INFO  [alembic.runtime.migration] Running upgrade a5c220713937 -> 37f288994c47, add_group_member_table
+[]
+INFO  [alembic.runtime.migration] Running upgrade 37f288994c47 -> 2f1211949ecc, Update messages and channel member table
+INFO  [alembic.runtime.migration] Running upgrade 2f1211949ecc -> b10670c03dd5, Update user table
+INFO  [alembic.runtime.migration] Running upgrade b10670c03dd5 -> 90ef40d4714e, Update channel and channel members table
+INFO  [alembic.runtime.migration] Running upgrade 90ef40d4714e -> 3e0e00844bb0, Add knowledge_file table
+INFO  [alembic.runtime.migration] Running upgrade 3e0e00844bb0 -> 6283dc0e4d8d, Add channel file table
+INFO  [alembic.runtime.migration] Running upgrade 6283dc0e4d8d -> 81cc2ce44d79, Update channel file and knowledge table
+INFO  [alembic.runtime.migration] Running upgrade 81cc2ce44d79 -> c440947495f3, Add chat_file table
+INFO  [alembic.runtime.migration] Running upgrade c440947495f3 -> 374d2f66af06, Add prompt history table
+INFO  [alembic.runtime.migration] Running upgrade 374d2f66af06 -> 8452d01d26d7, Add chat_message table
+INFO  [alembic.runtime.migration] Running upgrade 8452d01d26d7 -> f1e2d3c4b5a6, Add access_grant table
+INFO  [alembic.runtime.migration] Running upgrade f1e2d3c4b5a6 -> a1b2c3d4e5f6, Add skill table
+INFO  [alembic.runtime.migration] Running upgrade a1b2c3d4e5f6 -> b2c3d4e5f6a7, add scim column to user table
+INFO  [alembic.runtime.migration] Running upgrade b2c3d4e5f6a7 -> a3dd5bedd151, Add tasks and summary columns to chat table
+INFO  [alembic.runtime.migration] Running upgrade a3dd5bedd151 -> d4e5f6a7b8c9, add automation tables
+INFO  [alembic.runtime.migration] Running upgrade d4e5f6a7b8c9 -> b7c8d9e0f1a2, add last_read_at to chat
+INFO  [alembic.runtime.migration] Running upgrade b7c8d9e0f1a2 -> e1f2a3b4c5d6, Add is_pinned to note table
+INFO  [alembic.runtime.migration] Running upgrade e1f2a3b4c5d6 -> c1d2e3f4a5b6, Add shared_chat table and migrate existing shares
+INFO  [alembic.runtime.migration] Running upgrade c1d2e3f4a5b6 -> 56359461a091, add calendar tables
+INFO  [alembic.runtime.migration] Running upgrade 56359461a091 -> 4de81c2a3af1, add pinned_note table
+INFO  [alembic.runtime.migration] Running upgrade 4de81c2a3af1 -> a0b1c2d3e4f5, Add memory user_id index
+INFO  [alembic.runtime.migration] Running upgrade a0b1c2d3e4f5 -> 3c9b0ca343fd, add knowledge_directory table
+INFO  [alembic.runtime.migration] Running upgrade 3c9b0ca343fd -> 461111b60977, add missing primary keys to legacy peewee tables
+INFO  [alembic.runtime.migration] Running upgrade 461111b60977 -> 3ff2c63645b8, reshape config to per key rows
+INFO  [alembic.runtime.migration] Running upgrade 3ff2c63645b8 -> 4c5ce3d2f27f, add context summary to chat message
+INFO  [alembic.runtime.migration] Running upgrade 4c5ce3d2f27f -> 7b3f2a9c1d4e, add memory type
+INFO  [alembic.runtime.migration] Running upgrade 7b3f2a9c1d4e -> 42e2978c7933, add memory path and meta
+INFO  [alembic.runtime.migration] Running upgrade 42e2978c7933 -> 856c5b02fb54, add chat message meta
+INFO  [alembic.runtime.migration] Running upgrade 856c5b02fb54 -> 9a1b2c3d4e5f, add current_message_id to chat
+INFO  [alembic.runtime.migration] Running upgrade 9a1b2c3d4e5f -> c49178636c78, add chat variables
+INFO  [alembic.runtime.migration] Running upgrade c49178636c78 -> b0018471bbbe, add user variables
+INFO  [alembic.runtime.migration] Running upgrade b0018471bbbe -> 55f1302ac17c, Add memory (id, user_id) covering index
+INFO  [alembic.runtime.migration] Running upgrade 55f1302ac17c -> 959eaac8f909, add automation folder id
+INFO  [alembic.runtime.migration] Running upgrade 959eaac8f909 -> f0bd01a18a3d, add unique normalized user email index
+INFO  [alembic.runtime.migration] Running upgrade f0bd01a18a3d -> 1ce6ade7d93b, Add group_member user_id index
+INFO  [alembic.runtime.migration] Running upgrade 1ce6ade7d93b -> 6d09d1bf1f23, repair double encoded user oauth
+INFO  [alembic.runtime.migration] Running upgrade 6d09d1bf1f23 -> d4c1a8e37b62, add chat timer_at and chat list, unread and timer indexes
+INFO  [alembic.runtime.migration] Running upgrade d4c1a8e37b62 -> a7d3e9f2b641, add MFA state and account session stamps
+INFO  [alembic.runtime.migration] Running upgrade a7d3e9f2b641 -> b8e4f0a3c752, Add single-parent group hierarchy.
+INFO  [alembic.runtime.migration] Running upgrade b8e4f0a3c752 -> d6a8c3f912ab, Add immutable multi-file skill snapshots, preserving existing instruction bytes.
+INFO  [alembic.runtime.migration] Running upgrade d6a8c3f912ab -> e7b9d4a023bc, Add model configuration history and initialize Production versions.
+INFO  [alembic.runtime.migration] Running upgrade e7b9d4a023bc -> f8c0e5b134cd, Add Tool and Function history without executing or rewriting plugin source.
+INFO  [alembic.runtime.migration] Running upgrade f8c0e5b134cd -> b8f2c6d91a04, Add a PostgreSQL index for pending knowledge files.
+INFO  [alembic.runtime.migration] Running upgrade b8f2c6d91a04 -> c92da83b017f, Add apps.
+INFO  [alembic.runtime.migration] Running upgrade c92da83b017f -> 0bd252b206fb, add missing auth rows
+INFO  [alembic.runtime.migration] Running upgrade 0bd252b206fb -> c41f8d9e2a10, Add resource comments and reactions.
+INFO  [alembic.runtime.migration] Running upgrade c41f8d9e2a10 -> 6f8c2a91d4e7, Add a persistent enabled state to tools.
+INFO  [alembic.runtime.migration] Running upgrade 6f8c2a91d4e7 -> e42c8f710a36, Add persistent general inbox notifications.
+INFO  [alembic.runtime.migration] Running upgrade e42c8f710a36 -> 8bc7e5a902d1, Add renewable authentication sessions.
+INFO  [alembic.runtime.migration] Running upgrade 8bc7e5a902d1 -> 6a23bd107e54, Add private per-user chat working views.
+INFO  [alembic.runtime.migration] Running upgrade 6a23bd107e54 -> 9f6c2a8d1b43, Add indexes for channel message and reaction lookups.
+WARNI [open_webui.env] 
+
+WARNING: CORS_ALLOW_ORIGIN IS SET TO '*' - NOT RECOMMENDED FOR PRODUCTION DEPLOYMENTS.
+
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:300: SyntaxWarning: invalid escape sequence '\('
+  m = re.match('([su]([0-9]{1,2})p?) \(([0-9]{1,2}) bit\)$', token)
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:301: SyntaxWarning: invalid escape sequence '\('
+  m2 = re.match('([su]([0-9]{1,2})p?)( \(default\))?$', token)
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:310: SyntaxWarning: invalid escape sequence '\('
+  elif re.match('(flt)p?( \(default\))?$', token):
+/usr/local/lib/python3.12/site-packages/pydub/utils.py:314: SyntaxWarning: invalid escape sequence '\('
+  elif re.match('(dbl)p?( \(default\))?$', token):
+/usr/local/lib/python3.12/site-packages/google/auth/transport/grpc.py:43: FutureWarning: grpcio < 1.83.0 does not support Post-Quantum Cryptography (PQC). Support for non-PQC environments is deprecated. In April 2027, google-auth will raise its minimum requirements to enforce grpcio >= 1.83.0. For more details on Google Cloud's post-quantum security migration, visit: https://cloud.google.com/security/resources/post-quantum-cryptography
+  warnings.warn(
+
+ ██████╗ ██████╗ ███████╗███╗   ██╗    ██╗    ██╗███████╗██████╗ ██╗   ██╗██╗
+██╔═══██╗██╔══██╗██╔════╝████╗  ██║    ██║    ██║██╔════╝██╔══██╗██║   ██║██║
+██║   ██║██████╔╝█████╗  ██╔██╗ ██║    ██║ █╗ ██║█████╗  ██████╔╝██║   ██║██║
+██║   ██║██╔═══╝ ██╔══╝  ██║╚██╗██║    ██║███╗██║██╔══╝  ██╔══██╗██║   ██║██║
+╚██████╔╝██║     ███████╗██║ ╚████║    ╚███╔███╔╝███████╗██████╔╝╚██████╔╝██║
+ ╚═════╝ ╚═╝     ╚══════╝╚═╝  ╚═══╝     ╚══╝╚══╝ ╚══════╝╚═════╝  ╚═════╝ ╚═╝
+
+
+v0.13.4 - building the best AI user interface.
+Commit: 0666e59d26a4d056e0bacee41742486badd71cf8
+https://github.com/open-webui/open-webui
+
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-08 02:06:29.966 | INFO     | open_webui.utils.logger:start_logger:225 - GLOBAL_LOG_LEVEL: INFO
+2026-12-08 02:06:30.741 | INFO     | open_webui.models.config:seed_defaults:274 - Seeded 406 new config defaults
+2026-12-08 02:06:30.979 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/revision/main "HTTP/1.1 200 OK"
+2026-12-08 02:06:31.186 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41?recursive=true&expand=false "HTTP/1.1 200 OK"
+2026-12-08 02:06:31.393 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model.onnx "HTTP/1.1 302 Found"
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+2026-12-08 02:06:31.395 | WARNING  | huggingface_hub.utils._http:_warn_on_warning_headers:993 - Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+2026-12-08 02:06:31.413 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O1.onnx "HTTP/1.1 302 Found"
+2026-12-08 02:06:31.423 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/data_config.json "HTTP/1.1 307 Temporary Redirect"
+2026-12-08 02:06:31.428 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/.gitattributes "HTTP/1.1 307 Temporary Redirect"
+2026-12-08 02:06:31.431 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/data_config.json?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fdata_config.json=&etag=%222e85f0eac205cf444bdf97ede4935603ca6a0416%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:31.434 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O2.onnx "HTTP/1.1 302 Found"
+2026-12-08 02:06:31.436 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/.gitattributes?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2F.gitattributes=&etag=%222bf99854609538f90af03c921c41a0cbde670b2f%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:31.438 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/onnx/model_O3.onnx "HTTP/1.1 302 Found"
+2026-12-08 02:06:31.438 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/data_config.json?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fdata_config.json=&etag=%222e85f0eac205cf444bdf97ede4935603ca6a0416%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:31.459 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/models/sentence-transformers/all-MiniLM-L6-v2/xet-read-token/1110a243fdf4706b3f48f1d95db1a4f5529b4d41 "HTTP/1.1 200 OK"
+2026-12-08 02:06:31.466 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/.gitattributes?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2F.gitattributes=&etag=%222bf99854609538f90af03c921c41a0cbde670b2f%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:41.049 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino/openvino_model.xml "HTTP/1.1 307 Temporary Redirect"
+2026-12-08 02:06:41.056 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model.xml=&etag=%225d24a16700f0198908929370f59330fb8d486b1b%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:41.068 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model.xml=&etag=%225d24a16700f0198908929370f59330fb8d486b1b%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:41.099 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino/openvino_model_qint8_quantized.xml "HTTP/1.1 307 Temporary Redirect"
+2026-12-08 02:06:41.129 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model_qint8_quantized.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model_qint8_quantized.xml=&etag=%227152d195a075cf3f3dc3c3d6308d845f88e0117f%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:41.138 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/openvino%2Fopenvino_model_qint8_quantized.xml?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Fopenvino%2Fopenvino_model_qint8_quantized.xml=&etag=%227152d195a075cf3f3dc3c3d6308d845f88e0117f%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:43.445 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/train_script.py "HTTP/1.1 307 Temporary Redirect"
+2026-12-08 02:06:43.464 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/train_script.py?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Ftrain_script.py=&etag=%2282b47b6277499b8f17d139d0c651a6f961c06124%22 "HTTP/1.1 200 OK"
+2026-12-08 02:06:43.478 | INFO     | httpx._client:_send_single_request:1025 - HTTP Request: GET https://huggingface.co/api/resolve-cache/models/sentence-transformers/all-MiniLM-L6-v2/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/train_script.py?%2Fsentence-transformers%2Fall-MiniLM-L6-v2%2Fresolve%2F1110a243fdf4706b3f48f1d95db1a4f5529b4d41%2Ftrain_script.py=&etag=%2282b47b6277499b8f17d139d0c651a6f961c06124%22 "HTTP/1.1 200 OK"
+Fetching 30 files:  23%|██▎       | 7/30 [00:00<00:00, 26.87it/s]Fetching 30 files:  33%|███▎      | 10/30 [00:09<00:22,  1.15s/it]Fetching 30 files:  40%|████      | 12/30 [00:09<00:16,  1.10it/s]Fetching 30 files:  47%|████▋     | 14/30 [00:09<00:11,  1.45it/s]Fetching 30 files:  53%|█████▎    | 16/30 [00:11<00:10,  1.36it/s]Fetching 30 files:  63%|██████▎   | 19/30 [00:12<00:05,  1.93it/s]Fetching 30 files:  73%|███████▎  | 22/30 [00:12<00:02,  2.76it/s]Fetching 30 files:  83%|████████▎ | 25/30 [00:13<00:01,  3.07it/s]Fetching 30 files:  87%|████████▋ | 26/30 [00:13<00:01,  3.18it/s]Fetching 30 files:  90%|█████████ | 27/30 [00:13<00:00,  3.56it/s]Fetching 30 files:  93%|█████████▎| 28/30 [00:13<00:00,  3.20it/s]Fetching 30 files:  97%|█████████▋| 29/30 [00:14<00:00,  2.73it/s]Fetching 30 files: 100%|██████████| 30/30 [00:15<00:00,  2.05it/s]Fetching 30 files: 100%|██████████| 30/30 [00:15<00:00,  1.96it/s]
+2026-12-08 02:06:46.499 | INFO     | sentence_transformers.base.model:_load_modules:992 - Loading SentenceTransformer model from /app/backend/data/cache/embedding/models/models--sentence-transformers--all-MiniLM-L6-v2/snapshots/1110a243fdf4706b3f48f1d95db1a4f5529b4d41.
+Loading weights:   0%|          | 0/103 [00:00<?, ?it/s]Loading weights:  45%|████▍     | 46/103 [00:00<00:00, 452.41it/s]Loading weights: 100%|██████████| 103/103 [00:00<00:00, 557.70it/s]
+[1mBertModel LOAD REPORT[0m from: /app/backend/data/cache/embedding/models/models--sentence-transformers--all-MiniLM-L6-v2/snapshots/1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+Key                     | Status     |  | 
+------------------------+------------+--+-
+embeddings.position_ids | UNEXPECTED |  | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+2026-12-08 02:06:47.082 | INFO     | open_webui.main:lifespan:427 - Installing external dependencies of functions and tools...
+2026-12-08 02:06:47.119 | INFO     | open_webui.utils.plugin:install_frontmatter_requirements:460 - No requirements found in frontmatter.
+2026-12-08 02:06:47.131 | INFO     | open_webui.utils.automations:scheduler_worker_loop:80 - Scheduler worker started (timer poll interval: 1s, scheduler poll interval: 10s)
+2026-12-08 03:45:45.540 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47284 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:45:45.894 | INFO     | open_webui.models.auths:insert_new_auth:300 - insert_new_auth
+2026-12-08 03:45:45.916 | INFO     | open_webui.models.auths:authenticate_user:336 - authenticate_user: admin@localhost
+2026-12-08 03:45:46.247 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47298 - "POST /api/v1/auths/signin HTTP/1.1" 200
+2026-12-08 03:45:46.358 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47320 - "GET /openai/config HTTP/1.1" 200
+2026-12-08 03:45:46.402 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47336 - "POST /openai/config/update HTTP/1.1" 200
+2026-12-08 03:45:46.454 | INFO     | open_webui.utils.plugin:install_frontmatter_requirements:460 - No requirements found in frontmatter.
+2026-12-08 03:45:46.458 | INFO     | open_webui.utils.plugin:load_function_module_by_id:292 - Loaded module: function_gateway_diagnostics_61b9e47284884e0d8093bdfb174fe7c4
+2026-12-08 03:45:46.466 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47340 - "POST /api/v1/functions/create HTTP/1.1" 200
+2026-12-08 03:45:46.513 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47346 - "POST /api/v1/functions/id/gateway_diagnostics/toggle HTTP/1.1" 200
+2026-12-08 03:45:46.553 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47348 - "POST /api/v1/functions/id/gateway_diagnostics/toggle/global HTTP/1.1" 200
+2026-12-08 03:45:46.614 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47356 - "POST /api/v1/functions/id/gateway_diagnostics/valves/update HTTP/1.1" 200
+2026-12-08 03:45:46.658 | INFO     | open_webui.utils.plugin:install_frontmatter_requirements:460 - No requirements found in frontmatter.
+2026-12-08 03:45:46.660 | INFO     | open_webui.utils.plugin:load_function_module_by_id:292 - Loaded module: function_view_trace_93f02e8500644f28b8e57e34a71c4ba1
+2026-12-08 03:45:46.664 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47368 - "POST /api/v1/functions/create HTTP/1.1" 200
+2026-12-08 03:45:46.708 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47398 - "POST /api/v1/functions/id/view_trace/toggle HTTP/1.1" 200
+2026-12-08 03:45:46.748 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47402 - "POST /api/v1/functions/id/view_trace/toggle/global HTTP/1.1" 200
+2026-12-08 03:45:46.789 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47416 - "POST /api/v1/functions/id/view_trace/valves/update HTTP/1.1" 200
+2026-12-08 03:45:46.829 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-08 03:45:46.845 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47428 - "GET /api/models HTTP/1.1" 200
+2026-12-08 03:45:46.955 | INFO     | open_webui.utils.session_pool:get_session:77 - Created shared aiohttp session pool (limit=unlimited, per_host=unlimited, dns_ttl=300)
+2026-12-08 03:45:47.800 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47442 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:47.842 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51658 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:47.894 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51668 - "GET /api/v1/chats/95e10501-a5da-46f7-b396-b8e2e45b0273 HTTP/1.1" 200
+2026-12-08 03:45:48.365 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51676 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:48.404 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51680 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:48.442 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51686 - "GET /api/v1/chats/1e789582-4ab1-4bd7-8705-8b63aca1189b HTTP/1.1" 200
+2026-12-08 03:45:48.900 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51694 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:48.939 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51728 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:48.980 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51742 - "GET /api/v1/chats/1e789582-4ab1-4bd7-8705-8b63aca1189b HTTP/1.1" 200
+2026-12-08 03:45:49.018 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51748 - "GET /api/v1/chats/da322faf-699b-4d3d-a8af-8f29104b8855 HTTP/1.1" 200
+2026-12-08 03:45:49.440 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51770 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:49.487 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51784 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:49.525 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51788 - "GET /api/v1/chats/7db21530-3a2f-4c64-aa66-91f88ac0eea2 HTTP/1.1" 200
+2026-12-08 03:45:49.894 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51824 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:49.930 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51848 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:49.971 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51862 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:45:50.009 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51866 - "GET /api/v1/chats/7db21530-3a2f-4c64-aa66-91f88ac0eea2 HTTP/1.1" 200
+2026-12-08 03:45:50.050 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51868 - "GET /api/v1/chats/d29bd20c-51d0-4cbf-a99f-3eb39de95347 HTTP/1.1" 200
+2026-12-08 03:45:50.318 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51884 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:50.355 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51886 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:50.394 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51892 - "GET /api/v1/chats/8cb2587d-e535-4629-971c-61c09afc2c5a HTTP/1.1" 200
+2026-12-08 03:45:50.483 | WARNING  | open_webui.events:publish_model_provider_request_failed:1323 - Upstream openai-compatible request failed: HTTP 429 (rate_limited) url=http://gateway.gpu-platform-control-plane-system.svc:8080/v1 model=Qwen/Qwen2.5-3B-Instruct code=rate_limited message=Too Many Requests
+2026-12-08 03:45:50.483 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Too Many Requests
+2026-12-08 03:45:50.510 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51908 - "POST /api/chat/completions HTTP/1.1" 429
+2026-12-08 03:45:50.549 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51818 - "POST /api/chat/completions HTTP/1.1" 200
+2026-12-08 03:45:50.645 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51932 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:50.684 | WARNING  | open_webui.events:publish_model_provider_request_failed:1323 - Upstream openai-compatible request failed: HTTP 429 (rate_limited) url=http://gateway.gpu-platform-control-plane-system.svc:8080/v1 model=Qwen/Qwen2.5-3B-Instruct code=rate_limited message=Too Many Requests
+2026-12-08 03:45:50.684 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Too Many Requests
+2026-12-08 03:45:50.705 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51958 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:45:50.717 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51922 - "POST /api/chat/completions HTTP/1.1" 429
+2026-12-08 03:45:50.743 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51960 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:45:50.787 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51964 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:45:54.275 | WARNING  | open_webui.events:publish_model_provider_request_failed:1323 - Upstream openai-compatible request failed: HTTP 401 (authentication_failed) url=http://gateway.gpu-platform-control-plane-system.svc:8080/v1 model=Qwen/Qwen2.5-3B-Instruct code=unauthorized message=Unauthorized
+2026-12-08 03:45:54.276 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Unauthorized
+2026-12-08 03:45:54.292 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:52018 - "POST /api/chat/completions HTTP/1.1" 401
+2026-12-08 03:45:57.816 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56858 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:57.863 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56870 - "GET /api/v1/chats/d5ee52c3-4506-4e09-803e-f245dc39a46b HTTP/1.1" 200
+2026-12-08 03:45:57.905 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56872 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:45:57.944 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56876 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:45:57.984 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56878 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:45:58.025 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56880 - "GET /api/v1/chats/8cb2587d-e535-4629-971c-61c09afc2c5a HTTP/1.1" 200
+2026-12-08 03:45:58.316 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56886 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:58.356 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56894 - "GET /api/v1/chats/4f010fba-731b-4a15-8ee4-3b9f9e68ef7f HTTP/1.1" 200
+2026-12-08 03:45:58.398 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56904 - "GET /api/v1/chats/d5ee52c3-4506-4e09-803e-f245dc39a46b HTTP/1.1" 200
+2026-12-08 03:45:58.438 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56908 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:45:58.481 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56916 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:45:58.521 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56930 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:45:58.833 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56960 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:58.872 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56970 - "GET /api/v1/chats/4f010fba-731b-4a15-8ee4-3b9f9e68ef7f HTTP/1.1" 200
+2026-12-08 03:45:58.913 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56974 - "GET /api/v1/chats/d5ee52c3-4506-4e09-803e-f245dc39a46b HTTP/1.1" 200
+2026-12-08 03:45:58.954 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56978 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:45:58.993 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56994 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:45:59.038 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57008 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:45:59.324 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57014 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:59.365 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57020 - "GET /api/v1/chats/4f010fba-731b-4a15-8ee4-3b9f9e68ef7f HTTP/1.1" 200
+2026-12-08 03:45:59.405 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57030 - "GET /api/v1/chats/d5ee52c3-4506-4e09-803e-f245dc39a46b HTTP/1.1" 200
+2026-12-08 03:45:59.443 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57042 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:45:59.482 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57052 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:45:59.526 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57064 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:45:59.815 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57100 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:45:59.855 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57102 - "GET /api/v1/chats/4f010fba-731b-4a15-8ee4-3b9f9e68ef7f HTTP/1.1" 200
+2026-12-08 03:45:59.896 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57116 - "GET /api/v1/chats/d5ee52c3-4506-4e09-803e-f245dc39a46b HTTP/1.1" 200
+2026-12-08 03:45:59.937 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57124 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:45:59.976 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57136 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:46:00.016 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57146 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:46:00.304 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57156 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:46:00.342 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57162 - "GET /api/v1/chats/4f010fba-731b-4a15-8ee4-3b9f9e68ef7f HTTP/1.1" 200
+2026-12-08 03:46:00.384 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57178 - "GET /api/v1/chats/d5ee52c3-4506-4e09-803e-f245dc39a46b HTTP/1.1" 200
+2026-12-08 03:46:00.424 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57188 - "GET /api/v1/chats/4ba5ba88-d636-4f7a-a1a1-16ae99de4cd1 HTTP/1.1" 200
+2026-12-08 03:46:00.479 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57204 - "GET /api/v1/chats/4bee299c-8653-44ea-91c6-6b2e3951b1ee HTTP/1.1" 200
+2026-12-08 03:46:00.543 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:57210 - "GET /api/v1/chats/7051afdf-f15c-41b8-a7b8-9ed37adbd059 HTTP/1.1" 200
+2026-12-08 03:46:03.477 | ERROR    | open_webui.main:process_chat:1738 - Error processing chat payload: Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>
+2026-12-08 03:46:03.494 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56862 - "POST /api/chat/completions HTTP/1.1" 400
+2026-12-08 03:49:26.115 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51494 - "GET / HTTP/1.1" 200
+2026-12-08 03:49:26.137 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51506 - "GET /static/custom.css HTTP/1.1" 200
+2026-12-08 03:49:26.139 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51494 - "GET /static/loader.js HTTP/1.1" 200
+2026-12-08 03:49:26.163 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51506 - "GET /_app/immutable/assets/Toaster.BWY6fThA.css HTTP/1.1" 200
+2026-12-08 03:49:26.163 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51494 - "GET /_app/immutable/assets/ConfirmDialog.DaQE45yT.css HTTP/1.1" 200
+2026-12-08 03:49:26.177 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51534 - "GET /_app/immutable/chunks/GOT-FpkN.js HTTP/1.1" 200
+2026-12-08 03:49:26.178 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51518 - "GET /_app/immutable/chunks/C21BfNWO.js HTTP/1.1" 200
+2026-12-08 03:49:26.179 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51520 - "GET /_app/immutable/chunks/BAlDmMOB.js HTTP/1.1" 200
+2026-12-08 03:49:26.180 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51536 - "GET /_app/immutable/entry/start.ByBMoQYS.js HTTP/1.1" 200
+2026-12-08 03:49:26.214 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51568 - "GET /_app/immutable/assets/Modal.CSlFhZkq.css HTTP/1.1" 200
+2026-12-08 03:49:26.216 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51552 - "GET /_app/immutable/assets/structuredOutput.rSEhILdx.css HTTP/1.1" 200
+2026-12-08 03:49:26.231 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51552 - "GET /_app/immutable/chunks/DcULfa6r.js HTTP/1.1" 200
+2026-12-08 03:49:26.232 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51568 - "GET /_app/immutable/chunks/CmsKOCeN.js HTTP/1.1" 200
+2026-12-08 03:49:26.236 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51610 - "GET /_app/immutable/assets/0.BlTz1t0B.css HTTP/1.1" 200
+2026-12-08 03:49:26.245 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51594 - "GET /_app/immutable/chunks/DIeogL5L.js HTTP/1.1" 200
+2026-12-08 03:49:26.248 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51580 - "GET /_app/immutable/chunks/OA8UcISh.js HTTP/1.1" 200
+2026-12-08 03:49:26.249 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51622 - "GET /_app/immutable/entry/app.DjlC3s8_.js HTTP/1.1" 200
+2026-12-08 03:49:26.259 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51568 - "GET /_app/immutable/chunks/NZTpNUN0.js HTTP/1.1" 200
+2026-12-08 03:49:26.261 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51552 - "GET /_app/immutable/chunks/DxqrWayw.js HTTP/1.1" 200
+2026-12-08 03:49:26.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51594 - "GET /_app/immutable/chunks/sL1UFO9q.js HTTP/1.1" 200
+2026-12-08 03:49:26.301 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51580 - "GET /_app/immutable/chunks/BJ8t2XEn.js HTTP/1.1" 200
+2026-12-08 03:49:26.303 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51622 - "GET /_app/immutable/chunks/B4gOgP0C.js HTTP/1.1" 200
+2026-12-08 03:49:26.313 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51610 - "GET /_app/immutable/nodes/0.CAO82wNH.js HTTP/1.1" 200
+2026-12-08 03:49:26.394 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51568 - "GET /_app/immutable/chunks/69_IOA4Y.js HTTP/1.1" 200
+2026-12-08 03:49:26.409 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51552 - "GET /_app/immutable/chunks/Bd477NUg.js HTTP/1.1" 200
+2026-12-08 03:49:26.415 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51580 - "GET /_app/immutable/chunks/BEqU5mxu.js HTTP/1.1" 200
+2026-12-08 03:49:26.418 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51594 - "GET /_app/immutable/chunks/Qb-ryWqj.js HTTP/1.1" 200
+2026-12-08 03:49:26.422 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51622 - "GET /_app/immutable/chunks/BtQlYNB3.js HTTP/1.1" 200
+2026-12-08 03:49:26.426 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51610 - "GET /_app/immutable/assets/VoiceAvatar.Ds5-pvO3.css HTTP/1.1" 200
+2026-12-08 03:49:26.551 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/assets/Skeleton.Dt0_pHtx.css HTTP/1.1" 200
+2026-12-08 03:49:26.602 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/assets/Messages.BHOjnVoc.css HTTP/1.1" 200
+2026-12-08 03:49:26.603 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/assets/ResizableSidePanel.BBo9ZRVf.css HTTP/1.1" 200
+2026-12-08 03:49:26.603 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/assets/VoiceRecording.D0CG4PmL.css HTTP/1.1" 200
+2026-12-08 03:49:26.607 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/assets/Selector.6ynulu9Y.css HTTP/1.1" 200
+2026-12-08 03:49:26.609 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/assets/Message.DYkxniNa.css HTTP/1.1" 200
+2026-12-08 03:49:26.610 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/assets/ManifestModal.tn0RQdqM.css HTTP/1.1" 200
+2026-12-08 03:49:26.633 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/assets/CommentFilePreview.CpxMnRzx.css HTTP/1.1" 200
+2026-12-08 03:49:26.639 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/assets/DiffEditorModal.j7EU-w_y.css HTTP/1.1" 200
+2026-12-08 03:49:26.640 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/assets/Workspace.ie9zV4Tr.css HTTP/1.1" 200
+2026-12-08 03:49:26.654 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/assets/SearchModal.B0XyBluH.css HTTP/1.1" 200
+2026-12-08 03:49:26.656 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/assets/Chat.CrkdNbBL.css HTTP/1.1" 200
+2026-12-08 03:49:26.658 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/assets/2.LheGevX_.css HTTP/1.1" 200
+2026-12-08 03:49:26.659 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/assets/ModelEditor.BuYg1L8a.css HTTP/1.1" 200
+2026-12-08 03:49:26.660 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/A1BjPtWD.js HTTP/1.1" 200
+2026-12-08 03:49:26.661 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/CiYg1CIO.js HTTP/1.1" 200
+2026-12-08 03:49:26.680 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/DTppTR4X.js HTTP/1.1" 200
+2026-12-08 03:49:26.680 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/DpQYrpl6.js HTTP/1.1" 200
+2026-12-08 03:49:26.682 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/LDvh6mW-.js HTTP/1.1" 200
+2026-12-08 03:49:26.682 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/CdEA5IGF.js HTTP/1.1" 200
+2026-12-08 03:49:26.684 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/C0PViZfx.js HTTP/1.1" 200
+2026-12-08 03:49:26.761 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/DqJZGdnw.js HTTP/1.1" 200
+2026-12-08 03:49:26.763 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/Bhn6gsld.js HTTP/1.1" 200
+2026-12-08 03:49:26.764 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/CO7oxPpT.js HTTP/1.1" 200
+2026-12-08 03:49:26.765 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/CjU8m_MG.js HTTP/1.1" 200
+2026-12-08 03:49:26.765 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/4KUeLKj1.js HTTP/1.1" 200
+2026-12-08 03:49:26.768 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/NagFHB_G.js HTTP/1.1" 200
+2026-12-08 03:49:26.787 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/C_MbXwCF.js HTTP/1.1" 200
+2026-12-08 03:49:26.791 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/WFV07iAt.js HTTP/1.1" 200
+2026-12-08 03:49:26.792 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/DK40c3w2.js HTTP/1.1" 200
+2026-12-08 03:49:26.817 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DQ0b0gWE.js HTTP/1.1" 200
+2026-12-08 03:49:26.818 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/B2a2cvBb.js HTTP/1.1" 200
+2026-12-08 03:49:26.821 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/C09Eugg1.js HTTP/1.1" 200
+2026-12-08 03:49:27.033 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/CDFp6Y-7.js HTTP/1.1" 200
+2026-12-08 03:49:27.038 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/CbtsD9oz.js HTTP/1.1" 200
+2026-12-08 03:49:27.129 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/wCZlPA5v.js HTTP/1.1" 200
+2026-12-08 03:49:27.130 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/CAjDUBYo.js HTTP/1.1" 200
+2026-12-08 03:49:27.131 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/BQMNKXi2.js HTTP/1.1" 200
+2026-12-08 03:49:27.331 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/_bxVDLGU.js HTTP/1.1" 200
+2026-12-08 03:49:27.369 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/Cy87pY1d.js HTTP/1.1" 200
+2026-12-08 03:49:27.370 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/Cl7et4So.js HTTP/1.1" 200
+2026-12-08 03:49:27.370 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/A8egRgcI.js HTTP/1.1" 200
+2026-12-08 03:49:27.376 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/BE7qcEK3.js HTTP/1.1" 200
+2026-12-08 03:49:27.377 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/DN6kh-xv.js HTTP/1.1" 200
+2026-12-08 03:49:27.378 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/EGVGtOXX.js HTTP/1.1" 200
+2026-12-08 03:49:27.382 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/CJvOpZh6.js HTTP/1.1" 200
+2026-12-08 03:49:27.399 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/CVCMRhWu.js HTTP/1.1" 200
+2026-12-08 03:49:27.400 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/UWE9UQB0.js HTTP/1.1" 200
+2026-12-08 03:49:27.402 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/4VM7fKiV.js HTTP/1.1" 200
+2026-12-08 03:49:27.402 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/D5MLIqKC.js HTTP/1.1" 200
+2026-12-08 03:49:27.403 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/BfD0YwRq.js HTTP/1.1" 200
+2026-12-08 03:49:27.410 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/CcWoPrFj.js HTTP/1.1" 200
+2026-12-08 03:49:27.468 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/7shBQruQ.js HTTP/1.1" 200
+2026-12-08 03:49:27.469 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/aoRjXSVC.js HTTP/1.1" 200
+2026-12-08 03:49:27.470 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/CC48JTaz.js HTTP/1.1" 200
+2026-12-08 03:49:27.471 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/CSnyZ51I.js HTTP/1.1" 200
+2026-12-08 03:49:27.476 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/DbfHhVRp.js HTTP/1.1" 200
+2026-12-08 03:49:27.478 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BUwQsOVC.js HTTP/1.1" 200
+2026-12-08 03:49:27.494 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/BMIUonE6.js HTTP/1.1" 200
+2026-12-08 03:49:27.501 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/Dg-jOpPu.js HTTP/1.1" 200
+2026-12-08 03:49:27.502 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DW_Qtc5L.js HTTP/1.1" 200
+2026-12-08 03:49:27.549 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/C9KJIIFc.js HTTP/1.1" 200
+2026-12-08 03:49:27.572 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/B2185GOa.js HTTP/1.1" 200
+2026-12-08 03:49:27.573 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/BiTzlieN.js HTTP/1.1" 200
+2026-12-08 03:49:27.575 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/SYmKJpIj.js HTTP/1.1" 200
+2026-12-08 03:49:27.579 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/QjJsDpFa.js HTTP/1.1" 200
+2026-12-08 03:49:27.581 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/qpqWdH-l.js HTTP/1.1" 200
+2026-12-08 03:49:27.582 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/BT28bLwl.js HTTP/1.1" 200
+2026-12-08 03:49:27.618 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/B0xt6c5q.js HTTP/1.1" 200
+2026-12-08 03:49:27.619 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/B9m_1EOU.js HTTP/1.1" 200
+2026-12-08 03:49:27.622 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/DfaY0hww.js HTTP/1.1" 200
+2026-12-08 03:49:27.623 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/CIklIJ_N.js HTTP/1.1" 200
+2026-12-08 03:49:27.624 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/3ouhg1_2.js HTTP/1.1" 200
+2026-12-08 03:49:27.625 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/8kjLddnX.js HTTP/1.1" 200
+2026-12-08 03:49:27.630 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /static/splash.png HTTP/1.1" 200
+2026-12-08 03:49:27.634 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/CuB7c_td.js HTTP/1.1" 200
+2026-12-08 03:49:27.641 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/C8dH6MGE.js HTTP/1.1" 200
+2026-12-08 03:49:27.730 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/BuXLUhag.js HTTP/1.1" 200
+2026-12-08 03:49:27.731 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/nodes/1.k_xojsJn.js HTTP/1.1" 200
+2026-12-08 03:49:27.732 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/CUiv7ZWL.js HTTP/1.1" 200
+2026-12-08 03:49:27.733 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/nodes/2.Dki0jDRo.js HTTP/1.1" 200
+2026-12-08 03:49:27.735 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BDj32c6y.js HTTP/1.1" 200
+2026-12-08 03:49:27.746 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/BnHPywC-.js HTTP/1.1" 200
+2026-12-08 03:49:27.756 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/Bqt6LbF5.js HTTP/1.1" 200
+2026-12-08 03:49:27.759 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DWDq7uSj.js HTTP/1.1" 200
+2026-12-08 03:49:27.760 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/HKWRIVEs.js HTTP/1.1" 200
+2026-12-08 03:49:27.767 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/Ccdli2Fg.js HTTP/1.1" 200
+2026-12-08 03:49:27.782 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/AZSCJQb3.js HTTP/1.1" 200
+2026-12-08 03:49:27.794 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/mF98-3LU.js HTTP/1.1" 200
+2026-12-08 03:49:27.836 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/BGPHjT8s.js HTTP/1.1" 200
+2026-12-08 03:49:27.843 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BFEKfgtz.js HTTP/1.1" 200
+2026-12-08 03:49:27.952 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/BQQQdURU.js HTTP/1.1" 200
+2026-12-08 03:49:27.953 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/BHFXdnnj.js HTTP/1.1" 200
+2026-12-08 03:49:28.070 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/qDmbf4oT.js HTTP/1.1" 200
+2026-12-08 03:49:28.127 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/BT5gJOWn.js HTTP/1.1" 200
+2026-12-08 03:49:28.143 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/Db8mPEka.js HTTP/1.1" 200
+2026-12-08 03:49:28.144 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/pIoGz1e3.js HTTP/1.1" 200
+2026-12-08 03:49:28.145 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/BTw6luB2.js HTTP/1.1" 200
+2026-12-08 03:49:28.146 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/CMS7clTB.js HTTP/1.1" 200
+2026-12-08 03:49:28.147 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/BfjWznU4.js HTTP/1.1" 200
+2026-12-08 03:49:28.150 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/DvqB018M.js HTTP/1.1" 200
+2026-12-08 03:49:28.156 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BTcRjs5R.js HTTP/1.1" 200
+2026-12-08 03:49:28.190 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/Ch1WBRTM.js HTTP/1.1" 200
+2026-12-08 03:49:28.196 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/DKUjKzFj.js HTTP/1.1" 200
+2026-12-08 03:49:28.203 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/DvADgRSV.js HTTP/1.1" 200
+2026-12-08 03:49:28.205 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/beM5iOKL.js HTTP/1.1" 200
+2026-12-08 03:49:28.209 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BU4QICME.js HTTP/1.1" 200
+2026-12-08 03:49:28.214 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/DKD-owpI.js HTTP/1.1" 200
+2026-12-08 03:49:28.217 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/Dyz9XMoa.js HTTP/1.1" 200
+2026-12-08 03:49:28.218 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/BzizghA2.js HTTP/1.1" 200
+2026-12-08 03:49:28.220 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/DvQSz6E8.js HTTP/1.1" 200
+2026-12-08 03:49:28.237 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BHoahmiv.js HTTP/1.1" 200
+2026-12-08 03:49:28.254 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BgTKQjnw.js HTTP/1.1" 200
+2026-12-08 03:49:28.256 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/Dp1PHoZP.js HTTP/1.1" 200
+2026-12-08 03:49:28.256 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/DyJgayso.js HTTP/1.1" 200
+2026-12-08 03:49:28.257 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/N-hAss7N.js HTTP/1.1" 200
+2026-12-08 03:49:28.258 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/DLUiU9_Q.js HTTP/1.1" 200
+2026-12-08 03:49:28.260 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DbLduu0y.js HTTP/1.1" 200
+2026-12-08 03:49:28.273 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/M4RAxKKI.js HTTP/1.1" 200
+2026-12-08 03:49:28.291 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/CzJ_zWEo.js HTTP/1.1" 200
+2026-12-08 03:49:28.292 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/66-baY6d.js HTTP/1.1" 200
+2026-12-08 03:49:28.293 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/I5SzLBDb.js HTTP/1.1" 200
+2026-12-08 03:49:28.294 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/CBvFbp52.js HTTP/1.1" 200
+2026-12-08 03:49:28.295 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/CjCwnPWQ.js HTTP/1.1" 200
+2026-12-08 03:49:28.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/qwYGBtD3.js HTTP/1.1" 200
+2026-12-08 03:49:28.322 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/D_jbs736.js HTTP/1.1" 200
+2026-12-08 03:49:28.324 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/BR-QsVQF.js HTTP/1.1" 200
+2026-12-08 03:49:28.326 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/D3h0L36U.js HTTP/1.1" 200
+2026-12-08 03:49:28.327 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/DEKXljEY.js HTTP/1.1" 200
+2026-12-08 03:49:28.327 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/BT0vA0Qe.js HTTP/1.1" 200
+2026-12-08 03:49:28.328 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DxK1u8QE.js HTTP/1.1" 200
+2026-12-08 03:49:28.353 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/SpHlEfIb.js HTTP/1.1" 200
+2026-12-08 03:49:28.355 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DgS_RUA5.js HTTP/1.1" 200
+2026-12-08 03:49:28.358 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/bLjoUmCb.js HTTP/1.1" 200
+2026-12-08 03:49:28.359 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/BPonh0aS.js HTTP/1.1" 200
+2026-12-08 03:49:28.360 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/BRKgwZCT.js HTTP/1.1" 200
+2026-12-08 03:49:28.362 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/Bpyw7gTn.js HTTP/1.1" 200
+2026-12-08 03:49:28.371 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/_vgJTzEq.js HTTP/1.1" 200
+2026-12-08 03:49:28.373 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/B0GDtP44.js HTTP/1.1" 200
+2026-12-08 03:49:28.389 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/DJtNVmj5.js HTTP/1.1" 200
+2026-12-08 03:49:28.393 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/DtzbI1Or.js HTTP/1.1" 200
+2026-12-08 03:49:28.395 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/DzmX_rHT.js HTTP/1.1" 200
+2026-12-08 03:49:28.397 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/DRAHMqcM.js HTTP/1.1" 200
+2026-12-08 03:49:28.398 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/zNliArUK.js HTTP/1.1" 200
+2026-12-08 03:49:28.400 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/Dpyd_a8t.js HTTP/1.1" 200
+2026-12-08 03:49:28.430 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/d5k19aod.js HTTP/1.1" 200
+2026-12-08 03:49:28.433 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DUMDlVek.js HTTP/1.1" 200
+2026-12-08 03:49:28.433 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/FY2zadx5.js HTTP/1.1" 200
+2026-12-08 03:49:28.434 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/4xWUqggL.js HTTP/1.1" 200
+2026-12-08 03:49:28.435 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/CNdEZzit.js HTTP/1.1" 200
+2026-12-08 03:49:28.437 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/oB6L1sQc.js HTTP/1.1" 200
+2026-12-08 03:49:28.442 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/C3DJBuCU.js HTTP/1.1" 200
+2026-12-08 03:49:28.457 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/CGEFt5-M.js HTTP/1.1" 200
+2026-12-08 03:49:28.458 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/BX5WB7ra.js HTTP/1.1" 200
+2026-12-08 03:49:28.460 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/BP6vyac7.js HTTP/1.1" 200
+2026-12-08 03:49:28.461 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/C-V_EQOO.js HTTP/1.1" 200
+2026-12-08 03:49:28.463 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/v7-sI7FN.js HTTP/1.1" 200
+2026-12-08 03:49:28.465 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/wGPi9KNA.js HTTP/1.1" 200
+2026-12-08 03:49:28.525 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/RfsIE8Oe.js HTTP/1.1" 200
+2026-12-08 03:49:28.536 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/CjPp95Ih.js HTTP/1.1" 200
+2026-12-08 03:49:28.538 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51648 - "GET /_app/immutable/chunks/D8nNHFmH.js HTTP/1.1" 200
+2026-12-08 03:49:28.540 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/CUiDJoSL.js HTTP/1.1" 200
+2026-12-08 03:49:28.543 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/BCdCYVg4.js HTTP/1.1" 200
+2026-12-08 03:49:28.546 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/BHOUfHnt.js HTTP/1.1" 200
+2026-12-08 03:49:28.546 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/chunks/CIBWFRHy.js HTTP/1.1" 200
+2026-12-08 03:49:28.554 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51632 - "GET /_app/immutable/chunks/CKTdvzvm.js HTTP/1.1" 200
+2026-12-08 03:49:28.568 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51670 - "GET /_app/immutable/chunks/DG2yEFjO.js HTTP/1.1" 200
+2026-12-08 03:49:28.600 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51630 - "GET /_app/immutable/chunks/C1fYX4E2.js HTTP/1.1" 200
+2026-12-08 03:49:28.604 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51644 - "GET /_app/immutable/chunks/B8GTGEtq.js HTTP/1.1" 200
+2026-12-08 03:49:28.604 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:51660 - "GET /_app/immutable/nodes/9.RvBj1Fzf.js HTTP/1.1" 200
+2026-12-08 03:49:28.876 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /manifest.json HTTP/1.1" 200
+2026-12-08 03:49:28.877 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /static/favicon.ico HTTP/1.1" 200
+2026-12-08 03:49:28.883 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /static/favicon.png HTTP/1.1" 200
+2026-12-08 03:49:28.890 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /static/logo.png HTTP/1.1" 200
+2026-12-08 03:49:28.895 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56156 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:49:28.929 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /static/favicon.svg HTTP/1.1" 200
+2026-12-08 03:49:28.966 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /assets/fonts/Inter-Variable.ttf HTTP/1.1" 200
+2026-12-08 03:49:29.011 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56156 - "GET /_app/immutable/nodes/53.Dg9TGR5C.js HTTP/1.1" 200
+2026-12-08 03:49:29.593 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:29.597 | INFO     | open_webui.models.auths:authenticate_user:336 - authenticate_user: admin@localhost
+2026-12-08 03:49:29.615 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:29.934 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56156 - "POST /api/v1/auths/signin HTTP/1.1" 200
+2026-12-08 03:49:29.968 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:49:29.975 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56156 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:49:30.021 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56156 - "POST /api/v1/auths/update/timezone HTTP/1.1" 200
+2026-12-08 03:49:30.108 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/v1/users/user/settings HTTP/1.1" 200
+2026-12-08 03:49:30.109 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /api/v1/configs/banners HTTP/1.1" 200
+2026-12-08 03:49:30.126 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /api/v1/tools/ HTTP/1.1" 200
+2026-12-08 03:49:30.144 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:30.154 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56156 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:49:30.157 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56200 - "GET /api/v1/notes/pinned HTTP/1.1" 200
+2026-12-08 03:49:30.159 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56210 - "GET /api/v1/chats/all/tags HTTP/1.1" 200
+2026-12-08 03:49:30.171 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56200 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:30.187 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56164 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:49:30.188 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:49:30.197 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-08 03:49:30.200 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56210 - "GET /api/v1/users/c64587bb-38fa-4afe-88b4-8ac6d039e5ee/profile/image HTTP/1.1" 200
+2026-12-08 03:49:30.214 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /api/models HTTP/1.1" 200
+2026-12-08 03:49:30.261 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56210 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-08 03:49:30.267 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-08 03:49:30.268 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:49:30.300 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/changelog HTTP/1.1" 200
+2026-12-08 03:49:30.339 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56146 - "GET /api/version/updates HTTP/1.1" 200
+2026-12-08 03:49:30.344 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56210 - "GET /api/v1/functions/ HTTP/1.1" 200
+2026-12-08 03:49:30.407 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/v1/skills/ HTTP/1.1" 200
+2026-12-08 03:49:30.443 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 200
+2026-12-08 03:49:30.520 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56210 - "GET /assets/fonts/Vazirmatn-Variable.ttf HTTP/1.1" 200
+2026-12-08 03:49:30.526 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56140 - "GET /api/v1/models/model/profile/image?id=team-a.Qwen/Qwen2.5-3B-Instruct&lang=en-US HTTP/1.1" 302
+2026-12-08 03:49:36.316 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:56326 - "GET /api/v1/chats/ HTTP/1.1" 401
+2026-12-08 03:49:56.520 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47534 - "GET / HTTP/1.1" 200
+2026-12-08 03:49:56.561 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47540 - "GET /static/custom.css HTTP/1.1" 200
+2026-12-08 03:49:56.580 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47534 - "GET /static/loader.js HTTP/1.1" 200
+2026-12-08 03:49:56.600 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47540 - "GET /_app/immutable/assets/Toaster.BWY6fThA.css HTTP/1.1" 200
+2026-12-08 03:49:56.605 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47534 - "GET /_app/immutable/assets/ConfirmDialog.DaQE45yT.css HTTP/1.1" 200
+2026-12-08 03:49:56.606 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47560 - "GET /_app/immutable/chunks/BAlDmMOB.js HTTP/1.1" 200
+2026-12-08 03:49:56.607 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47558 - "GET /_app/immutable/entry/start.ByBMoQYS.js HTTP/1.1" 200
+2026-12-08 03:49:56.610 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47556 - "GET /_app/immutable/chunks/GOT-FpkN.js HTTP/1.1" 200
+2026-12-08 03:49:56.617 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47574 - "GET /_app/immutable/chunks/C21BfNWO.js HTTP/1.1" 200
+2026-12-08 03:49:56.632 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47540 - "GET /_app/immutable/assets/Modal.CSlFhZkq.css HTTP/1.1" 200
+2026-12-08 03:49:56.633 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47534 - "GET /_app/immutable/assets/structuredOutput.rSEhILdx.css HTTP/1.1" 200
+2026-12-08 03:49:56.633 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47558 - "GET /_app/immutable/chunks/DIeogL5L.js HTTP/1.1" 200
+2026-12-08 03:49:56.633 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47560 - "GET /_app/immutable/assets/0.BlTz1t0B.css HTTP/1.1" 200
+2026-12-08 03:49:56.637 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47556 - "GET /_app/immutable/chunks/OA8UcISh.js HTTP/1.1" 200
+2026-12-08 03:49:56.692 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47574 - "GET /_app/immutable/entry/app.DjlC3s8_.js HTTP/1.1" 200
+2026-12-08 03:49:56.698 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47540 - "GET /_app/immutable/chunks/DcULfa6r.js HTTP/1.1" 200
+2026-12-08 03:49:56.700 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47558 - "GET /_app/immutable/chunks/CmsKOCeN.js HTTP/1.1" 200
+2026-12-08 03:49:56.706 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47534 - "GET /_app/immutable/chunks/NZTpNUN0.js HTTP/1.1" 200
+2026-12-08 03:49:56.707 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47556 - "GET /_app/immutable/chunks/DxqrWayw.js HTTP/1.1" 200
+2026-12-08 03:49:56.746 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47540 - "GET /_app/immutable/chunks/B4gOgP0C.js HTTP/1.1" 200
+2026-12-08 03:49:56.749 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47560 - "GET /_app/immutable/chunks/sL1UFO9q.js HTTP/1.1" 200
+2026-12-08 03:49:56.750 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47574 - "GET /_app/immutable/chunks/BJ8t2XEn.js HTTP/1.1" 200
+2026-12-08 03:49:56.756 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47558 - "GET /_app/immutable/nodes/0.CAO82wNH.js HTTP/1.1" 200
+2026-12-08 03:49:56.761 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47556 - "GET /_app/immutable/chunks/69_IOA4Y.js HTTP/1.1" 200
+2026-12-08 03:49:56.761 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47534 - "GET /_app/immutable/chunks/Bd477NUg.js HTTP/1.1" 200
+2026-12-08 03:49:56.797 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/BEqU5mxu.js HTTP/1.1" 200
+2026-12-08 03:49:56.804 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/BtQlYNB3.js HTTP/1.1" 200
+2026-12-08 03:49:56.805 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/Qb-ryWqj.js HTTP/1.1" 200
+2026-12-08 03:49:56.812 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/assets/VoiceAvatar.Ds5-pvO3.css HTTP/1.1" 200
+2026-12-08 03:49:56.827 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/assets/Message.DYkxniNa.css HTTP/1.1" 200
+2026-12-08 03:49:56.828 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/assets/Messages.BHOjnVoc.css HTTP/1.1" 200
+2026-12-08 03:49:56.828 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/assets/ResizableSidePanel.BBo9ZRVf.css HTTP/1.1" 200
+2026-12-08 03:49:56.829 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/assets/VoiceRecording.D0CG4PmL.css HTTP/1.1" 200
+2026-12-08 03:49:56.830 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/assets/Selector.6ynulu9Y.css HTTP/1.1" 200
+2026-12-08 03:49:56.832 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/assets/Skeleton.Dt0_pHtx.css HTTP/1.1" 200
+2026-12-08 03:49:56.842 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/assets/ManifestModal.tn0RQdqM.css HTTP/1.1" 200
+2026-12-08 03:49:56.859 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/assets/DiffEditorModal.j7EU-w_y.css HTTP/1.1" 200
+2026-12-08 03:49:56.860 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/assets/Workspace.ie9zV4Tr.css HTTP/1.1" 200
+2026-12-08 03:49:56.861 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/assets/SearchModal.B0XyBluH.css HTTP/1.1" 200
+2026-12-08 03:49:56.862 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/assets/CommentFilePreview.CpxMnRzx.css HTTP/1.1" 200
+2026-12-08 03:49:56.863 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/assets/Chat.CrkdNbBL.css HTTP/1.1" 200
+2026-12-08 03:49:56.864 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/assets/ModelEditor.BuYg1L8a.css HTTP/1.1" 200
+2026-12-08 03:49:56.873 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/assets/2.LheGevX_.css HTTP/1.1" 200
+2026-12-08 03:49:56.882 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/A1BjPtWD.js HTTP/1.1" 200
+2026-12-08 03:49:56.888 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/C0PViZfx.js HTTP/1.1" 200
+2026-12-08 03:49:56.889 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/DTppTR4X.js HTTP/1.1" 200
+2026-12-08 03:49:56.890 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/DpQYrpl6.js HTTP/1.1" 200
+2026-12-08 03:49:56.891 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/CiYg1CIO.js HTTP/1.1" 200
+2026-12-08 03:49:56.903 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/LDvh6mW-.js HTTP/1.1" 200
+2026-12-08 03:49:56.910 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/CdEA5IGF.js HTTP/1.1" 200
+2026-12-08 03:49:56.914 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/NagFHB_G.js HTTP/1.1" 200
+2026-12-08 03:49:56.919 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/DqJZGdnw.js HTTP/1.1" 200
+2026-12-08 03:49:56.928 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/4KUeLKj1.js HTTP/1.1" 200
+2026-12-08 03:49:56.930 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/CjU8m_MG.js HTTP/1.1" 200
+2026-12-08 03:49:56.936 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/CO7oxPpT.js HTTP/1.1" 200
+2026-12-08 03:49:56.942 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/Bhn6gsld.js HTTP/1.1" 200
+2026-12-08 03:49:56.998 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/C_MbXwCF.js HTTP/1.1" 200
+2026-12-08 03:49:56.999 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/WFV07iAt.js HTTP/1.1" 200
+2026-12-08 03:49:57.044 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/DK40c3w2.js HTTP/1.1" 200
+2026-12-08 03:49:57.047 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/B2a2cvBb.js HTTP/1.1" 200
+2026-12-08 03:49:57.094 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/DQ0b0gWE.js HTTP/1.1" 200
+2026-12-08 03:49:57.203 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/C09Eugg1.js HTTP/1.1" 200
+2026-12-08 03:49:57.204 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/CbtsD9oz.js HTTP/1.1" 200
+2026-12-08 03:49:57.206 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/CDFp6Y-7.js HTTP/1.1" 200
+2026-12-08 03:49:57.224 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/Cy87pY1d.js HTTP/1.1" 200
+2026-12-08 03:49:57.225 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BQMNKXi2.js HTTP/1.1" 200
+2026-12-08 03:49:57.226 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/_bxVDLGU.js HTTP/1.1" 200
+2026-12-08 03:49:57.228 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/wCZlPA5v.js HTTP/1.1" 200
+2026-12-08 03:49:57.228 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/CAjDUBYo.js HTTP/1.1" 200
+2026-12-08 03:49:57.232 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/Cl7et4So.js HTTP/1.1" 200
+2026-12-08 03:49:57.237 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/A8egRgcI.js HTTP/1.1" 200
+2026-12-08 03:49:57.241 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BE7qcEK3.js HTTP/1.1" 200
+2026-12-08 03:49:57.250 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/EGVGtOXX.js HTTP/1.1" 200
+2026-12-08 03:49:57.251 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/DN6kh-xv.js HTTP/1.1" 200
+2026-12-08 03:49:57.289 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/CJvOpZh6.js HTTP/1.1" 200
+2026-12-08 03:49:57.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/CVCMRhWu.js HTTP/1.1" 200
+2026-12-08 03:49:57.301 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/UWE9UQB0.js HTTP/1.1" 200
+2026-12-08 03:49:57.302 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BfD0YwRq.js HTTP/1.1" 200
+2026-12-08 03:49:57.304 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/D5MLIqKC.js HTTP/1.1" 200
+2026-12-08 03:49:57.305 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/4VM7fKiV.js HTTP/1.1" 200
+2026-12-08 03:49:57.315 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/CcWoPrFj.js HTTP/1.1" 200
+2026-12-08 03:49:57.366 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/CC48JTaz.js HTTP/1.1" 200
+2026-12-08 03:49:57.367 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/aoRjXSVC.js HTTP/1.1" 200
+2026-12-08 03:49:57.367 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/7shBQruQ.js HTTP/1.1" 200
+2026-12-08 03:49:57.368 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/CSnyZ51I.js HTTP/1.1" 200
+2026-12-08 03:49:57.370 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/DbfHhVRp.js HTTP/1.1" 200
+2026-12-08 03:49:57.371 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/BUwQsOVC.js HTTP/1.1" 200
+2026-12-08 03:49:57.394 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/DW_Qtc5L.js HTTP/1.1" 200
+2026-12-08 03:49:57.396 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/SYmKJpIj.js HTTP/1.1" 200
+2026-12-08 03:49:57.397 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BMIUonE6.js HTTP/1.1" 200
+2026-12-08 03:49:57.398 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/Dg-jOpPu.js HTTP/1.1" 200
+2026-12-08 03:49:57.399 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/C9KJIIFc.js HTTP/1.1" 200
+2026-12-08 03:49:57.400 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/BiTzlieN.js HTTP/1.1" 200
+2026-12-08 03:49:57.404 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/qpqWdH-l.js HTTP/1.1" 200
+2026-12-08 03:49:57.411 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/B2185GOa.js HTTP/1.1" 200
+2026-12-08 03:49:57.418 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BT28bLwl.js HTTP/1.1" 200
+2026-12-08 03:49:57.425 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/QjJsDpFa.js HTTP/1.1" 200
+2026-12-08 03:49:57.431 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/B0xt6c5q.js HTTP/1.1" 200
+2026-12-08 03:49:57.432 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/DfaY0hww.js HTTP/1.1" 200
+2026-12-08 03:49:57.432 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/CIklIJ_N.js HTTP/1.1" 200
+2026-12-08 03:49:57.434 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/B9m_1EOU.js HTTP/1.1" 200
+2026-12-08 03:49:57.438 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/3ouhg1_2.js HTTP/1.1" 200
+2026-12-08 03:49:57.439 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/8kjLddnX.js HTTP/1.1" 200
+2026-12-08 03:49:57.444 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/CuB7c_td.js HTTP/1.1" 200
+2026-12-08 03:49:57.445 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /static/splash.png HTTP/1.1" 200
+2026-12-08 03:49:57.466 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/C8dH6MGE.js HTTP/1.1" 200
+2026-12-08 03:49:57.468 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BuXLUhag.js HTTP/1.1" 200
+2026-12-08 03:49:57.470 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/CUiv7ZWL.js HTTP/1.1" 200
+2026-12-08 03:49:57.471 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/nodes/2.Dki0jDRo.js HTTP/1.1" 200
+2026-12-08 03:49:57.477 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/nodes/1.k_xojsJn.js HTTP/1.1" 200
+2026-12-08 03:49:57.529 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/BDj32c6y.js HTTP/1.1" 200
+2026-12-08 03:49:57.605 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/HKWRIVEs.js HTTP/1.1" 200
+2026-12-08 03:49:57.606 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/DWDq7uSj.js HTTP/1.1" 200
+2026-12-08 03:49:57.608 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/Bqt6LbF5.js HTTP/1.1" 200
+2026-12-08 03:49:57.608 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/BnHPywC-.js HTTP/1.1" 200
+2026-12-08 03:49:57.690 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/Ccdli2Fg.js HTTP/1.1" 200
+2026-12-08 03:49:57.691 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/AZSCJQb3.js HTTP/1.1" 200
+2026-12-08 03:49:57.692 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/BGPHjT8s.js HTTP/1.1" 200
+2026-12-08 03:49:57.695 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/mF98-3LU.js HTTP/1.1" 200
+2026-12-08 03:49:57.700 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BFEKfgtz.js HTTP/1.1" 200
+2026-12-08 03:49:57.773 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/BT5gJOWn.js HTTP/1.1" 200
+2026-12-08 03:49:57.774 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/BQQQdURU.js HTTP/1.1" 200
+2026-12-08 03:49:57.775 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BfjWznU4.js HTTP/1.1" 200
+2026-12-08 03:49:57.776 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/pIoGz1e3.js HTTP/1.1" 200
+2026-12-08 03:49:57.777 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/qDmbf4oT.js HTTP/1.1" 200
+2026-12-08 03:49:57.777 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/BHFXdnnj.js HTTP/1.1" 200
+2026-12-08 03:49:57.789 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/DvqB018M.js HTTP/1.1" 200
+2026-12-08 03:49:57.791 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/Db8mPEka.js HTTP/1.1" 200
+2026-12-08 03:49:57.802 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BTcRjs5R.js HTTP/1.1" 200
+2026-12-08 03:49:57.804 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/CMS7clTB.js HTTP/1.1" 200
+2026-12-08 03:49:57.804 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/BTw6luB2.js HTTP/1.1" 200
+2026-12-08 03:49:57.822 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/DvADgRSV.js HTTP/1.1" 200
+2026-12-08 03:49:57.824 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/Ch1WBRTM.js HTTP/1.1" 200
+2026-12-08 03:49:57.824 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/DKUjKzFj.js HTTP/1.1" 200
+2026-12-08 03:49:57.827 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/DKD-owpI.js HTTP/1.1" 200
+2026-12-08 03:49:57.829 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BU4QICME.js HTTP/1.1" 200
+2026-12-08 03:49:57.829 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/beM5iOKL.js HTTP/1.1" 200
+2026-12-08 03:49:57.835 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/Dyz9XMoa.js HTTP/1.1" 200
+2026-12-08 03:49:57.846 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/DvQSz6E8.js HTTP/1.1" 200
+2026-12-08 03:49:57.849 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/BHoahmiv.js HTTP/1.1" 200
+2026-12-08 03:49:57.852 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/BzizghA2.js HTTP/1.1" 200
+2026-12-08 03:49:57.858 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/DyJgayso.js HTTP/1.1" 200
+2026-12-08 03:49:57.860 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/DLUiU9_Q.js HTTP/1.1" 200
+2026-12-08 03:49:57.863 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/DbLduu0y.js HTTP/1.1" 200
+2026-12-08 03:49:57.879 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/Dp1PHoZP.js HTTP/1.1" 200
+2026-12-08 03:49:57.883 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/N-hAss7N.js HTTP/1.1" 200
+2026-12-08 03:49:57.884 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/BgTKQjnw.js HTTP/1.1" 200
+2026-12-08 03:49:57.885 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/I5SzLBDb.js HTTP/1.1" 200
+2026-12-08 03:49:57.886 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/CzJ_zWEo.js HTTP/1.1" 200
+2026-12-08 03:49:57.887 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/M4RAxKKI.js HTTP/1.1" 200
+2026-12-08 03:49:57.893 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/CjCwnPWQ.js HTTP/1.1" 200
+2026-12-08 03:49:57.897 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/CBvFbp52.js HTTP/1.1" 200
+2026-12-08 03:49:57.913 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/qwYGBtD3.js HTTP/1.1" 200
+2026-12-08 03:49:57.914 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/D_jbs736.js HTTP/1.1" 200
+2026-12-08 03:49:57.915 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/BR-QsVQF.js HTTP/1.1" 200
+2026-12-08 03:49:57.917 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BT0vA0Qe.js HTTP/1.1" 200
+2026-12-08 03:49:57.919 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/66-baY6d.js HTTP/1.1" 200
+2026-12-08 03:49:57.920 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/DEKXljEY.js HTTP/1.1" 200
+2026-12-08 03:49:57.926 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/DxK1u8QE.js HTTP/1.1" 200
+2026-12-08 03:49:57.943 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/Bpyw7gTn.js HTTP/1.1" 200
+2026-12-08 03:49:57.944 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/D3h0L36U.js HTTP/1.1" 200
+2026-12-08 03:49:57.945 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BPonh0aS.js HTTP/1.1" 200
+2026-12-08 03:49:57.946 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/bLjoUmCb.js HTTP/1.1" 200
+2026-12-08 03:49:57.948 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/DgS_RUA5.js HTTP/1.1" 200
+2026-12-08 03:49:57.949 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/SpHlEfIb.js HTTP/1.1" 200
+2026-12-08 03:49:57.963 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/BRKgwZCT.js HTTP/1.1" 200
+2026-12-08 03:49:57.978 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/DtzbI1Or.js HTTP/1.1" 200
+2026-12-08 03:49:57.979 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/zNliArUK.js HTTP/1.1" 200
+2026-12-08 03:49:57.979 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/_vgJTzEq.js HTTP/1.1" 200
+2026-12-08 03:49:57.980 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/DzmX_rHT.js HTTP/1.1" 200
+2026-12-08 03:49:57.981 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/DJtNVmj5.js HTTP/1.1" 200
+2026-12-08 03:49:57.984 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/B0GDtP44.js HTTP/1.1" 200
+2026-12-08 03:49:58.016 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/DRAHMqcM.js HTTP/1.1" 200
+2026-12-08 03:49:58.019 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/Dpyd_a8t.js HTTP/1.1" 200
+2026-12-08 03:49:58.020 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/FY2zadx5.js HTTP/1.1" 200
+2026-12-08 03:49:58.020 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/d5k19aod.js HTTP/1.1" 200
+2026-12-08 03:49:58.022 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/oB6L1sQc.js HTTP/1.1" 200
+2026-12-08 03:49:58.024 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/CNdEZzit.js HTTP/1.1" 200
+2026-12-08 03:49:58.032 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/4xWUqggL.js HTTP/1.1" 200
+2026-12-08 03:49:58.043 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/BX5WB7ra.js HTTP/1.1" 200
+2026-12-08 03:49:58.043 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/DUMDlVek.js HTTP/1.1" 200
+2026-12-08 03:49:58.044 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/BP6vyac7.js HTTP/1.1" 200
+2026-12-08 03:49:58.045 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/C3DJBuCU.js HTTP/1.1" 200
+2026-12-08 03:49:58.046 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/CGEFt5-M.js HTTP/1.1" 200
+2026-12-08 03:49:58.059 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/C-V_EQOO.js HTTP/1.1" 200
+2026-12-08 03:49:58.074 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BHOUfHnt.js HTTP/1.1" 200
+2026-12-08 03:49:58.076 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/wGPi9KNA.js HTTP/1.1" 200
+2026-12-08 03:49:58.076 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/D8nNHFmH.js HTTP/1.1" 200
+2026-12-08 03:49:58.077 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/RfsIE8Oe.js HTTP/1.1" 200
+2026-12-08 03:49:58.078 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/v7-sI7FN.js HTTP/1.1" 200
+2026-12-08 03:49:58.080 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/CjPp95Ih.js HTTP/1.1" 200
+2026-12-08 03:49:58.099 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/CIBWFRHy.js HTTP/1.1" 200
+2026-12-08 03:49:58.100 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/chunks/CUiDJoSL.js HTTP/1.1" 200
+2026-12-08 03:49:58.101 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /_app/immutable/chunks/BCdCYVg4.js HTTP/1.1" 200
+2026-12-08 03:49:58.101 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /_app/immutable/chunks/CKTdvzvm.js HTTP/1.1" 200
+2026-12-08 03:49:58.109 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /_app/immutable/chunks/DG2yEFjO.js HTTP/1.1" 200
+2026-12-08 03:49:58.119 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /_app/immutable/chunks/B8GTGEtq.js HTTP/1.1" 200
+2026-12-08 03:49:58.160 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /manifest.json HTTP/1.1" 200
+2026-12-08 03:49:58.163 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /_app/immutable/chunks/C1fYX4E2.js HTTP/1.1" 200
+2026-12-08 03:49:58.163 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/nodes/9.RvBj1Fzf.js HTTP/1.1" 200
+2026-12-08 03:49:58.165 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /static/favicon.ico HTTP/1.1" 200
+2026-12-08 03:49:58.172 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /static/logo.png HTTP/1.1" 200
+2026-12-08 03:49:58.188 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /static/favicon.svg HTTP/1.1" 200
+2026-12-08 03:49:58.194 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /static/favicon.png HTTP/1.1" 200
+2026-12-08 03:49:58.200 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:49:58.220 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /assets/fonts/Inter-Variable.ttf HTTP/1.1" 200
+2026-12-08 03:49:58.231 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /_app/immutable/nodes/53.Dg9TGR5C.js HTTP/1.1" 200
+2026-12-08 03:49:58.452 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:58.453 | INFO     | open_webui.models.auths:authenticate_user:336 - authenticate_user: admin@localhost
+2026-12-08 03:49:58.466 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:58.475 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:49:58.776 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "POST /api/v1/auths/signin HTTP/1.1" 200
+2026-12-08 03:49:58.811 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:49:58.850 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "POST /api/v1/auths/update/timezone HTTP/1.1" 200
+2026-12-08 03:49:58.926 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /api/v1/configs/banners HTTP/1.1" 200
+2026-12-08 03:49:58.930 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /api/v1/chats/all/tags HTTP/1.1" 200
+2026-12-08 03:49:58.934 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /api/v1/users/user/settings HTTP/1.1" 200
+2026-12-08 03:49:58.941 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /api/v1/users/c64587bb-38fa-4afe-88b4-8ac6d039e5ee/profile/image HTTP/1.1" 200
+2026-12-08 03:49:58.953 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/v1/tools/ HTTP/1.1" 200
+2026-12-08 03:49:58.956 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47602 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:49:58.972 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:58.991 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47614 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:49:58.994 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47628 - "GET /api/v1/notes/pinned HTTP/1.1" 200
+2026-12-08 03:49:58.996 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:49:58.997 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:49:59.002 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-08 03:49:59.014 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/models HTTP/1.1" 200
+2026-12-08 03:49:59.053 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-08 03:49:59.067 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:49:59.071 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-08 03:49:59.093 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47592 - "GET /api/changelog HTTP/1.1" 200
+2026-12-08 03:49:59.114 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/v1/functions/ HTTP/1.1" 200
+2026-12-08 03:49:59.128 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /api/version/updates HTTP/1.1" 200
+2026-12-08 03:49:59.171 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47636 - "GET /assets/fonts/Vazirmatn-Variable.ttf HTTP/1.1" 200
+2026-12-08 03:49:59.185 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/v1/skills/ HTTP/1.1" 200
+2026-12-08 03:49:59.257 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 200
+2026-12-08 03:49:59.305 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:47622 - "GET /api/v1/models/model/profile/image?id=team-a.Qwen/Qwen2.5-3B-Instruct&lang=en-US HTTP/1.1" 302
+2026-12-08 03:50:02.699 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:50:02.716 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET / HTTP/1.1" 304
+2026-12-08 03:50:02.749 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /manifest.json HTTP/1.1" 200
+2026-12-08 03:50:02.970 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /api/v1/auths/ HTTP/1.1" 200
+2026-12-08 03:50:02.973 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41058 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:50:03.001 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41058 - "POST /api/v1/auths/update/timezone HTTP/1.1" 200
+2026-12-08 03:50:03.068 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /api/v1/configs/banners HTTP/1.1" 200
+2026-12-08 03:50:03.083 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41082 - "GET /api/v1/users/user/settings HTTP/1.1" 200
+2026-12-08 03:50:03.086 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41058 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:50:03.091 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41096 - "GET /api/v1/chats/all/tags HTTP/1.1" 200
+2026-12-08 03:50:03.096 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/v1/tools/ HTTP/1.1" 200
+2026-12-08 03:50:03.100 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41090 - "GET /api/v1/notes/pinned HTTP/1.1" 200
+2026-12-08 03:50:03.226 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:50:03.279 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41058 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:50:03.286 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/v1/channels/ HTTP/1.1" 403
+2026-12-08 03:50:03.293 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41058 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:03.296 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41082 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:50:03.312 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-08 03:50:03.315 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41096 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:50:03.337 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41090 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:50:03.341 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:50:03.351 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41082 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:50:03.357 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /api/models HTTP/1.1" 200
+2026-12-08 03:50:03.511 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:50:03.542 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41042 - "GET /api/changelog HTTP/1.1" 200
+2026-12-08 03:50:03.546 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41082 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-08 03:50:03.556 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41090 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-08 03:50:03.569 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41096 - "GET /api/v1/functions/ HTTP/1.1" 200
+2026-12-08 03:50:03.599 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/version/updates HTTP/1.1" 200
+2026-12-08 03:50:03.642 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/v1/skills/ HTTP/1.1" 200
+2026-12-08 03:50:03.673 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /api/v1/models/model/profile/image?id=team-a.Qwen/Qwen2.5-3B-Instruct&lang=en-US HTTP/1.1" 302
+2026-12-08 03:50:03.674 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41096 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 200
+2026-12-08 03:50:03.686 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:41086 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:16.925 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET / HTTP/1.1" 200
+2026-12-08 03:50:16.961 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /static/custom.css HTTP/1.1" 200
+2026-12-08 03:50:16.966 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /static/loader.js HTTP/1.1" 200
+2026-12-08 03:50:16.990 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/assets/Toaster.BWY6fThA.css HTTP/1.1" 200
+2026-12-08 03:50:16.992 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/entry/start.ByBMoQYS.js HTTP/1.1" 200
+2026-12-08 03:50:16.998 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/assets/ConfirmDialog.DaQE45yT.css HTTP/1.1" 200
+2026-12-08 03:50:17.002 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/BAlDmMOB.js HTTP/1.1" 200
+2026-12-08 03:50:17.003 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/C21BfNWO.js HTTP/1.1" 200
+2026-12-08 03:50:17.004 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/GOT-FpkN.js HTTP/1.1" 200
+2026-12-08 03:50:17.022 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/assets/Modal.CSlFhZkq.css HTTP/1.1" 200
+2026-12-08 03:50:17.049 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/assets/structuredOutput.rSEhILdx.css HTTP/1.1" 200
+2026-12-08 03:50:17.050 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/DIeogL5L.js HTTP/1.1" 200
+2026-12-08 03:50:17.052 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/OA8UcISh.js HTTP/1.1" 200
+2026-12-08 03:50:17.053 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/CmsKOCeN.js HTTP/1.1" 200
+2026-12-08 03:50:17.053 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/assets/0.BlTz1t0B.css HTTP/1.1" 200
+2026-12-08 03:50:17.056 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/entry/app.DjlC3s8_.js HTTP/1.1" 200
+2026-12-08 03:50:17.064 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/DcULfa6r.js HTTP/1.1" 200
+2026-12-08 03:50:17.076 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/DxqrWayw.js HTTP/1.1" 200
+2026-12-08 03:50:17.076 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/NZTpNUN0.js HTTP/1.1" 200
+2026-12-08 03:50:17.077 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/sL1UFO9q.js HTTP/1.1" 200
+2026-12-08 03:50:17.083 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/BJ8t2XEn.js HTTP/1.1" 200
+2026-12-08 03:50:17.090 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/nodes/0.CAO82wNH.js HTTP/1.1" 200
+2026-12-08 03:50:17.092 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/B4gOgP0C.js HTTP/1.1" 200
+2026-12-08 03:50:17.107 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/69_IOA4Y.js HTTP/1.1" 200
+2026-12-08 03:50:17.110 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/Bd477NUg.js HTTP/1.1" 200
+2026-12-08 03:50:17.114 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/BEqU5mxu.js HTTP/1.1" 200
+2026-12-08 03:50:17.115 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/Qb-ryWqj.js HTTP/1.1" 200
+2026-12-08 03:50:17.116 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/BtQlYNB3.js HTTP/1.1" 200
+2026-12-08 03:50:17.122 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/assets/VoiceAvatar.Ds5-pvO3.css HTTP/1.1" 200
+2026-12-08 03:50:17.124 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/assets/Messages.BHOjnVoc.css HTTP/1.1" 200
+2026-12-08 03:50:17.127 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/assets/VoiceRecording.D0CG4PmL.css HTTP/1.1" 200
+2026-12-08 03:50:17.128 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/assets/Skeleton.Dt0_pHtx.css HTTP/1.1" 200
+2026-12-08 03:50:17.142 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/assets/ResizableSidePanel.BBo9ZRVf.css HTTP/1.1" 200
+2026-12-08 03:50:17.143 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/assets/Selector.6ynulu9Y.css HTTP/1.1" 200
+2026-12-08 03:50:17.146 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/assets/DiffEditorModal.j7EU-w_y.css HTTP/1.1" 200
+2026-12-08 03:50:17.146 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/assets/Message.DYkxniNa.css HTTP/1.1" 200
+2026-12-08 03:50:17.147 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/assets/ManifestModal.tn0RQdqM.css HTTP/1.1" 200
+2026-12-08 03:50:17.148 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/assets/CommentFilePreview.CpxMnRzx.css HTTP/1.1" 200
+2026-12-08 03:50:17.153 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/assets/Workspace.ie9zV4Tr.css HTTP/1.1" 200
+2026-12-08 03:50:17.169 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/assets/Chat.CrkdNbBL.css HTTP/1.1" 200
+2026-12-08 03:50:17.170 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/assets/2.LheGevX_.css HTTP/1.1" 200
+2026-12-08 03:50:17.170 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/assets/SearchModal.B0XyBluH.css HTTP/1.1" 200
+2026-12-08 03:50:17.172 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/A1BjPtWD.js HTTP/1.1" 200
+2026-12-08 03:50:17.172 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/CiYg1CIO.js HTTP/1.1" 200
+2026-12-08 03:50:17.173 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/assets/ModelEditor.BuYg1L8a.css HTTP/1.1" 200
+2026-12-08 03:50:17.184 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/DpQYrpl6.js HTTP/1.1" 200
+2026-12-08 03:50:17.193 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/CdEA5IGF.js HTTP/1.1" 200
+2026-12-08 03:50:17.195 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/C0PViZfx.js HTTP/1.1" 200
+2026-12-08 03:50:17.195 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/DTppTR4X.js HTTP/1.1" 200
+2026-12-08 03:50:17.196 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/LDvh6mW-.js HTTP/1.1" 200
+2026-12-08 03:50:17.288 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/NagFHB_G.js HTTP/1.1" 200
+2026-12-08 03:50:17.289 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/DqJZGdnw.js HTTP/1.1" 200
+2026-12-08 03:50:17.301 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/CO7oxPpT.js HTTP/1.1" 200
+2026-12-08 03:50:17.302 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/CjU8m_MG.js HTTP/1.1" 200
+2026-12-08 03:50:17.306 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/4KUeLKj1.js HTTP/1.1" 200
+2026-12-08 03:50:17.310 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/Bhn6gsld.js HTTP/1.1" 200
+2026-12-08 03:50:17.312 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/C_MbXwCF.js HTTP/1.1" 200
+2026-12-08 03:50:17.346 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/WFV07iAt.js HTTP/1.1" 200
+2026-12-08 03:50:17.348 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/DK40c3w2.js HTTP/1.1" 200
+2026-12-08 03:50:17.354 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/B2a2cvBb.js HTTP/1.1" 200
+2026-12-08 03:50:17.365 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/DQ0b0gWE.js HTTP/1.1" 200
+2026-12-08 03:50:17.399 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/C09Eugg1.js HTTP/1.1" 200
+2026-12-08 03:50:17.458 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/CDFp6Y-7.js HTTP/1.1" 200
+2026-12-08 03:50:17.483 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/CbtsD9oz.js HTTP/1.1" 200
+2026-12-08 03:50:17.487 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/BQMNKXi2.js HTTP/1.1" 200
+2026-12-08 03:50:17.528 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/CAjDUBYo.js HTTP/1.1" 200
+2026-12-08 03:50:17.623 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/Cy87pY1d.js HTTP/1.1" 200
+2026-12-08 03:50:17.623 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/_bxVDLGU.js HTTP/1.1" 200
+2026-12-08 03:50:17.625 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/Cl7et4So.js HTTP/1.1" 200
+2026-12-08 03:50:17.626 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/A8egRgcI.js HTTP/1.1" 200
+2026-12-08 03:50:17.627 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/wCZlPA5v.js HTTP/1.1" 200
+2026-12-08 03:50:17.629 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/BE7qcEK3.js HTTP/1.1" 200
+2026-12-08 03:50:17.634 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/EGVGtOXX.js HTTP/1.1" 200
+2026-12-08 03:50:17.638 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/DN6kh-xv.js HTTP/1.1" 200
+2026-12-08 03:50:17.654 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/BfD0YwRq.js HTTP/1.1" 200
+2026-12-08 03:50:17.655 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/4VM7fKiV.js HTTP/1.1" 200
+2026-12-08 03:50:17.657 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/CJvOpZh6.js HTTP/1.1" 200
+2026-12-08 03:50:17.657 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/UWE9UQB0.js HTTP/1.1" 200
+2026-12-08 03:50:17.658 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/D5MLIqKC.js HTTP/1.1" 200
+2026-12-08 03:50:17.659 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/CVCMRhWu.js HTTP/1.1" 200
+2026-12-08 03:50:17.665 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/CcWoPrFj.js HTTP/1.1" 200
+2026-12-08 03:50:17.688 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/CSnyZ51I.js HTTP/1.1" 200
+2026-12-08 03:50:17.689 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/BUwQsOVC.js HTTP/1.1" 200
+2026-12-08 03:50:17.690 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/CC48JTaz.js HTTP/1.1" 200
+2026-12-08 03:50:17.691 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/aoRjXSVC.js HTTP/1.1" 200
+2026-12-08 03:50:17.692 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/DbfHhVRp.js HTTP/1.1" 200
+2026-12-08 03:50:17.692 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/7shBQruQ.js HTTP/1.1" 200
+2026-12-08 03:50:17.714 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/Dg-jOpPu.js HTTP/1.1" 200
+2026-12-08 03:50:17.715 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/BMIUonE6.js HTTP/1.1" 200
+2026-12-08 03:50:17.724 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/C9KJIIFc.js HTTP/1.1" 200
+2026-12-08 03:50:17.725 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/BiTzlieN.js HTTP/1.1" 200
+2026-12-08 03:50:17.726 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/DW_Qtc5L.js HTTP/1.1" 200
+2026-12-08 03:50:17.741 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/SYmKJpIj.js HTTP/1.1" 200
+2026-12-08 03:50:17.752 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/QjJsDpFa.js HTTP/1.1" 200
+2026-12-08 03:50:17.753 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/BT28bLwl.js HTTP/1.1" 200
+2026-12-08 03:50:17.754 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/B0xt6c5q.js HTTP/1.1" 200
+2026-12-08 03:50:17.755 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/qpqWdH-l.js HTTP/1.1" 200
+2026-12-08 03:50:17.757 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/B2185GOa.js HTTP/1.1" 200
+2026-12-08 03:50:17.783 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/B9m_1EOU.js HTTP/1.1" 200
+2026-12-08 03:50:17.792 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /static/splash.png HTTP/1.1" 200
+2026-12-08 03:50:17.796 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/3ouhg1_2.js HTTP/1.1" 200
+2026-12-08 03:50:17.797 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/CIklIJ_N.js HTTP/1.1" 200
+2026-12-08 03:50:17.799 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/CuB7c_td.js HTTP/1.1" 200
+2026-12-08 03:50:17.800 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/8kjLddnX.js HTTP/1.1" 200
+2026-12-08 03:50:17.801 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/DfaY0hww.js HTTP/1.1" 200
+2026-12-08 03:50:17.820 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/nodes/1.k_xojsJn.js HTTP/1.1" 200
+2026-12-08 03:50:17.821 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/C8dH6MGE.js HTTP/1.1" 200
+2026-12-08 03:50:17.824 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/nodes/2.Dki0jDRo.js HTTP/1.1" 200
+2026-12-08 03:50:17.826 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/BuXLUhag.js HTTP/1.1" 200
+2026-12-08 03:50:17.832 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/CUiv7ZWL.js HTTP/1.1" 200
+2026-12-08 03:50:17.878 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/BDj32c6y.js HTTP/1.1" 200
+2026-12-08 03:50:17.934 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/BnHPywC-.js HTTP/1.1" 200
+2026-12-08 03:50:17.937 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/Bqt6LbF5.js HTTP/1.1" 200
+2026-12-08 03:50:17.945 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/DWDq7uSj.js HTTP/1.1" 200
+2026-12-08 03:50:17.948 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/HKWRIVEs.js HTTP/1.1" 200
+2026-12-08 03:50:18.018 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/Ccdli2Fg.js HTTP/1.1" 200
+2026-12-08 03:50:18.019 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/AZSCJQb3.js HTTP/1.1" 200
+2026-12-08 03:50:18.029 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/mF98-3LU.js HTTP/1.1" 200
+2026-12-08 03:50:18.030 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/BGPHjT8s.js HTTP/1.1" 200
+2026-12-08 03:50:18.039 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/BFEKfgtz.js HTTP/1.1" 200
+2026-12-08 03:50:18.103 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/BHFXdnnj.js HTTP/1.1" 200
+2026-12-08 03:50:18.104 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/BQQQdURU.js HTTP/1.1" 200
+2026-12-08 03:50:18.105 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/qDmbf4oT.js HTTP/1.1" 200
+2026-12-08 03:50:18.107 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/BT5gJOWn.js HTTP/1.1" 200
+2026-12-08 03:50:18.108 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/BfjWznU4.js HTTP/1.1" 200
+2026-12-08 03:50:18.109 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/pIoGz1e3.js HTTP/1.1" 200
+2026-12-08 03:50:18.124 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/BTw6luB2.js HTTP/1.1" 200
+2026-12-08 03:50:18.125 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/DvqB018M.js HTTP/1.1" 200
+2026-12-08 03:50:18.126 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/CMS7clTB.js HTTP/1.1" 200
+2026-12-08 03:50:18.127 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/Db8mPEka.js HTTP/1.1" 200
+2026-12-08 03:50:18.147 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/BTcRjs5R.js HTTP/1.1" 200
+2026-12-08 03:50:18.156 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/Ch1WBRTM.js HTTP/1.1" 200
+2026-12-08 03:50:18.161 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/BU4QICME.js HTTP/1.1" 200
+2026-12-08 03:50:18.161 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/DvADgRSV.js HTTP/1.1" 200
+2026-12-08 03:50:18.162 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/DKUjKzFj.js HTTP/1.1" 200
+2026-12-08 03:50:18.164 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/DKD-owpI.js HTTP/1.1" 200
+2026-12-08 03:50:18.164 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/beM5iOKL.js HTTP/1.1" 200
+2026-12-08 03:50:18.177 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/Dyz9XMoa.js HTTP/1.1" 200
+2026-12-08 03:50:18.180 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/DvQSz6E8.js HTTP/1.1" 200
+2026-12-08 03:50:18.184 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/BzizghA2.js HTTP/1.1" 200
+2026-12-08 03:50:18.188 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/BHoahmiv.js HTTP/1.1" 200
+2026-12-08 03:50:18.195 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/DLUiU9_Q.js HTTP/1.1" 200
+2026-12-08 03:50:18.199 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/DyJgayso.js HTTP/1.1" 200
+2026-12-08 03:50:18.201 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/Dp1PHoZP.js HTTP/1.1" 200
+2026-12-08 03:50:18.202 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/DbLduu0y.js HTTP/1.1" 200
+2026-12-08 03:50:18.206 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43978 - "GET /_app/immutable/chunks/N-hAss7N.js HTTP/1.1" 200
+2026-12-08 03:50:18.208 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:43992 - "GET /_app/immutable/chunks/BgTKQjnw.js HTTP/1.1" 200
+2026-12-08 03:50:18.209 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44002 - "GET /_app/immutable/chunks/M4RAxKKI.js HTTP/1.1" 200
+2026-12-08 03:50:18.216 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44032 - "GET /_app/immutable/chunks/CzJ_zWEo.js HTTP/1.1" 200
+2026-12-08 03:50:18.217 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44034 - "GET /_app/immutable/chunks/I5SzLBDb.js HTTP/1.1" 200
+2026-12-08 03:50:18.222 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:44018 - "GET /_app/immutable/chunks/CjCwnPWQ.js HTTP/1.1" 200
+2026-12-08 03:50:18.257 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/66-baY6d.js HTTP/1.1" 200
+2026-12-08 03:50:18.260 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/BT0vA0Qe.js HTTP/1.1" 200
+2026-12-08 03:50:18.261 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/BR-QsVQF.js HTTP/1.1" 200
+2026-12-08 03:50:18.262 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/qwYGBtD3.js HTTP/1.1" 200
+2026-12-08 03:50:18.262 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/D_jbs736.js HTTP/1.1" 200
+2026-12-08 03:50:18.264 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/CBvFbp52.js HTTP/1.1" 200
+2026-12-08 03:50:18.271 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/DEKXljEY.js HTTP/1.1" 200
+2026-12-08 03:50:18.285 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/BPonh0aS.js HTTP/1.1" 200
+2026-12-08 03:50:18.286 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/D3h0L36U.js HTTP/1.1" 200
+2026-12-08 03:50:18.288 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/SpHlEfIb.js HTTP/1.1" 200
+2026-12-08 03:50:18.289 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/DxK1u8QE.js HTTP/1.1" 200
+2026-12-08 03:50:18.290 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/bLjoUmCb.js HTTP/1.1" 200
+2026-12-08 03:50:18.291 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/Bpyw7gTn.js HTTP/1.1" 200
+2026-12-08 03:50:18.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/DgS_RUA5.js HTTP/1.1" 200
+2026-12-08 03:50:18.308 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/_vgJTzEq.js HTTP/1.1" 200
+2026-12-08 03:50:18.309 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/B0GDtP44.js HTTP/1.1" 200
+2026-12-08 03:50:18.310 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/DtzbI1Or.js HTTP/1.1" 200
+2026-12-08 03:50:18.311 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/BRKgwZCT.js HTTP/1.1" 200
+2026-12-08 03:50:18.318 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/zNliArUK.js HTTP/1.1" 200
+2026-12-08 03:50:18.319 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/DJtNVmj5.js HTTP/1.1" 200
+2026-12-08 03:50:18.331 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/DzmX_rHT.js HTTP/1.1" 200
+2026-12-08 03:50:18.335 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/DRAHMqcM.js HTTP/1.1" 200
+2026-12-08 03:50:18.355 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/CNdEZzit.js HTTP/1.1" 200
+2026-12-08 03:50:18.356 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/FY2zadx5.js HTTP/1.1" 200
+2026-12-08 03:50:18.357 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/oB6L1sQc.js HTTP/1.1" 200
+2026-12-08 03:50:18.358 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/4xWUqggL.js HTTP/1.1" 200
+2026-12-08 03:50:18.359 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/Dpyd_a8t.js HTTP/1.1" 200
+2026-12-08 03:50:18.360 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/d5k19aod.js HTTP/1.1" 200
+2026-12-08 03:50:18.369 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/DUMDlVek.js HTTP/1.1" 200
+2026-12-08 03:50:18.378 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/C3DJBuCU.js HTTP/1.1" 200
+2026-12-08 03:50:18.383 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/CGEFt5-M.js HTTP/1.1" 200
+2026-12-08 03:50:18.385 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/BP6vyac7.js HTTP/1.1" 200
+2026-12-08 03:50:18.387 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/BX5WB7ra.js HTTP/1.1" 200
+2026-12-08 03:50:18.388 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/C-V_EQOO.js HTTP/1.1" 200
+2026-12-08 03:50:18.391 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/v7-sI7FN.js HTTP/1.1" 200
+2026-12-08 03:50:18.395 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/RfsIE8Oe.js HTTP/1.1" 200
+2026-12-08 03:50:18.396 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/wGPi9KNA.js HTTP/1.1" 200
+2026-12-08 03:50:18.404 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/BHOUfHnt.js HTTP/1.1" 200
+2026-12-08 03:50:18.406 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/D8nNHFmH.js HTTP/1.1" 200
+2026-12-08 03:50:18.414 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/CjPp95Ih.js HTTP/1.1" 200
+2026-12-08 03:50:18.423 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/CIBWFRHy.js HTTP/1.1" 200
+2026-12-08 03:50:18.424 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /_app/immutable/chunks/CKTdvzvm.js HTTP/1.1" 200
+2026-12-08 03:50:18.427 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/chunks/BCdCYVg4.js HTTP/1.1" 200
+2026-12-08 03:50:18.428 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /_app/immutable/chunks/CUiDJoSL.js HTTP/1.1" 200
+2026-12-08 03:50:18.437 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /_app/immutable/chunks/DG2yEFjO.js HTTP/1.1" 200
+2026-12-08 03:50:18.452 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /manifest.json HTTP/1.1" 200
+2026-12-08 03:50:18.455 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /_app/immutable/nodes/9.RvBj1Fzf.js HTTP/1.1" 200
+2026-12-08 03:50:18.456 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /static/favicon.ico HTTP/1.1" 200
+2026-12-08 03:50:18.457 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /_app/immutable/chunks/B8GTGEtq.js HTTP/1.1" 200
+2026-12-08 03:50:18.458 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/chunks/C1fYX4E2.js HTTP/1.1" 200
+2026-12-08 03:50:18.463 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /static/logo.png HTTP/1.1" 200
+2026-12-08 03:50:18.468 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /static/favicon.svg HTTP/1.1" 200
+2026-12-08 03:50:18.533 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /static/favicon.png HTTP/1.1" 200
+2026-12-08 03:50:18.539 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:50:18.562 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /assets/fonts/Inter-Variable.ttf HTTP/1.1" 200
+2026-12-08 03:50:18.577 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /_app/immutable/nodes/53.Dg9TGR5C.js HTTP/1.1" 200
+2026-12-08 03:50:18.789 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:18.793 | INFO     | open_webui.models.auths:authenticate_user:336 - authenticate_user: admin@localhost
+2026-12-08 03:50:18.801 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:18.819 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:50:19.106 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "POST /api/v1/auths/signin HTTP/1.1" 200
+2026-12-08 03:50:19.140 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:50:19.179 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "POST /api/v1/auths/update/timezone HTTP/1.1" 200
+2026-12-08 03:50:19.264 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /api/v1/configs/banners HTTP/1.1" 200
+2026-12-08 03:50:19.268 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /api/v1/users/c64587bb-38fa-4afe-88b4-8ac6d039e5ee/profile/image HTTP/1.1" 200
+2026-12-08 03:50:19.275 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /api/v1/users/user/settings HTTP/1.1" 200
+2026-12-08 03:50:19.279 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /api/v1/chats/all/tags HTTP/1.1" 200
+2026-12-08 03:50:19.282 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:50:19.285 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45942 - "GET /api/v1/tools/ HTTP/1.1" 200
+2026-12-08 03:50:19.299 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:19.314 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45956 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:19.338 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /api/v1/notes/pinned HTTP/1.1" 200
+2026-12-08 03:50:19.345 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45954 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:50:19.348 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:50:19.357 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-08 03:50:19.410 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /api/models HTTP/1.1" 200
+2026-12-08 03:50:19.413 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-08 03:50:19.417 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-08 03:50:19.438 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:50:19.473 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /api/changelog HTTP/1.1" 200
+2026-12-08 03:50:19.487 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /api/v1/functions/ HTTP/1.1" 200
+2026-12-08 03:50:19.505 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /api/version/updates HTTP/1.1" 200
+2026-12-08 03:50:19.514 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /api/v1/skills/ HTTP/1.1" 200
+2026-12-08 03:50:19.551 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45952 - "GET /assets/fonts/Vazirmatn-Variable.ttf HTTP/1.1" 200
+2026-12-08 03:50:19.576 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45968 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 200
+2026-12-08 03:50:19.622 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:45936 - "GET /api/v1/models/model/profile/image?id=team-a.Qwen/Qwen2.5-3B-Instruct&lang=en-US HTTP/1.1" 302
+2026-12-08 03:50:22.974 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46056 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:50:22.991 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46056 - "GET / HTTP/1.1" 304
+2026-12-08 03:50:23.026 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46056 - "GET /manifest.json HTTP/1.1" 200
+2026-12-08 03:50:23.094 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46056 - "GET /api/v1/auths/ HTTP/1.1" 200
+2026-12-08 03:50:23.102 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46072 - "GET /api/config HTTP/1.1" 200
+2026-12-08 03:50:23.196 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46072 - "POST /api/v1/auths/update/timezone HTTP/1.1" 200
+2026-12-08 03:50:23.265 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46094 - "GET /api/v1/users/user/settings HTTP/1.1" 200
+2026-12-08 03:50:23.273 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46106 - "GET /api/v1/configs/banners HTTP/1.1" 200
+2026-12-08 03:50:23.274 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46072 - "GET /api/v1/notes/pinned HTTP/1.1" 200
+2026-12-08 03:50:23.281 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46096 - "GET /api/v1/chats/all/tags HTTP/1.1" 200
+2026-12-08 03:50:23.297 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46096 - "GET /api/version HTTP/1.1" 200
+2026-12-08 03:50:23.298 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46072 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:23.301 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /api/v1/tools/ HTTP/1.1" 200
+2026-12-08 03:50:23.303 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46056 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:50:23.336 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46106 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:50:23.344 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46094 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:50:23.356 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46096 - "GET /api/v1/channels/ HTTP/1.1" 403
+2026-12-08 03:50:23.375 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46072 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:50:23.378 | INFO     | open_webui.routers.openai:get_all_models:758 - get_all_models()
+2026-12-08 03:50:23.388 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46106 - "GET /api/v1/chats/pinned HTTP/1.1" 200
+2026-12-08 03:50:23.408 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46094 - "GET /api/v1/chats/?page=1 HTTP/1.1" 200
+2026-12-08 03:50:23.424 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46096 - "GET /api/v1/notifications/inbox/count HTTP/1.1" 200
+2026-12-08 03:50:23.430 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /api/models HTTP/1.1" 200
+2026-12-08 03:50:23.460 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46094 - "GET /api/v1/folders/ HTTP/1.1" 200
+2026-12-08 03:50:23.465 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46106 - "GET /api/v1/folders/shared HTTP/1.1" 200
+2026-12-08 03:50:23.473 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /api/v1/terminals/ HTTP/1.1" 200
+2026-12-08 03:50:23.498 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46106 - "GET /api/changelog HTTP/1.1" 200
+2026-12-08 03:50:23.515 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46094 - "GET /api/v1/functions/ HTTP/1.1" 200
+2026-12-08 03:50:23.541 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /api/version/updates HTTP/1.1" 200
+2026-12-08 03:50:23.575 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /api/v1/skills/ HTTP/1.1" 200
+2026-12-08 03:50:23.622 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46094 - "GET /api/v1/terminals/templates/connections HTTP/1.1" 200
+2026-12-08 03:50:23.625 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /api/v1/models/model/profile/image?id=team-a.Qwen/Qwen2.5-3B-Instruct&lang=en-US HTTP/1.1" 302
+2026-12-08 03:50:23.636 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:46110 - "GET /static/favicon.png HTTP/1.1" 304
+2026-12-08 03:50:29.709 | INFO     | uvicorn.protocols.http.httptools_impl:send:482 - 127.0.0.1:55098 - "POST /api/v1/users/user/settings/update HTTP/1.1" 200

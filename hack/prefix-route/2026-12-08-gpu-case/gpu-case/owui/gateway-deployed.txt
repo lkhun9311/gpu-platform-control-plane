@@ -1,0 +1,1 @@
+<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway@sha256:0b00a43cc8c855486eb7e66814df987c2c796bd357e8416e31181f1fce52fde5 ["--diagnostics-requests=1000"]

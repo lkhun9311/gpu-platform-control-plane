@@ -1,0 +1,67 @@
+Name:             vllm
+Namespace:        gpu-case-engines
+Priority:         0
+Service Account:  default
+Node:             node-b.ap-northeast-2.compute.internal/
+Start Time:       Tue, 08 Dec 2026 11:32:29 +0900
+Labels:           app=vllm
+                  topology.kubernetes.io/region=ap-northeast-2
+                  topology.kubernetes.io/zone=ap-northeast-2d
+Annotations:      <none>
+Status:           Failed
+Reason:           UnexpectedAdmissionError
+Message:          Pod was rejected: Allocate failed due to requested number of devices unavailable for nvidia.com/gpu. Requested: 1, Available: 0, which is unexpected
+IP:               
+IPs:              <none>
+Containers:
+  engine:
+    Image:      vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3
+    Port:       8000/TCP
+    Host Port:  0/TCP
+    Args:
+      --model=Qwen/Qwen2.5-3B-Instruct
+      --revision=aa8e72537993ba99e69dfaafa59ed015b17504d1
+      --dtype=half
+      --max-model-len=16384
+      --max-num-seqs=64
+      --gpu-memory-utilization=0.80
+      --no-enable-prefix-caching
+      --max-num-batched-tokens=512
+      --no-async-scheduling
+      --port=8000
+    Limits:
+      nvidia.com/gpu:  1
+    Requests:
+      nvidia.com/gpu:  1
+    Readiness:         http-get http://:8000/health delay=0s timeout=1s period=5s #success=1 #failure=3
+    Environment:       <none>
+    Mounts:
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-2csgg (ro)
+Volumes:
+  repo:
+    Type:      ConfigMap (a volume populated by a ConfigMap)
+    Name:      triton-model
+    Optional:  false
+  shm:
+    Type:       EmptyDir (a temporary directory that shares a pod's lifetime)
+    Medium:     Memory
+    SizeLimit:  2Gi
+  stub:
+    Type:      ConfigMap (a volume populated by a ConfigMap)
+    Name:      triton-stub
+    Optional:  true
+  kube-api-access-2csgg:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+    ConfigMapName:           kube-root-ca.crt
+    Optional:                false
+    DownwardAPI:             true
+QoS Class:                   BestEffort
+Node-Selectors:              <none>
+Tolerations:                 node.kubernetes.io/not-ready:NoExecute op=Exists for 300s
+                             node.kubernetes.io/unreachable:NoExecute op=Exists for 300s
+                             nvidia.com/gpu:NoSchedule op=Exists
+Events:
+  Type     Reason                    Age   From     Message
+  ----     ------                    ----  ----     -------
+  Warning  UnexpectedAdmissionError  19s   kubelet  Allocate failed due to requested number of devices unavailable for nvidia.com/gpu. Requested: 1, Available: 0, which is unexpected

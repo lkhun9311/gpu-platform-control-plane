@@ -1,0 +1,63 @@
+2026-12-08T02:03:49Z  round 1: vllm on node-a.ap-northeast-2.compute.internal, triton on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:11:30Z  round 1: vllm Ready
+2026-12-08T02:13:46Z  round 1: triton Ready
+2026-12-08T02:19:35Z  round 1: vllm at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:27:36Z  round 1: vllm at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:30:06Z  round 1: vllm at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-08T02:31:17Z  round 1: triton at concurrency 1, client on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:31:50Z  round 1: triton at concurrency 4, client on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:32:07Z  round 1: triton at concurrency 16, client on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:32:25Z  round 2: vllm on node-b.ap-northeast-2.compute.internal, triton on node-a.ap-northeast-2.compute.internal
+2026-12-08T02:32:48Z  STOP: round 2: vllm: the Pod is Failed
+2026-12-08T02:37:49Z  routing: shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity
+2026-12-08T02:37:49.447Z  study prefix-route-2026-10-27 on gpu-platform; tooling at 03d688e90376a3894691f4626998af66dae86b5d, dirty files 0
+2026-12-08T02:37:49.849Z  building the harness
+2026-12-08T02:37:51.728Z  traces
+2026-12-08T02:37:51.769Z  study objects
+2026-12-08T02:38:00.284Z  collector
+2026-12-08T02:40:17.956Z  first start of both engines, outside every cell
+2026-12-08T02:47:49.824Z  both engines started once
+2026-12-08T02:47:50.231Z  engine qwen-a weight cache: none recorded, so an emptyDir
+2026-12-08T02:47:50.951Z  engine qwen-a downloaded its weights in 41.376265 s at the first start (limit 300 s, half the 600 s fresh-engine budget)
+2026-12-08T02:47:51.305Z  engine qwen-b weight cache: none recorded, so an emptyDir
+2026-12-08T02:47:52.257Z  engine qwen-b downloaded its weights in 37.465532 s at the first start (limit 300 s, half the 600 s fresh-engine budget)
+2026-12-08T02:47:52.336Z  == cell shared-941-LeastQueue, to end by 03:12:52Z
+2026-12-08T03:02:18.728Z  cell shared-941-LeastQueue complete: 485 rows, 109 samples
+2026-12-08T03:02:18.745Z  == cell shared-941-PrefixAffinity, to end by 03:27:18Z
+2026-12-08T03:16:56.792Z  cell shared-941-PrefixAffinity complete: 485 rows, 107 samples
+2026-12-08T03:16:56.961Z  == cell shared-942-LeastQueue, to end by 03:41:56Z
+2026-12-08T03:31:14.526Z  cell shared-942-LeastQueue complete: 482 rows, 107 samples
+2026-12-08T03:31:14.697Z  == cell shared-942-PrefixAffinity, to end by 03:56:14Z
+2026-12-08T03:45:25.746Z  cell shared-942-PrefixAffinity complete: 482 rows, 106 samples
+2026-12-08T03:45:25.758Z  all twelve cells complete; scoring
+verdict: inconclusive: cell shared-941-RoundRobin was never run
+shared-942 LeastQueue: H=0.5310 p50=201.9 ms p99=3142.6 ms share a/b=0.508/0.492 p99 a/b=3142.6/2583.8 ms imbalance=0.71 completion=1.0000
+shared-942 PrefixAffinity: H=0.8191 p50=81.2 ms p99=3165.0 ms share a/b=0.527/0.473 p99 a/b=3165.0/2576.2 ms imbalance=0.60 completion=1.0000
+shared-941: not scorable: cell shared-941-RoundRobin was never run
+shared-942: not scorable: cell shared-942-RoundRobin was never run
+shared-943: not scorable: cell shared-943-PrefixAffinity was never run
+control-944: not scorable: cell control-944-RoundRobin was never run
+share bounds: shared-941 0.6243, shared-942 0.6240, shared-943 0.6222
+capacity bar: 393232 tokens
+2026-12-08T03:45:25Z  routing: the four cells ran
+2026-12-08T03:45:25Z  Argo: automated sync off for the root and the gateway, so the gateway's added flag is not reverted
+2026-12-08T03:45:40Z  two tenants on the routing cells' engines
+2026-12-08T03:45:42Z  waiting up to 1500s for the routing cells' engines
+2026-12-08T03:45:45Z  scenarios
+2026-12-08T03:48:41Z  scenarios exited 0; holding 180s for screenshots at http://127.0.0.1:13000
+gpu case: triton stopped: round 2: vllm: the Pod is Failed; routing: verdict: P1 to P4 held in both blocks; owui: every scenario check passed; 
+verdict: P1 to P4 held in both blocks
+P1 hit ratio shared-941: PASS  H 0.8201 against 0.5589
+P2 p99 without compulsory misses shared-941: PASS  749.7 against 2012.6 ms
+P4 goodput shared-941: PASS  0.809 against 0.796 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-941: lower  1384.4 against 2058.5 ms
+P1 hit ratio shared-942: PASS  H 0.8191 against 0.5310
+P2 p99 without compulsory misses shared-942: PASS  1114.3 against 1996.2 ms
+P3 tail set by cold misses shared-942: PASS  PrefixAffinity 5 of 5, LeastQueue 5 of 5
+P4 goodput shared-942: PASS  0.789 against 0.779 requests/s within 2000 ms
+P5 full p99 (reported, predicted unreliable) shared-942: not lower  3165.0 against 3142.6 ms
+arm | block | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | gateway first content p50, p99 at most s
+LeastQueue | shared-941 | 485 | 0.5589 | 137.9 | 2058.5 | 2012.6 | 0.796 | 0.25, 2.5
+PrefixAffinity | shared-941 | 485 | 0.8201 | 80.5 | 1384.4 | 749.7 | 0.809 | 0.1, 1.5
+LeastQueue | shared-942 | 482 | 0.5310 | 201.9 | 3142.6 | 1996.2 | 0.779 | 0.25, 5
+PrefixAffinity | shared-942 | 482 | 0.8191 | 81.2 | 3165.0 | 1114.3 | 0.789 | 0.1, 5
