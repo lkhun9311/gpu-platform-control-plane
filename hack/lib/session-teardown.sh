@@ -104,6 +104,24 @@ teardown_residue() {
   unset -f _residue_still
 }
 
+# residue_own_gpu_ttl FILE: takes the session's own GPU deadline, named in FILE, out of billing_left into own_gpu_ttl.
+#
+# It sets variables rather than printing, because a command substitution would change billing_left in a subshell only.
+# The census counts every gpu-ttl schedule of the cluster, the session's own included.
+# Its own is still registered whenever S6 could not show the nodes gone, which is also the case when none was ever bought.
+# On 2026-12-08 Spot had no g5 capacity and no node joined.
+# That schedule alone then failed a teardown that had left nothing, and kept the kill switch armed and the lease held.
+# The kill switch's own program already sets it aside the same way; with the cluster gone it can only fire against nothing.
+# It is set aside only when it is the one schedule found, so a second one, the session's or not, still fails the teardown.
+residue_own_gpu_ttl() {
+  local own=""
+  own_gpu_ttl=""
+  [[ -f "$1" ]] && own="$(cat "$1")"
+  [[ -n "$own" && "$billing_left" == *"schedule=$own; "* ]] || return 0
+  billing_left="${billing_left/"schedule=$own; "/}"
+  own_gpu_ttl="$own"
+}
+
 # killswitch_program PIDFILE LOG WORKDIR TTL_SECONDS DESTROY_SECONDS PROFILE REGION CLUSTER_DIR CLUSTER TF_VARS EXDIR
 # [GRACE_SECONDS] [SESSION_PID] [LEASE_NAME]: the detached watchdog's program.
 #

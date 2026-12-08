@@ -1568,6 +1568,21 @@ if [[ "$tag_now" != "UNKNOWN" ]] && ! grep -qx UNKNOWN "$EXDIR/tagged-before-des
 fi
 
 teardown_residue "$REGION" "$CLUSTER" "$EXDIR"
+# The session's own GPU deadline is set aside, and removed only once nothing else is left or unasked.
+# A failed removal counts it again, so the teardown is not called verified over a schedule that is still there.
+residue_own_gpu_ttl "$GPU_TTL_FILE"
+if [[ -n "$own_gpu_ttl" && -z "${unasked// /}" && -z "${billing_left// /}" ]]; then
+  if aws scheduler delete-schedule --region "$REGION" --name "$own_gpu_ttl" >>"$EXDIR/session.log" 2>&1; then
+    log "removed this session's own GPU deadline $own_gpu_ttl, which the cluster's destroy left with nothing to act on"
+    rm -f "$GPU_TTL_FILE"
+    TTL_SCHEDULE_NAME=""
+    GPU_ARMED=""
+  else
+    billing_left="${billing_left}schedule=$own_gpu_ttl; "
+  fi
+elif [[ -n "$own_gpu_ttl" ]]; then
+  billing_left="${billing_left}schedule=$own_gpu_ttl; "
+fi
 printf '%s\n' "${billing_left:-none}" >"$EXDIR/billing-after-destroy.txt"
 printf '%s\n' "${unasked:-none}" >"$EXDIR/billing-unasked.txt"
 printf '%s\n' "${billing_other:-none}" >"$EXDIR/billing-other-sessions.txt"
