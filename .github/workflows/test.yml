@@ -49,3 +49,28 @@ jobs:
             echo "::error::make test created files that are neither committed nor ignored."
             exit 1
           fi
+
+  # The gateway, the queue lab and the controllers share state across goroutines, and a data race there passes the plain
+  # run above whenever the schedule happens to be kind.
+  # Kubernetes and Go's own CI run the race detector on every change for the same reason.
+  # It is a separate job so a race and an ordinary failure are told apart, and so the slower run does not hold the other.
+  race:
+    permissions:
+      contents: read
+    name: Race detector
+    runs-on: ubuntu-latest
+    # Under -race on a workstation on 2026-12-09 the slowest package, cmd/queuelabrun, took 450 s.
+    timeout-minutes: 40
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Running Tests under the race detector
+        run: make test GO_TEST_FLAGS=-race
