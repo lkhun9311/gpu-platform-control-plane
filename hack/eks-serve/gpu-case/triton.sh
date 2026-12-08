@@ -213,6 +213,13 @@ for round in 1 2; do
   if ((round == 1)); then vnode=${NODES[0]}; tnode=${NODES[1]}; else vnode=${NODES[1]}; tnode=${NODES[0]}; fi
   ((($(left)) > WAIT_READY + 900)) || stop "round $round would not finish before the phase's deadline"
   log "round $round: vllm on $vnode, triton on $tnode"
+  # Round 2 swaps the nodes, so each engine's new node is the one where the other engine still holds the only card.
+  # On 2026-12-08 vllm was created on triton's node while round 1's triton was still there.
+  # The Pod names its node, so no scheduler waited for the card, and the kubelet failed it at admission
+  # (UnexpectedAdmissionError, requested 1, available 0).
+  # Both engines are gone before either is created again.
+  k -n "$NS" delete pod vllm triton --ignore-not-found --wait=true --timeout=300s >>"$OUT/triton.log" 2>&1 ||
+    stop "round $round: the previous round's engines were not removed"
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"
   for p in vllm triton; do
