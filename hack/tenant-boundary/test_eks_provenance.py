@@ -5,8 +5,10 @@ what a good run shows, so a test changes one field and sees the run refused for 
 The archived kind runs themselves must still score as they did, which hack/test/check-tenant-boundary.sh also checks
 for the lab.
 """
+import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +21,18 @@ ATTACK_RUN = os.path.join(HERE, "2026-12-04-attacks")
 WORKERS = ["ip-10-0-1-11.ap-northeast-2.compute.internal", "ip-10-0-1-12.ap-northeast-2.compute.internal"]
 DIGEST = "sha256:" + "a" * 64
 PREFIX = "007635145730.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e"
+ENDPOINT = "https://0123456789ABCDEF.gr7.ap-northeast-2.eks.amazonaws.com"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+provenance = load("provenance")
+cni_facts = load("cni_facts")
 
 
 def good_cni_facts():
@@ -31,7 +45,40 @@ def good_cni_facts():
         "network_policy_agent_image": "602401143452.dkr.ecr.ap-northeast-2.amazonaws.com/amazon/aws-network-policy-agent:v1.3.4-eksbuild.1",
         "network_policy_agent_args": ["--enable-ipv6=false", "--enable-network-policy=true"],
         "aws_node_rollout": {"desired": 2, "updated": 2, "ready": 2, "generation_observed": True},
+        "addon_cluster_name": "gpu-platform",
+        "cluster_name": "gpu-platform",
+        "cluster_endpoint": ENDPOINT,
+        "context_server": ENDPOINT,
     }
+
+
+def chart_daemonset(agent_container="aws-eks-nodeagent", mode="strict"):
+    """aws-node as charts/aws-vpc-cni/templates/daemonset.yaml renders it with the node agent enabled.
+
+    Reconstructed from the chart template in aws/amazon-vpc-cni-k8s, not captured from a cluster: no archive in this
+    repository holds an aws-node DaemonSet, and the EKS session keeps the real one beside the run as aws-node.json.
+    """
+    return {
+        "metadata": {"name": "aws-node", "namespace": "kube-system", "generation": 3},
+        "spec": {"template": {"spec": {"containers": [
+            {"name": "aws-node",
+             "image": "602401143452.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni:v1.22.4-eksbuild.3",
+             "env": [{"name": "ADDITIONAL_ENI_TAGS", "value": "{}"}, {"name": "NETWORK_POLICY_ENFORCING_MODE", "value": mode},
+                     {"name": "MY_NODE_NAME", "valueFrom": {"fieldRef": {"fieldPath": "spec.nodeName"}}}]},
+            {"name": agent_container,
+             "image": "602401143452.dkr.ecr.ap-northeast-2.amazonaws.com/amazon/aws-network-policy-agent:v1.3.4-eksbuild.1",
+             "args": ["--enable-ipv6=false", "--enable-network-policy=true", "--enable-cloudwatch-logs=false",
+                      "--enable-policy-event-logs=false", "--log-file=/var/log/aws-routed-eni/network-policy-agent.log",
+                      "--metrics-bind-addr=:8162", "--health-probe-bind-addr=:8163", "--conntrack-cache-cleanup-period=300"]},
+        ]}}},
+        "status": {"desiredNumberScheduled": 2, "updatedNumberScheduled": 2, "numberReady": 2, "observedGeneration": 3},
+    }
+
+
+ADDON = {"addon": {"addonName": "vpc-cni", "clusterName": "gpu-platform", "status": "ACTIVE",
+                   "addonVersion": "v1.22.4-eksbuild.3",
+                   "configurationValues": '{"enableNetworkPolicy":"true","env":{"NETWORK_POLICY_ENFORCING_MODE":"strict"}}'}}
+CLUSTER = {"cluster": {"name": "gpu-platform", "endpoint": ENDPOINT}}
 
 
 def probe(pid, exit_, out="", err=""):
@@ -41,7 +88,7 @@ def probe(pid, exit_, out="", err=""):
 def good_probes():
     timeout = "wget: download timed out\ncommand terminated with exit code 1\n"
     return [
-        probe("eks-strict-control", 0, "open-b\n"),
+        probe("eks-strict-control", 0, "openb\n"),
         probe("eks-strict-bare-local", 0, "bare\n"),
         probe("eks-strict-bare-ingress", 1, err=timeout),
         probe("eks-strict-bare-egress", 1, err=timeout),
@@ -115,8 +162,8 @@ def attacks_eks():
     fx.run["kueue_config_deviation"] = "none"
     fx.run["images"] = {r: f"{PREFIX}/{n}@{DIGEST}" for r, n in
                         (("controller", "controller"), ("gateway", "gateway"), ("stub_engine", "benchharness"))}
-    fx.run["running_images"] = {r: [f"{PREFIX}/x@{DIGEST}"] for r in ("controller", "gateway", "stub_engine")}
-    fx.run["running_images"]["stub_engine"] *= 3
+    fx.run["running_images"] = {r: [f"{PREFIX}/x@{DIGEST}"] for r in ("controller", "gateway")}
+    fx.run["running_images"]["stub_engine"] = {e: [f"{PREFIX}/x@{DIGEST}"] for e in ("shared-a", "shared-b", "private-b")}
     fx.run["placement"] = {"attacker": WORKERS[0], "gateway-probe": WORKERS[0], "peer": WORKERS[1],
                            "private-b": WORKERS[1], "shared-b": WORKERS[0], "shared-a": WORKERS[1]}
     fx.records += good_probes()
@@ -167,10 +214,26 @@ class LabOnEks(unittest.TestCase):
         self.fx.run["cni_facts"]["vpc_cni_addon_version"] = "v1.21.0-eksbuild.1"
         self.refused("the EKS add-on reports 'v1.21.0-eksbuild.1'")
 
-    def test_a_cni_older_than_network_policy_is_refused(self):
-        self.fx.run["cni_facts"]["vpc_cni_image"] = "x/amazon-k8s-cni:v1.13.4"
-        self.fx.run["cni_facts"]["vpc_cni_addon_version"] = "v1.13.4-eksbuild.1"
-        self.refused("older than v1.14.0")
+    def test_another_build_of_the_registered_version_is_refused(self):
+        self.fx.run["cni_facts"]["vpc_cni_image"] = "x/amazon-k8s-cni:v1.22.4-eksbuild.10"
+        self.refused("the aws-node image runs 'v1.22.4-eksbuild.10', not the registered v1.22.4-eksbuild.3")
+
+    def test_an_unregistered_build_in_both_sources_is_refused(self):
+        self.fx.run["cni_facts"]["vpc_cni_image"] = "x/amazon-k8s-cni:v1.21.0-eksbuild.1"
+        self.fx.run["cni_facts"]["vpc_cni_addon_version"] = "v1.21.0-eksbuild.1"
+        self.refused("not the registered v1.22.4-eksbuild.3")
+
+    def test_an_addon_answer_for_another_cluster_is_refused(self):
+        self.fx.run["cni_facts"]["addon_cluster_name"] = "someone-else"
+        self.refused("the add-on answer is for cluster 'someone-else'")
+
+    def test_a_context_addressing_another_endpoint_is_refused(self):
+        self.fx.run["cni_facts"]["context_server"] = "https://elsewhere.example"
+        self.refused("the kubectl context addresses 'https://elsewhere.example'")
+
+    def test_a_pod_on_a_third_node_is_refused(self):
+        self.fx.run["placement"]["prometheus"] = "ip-10-0-1-99"
+        self.refused("prometheus ran on 'ip-10-0-1-99', which is neither recorded worker")
 
     def test_an_addon_not_active_is_refused(self):
         self.fx.run["cni_facts"]["addon_status"] = "UPDATING"
@@ -299,7 +362,31 @@ class AttacksOnEks(unittest.TestCase):
 
     def test_no_running_image_recorded_is_refused(self):
         self.fx.run["running_images"]["stub_engine"] = []
-        self.refused("no running stub_engine Pod's image was recorded")
+        self.refused("no running shared-a Pod's image was recorded")
+
+    def test_one_engine_without_image_evidence_is_refused(self):
+        del self.fx.run["running_images"]["stub_engine"]["private-b"]
+        self.refused("no running private-b Pod's image was recorded")
+
+    def test_one_engine_on_another_digest_is_refused(self):
+        self.fx.run["running_images"]["stub_engine"]["shared-b"] = [f"{PREFIX}/x@sha256:" + "c" * 64]
+        self.refused("a shared-b Pod ran")
+
+    def test_a_stand_in_on_a_third_node_is_refused(self):
+        self.fx.run["placement"]["shared-a"] = "ip-10-0-1-99"
+        self.refused("shared-a ran on 'ip-10-0-1-99', which is neither recorded worker")
+
+    def test_one_worker_named_twice_is_refused(self):
+        self.fx.run["workers"] = [WORKERS[0], WORKERS[0]]
+        self.refused("not two distinct nodes")
+
+    def test_an_absent_context_record_fails_on_eks(self):
+        self.fx.records = [r for r in self.fx.records if r["id"] != "g-a-drains-own-bucket@without-key-mapping"]
+        rc, out, verdict = self.fx.score()
+        self.assertEqual(verdict["verdict"], "FAIL", out)
+        row = [r for r in verdict["records"] if r["id"] == "g-a-drains-own-bucket@without-key-mapping"]
+        self.assertEqual(row, [{"phase": "context", "id": "g-a-drains-own-bucket@without-key-mapping", "pass": False,
+                                "observed": "absent"}])
 
     def test_the_attacker_beside_b_engine_is_refused(self):
         self.fx.run["placement"]["attacker"] = WORKERS[1]
@@ -322,7 +409,7 @@ class AttacksOnEks(unittest.TestCase):
         self.refused("not strict")
 
     def test_a_bare_pod_that_sends_shows_no_strict_mode(self):
-        self.fx.record("eks-strict-bare-egress").update(exit=0, stdout="open-b\n", stderr="")
+        self.fx.record("eks-strict-bare-egress").update(exit=0, stdout="openb\n", stderr="")
         self.refused("eks-strict-bare-egress: the connection succeeded")
 
 
@@ -341,6 +428,58 @@ class AttacksOnKind(unittest.TestCase):
     def test_its_kueue_deviation_is_allowed_on_kind(self):
         rc, out, verdict = self.fx.score()
         self.assertEqual(verdict["verdict"], "PASS", out)
+
+    def test_an_absent_context_record_still_passes_on_kind(self):
+        self.fx.records = [r for r in self.fx.records if r["id"] != "g-a-drains-own-bucket@without-key-mapping"]
+        rc, out, verdict = self.fx.score()
+        self.assertEqual(verdict["verdict"], "PASS", out)
+
+
+class CollectorOnTheShippedDaemonSet(unittest.TestCase):
+    """cni_facts.py over an aws-node DaemonSet shaped as the add-on ships it, scored by the provenance check."""
+
+    def problems(self, ds, server=ENDPOINT):
+        return provenance.eks_cni_problems(cni_facts.facts(ds, ADDON, CLUSTER, server))
+
+    def test_the_shipped_shape_passes(self):
+        self.assertEqual(self.problems(chart_daemonset()), [])
+
+    def test_the_image_repository_is_not_the_container_name(self):
+        p = self.problems(chart_daemonset(agent_container="aws-network-policy-agent"))
+        self.assertIn("no aws-network-policy-agent container was recorded", p)
+
+    def test_standard_mode_on_the_daemonset_is_refused(self):
+        p = self.problems(chart_daemonset(mode="standard"))
+        self.assertIn("the aws-node DaemonSet runs NETWORK_POLICY_ENFORCING_MODE='standard', not strict", p)
+
+    def test_another_cluster_endpoint_is_refused(self):
+        p = self.problems(chart_daemonset(), server="https://elsewhere.example")
+        self.assertTrue(any("the kubectl context addresses" in x for x in p), p)
+
+    def test_the_shell_collector_runs_this_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in (("ds.json", chart_daemonset()), ("addon.json", ADDON), ("cluster.json", CLUSTER)):
+                with open(os.path.join(d, name), "w") as f:
+                    json.dump(body, f)
+            # k stands in for kubectl on the run's context: the DaemonSet, then the context's server.
+            script = f"""
+. {HERE}/platform.sh
+k() {{ case "$*" in *daemonset*) cat {d}/ds.json ;; *"config view"*) printf %s {ENDPOINT} ;; esac; }}
+TB_ADDON_JSON={d}/addon.json TB_CLUSTER_JSON={d}/cluster.json
+mkdir -p {d}/out && tb_eks_cni_facts {d}/facts.json {d}/out
+"""
+            subprocess.run(["bash", "-c", script], check=True)
+            with open(os.path.join(d, "facts.json")) as f:
+                self.assertEqual(provenance.eks_cni_problems(json.load(f)), [])
+            self.assertEqual(sorted(os.listdir(os.path.join(d, "out"))), ["aws-node.json", "eks-cluster.json", "vpc-cni-addon.json"])
+
+
+class RegisteredBuild(unittest.TestCase):
+    def test_the_scorer_pins_what_the_cluster_root_pins(self):
+        with open(os.path.join(HERE, "..", "..", "infra", "aws", "cluster", "eks.tf")) as f:
+            m = re.search(r'vpc_cni_addon = merge\(\s*\{ addon_version = "([^"]+)" \}', f.read())
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), provenance.REGISTERED_VPC_CNI)
 
 
 if __name__ == "__main__":

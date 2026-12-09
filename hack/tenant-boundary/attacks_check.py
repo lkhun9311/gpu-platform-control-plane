@@ -269,9 +269,12 @@ def main():
         ok, why = judge(kind, arg, records[rid]) if rid in records else (False, "absent")
         rows.append(("impact", rid, ok, why))
     rows += [("restore", rid, ok, why) for rid, (ok, why) in restored.items()]
+    # A context record's content is informational, but on EKS "92/92" counts it, so it must at least have been recorded.
+    # Archived kind runs keep scoring an absent one as before.
     for rid in sorted(CONTEXT):
         r = records.get(rid)
-        rows.append(("context", rid, True, "absent" if r is None else f"exit {r['exit']}: {(r['stdout'] or r['stderr']).strip()[:120]!r}"))
+        rows.append(("context", rid, r is not None or not eks,
+                     "absent" if r is None else f"exit {r['exit']}: {(r['stdout'] or r['stderr']).strip()[:120]!r}"))
 
     verdict = "PASS" if not problems and all(ok for _, _, ok, _ in rows) else "FAIL"
     out = {"verdict": verdict, "git_head": run.get("git_head"), "problems": problems,

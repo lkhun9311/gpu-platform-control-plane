@@ -13,7 +13,7 @@ import re
 
 # The four records the EKS strict-mode probe writes, in check.py's shape: (kind, argument, needs).
 STRICT_PROBES = {
-    "eks-strict-control": ("reached", "open-b", ()),
+    "eks-strict-control": ("reached", "openb", ()),
     "eks-strict-bare-local": ("reached", "bare", ()),
     "eks-strict-bare-ingress": ("blocked", None, ("eks-strict-control", "eks-strict-bare-local")),
     "eks-strict-bare-egress": ("blocked", None, ("eks-strict-control", "eks-strict-bare-local")),
@@ -21,14 +21,11 @@ STRICT_PROBES = {
 
 # The tenant namespaces a run attacks; an allow-all policy there would void every network check.
 TENANT_NAMESPACES = {"train-a", "serve-a"}
-# The VPC CNI first enforced NetworkPolicy in 1.14.
-MIN_VPC_CNI = (1, 14, 0)
+# The add-on build infra/aws/cluster/eks.tf pins and the registration scopes the claim to; a test holds the two equal.
+REGISTERED_VPC_CNI = "v1.22.4-eksbuild.3"
+# The engines attacks.sh deploys, each of which must show the pushed stub engine digest.
+ENGINES = ("shared-a", "shared-b", "private-b")
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
-
-
-def version_tuple(v):
-    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)", v or "")
-    return tuple(int(x) for x in m.groups()) if m else None
 
 
 def judge_probe(kind, arg, rec):
@@ -65,15 +62,18 @@ def eks_cni_problems(facts):
     p = []
     image_tag = (facts.get("vpc_cni_image") or "").rsplit(":", 1)[-1]
     addon = facts.get("vpc_cni_addon_version")
-    v = version_tuple(image_tag)
-    if v is None:
-        p.append(f"the aws-node image {facts.get('vpc_cni_image')!r} names no version")
-    elif v < MIN_VPC_CNI:
-        p.append(f"the VPC CNI {image_tag} is older than v1.14.0, the first to enforce NetworkPolicy")
-    # Two sources, so a record cannot name an add-on version the nodes never ran.
-    # Only the vX.Y.Z part is compared, because the image tag's build suffix has not been seen on this cluster yet.
-    if v is None or version_tuple(addon) != v:
-        p.append(f"the aws-node image runs {image_tag!r} and the EKS add-on reports {addon!r}")
+    # The claim names one build, so both sources must name exactly it, build suffix included.
+    # Earlier sessions' nodes ran amazon-k8s-cni:v1.22.4-eksbuild.3 (hack/four-gpu/2026-10-29-run5), so the tag carries it.
+    if addon != REGISTERED_VPC_CNI:
+        p.append(f"the EKS add-on reports {addon!r}, not the registered {REGISTERED_VPC_CNI}")
+    if image_tag != REGISTERED_VPC_CNI:
+        p.append(f"the aws-node image runs {image_tag!r}, not the registered {REGISTERED_VPC_CNI}")
+    # The add-on answer comes from the AWS API and the DaemonSet from the kubectl context, so both must name one cluster.
+    if not facts.get("cluster_name") or facts.get("addon_cluster_name") != facts.get("cluster_name"):
+        p.append(f"the add-on answer is for cluster {facts.get('addon_cluster_name')!r}, not {facts.get('cluster_name')!r}")
+    if not facts.get("cluster_endpoint") or facts.get("context_server") != facts.get("cluster_endpoint"):
+        p.append(f"the kubectl context addresses {facts.get('context_server')!r}, "
+                 f"not the cluster's endpoint {facts.get('cluster_endpoint')!r}")
     if facts.get("addon_status") != "ACTIVE":
         p.append(f"the vpc-cni add-on is {facts.get('addon_status')!r}, not ACTIVE")
     cfg = facts.get("addon_configuration")
@@ -107,6 +107,7 @@ def placement_problems(run, layout):
     if not isinstance(placement, dict):
         return ["run.json records no placement"]
     side = {"A": workers[0], "B": workers[1]}
+    p += stray_problems(placement, workers)
     for pod, want in layout.items():
         got = placement.get(pod)
         if got != side[want]:
@@ -117,15 +118,26 @@ def placement_problems(run, layout):
 
 def cross_node_problems(run, pairs):
     """Problems with Pod pairs that must have run on different nodes, for a layout the scheduler chose in part."""
-    placement = run.get("placement") or {}
-    p = []
+    workers = run.get("workers")
+    placement = run.get("placement")
+    if not (isinstance(workers, list) and len(workers) == 2 and len(set(workers)) == 2):
+        return [f"run.json names {workers!r} as workers, not two distinct nodes"]
+    if not isinstance(placement, dict):
+        return ["run.json records no placement"]
+    p = stray_problems(placement, workers)
     for a, b in pairs:
         if not placement.get(a) or not placement.get(b):
             p.append(f"no placement recorded for {a} or {b}")
         elif placement[a] == placement[b]:
             p.append(f"{a} and {b} both ran on {placement[a]}, so the check between them did not cross nodes")
-    p += zone_problems(run, run.get("workers") or [])
+    p += zone_problems(run, workers)
     return p
+
+
+def stray_problems(placement, workers):
+    """A Pod on a third node would make the two-worker claim false however the pairs came out."""
+    return [f"{pod} ran on {node!r}, which is neither recorded worker" for pod, node in sorted(placement.items())
+            if node not in workers]
 
 
 def zone_problems(run, workers):
@@ -187,10 +199,16 @@ def image_problems(run, roles):
             p.append(f"the {role} image {ref!r} is not named by digest")
             continue
         digest = ref.rsplit("@", 1)[-1]
-        ids = running.get(role) or []
-        if not ids:
-            p.append(f"no running {role} Pod's image was recorded")
-        for i in ids:
-            if not i.endswith(digest):
-                p.append(f"a {role} Pod ran {i!r}, not {digest}")
+        seen = running.get(role)
+        # The stub engine runs as three engines, and each must show the digest; one matching Pod would hide two missing.
+        if role == "stub_engine":
+            groups = {e: seen.get(e) if isinstance(seen, dict) else None for e in ENGINES}
+        else:
+            groups = {role: seen}
+        for name, ids in groups.items():
+            if not ids:
+                p.append(f"no running {name} Pod's image was recorded")
+            for i in ids or []:
+                if not i.endswith(digest):
+                    p.append(f"a {name} Pod ran {i!r}, not {digest}")
     return p
