@@ -186,7 +186,8 @@ phase to the first probe answered.
 
 `rehearsals/20261209T173140Z-cards2/`, two cards, normal only (the two-card purchase prerequisite):
 `pass` under `--expect rehearsal --cards 2`, with the same three rows and every restore pass.
-Its prober answered all 473 probes sent during the releases, so no release left the service unserved.
+Its prober answered all 473 probes sent during the releases, one a second (`RELEASE_PROBE_INTERVAL_S`), so no probe found the service unserved.
+That is a sample, not continuous availability: a gap shorter than the probe interval, or a request other than the probe's, is not excluded.
 On kind the fake engine's start-up time is configuration, so this shows that the surge rollout keeps the old engine
 serving, not how long a vLLM start takes on a card.
 
