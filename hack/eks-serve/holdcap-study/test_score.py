@@ -508,8 +508,9 @@ class ScoreTest(unittest.TestCase):
         self.assertVerdict("inconclusive", "engine priority")
 
     # Each session of the split repeat is the repeat's registration too, so it needs the same bound Off.
+    # Session 4 replaces session 3 under the plan's 2026-12-09 amendment and is scored the same way.
     def test_a_split_session_passes_with_its_off_bound(self):
-        for k in (1, 2, 3):
+        for k in (1, 2, 3, 4):
             with self.subTest(session=k):
                 self.bound_off(bind_off=True, study=f"holdcap-product-split-2026-12-07-r{k}")
                 verdict, lines = self.r.score()

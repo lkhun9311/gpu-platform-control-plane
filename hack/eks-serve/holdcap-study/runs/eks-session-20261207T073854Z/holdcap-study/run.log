@@ -1,0 +1,36 @@
+2026-12-07T08:09:21.638Z  study holdcap-product-split-2026-12-07-r2, 1 repetition(s) of six cells, on gpu-platform; tooling at 3e807e6732ff035f4036a8335072d305b14f07e8, dirty files 0
+2026-12-07T08:09:21.699Z  block 851 order: Off HoldCap 
+2026-12-07T08:09:21.705Z  block 852 order: HoldCap Off 
+2026-12-07T08:09:21.710Z  block 853 order: HoldCap Off 
+2026-12-07T08:09:21.723Z  building the harness
+2026-12-07T08:09:23.540Z  tenants
+gpuquotapolicy.platform.lkhun9311.github.io/study-premium-1 created
+gpuquotapolicy.platform.lkhun9311.github.io/study-standard-noisy created
+secret/gateway-api-keys patched
+2026-12-07T08:09:25.510Z  collector
+namespace/holdcap-study created
+pod/collector created
+pod/collector condition met
+2026-12-07T08:11:48.179Z  gateway gateway-756b6569c-h4hk6 at 10.0.65.235; replay target http://gateway.gpu-platform-control-plane-system.svc:8080
+2026-12-07T08:11:50.133Z  == cell 1: repetition 1 of 1, 851-Off, to end by 08:36:50Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T08:29:23.963Z  cell 851-Off complete: 4019 rows, 65 samples
+2026-12-07T08:29:23.980Z  == cell 2: repetition 1 of 1, 851-HoldCap, to end by 08:54:23Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T08:40:54.808Z  cell 851-HoldCap complete: 4019 rows, 65 samples
+2026-12-07T08:40:54.829Z  == cell 3: repetition 1 of 1, 852-HoldCap, to end by 09:05:54Z
+pod "qwen25-3b-holdcap-746c4f5556-q74fr" deleted from serve-a namespace
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T09:00:35.622Z  cell 852-HoldCap complete: 4143 rows, 67 samples
+2026-12-07T09:00:35.638Z  == cell 4: repetition 1 of 1, 852-Off, to end by 09:25:35Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-07T09:12:17.965Z  STOP: cell 852-Off: no fresh engine in mode Off within 1200s

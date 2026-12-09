@@ -178,6 +178,34 @@ answer aws-service-quotas-get-service-quota "52.0"
 answer aws-ec2-describe-instances "An error occurred (RequestLimitExceeded)" 254
 expect "an unreadable instance list" 1 "could not list" -- train_quota_gate ap-northeast-2 8
 
+# The Spot quota counts the other lifecycle by the same rule.
+# Until 2026-12-08 it multiplied the instance's cores by its threads, so a g5.12xlarge launched with SMT off counted
+# 24 of its 48, and two g5.2xlarge were let through against a 48-vCPU quota that had no room (codex review).
+scenario
+answer aws-service-quotas-get-service-quota "64.0"
+answer aws-ec2-describe-instances "[]"
+expect "spot: an idle account" 0 "quota is 64.0 vCPU, 0 in use (none), 16 more fit" -- train_spot_quota_gate ap-northeast-2 16
+grep -q -- "--quota-code L-3819A6DF" "$STUB/calls.log" && ok "spot: the quota read is L-3819A6DF" || bad "spot: the quota read is not L-3819A6DF"
+scenario
+answer aws-service-quotas-get-service-quota "48.0"
+answer aws-ec2-describe-instances '[["i-0aaa", "g5.12xlarge", "spot"], ["i-0bbb", "g4dn.12xlarge", null], ["i-0ccc", "t3.large", "spot"]]'
+types '[["g5.12xlarge", 48]]'
+expect "spot: a g5.12xlarge, whatever its CPU options" 1 "48.0 vCPU, 48 in use (i-0aaa g5.12xlarge 48), and 16 more are needed" -- train_spot_quota_gate ap-northeast-2 16
+grep -q -- "--instance-types g5.12xlarge" "$STUB/calls.log" && ok "spot: only the Spot G type is looked up" || bad "spot: the lookup was not g5.12xlarge alone: $(grep instance-types "$STUB/calls.log")"
+scenario
+answer aws-service-quotas-get-service-quota "64.0"
+answer aws-ec2-describe-instances '[["i-0aaa", "g5.xlarge", "spot"], ["i-0bbb", "vt1.3xlarge", "spot"]]'
+types '[["g5.xlarge", 4], ["vt1.3xlarge", 12]]'
+expect "spot: a card and a VT instance" 0 "16 in use (i-0aaa g5.xlarge 4; i-0bbb vt1.3xlarge 12), 16 more fit" -- train_spot_quota_gate ap-northeast-2 16
+scenario
+answer aws-service-quotas-get-service-quota "None"
+expect "spot: a quota that is not a number" 1 "L-3819A6DF read as 'None', which is not a number" -- train_spot_quota_gate ap-northeast-2 16
+scenario
+answer aws-service-quotas-get-service-quota "64.0"
+answer aws-ec2-describe-instances '[["i-0aaa", "g5.xlarge", "spot"]]'
+answer aws-ec2-describe-instance-types "An error occurred (UnauthorizedOperation)" 254
+expect "spot: unreadable instance types" 1 "could not read the default vCPU" -- train_spot_quota_gate ap-northeast-2 16
+
 # --- every node qualified by name --------------------------------------------------------------------------------
 node() { # name ready gpus
   printf '{"metadata": {"name": "%s"}, "spec": {"providerID": "aws:///ap-northeast-2a/i-%s"}, "status": {"allocatable": {"nvidia.com/gpu": "%s"}, "conditions": [{"type": "Ready", "status": "%s"}]}}' \

@@ -1,0 +1,75 @@
+namespace/gpu-case-engines created
+configmap/triton-model created
+2026-12-09T03:55:11Z  round 1: vllm on node-b.ap-northeast-2.compute.internal, triton on node-c.ap-northeast-2.compute.internal
+pod/vllm created
+service/vllm created
+pod/triton created
+service/triton created
+2026-12-09T04:01:10Z  round 1: vllm Ready
+2026-12-09T04:03:26Z  round 1: triton Ready
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/client-node-b.ap-northeast-2.compute.internal created
+2026-12-09T04:03:54Z  round 1: client on node-b.ap-northeast-2.compute.internal: patched: /usr/local/lib/python3.12/dist-packages/vllm/benchmarks/lib/endpoint_request_func.py
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/client-node-c.ap-northeast-2.compute.internal created
+2026-12-09T04:08:21Z  round 1: client on node-c.ap-northeast-2.compute.internal: patched: /usr/local/lib/python3.12/dist-packages/vllm/benchmarks/lib/endpoint_request_func.py
+2026-12-09T04:08:21Z  round 1: sweep 1 of 3, order vllm triton
+2026-12-09T04:08:21Z  round 1: sweep 1: vllm at concurrency 1, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T04:15:51Z  round 1: sweep 1: vllm at concurrency 4, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T04:18:18Z  round 1: sweep 1: vllm at concurrency 16, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T04:19:26Z  round 1: sweep 1: triton at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T04:27:02Z  round 1: sweep 1: triton at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T04:29:31Z  round 1: sweep 1: triton at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T04:30:39Z  round 1: sweep 2 of 3, order triton vllm
+2026-12-09T04:30:39Z  round 1: sweep 2: triton at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T04:38:09Z  round 1: sweep 2: triton at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T04:40:38Z  round 1: sweep 2: triton at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T04:41:47Z  round 1: sweep 2: vllm at concurrency 1, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T04:49:08Z  round 1: sweep 2: vllm at concurrency 4, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T04:51:35Z  round 1: sweep 2: vllm at concurrency 16, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T04:52:43Z  round 1: sweep 3 of 3, order vllm triton
+2026-12-09T04:52:43Z  round 1: sweep 3: vllm at concurrency 1, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T05:00:05Z  round 1: sweep 3: vllm at concurrency 4, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T05:02:31Z  round 1: sweep 3: vllm at concurrency 16, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T05:03:39Z  round 1: sweep 3: triton at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:11:09Z  round 1: sweep 3: triton at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:13:37Z  round 1: sweep 3: triton at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:14:48Z  round 2: vllm on node-c.ap-northeast-2.compute.internal, triton on node-b.ap-northeast-2.compute.internal
+pod "vllm" deleted from gpu-case-engines namespace
+pod "triton" deleted from gpu-case-engines namespace
+pod/vllm created
+service/vllm unchanged
+pod/triton created
+service/triton unchanged
+2026-12-09T05:17:20Z  round 2: vllm Ready
+2026-12-09T05:23:04Z  round 2: triton Ready
+pod/client-node-b.ap-northeast-2.compute.internal configured
+2026-12-09T05:23:14Z  round 2: client on node-b.ap-northeast-2.compute.internal: already patched: /usr/local/lib/python3.12/dist-packages/vllm/benchmarks/lib/endpoint_request_func.py
+pod/client-node-c.ap-northeast-2.compute.internal configured
+2026-12-09T05:23:20Z  round 2: client on node-c.ap-northeast-2.compute.internal: already patched: /usr/local/lib/python3.12/dist-packages/vllm/benchmarks/lib/endpoint_request_func.py
+2026-12-09T05:23:20Z  round 2: sweep 1 of 3, order triton vllm
+2026-12-09T05:23:20Z  round 2: sweep 1: triton at concurrency 1, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T05:30:49Z  round 2: sweep 1: triton at concurrency 4, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T05:33:18Z  round 2: sweep 1: triton at concurrency 16, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T05:34:27Z  round 2: sweep 1: vllm at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:41:49Z  round 2: sweep 1: vllm at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:44:16Z  round 2: sweep 1: vllm at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:45:24Z  round 2: sweep 2 of 3, order vllm triton
+2026-12-09T05:45:24Z  round 2: sweep 2: vllm at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:52:46Z  round 2: sweep 2: vllm at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:55:14Z  round 2: sweep 2: vllm at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T05:56:22Z  round 2: sweep 2: triton at concurrency 1, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T06:03:52Z  round 2: sweep 2: triton at concurrency 4, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T06:06:21Z  round 2: sweep 2: triton at concurrency 16, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T06:07:29Z  round 2: sweep 3 of 3, order triton vllm
+2026-12-09T06:07:29Z  round 2: sweep 3: triton at concurrency 1, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T06:14:59Z  round 2: sweep 3: triton at concurrency 4, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T06:17:27Z  round 2: sweep 3: triton at concurrency 16, client on node-c.ap-northeast-2.compute.internal
+2026-12-09T06:18:36Z  round 2: sweep 3: vllm at concurrency 1, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T06:25:59Z  round 2: sweep 3: vllm at concurrency 4, client on node-b.ap-northeast-2.compute.internal
+2026-12-09T06:28:25Z  round 2: sweep 3: vllm at concurrency 16, client on node-b.ap-northeast-2.compute.internal
+pod "vllm" deleted from gpu-case-engines namespace
+pod "triton" deleted from gpu-case-engines namespace
+pod "client-node-b.ap-northeast-2.compute.internal" deleted from gpu-case-engines namespace
+pod "client-node-c.ap-northeast-2.compute.internal" deleted from gpu-case-engines namespace
+2026-12-09T06:30:06Z  triton phase complete

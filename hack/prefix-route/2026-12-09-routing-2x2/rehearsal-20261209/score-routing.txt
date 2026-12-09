@@ -1,0 +1,41 @@
+verdict: rehearsal only, not a result: the engine pin was not checked; H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs
+H1 tail identity shared-942 at 512: different requests set PendingPrefill's and PrefixAffinity's full p99 (predicted different)
+H2 full p99, primary, shared-942 at 512: NOT SUPPORTED, PendingPrefill within the 240.1 ms spread of repeated runs  2636.0 against 2722.9 ms
+H2 full p99, secondary, shared-942 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  2637.3 against 2721.8 ms
+H2 full p99, secondary, shared-945 at 512: PendingPrefill within the 240.1 ms spread of repeated runs  2686.7 against 2593.9 ms
+H2 full p99, secondary, shared-945 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  2686.0 against 2593.9 ms
+H3 hit ratio shared-942 at 512: HELD  PendingPrefill 0.7962 against PrefixAffinity 0.8206 (at most 0.05 lower)
+H3 hit ratio shared-942 at 2048: HELD  PendingPrefill 0.7962 against PrefixAffinity 0.8206 (at most 0.05 lower)
+H3 hit ratio shared-945 at 512: HELD  PendingPrefill 0.7865 against PrefixAffinity 0.8229 (at most 0.05 lower)
+H3 hit ratio shared-945 at 2048: HELD  PendingPrefill 0.7865 against PrefixAffinity 0.8229 (at most 0.05 lower)
+H4 budget shared-942 PrefixAffinity: the full p99 at 2048 against 512 is not comparable, the same requests set both  2721.8 against 2722.9 ms
+H4 budget shared-942 PendingPrefill: the full p99 at 2048 against 512 is not comparable, the same requests set both  2637.3 against 2636.0 ms
+H4 budget shared-945 PrefixAffinity: the full p99 at 2048 against 512 is not comparable, the same requests set both  2593.9 against 2593.9 ms
+H4 budget shared-945 PendingPrefill: the full p99 at 2048 against 512 is not comparable, the same requests set both  2686.0 against 2686.7 ms
+H5 interaction shared-942 (reported, not judged): PrefixAffinity less PendingPrefill full p99 +86.8 ms at 512, +84.6 ms at 2048, difference +2.3 ms
+H5 interaction shared-945 (reported, not judged): PrefixAffinity less PendingPrefill full p99 -92.8 ms at 512, -92.1 ms at 2048, difference -0.7 ms
+engine pin: NOT CHECKED (--engine-unpinned, the kind rehearsal's stub engines); the batch budget was read from the engines' args
+capacity bar: 513000 tokens within 5%
+cell | block | policy | budget | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | pending header rows | routing reasons
+cell | shared-942 | PendingPrefill | 512 | 482 | 0.7962 | 55.0 | 2636.0 | 1355.1 | 0.786 | 482 of 482 | prefix_escape 12, prefix_match 393, prefix_none 77
+cell | shared-942 | PendingPrefill | 2048 | 482 | 0.7962 | 55.0 | 2637.3 | 1355.7 | 0.786 | 482 of 482 | prefix_escape 12, prefix_match 393, prefix_none 77
+cell | shared-942 | PrefixAffinity | 512 | 482 | 0.8206 | 55.0 | 2722.9 | 1100.4 | 0.791 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-942 | PrefixAffinity | 2048 | 482 | 0.8206 | 55.1 | 2721.8 | 1099.5 | 0.791 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-945 | PendingPrefill | 512 | 483 | 0.7865 | 55.1 | 2686.7 | 1355.8 | 0.784 | 483 of 483 | prefix_escape 18, prefix_match 387, prefix_none 78
+cell | shared-945 | PendingPrefill | 2048 | 483 | 0.7865 | 55.1 | 2686.0 | 1355.6 | 0.784 | 483 of 483 | prefix_escape 18, prefix_match 387, prefix_none 78
+cell | shared-945 | PrefixAffinity | 512 | 483 | 0.8229 | 55.1 | 2593.9 | 1198.9 | 0.792 | 0 of 483 | prefix_match 407, prefix_none 76
+cell | shared-945 | PrefixAffinity | 2048 | 483 | 0.8229 | 55.1 | 2593.9 | 1200.3 | 0.792 | 0 of 483 | prefix_match 407, prefix_none 76
+block | budget | p99 PendingPrefill less PrefixAffinity ms | tails | H less | p50 less ms | p99 without compulsory misses less ms | goodput less req/s
+block | shared-942 | 512 | -86.8 | different | -0.0243 | +0.1 | +254.7 | -0.005
+block | shared-942 | 2048 | -84.6 | different | -0.0243 | -0.0 | +256.2 | -0.005
+block | shared-945 | 512 | +92.8 | different | -0.0364 | -0.0 | +156.8 | -0.008
+block | shared-945 | 2048 | +92.1 | different | -0.0364 | -0.1 | +155.2 | -0.008
+tail | block | policy | budget | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first
+tail | shared-942 | PendingPrefill | 512 | 478 of 482 | 4, 1 | 6 3471.5 prefix-route/qwen-a 3.88 yes; 16 3172.5 prefix-route/qwen-a 11.14 yes; 12 3052.0 prefix-route/qwen-b 8.15 yes; 13 2853.5 prefix-route/qwen-a 8.80 yes; 7 2636.0 prefix-route/qwen-b 4.57 yes
+tail | shared-942 | PendingPrefill | 2048 | 478 of 482 | 4, 1 | 6 3472.8 prefix-route/qwen-a 3.88 yes; 16 3174.8 prefix-route/qwen-a 11.14 yes; 12 3052.1 prefix-route/qwen-b 8.15 yes; 13 2855.4 prefix-route/qwen-a 8.80 yes; 7 2637.3 prefix-route/qwen-b 4.57 yes
+tail | shared-942 | PrefixAffinity | 512 | 478 of 482 | 4, 1 | 6 3322.5 prefix-route/qwen-a 3.88 yes; 12 3051.6 prefix-route/qwen-a 8.15 yes; 13 2853.9 prefix-route/qwen-b 8.80 yes; 7 2785.8 prefix-route/qwen-b 4.57 yes; 16 2722.9 prefix-route/qwen-a 11.14 yes
+tail | shared-942 | PrefixAffinity | 2048 | 478 of 482 | 4, 1 | 6 3321.6 prefix-route/qwen-a 3.88 yes; 12 3051.1 prefix-route/qwen-a 8.15 yes; 13 2855.0 prefix-route/qwen-b 8.80 yes; 7 2788.0 prefix-route/qwen-b 4.57 yes; 16 2721.8 prefix-route/qwen-a 11.14 yes
+tail | shared-945 | PendingPrefill | 512 | 479 of 483 | 4, 1 | 14 3780.7 prefix-route/qwen-b 13.29 yes; 24 2950.7 prefix-route/qwen-a 25.66 yes; 15 2805.9 prefix-route/qwen-a 13.52 yes; 25 2687.2 prefix-route/qwen-a 25.96 no; 22 2686.7 prefix-route/qwen-b 24.69 yes
+tail | shared-945 | PendingPrefill | 2048 | 479 of 483 | 4, 1 | 14 3782.3 prefix-route/qwen-b 13.29 yes; 24 2950.9 prefix-route/qwen-a 25.66 yes; 15 2804.3 prefix-route/qwen-a 13.52 yes; 25 2688.6 prefix-route/qwen-a 25.96 no; 22 2686.0 prefix-route/qwen-b 24.69 yes
+tail | shared-945 | PrefixAffinity | 512 | 479 of 483 | 4, 1 | 15 3333.2 prefix-route/qwen-a 13.52 yes; 14 3041.3 prefix-route/qwen-b 13.29 yes; 24 2952.5 prefix-route/qwen-a 25.66 yes; 25 2689.4 prefix-route/qwen-a 25.96 no; 21 2593.9 prefix-route/qwen-a 24.69 yes
+tail | shared-945 | PrefixAffinity | 2048 | 479 of 483 | 4, 1 | 15 3333.1 prefix-route/qwen-a 13.52 yes; 14 3042.4 prefix-route/qwen-b 13.29 yes; 24 2952.1 prefix-route/qwen-a 25.66 yes; 25 2689.0 prefix-route/qwen-a 25.96 no; 21 2593.9 prefix-route/qwen-a 24.69 yes

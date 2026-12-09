@@ -38,6 +38,9 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="autoscaling refuses replicasOwner External: both would write the Deployment's replicas"
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="autoscaling refuses admission.mode HoldCap: HoldCap requires one engine, and the autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.routing) || self.routing.policy != 'PrefixAffinity'",message="autoscaling refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and the autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.routing) || self.routing.policy != 'PendingPrefill' || self.replicas <= 1",message="routing.policy PendingPrefill requires replicas at most 1: it routes by the same prefix index as PrefixAffinity, so the prefix the gateway remembers is cached on only one engine"
+// +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.routing) || self.routing.policy != 'PendingPrefill'",message="replicasOwner External refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and an autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.routing) || self.routing.policy != 'PendingPrefill'",message="autoscaling refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and the autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.gpuCount == 1",message="spec.engine requires gpuCount 1: its only profile is one engine on one A10G"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$')",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
@@ -90,7 +93,7 @@ type InferenceDeploymentSpec struct {
 	// Absent is Controller, which writes spec.replicas on every reconcile and so undoes any autoscaler.
 	// External leaves spec.replicas to an autoscaler, which may patch the Deployment as an AIBrix PodAutoscaler does or use its scale subresource as an HPA does.
 	// Turning External back to Controller sets the Deployment to spec.replicas on the next reconcile, whatever the autoscaler had chosen.
-	// External refuses HoldCap and PrefixAffinity, which are correct only on one engine and so cannot let a writer outside this spec add a second.
+	// External refuses HoldCap, PrefixAffinity and PendingPrefill, which are correct only on one engine and so cannot let a writer outside this spec add a second.
 	// +kubebuilder:validation:Enum=Controller;External
 	// +optional
 	ReplicasOwner string `json:"replicasOwner,omitempty"`
@@ -136,16 +139,19 @@ const (
 	RoutingPolicyRoundRobin     = "RoundRobin"
 	RoutingPolicyLeastQueue     = "LeastQueue"
 	RoutingPolicyPrefixAffinity = "PrefixAffinity"
+	RoutingPolicyPendingPrefill = "PendingPrefill"
 )
 
 // InferenceRouting selects the gateway's routing across the deployments serving one model.
 type InferenceRouting struct {
-	// policy is RoundRobin, LeastQueue or PrefixAffinity.
+	// policy is RoundRobin, LeastQueue, PrefixAffinity or PendingPrefill.
 	// LeastQueue picks the deployment with the fewest requests the gateway has outstanding on it.
 	// PrefixAffinity picks the deployment the gateway last sent the longest run of this prompt's leading text to, an approximation of the engine's prefix cache, and falls back to LeastQueue when that deployment is busier by more than the matched prefix would save.
 	// None of them was measured before docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md registered a study of all three.
-	// PrefixAffinity requires replicas at most 1, because the Service behind a deployment picks among its engines and the prefix lands on only one.
-	// +kubebuilder:validation:Enum=RoundRobin;LeastQueue;PrefixAffinity
+	// PendingPrefill uses PrefixAffinity's index but reads load as the estimated uncached input tokens the gateway has sent each deployment and not yet seen first content for, and picks the deployment where that pending prefill plus this request's own uncached input is least, an exact tie going to the longer prefix match.
+	// It is opt-in and unmeasured.
+	// PrefixAffinity and PendingPrefill require replicas at most 1, because the Service behind a deployment picks among its engines and the prefix lands on only one.
+	// +kubebuilder:validation:Enum=RoundRobin;LeastQueue;PrefixAffinity;PendingPrefill
 	// +required
 	Policy string `json:"policy"`
 }
@@ -188,6 +194,10 @@ const VLLMProfileV0271A10G = "v0.27.1-a10g"
 // VLLMProfileV0271A10GPrefixCache is VLLMProfileV0271A10G with vLLM's prefix caching on and nothing else changed.
 // It exists for the prefix-aware routing study, which needs the engines to keep shared prefixes; its latency has not been measured.
 const VLLMProfileV0271A10GPrefixCache = "v0.27.1-a10g-prefix-cache"
+
+// VLLMProfileV0271A10GPrefixCacheMBT2048 is VLLMProfileV0271A10GPrefixCache with max_num_batched_tokens 2048 instead of 512 and nothing else changed.
+// It exists for the routing 2×2 study, hack/prefix-route/2026-12-09-routing-2x2/README.md, which asks whether a larger prefill step changes what pricing pending prefill does to the tail; it is unmeasured.
+const VLLMProfileV0271A10GPrefixCacheMBT2048 = "v0.27.1-a10g-prefix-cache-mbt2048"
 
 // VLLMProfileExperimentalA10G renders a reviewed vLLM release with the measured A10G settings and an explicit async-scheduling choice.
 // It exists so an engine-version study can run engines nobody has measured, under a name that cannot be mistaken for a validated profile.
@@ -326,8 +336,9 @@ type InferenceEngine struct {
 type VLLMEngine struct {
 	// profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
 	// v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
+	// v0.27.1-a10g-prefix-cache-mbt2048 is that with max_num_batched_tokens 2048 instead of 512, for the routing 2x2 study, and is unmeasured.
 	// experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
-	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;experimental-a10g
+	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;v0.27.1-a10g-prefix-cache-mbt2048;experimental-a10g
 	// +required
 	Profile string `json:"profile"`
 

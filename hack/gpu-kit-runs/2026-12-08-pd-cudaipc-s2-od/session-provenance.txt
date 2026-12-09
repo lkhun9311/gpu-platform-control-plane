@@ -1,0 +1,23 @@
+commit=a1b7ad18150167521f90fc19164ea97fe85e66da
+kit_repo=~/workspace/temp/kit-ondemand
+kit_path=experiments/pd-719/kit
+kit_commit=a1b7ad18150167521f90fc19164ea97fe85e66da
+ami_id=ami-097edab977037f65f
+ami_name=Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) 20261016
+region=ap-northeast-2
+instance_type=g5.12xlarge
+market=on-demand
+on_demand_price=6.9744200000 listed 6.97442
+gpus=4
+cost_cap_usd=8.00
+volume=120 GB gp3, 500 MiB/s, 6000 IOPS
+all_in_rate=7.04272
+worst_case_usd=7.8644
+uv=0.12.22 sha256 b9980552309f09c15172b8be828555e375097f16deb459795ce7bfd200380f0b
+python=cpython-3.12.15-linux-x86_64-gnu
+inputs_sha256=245cf6618368545b2e9903fcfab2318aee809cc03b1d63948fc76182673a260f
+harness_end_from_launch_s=3600
+stop_from_launch_s=3720
+termination_from_launch_s=4020
+run_id=s2-a1-e65ff947
+kit_env=STAGE=main;SEED=2

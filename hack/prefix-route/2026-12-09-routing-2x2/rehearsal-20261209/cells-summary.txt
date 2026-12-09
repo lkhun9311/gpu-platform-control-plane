@@ -1,0 +1,10 @@
+# Per cell, from the rehearsal's raw.jsonl and engine-{a,b}-args.txt, in the order the runner ran them.
+# cell | rows | HTTP statuses | routingPolicy on rows | rows with X-Routing-Pending | first header | engine a, b max_num_batched_tokens
+shared-942-PrefixAffinity-mbt512 | 482 | {200: 482} | {'PrefixAffinity': 482} | 0 | - | 512, 512
+shared-942-PendingPrefill-mbt512 | 482 | {200: 482} | {'PendingPrefill': 482} | 482 | 0/0/10250 | 512, 512
+shared-942-PendingPrefill-mbt2048 | 482 | {200: 482} | {'PendingPrefill': 482} | 482 | 0/0/10250 | 2048, 2048
+shared-942-PrefixAffinity-mbt2048 | 482 | {200: 482} | {'PrefixAffinity': 482} | 0 | - | 2048, 2048
+shared-945-PrefixAffinity-mbt2048 | 483 | {200: 483} | {'PrefixAffinity': 483} | 0 | - | 2048, 2048
+shared-945-PendingPrefill-mbt2048 | 483 | {200: 483} | {'PendingPrefill': 483} | 483 | 0/0/10250 | 2048, 2048
+shared-945-PendingPrefill-mbt512 | 483 | {200: 483} | {'PendingPrefill': 483} | 483 | 0/0/10250 | 512, 512
+shared-945-PrefixAffinity-mbt512 | 483 | {200: 483} | {'PrefixAffinity': 483} | 0 | - | 512, 512

@@ -331,6 +331,30 @@ killswitch_alive() {
   stat="$(ps -o stat= -p "$1")" && [[ -n "$stat" && "$stat" != Z* ]]
 }
 
+# killswitch_scope NAME: prints, one word per line, the command that places the watchdog outside this session's systemd
+# unit, or nothing when the session runs in no unit.
+#
+# setsid leaves a process in its parent's cgroup, and a unit started by systemd-run stops its whole cgroup when its main
+# process exits.
+# On 2026-12-08 a review found the watchdog of a session run under systemd-run in that session's cgroup, so a session that
+# ended with "kill switch LEFT ARMED" had in fact taken its watchdog with it.
+# A transient scope of its own is a cgroup the unit's stop does not reach.
+# systemd-run substitutes $NAME and ${NAME} in the command it is given, which would rewrite the watchdog's program, so
+# that substitution is turned off.
+killswitch_scope() {
+  [[ -n "${INVOCATION_ID:-}" ]] || return 0
+  printf '%s\n' systemd-run --user --scope --collect --quiet --expand-environment=no "--unit=ttl-killswitch-$1" --
+}
+
+# killswitch_outside_unit PID: succeeds when PID's cgroup is not this shell's, or when this shell runs in no unit.
+killswitch_outside_unit() {
+  [[ -n "${INVOCATION_ID:-}" ]] || return 0
+  local mine theirs
+  mine="$(cat /proc/$$/cgroup 2>/dev/null)" || return 1
+  theirs="$(cat "/proc/$1/cgroup" 2>/dev/null)" || return 1
+  [[ -n "$theirs" && "$theirs" != "$mine" ]]
+}
+
 # killswitch_others: the pids of every watchdog of this user still armed on this host, one per line.
 #
 # Every session shares the one state of the cluster root, and a watchdog destroys whatever that state holds when its TTL

@@ -4,7 +4,8 @@
 Evidence: [`../2026-12-06-gpu-case/`](../2026-12-06-gpu-case/README.md).
 
 **Plan, 2026-12-05.** Approved to run on Spot only within $25; worst case about $19.3 at `TTL_MINUTES=355` (section 7).
-The registration in force is section 2 as amended by the "Amended after codex's" paragraphs in section 6 and by section 7; the stop recorded below was the state on 2026-12-04 and is kept as history.
+**Triton rerun, registered 2026-12-08 before purchase (section 9):** Triton against vLLM alone, on `/v1/completions`, possibly on g5.2xlarge.
+The registration in force is section 2 as amended by the "Amended after codex's" paragraphs in section 6, by section 7 and, for the Triton rerun, by section 9; the stop recorded below was the state on 2026-12-04 and is kept as history.
 Pre-registered routing predictions, P1 to P5, are judged by `hack/eks-serve/gpu-case/score_routing.py`:
 - P1: PrefixAffinity's prefix-cache hit ratio exceeds LeastQueue's by at least 0.2.
 - P2: PrefixAffinity's TTFT p99 over the requests that are not compulsory misses (a compulsory miss is the first request for its prefix group) is lower.
@@ -212,3 +213,74 @@ Bought with `TTL_MINUTES=355` from `main` at `1398dcdb`; evidence and the full a
 - Cost: an estimate of at most about $10 (cards at most $2.32, cluster about $0.60, NAT data unmeasured and at most about $6.8).
 
 A rerun after #789 and #790 is the owner's decision; its scope and cost are not registered here.
+
+## 9. 2026-12-08: the Triton-only rerun, registered before purchase
+
+The 2026-12-08 run ([`../2026-12-08-gpu-case/`](../2026-12-08-gpu-case/README.md)) completed routing and Open WebUI, and Triton served 0 of 200.
+The owner approved a paid rerun on 2026-12-08, Spot only and within the $25 cap.
+
+- **Scope.** `GPUCASE_PHASES=triton` only.
+  Routing and Open WebUI stand as reported for 2026-12-08 and are not rerun.
+- **Client, superseding section 2.** Both servers are benchmarked with `vllm bench serve --backend openai --endpoint /v1/completions` (#850), not `--backend openai-chat`.
+  Triton 26.10's OpenAI frontend passed list-of-parts chat content into the Qwen chat template, which raised `TypeError` on every request.
+  Neither arm applies a chat template now, so the comparison no longer covers chat templating.
+- **Instance type.** `GPUCASE_INSTANCE_TYPE=g5.2xlarge` if g5.xlarge Spot still has no capacity.
+  At 09:20Z the Spot placement score of two g5.xlarge was 1 in every Seoul zone, and of two g5.2xlarge 9 in two of them.
+  Both carry one A10G 24 GB; g5.2xlarge has 8 vCPU and 32 GiB against 4 and 16.
+- **What stays comparable.** Both arms run on the same type in the same session, with the nodes swapped between rounds, so the Triton-against-vLLM comparison is internal.
+  On g5.2xlarge its absolute TTFT, throughput, ready time and memory are not comparable with the routing and Open WebUI phases or the a10g profile, which ran on g5.xlarge.
+  Triton's OpenAI frontend runs on the CPU, so more vCPU may narrow a gap in Triton's favour; that is a hypothesis, not a measurement.
+  If the run is on g5.2xlarge, no g5.xlarge Triton number exists, and the report says so.
+- **Cost.** The session's GPU deadline does not shrink with the phases, so the worst case is section 7's, about $19.3 at the $0.80 ceiling.
+
+## 10. 2026-12-08: the Triton rerun's result
+
+Run on two g5.2xlarge Spot instances from `dev` at `2cdb537b`; evidence and the full account in [`../2026-12-08-gpu-case-triton/README.md`](../2026-12-08-gpu-case-triton/README.md).
+
+- Both engines completed 200 of 200 requests in all twelve cells, with equal token totals.
+- Triton's median TTFT was 1.1% to 2.1% above vLLM's, and its output throughput 0.8% to 1.0% below, in both rounds.
+- The client was patched on the cluster to leave `repetition_penalty` out of Triton's requests, and the two engines did not sample alike; both are described there.
+
+## 11. 2026-12-09: three sweeps a round, registered before purchase
+
+The owner approved one more Triton-only session on 2026-12-09, with a new ceiling of **$15** for it alone.
+Section 10's result is one sweep per round with vLLM always first and the two engines sampling differently, so it gives no interval and cannot separate the gap from the order or the sampling.
+
+**What the committed rows already give, at $0.** From the twelve result files of section 10, Triton's mean TTFT less vLLM's, with a Welch 95% interval over each cell's 200 requests (`mean_ttft_ms` and `std_ttft_ms`):
+
+| concurrency | round 1 | round 2 |
+|---|---|---|
+| 1 | +2.08 ms, +1.86 to +2.29 | +2.12 ms, +1.89 to +2.36 |
+| 4 | +2.26 ms, -6.07 to +10.59 | +2.59 ms, -5.71 to +10.89 |
+| 16 | +5.68 ms, -52.56 to +63.92 | +6.10 ms, -52.41 to +64.62 |
+
+At concurrency 1 the requests run one at a time, so they are close to independent, and the interval excludes zero in both rounds.
+At 4 and 16 requests queue behind each other, so the interval treats dependent requests as independent and is at best indicative; neither excludes zero.
+These are within-run intervals, and none of them speaks to order or sampling.
+
+**What changes in the apparatus.**
+- `TRITON_SWEEPS=3`: each round runs every engine at every concurrency three times, so each concurrency has six paired sweeps.
+- The engine measured first alternates from sweep to sweep across both rounds, three sweeps each way.
+- Both servers decode greedily with vLLM's own defaults: `--generation-config=vllm` for vLLM, `"generation_config": "vllm"` in Triton's `model.json`, and `--temperature 0` from the client to both.
+  On 2026-12-08 vLLM's defaults came from the model's `generation_config.json` (`temperature` 0.7, `top_k` 20, `top_p` 0.8; its `repetition_penalty` 1.05 was overridden by the client's 1.0 for vLLM only), and what Triton used was not recorded.
+- `--save-detailed` keeps each request's generated text, so sampling parity is shown, not assumed.
+- Everything else is section 9's: `GPUCASE_PHASES=triton`, `/v1/completions`, the same images, engine settings, prompts, seed and concurrencies, the node swap between rounds.
+
+**What is reported, with no pass bar.** For each concurrency, Triton's mean TTFT less vLLM's in each of the six sweeps, their mean and a 95% t interval over the six (five degrees of freedom), the same split three and three by which engine ran first, and, at concurrency 1, how many of the 1,200 generated texts the two servers returned identical.
+The per-cell table stays as before.
+`score_triton.py <dir> 3` prints both; with one sweep it prints `2026-12-08-gpu-case-triton/gpu-case/triton-score.txt` byte for byte from that run's rows.
+The `triton-table.txt` the session itself wrote came from the scorer as it was on that day, before the completeness checks, and has fewer columns, so it is not reproduced.
+
+**What would void it.** A cell short of 200 completions, or with output tokens other than 200 × 128, as before.
+Triton's frontend refusing `temperature` would stop the first Triton cell; that field is part of the OpenAI completions request the frontend implements, but no run has sent it yet.
+
+**Instance type.** g5.2xlarge, as section 10, so that this run repeats its condition; the result is again not comparable in absolute terms with the g5.xlarge phases.
+
+**Cost.** The session now counts only its selected phases in its GPU budget, and a sweep is budgeted 1,500s, because section 10's round 1 sweep took 1,358s.
+Triton alone with three sweeps therefore has a GPU budget of 15,600s, and the cards' deadline is 265 minutes, against the full case's 370-minute TTL.
+Expected, from section 10's session (1.72h) plus four more sweeps of about 1,358s (1.5h): two cards for about 2.8h at about $0.72 ($4.0), the cluster for about 3.2h at $0.364 ($1.2), and NAT for both images and the model on both nodes, about $3.8; about **$9**.
+Worst: two cards to the 265-minute deadline at the $0.80 gate ($7.1), the cluster for the 320-minute TTL ($1.9), and NAT as above; about **$12.8**, within the $15 ceiling.
+
+**Before any money:** the kind rehearsal (`rehearse-triton-kind.sh` with `TRITON_SWEEPS=3`) completing all six sweeps and the score; `check-triton-phase.sh`, `check-triton-score.sh` and `check-train-session-refusals.sh` passing; and `triton-frontend-check.sh` passing on the pinned image, which now also checks that `generation_config` is an engine argument and that the frontend's request model accepts a completions request with `temperature` 0 (it refuses `repetition_penalty`, as on 2026-12-08).
+
+Launch: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS=3 GPUCASE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=320 hack/eks-gitops-session.sh`, with the Spot gate at $0.80 as before.

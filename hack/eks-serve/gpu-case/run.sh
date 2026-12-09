@@ -7,6 +7,9 @@
 #   owui     Open WebUI through the gateway (owui-eks.sh) on the routing cells' engines, which are still up, so no engine
 #            starts for it; it pauses Argo and changes the gateway's flags, after the routing cells' identity checks;
 #   triton   Triton's vLLM backend against plain vLLM (triton.sh), after the engines are deleted to free both cards.
+#   routing2x2  the routing 2×2 (hack/prefix-route/2026-12-09-routing-2x2/README.md): PrefixAffinity and PendingPrefill
+#            at engine budgets 512 and 2048 on shared-942 and shared-945, eight cells through the same runner with
+#            ROUTING_STUDY=2x2, scored by score_routing.py; it is selected only by naming it in GPUCASE_PHASES.
 # The Open WebUI Pod needs no GPU and is started before the routing cells, so its slow first start costs no card time.
 # A phase starts only when its whole budget remains, and one that stops is recorded and the next still runs.
 # It buys nothing and destroys nothing.
@@ -24,8 +27,8 @@ PHASES="${GPUCASE_PHASES:-routing owui triton}"
 # The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts these two, so they are kept free while the routing cells run.
 # Open WebUI: its scenarios, up to 900 s for the killed engines to come back, and owui-eks.sh's 180 s hold for screenshots.
 OWUI_BUDGET=1500
-# Triton: two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and 900 s of benchmarks.
-TRITON_BUDGET=4800
+# Triton: two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and its SWEEP_BUDGET (1,500 s) per sweep.
+TRITON_BUDGET=$((2 * (1500 + 1500 * ${TRITON_SWEEPS:-1})))
 # Releasing the cards before Triton: the routing engines' deletion and up to 300 s for their Pods to go.
 RELEASE_BUDGET=300
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
@@ -73,6 +76,27 @@ for phase in $PHASES; do
       # shellcheck disable=SC2086
       python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
       summary+=("routing: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
+      ;;
+    routing2x2)
+      # Its cells and order are the runner's ROUTING_STUDY=2x2 registration; this phase only selects it.
+      # It writes to the same prefix-route-study directory, so it and the four-cell routing phase are never run together.
+      if [[ " $PHASES " == *" routing "* ]]; then
+        summary+=("routing2x2: not started, it shares the routing phase's study directory")
+        failed=1
+        continue
+      fi
+      log "routing2x2: eight cells of the routing 2x2"
+      if ROUTING_STUDY=2x2 CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
+        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after routing2x2))) "$REPO/hack/eks-serve/prefix-route-study/run.sh" \
+        >>"$OUT/run.log" 2>&1; then
+        log "routing2x2: the eight cells ran"
+      else
+        log "routing2x2 stopped: $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+        failed=1
+      fi
+      # shellcheck disable=SC2086
+      python3 -I "$HERE/score_routing.py" "$EXDIR/prefix-route-study" ${SCORE_ARGS:-} >"$OUT/routing-verdict.txt" 2>"$OUT/routing-score.err" || failed=1
+      summary+=("routing2x2: $(head -1 "$OUT/routing-verdict.txt" 2>/dev/null || echo 'no verdict')")
       ;;
     owui)
       end=$((STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after owui)))

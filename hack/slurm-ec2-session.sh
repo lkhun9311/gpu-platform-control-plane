@@ -180,19 +180,19 @@ quota=$(aws service-quotas get-service-quota --region "$REGION" --service-code e
 # two g5.xlarge need 8 of what is left, or the second would be refused after the head and the first were bought.
 used=$(aws ec2 describe-instances --region "$REGION" \
   --filters Name=instance-lifecycle,Values=spot Name=instance-state-name,Values=pending,running \
-  --query 'Reservations[].Instances[].[InstanceType,CpuOptions.CoreCount,CpuOptions.ThreadsPerCore]' --output text 2>&1) ||
+  --query 'Reservations[].Instances[].InstanceType' --output text 2>&1) ||
   fail "the running Spot instances could not be listed: $used"
-free=$(python3 - "$quota" "$used" <<'PY'
-import sys
-limit, used = float(sys.argv[1]), 0
-for line in sys.argv[2].splitlines():
-    f = line.split()
-    # The G and VT quota covers the families named g* and vt*.
-    if len(f) == 3 and f[0].startswith(("g", "vt")):
-        used += int(f[1]) * int(f[2])
-print(int(limit - used))
-PY
-) || fail "could not compute the free G and VT Spot vCPUs"
+# The quota counts a type's default vCPUs, not the cores times threads an instance was launched with.
+# An instance started with fewer threads per core, as some GPU kits do, would otherwise read as half its charge.
+used_vcpu=0
+for t in $(tr -s '[:space:]' '\n' <<<"$used" | grep -E '^(g|vt)' | LC_ALL=C sort -u); do
+  n=$(tr -s '[:space:]' '\n' <<<"$used" | grep -cxF "$t")
+  v=$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$t" \
+    --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1) || fail "could not read $t's vCPUs: $v"
+  [[ "$v" =~ ^[0-9]+$ ]] || fail "$t's vCPU count is '$v', not a number"
+  used_vcpu=$(( used_vcpu + n * v ))
+done
+free=$(python3 -c 'import sys; print(int(float(sys.argv[1]) - int(sys.argv[2])))' "$quota" "$used_vcpu") || fail "could not compute the free G and VT Spot vCPUs"
 [ "$free" -ge 8 ] || fail "the G and VT Spot quota is $quota vCPU with $(( ${quota%.*} - free )) in use; two $GPU_TYPE need 8 and $free are free"
 say "G and VT Spot vCPUs: $quota, $free free"
 fi

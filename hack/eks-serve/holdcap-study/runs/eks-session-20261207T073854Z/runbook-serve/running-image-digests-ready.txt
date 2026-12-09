@@ -1,0 +1,4 @@
+gpu-platform-control-plane-system/gateway-756b6569c-h4hk6	<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway@sha256:0b00a43cc8c855486eb7e66814df987c2c796bd357e8416e31181f1fce52fde5 
+gpu-platform-control-plane-system/gpu-platform-control-plane-controller-manager-5fc5856879-s5lsb	<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-operator@sha256:d824a1bba5c2e06664982003b2aba923d63df973e31f25ae29751968950bb74b 
+kueue-system/kueue-controller-manager-5759644bd8-mtw8d	registry.k8s.io/kueue/kueue@sha256:f0a6e65d300269ef525a07fdde8ce73df551856d881d1f0aadcf440dc6ea0b5a 
+serve-a/qwen25-3b-holdcap-746c4f5556-lzh44	docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967 

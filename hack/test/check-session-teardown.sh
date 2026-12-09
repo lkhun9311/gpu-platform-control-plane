@@ -524,4 +524,61 @@ else
   bad "the session does not write or log what the census set aside"
 fi
 
+# --- the watchdog outlives a systemd unit -------------------------------------------------------------------------
+# On 2026-12-08 the watchdog of a session started with systemd-run sat in that unit's cgroup, so the unit's stop killed it.
+# Outside a unit the scope is empty and the session arms as before.
+scope="$(env -u INVOCATION_ID bash -c '. hack/lib/session-teardown.sh; killswitch_scope s1')"
+[[ -z "$scope" ]] && ok "outside a systemd unit the watchdog is armed with setsid alone" ||
+  bad "outside a unit killswitch_scope printed: $scope"
+scope="$(INVOCATION_ID=x bash -c '. hack/lib/session-teardown.sh; killswitch_scope s1' | paste -sd' ')"
+[[ "$scope" == "systemd-run --user --scope --collect --quiet --expand-environment=no --unit=ttl-killswitch-s1 --" ]] &&
+  ok "inside a unit the watchdog is put in a scope of its own" || bad "inside a unit killswitch_scope printed: $scope"
+INVOCATION_ID=x bash -c '. hack/lib/session-teardown.sh; killswitch_outside_unit $$' &&
+  bad "a pid in the session's own cgroup passed killswitch_outside_unit" ||
+  ok "a watchdog in the session's own cgroup is refused"
+grep -qF '"${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program' hack/eks-gitops-session.sh &&
+  grep -qF 'killswitch_outside_unit "$KILL_PID" ||' hack/eks-gitops-session.sh &&
+  ok "the session arms in the scope and refuses a watchdog left in its unit" ||
+  bad "the session does not arm the watchdog in its scope, or does not check where it landed"
+
+# The real thing, where a user systemd manager runs: a unit arms a watchdog, exits, and the watchdog must still be alive.
+# The same unit without the scope is the control: its watchdog must die, or this check proves nothing.
+# CI has no user manager, so there it is reported as not run, never as passed.
+ks_unit() { # ks_unit NAME SCOPED: runs a unit that arms a stand-in watchdog; prints "<pid> <verdict>" once the unit is gone
+  local d="$work/ks-$1"
+  mkdir -p "$d"
+  # The script goes in a file because systemd-run substitutes ${...} and $NAME in its own command line.
+  cat >"$d/unit.sh" <<'EOF'
+. hack/lib/session-teardown.sh
+scope=()
+[[ "$2" == yes ]] && mapfile -t scope < <(killswitch_scope "$1-w")
+"${scope[@]}" setsid nohup bash -c 'echo $$ >"$1/pid"; exec sleep 120' _ "$3" >/dev/null 2>&1 &
+for _ in $(seq 25); do [[ -s "$3/pid" ]] && break; sleep 0.2; done
+if killswitch_outside_unit "$(cat "$3/pid")"; then echo outside >"$3/verdict"; else echo inside >"$3/verdict"; fi
+EOF
+  systemd-run --user --quiet --collect --unit="$1" --setenv=PATH="$PATH" --working-directory="$PWD" \
+    bash "$d/unit.sh" "$1" "$2" "$d" || return 1
+  for _ in $(seq 50); do systemctl --user is-active -q "$1" || break; sleep 0.2; done
+  sleep 0.5
+  echo "$(cat "$d/pid" 2>/dev/null) $(cat "$d/verdict" 2>/dev/null)"
+}
+if command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  read -r p v < <(ks_unit "ks-test-$$-scoped" yes)
+  if [[ "$p" =~ ^[0-9]+$ && "$v" == outside ]] && kill -0 "$p" 2>/dev/null; then
+    ok "a watchdog armed in its scope outlives the unit that armed it"
+  else
+    bad "scoped watchdog: pid '$p', verdict '$v', alive after the unit: $(kill -0 "$p" 2>/dev/null && echo yes || echo no)"
+  fi
+  [[ "$p" =~ ^[0-9]+$ ]] && kill "$p" 2>/dev/null
+  read -r p v < <(ks_unit "ks-test-$$-bare" no)
+  if [[ "$v" == inside ]] && ! kill -0 "$p" 2>/dev/null; then
+    ok "control: without the scope the watchdog is in the unit and dies with it"
+  else
+    bad "control without the scope: pid '$p', verdict '$v', alive: $(kill -0 "$p" 2>/dev/null && echo yes || echo no)"
+    [[ "$p" =~ ^[0-9]+$ ]] && kill "$p" 2>/dev/null
+  fi
+else
+  echo "NOT RUN: no user systemd manager here, so whether a watchdog outlives its unit was not checked"
+fi
+
 if ((fails == 0)); then echo "check-session-teardown: all checks passed"; else echo "check-session-teardown: $fails check(s) failed"; exit 1; fi

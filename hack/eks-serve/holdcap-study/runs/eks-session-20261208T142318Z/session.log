@@ -1,0 +1,122 @@
+14:23:18Z  [session] API endpoint will admit this machine's address only (/32)
+14:23:18Z  [session] the credential expires in 416 minutes, at least the 330 the session needs
+14:23:18Z  [session] terraform variables for every apply and destroy: -var=cpu_node_count=2
+14:23:19Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+14:23:26Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261208T142318Z-20261208T142324Z, reaped from 2026-12-08T20:08:24Z if nothing tears down first
+14:23:27Z  [session] TTL kill switch armed: PID 1712390, fires in 290m, log ~/workspace/temp/holdcap-r3/ex/eks-session-20261208T142318Z/ttl-kill-switch.log
+14:23:27Z  [session] terraform init (cluster)
+14:24:10Z  [session] terraform apply (cluster) -- this is where the billing starts
+14:36:13Z  [session] cluster up in 723s
+14:36:18Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+14:37:59Z  [session] runbook: apply
+2026-12-08T14:38:00.694Z  context: gpu-platform
+2026-12-08T14:38:00.675Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-08T14:38:48.970Z  root resolved revision: 503801d4069956750131ad35fff94d920f218cb0 (targetRevision is the mutable branch main)
+2026-12-08T14:38:48.972Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-08T14:39:41.939Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+14:39:41Z  [session] runbook: seed-key
+2026-12-08T14:39:41.970Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+14:39:42Z  [session] runbook: verify
+2026-12-08T14:39:42.844Z  context: gpu-platform
+2026-12-08T14:39:43.254Z  probing gateway-66d8cb698f-dztkx through a port-forward (the image is distroless, so exec cannot help)
+2026-12-08T14:39:43.782Z     forwarding 127.0.0.1:40923 -> 8080 and 127.0.0.1:45393 -> 8081
+2026-12-08T14:39:44.291Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+14:39:44Z  [session] runbook: serve-sync
+2026-12-08T14:39:44.328Z  context: gpu-platform
+   ok   added a key for serve-a to gateway-api-keys (recorded in serve-key.txt)
+   ok   gpu-platform-serving synced at 503801d4069956750131ad35fff94d920f218cb0
+   ok   runbook serve-sync
+14:39:54Z  [session] runbook: serve-rehearse
+2026-12-08T14:39:54.543Z  context: gpu-platform
+   ok   the engine Pod was created: qwen25-3b-holdcap-746c4f5556-hs2fw
+2026-12-08T14:40:01.808Z     phase=Pending used=1 scheduling: 0/2 nodes are available: 2 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+   ok   Pending for node affinity, as a cluster with no GPU node must leave it
+   ok   charged against gpuquota-serve-a-quota (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)
+   ok   status reports Off while no engine is ready
+   ok   serve-a's key was accepted and no backend answered: 502 bad_gateway
+   ok   runbook serve-rehearse
+   ok   Spot price at most $1.00 an hour in every zone (ap-northeast-2a 0.605600;ap-northeast-2d 0.625500;ap-northeast-2c 0.639700;)
+14:40:06Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu_single goes to desiredSize=0 at 2026-12-08T19:03:07Z (in 263m), schedule gpu-ttl-gpu-platform-gpu_single-20261208144007
+   ok   GPU deadline armed for 263 min: gpu-ttl-gpu-platform-gpu_single-20261208144007
+14:40:09Z  [session] scaling gpu_single to 1 -- the card starts billing here
+{
+    "update": {
+        "id": "b31d6192-b0fb-314a-9c8e-c9710ffcf7ac",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "1"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "1"
+            }
+        ],
+        "createdAt": "2026-12-08T23:40:09.820000+09:00",
+        "errors": []
+    }
+}
+   ok   GPU node joined: node-a.ap-northeast-2.compute.internal (i-redacted1)
+   ok   S1: plugin nvidia-device-plugin-pbqb4 Ready on node-a.ap-northeast-2.compute.internal, which advertises nvidia.com/gpu: 1, and no simulator runs
+14:41:35Z  [session] runbook: serve-ready
+2026-12-08T14:41:35.888Z  context: gpu-platform
+   ok   HoldCap in force (HoldCap 1 1), 469s after this step began
+2026-12-08T14:49:27.438Z     engine pod qwen25-3b-holdcap-746c4f5556-hs2fw (169a4453-36c3-4d00-b8b8-bbb3c2e629be) on node node-a.ap-northeast-2.compute.internal (instance type g5.xlarge, node group gpu_single)
+   ok   S2: the engine runs on a g5.xlarge of node group gpu_single
+   ok   S3: the engine runs the measured arguments with the cap (args-check.txt)
+   ok   runbook serve-ready
+14:49:27Z  [session] study: holdcap, until 19:03:09Z less a 10 min margin
+2026-12-08T14:49:27.495Z  study holdcap-product-split-2026-12-07-r3, 1 repetition(s) of six cells, on gpu-platform; tooling at 2cdb537b84dd2540cf934f033b8c6b37bd10bc77, dirty files 0
+2026-12-08T14:49:27.560Z  block 851 order: Off HoldCap 
+2026-12-08T14:49:27.566Z  block 852 order: HoldCap Off 
+2026-12-08T14:49:27.571Z  block 853 order: HoldCap Off 
+2026-12-08T14:49:27.583Z  building the harness
+2026-12-08T14:49:30.555Z  tenants
+2026-12-08T14:49:32.605Z  collector
+2026-12-08T14:52:08.750Z  gateway gateway-66d8cb698f-dztkx at 10.0.74.123; replay target http://gateway.gpu-platform-control-plane-system.svc:8080
+2026-12-08T14:52:10.812Z  == cell 1: repetition 1 of 1, 851-Off, to end by 15:17:10Z
+2026-12-08T14:55:08.348Z  cell 851-Off: engine qwen25-3b-holdcap-5f6d48d74b-vtppx ready on node-a.ap-northeast-2.compute.internal 177s after the cell start (when the readiness poll first saw it)
+2026-12-08T15:02:59.533Z  cell 851-Off complete: 4019 rows, 62 samples
+2026-12-08T15:02:59.551Z  == cell 2: repetition 1 of 1, 851-HoldCap, to end by 15:27:59Z
+2026-12-08T15:05:48.884Z  cell 851-HoldCap: engine qwen25-3b-holdcap-746c4f5556-zp4vx ready on node-a.ap-northeast-2.compute.internal 169s after the cell start (when the readiness poll first saw it)
+2026-12-08T15:13:41.421Z  cell 851-HoldCap complete: 4019 rows, 60 samples
+2026-12-08T15:13:41.444Z  == cell 3: repetition 1 of 1, 852-HoldCap, to end by 15:38:41Z
+2026-12-08T15:16:22.655Z  cell 852-HoldCap: engine qwen25-3b-holdcap-746c4f5556-c4bxt ready on node-a.ap-northeast-2.compute.internal 161s after the cell start (when the readiness poll first saw it)
+2026-12-08T15:24:30.714Z  cell 852-HoldCap complete: 4143 rows, 66 samples
+2026-12-08T15:24:30.731Z  == cell 4: repetition 1 of 1, 852-Off, to end by 15:49:30Z
+2026-12-08T15:27:13.775Z  cell 852-Off: engine qwen25-3b-holdcap-5f6d48d74b-rxf4k ready on node-a.ap-northeast-2.compute.internal 163s after the cell start (when the readiness poll first saw it)
+2026-12-08T15:35:09.587Z  cell 852-Off complete: 4143 rows, 64 samples
+2026-12-08T15:35:09.609Z  == cell 5: repetition 1 of 1, 853-HoldCap, to end by 16:00:09Z
+2026-12-08T15:37:48.585Z  cell 853-HoldCap: engine qwen25-3b-holdcap-746c4f5556-mhgd2 ready on node-a.ap-northeast-2.compute.internal 159s after the cell start (when the readiness poll first saw it)
+2026-12-08T15:45:46.621Z  cell 853-HoldCap complete: 4102 rows, 65 samples
+2026-12-08T15:45:46.636Z  == cell 6: repetition 1 of 1, 853-Off, to end by 16:10:46Z
+2026-12-08T15:48:18.243Z  cell 853-Off: engine qwen25-3b-holdcap-5f6d48d74b-8lhvz ready on node-a.ap-northeast-2.compute.internal 151s after the cell start (when the readiness poll first saw it)
+2026-12-08T15:56:14.405Z  cell 853-Off complete: 4102 rows, 66 samples
+2026-12-08T15:56:14.416Z  all 6 cells complete; scoring each repetition on its own
+verdict: inconclusive
+  block 851 HoldCap unscorable: cell 851-HoldCap: a 15.2 s gap between samples during the replay
+   ok   study: all 6 cells ran; repetition 1: verdict: inconclusive;
+15:56:15Z  [session] scaling gpu_single to 0
+   ok   S6 (GPU half): gpu_single at desiredSize 0 and instance(s) i-redacted1  terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu_single-20261208144007
+16:03:39Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+16:15:43Z  [session] session lease removed
+16:15:43Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+16:15:43Z  [session] evidence in ~/workspace/temp/holdcap-r3/ex/eks-session-20261208T142318Z

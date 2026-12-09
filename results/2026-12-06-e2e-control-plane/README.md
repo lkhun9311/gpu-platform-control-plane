@@ -31,12 +31,14 @@ The 100-round revoke figure agrees with the control API's own rehearsal (p99 29.
 
 ## What this shows, and two things it found
 
-- A request can be followed from key to bill: the id the client sent with an accepted key is the same row in the gateway's ledger and in Postgres, with the same entry id and counts, and no row exists that the client did not cause.
+- A request can be followed from key to ledger row: the id the client sent with an accepted key is the same row in the gateway's ledger and in Postgres, with the same entry id and counts, and no row exists that the client did not cause.
 - **A stream cut by an engine death looks finished to a careless client.** The gateway had sent 200 before the first token, and it ends the stream without an error event; only the missing `[DONE]` and `finish_reason` tell the client. A client that checks neither takes a truncated answer as whole.
-- **The cut stream is billed nothing.** The ledger records it honestly (`cut_short`, 21 or 22 events, accuracy `estimated`), but tokens are 0 and cost is null, because the stub sends usage only at the end and the ledger keeps counted events apart from tokens by design (#740). Pricing from events is a policy decision, not done here.
+- **The cut stream carries no cost.** The ledger records it honestly (`cut_short`, 21 or 22 events, accuracy `estimated`), but tokens are 0 and cost is null (no price, which the report keeps apart from 0), because the stub sends usage only at the end and the ledger keeps counted events apart from tokens by design (#740). Pricing from events is a policy decision, not done here.
 
 ## What this does not show
 
+- Billing: the ledgers are request metering, reconciled between the gateway and Postgres.
+  A record lost inside the gateway before it is written (a full queue, a batch that fails three times, a gateway killed with records still queued) never reaches Postgres; the gateway counts the first kinds in `gpuaas_gateway_usage_records_lost_total`, but that count is per process, so a killed gateway's losses are not reported, and this run did not kill the gateway.
 - A real engine or GPU: the stub sends one token per event and usage only at the end; vLLM's behaviour on a kill may differ.
 - More than one node, more than one gateway replica, or a network between the client and the cluster: requests went to NodePorts on 127.0.0.1.
 - Load: 60 streams 4 at a time, not a capacity figure.

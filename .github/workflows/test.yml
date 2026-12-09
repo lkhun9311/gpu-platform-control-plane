@@ -17,6 +17,7 @@ jobs:
       contents: read
     name: Run on Ubuntu
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,3 +33,45 @@ jobs:
         run: |
           go mod tidy
           make test
+
+      # make test regenerates the CRDs, RBAC, deepcopy code and go.sum before it tests, so a marker or an import that was
+      # not regenerated passes the tests above against files the commit does not contain.
+      # Kubernetes' verify-codegen and vLLM's pre-commit catch the same thing by failing on the diff.
+      - name: Generated files match the commit
+        run: |
+          if ! git diff --exit-code --stat; then
+            echo "::error::make test or go mod tidy changed tracked files; run them locally and commit the result."
+            exit 1
+          fi
+          untracked=$(git status --porcelain --untracked-files=all | grep '^??' || true)
+          if [ -n "$untracked" ]; then
+            echo "$untracked"
+            echo "::error::make test created files that are neither committed nor ignored."
+            exit 1
+          fi
+
+  # The gateway, the queue lab and the controllers share state across goroutines, and a data race there passes the plain
+  # run above whenever the schedule happens to be kind.
+  # Kubernetes and Go's own CI run the race detector on every change for the same reason.
+  # It is a separate job so a race and an ordinary failure are told apart, and so the slower run does not hold the other.
+  race:
+    permissions:
+      contents: read
+    name: Race detector
+    runs-on: ubuntu-latest
+    # Under -race on a workstation on 2026-12-09 the slowest package, cmd/queuelabrun, took 450 s.
+    # On ubuntu-latest internal/bench ran past go test's default 10 m in both runs of PR #867, so the package limit is raised below.
+    timeout-minutes: 40
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Running Tests under the race detector
+        run: make test GO_TEST_FLAGS='-race -timeout=30m'

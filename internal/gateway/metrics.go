@@ -262,7 +262,7 @@ var (
 	singleGatewayRefusals = promauto.With(metrics.Registry).NewCounterVec(
 		prometheus.CounterOpts{
 			Name: metricPrefix + "single_gateway_refusals_total",
-			Help: "Requests refused with 503 because their backend uses a per-process feature (holdcap or prefix_affinity) while the gateway runs the shared rate limit store.",
+			Help: "Requests refused with 503 because their backend uses a per-process feature (holdcap, prefix_affinity or pending_prefill) while the gateway runs the shared rate limit store.",
 		},
 		[]string{"feature"},
 	)

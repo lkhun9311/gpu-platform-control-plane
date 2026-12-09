@@ -1,0 +1,31 @@
+name: Evidence identifiers
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  evidence-identifiers:
+    permissions:
+      contents: read
+    name: Evidence archives carry no operator identifiers
+    runs-on: ubuntu-latest
+    steps:
+      # The base branch is needed to name what the pull request adds.
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The local pre-commit hook runs the same check, but hooks live outside the repository and can be skipped.
+      # This is the gate that holds whoever commits: a pull request that adds an identifier to an evidence archive fails here.
+      - name: Check what the pull request adds to evidence archives
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: hack/check-evidence-identifiers.sh --range "$BASE...$HEAD"
+
+      - name: Self-test
+        run: hack/test/check-evidence-identifiers.sh

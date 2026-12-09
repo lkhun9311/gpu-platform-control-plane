@@ -109,9 +109,15 @@ Triton KServe Frontend:
                         KServe Predict v2 GRPC port (default: 8001)
 exit=0
 --- vLLM as the backend sees it
+W1209 00:24:24.376000 1 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1209 00:24:24.377000 1 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1209 00:24:24.377000 1 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
 vllm 0.31.0+88641915.dev
 exit=0
 --- every model.json key triton.sh sets is an engine argument
+W1209 00:24:26.759000 1 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1209 00:24:26.759000 1 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1209 00:24:26.760000 1 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
 model known
 revision known
 dtype known
@@ -121,5 +127,9 @@ gpu_memory_utilization known
 enable_prefix_caching known
 max_num_batched_tokens known
 async_scheduling known
+generation_config known
+exit=0
+--- the completions request the client sends is accepted, temperature 0 included
+accepted ['ignore_eos', 'max_tokens', 'model', 'prompt', 'stream', 'temperature'] temperature 0.0
 exit=0
 result: PASS

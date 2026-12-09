@@ -46,7 +46,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 350, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 370, and a passing Triton runtime check
 #                     STUDY=e2e buys nothing: after the GitOps baseline it clears what Argo CD deployed and runs the
 #                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
 #                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
@@ -176,6 +176,13 @@ log "API endpoint will admit this machine's address only (/32)"
 SERVE="${SERVE:-}"
 NODEGROUP="${NODEGROUP:-gpu_single}"
 SERVE_INSTANCE_TYPE="${SERVE_INSTANCE_TYPE:-g5.xlarge}"
+# Both types carry one A10G; g5.2xlarge has twice the vCPU and memory.
+# It is allowed because Seoul had no g5.xlarge Spot capacity on 2026-12-08 while g5.2xlarge did.
+# Anything else is refused: the engine's node affinity, the price gate and the hold-cap sizing all assume one A10G.
+case "$SERVE_INSTANCE_TYPE" in
+  g5.xlarge | g5.2xlarge) ;;
+  *) die "SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE is not g5.xlarge or g5.2xlarge, the one-A10G types gpu_single serves on" ;;
+esac
 export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 WAIT_GPU_NODE="${WAIT_GPU_NODE:-900}"
 WAIT_GPU_PLUGIN="${WAIT_GPU_PLUGIN:-600}"
@@ -206,11 +213,38 @@ case "$STUDY" in
   prefixroute)
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 12 * 1500 + WAIT_GPU_GONE + 300))
     ;;
-  # The GPU case on the same two cards: node join, plugin, setup, the engines' first start, four routing cells of
-  # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the cards' release (RELEASE_BUDGET, 300 s), Triton (TRITON_BUDGET, 4,800 s)
-  # and the scale-down.
+  # The GPU case on the same two cards: node join, plugin, setup, the scale-down, and then only the phases selected by
+  # GPUCASE_PHASES: routing is the engines' first start and four cells of 1,500 s, Open WebUI is run.sh's OWUI_BUDGET
+  # (1,500 s), and Triton is the cards' release (RELEASE_BUDGET, 300 s) and its TRITON_BUDGET.
+  # A Triton-only session therefore does not hold the cards open for the 9,000 s of phases it never runs.
+  # With all three phases the sum is what it was before the phases were counted.
   gpucase)
-    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + WAIT_GPU_GONE + 300))
+    # A sweep count outside triton.sh's 1 to 5 would only be refused after the cards are bought, so it is refused here.
+    TRITON_SWEEPS="${TRITON_SWEEPS:-1}"
+    [[ "$TRITON_SWEEPS" =~ ^[1-5]$ ]] || die "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$TRITON_SWEEPS'"
+    export TRITON_SWEEPS
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
+    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      case "$phase" in
+        routing) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 4 * 1500)) ;;
+        # The routing 2x2: the same first start and eight cells of the same 1,500 s.
+        routing2x2) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 8 * 1500)) ;;
+        owui) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500)) ;;
+        # Each round is triton.sh's WAIT_READY and SWEEP_BUDGET per sweep, as run.sh's TRITON_BUDGET counts it.
+        triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 2 * (1500 + 1500 * TRITON_SWEEPS))) ;;
+        *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui or triton" ;;
+      esac
+    done
+    # gpu-case/run.sh runs one routing study per session and skips the 2x2 when both are named.
+    # Refusing the pair here costs nothing; finding it out in run.sh costs the cards and the first study.
+    # The words are compared one by one, because a pattern over the joined list missed the two side by side.
+    routing_named=0 routing2x2_named=0
+    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      [[ "$phase" == routing ]] && routing_named=1
+      [[ "$phase" == routing2x2 ]] && routing2x2_named=1
+    done
+    ((routing_named && routing2x2_named)) &&
+      die "STUDY=gpucase: GPUCASE_PHASES names both routing and routing2x2; one session runs one routing study"
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
@@ -276,7 +310,9 @@ TF_TRAIN_VARS=""
 # On 2026-12-07 the collector never became Ready and the study stopped before its first cell.
 # A second node of the same type gives it room without changing the type run 3 measured on.
 if [[ "$STUDY" == holdcap ]]; then
-  TF_TRAIN_VARS="-var=cpu_node_count=2"
+  # The card is bought by terraform's gpu_single group, so the type the price gate checked has to reach it too.
+  # Without this a session priced g5.2xlarge would still buy g5.xlarge, the type the variable defaults to.
+  TF_TRAIN_VARS="-var=cpu_node_count=2 -var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
   log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
 fi
 case "$TRAIN" in
@@ -425,6 +461,15 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   # The Triton phase starts the frontend that only a runtime check has shown to import, so no card is bought without a
   # passing record of that check for the image triton.sh pins.
   if [[ "$STUDY" == gpucase ]]; then
+    # Both types carry one A10G; g5.2xlarge has twice the vCPU and memory.
+    # It exists because Seoul had no g5.xlarge Spot capacity on 2026-12-08 while g5.2xlarge did.
+    # Anything else is refused, since every gate and the one-card qualification below assume one A10G per node.
+    GPUCASE_INSTANCE_TYPE="${GPUCASE_INSTANCE_TYPE:-g5.xlarge}"
+    case "$GPUCASE_INSTANCE_TYPE" in
+      g5.xlarge | g5.2xlarge) TRAIN_INSTANCE_TYPE="$GPUCASE_INSTANCE_TYPE" ;;
+      *) die "STUDY=gpucase: GPUCASE_INSTANCE_TYPE=$GPUCASE_INSTANCE_TYPE is not g5.xlarge or g5.2xlarge, the one-A10G types the case qualifies" ;;
+    esac
+    log "STUDY=gpucase: $PREFIX_NODES x $TRAIN_INSTANCE_TYPE on Spot"
     # The watchdog's destroy runs on this machine with this credential, so one that expires first leaves the cluster and
     # its NAT gateway billing with only the AWS-side GPU deadline to stop the cards.
     # shellcheck source=hack/lib/restart-session.sh
@@ -582,7 +627,9 @@ KILL_PIDFILE="$EXDIR/ttl.pid"
 rm -f "$KILL_PIDFILE" && [[ ! -e "$KILL_PIDFILE" ]] || die "could not remove the stale $KILL_PIDFILE before arming the kill switch"
 # This session's pid goes with it, so a session still running at the TTL is stopped before the destroy, rather than left
 # holding the state lock the destroy needs.
-setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
+# Under systemd-run the watchdog gets a scope of its own, or the unit's stop would kill it with the session.
+mapfile -t KILL_SCOPE < <(killswitch_scope "$(basename "$EXDIR")")
+"${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
   $((KILL_DESTROY_MINUTES * 60)) "$AWS_PROFILE" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
   "$(lease_name "$LEASE_KEY")")" >/dev/null 2>&1 &
 # The watchdog reports its own pid, because `$!` here is the setsid process and not the watchdog.
@@ -593,12 +640,15 @@ setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $(
 # cluster existed then. So the watchdog writes its pid and the disarm reads it back, and refusing to build
 # without one is deliberate: a session with no working kill switch is the thing this file exists to prevent.
 KILL_PID=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# Five seconds, since registering a systemd scope takes longer than a bare setsid.
+for _ in $(seq 25); do
   KILL_PID="$(cat "$KILL_PIDFILE" 2>/dev/null || true)"
   [[ -n "$KILL_PID" ]] && break
   sleep 0.2
 done
 [[ -n "$KILL_PID" ]] || die "the TTL watchdog never reported its pid; refusing to create anything without a kill switch"
+killswitch_outside_unit "$KILL_PID" ||
+  die "the TTL watchdog (pid $KILL_PID) is in this session's systemd unit and would die with it; refusing to create anything"
 log "TTL kill switch armed: PID $KILL_PID, fires in ${TTL_MINUTES}m, log $KILL_LOG"
 # When it fires, so the GPU deadline can be set to beat it rather than to a fresh TTL of its own.
 KILL_AT=$(($(date +%s) + TTL_MINUTES * 60))
@@ -1408,7 +1458,7 @@ print(f"the collector requests {need}m: {report}")
     bad "could not scale $TRAIN_GROUP up"
     return 1
   }
-  # One card per g5.xlarge; the gate requires the count, so a node advertising none is refused rather than qualified.
+  # One card per node, on either type the case allows; the gate requires the count, so a node advertising none is refused rather than qualified.
   ids="$(train_qualify_nodes "$CLUSTER" "$TRAIN_GROUP" "$PREFIX_NODES" $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN)) 1)" || {
     bad "P3: $ids"
     return 1
