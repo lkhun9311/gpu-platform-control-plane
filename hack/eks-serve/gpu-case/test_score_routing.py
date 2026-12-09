@@ -339,6 +339,21 @@ class Routing2x2Budget(unittest.TestCase):
         finally:
             sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell = saved
 
+    def test_an_unregistered_cell_directory_stops_the_per_cell_check(self):
+        # A study-wide failure found after the first cell must stop the run there, not after the last paid cell.
+        # Mutation that turns this red: return 2 only when this cell is in bad.
+        d = self.build()
+        os.makedirs(os.path.join(d, "cells", "shared-942-LeastQueue"))
+        saved = sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell
+        sr.study.frozen_checksums = lambda *a, **k: {}
+        sr.study.load_trace = lambda *a, **k: ([], "x")
+        sr.study.score_cell = lambda *a, **k: {}
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(sr.check_one_2x2(d, sr.study.CAPACITY_TOKENS, False, "shared-942-PendingPrefill-mbt512"), 2)
+        finally:
+            sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell = saved
+
     def test_a_failed_cell_is_marked_invalid(self):
         # Mutation that turns this red: drop bad.add in validate_2x2's except branch.
         d = self.build(wrong=("shared-945", "PendingPrefill-mbt512"))
@@ -380,8 +395,13 @@ class Routing2x2InvalidAndFailed(unittest.TestCase):
         self.assertFalse(any(l.startswith("H5 ") for l in lines))
 
     def test_one_failed_p99_still_has_a_direction(self):
+        # Failed at both budgets, PendingPrefill's gains are both -inf, whose difference is NaN, not a number.
+        # Mutation that turns this red: drop the isnan check on the H5 difference.
         code, lines = run_2x2(grid(pp_p99=float("inf")))
         self.assertIn("REFUTED, PendingPrefill higher", line(lines, "H2 full p99, primary"))
+        h5 = line(lines, "H5 interaction shared-942")
+        self.assertTrue(h5.endswith("difference undefined, failed requests set both gains"), h5)
+        self.assertNotIn("nan", "\n".join(lines))
 
 
 class CapacityOverride(unittest.TestCase):

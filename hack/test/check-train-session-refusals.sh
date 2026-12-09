@@ -202,6 +202,10 @@ session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs 
 # With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
 session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800
+session "gpucase: both routing studies side by side" "GPUCASE_PHASES names both routing and routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing routing2x2" TTL_MINUTES=800
+session "gpucase: both routing studies, the 2x2 first" "GPUCASE_PHASES names both routing and routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 routing" TTL_MINUTES=800
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
   TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=375
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.

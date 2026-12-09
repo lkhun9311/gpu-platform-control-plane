@@ -364,8 +364,11 @@ def main_2x2(study_dir, capacity, pin_engine):
             if pp and pa:
                 gains[n] = p99_less(pa, pp)
         if len(gains) == 2 and None not in gains.values():
+            # Two gains of the same infinite sign, a failed p99 at both budgets, have no difference either.
+            both = gains[512] - gains[2048]
+            both = "undefined, failed requests set both gains" if math.isnan(both) else f"{both:+.1f} ms"
             lines.append(f"H5 interaction {b} (reported, not judged): PrefixAffinity less PendingPrefill full p99 "
-                         f"{gains[512]:+.1f} ms at 512, {gains[2048]:+.1f} ms at 2048, difference {gains[512] - gains[2048]:+.1f} ms")
+                         f"{gains[512]:+.1f} ms at 512, {gains[2048]:+.1f} ms at 2048, difference {both}")
 
     if missing:
         print("verdict: incomplete, " + "; ".join(missing))
@@ -417,8 +420,9 @@ def check_one_2x2(study_dir, capacity, pin_engine, name):
         print(f"{name} is not a registered 2×2 cell", file=sys.stderr)
         return 2
     failures, bad = validate_2x2(study_dir, capacity, pin_engine, only=match[0])
-    # A finished cell with no later cells yet is the normal state here, so only failures about this cell or every cell count.
-    if match[0] in bad:
+    # validate_2x2 skips every other cell in this mode, so a cell not run yet is never a failure here.
+    # Any failure left is this cell's or the whole study's, such as an unregistered cell directory, and both stop the run.
+    if failures:
         print("; ".join(failures), file=sys.stderr)
         return 2
     return 0

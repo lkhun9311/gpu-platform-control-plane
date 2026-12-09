@@ -237,10 +237,14 @@ case "$STUDY" in
     done
     # gpu-case/run.sh runs one routing study per session and skips the 2x2 when both are named.
     # Refusing the pair here costs nothing; finding it out in run.sh costs the cards and the first study.
-    case " ${GPUCASE_PHASES:-routing owui triton} " in
-      *" routing "*" routing2x2 "* | *" routing2x2 "*" routing "*)
-        die "STUDY=gpucase: GPUCASE_PHASES names both routing and routing2x2; one session runs one routing study" ;;
-    esac
+    # The words are compared one by one, because a pattern over the joined list missed the two side by side.
+    routing_named=0 routing2x2_named=0
+    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      [[ "$phase" == routing ]] && routing_named=1
+      [[ "$phase" == routing2x2 ]] && routing2x2_named=1
+    done
+    ((routing_named && routing2x2_named)) &&
+      die "STUDY=gpucase: GPUCASE_PHASES names both routing and routing2x2; one session runs one routing study"
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
