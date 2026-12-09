@@ -864,12 +864,24 @@ serve_step() {
 
 # release_step runs one phase of the release gate; prepare runs before the card, with no GPU deadline yet, so it gets
 # the session's own; run gets the card's, less the teardown's ten minutes.
+# prepare pins the runner and everything it reads from the commit it records, and run launches that copy, never the
+# checkout's: the card is held for hours, and a checkout changed meanwhile would otherwise run, apply and score other
+# files under the recorded commit's name.
+# A checkout cannot change this session's own text the same way: git replaces a file rather than rewriting it, and bash
+# keeps reading the one it opened at launch.
 release_step() {
-  local deadline=$KILL_AT
-  [[ "$1" == run ]] && deadline=$GPU_DEADLINE
-  log "release gate: $1"
+  local deadline=$KILL_AT runner=hack/eks-serve/release-study/run.sh
+  if [[ "$1" == run ]]; then
+    deadline=$GPU_DEADLINE
+    runner="$EXDIR/release-study/tooling/hack/eks-serve/release-study/run.sh"
+    [[ -f "$runner" ]] || {
+      bad "release gate run: prepare pinned no runner at $runner"
+      return 1
+    }
+  fi
+  log "release gate: $1 ($runner)"
   if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 RELEASE_CARDS="$RELEASE_CARDS" \
-    REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" hack/eks-serve/release-study/run.sh "$1" >>"$EXDIR/session.log" 2>&1; then
+    REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
     ok "release gate $1: $(head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo "finished, no verdict yet")"
     return 0
   fi

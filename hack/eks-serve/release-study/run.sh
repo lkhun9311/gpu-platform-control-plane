@@ -5,8 +5,14 @@
 # The registration is hack/eks-serve/release-study/README.md, and check_release.py scores what this writes.
 # hack/eks-gitops-session.sh calls it with STUDY=release; rehearse-kind.sh calls it on kind against a stand-in engine.
 #
-#   run.sh prepare   before any card is bought: remove the GitOps engine, make the client Pod and the tenant key
-#   run.sh run       on the card: v1, the candidates and their restores, the prober, the score
+#   run.sh prepare   before any card is bought: pin the files the run reads, remove the GitOps engine, make the client
+#                    Pod and the tenant key
+#   run.sh run       on the card, from the copy prepare pinned: v1, the candidates and their restores, the prober, the
+#                    score
+#
+# prepare copies the runner, its library, the scorer, the prober, the prompt, the releases and the smoke into
+# $EXDIR/release-study/tooling, from the commit it records, and run refuses to be any other copy.
+# The card is held for hours after prepare, so what is applied and what scores must not depend on the checkout then.
 #
 # Environment:
 #   CONTEXT           kube context (required; never guessed)
@@ -31,13 +37,14 @@ SUB="${1:-}"
 REHEARSAL="${REHEARSAL:-0}"
 RELEASE_CARDS="${RELEASE_CARDS:-1}"
 case "$RELEASE_CARDS" in
-  1) RELEASES="$HERE/releases" ;;
-  2) RELEASES="$HERE/releases-surge" ;;
+  1) RELEASES_DIR=releases ;;
+  2) RELEASES_DIR=releases-surge ;;
   *)
     echo "RELEASE_CARDS must be 1 or 2, not '$RELEASE_CARDS'" >&2
     exit 1
     ;;
 esac
+RELEASES="$HERE/$RELEASES_DIR"
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-600}"
 SERVE_NS=serve-a
 TENANT=serve-a
@@ -50,6 +57,11 @@ CLIENT_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee
 OUT="$EXDIR/release-study"
 KEYFILE="$EXDIR/release-key.txt"
 mkdir -p "$OUT"
+# Every file the run reads, from the repository root; prepare pins exactly these, and the dirty check covers exactly these.
+TOOLING=(hack/eks-serve/release-study/run.sh hack/eks-serve/release-study/lib.sh hack/eks-serve/release-study/check_release.py
+  hack/eks-serve/release-study/probe.py hack/eks-serve/release-study/prompt-40000.txt hack/eks-serve/release-study/SHA256SUMS
+  hack/eks-serve/release-study/releases hack/eks-serve/release-study/releases-surge hack/serving-release/smoke.py)
+PIN="$OUT/tooling"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
@@ -80,29 +92,35 @@ spec_doc() {
        spec}'
 }
 
-# tooling_drift prints why the files the run reads are not the commit prepare recorded, and nothing when they are.
-# The run holds the card for hours after prepare, and the scorer it calls at the end is read from the working tree then,
-# so a checkout or an edit made meanwhile would decide the paid result under a commit it did not come from.
-tooling_drift() {
-  local head dirty
-  head="$(git -C "$REPO" rev-parse HEAD 2>&1)" || { echo "git rev-parse: $head"; return; }
-  [[ "$head" == "$(cat "$OUT/tooling-commit.txt" 2>/dev/null)" ]] ||
-    { echo "HEAD is $head, not the commit prepare recorded ($(cat "$OUT/tooling-commit.txt" 2>/dev/null))"; return; }
-  dirty="$(git -C "$REPO" status --porcelain -- hack/eks-serve/release-study hack/serving-release 2>&1)" ||
-    { echo "git status: $dirty"; return; }
-  [[ -z "$dirty" ]] || echo "the study's files differ from $head, so that commit is not what would run: $(tr '\n' ' ' <<<"$dirty")"
+# pin_tooling copies the files the run reads into $PIN, from the recorded commit's own objects when the tree matches it.
+# Read from the commit, a file git status cannot see as changed still pins as committed.
+# Only a rehearsal of uncommitted changes copies the working files instead, and its log says how many there were.
+pin_tooling() {
+  local head=$1 dirty=$2
+  mkdir -p "$PIN" || stop "make $PIN"
+  if [[ -z "$dirty" ]]; then
+    git -C "$REPO" archive "$head" -- "${TOOLING[@]}" | tar -x -C "$PIN" || stop "pin the tooling of $head"
+  else
+    (cd "$REPO" && cp -r --parents "${TOOLING[@]}" "$PIN") || stop "copy the working tooling"
+  fi
 }
 
 prepare() {
   [[ -z "$(find "$OUT" -mindepth 1 -maxdepth 1 ! -name run.log -print -quit)" ]] || stop "$OUT already holds an earlier attempt's files"
-  log "prepare on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
-  git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
-  # The commit recorded is the tooling only when nothing the run reads differs from it; a rehearsal records the count.
-  local why
-  if [[ "$REHEARSAL" != 1 ]]; then
-    why="$(tooling_drift)"
-    [[ -z "$why" ]] || stop "$why"
-  fi
+  # A failed read is fatal in a rehearsal too, or a tree with no repository would prepare under no recorded commit.
+  local head dirty
+  head="$(git -C "$REPO" rev-parse HEAD 2>&1)" || stop "git rev-parse HEAD: $head"
+  dirty="$(git -C "$REPO" status --porcelain -- "${TOOLING[@]}" 2>&1)" || stop "git status: $dirty"
+  log "prepare on $CONTEXT; tooling at $head, $(grep -c . <<<"$dirty") of its files modified"
+  printf '%s\n' "$head" >"$OUT/tooling-commit.txt"
+  # The commit recorded is the tooling only when nothing the run reads differs from it; only a rehearsal may differ.
+  [[ -z "$dirty" || "$REHEARSAL" == 1 ]] ||
+    stop "the study's files differ from $head, so that commit is not what would run: $(tr '\n' ' ' <<<"$dirty")"
+  pin_tooling "$head" "$dirty"
+  # From here prepare reads the pinned copy too, so the client is given the same scripts the run will score with.
+  REPO="$PIN"
+  HERE="$PIN/hack/eks-serve/release-study"
+  RELEASES="$HERE/$RELEASES_DIR"
   printf '%s\n' "$RELEASE_CARDS" >"$OUT/cards.txt"
   (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) >>"$OUT/run.log" 2>&1 || stop "the releases or the prompt do not match SHA256SUMS"
   local f
@@ -382,11 +400,10 @@ stop_probe() {
 run() {
   [[ -f "$OUT/prepared" && ! -e "$OUT/v1" ]] || stop "run needs a prepared $OUT with no earlier run in it"
   : "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
-  local budget ceiling bound lkg_model c why
-  if [[ "$REHEARSAL" != 1 ]]; then
-    why="$(tooling_drift)"
-    [[ -z "$why" ]] || stop "$why; nothing was released"
-  fi
+  local budget ceiling bound lkg_model c
+  # Only the pinned copy may run, because the library, the releases and the scorer are read beside the runner itself.
+  [[ "$HERE" == "$(cd "$PIN/hack/eks-serve/release-study" 2>/dev/null && pwd)" ]] ||
+    stop "run executes only the runner prepare pinned, $PIN/hack/eks-serve/release-study/run.sh, not $HERE/run.sh; nothing was released"
   budget="$(release_budget)"
   (($(date +%s) + budget + TEARDOWN_RESERVE <= STUDY_DEADLINE)) ||
     stop "the run's ${budget} s and the ${TEARDOWN_RESERVE} s reserve do not fit before the deadline $(date -u -d "@$STUDY_DEADLINE" +%H:%M:%SZ)"
@@ -461,11 +478,6 @@ run() {
     '{v1: $v1, ttftBoundMs: $bound, node: $node, corruptLastKnownGood: $corrupt, cards: $cards, nodesStart: $ns, nodesEnd: $ne,
       probeSha256: $probe, candidates: .}' >"$OUT/evidence-summary.json" ||
     stop "write the summary"
-  # The evidence is kept either way; only the verdict waits for the scorer of the recorded commit.
-  if [[ "$REHEARSAL" != 1 ]]; then
-    why="$(tooling_drift)"
-    [[ -z "$why" ]] || stop "$why; evidence-summary.json is kept, to be scored from a clean checkout of $(cat "$OUT/tooling-commit.txt")"
-  fi
   local expect=gpu judgement status
   [[ "$REHEARSAL" == 1 ]] && expect=rehearsal
   [[ "${CORRUPT_LKG:-0}" == 1 ]] && expect=corrupted-lkg

@@ -235,9 +235,11 @@ def probe_report(records, problems, cards=1):
                    "firstOkAfterS": None if first_ok is None else round(first_ok, 1),
                    "longestUnservedS": round(longest, 1), "spanS": round(rows[-1]["wall"] - t0, 1),
                    "endsServed": len(rows) >= SERVED_TAIL and all(r.get("ok") is True for r in rows[-SERVED_TAIL:])}
-    # From the first probe sent in a candidate's phase, which is sent just before its apply, to the first probe sent
-    # that was answered: an estimate between probe send times, not a measurement from the apply to an answer.
-    # With no answer it is a lower bound, to the last probe sent.
+    # From the first probe labelled with a candidate's phase to the first probe answered in that phase or its restore's.
+    # The runner relabels before it applies, but the prober reads the label on its own clock, so that first probe may
+    # be sent before or after the apply: this is an interval between probe send times, not one from the apply.
+    # A never-ready candidate whose restore served reports answered, and its interval runs through the restore.
+    # With no answer in either phase it is a lower bound, to the last probe sent.
     for c in ORDER:
         rows = [r for r in records if r["phase"] in (f"{c}/candidate", f"{c}/restore")]
         first = next((r for r in rows if r.get("ok") is True), None)

@@ -148,16 +148,17 @@ for r in $RUNS; do
   corrupt=""
   [[ "$r" == corrupt ]] && corrupt=1
   CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 RELEASE_CARDS="$CARDS" "$HERE/run.sh" prepare >>"$LOG" 2>&1 || die "prepare ($r): $(cat "$EXDIR/release-study/STOPPED" 2>/dev/null)"
-  CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 WAIT_S="$WAIT_S" CORRUPT_LKG="$corrupt" RELEASE_CARDS="$CARDS" \
-    STUDY_DEADLINE=$(($(date +%s) + budget + 600 + 300)) "$HERE/run.sh" run >>"$LOG" 2>&1
-  rc=$?
+  # The run is the copy prepare pinned, as in the paid session, so the rehearsal runs the same path.
   S="$EXDIR/release-study"
+  CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 WAIT_S="$WAIT_S" CORRUPT_LKG="$corrupt" RELEASE_CARDS="$CARDS" \
+    STUDY_DEADLINE=$(($(date +%s) + budget + 600 + 300)) bash "$S/tooling/hack/eks-serve/release-study/run.sh" run >>"$LOG" 2>&1
+  rc=$?
   log "run $r exited $rc: $(head -1 "$S/verdict.txt" 2>/dev/null || cat "$S/STOPPED" 2>/dev/null)"
   if [[ "$r" == normal ]]; then
     ((rc == 0)) || failed="$failed normal(exit $rc)"
   else
     # The corruption must be caught as registered, and the same evidence scored as a normal run must fail.
-    python3 -I "$HERE/check_release.py" --expect rehearsal --cards "$CARDS" --probe "$S/probe.jsonl" "$S/summary.json" >"$S/as-normal.json" 2>>"$LOG"
+    python3 -I "$S/tooling/hack/eks-serve/release-study/check_release.py" --expect rehearsal --cards "$CARDS" --probe "$S/probe.jsonl" "$S/summary.json" >"$S/as-normal.json" 2>>"$LOG"
     as_normal=$?
     log "the corrupted run scored as a normal rehearsal: exit $as_normal, $(jq -r .verdict "$S/as-normal.json" 2>/dev/null)"
     ((rc == 0 && as_normal == 1)) || failed="$failed corrupt(exit $rc, as normal $as_normal)"

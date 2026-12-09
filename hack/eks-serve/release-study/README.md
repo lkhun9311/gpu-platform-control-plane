@@ -41,11 +41,16 @@ in one session:
   serve behind one Service (`internal/controller/inference_engine.go`), and one A10G holds one engine at the profile's
   0.90 memory share anyway.
   So every release, good or bad, removes the serving engine before its own starts.
-  The prober's records give, per release, the seconds from the first probe sent in its phase, which goes out just
-  before its apply, to the first probe sent that was answered (`unservedFromPhaseStartS`), and the longest unserved
-  stretch in each phase; they are reported, not judged.
-  Both ends are probe send times, so the figure is an estimate of the outage, not a measurement from the apply to an
-  answer; a release that was never answered reports `answered: false`, and its figure is then only a lower bound.
+  The prober's records give, per candidate, the seconds from the first probe labelled with the candidate's phase to the
+  first probe answered in that phase or in its restore's (`unservedFromPhaseStartS`), and the longest unserved stretch
+  in each phase; they are reported, not judged.
+  The runner relabels the prober's target before each apply, but the prober reads it on its own one-second clock, so
+  the first labelled probe may be sent before or after the apply; the figure is an interval between probe send times,
+  with no promised order relative to the apply.
+  For a candidate that never served, the first answer is its restore's, so `answered: true` there means the restore
+  served, not the candidate.
+  Only when neither phase was answered is `answered: false`, and the figure then runs to the last probe sent, a lower
+  bound.
   The stub CI's never-Ready case kept the old Pod answering only because the stub is rendered with a rolling update;
   that does not carry over to a vLLM engine.
 - **A rollback controller or GitOps rollback.** The restore is the runner's `kubectl replace` of a saved spec, as in
@@ -111,10 +116,15 @@ If the 7B lands inside 1.5 times v1, the gate passes it and the study **fails**;
 2. `run.sh prepare`, before any card: remove config/serving's engine, which holds `serve-a`'s one GPU (the serving
    Application syncs by hand, so nothing restores it); add the tenant key; start the client Pod and check that the
    scripts in it are the committed ones.
+   prepare first refuses a tree whose study files differ from `HEAD`, records that commit in `tooling-commit.txt`, and
+   pins the runner, its library, the scorer, the prober, the prompt, the releases and the smoke from that commit's
+   objects into `release-study/tooling/`.
    A failure here buys nothing.
 3. `gpu_up`: the Spot price gate (`MAX_SPOT_PRICE`, default $1.00, every zone), the AWS-side GPU deadline, the lease.
 4. `run.sh run`: the prober starts; v1; then healthy, ttft-regression and never-ready in that order, each followed by a
    restore of the saved spec; the prober stops; `check_release.py --expect gpu` scores.
+   The session launches the pinned copy, and that copy refuses to run as any other, so a checkout changed while the
+   card is held changes nothing that is applied or scored.
 5. `gpu_down`, then the session's destroy.
 
 Every wait is bounded: 900 s per release to be Ready (the startup probe's own allowance), 150 s per smoke, and after
@@ -194,3 +204,96 @@ systemd-run --user --unit=release-gate-gpu -p KillMode=process --same-dir -E PAT
 
 The evidence lands in `ex/eks-session-<UTC time>/release-study/`; `verdict.txt` is the score's first line.
 `release-key.txt` beside it is a gateway key of the destroyed cluster and is never committed.
+
+## Two cards (`RELEASE_CARDS=2`): draft, awaiting the owner's approval
+
+**Status: draft, awaiting the owner's approval.**
+Nothing in this section is registered yet, nothing has been bought for it, and it changes no rule of the one-card
+registration above, which stays as written.
+It becomes a registration only when the owner approves it and it is committed before its run.
+
+### What a PASS would claim
+
+On two A10Gs of one type (g5.xlarge, or g5.2xlarge when Seoul has no g5.xlarge Spot), both Spot, in the `gpu` node
+group, in one session, with every release rendered with `engine.rollout: Surge` (one new engine beside the old one,
+none removed before the new one is Ready):
+
+1. **v1**, **ttft-regression** and **never-ready** are the one-card releases' weights and revisions, from
+   `releases-surge/`, all under the one served name `qwen25-release`, because clients ask for a name and a name that
+   changed with each release would itself interrupt them.
+   **healthy** is the 3B at `82f42baa…`, the parent Hub commit of v1's revision, which differs from it only in
+   `README.md`, so the engine is replaced while its weights and answers are the same.
+2. v1, healthy, ttft-regression and every restore are judged exactly as in the one-card claim, 1 to 3 and 5: the same
+   3,000 ms ceiling, the same bound of 1.5 times v1's median, the same smoke, and every restore rendering v1's arguments
+   exactly.
+3. **never-ready** was rendered, its new engine started and restarted at least once and was never seen Ready within
+   900 s, and the smoke sent after the wait **passed**: every judged request answered whole under the bound, because
+   the surge never removed v1, which answered under the same name.
+4. The prober's records are whole as in the one-card claim 6, v1 and every restore end with three probes served in a
+   row, and **no probe failed in any phase after v1**: `releasesFailedProbes` is 0.
+5. Exactly two GPU nodes were recorded at the run's start, the same two at its end, and the releases' engines ran on
+   both of them, so the surge used the second card.
+6. Every release's Deployment was rendered with the strategy `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`.
+
+`check_release.py --expect gpu --cards 2` decides all six; any failed probe after v1 fails the study.
+
+### What it would not claim
+
+- That a client never sees an error during a release in general: only that this prober, one short request at a time
+  each second through the gateway, saw none.
+  A replaced engine is drained for 30 s after it leaves the Service's endpoints (`surgeDrainSeconds`,
+  `internal/controller/inference_autoscale.go`); a longer request than the drain allows is not tested.
+- Anything with `admission.mode: HoldCap` or the KServe backend, which the CRD refuses with Surge.
+- More than one replica, or a surge with no spare card: on one card a Surge release would leave the new engine Pending.
+- The timings as a distribution: one session.
+
+### Procedure
+
+As the one-card procedure, with these differences:
+
+- `RELEASE_CARDS=2` makes the session size the `gpu` node group instead of `gpu_single`, whose `max_size` is 1, with
+  `-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT`
+  (`hack/eks-gitops-session.sh`), because the group's own default is an On-Demand g4dn.12xlarge.
+- `gpu_up` scales that group to 2 under the same Spot price gate, per card, and waits for two Ready nodes, each
+  advertising one GPU through the real plugin with no simulator.
+- `run.sh prepare` also raises `serve-a`'s GPU quota to 2, so the old and the new engine can run together; the
+  cluster is destroyed afterwards, so it is not put back.
+- `run.sh run` applies `releases-surge/` and scores with `--cards 2`.
+
+The waits are the one-card waits, so the card budget is the same 11,490 s and `TTL_MINUTES` must be at least 252:
+(900 node + 600 plugin + 600 prepare + 8,490 run + 600 scale-down + 300) s = 11,490 s, plus the hour every SERVE
+session keeps, is 15,090 s, 251.5 minutes, rounded up.
+The 8,490 s are 7 releases of (900 + 150 + 60 + 60) s plus 300 s (`lib.sh`, `release_budget`).
+`hack/test/check-train-session-refusals.sh` refuses 251 for two cards as for one.
+
+### Cost
+
+Inputs: two cards of the priced type, billed together from the scale-up to the scale-down, because the group runs
+both the whole time (`hack/eks-gitops-session.sh`); Spot g5.xlarge $0.6084 to $0.6389 an hour on 2026-12-09
+(`price-records.txt`); the cluster's $0.364 an hour and NAT at $0.059 per GB, not re-read (as in the one-card cost).
+
+| line | expected | how |
+|---|---|---|
+| cards | about $1.53 | 1.2 h each: the one-card 1.1 h, plus about 6 minutes for the second card's own first image pull, which its first engine waits for; 2 × 1.2 h × $0.6389 |
+| cluster | about $0.73 | 2.0 h from apply to destroy at $0.364 |
+| NAT | about $3.87 | the 9.8 GB image pulled once on each card, 19.6 GB; the 3B's 6.17 GB five times, 30.85 GB, counted as on one card although a restore that reuses an earlier ReplicaSet may download less; the 7B's 15.2 GB once: 65.65 GB at $0.059 |
+| **total** | **about $6.13** | |
+
+Worst case: both cards to their deadline, about 3.6 h at the $1.00 gate, 2 × 3.6 × $1.00 = $7.20 (the GPU deadline is
+the watchdog's less 10 minutes, at most 242 minutes, so never more than 2 × 4.03 h × $1.00 = $8.07); the cluster to
+the 252-minute TTL and the 40-minute destroy allowance, 4.9 h at $0.364, $1.78; NAT as above with one more 7B
+download, 80.85 GB, $4.77.
+**About $13.75**, and at most about $14.62 at the deadline's ceiling.
+A session that gets only one of the two cards buys nothing more: `gpu_up` fails after its 900 s node wait, so the cost
+is the cluster's time, about $0.35 as for one card, and that one card for at most the 900 s wait and the 600 s
+scale-down wait, 0.42 h at $0.6389, about $0.27.
+
+### Rehearsal and launch
+
+The rehearsal is `CARDS=2 hack/eks-serve/release-study/rehearse-kind.sh`, on two kind workers each labelled as a
+g5.xlarge with one simulated device; it must score `pass` under `--expect rehearsal --cards 2` before any purchase.
+After the owner's approval, the launch is the one-card command with `RELEASE_CARDS=2`:
+
+```
+systemd-run --user --unit=release-gate-gpu2 -p KillMode=process --same-dir -E PATH="$PATH" -E HOME="$HOME" env AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 bash hack/eks-gitops-session.sh
+```

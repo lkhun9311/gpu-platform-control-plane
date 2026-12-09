@@ -6,7 +6,6 @@ Each mutation breaks one thing the registration requires and asserts the verdict
 """
 
 import copy
-import glob
 import json
 import os
 import re
@@ -21,18 +20,24 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_release as cr  # noqa: E402
 
-# The rehearsals whose runs are committed beside this file, one per card count; README.md names the same ones.
-# 20261209T140929Z, the first, predates the evidence the review asked for and is kept only as the record it was.
-# A missing one is a failure, never a skip: a scorer whose fixtures are absent has been checked against nothing.
+# The committed rehearsal each card count's tests read, named here, so a newer local rehearsal cannot stand in for it.
+# None until that rehearsal is committed: every test that reads it fails until then, and none is skipped, because a
+# scorer whose fixtures are absent has been checked against nothing.
 # It is looked up when a test needs it, not at import, so the tests that read no rehearsal still run and report.
+# 20261209T140929Z, the first, predates the evidence the review asked for and is kept only as the record it was.
+FIXTURES = {1: None, 2: None}
 README = os.path.join(HERE, "README.md")
 
 
 def rehearsal(cards):
-    found = sorted(glob.glob(os.path.join(HERE, "rehearsals", f"*-cards{cards}")))
-    if not found:
-        raise RuntimeError(f"no rehearsals/*-cards{cards} is committed; run rehearse-kind.sh with CARDS={cards} first")
-    return found[-1]
+    name = FIXTURES[cards]
+    if not name:
+        raise RuntimeError(f"FIXTURES[{cards}] is unset: run rehearse-kind.sh with CARDS={cards}, commit its directory "
+                           "under rehearsals/, and name it here")
+    d = os.path.join(HERE, "rehearsals", name)
+    if not os.path.isdir(d):
+        raise RuntimeError(f"FIXTURES[{cards}] names rehearsals/{name}, which is not committed")
+    return d
 
 
 def load(run, cards=1):
@@ -383,11 +388,15 @@ class TheRunnerRefusesBeforeAnyCluster(unittest.TestCase):
 
 
 class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
-    """A paid run refuses study files that are not the commit prepare recorded, at prepare and again at run.
+    """prepare pins what the run reads from the commit it records, and run executes only that pinned copy.
 
-    A throwaway git repository holding copies of the runner stands in for the checkout, so no cluster is needed.
-    Each refusal comes before the first kubectl call, and a clean tree is shown to get past it to that call.
+    A throwaway git repository holding copies of the runner's files stands in for the checkout, so no cluster is needed.
+    Every refusal here comes before the first kubectl call, and the pinned copy is shown to get past it to that call.
     """
+
+    # run.sh's TOOLING: every file the run reads, which prepare pins.
+    STUDY_FILES = ("run.sh", "lib.sh", "check_release.py", "probe.py", "prompt-40000.txt", "SHA256SUMS", "releases",
+                   "releases-surge")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -396,8 +405,12 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         self.repo = os.path.join(tmp.name, "repo")
         self.study = os.path.join(self.repo, "hack", "eks-serve", "release-study")
         os.makedirs(self.study)
-        for f in ("run.sh", "lib.sh", "check_release.py"):
-            shutil.copy(os.path.join(HERE, f), self.study)
+        for f in self.STUDY_FILES:
+            src = os.path.join(HERE, f)
+            (shutil.copytree if os.path.isdir(src) else shutil.copy)(src, os.path.join(self.study, f))
+        os.makedirs(os.path.join(self.repo, "hack", "serving-release"))
+        shutil.copy(os.path.join(HERE, "..", "..", "serving-release", "smoke.py"),
+                    os.path.join(self.repo, "hack", "serving-release"))
         # The repository ignores the bytecode the runner's own python3 call leaves, and so does this stand-in.
         with open(os.path.join(self.repo, ".gitignore"), "w", encoding="utf-8") as f:
             f.write("__pycache__/\n")
@@ -405,32 +418,36 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "test: the runner")
         self.out = os.path.join(tmp.name, "ex", "release-study")
+        self.pinned = os.path.join(self.out, "tooling", "hack", "eks-serve", "release-study")
         os.makedirs(self.out)
 
     def env(self, **extra):
         # No global or system git configuration, so a hook or signing setting on this machine cannot change the result.
+        # The ceiling keeps git from finding a repository above the throwaway one once its own is removed.
         return {"PATH": os.environ["PATH"], "HOME": self.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-                **extra}
+                "GIT_CEILING_DIRECTORIES": self.home, **extra}
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
                               env=self.env(), capture_output=True, text=True, check=True).stdout.strip()
 
-    def run_sh(self, sub):
+    def run_sh(self, sub, study=None, **extra):
         e = self.env(CONTEXT="no-such-context", EXDIR=os.path.dirname(self.out),
-                     STUDY_DEADLINE=str(int(time.time()) + 10**6))
-        out = subprocess.run(["bash", os.path.join(self.study, "run.sh"), sub], env=e, capture_output=True, text=True,
-                             check=False, timeout=120)
+                     STUDY_DEADLINE=str(int(time.time()) + 10**6), **extra)
+        out = subprocess.run(["bash", os.path.join(study or self.study, "run.sh"), sub], env=e, capture_output=True,
+                             text=True, check=False, timeout=120)
         stopped, why = os.path.join(self.out, "STOPPED"), ""
         if os.path.exists(stopped):
             with open(stopped, encoding="utf-8") as f:
                 why = f.read()
+            os.unlink(stopped)
         return out.returncode, why
 
-    def prepared(self):
-        """The state prepare leaves, as far as run reads it before its first kubectl call."""
-        with open(os.path.join(self.out, "tooling-commit.txt"), "w", encoding="utf-8") as f:
-            f.write(self.git("rev-parse", "HEAD") + "\n")
+    def prepare(self):
+        """Runs prepare, which stops at its first kubectl call, and leaves what run reads as a finished prepare would."""
+        rc, why = self.run_sh("prepare")
+        self.assertEqual(rc, 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.pinned, "run.sh")), why)
         open(os.path.join(self.out, "prepared"), "w", encoding="utf-8").close()
 
     def edit_scorer(self):
@@ -442,33 +459,70 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         rc, why = self.run_sh("prepare")
         self.assertEqual(rc, 1)
         self.assertIn("the study's files differ from", why)
+        self.assertFalse(os.path.exists(self.pinned))
 
-    # Codex review of 1c69cc60: the scorer that decides the paid result is read hours after prepare checked the tree.
-    # Mutation that turns this red: drop the tooling_drift check at the start of run.
-    def test_run_refuses_a_scorer_edited_after_prepare(self):
-        self.prepared()
+    # Codex review of 46ac462b: with REHEARSAL=1 a tree with no repository prepared under no recorded commit.
+    # Mutation that turns this red: make the git reads fatal only outside a rehearsal.
+    def test_a_rehearsal_without_a_repository_stops(self):
+        shutil.rmtree(os.path.join(self.repo, ".git"))
+        rc, why = self.run_sh("prepare", REHEARSAL="1")
+        self.assertEqual(rc, 1)
+        self.assertIn("git rev-parse HEAD", why)
+
+    # Codex review of 46ac462b: the manifests and the scorer must be the recorded commit's, not the working tree's.
+    # A change git status does not report is still not pinned, because the copy comes from the commit's objects.
+    # Mutation that turns this red: pin by copying the working files when the tree is clean.
+    def test_the_pin_is_the_commit_not_the_working_file(self):
+        self.git("update-index", "--assume-unchanged", "hack/eks-serve/release-study/check_release.py")
         self.edit_scorer()
+        self.prepare()
+        with open(os.path.join(self.pinned, "check_release.py"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), self.git("show", "HEAD:hack/eks-serve/release-study/check_release.py") + "\n")
+        for rel in ("releases/v1.yaml", "releases-surge/v1.yaml", "SHA256SUMS"):
+            self.assertTrue(os.path.isfile(os.path.join(self.pinned, rel)), rel)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "tooling", "hack", "serving-release", "smoke.py")))
+
+    # Codex review of 46ac462b: a checkout changed after prepare ran its own runner, which could skip every check.
+    # Mutation that turns this red: drop run's refusal to be any copy but the pinned one.
+    def test_run_refuses_the_checkouts_runner(self):
+        self.prepare()
         rc, why = self.run_sh("run")
         self.assertEqual(rc, 1)
-        self.assertIn("the study's files differ from", why)
-        self.assertIn("nothing was released", why)
+        self.assertIn("executes only the runner prepare pinned", why)
 
-    def test_run_refuses_another_commit_checked_out_after_prepare(self):
-        self.prepared()
+    def test_the_pinned_runner_ignores_a_checkout_changed_after_prepare(self):
+        # Without this, the refusal above could be any stop at all.
+        self.prepare()
         self.edit_scorer()
         self.git("commit", "-q", "-am", "test: another scorer")
-        rc, why = self.run_sh("run")
+        rc, why = self.run_sh("run", study=self.pinned)
         self.assertEqual(rc, 1)
-        self.assertIn("not the commit prepare recorded", why)
-
-    def test_an_unchanged_tree_gets_past_the_check(self):
-        # Without this, the two refusals above could be any stop at all.
-        self.prepared()
-        rc, why = self.run_sh("run")
-        self.assertEqual(rc, 1)
-        self.assertNotIn("differ from", why)
-        self.assertNotIn("not the commit prepare recorded", why)
+        self.assertNotIn("pinned", why)
         self.assertIn("prober", why)
+
+
+class TheFixtures(unittest.TestCase):
+    """The rehearsal a test reads is the one FIXTURES names, never whichever directory sorts last."""
+
+    def setUp(self):
+        saved = dict(FIXTURES)
+        self.addCleanup(lambda: (FIXTURES.clear(), FIXTURES.update(saved)))
+
+    # Codex review of 46ac462b: the newest rehearsals/*-cardsN stood in for the committed fixture.
+    # Mutation that turns this red: choose the last directory matching *-cards1 again.
+    def test_an_unset_name_is_refused(self):
+        FIXTURES[1] = None
+        with self.assertRaisesRegex(RuntimeError, r"FIXTURES\[1\] is unset"):
+            rehearsal(1)
+
+    def test_a_name_that_is_not_committed_is_refused(self):
+        FIXTURES[2] = "19700101T000000Z-cards2"
+        with self.assertRaisesRegex(RuntimeError, "which is not committed"):
+            rehearsal(2)
+
+    def test_the_named_directory_is_the_one_read(self):
+        FIXTURES[1] = "20261209T140929Z"
+        self.assertEqual(rehearsal(1), os.path.join(HERE, "rehearsals", "20261209T140929Z"))
 
 
 class TheRegistration(unittest.TestCase):

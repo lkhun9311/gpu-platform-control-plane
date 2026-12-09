@@ -363,6 +363,38 @@ ttl_role_from_state' _ "$d" "$repo/hack/eks-gitops-session.sh" 2>"$d/stderr")"
   fi
 done
 
+# The release gate's run launches the runner prepare pinned in the evidence directory, never the checkout's, which could
+# have been changed while the card was held (codex review of 46ac462b); prepare, before any card, runs the checkout's.
+# Mutation that turns it red: launch hack/eks-serve/release-study/run.sh for run as well.
+d="$work/release-step"
+for where in "$d/hack/eks-serve/release-study" "$d/ex/release-study/tooling/hack/eks-serve/release-study"; do
+  mkdir -p "$where"
+done
+# shellcheck disable=SC2016 # $1 is the stand-in runner's own argument, so it must not expand here.
+printf '#!/bin/sh\necho "checkout $1" >>"%s/ran"\n' "$d" >"$d/hack/eks-serve/release-study/run.sh"
+# shellcheck disable=SC2016 # as above.
+printf '#!/bin/sh\necho "pinned $1" >>"%s/ran"\n' "$d" >"$d/ex/release-study/tooling/hack/eks-serve/release-study/run.sh"
+release_step_ran() {
+  (cd "$d" && PATH="/usr/bin:/bin" bash -c 'EXDIR="$1"; CLUSTER=stub KILL_AT=1 GPU_DEADLINE=2 RELEASE_CARDS=1
+log() { :; }; ok() { :; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
+eval "$(awk "/^release_step\\(\\)/,/^}/" "$2")"
+release_step prepare; release_step run' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" >/dev/null 2>&1)
+  tr '\n' ',' <"$d/ran" 2>/dev/null
+}
+got="$(release_step_ran)"
+if [[ "$got" == "checkout prepare,pinned run," ]]; then
+  ok "release_step runs prepare from the checkout and run from the pinned copy"
+else
+  bad "release_step ran '$got', want prepare from the checkout and run from the pinned copy"
+fi
+rm -rf "$d/ex/release-study/tooling" "$d/ran"
+got="$(release_step_ran)"
+if [[ "$got" == "checkout prepare," ]] && grep -q "prepare pinned no runner" "$d/ex/bad"; then
+  ok "release_step refuses a run with no pinned runner instead of running the checkout's"
+else
+  bad "release_step with no pinned runner ran '$got', bad: $(cat "$d/ex/bad" 2>&1)"
+fi
+
 # A reused EXDIR holds the last session's ttl.pid, and the session read that pid before its new watchdog wrote its own,
 # so it would have disarmed the dead one and left the live one to destroy the cluster at its TTL (gpt-6-astra's defect
 # review of #505).
