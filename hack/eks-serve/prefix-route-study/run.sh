@@ -17,6 +17,10 @@
 #   SCORE_ARGS       passed to score.py; only the rehearsal sets it, to its stubs' cache capacity
 #   PREFIX_CELLS     block:arm pairs to run, a subset of the registered twelve kept in their order; only STUDY=gpucase
 #                    sets it (hack/prefix-route/2026-12-04-gpu-case/README.md), and its own scorer judges them
+#   ROUTING_STUDY    unset for the prefix study above; "2x2" runs the routing 2×2 instead
+#                    (hack/prefix-route/2026-12-09-routing-2x2/README.md): PrefixAffinity and PendingPrefill on engines
+#                    rendered at max_num_batched_tokens 512 and 2048, blocks shared-942 and shared-945, eight cells,
+#                    scored by hack/eks-serve/gpu-case/score_routing.py
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,6 +32,7 @@ FIRST_START="${FIRST_START:-1500}"
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
 STUDY_REHEARSAL="${STUDY_REHEARSAL:-}"
 SCORE_ARGS="${SCORE_ARGS:-}"
+ROUTING_STUDY="${ROUTING_STUDY:-}"
 STUDY_ID=prefix-route-2026-10-27
 NS=prefix-route
 ENGINES=(qwen-a qwen-b)
@@ -44,6 +49,33 @@ declare -A ORDER=(
   [shared-943]="PrefixAffinity RoundRobin LeastQueue"
   [control-944]="RoundRobin LeastQueue PrefixAffinity"
 )
+FROZEN="$HERE/frozen-traces.sha256"
+SCORER="$HERE/score.py"
+# The profile each engine budget renders; the prefix study never changes the template's.
+declare -A BUDGET_PROFILE=([512]=v0.27.1-a10g-prefix-cache [2048]=v0.27.1-a10g-prefix-cache-mbt2048)
+case "$ROUTING_STUDY" in
+  "") ;;
+  2x2)
+    STUDY_ID=routing-2x2-2026-12-09
+    BLOCKS=(shared-942 shared-945)
+    # The registration's order: within a block each policy runs once before the other at each budget, PrefixAffinity
+    # takes the first and last places, and the budget that runs first alternates between the blocks.
+    # The 2026-12-08 run put LeastQueue first in both blocks, which its own limits named as unbalanced.
+    ORDER=(
+      [shared-942]="PrefixAffinity-mbt512 PendingPrefill-mbt512 PendingPrefill-mbt2048 PrefixAffinity-mbt2048"
+      [shared-945]="PrefixAffinity-mbt2048 PendingPrefill-mbt2048 PendingPrefill-mbt512 PrefixAffinity-mbt512"
+    )
+    FROZEN="$HERE/frozen-traces-routing-2x2.sha256"
+    SCORER="$HERE/../gpu-case/score_routing.py"
+    ;;
+  *) echo "ROUTING_STUDY='$ROUTING_STUDY' is not unset or 2x2" >&2; exit 1 ;;
+esac
+# arm_policy ARM: the routing policy an arm sets; a prefix-study arm is the policy itself.
+arm_policy() { echo "${1%-mbt*}"; }
+# arm_budget ARM: the engine's max_num_batched_tokens an arm asks for, or nothing for a prefix-study arm.
+arm_budget() {
+  if [[ "$1" == *-mbt* ]]; then echo "${1##*-mbt}"; fi
+}
 # A cell: two engine starts, 600 s of replay, the idle waits and the export; the registration's 1,500 s.
 CELL_BUDGET=1500
 # What a cell keeps after its fresh engines are up: the replay, the idle waits and the export.
@@ -75,7 +107,7 @@ stop() {
   printf '%s\n' "$*" >"$OUT/STOPPED"
   # Scored even so: a failure a completed block shows stands whatever stopped the study (design, "Verdict rules").
   # shellcheck disable=SC2086
-  python3 "$HERE/score.py" "$OUT" $SCORE_ARGS >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
+  python3 "$SCORER" "$OUT" $SCORE_ARGS >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
   exit 1
 }
 # A command that fails outside any `|| stop` ends the script through set -e, which skips stop().
@@ -402,11 +434,24 @@ for block in "${BLOCKS[@]}"; do
   seed="${block#*-}"
   ctl=()
   [[ "$block" == control-* ]] && ctl=(--prefix-control)
-  "$OUT/benchharness" gen-trace --study "$STUDY_ID" --arm RoundRobin --seed "$seed" "${ctl[@]}" --model "$MODEL" \
+  # The 2×2 study admits no RoundRobin, so its blocks' traces are written under their first arm; a trace does not
+  # depend on its arm, and the prefix study keeps the RoundRobin manifests its archives hold.
+  first_arm=RoundRobin
+  [[ -z "$ROUTING_STUDY" ]] || first_arm="${ORDER[$block]%% *}"
+  "$OUT/benchharness" gen-trace --study "$STUDY_ID" --arm "$first_arm" --seed "$seed" "${ctl[@]}" --model "$MODEL" \
     --trace-out "$OUT/traces/$block.jsonl" --manifest-out "$OUT/traces/$block.manifest.yaml" >>"$OUT/run.log" 2>&1 || stop "gen-trace $block"
+  # Every arm of the block is put to the registry now, so an arm name the study does not admit stops the study here
+  # rather than in its cell, after cards and earlier cells were paid for.
+  for arm in ${ORDER[$block]}; do
+    "$OUT/benchharness" gen-trace --study "$STUDY_ID" --arm "$arm" --seed "$seed" "${ctl[@]}" --model "$MODEL" \
+      --trace-out "$OUT/traces/.arm-check.jsonl" --manifest-out "$OUT/traces/.arm-check.yaml" >>"$OUT/run.log" 2>&1 ||
+      stop "study $STUDY_ID does not admit arm $arm"
+    cmp -s "$OUT/traces/.arm-check.jsonl" "$OUT/traces/$block.jsonl" || stop "arm $arm's trace of $block differs from $first_arm's"
+  done
+  rm -f "$OUT/traces/.arm-check.jsonl" "$OUT/traces/.arm-check.yaml"
 done
-(cd "$OUT/traces" && sha256sum -c --quiet "$HERE/frozen-traces.sha256") >>"$OUT/run.log" 2>&1 ||
-  stop "the regenerated traces do not match frozen-traces.sha256"
+(cd "$OUT/traces" && sha256sum -c --quiet "$FROZEN") >>"$OUT/run.log" 2>&1 ||
+  stop "the regenerated traces do not match $(basename "$FROZEN")"
 
 log "study objects"
 k apply -f "$HERE/study.yaml" >>"$OUT/run.log" 2>&1 || stop "apply study.yaml"
@@ -520,14 +565,32 @@ fresh_pods() {
   return 1
 }
 
-# set_policy writes the arm onto both engines' spec and reads it back.
+# set_policy writes the arm's routing policy, and for a 2×2 arm its engine profile, onto both engines' spec and reads
+# them back.
+# A profile change re-renders the engine, which fresh_pods then waits for through EngineInForce at the new generation.
 set_policy() {
-  local arm=$1 e got
+  local arm=$1 e got policy budget profile="" patch
+  policy="$(arm_policy "$arm")"
+  budget="$(arm_budget "$arm")"
+  if [[ -n "$budget" ]]; then
+    profile="${BUDGET_PROFILE[$budget]:-}"
+    [[ -n "$profile" ]] || return 1
+  fi
+  patch="{\"spec\":{\"routing\":{\"policy\":\"$policy\"}}}"
+  [[ -z "$profile" ]] || patch="{\"spec\":{\"routing\":{\"policy\":\"$policy\"},\"engine\":{\"vllm\":{\"profile\":\"$profile\"}}}}"
   for e in "${ENGINES[@]}"; do
-    k -n "$NS" patch inferencedeployment "$e" --type merge -p "{\"spec\":{\"routing\":{\"policy\":\"$arm\"}}}" >>"$OUT/run.log" 2>&1 || return 1
-    got="$(k -n "$NS" get inferencedeployment "$e" -o jsonpath='{.spec.routing.policy}')" || return 1
-    [[ "$got" == "$arm" ]] || return 1
+    k -n "$NS" patch inferencedeployment "$e" --type merge -p "$patch" >>"$OUT/run.log" 2>&1 || return 1
+    got="$(k -n "$NS" get inferencedeployment "$e" -o jsonpath='{.spec.routing.policy} {.spec.engine.vllm.profile}')" || return 1
+    [[ "${got%% *}" == "$policy" ]] || return 1
+    [[ -z "$profile" || "${got#* }" == "$profile" ]] || return 1
   done
+}
+
+# engine_budget_ok FILE BUDGET succeeds when the engine's own args line reports BUDGET as max_num_batched_tokens.
+# The profile on the spec is what was asked for, and this line is what the engine runs, so a cell whose engines did
+# not take the arm's budget stops before its replay is paid for.
+engine_budget_ok() {
+  grep -qF "'max_num_batched_tokens': $2," "$1" || grep -qF "'max_num_batched_tokens': $2}" "$1"
 }
 
 # The engines' first start pulls the 9.1 GiB image onto both new nodes through one NAT gateway, and one node alone took
@@ -584,6 +647,9 @@ for block in "${BLOCKS[@]}"; do
       k -n "$NS" logs "$pod" >"$D/engine-$f.log" 2>>"$OUT/run.log" || fail_cell "engine $f's log is unreadable"
       grep -m1 'non-default args' "$D/engine-$f.log" >"$D/engine-$f-args.txt" ||
         fail_cell "engine $f logged no non-default args"
+      budget="$(arm_budget "$arm")"
+      [[ -z "$budget" ]] || engine_budget_ok "$D/engine-$f-args.txt" "$budget" ||
+        fail_cell "engine $f does not report max_num_batched_tokens $budget, the arm's budget"
     done
     # Readiness of the gateway is its cache sync; its first metrics read is what shows it is serving.
     metrics_of "$G_IP:8081" >/dev/null || fail_cell "the fresh gateway's metrics are unreadable"
@@ -656,6 +722,13 @@ for block in "${BLOCKS[@]}"; do
       "$D/cell.json" "$(date +%s%N)"
     (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl sampler-reads.tsv metrics-*.prom engine-*-args.txt manifest.yaml trace.jsonl identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
+    # The 2×2 registration stops at the first failed cell.
+    # A replay can exit 0 with no pending header or the wrong budget, so the cell's own checks run here, before the next cell is paid for.
+    if [[ -n "$ROUTING_STUDY" ]]; then
+      # shellcheck disable=SC2086
+      python3 "$SCORER" "$OUT" $SCORE_ARGS --cell "$name" >>"$OUT/run.log" 2>"$D/cell-check.err" ||
+        stop "cell $name failed its checks: $(tr '\n' ' ' <"$D/cell-check.err")"
+    fi
     if ! cmp -s <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","images","gatewayArgs","gpuNodes")}, sort_keys=True))' "$D/identity-after.json") \
       <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","images","gatewayArgs","gpuNodes")}, sort_keys=True))' "$OUT/identity-start.json"); then
       stop "the product's identity changed after cell $name"
@@ -663,16 +736,20 @@ for block in "${BLOCKS[@]}"; do
   done
 done
 
-log "all twelve cells complete; scoring"
+log "every selected cell complete; scoring with $(basename "$SCORER")"
 # score.py exits 0 for "observed on these traces" and 1 for any other verdict: both are verdicts, and the run that
 # produced them succeeded. Anything else, or no verdict line, means the evidence could not be scored.
+# score_routing.py, the 2×2's scorer, exits 0 when every cell was judged and 2 when one was missing, which a run
+# reaching this line cannot have, so for it only 0 is a verdict.
 set +e
 # shellcheck disable=SC2086
-python3 "$HERE/score.py" "$OUT" $SCORE_ARGS >"$OUT/verdict.txt" 2>"$OUT/score.err"
+python3 "$SCORER" "$OUT" $SCORE_ARGS >"$OUT/verdict.txt" 2>"$OUT/score.err"
 rc=$?
 set -e
 tee -a "$OUT/run.log" <"$OUT/verdict.txt"
-if [[ "$rc" != 0 && "$rc" != 1 ]] || ! head -1 "$OUT/verdict.txt" | grep -q '^verdict: '; then
+ok_rc="0 1"
+[[ -z "$ROUTING_STUDY" ]] || ok_rc="0"
+if [[ " $ok_rc " != *" $rc "* ]] || ! head -1 "$OUT/verdict.txt" | grep -q '^verdict: '; then
   stop "the scorer exited $rc without a verdict; see score.err"
 fi
 exit 0

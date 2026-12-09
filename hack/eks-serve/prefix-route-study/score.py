@@ -172,9 +172,12 @@ def label(labels: str, key: str) -> str | None:
     return m.group(1) if m else None
 
 
-def frozen_checksums() -> dict[str, str]:
-    """The registered trace checksums, committed beside this scorer before any paid replay."""
-    path = os.path.join(HERE, "frozen-traces.sha256")
+def frozen_checksums(name: str = "frozen-traces.sha256", blocks: tuple[str, ...] = BLOCKS) -> dict[str, str]:
+    """The registered trace checksums, committed beside this scorer before any paid replay.
+
+    The routing 2×2 reuses this with its own file and blocks, so each study is held to the traces it froze.
+    """
+    path = os.path.join(HERE, name)
     out = {}
     try:
         with open(path) as handle:
@@ -184,7 +187,7 @@ def frozen_checksums() -> dict[str, str]:
                     out[name.removesuffix(".jsonl")] = digest
     except (OSError, ValueError) as exc:
         raise Unscorable(f"the frozen trace checksums cannot be read: {exc}") from exc
-    if set(out) != set(BLOCKS):
+    if set(out) != set(blocks):
         raise Unscorable(f"the frozen checksums name {sorted(out)}, not the registered blocks")
     return out
 
@@ -246,8 +249,16 @@ def engine_args(text: str) -> dict | None:
 
 
 def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dict], checksum: str,
-               capacity: int, identity: dict, pin_engine: bool = True) -> dict:
-    """Every endpoint of one cell, after its completeness and validity lines; raises on the first that fails."""
+               capacity: int, identity: dict, pin_engine: bool = True, policy: str | None = None,
+               engine_pin: dict | None = None) -> dict:
+    """Every endpoint of one cell, after its completeness and validity lines; raises on the first that fails.
+
+    policy is the routing policy every row must carry, and engine_pin the args every engine must log.
+    Both default to this study's, where the arm is the policy and the engine is REGISTERED_ENGINE_ARGS.
+    The routing 2×2 passes its own, because its arm also names the engine's batch budget.
+    """
+    policy = arm if policy is None else policy
+    engine_pin = REGISTERED_ENGINE_ARGS if engine_pin is None else engine_pin
     d = os.path.join(study_dir, "cells", f"{block}-{arm}")
     if not os.path.isdir(d):
         raise Unscorable(f"cell {block}-{arm} was never run")
@@ -317,9 +328,9 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
             parsed = engine_args(args)
             if parsed is None:
                 raise Unscorable(f"cell {block}-{arm}: engine {f}'s args are not one {ARGS_MARK!r} line vLLM wrote")
-            if parsed != REGISTERED_ENGINE_ARGS:
-                moved = sorted(k for k in parsed.keys() | REGISTERED_ENGINE_ARGS.keys()
-                               if parsed.get(k) != REGISTERED_ENGINE_ARGS.get(k))
+            if parsed != engine_pin:
+                moved = sorted(k for k in parsed.keys() | engine_pin.keys()
+                               if parsed.get(k) != engine_pin.get(k))
                 raise Invalid(f"cell {block}-{arm}: engine {f} is not the registered engine; it differs in {moved}")
             if version is None or version.group(1) != REGISTERED_ENGINE_VERSION:
                 raise Invalid(f"cell {block}-{arm}: engine {f} reports vLLM "
@@ -331,7 +342,7 @@ def score_cell(study_dir: str, study: str, block: str, arm: str, trace: list[dic
     # Validity.
     answered = [r for r in rows if r.get("httpStatus")]
     for r in answered:
-        if r.get("routingPolicy") != arm:
+        if r.get("routingPolicy") != policy:
             raise Invalid(f"cell {block}-{arm}: row {r['index']} was routed under {r.get('routingPolicy')!r}")
         if r.get("routedBackend") not in BACKENDS:
             raise Invalid(f"cell {block}-{arm}: row {r['index']} names backend {r.get('routedBackend')!r}")

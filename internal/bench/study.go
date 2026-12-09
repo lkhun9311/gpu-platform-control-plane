@@ -467,6 +467,14 @@ const (
 	// Its arms are the InferenceDeployment's policy names, because the arm is exactly what the spec field is set to.
 	StudyPrefixRoute = "prefix-route-2026-10-27"
 
+	// StudyRouting2x2 is the 2×2 of hack/prefix-route/2026-12-09-routing-2x2/README.md: PrefixAffinity against
+	// PendingPrefill, each on engines rendered with max_num_batched_tokens 512 and 2048.
+	// It replays the prefix study's load unchanged, so its shared-942 trace is that study's byte for byte, and adds
+	// seed 945.
+	// It is a separate id because its arms are cells of two factors, not policy names, and a row filed under the
+	// prefix study's id with a PendingPrefill arm would be refused by that study's registration.
+	StudyRouting2x2 = "routing-2x2-2026-12-09"
+
 	// StudyMPSCapability is the one-cell capability session of
 	// docs/superpowers/specs/2026-09-25-can-mps-engage-on-this-card-at-all.md, as its 2026-10-24 amendment freezes it.
 	//
@@ -1165,6 +1173,23 @@ var studies = map[string]Study{
 		FixesOutputAtCap:    true,
 		RecordsReplayTiming: true,
 		SenderPoolSize:      600,
+	},
+	// The prefix study's load and pool, so its traces and sender are the ones the 2026-12-08 rows came from.
+	// Each arm names the routing policy and the engine's max_num_batched_tokens, and the runner sets both from it.
+	StudyRouting2x2: {
+		ID:       StudyRouting2x2,
+		Arms:     Routing2x2Arms(),
+		Arrivals: ArrivalsSharedPrefix,
+		PrefixLoad: &PrefixLoad{
+			RatePerSec: 0.8, DurationMs: 600_000, PromptChars: 41_000, PrefixChars: 40_000, Groups: 77,
+			OutputTokens: 64, TimeoutMs: 30_000,
+		},
+		MinRepetitions:      1,
+		FixesOutputAtCap:    true,
+		RecordsReplayTiming: true,
+		SenderPoolSize:      600,
+		// The scorer counts a request complete by the engine's own 64 tokens, as the prefix study's does.
+		OutputCount: OutputCountEngineTokens,
 	},
 	// One mps cell, once: the stopping rule allows one attempt, and nothing is divided by anything.
 	// The tuple is the sharing matrix's, which the amendment carries over; only the rate differs, and the session

@@ -195,6 +195,10 @@ const VLLMProfileV0271A10G = "v0.27.1-a10g"
 // It exists for the prefix-aware routing study, which needs the engines to keep shared prefixes; its latency has not been measured.
 const VLLMProfileV0271A10GPrefixCache = "v0.27.1-a10g-prefix-cache"
 
+// VLLMProfileV0271A10GPrefixCacheMBT2048 is VLLMProfileV0271A10GPrefixCache with max_num_batched_tokens 2048 instead of 512 and nothing else changed.
+// It exists for the routing 2×2 study, hack/prefix-route/2026-12-09-routing-2x2/README.md, which asks whether a larger prefill step changes what pricing pending prefill does to the tail; it is unmeasured.
+const VLLMProfileV0271A10GPrefixCacheMBT2048 = "v0.27.1-a10g-prefix-cache-mbt2048"
+
 // VLLMProfileExperimentalA10G renders a reviewed vLLM release with the measured A10G settings and an explicit async-scheduling choice.
 // It exists so an engine-version study can run engines nobody has measured, under a name that cannot be mistaken for a validated profile.
 // The CRD refuses HoldCap on it, because HoldCap was measured on v0.27.1-a10g only.
@@ -332,8 +336,9 @@ type InferenceEngine struct {
 type VLLMEngine struct {
 	// profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
 	// v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
+	// v0.27.1-a10g-prefix-cache-mbt2048 is that with max_num_batched_tokens 2048 instead of 512, for the routing 2x2 study, and is unmeasured.
 	// experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
-	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;experimental-a10g
+	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;v0.27.1-a10g-prefix-cache-mbt2048;experimental-a10g
 	// +required
 	Profile string `json:"profile"`
 

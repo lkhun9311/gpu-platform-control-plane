@@ -184,6 +184,8 @@ A policy applies only when every deployment serving the model in the namespace n
 - `PrefixAffinity` re-implements the approximate prefix index of Gateway API Inference Extension proposal 0602 and llm-d: a chain of hashes over 256-character chunks of the prompt, seeded with the tenant and the model, a per-backend LRU sized to the A10G engine's measured KV capacity (`internal/gateway/prefixindex.go`), and a load escape to the least-loaded deployment that is an uncalibrated heuristic.
 - A routed response carries `X-Routing-Policy`, `X-Routing-Backend`, `X-Routing-Reason`, `X-Routing-Load` and, under `PrefixAffinity`, `X-Routing-Match`; `gpuaas_gateway_routing_decisions_total` and `gpuaas_gateway_routing_outstanding_requests` count the decisions and the outstanding requests per backend.
 - The engine profile `v0.27.1-a10g-prefix-cache` is the measured profile with vLLM's prefix caching on; the CRD refuses HoldCap on it.
+- The engine profile `v0.27.1-a10g-prefix-cache-mbt2048` is that profile with `--max-num-batched-tokens=2048` instead of 512 and nothing else changed, added for the routing 2×2 registered in `hack/prefix-route/2026-12-09-routing-2x2/README.md`; it is unmeasured, and the CRD refuses HoldCap on it.
+  The gateway's `--routing-step-budget-tokens` stays at 512 unless set, so `PrefixAffinity`'s load escape in front of it still assumes a 512-token step.
 
 What the evidence licenses: the registered study in `docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md` ran all twelve cells on two A10Gs on 2026-10-28, and its verdict is **NOT MET**.
 `PrefixAffinity` raised the engines' prefix-cache hit ratio to 0.819 to 0.831 against at most 0.554, and its TTFT p50 to about 80 ms against 104.7 to 504.2 ms, in all three shared blocks.

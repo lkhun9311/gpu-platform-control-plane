@@ -210,10 +210,12 @@ spec:
                         description: |-
                           profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
                           v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
+                          v0.27.1-a10g-prefix-cache-mbt2048 is that with max_num_batched_tokens 2048 instead of 512, for the routing 2x2 study, and is unmeasured.
                           experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
                         enum:
                         - v0.27.1-a10g
                         - v0.27.1-a10g-prefix-cache
+                        - v0.27.1-a10g-prefix-cache-mbt2048
                         - experimental-a10g
                         type: string
                     required:

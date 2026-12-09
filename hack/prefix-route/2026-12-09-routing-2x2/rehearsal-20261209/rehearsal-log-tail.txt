@@ -1,0 +1,26 @@
+08:08:30  images
+08:09:32  cluster
+08:10:36  gateway
+08:10:48  study objects, rendered by the operator and then pointed at the stub
+08:11:04  runner
+09:40:40  runner finished
+09:40:40  verdict: rehearsal only, not a result: the engine pin was not checked; H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs
+09:40:40  KEEP=1: leaving routing2x2
+--- prefix-route-study/run.log, the cell lines
+2026-12-09T08:11:23.188Z  == cell shared-942-PrefixAffinity-mbt512, to end by 08:36:23Z
+2026-12-09T08:22:28.980Z  cell shared-942-PrefixAffinity-mbt512 complete: 482 rows, 119 samples
+2026-12-09T08:22:28.996Z  == cell shared-942-PendingPrefill-mbt512, to end by 08:47:28Z
+2026-12-09T08:33:35.765Z  cell shared-942-PendingPrefill-mbt512 complete: 482 rows, 119 samples
+2026-12-09T08:33:35.782Z  == cell shared-942-PendingPrefill-mbt2048, to end by 08:58:35Z
+2026-12-09T08:44:54.393Z  cell shared-942-PendingPrefill-mbt2048 complete: 482 rows, 119 samples
+2026-12-09T08:44:54.410Z  == cell shared-942-PrefixAffinity-mbt2048, to end by 09:09:54Z
+2026-12-09T08:56:01.388Z  cell shared-942-PrefixAffinity-mbt2048 complete: 482 rows, 119 samples
+2026-12-09T08:56:01.405Z  == cell shared-945-PrefixAffinity-mbt2048, to end by 09:21:01Z
+2026-12-09T09:07:08.288Z  cell shared-945-PrefixAffinity-mbt2048 complete: 483 rows, 119 samples
+2026-12-09T09:07:08.305Z  == cell shared-945-PendingPrefill-mbt2048, to end by 09:32:08Z
+2026-12-09T09:18:15.231Z  cell shared-945-PendingPrefill-mbt2048 complete: 483 rows, 119 samples
+2026-12-09T09:18:15.247Z  == cell shared-945-PendingPrefill-mbt512, to end by 09:43:15Z
+2026-12-09T09:29:33.564Z  cell shared-945-PendingPrefill-mbt512 complete: 483 rows, 119 samples
+2026-12-09T09:29:33.581Z  == cell shared-945-PrefixAffinity-mbt512, to end by 09:54:33Z
+2026-12-09T09:40:40.476Z  cell shared-945-PrefixAffinity-mbt512 complete: 483 rows, 119 samples
+2026-12-09T09:40:40.489Z  every selected cell complete; scoring with score_routing.py

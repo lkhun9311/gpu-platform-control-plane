@@ -240,6 +240,12 @@ type RawRow struct {
 	RoutingMatch  string `json:"routingMatch,omitempty"`
 	// RoutingLoad is X-Routing-Load: the outstanding counts on the chosen and the least loaded backend at the decision.
 	RoutingLoad string `json:"routingLoad,omitempty"`
+	// RoutingPending is X-Routing-Pending: under PendingPrefill, the pending prefill tokens on the chosen and the least
+	// pending backend at the decision, and this request's charge.
+	// It is the only record of what a PendingPrefill decision read, so a study can tell a pick made on a load the
+	// gateway saw from one its client-side reconstruction would infer.
+	// Empty under every other policy, which sets no such header.
+	RoutingPending string `json:"routingPending,omitempty"`
 	// MatchTolerance is the pre-registered admission-match tolerance, copied from the manifest.
 	//
 	// The report reads it from here rather than a CLI default, so the frozen tolerance cannot be loosened after the fact.
@@ -333,7 +339,7 @@ type SendResult struct {
 	// EnginePriority is the response's X-Engine-Priority, empty when the gateway sent none.
 	EnginePriority string
 	// RoutingPolicy, RoutedBackend, RoutingReason and RoutingMatch are the response's X-Routing-* headers.
-	RoutingPolicy, RoutedBackend, RoutingReason, RoutingMatch, RoutingLoad string
+	RoutingPolicy, RoutedBackend, RoutingReason, RoutingMatch, RoutingLoad, RoutingPending string
 }
 
 // Sender dispatches one request and reports its raw result.
@@ -503,6 +509,7 @@ func Replay(ctx context.Context, sender Sender, trace []TraceRow, opts ReplayOpt
 			r.RoutingReason = res.RoutingReason
 			r.RoutingMatch = res.RoutingMatch
 			r.RoutingLoad = res.RoutingLoad
+			r.RoutingPending = res.RoutingPending
 			rows[i] = r
 			emit(r)
 		}(i, tr)

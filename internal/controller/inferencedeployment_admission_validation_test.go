@@ -149,6 +149,20 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		Expect(k8sClient.Create(ctx, o)).To(Succeed())
 	})
 
+	// The routing 2x2 study's second engine setting is a profile of its own, so the CRD must take it, and HoldCap,
+	// measured at a step budget of 512 with caching off, must stay off it.
+	// Mutation that turns this red: drop the profile from the enum marker, or let the HoldCap rule name it.
+	It("accepts the 2048-token prefix-cache profile with a routing policy and refuses HoldCap on it", func() {
+		o := holdCap("holdcap-mbt2048")
+		o.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCacheMBT2048
+		refused(o, "HoldCap requires engine profile v0.27.1-a10g")
+		o = holdCap("pending-mbt2048")
+		o.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCacheMBT2048
+		o.Spec.Admission = nil
+		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPendingPrefill}
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+	})
+
 	experimental := func(name, async string) *platformv1.InferenceDeployment {
 		o := holdCap(name)
 		o.Spec.Admission = nil

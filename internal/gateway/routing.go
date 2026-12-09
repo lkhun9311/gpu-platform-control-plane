@@ -76,8 +76,11 @@ type RoutingConfig struct {
 	MaxBackends int
 	// MaxChunks bounds the chunks hashed per request: llm-d's maxPrefixBlocksToMatch default of 2,048.
 	MaxChunks int
-	// StepBudgetTokens is the engine's per-step token budget, --max-num-batched-tokens=512 in the rendered profile,
-	// which the load escape divides a match by.
+	// StepBudgetTokens is the engine's per-step token budget, which the load escape divides a match by.
+	// Its default is the --max-num-batched-tokens=512 every rendered profile but v0.27.1-a10g-prefix-cache-mbt2048
+	// uses.
+	// It is one value for the whole gateway, which does not read a backend's profile, so on a 2048 engine the escape
+	// still assumes 512 unless the flag is set.
 	StepBudgetTokens int
 }
 

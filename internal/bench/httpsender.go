@@ -497,6 +497,7 @@ func (h *HTTPSender) withAdmissionDecision(resp *http.Response, res SendResult) 
 	res.RoutingReason = resp.Header.Get(gateway.HeaderRoutingReason)
 	res.RoutingMatch = resp.Header.Get(gateway.HeaderRoutingMatch)
 	res.RoutingLoad = resp.Header.Get(gateway.HeaderRoutingLoad)
+	res.RoutingPending = resp.Header.Get(gateway.HeaderRoutingPending)
 	return res
 }
 
