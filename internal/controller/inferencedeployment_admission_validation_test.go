@@ -226,8 +226,8 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		}
 	})
 
-	It("accepts the three routing policies and refuses any other", func() {
-		for _, p := range []string{platformv1.RoutingPolicyRoundRobin, platformv1.RoutingPolicyLeastQueue, platformv1.RoutingPolicyPrefixAffinity} {
+	It("accepts the four routing policies and refuses any other", func() {
+		for _, p := range []string{platformv1.RoutingPolicyRoundRobin, platformv1.RoutingPolicyLeastQueue, platformv1.RoutingPolicyPrefixAffinity, platformv1.RoutingPolicyPendingPrefill} {
 			o := holdCap("routing-" + strings.ToLower(p))
 			o.Spec.Admission = nil
 			o.Spec.Routing = &platformv1.InferenceRouting{Policy: p}
@@ -246,6 +246,11 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		o.Spec.Replicas = 2
 		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPrefixAffinity}
 		refused(o, "PrefixAffinity requires replicas at most 1")
+		o = holdCap("pending-two")
+		o.Spec.Admission = nil
+		o.Spec.Replicas = 2
+		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPendingPrefill}
+		refused(o, "PendingPrefill requires replicas at most 1")
 		for _, p := range []string{platformv1.RoutingPolicyRoundRobin, platformv1.RoutingPolicyLeastQueue} {
 			o := holdCap("two-" + strings.ToLower(p))
 			o.Spec.Admission = nil
@@ -266,6 +271,12 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		o.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
 		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPrefixAffinity}
 		refused(o, "replicasOwner External refuses routing.policy PrefixAffinity")
+
+		o = holdCap("external-pending")
+		o.Spec.Admission = nil
+		o.Spec.ReplicasOwner = platformv1.ReplicasOwnerExternal
+		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPendingPrefill}
+		refused(o, "replicasOwner External refuses routing.policy PendingPrefill")
 
 		o = holdCap("external-unknown")
 		o.Spec.Admission = nil
