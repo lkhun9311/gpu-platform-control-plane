@@ -524,10 +524,24 @@ case "$TENANT_BOUNDARY" in
     for t in jq make docker kustomize; do
       command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
     done
+    # Both scripts select Namespaces from rendered manifests with PyYAML, and they find python3 on this same PATH.
+    yaml_err="$(python3 -c 'import yaml' 2>&1)" || die "TENANT_BOUNDARY=yes needs PyYAML for python3: ${yaml_err:0:200}"
+    # shellcheck source=hack/lib/boundary-gates.sh
+    . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
+    # The launch gate prices one worker type in one Region, so the session buys exactly that and nothing else.
+    # A TF_VAR_ in the environment would reach Terraform beside the pinned -var arguments, so none is accepted.
+    [[ "$REGION" == "$BOUNDARY_REGION" ]] || die "TENANT_BOUNDARY=yes runs only in $BOUNDARY_REGION, the Region its price gate reads; REGION is $REGION"
+    tf_env="$(compgen -e | grep '^TF_VAR_' | paste -sd' ' || true)"
+    [[ -z "$tf_env" ]] || die "TENANT_BOUNDARY=yes refuses Terraform variables from the environment ($tf_env); the session pins its own"
+    # Earlier sessions reused EXDIR, and both scripts refuse a non-empty output directory, so an occupied one is refused
+    # here, before the cluster is bought, rather than after the harness.
+    if [[ -e "$EXDIR/boundary" ]] && [[ -n "$(ls -A "$EXDIR/boundary" 2>&1)" ]]; then
+      die "TENANT_BOUNDARY=yes needs an empty $EXDIR/boundary; it holds an earlier run's records"
+    fi
     # Two workers, because every boundary Pod is pinned to one of two nodes; enforcement on from the start, in the
     # agent's standard mode, so the baseline and the harness, whose namespaces carry no policy, run as they did.
     # The watchdog's destroy plans with the same values.
-    TF_TRAIN_VARS="-var=cpu_node_count=2 -var=network_policy_enabled=true -var=network_policy_strict=false"
+    TF_TRAIN_VARS="-var=cpu_node_count=2 -var=node_instance_type=$BOUNDARY_INSTANCE_TYPE -var=network_policy_enabled=true -var=network_policy_strict=false"
     log "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: $TF_TRAIN_VARS"
     ;;
   *) die "TENANT_BOUNDARY must be yes or unset; it is '$TENANT_BOUNDARY'" ;;
@@ -623,8 +637,6 @@ caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1
 
 # --- TENANT_BOUNDARY=yes: the registered price and schema gates, before anything is armed or billed -------------
 if [[ "$TENANT_BOUNDARY" == yes ]]; then
-  # shellcheck source=hack/lib/boundary-gates.sh
-  . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
   mkdir -p "$EXDIR/boundary" || die "could not make $EXDIR/boundary"
   gate="$(boundary_price_gate "$EXDIR/boundary")" || die "TENANT_BOUNDARY=yes: $gate"
   log "TENANT_BOUNDARY=yes: $gate"
@@ -1788,12 +1800,19 @@ e2e_run() {
 # so those go first, as e2e_clear_gitops clears Argo CD's for the harness.
 BOUNDARY_DIR="$EXDIR/boundary"
 BOUNDARY_SC=boundary-gp3
-# Every namespace either script creates; attacks.sh refuses to start while one of the lab's still exists.
-BOUNDARY_NS=(train-a serve-a monitoring tb-strict-open tb-strict-bare)
+# The namespaces a script recorded as its own (created-namespaces.txt in its output, written before each is created),
+# which are the only ones the session waits on or deletes: a script that refused a namespace already there recorded
+# nothing, so the session cannot delete what the script refused to touch.
+boundary_created() { cat "$BOUNDARY_DIR"/*/created-namespaces.txt 2>/dev/null | sort -u; }
 # kc cuts every request at 20 s, which would also cut the watches a rollout status or a delete --wait keeps open.
 kb() { kubectl --context "$CLUSTER" "$@"; }
 
 boundary_clear() {
+  local apps
+  # Argo CD must own nothing here, or it would reconcile back what this clears; e2e_clear_gitops removed its
+  # applications, and a read that fails is not an empty list.
+  apps="$(kc -n argocd get applications -o name 2>>"$BOUNDARY_DIR/clear.log")" || return 1
+  [[ -z "$apps" ]] || { log "boundary: Argo CD still holds $(paste -sd' ' <<<"$apps")"; return 1; }
   # The operator still runs here, so it releases its own finalizers on the policies instead of their being stripped.
   kb delete gpuquotapolicies --all --wait=true --timeout=120s >>"$BOUNDARY_DIR/clear.log" 2>&1 || return 1
   clear_kueue_and_operator "$BOUNDARY_DIR/clear.log"
@@ -1804,7 +1823,15 @@ boundary_clear() {
 # The plan is read before it is applied, because a cluster-root apply that drifted anything else would change the
 # cluster the e2e harness has just passed on, in the middle of a session.
 boundary_strict() {
-  local plan="$BOUNDARY_DIR/strict.tfplan" changed mode d
+  local plandir changed mode d rc=0
+  # The plan holds the prior state and the operator's API CIDR, so it lives outside the record and goes when this ends.
+  plandir="$(mktemp -d)" || return 1
+  boundary_strict_in "$plandir/strict.tfplan" || rc=$?
+  rm -rf "$plandir"
+  return "$rc"
+}
+boundary_strict_in() {
+  local plan="$1" changed mode d
   # Terraform stops cleanly on SIGINT, releasing its lock and saving what it changed, so each step is bounded that way.
   # shellcheck disable=SC2086 # TF_TRAIN_VARS is a list of -var arguments, as at the first apply
   timeout --signal=INT --kill-after=60 $((BW_PLAN - 120)) terraform -chdir="$CLUSTER_DIR" plan -input=false -lock-timeout=5m -out="$plan" \
@@ -1841,7 +1868,9 @@ boundary_strict() {
   # The cluster's answer is what they check their kubectl context against, so a stale alias cannot point them elsewhere.
   aws eks describe-addon --region "$REGION" --cluster-name "$CLUSTER" --addon-name vpc-cni --output json \
     >"$BOUNDARY_DIR/vpc-cni-addon.json" 2>>"$BOUNDARY_DIR/strict.log" || return 1
+  # Only the name, ARN and endpoint are kept: the full answer carries publicAccessCidrs, the operator's own address.
   aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --output json \
+    --query '{cluster: {name: cluster.name, endpoint: cluster.endpoint, arn: cluster.arn}}' \
     >"$BOUNDARY_DIR/eks-cluster.json" 2>>"$BOUNDARY_DIR/strict.log"
 }
 
@@ -1882,12 +1911,15 @@ boundary_suite() {
   else
     bad "boundary: $name exited $rc ($(tail -1 "$BOUNDARY_DIR/$name.console")); see $BOUNDARY_DIR/$name"
   fi
-  # Each script deletes only what it made, with --wait=false; the next one refuses while any of it is still there.
-  # The lab also made the platform namespace, which attacks.sh refuses to find and makes again from config/operator.
-  local wait_ns=("${BOUNDARY_NS[@]}")
-  [[ "$name" != lab ]] || wait_ns+=(gpu-platform-control-plane-system)
-  e2e_wait "$BW_NS" kc get namespace "${wait_ns[@]}" --ignore-not-found -o name ||
-    log "boundary: the suite's namespaces are still deleting after $name"
+  # Each script deletes only what it made, with --wait=false, and the next one refuses while any of it is still there.
+  # A script cut at its budget may not have reached its own cleanup, so what it recorded is deleted here too.
+  local own
+  mapfile -t own < <(sort -u "$BOUNDARY_DIR/$name/created-namespaces.txt" 2>/dev/null)
+  if ((${#own[@]} > 0)); then
+    kc delete namespace "${own[@]}" --ignore-not-found --wait=false >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
+    e2e_wait "$BW_NS" kc get namespace "${own[@]}" --ignore-not-found -o name ||
+      log "boundary: the namespaces $name made are still deleting"
+  fi
   return "$rc"
 }
 
@@ -1916,12 +1948,23 @@ boundary_run() {
   boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
   boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
     TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
-  kc delete namespace "${BOUNDARY_NS[@]}" --ignore-not-found --wait=false >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
-  e2e_wait "$BW_NS" kc get namespace "${BOUNDARY_NS[@]}" --ignore-not-found -o name || log "boundary: the suite's namespaces are still deleting"
+  local created
+  mapfile -t created < <(boundary_created)
+  if ((${#created[@]} > 0)); then
+    e2e_wait "$BW_NS" kc get namespace "${created[@]}" --ignore-not-found -o name || log "boundary: the suite's namespaces are still deleting"
+  fi
   release_claim_volumes boundary "$BOUNDARY_DIR" "$started" serve-a train-a || true
   kc delete storageclass "$BOUNDARY_SC" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
+  # The record is meant to be committed, so a public address anywhere in it stops it from passing as clean.
+  local found
+  if found="$(boundary_public_ips "$BOUNDARY_DIR")"; then
+    ok "boundary: no public IPv4 address in $BOUNDARY_DIR"
+  else
+    : >"$BOUNDARY_DIR/DO-NOT-ARCHIVE"
+    bad "boundary: $BOUNDARY_DIR holds a public IPv4 address, so it must not be archived as is: $found"
+  fi
   return 0
 }
 
@@ -1931,9 +1974,15 @@ if [[ "$STUDY" == e2e ]]; then
   else
     # The boundary suite follows whatever the harness scored: it installs its own copies, so a harness failure does
     # not void it, while a baseline failure means the cluster itself is in doubt and neither runs.
-    e2e_run || true
-    if [[ "$TENANT_BOUNDARY" == yes ]]; then
+    # e2e_run returns 1 only when it stopped before the harness, with Argo CD's applications or the GitOps Kueue
+    # possibly still in place, and the suite would then clear what Argo reconciles back; a harness that ran and failed
+    # returns 0.
+    e2e_handoff=0
+    e2e_run || e2e_handoff=1
+    if [[ "$TENANT_BOUNDARY" == yes ]] && ((e2e_handoff == 0)); then
       boundary_run || true
+    elif [[ "$TENANT_BOUNDARY" == yes ]]; then
+      bad "boundary: not run, because the handoff from the GitOps install to the harness did not complete"
     fi
   fi
 fi

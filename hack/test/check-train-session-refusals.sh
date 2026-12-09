@@ -259,10 +259,31 @@ session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES
 session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 283" \
   "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=266
 session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=266
+# The price gate reads one worker type in Seoul, so the session buys nothing else: no other Region, and no Terraform
+# variable from the environment that could change the worker beside the pinned -var arguments.
+# Mutations that turn these red: drop the Region check or the TF_VAR_ check.
+session "boundary: outside Seoul" "TENANT_BOUNDARY=yes runs only in ap-northeast-2" "${tb[@]}" REGION=us-east-1 TTL_MINUTES=266
+session "boundary: a worker type from the environment" "TENANT_BOUNDARY=yes refuses Terraform variables from the environment (TF_VAR_node_instance_type)" \
+  "${tb[@]}" TF_VAR_node_instance_type=m5.2xlarge TTL_MINUTES=266
+# Both scripts refuse a non-empty output directory, so a reused EXDIR with an earlier boundary run is refused here.
+mkdir -p "$work/boundary: an occupied output directory/boundary"
+: >"$work/boundary: an occupied output directory/boundary/prices-t3-large.json"
+session "boundary: an occupied output directory" "needs an empty $work/boundary: an occupied output directory/boundary" \
+  "${tb[@]}" TTL_MINUTES=266
+# A python3 without PyYAML gets through every tool check otherwise, and neither script could run after the harness.
+mkdir -p "$work/noyaml"
+cat >"$work/noyaml/python3" <<'EOF'
+#!/bin/sh
+[ "$*" != "-c import yaml" ] || { echo "ModuleNotFoundError: No module named 'yaml'" >&2; exit 1; }
+exec /usr/bin/python3 "$@"
+EOF
+chmod +x "$work/noyaml/python3"
+session "boundary: no PyYAML" "TENANT_BOUNDARY=yes needs PyYAML for python3: ModuleNotFoundError" \
+  "${tb[@]}" PATH="$work/noyaml:$work/bin:/usr/bin:/bin" TTL_MINUTES=266
 # At 266 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
 # with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
 session "boundary: every refusal passed" \
-  "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=network_policy_enabled=true -var=network_policy_strict=false" \
+  "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=node_instance_type=t3.large -var=network_policy_enabled=true -var=network_policy_strict=false" \
   "${tb[@]}" TTL_MINUTES=266
 if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
   ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
@@ -327,14 +348,63 @@ gate "a price above the bar" 'above the registered $0.15/h' boundary_price_gate 
 gate "two products" "expected one product" boundary_price_gate GATE_PRICE=0.1040000000 GATE_PRODUCTS=2
 gate "no product" "expected one product" boundary_price_gate GATE_PRICE=0.1040000000 GATE_PRODUCTS=0
 gate "an expired credential on pricing" "could not read the t3.large price" boundary_price_gate GATE_PRICE=0.1 GATE_FAIL=1
+# The registered ceiling is a maximum: an override may tighten it, and one that raises it or is not a price is refused.
+# Mutation that turns these red: take BOUNDARY_MAX_T3_LARGE as the bar without bounding it.
+# shellcheck disable=SC2016 # a literal dollar sign in the refusal
+gate "a tightened ceiling below the price" 'above the registered $0.1/h' boundary_price_gate GATE_PRICE=0.1040000000 BOUNDARY_MAX_T3_LARGE=0.1
+gate "a raised ceiling" "it may only tighten the registered ceiling" boundary_price_gate GATE_PRICE=0.1600000000 BOUNDARY_MAX_T3_LARGE=0.2
+gate "a ceiling of nan" "it may only tighten the registered ceiling" boundary_price_gate GATE_PRICE=0.1600000000 BOUNDARY_MAX_T3_LARGE=nan
+gate "a ceiling that is not a number" "it may only tighten the registered ceiling" boundary_price_gate GATE_PRICE=0.1040000000 BOUNDARY_MAX_T3_LARGE=cheap
+gate "a price of nan" "above the registered" boundary_price_gate GATE_PRICE=NaN
 gate "a schema with both keys" pass boundary_schema_gate
 gate "a schema without the env key" "does not declare env.NETWORK_POLICY_ENFORCING_MODE" boundary_schema_gate GATE_SCHEMA=no-env
 gate "a schema without enableNetworkPolicy" "does not declare enableNetworkPolicy" boundary_schema_gate GATE_SCHEMA=no-policy
 gate "an expired credential on the schema" "could not read the vpc-cni" boundary_schema_gate GATE_FAIL=1
+# The record is committed, so a public IPv4 address anywhere in it is refused, and private, link-local and loopback ones
+# are not.
+# Mutations that turn these red: allow every address, or pass a file the scan could not read.
+ips() {
+  local name="$1" want="$2" hidden="$3" out rc
+  shift 3
+  rm -rf "$work/ips" && mkdir -p "$work/ips/lab"
+  printf '%s\n' "$@" >"$work/ips/lab/run.log"
+  out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"
+  rc=$?
+  if [[ "$want" == clean ]] && ((rc == 0)); then
+    ok "ips: $name passes"
+  elif [[ "$want" != clean ]] && ((rc != 0)) && [[ "$out" == *"$want"* ]] && [[ "$out" != *"$hidden"* ]]; then
+    ok "ips: $name is refused: $out"
+  else
+    bad "ips: $name: exit $rc, $out"
+  fi
+}
+ips "private, link-local and loopback addresses" clean - "pod 10.244.1.7 node 172.18.0.3 192.168.1.1 169.254.172.2 127.0.0.1 0.0.0.0" \
+  "image v1.22.4-eksbuild.3 kueue 0.14.1"
+# The refusal masks the address, so the session log that prints it does not carry it either.
+ips "an operator's /32" "lab/run.log:2: 203.x.x.x" 203.0.113.9 "fine 10.0.0.1" "publicAccessCidrs 203.0.113.9/32"
+ips "an address inside a word" "lab/run.log:1: 8.x.x.x" 8.8.8.8 "dns=8.8.8.8,"
+chmod 000 "$work/ips/lab/run.log" 2>/dev/null
+if [[ "$(id -u)" != 0 ]]; then
+  if out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"; then
+    bad "ips: an unreadable file passed as clean"
+  else
+    ok "ips: an unreadable file is refused: $out"
+  fi
+fi
+chmod 600 "$work/ips/lab/run.log"
+
 # The gate asks for the schema of the build the cluster root pins, and the scorer scopes the claim to that build.
 pin="$(sed -n '/vpc_cni_addon = merge(/{n;p}' infra/aws/cluster/eks.tf | grep -o 'v[0-9][^"]*')"
 gate_pin="$(bash -c '. hack/lib/boundary-gates.sh && echo "$BOUNDARY_VPC_CNI_VERSION"')"
 scorer_pin="$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.REGISTERED_VPC_CNI)' hack/tenant-boundary/provenance.py)"
+# The worker type is priced by the gate, pinned in the session's apply and required of each worker by the scorer.
+gate_type="$(bash -c '. hack/lib/boundary-gates.sh && echo "$BOUNDARY_INSTANCE_TYPE"')"
+scorer_type="$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.REGISTERED_INSTANCE_TYPE)' hack/tenant-boundary/provenance.py)"
+if [[ "$gate_type" == t3.large && "$gate_type" == "$scorer_type" ]]; then
+  ok "gate: the gate and the scorer both bind the worker to $gate_type"
+else
+  bad "gate: the worker types differ: gate '$gate_type', scorer '$scorer_type'"
+fi
 if [[ -n "$pin" && "$pin" == "$gate_pin" && "$pin" == "$scorer_pin" ]]; then
   ok "gate: eks.tf, the gate and the scorer all pin vpc-cni $pin"
 else

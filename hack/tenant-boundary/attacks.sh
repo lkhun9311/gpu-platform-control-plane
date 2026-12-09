@@ -352,7 +352,7 @@ forward_up || die "gateway port-forward"
 
 step "tenants"
 for t in train-a serve-a; do
-  CREATED_NS+=("$t")
+  tb_own_ns "$t"
   k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "tenant $t"
   # Until the quota controller has computed the quota's usage, the apiserver refuses every create it covers, so the
   # wait is for every hard key to have a used value (run.sh's first finding).
@@ -489,7 +489,7 @@ EOF
 tb_record "$OUT/run.json" running_images "$WORK/running.json" || die "record the running images"
 if [ "$TB_PLATFORM" = eks ]; then
   step "strict mode"
-  CREATED_NS+=(tb-strict-open tb-strict-bare)
+  tb_own_ns tb-strict-open tb-strict-bare
   tb_strict_probes "$PROBE_REF" "${WORKERS[@]}" || die "the strict-mode probe could not be set up"
 fi
 printf '%s\n' "${TB_ENROLLED[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' >"$WORK/enrolled.json"

@@ -46,6 +46,14 @@ EOF
 
 # tb_absent <kubectl get arguments...>: succeeds when the object is absent, fails when it exists, and fails loudly when
 # it cannot be read, so a failed read never passes for an absent object.
+# tb_own_ns <ns>...: records namespaces as this run's own before they are created, in CREATED_NS for the script's
+# cleanup and in $OUT/created-namespaces.txt for the session, which deletes only those if the script was cut short.
+# A namespace the preflight found already there is never recorded, so neither the script nor the session deletes it.
+tb_own_ns() {
+  CREATED_NS+=("$@")
+  printf '%s\n' "$@" >>"$OUT/created-namespaces.txt"
+}
+
 tb_absent() {
   local out
   out=$(k get "$@" --ignore-not-found -o name 2>&1) || { echo "refuse: could not read $*: $out" >&2; return 2; }

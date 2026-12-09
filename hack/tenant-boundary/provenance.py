@@ -23,9 +23,21 @@ STRICT_PROBES = {
 TENANT_NAMESPACES = {"train-a", "serve-a"}
 # The add-on build infra/aws/cluster/eks.tf pins and the registration scopes the claim to; a test holds the two equal.
 REGISTERED_VPC_CNI = "v1.22.4-eksbuild.3"
+# The worker type the session pins and its launch gate prices (hack/lib/boundary-gates.sh).
+REGISTERED_INSTANCE_TYPE = "t3.large"
 # The engines attacks.sh deploys, each of which must show the pushed stub engine digest.
 ENGINES = ("shared-a", "shared-b", "private-b")
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def probe_timed_out(rc, err):
+    """Whether a blocked connection is the probe's own client timing out inside the Pod.
+
+    busybox wget prints "download timed out" and exits 1, and kubectl exec relays that status as "command terminated
+    with exit code 1".
+    A kubectl transport failure can also say "timed out", but then the probe never ran, so it is not a denial.
+    """
+    return rc == 1 and "wget: download timed out" in err and "command terminated with exit code 1" in err
 
 
 def judge_probe(kind, arg, rec):
@@ -38,8 +50,8 @@ def judge_probe(kind, arg, rec):
     if kind == "blocked":
         if rc == 0:
             return False, "the connection succeeded"
-        ok = "timed out" in err
-        return ok, ("timed out" if ok else f"failed without a timeout: {err.strip()[:200]}")
+        ok = probe_timed_out(rc, err)
+        return ok, ("timed out" if ok else f"failed without the probe's own timeout: {err.strip()[:200]}")
     raise ValueError(kind)
 
 
@@ -141,13 +153,19 @@ def stray_problems(placement, workers):
 
 
 def zone_problems(run, workers):
-    """On EKS the run claims one availability zone, so both workers must carry the same zone label; kind has none."""
+    """On EKS the run claims one availability zone and the priced instance type; kind has neither label."""
     if run.get("platform") != "eks":
         return []
-    zones = {(run.get("node_facts") or {}).get(w, {}).get("zone") for w in workers}
+    facts = run.get("node_facts") or {}
+    zones = {facts.get(w, {}).get("zone") for w in workers}
+    p = []
     if len(workers) != 2 or len(zones) != 1 or None in zones:
-        return [f"the workers {workers} are not in one recorded zone: {sorted(map(str, zones))}"]
-    return []
+        p.append(f"the workers {workers} are not in one recorded zone: {sorted(map(str, zones))}")
+    # The session's launch gate priced this type, so a worker of any other was not the configuration it approved.
+    for w in workers:
+        if facts.get(w, {}).get("instance_type") != REGISTERED_INSTANCE_TYPE:
+            p.append(f"worker {w} is {facts.get(w, {}).get('instance_type')!r}, not the priced {REGISTERED_INSTANCE_TYPE}")
+    return p
 
 
 def enrolment_problems(run):

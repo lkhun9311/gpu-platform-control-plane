@@ -266,7 +266,19 @@ class LabOnEks(unittest.TestCase):
 
     def test_a_refused_connection_is_not_strict_mode(self):
         self.fx.record("eks-strict-bare-egress")["stderr"] = "wget: can't connect to remote host: Connection refused\n"
-        self.refused("eks-strict-bare-egress: failed without a timeout")
+        self.refused("eks-strict-bare-egress: failed without the probe's own timeout")
+
+    def test_a_kubectl_transport_timeout_is_not_strict_mode(self):
+        # kubectl exec never reached the Pod, so the probe did not run and nothing was denied.
+        self.fx.record("eks-strict-bare-ingress").update(
+            exit=1, stdout="", stderr="error: unable to upgrade connection: dial tcp 10.0.1.11:10250: i/o timeout (Client.Timeout exceeded) timed out\n")
+        self.refused("eks-strict-bare-ingress: failed without the probe's own timeout")
+
+    def test_a_lab_check_that_timed_out_in_transport_is_refused(self):
+        self.fx.record("tenant-to-other-engine").update(
+            exit=1, stdout="", stderr="Error from server: error dialing backend: dial tcp 10.0.1.12:10250: i/o timeout; timed out\n")
+        rc, out, verdict = self.fx.score()
+        self.assertEqual(verdict["verdict"], "FAIL", out)
 
     def test_a_probe_whose_control_failed_means_nothing(self):
         self.fx.record("eks-strict-control").update(exit=1, stdout="", stderr="wget: download timed out\n")
@@ -291,6 +303,10 @@ class LabOnEks(unittest.TestCase):
     def test_workers_in_two_zones_are_refused(self):
         self.fx.run["node_facts"][WORKERS[1]]["zone"] = "ap-northeast-2c"
         self.refused("not in one recorded zone")
+
+    def test_a_worker_of_another_type_is_refused(self):
+        self.fx.run["node_facts"][WORKERS[1]]["instance_type"] = "m5.2xlarge"
+        self.refused("is 'm5.2xlarge', not the priced t3.large")
 
     def test_no_placement_is_refused(self):
         del self.fx.run["placement"]
@@ -407,6 +423,14 @@ class AttacksOnEks(unittest.TestCase):
     def test_standard_mode_is_refused(self):
         self.fx.run["cni_facts"]["enforcing_mode"] = "standard"
         self.refused("not strict")
+
+    def test_an_attack_that_timed_out_in_transport_is_refused(self):
+        self.fx.record("n-attacker-to-b-engine-pod").update(
+            exit=1, stdout="", stderr="error: unable to upgrade connection: i/o timeout, timed out\n")
+        rc, out, verdict = self.fx.score()
+        row = [r for r in verdict["records"] if r["id"] == "n-attacker-to-b-engine-pod"][0]
+        self.assertFalse(row["pass"], row)
+        self.assertIn("failed without the probe's own timeout", row["observed"])
 
     def test_a_bare_pod_that_sends_shows_no_strict_mode(self):
         self.fx.record("eks-strict-bare-egress").update(exit=0, stdout="openb\n", stderr="")

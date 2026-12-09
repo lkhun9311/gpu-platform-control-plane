@@ -183,16 +183,16 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") 
 assert len(docs) == 1, f"expected one Namespace in config/default, got {len(docs)}"
 print(yaml.safe_dump(docs[0]))
 EOF
-CREATED_NS+=("$PLATFORM_NS")
+tb_own_ns "$PLATFORM_NS"
 k apply -f "$WORK/platform-ns.yaml" >>"$LOG" 2>&1 || die "platform namespace"
 # Where Prometheus runs is the operator's choice; labelling it is the onboarding step the bundle relies on.
-CREATED_NS+=(monitoring)
+tb_own_ns monitoring
 k create namespace monitoring >>"$LOG" 2>&1 || die "monitoring namespace"
 k label namespace monitoring platform.lkhun9311.github.io/role=monitoring >>"$LOG" 2>&1 || die "label monitoring"
 # Calico leaves these two without policies, so they are enrolled on EKS before any Pod starts in them.
 if [ "$TB_PLATFORM" = eks ]; then tb_enrol "$PLATFORM_NS" monitoring || die "enrol the platform and monitoring namespaces"; fi
 for t in train-a serve-a; do
-  CREATED_NS+=("$t")
+  tb_own_ns "$t"
   k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "tenant $t"
   # Until the quota controller has computed the quota's usage, the apiserver refuses every create the quota covers
   # ("status unknown for quota"), so a tenant onboarded a moment ago is refused for a reason that is not the boundary.
@@ -255,7 +255,7 @@ EOF
 
 if [ "$TB_PLATFORM" = eks ]; then
   echo "== strict mode" | tee -a "$LOG"
-  CREATED_NS+=(tb-strict-open tb-strict-bare)
+  tb_own_ns tb-strict-open tb-strict-bare
   tb_strict_probes "$PROBE_REF" "$WORKER_A" "$WORKER_B" || die "the strict-mode probe could not be set up"
 fi
 printf '%s\n' "${TB_ENROLLED[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' >"$WORK/enrolled.json"

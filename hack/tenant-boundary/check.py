@@ -77,8 +77,8 @@ def judge(kind, arg, rec, run):
         ok = arg in err
         return ok, ("Pod Security refused it" if ok else f"refused, but not by Pod Security: {err.strip()[:200]}")
     if kind == "blocked":
-        ok = "timed out" in err
-        return ok, ("timed out" if ok else f"failed without a timeout: {err.strip()[:200]}")
+        ok = provenance.probe_timed_out(rc, err)
+        return ok, ("timed out" if ok else f"failed without the probe's own timeout: {err.strip()[:200]}")
     raise ValueError(kind)
 
 
