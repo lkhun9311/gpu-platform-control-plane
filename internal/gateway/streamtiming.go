@@ -172,6 +172,10 @@ type streamTiming struct {
 	last time.Time
 	// firstAt is when the first content event was flushed, zero when none was.
 	firstAt time.Time
+	// onFirst runs once, when firstAt is stamped; nil runs nothing.
+	// PendingPrefill releases a request's prefill charge here, so its load and these series agree on when the
+	// engine had finished the prompt.
+	onFirst func()
 }
 
 func newStreamTiming(entry time.Time, tenant, model string) *streamTiming {
@@ -218,6 +222,9 @@ func (t *streamTiming) flushed(now time.Time) {
 		if t.last.IsZero() {
 			t.first.Observe(now.Sub(t.entry).Seconds())
 			t.firstAt = now
+			if t.onFirst != nil {
+				t.onFirst()
+			}
 		} else {
 			t.gaps.Observe(now.Sub(t.last).Seconds())
 		}

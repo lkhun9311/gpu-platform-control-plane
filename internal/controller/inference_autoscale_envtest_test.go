@@ -104,6 +104,10 @@ var _ = Describe("InferenceDeployment autoscaling", func() {
 		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPrefixAffinity}
 		refused(o, "autoscaling refuses routing.policy PrefixAffinity")
 
+		o = scaled("pending")
+		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPendingPrefill}
+		refused(o, "autoscaling refuses routing.policy PendingPrefill")
+
 		o = scaled("holdcap")
 		o.Spec.Admission = &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap, MaxHold: &metav1.Duration{Duration: 5 * time.Second}}
 		refused(o, "autoscaling refuses admission.mode HoldCap")
