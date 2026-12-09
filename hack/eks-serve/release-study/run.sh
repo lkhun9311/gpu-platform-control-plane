@@ -1,0 +1,383 @@
+#!/usr/bin/env bash
+# Runs the release gate against a controller-rendered vLLM engine: v1, then three candidates, each restored to the
+# saved spec, with a prober sending traffic through the gateway the whole time.
+#
+# The registration is hack/eks-serve/release-study/README.md, and check_release.py scores what this writes.
+# hack/eks-gitops-session.sh calls it with STUDY=release; rehearse-kind.sh calls it on kind against a stand-in engine.
+#
+#   run.sh prepare   before any card is bought: remove the GitOps engine, make the client Pod and the tenant key
+#   run.sh run       on the card: v1, the candidates and their restores, the prober, the score
+#
+# Environment:
+#   CONTEXT           kube context (required; never guessed)
+#   EXDIR             the session's evidence directory (required); the run writes under $EXDIR/release-study
+#   STUDY_DEADLINE    epoch seconds by which the session must begin its teardown (required for run)
+#   TEARDOWN_RESERVE  seconds kept free before STUDY_DEADLINE (default 600)
+#   REHEARSAL         1 only from rehearse-kind.sh: scores as a rehearsal, and allows WAIT_S and CORRUPT_LKG
+#   WAIT_S            rehearsal only: replaces the registered RELEASE_WAIT_S
+#   CORRUPT_LKG       rehearsal only: rewrites the saved spec to the 7B weights, so every restore must fail on TTFT
+#
+# Exit 0 is a passing score, 1 a stop or a failing score, 2 incomplete evidence.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../.." && pwd)"
+# shellcheck source=hack/eks-serve/release-study/lib.sh
+. "$HERE/lib.sh"
+SUB="${1:-}"
+: "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}"
+REHEARSAL="${REHEARSAL:-0}"
+TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-600}"
+SERVE_NS=serve-a
+TENANT=serve-a
+NAME=release
+# The engine config/serving deploys holds the namespace's one GPU, so it is removed before the gate's first release.
+GITOPS_INFD=qwen25-3b-holdcap
+GW_NS=gpu-platform-control-plane-system
+CLIENT_NS=release-client
+CLIENT_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+OUT="$EXDIR/release-study"
+KEYFILE="$EXDIR/release-key.txt"
+mkdir -p "$OUT"
+
+k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
+# A stop ends the run; what is written is kept, and the scorer reads what is missing as incomplete.
+stop() {
+  log "STOP: $*"
+  printf '%s\n' "$*" >"$OUT/STOPPED"
+  exit 1
+}
+
+# The registered values are the paid run's; only a rehearsal may shorten the wait or corrupt the saved spec.
+if [[ "$REHEARSAL" == 1 ]]; then
+  RELEASE_WAIT_S="${WAIT_S:-$RELEASE_WAIT_S}"
+else
+  [[ -z "${WAIT_S:-}" ]] || stop "WAIT_S is registered at $RELEASE_WAIT_S s; only a rehearsal may change it"
+  [[ -z "${CORRUPT_LKG:-}" ]] || stop "CORRUPT_LKG corrupts the saved spec; only a rehearsal may set it"
+fi
+[[ "$RELEASE_WAIT_S" =~ ^[1-9][0-9]*$ ]] || stop "WAIT_S must be a positive whole number, got '$RELEASE_WAIT_S'"
+
+in_client() { k -n "$CLIENT_NS" exec client -- "$@"; }
+spec_json() { k create --dry-run=client -o json -f "$1"; }
+
+# spec_doc reduces an InferenceDeployment to its identity and spec, so replacing with it is exactly "serve this spec".
+spec_doc() {
+  jq '{apiVersion, kind,
+       metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: (.metadata.labels // {}),
+                  annotations: ((.metadata.annotations // {}) | del(."kubectl.kubernetes.io/last-applied-configuration"))},
+       spec}'
+}
+
+prepare() {
+  [[ -z "$(find "$OUT" -mindepth 1 -maxdepth 1 ! -name run.log -print -quit)" ]] || stop "$OUT already holds an earlier attempt's files"
+  log "prepare on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
+  git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
+  (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) >>"$OUT/run.log" 2>&1 || stop "the releases or the prompt do not match SHA256SUMS"
+  local f
+  for f in "$HERE"/releases/*.yaml; do
+    [[ "$(spec_json "$f" | jq -r '.kind + "/" + .metadata.namespace + "/" + .metadata.name')" == "InferenceDeployment/$SERVE_NS/$NAME" ]] ||
+      stop "$(basename "$f") is not InferenceDeployment $SERVE_NS/$NAME"
+  done
+  k -n "$SERVE_NS" get inferencedeployment "$NAME" >/dev/null 2>&1 && stop "InferenceDeployment $SERVE_NS/$NAME already exists; this run starts from none"
+
+  # The serving Application syncs only by hand, so nothing puts the GitOps engine back while the gate runs.
+  if k -n "$SERVE_NS" get inferencedeployment "$GITOPS_INFD" >/dev/null 2>&1; then
+    log "removing the GitOps engine $GITOPS_INFD, which holds $SERVE_NS's one GPU"
+    k -n "$SERVE_NS" delete inferencedeployment "$GITOPS_INFD" --wait=true --timeout=300s >>"$OUT/run.log" 2>&1 || stop "delete $GITOPS_INFD"
+  fi
+  local i n
+  for i in $(seq 1 60); do
+    n="$(k -n "$SERVE_NS" get pod -l "app.kubernetes.io/instance=$GITOPS_INFD" -o name 2>>"$OUT/run.log" | wc -l)" || n=x
+    [[ "$n" == 0 ]] && break
+    sleep 5
+  done
+  [[ "$n" == 0 ]] || stop "the GitOps engine's Pods did not go within 300 s ($n left)"
+
+  # The tenant's key is added to the Secret, never replacing it, and kept outside the evidence directory.
+  if [[ ! -s "$KEYFILE" ]]; then
+    local key
+    key="release-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    k -n "$GW_NS" patch secret gateway-api-keys --type merge -p "{\"stringData\":{\"$key\":\"$TENANT\"}}" >>"$OUT/run.log" 2>&1 ||
+      stop "add a $TENANT key to gateway-api-keys"
+    printf '%s\n' "$key" >"$KEYFILE" || stop "record the key"
+  fi
+
+  log "client Pod"
+  k create namespace "$CLIENT_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1 || stop "client namespace"
+  k -n "$CLIENT_NS" create configmap release-client --from-file=smoke.py="$REPO/hack/serving-release/smoke.py" \
+    --from-file=probe.py="$HERE/probe.py" --from-file=prompt.txt="$HERE/prompt-40000.txt" --dry-run=client -o yaml |
+    k apply -f - >>"$OUT/run.log" 2>&1 || stop "client ConfigMap"
+  cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "client Pod"
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: $CLIENT_NS
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: client
+      image: $CLIENT_IMAGE
+      command: ["sleep", "86400"]
+      resources:
+        requests: {cpu: 100m, memory: 128Mi}
+        limits: {cpu: "1", memory: 512Mi}
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts}
+        - {name: work, mountPath: /work}
+  volumes:
+    - {name: scripts, configMap: {name: release-client}}
+    - {name: work, emptyDir: {}}
+EOF
+  if ! k -n "$CLIENT_NS" wait --for=condition=Ready pod/client --timeout=300s >>"$OUT/run.log" 2>&1; then
+    k -n "$CLIENT_NS" describe pod client >"$OUT/client-describe.txt" 2>&1 || true
+    k get events -A --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1 || true
+    stop "client Pod not Ready (client-describe.txt, events.txt)"
+  fi
+  # The scripts the client runs are the committed ones, checked inside the Pod.
+  for f in smoke.py:"$REPO/hack/serving-release/smoke.py" probe.py:"$HERE/probe.py" prompt.txt:"$HERE/prompt-40000.txt"; do
+    [[ "$(in_client sha256sum "/scripts/${f%%:*}" 2>>"$OUT/run.log" | cut -d' ' -f1)" == "$(sha256sum "${f#*:}" | cut -d' ' -f1)" ]] ||
+      stop "/scripts/${f%%:*} in the client is not the committed file"
+  done
+  local svc
+  svc="$(k -n "$GW_NS" get svc -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}' 2>>"$OUT/run.log")"
+  [[ -n "$svc" ]] || stop "no gateway Service in $GW_NS"
+  printf 'http://%s.%s.svc:8080/v1/chat/completions\n' "$svc" "$GW_NS" >"$OUT/gateway-url.txt"
+  touch "$OUT/prepared"
+  log "prepared: gateway $(cat "$OUT/gateway-url.txt"), client Ready"
+}
+
+# release_apply replaces the whole object with a spec file and prints the generation the replace produced.
+# A refused replace is retried, because a transient API error is not a verdict on the spec; every message goes to the
+# log, since the caller reads stdout as the generation.
+release_apply() {
+  local file=$1 i gen
+  for i in 1 2 3; do
+    if gen=$(spec_json "$file" 2>>"$OUT/run.log" | spec_doc | k replace -o jsonpath='{.metadata.generation}' -f - 2>>"$OUT/run.log") &&
+      [[ $gen =~ ^[0-9]+$ ]]; then
+      echo "$gen"
+      return 0
+    fi
+    echo "replace with $file refused (attempt $i)" >>"$OUT/run.log"
+    sleep 5
+  done
+  return 1
+}
+
+# await_release waits until the controller observed this generation, rendered this spec's engine and every replica
+# of it is Ready, and records the facts of the last poll in wait.json for the scorer.
+# A never-Ready engine must have started a Pod of this rendering that ran without becoming Ready, and its restarts are
+# counted, because vLLM exiting on a revision it cannot fetch restarts the container, where a slow load does not.
+await_release() {
+  local gen=$1 file=$2 out=$3 spec deadline infd dep facts pods seen=false restarts=0
+  spec="$(spec_json "$file")"
+  deadline=$(($(date +%s) + RELEASE_WAIT_S))
+  while :; do
+    infd=$(k -n "$SERVE_NS" get inferencedeployment "$NAME" -o json 2>>"$OUT/run.log") || infd=
+    dep=$(k -n "$SERVE_NS" get deploy "$NAME" -o json 2>>"$OUT/run.log") || dep=
+    facts=$(jq -cn --argjson i "${infd:-null}" --argjson d "${dep:-null}" --argjson gen "$gen" --argjson s "$spec" '
+      ($s.spec.model.name) as $m | ($s.spec.model.storageUri | ltrimstr("hf://")) as $repo
+      | ($s.spec.engine.vllm.modelRevision) as $rev | ($d.spec.template.spec.containers[0]) as $c
+      | {wantGeneration: $gen,
+         readError: ($i == null or $d == null),
+         observedGeneration: ($i.status.observedGeneration // 0),
+         phase: $i.status.phase,
+         renderedArgs: $c.args, renderedImage: $c.image,
+         renderedNew: ($c != null and ($c.args // [])[0] == $repo and $c.image == $s.spec.image
+                       and (($c.args // []) | index("--served-model-name=" + $m)) != null
+                       and (($c.args // []) | index("--revision=" + $rev)) != null),
+         replicasConverged: ($d != null
+           and ($d.status.observedGeneration // 0) == $d.metadata.generation
+           and ($d.spec.replicas // 0) > 0
+           and ($d.status.replicas // 0) == $d.spec.replicas
+           and ($d.status.updatedReplicas // 0) == $d.spec.replicas
+           and ($d.status.readyReplicas // 0) == $d.spec.replicas),
+         infdStatus: $i.status, deploymentStatus: $d.status}
+      | .ready = ((.readError | not) and .observedGeneration >= $gen and .phase == "Ready"
+                  and (($i.status.readyReplicas // 0) > 0) and .renderedNew and .replicasConverged)' 2>>"$OUT/run.log") ||
+      facts='{"readError": true, "ready": false}'
+    if [[ -n "$dep" ]]; then
+      pods=$(k -n "$SERVE_NS" get pods -o json \
+        -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$OUT/run.log")" \
+        2>>"$OUT/run.log") || pods=
+      # Remembered across polls, because the probes restart the container and one sample can miss it running.
+      local now_seen now_restarts
+      read -r now_seen now_restarts < <(jq -r --argjson p "${pods:-null}" --argjson s "$spec" -n '
+        ($s.spec.model.name) as $m | ($s.spec.engine.vllm.modelRevision) as $rev
+        | [$p.items[]? | select((.spec.containers[0].args // []) | (index("--served-model-name=" + $m) != null and index("--revision=" + $rev) != null))
+           | (.status.containerStatuses[0] // {})]
+        | "\(any(.[]; .ready == false and (.state.running != null or (.restartCount // 0) > 0))) \([.[].restartCount // 0] | max // 0)"' 2>>"$OUT/run.log") ||
+        now_seen=false
+      [[ "$now_seen" == true ]] && seen=true
+      [[ "${now_restarts:-0}" =~ ^[0-9]+$ ]] && ((now_restarts > restarts)) && restarts=$now_restarts
+    fi
+    if [[ "$(jq -r .ready <<<"$facts")" == true ]]; then
+      jq --argjson r "$restarts" '. + {result: "ready", newPodRestarts: $r}' <<<"$facts" >"$out"
+      return 0
+    fi
+    if (($(date +%s) >= deadline)); then
+      jq -c '[.items[]? | {name: .metadata.name, served: (.spec.containers[0].args // [] | map(select(startswith("--served-model-name"))) | first),
+        state: (.status.containerStatuses[0].state // {} | keys), restarts: .status.containerStatuses[0].restartCount,
+        ready: .status.containerStatuses[0].ready}]' <<<"${pods:-null}" >>"$OUT/run.log" 2>&1
+      jq --argjson waited "$RELEASE_WAIT_S" --argjson seen "$seen" --argjson r "$restarts" \
+        '. + {newPodStartedUnready: $seen, newPodRestarts: $r, result: (if .readError then "read-error" else "timeout" end), waitedSeconds: $waited}' \
+        <<<"$facts" >"$out"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+json_or_null() {
+  local v
+  v=$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else null end' "$1" 2>/dev/null)
+  echo "${v:-null}"
+}
+
+# set_target tells the prober which phase it is in and which model to ask for; it is written before each apply, so a
+# probe sent after the apply is never credited to the release before it.
+set_target() {
+  # shellcheck disable=SC2016 # the positional parameters are the remote shell's, so they must not expand here.
+  in_client sh -c 'printf "%s %s\n" "$1" "$2" >/work/target.tmp && mv /work/target.tmp /work/target' _ "$1" "$2" >>"$OUT/run.log" 2>&1 ||
+    stop "could not tell the prober the phase $1"
+}
+
+# verify is the one check every release gets: Ready at its own generation, then the smoke from the client Pod.
+# The smoke runs after a failed wait too, because what the gateway answered is the evidence of why it failed.
+verify() {
+  local gen=$1 file=$2 dir=$3 bound=$4 model id smoke_exit ready=pass
+  model="$(spec_json "$file" | jq -r .spec.model.name)"
+  await_release "$gen" "$file" "$dir/wait.json" || ready=fail
+  id="$(basename "$(dirname "$dir")")-$(basename "$dir")-$(date +%s%N)"
+  timeout --kill-after=5 $((RELEASE_SMOKE_BUDGET_S + 60)) kubectl --context "$CONTEXT" -n "$CLIENT_NS" exec client -- \
+    python3 -I /scripts/smoke.py --url "$(cat "$OUT/gateway-url.txt")" --key "$(cat "$KEYFILE")" --model "$model" \
+    --ttft-bound-ms "$bound" --requests 3 --warmup 1 --max-tokens 16 --prompt-file /scripts/prompt.txt \
+    --budget-s "$RELEASE_SMOKE_BUDGET_S" --raw "/work/$id.raw" >"$dir/smoke.json" 2>>"$OUT/run.log"
+  smoke_exit=$?
+  in_client cat "/work/$id.raw" >"$dir/smoke-raw.txt" 2>>"$OUT/run.log" || echo "no raw smoke output for $id" >>"$OUT/run.log"
+  jq -n --argjson gen "$gen" --arg model "$model" --argjson exit "$smoke_exit" \
+    --argjson wait "$(json_or_null "$dir/wait.json")" --argjson smoke "$(json_or_null "$dir/smoke.json")" \
+    '{applied: true, generation: $gen, model: $model, wait: $wait, smoke: $smoke, smokeExit: $exit}' >"$dir/evidence.json"
+  log "  ready $ready, smoke exit $smoke_exit: $(jq -c '[.requests[]? | {status, ttft_ms, causes}]' "$dir/smoke.json" 2>/dev/null)"
+}
+
+snapshot() { k -n "$SERVE_NS" get inferencedeployment "$NAME" -o yaml >"$1" 2>>"$OUT/run.log"; }
+
+# release runs one phase: target, apply, verify; an apply the API never accepted is recorded as such, never as a fail.
+release() {
+  local phase=$1 file=$2 dir=$3 bound=$4 gen
+  mkdir -p "$dir"
+  set_target "$phase" "$(spec_json "$file" | jq -r .spec.model.name)"
+  if gen=$(release_apply "$file"); then
+    verify "$gen" "$file" "$dir" "$bound"
+  else
+    log "  $phase did not apply"
+    echo '{"applied": false}' >"$dir/evidence.json"
+  fi
+}
+
+stop_probe() {
+  # shellcheck disable=SC2016 # the command substitution runs in the client Pod's shell.
+  in_client sh -c 'touch /work/stop; for i in $(seq 1 30); do kill -0 "$(cat /work/probe.pid)" 2>/dev/null || exit 0; sleep 1; done; exit 1' \
+    >>"$OUT/run.log" 2>&1 || log "the prober did not stop within 30 s"
+  in_client cat /work/probe.jsonl >"$OUT/probe.jsonl" 2>>"$OUT/run.log" || log "could not copy the prober's records"
+  in_client cat /work/probe.err >"$OUT/probe-stderr.txt" 2>>"$OUT/run.log" || true
+}
+
+run() {
+  [[ -f "$OUT/prepared" && ! -e "$OUT/v1" ]] || stop "run needs a prepared $OUT with no earlier run in it"
+  : "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
+  local budget ceiling bound lkg_model c
+  budget="$(release_budget)"
+  (($(date +%s) + budget + TEARDOWN_RESERVE <= STUDY_DEADLINE)) ||
+    stop "the run's ${budget} s and the ${TEARDOWN_RESERVE} s reserve do not fit before the deadline $(date -u -d "@$STUDY_DEADLINE" +%H:%M:%SZ)"
+  ceiling="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import check_release; print(check_release.V1_CEILING_MS)' "$HERE")" ||
+    stop "could not read the v1 ceiling from check_release.py"
+  log "run: wait ${RELEASE_WAIT_S} s, smoke ${RELEASE_SMOKE_BUDGET_S} s, v1 ceiling ${ceiling} ms, rehearsal ${REHEARSAL}, corrupt_lkg ${CORRUPT_LKG:-0}"
+
+  in_client sh -c 'rm -f /work/stop /work/target; printf "v1 none\n" >/work/target' >>"$OUT/run.log" 2>&1 || stop "prober target"
+  # shellcheck disable=SC2016 # the positional parameters are the remote shell's, so they must not expand here.
+  in_client sh -c 'nohup python3 -I /scripts/probe.py --url "$1" --key "$2" --target-file /work/target --stop-file /work/stop \
+    --interval-s "$3" --timeout-s "$4" >/work/probe.jsonl 2>/work/probe.err & echo $! >/work/probe.pid' _ \
+    "$(cat "$OUT/gateway-url.txt")" "$(cat "$KEYFILE")" "$RELEASE_PROBE_INTERVAL_S" "$RELEASE_PROBE_TIMEOUT_S" \
+    >>"$OUT/run.log" 2>&1 || stop "start the prober"
+
+  log "== v1"
+  mkdir -p "$OUT/v1"
+  set_target v1 "$(spec_json "$HERE/releases/v1.yaml" | jq -r .spec.model.name)"
+  spec_json "$HERE/releases/v1.yaml" | spec_doc | k create -f - >>"$OUT/run.log" 2>&1 || stop "create v1"
+  verify "$(k -n "$SERVE_NS" get inferencedeployment "$NAME" -o jsonpath='{.metadata.generation}')" "$HERE/releases/v1.yaml" "$OUT/v1" "$ceiling"
+  # The node is read from v1's engine, so the score can tell an EKS card from a kind node.
+  local pod node
+  pod="$(k -n "$SERVE_NS" get pod -l "app.kubernetes.io/instance=$NAME" -o jsonpath='{.items[0].metadata.name}' 2>>"$OUT/run.log")"
+  node="$(k -n "$SERVE_NS" get pod "$pod" -o jsonpath='{.spec.nodeName}' 2>>"$OUT/run.log")"
+  k get node "$node" -o json 2>>"$OUT/run.log" | jq '{name: .metadata.name, providerID: .spec.providerID,
+    instanceType: .metadata.labels["node.kubernetes.io/instance-type"], nodegroup: .metadata.labels["eks.amazonaws.com/nodegroup"]}' \
+    >"$OUT/node.json" || echo null >"$OUT/node.json"
+  # A running v1 is not by that fact a good one, so it is saved, and the bound set, only once it passed its ceiling.
+  bound="$(python3 -I "$HERE/check_release.py" --derive-bound "$OUT/v1/evidence.json" 2>>"$OUT/run.log")" || {
+    stop_probe
+    stop "v1 did not pass its own smoke under ${ceiling} ms, so there is no last known good spec and no bound"
+  }
+  log "v1 passed; every later release is held to ${bound} ms"
+  LKG="$OUT/last-known-good.json"
+  k -n "$SERVE_NS" get inferencedeployment "$NAME" -o json | spec_doc >"$LKG" || stop "save last known good"
+  if [[ "${CORRUPT_LKG:-0}" == 1 ]]; then
+    { jq '.spec.model.storageUri = "hf://Qwen/Qwen2.5-7B-Instruct" | .spec.engine.vllm.modelRevision = "a09a35458c702b33eeacc393d103063234e8bc28"' \
+      "$LKG" >"$LKG.tmp" && mv "$LKG.tmp" "$LKG"; } || stop "corrupt the saved spec"
+    log "CORRUPT_LKG=1: the saved spec now renders the 7B weights; every restore must fail on TTFT"
+  fi
+  lkg_model="$(jq -r .spec.model.name "$LKG")"
+
+  for c in "${RELEASE_CANDIDATES[@]}"; do
+    (($(date +%s) + 2 * $(release_verify_s) + 300 + TEARDOWN_RESERVE <= STUDY_DEADLINE)) || {
+      stop_probe
+      stop "no time left for candidate $c and its restore before the deadline"
+    }
+    log "== candidate $c"
+    mkdir -p "$OUT/$c"
+    snapshot "$OUT/$c/before.yaml"
+    release "$c/candidate" "$HERE/releases/$c.yaml" "$OUT/$c/candidate" "$bound"
+    snapshot "$OUT/$c/candidate-cr.yaml"
+    log "  restoring last known good ($lkg_model)"
+    release "$c/restore" "$LKG" "$OUT/$c/restore" "$bound"
+    snapshot "$OUT/$c/after.yaml"
+  done
+  stop_probe
+
+  local rows=()
+  for c in "${RELEASE_CANDIDATES[@]}"; do
+    rows+=("$(jq -n --arg n "$c" --argjson run "$(json_or_null "$OUT/$c/candidate/evidence.json")" \
+      --argjson rest "$(json_or_null "$OUT/$c/restore/evidence.json")" '{candidate: $n, run: $run, restore: $rest}')")
+  done
+  printf '%s\n' "${rows[@]}" | jq -s --argjson v1 "$(json_or_null "$OUT/v1/evidence.json")" --argjson bound "$bound" \
+    --argjson node "$(json_or_null "$OUT/node.json")" --argjson corrupt "$([[ "${CORRUPT_LKG:-0}" == 1 ]] && echo true || echo false)" \
+    '{v1: $v1, ttftBoundMs: $bound, node: $node, corruptLastKnownGood: $corrupt, candidates: .}' >"$OUT/evidence-summary.json" ||
+    stop "write the summary"
+  local expect=gpu judgement status
+  [[ "$REHEARSAL" == 1 ]] && expect=rehearsal
+  [[ "${CORRUPT_LKG:-0}" == 1 ]] && expect=corrupted-lkg
+  judgement="$(python3 -I "$HERE/check_release.py" --expect "$expect" --probe "$OUT/probe.jsonl" "$OUT/evidence-summary.json" 2>>"$OUT/run.log")"
+  status=$?
+  jq --argjson j "$(jq -c 'select(type == "object")' <<<"$judgement" 2>/dev/null || echo null)" \
+    '. + {verdict: ($j.verdict // "checker-failed"), judgement: $j}' "$OUT/evidence-summary.json" >"$OUT/summary.json" || stop "write summary.json"
+  rm -f "$OUT/evidence-summary.json"
+  jq -r '"verdict: \(.verdict) (--expect '"$expect"')", (.judgement.rows[]? | "\(.candidate): \(.result), restore \(.restore)"),
+    (.judgement.problems[]? | "problem: \(.)"), (.judgement.service // {} | to_entries[] | "service \(.key): \(.value | tojson)")' \
+    "$OUT/summary.json" >"$OUT/verdict.txt"
+  log "== score"
+  tee -a "$OUT/run.log" <"$OUT/verdict.txt"
+  case $status in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+case "$SUB" in
+  prepare) prepare ;;
+  run) run ;;
+  *) echo "usage: $0 prepare|run" >&2; exit 2 ;;
+esac

@@ -51,6 +51,10 @@
 #                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
 #                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
 #                     and TTL_MINUTES of at least (E2E_BUDGET + 3000) / 60
+#                     STUDY=release buys the one gpu_single card SERVE buys, under its price gate, and runs the model release
+#                     gate against controller-rendered vLLM engines on it (hack/eks-serve/release-study/README.md): v1, a
+#                     healthy, a slow and a never-Ready candidate, each restored to the saved spec; implies SERVE=yes and
+#                     needs TTL_MINUTES of at least 245
 #   E2E_BUDGET        with STUDY=e2e, the seconds the harness may run before it is stopped (default 2100)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
@@ -246,9 +250,17 @@ case "$STUDY" in
     ((routing_named && routing2x2_named)) &&
       die "STUDY=gpucase: GPUCASE_PHASES names both routing and routing2x2; one session runs one routing study"
     ;;
+  # The release gate on the one card: its GitOps engine is removed before the purchase, so the card's budget is the
+  # node, the plugin, the gate's own release_budget and the scale-down; serve-ready is not run.
+  release)
+    SERVE=yes
+    # shellcheck source=hack/eks-serve/release-study/lib.sh
+    . hack/eks-serve/release-study/lib.sh || die "could not source hack/eks-serve/release-study/lib.sh"
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + RELEASE_PREPARE_S + $(release_budget) + WAIT_GPU_GONE + 300))
+    ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
-  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, e2e)" ;;
+  *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" ;;
 esac
 if [[ "$SERVE" == yes ]]; then
   # The build, the baseline and the destroy are measured at 25 minutes for the whole 2026-09-25 cycle; an hour
@@ -259,10 +271,10 @@ if [[ "$SERVE" == yes ]]; then
   # A study holds the card for hours, and the watchdog's destroy runs on this machine with this credential, so one
   # that expires first leaves the cluster and its NAT gateway billing with only the AWS-side GPU deadline to stop the
   # card; the repeat's 590 minutes are longer than many sign-ins last.
-  if [[ "$STUDY" == holdcap ]]; then
+  if [[ "$STUDY" == holdcap || "$STUDY" == release ]]; then
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
-    why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=holdcap: $why"
+    why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
     log "$why"
   fi
 fi
@@ -313,6 +325,12 @@ if [[ "$STUDY" == holdcap ]]; then
   # The card is bought by terraform's gpu_single group, so the type the price gate checked has to reach it too.
   # Without this a session priced g5.2xlarge would still buy g5.xlarge, the type the variable defaults to.
   TF_TRAIN_VARS="-var=cpu_node_count=2 -var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
+  log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+fi
+# The release gate buys the same gpu_single card, so the priced type must reach terraform too.
+# Its client Pod asks for a tenth of a CPU, so it keeps the one CPU node the cluster root defaults to.
+if [[ "$STUDY" == release ]]; then
+  TF_TRAIN_VARS="-var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
   log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
 fi
 case "$TRAIN" in
@@ -806,6 +824,21 @@ serve_step() {
     return 0
   fi
   bad "runbook $1 (see $EXDIR/runbook-serve)"
+  return 1
+}
+
+# release_step runs one phase of the release gate; prepare runs before the card, with no GPU deadline yet, so it gets
+# the session's own; run gets the card's, less the teardown's ten minutes.
+release_step() {
+  local deadline=$KILL_AT
+  [[ "$1" == run ]] && deadline=$GPU_DEADLINE
+  log "release gate: $1"
+  if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 \
+    hack/eks-serve/release-study/run.sh "$1" >>"$EXDIR/session.log" 2>&1; then
+    ok "release gate $1: $(head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo "finished, no verdict yet")"
+    return 0
+  fi
+  bad "release gate $1: $(cat "$EXDIR/release-study/STOPPED" 2>/dev/null || head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo 'no reason recorded')"
   return 1
 }
 
@@ -1521,6 +1554,10 @@ if [[ "$SERVE" == yes ]]; then
     # What a cluster with no GPU node can show -- the engine Pod admitted and charged, status Off -- is checked
     # here, before the card, because the pins main carries can differ from what the kind rehearsal ran.
     bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
+  elif [[ "$STUDY" == release ]] && ! release_step prepare; then
+    # The GitOps engine would take the card and download its weights the moment the node joined, so it is removed,
+    # and the client made, before anything is bought.
+    bad "the release gate could not prepare the cluster, so no card is bought"
   elif gpu_up; then
     if [[ "$STUDY" == holdcap ]]; then
       # The cells must end before the card's own deadline, with ten minutes for the last one's export; the
@@ -1534,6 +1571,9 @@ if [[ "$SERVE" == yes ]]; then
           bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
         fi
       fi
+    elif [[ "$STUDY" == release ]]; then
+      log "study: release, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
+      release_step run || true
     else
       serve_step serve-ready && serve_step serve-request && serve_step serve-recover || true
     fi
