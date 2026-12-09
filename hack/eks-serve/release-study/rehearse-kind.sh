@@ -120,6 +120,11 @@ k apply -f config/kueue/resourceflavor.yaml >>"$LOG" 2>&1 || true
 for _ in $(seq 1 20); do k apply -k config/serving >>"$LOG" 2>&1 && break; sleep 3; done
 k -n serve-a get inferencedeployment qwen25-3b-holdcap >>"$LOG" 2>&1 || die "config/serving's engine was not created"
 
+# The deadline comes from the runner's own budget at the rehearsal's wait; a sum written here drifted from it once,
+# when the served dwell was added, and the runner refused both runs.
+# shellcheck source=hack/eks-serve/release-study/lib.sh
+. "$HERE/lib.sh" || die "source lib.sh"
+budget=$(RELEASE_WAIT_S=$WAIT_S release_budget)
 failed=""
 for r in $RUNS; do
   EXDIR="$OUTROOT/$r"
@@ -137,7 +142,7 @@ for r in $RUNS; do
   [[ "$r" == corrupt ]] && corrupt=1
   CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 "$HERE/run.sh" prepare >>"$LOG" 2>&1 || die "prepare ($r): $(cat "$EXDIR/release-study/STOPPED" 2>/dev/null)"
   CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 WAIT_S="$WAIT_S" CORRUPT_LKG="$corrupt" \
-    STUDY_DEADLINE=$(($(date +%s) + 7 * (WAIT_S + 210) + 900)) "$HERE/run.sh" run >>"$LOG" 2>&1
+    STUDY_DEADLINE=$(($(date +%s) + budget + 600 + 300)) "$HERE/run.sh" run >>"$LOG" 2>&1
   rc=$?
   S="$EXDIR/release-study"
   log "run $r exited $rc: $(head -1 "$S/verdict.txt" 2>/dev/null || cat "$S/STOPPED" 2>/dev/null)"
