@@ -152,10 +152,12 @@ def chunk_text(event):
     """
     if not isinstance(event, dict):
         raise ValueError("event is not an object")
-    choices = event.get("choices") or []
+    # The supplied values are typed before any default, so a null or false choices or text is refused, not read as
+    # an empty piece of an answer that then grades as wrong.
+    choices = event.get("choices", [])
     if not isinstance(choices, list) or not all(isinstance(c, dict) for c in choices):
-        raise ValueError("choices are not objects")
-    texts = [c.get("text") or "" for c in choices]
+        raise ValueError("choices are not a list of objects")
+    texts = [c.get("text", "") for c in choices]
     if not all(isinstance(t, str) for t in texts):
         raise ValueError("text is not a string")
     return "".join(texts)
@@ -217,7 +219,8 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
         rec["served_by"] = resp.getheader("X-Served-By")
         if resp.status != 200:
             # The status is the outcome as soon as it arrives; the body is only a diagnostic, read if it comes.
-            rec.update(outcome="http_status", end=time.time())
+            # The end is stamped by the finally block, after that read, because the connection is still open until then.
+            rec["outcome"] = "http_status"
             try:
                 rec["error"] = resp.read(512).decode(errors="replace")
             except (OSError, http.client.HTTPException) as e:

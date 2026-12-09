@@ -178,6 +178,40 @@ class Framing(unittest.TestCase):
         self.assertEqual(rec["outcome"], "stream_error")
         self.assertIn("engine died", rec["error"])
 
+    def test_null_or_mistyped_choices_and_text_are_not_empty_answers(self):
+        for event in ({"choices": None}, {"choices": False}, {"choices": [{"text": None}]},
+                      {"choices": [{"text": 0}]}, {"choices": [{"text": []}]}):
+            def body(h, event=event):
+                payload = b"data: " + json.dumps(event).encode() + b"\n\ndata: [DONE]\n\n"
+                h.send_response(200)
+                h.send_header("Content-Length", str(len(payload)))
+                h.end_headers()
+                h.wfile.write(payload)
+            rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
+            self.assertEqual(rec["outcome"], "stream_error", event)
+        self.assertEqual(openloop.chunk_text({"choices": [{"index": 0}]}), "")
+        self.assertEqual(openloop.chunk_text({"choices": []}), "")
+
+    def test_an_error_status_ends_when_its_body_has_been_read(self):
+        def body(h):
+            h.send_response(503)
+            h.send_header("Content-Length", "4")
+            h.end_headers()
+            h.wfile.flush()
+            time.sleep(0.5)
+            h.wfile.write(b"busy")
+        t_headers = []
+        real = openloop.http.client.HTTPConnection.getresponse
+
+        def getresponse(conn):
+            resp = real(conn)
+            t_headers.append(time.time())
+            return resp
+        with unittest.mock.patch.object(openloop.http.client.HTTPConnection, "getresponse", getresponse):
+            rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
+        self.assertEqual((rec["outcome"], rec["error"]), ("http_status", "busy"))
+        self.assertGreater(rec["end"] - t_headers[0], 0.4)
+
     def test_a_header_line_too_long_is_recorded_not_lost(self):
         def body(h):
             h.wfile.write(b"HTTP/1.1 200 OK\r\nX-Long: " + b"x" * 70000 + b"\r\n\r\n")

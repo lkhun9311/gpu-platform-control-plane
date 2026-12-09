@@ -108,8 +108,14 @@ def ready_in(status, body):
     """The READY versions in one index answer, or None when that answer is not an index, so no READY set was seen."""
     if status != 200 or not isinstance(body, list):
         return None
-    return sorted(str(b["version"]) for b in body
-                  if isinstance(b, dict) and b.get("name") == MODEL and b.get("state") == "READY")
+    # An entry that is not an object, or a READY entry of this model with no version, leaves the set unknown, so the
+    # answer is refused whole rather than read as a set that lacks that entry.
+    if not all(isinstance(b, dict) for b in body):
+        return None
+    ready = [b for b in body if b.get("name") == MODEL and b.get("state") == "READY"]
+    if not all("version" in b for b in ready):
+        return None
+    return sorted(str(b["version"]) for b in ready)
 
 
 def ready_versions(kserve):
@@ -161,13 +167,18 @@ def ask(openai, i=0, timeout_s=30.0):
     return rec
 
 
+def malformed_chunk(c):
+    """Whether a parsed data line is not a generate chunk: not an object, or carrying a text that is not a string."""
+    # The supplied text is typed before any default, so 0, false or [] is malformed rather than an empty piece.
+    return not isinstance(c, dict) or ("text_output" in c and not isinstance(c["text_output"], str))
+
+
 def fold_generate_chunks(chunks):
     """Folds the parsed data lines of a KServe generate_stream into its text, versions and first error."""
     text, versions, error = "", [], None
     for c in chunks:
-        # A chunk that is not an object, or whose text is not a string, is a failed stream, not an exception that
-        # would end the whole check.
-        if not isinstance(c, dict) or not isinstance(c.get("text_output") or "", str):
+        # A malformed chunk is a failed stream, not an exception that would end the whole check.
+        if malformed_chunk(c):
             error = error or f"malformed chunk: {str(c)[:200]}"
             continue
         if "error" in c:
@@ -187,6 +198,7 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     that must know which version served reads it here.
     Outcomes are openloop's: complete when the body ended cleanly with no error chunk, interrupted when it broke after
     at least one chunk.
+    One outcome is its own: malformed_stream, when a data line was not a generate chunk, which no gate reads as a cut.
     """
     prompt, code = canary.prompts()[i % canary.COUNT]
     u = urllib.parse.urlsplit(kserve)
@@ -245,7 +257,11 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     rec["text"], rec["versions"], err = fold_generate_chunks(chunks)
     if err:
         rec["error"] = err
-        if rec["outcome"] == "complete":
+        # Data that is not a generate chunk says nothing about what the server did to the stream, so it is kept apart
+        # from an error chunk, which is the server's own report of a failure.
+        if rec["outcome"] in ("complete", "interrupted") and any(malformed_chunk(c) for c in chunks):
+            rec["outcome"] = "malformed_stream"
+        elif rec["outcome"] == "complete":
             rec["outcome"] = "interrupted"
     rec["answered_by"] = grade(rec["text"], code) if rec["outcome"] == "complete" else "neither"
     return rec
@@ -363,9 +379,12 @@ def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after,
                                  + REINIT_COST)
     if rstatus is None:
         return False, "no-measurement", "the rollback load got no HTTP answer"
+    # A refused load is measured whether or not the index answered afterwards, so it is judged first, as in G4.
+    if rstatus != 200:
+        return False, "triton", f"rollback load answered {rstatus} and READY is {ready}"
     if ready is None:
         return False, "no-measurement", "the repository index returned no index, so the READY set was not observed"
-    if rstatus != 200 or ready != ["1"]:
+    if ready != ["1"]:
         return False, "triton", f"rollback load answered {rstatus} and READY is {ready}"
     if not all(r["versions"] == ["1"] and r["answered_by"] == "good" for r in kserve_after):
         return False, "triton", "an unversioned request after the rollback was not served by version 1"
@@ -386,6 +405,8 @@ def stream_fate(r, t_returned):
     A stream the stub was cancelled in ends cleanly but short, so only a complete answer from version 2 counts as one
     the unload let finish.
     """
+    if r["outcome"] == "malformed_stream":
+        return "unmeasured_malformed"
     if r["outcome"] == "interrupted" or (r["outcome"] == "complete" and r["answered_by"] != "bad"):
         return "cut"
     if r["end"] <= t_returned:
@@ -421,6 +442,10 @@ def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatu
     if missed:
         return False, "no-measurement", (f"streams {missed} were not on version 2 with work left for {overlap_s} s "
                                          "past the rollback call")
+    # A stream whose data could not be read has no fate to record, and it is not Triton's failure to end it either.
+    malformed = [i for i, r in enumerate(streams) if r["outcome"] == "malformed_stream"]
+    if malformed:
+        return False, "no-measurement", f"streams {malformed} sent data that is not a generate chunk"
     slow = [i for i, r in enumerate(streams) if r["end"] - r["sent"] > timeout_s]
     ended = [i for i, r in enumerate(streams) if r["outcome"] not in ("complete", "interrupted")]
     if slow or ended:

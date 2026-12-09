@@ -44,6 +44,13 @@ class SlowReleaseArm:
         return True, {}
 
 
+class SlowRollbackArm(SlowReleaseArm):
+    def rollback(self):
+        self.rollback_called = time.time()
+        time.sleep(8.0)
+        return {"status": 200}
+
+
 class RollbackTime(unittest.TestCase):
     def trial(self, worker_delay_s=0.0, late_worker="rollback", arm=None, **over):
         """Runs a trial whose release takes 3 s, so the detector fires about a second before the release answers."""
@@ -116,6 +123,14 @@ class RollbackTime(unittest.TestCase):
             with open(os.path.join(self.out, name)) as f:
                 self.assertIn("trailer", f.read().splitlines()[-1])
 
+    def test_a_rollback_gets_what_is_left_of_its_budget_not_a_second_one(self):
+        arm, trial = self.trial(arm=SlowRollbackArm(0.5), max_after_rb_s=2.0)
+        self.assertIn("rollback was still running", trial["unresolved"])
+        self.assertNotIn("ack", trial["rollback"])
+        # The observation loop wakes once a second, so it stops between 2 and 3 s after t_rb; a second budget would
+        # hold the traffic running to at least 4 s.
+        self.assertLess(trial["t_stop"] - trial["t_rb"], 3.5)
+
 
 class SamplerStop(unittest.TestCase):
     def test_a_sample_that_outlives_stop_is_not_written_after_it(self):
@@ -132,23 +147,6 @@ class SamplerStop(unittest.TestCase):
         count, written = sampler.count, out.getvalue()
         time.sleep(1.5)
         self.assertEqual((sampler.count, out.getvalue()), (count, written))
-
-
-class SlowRollbackArm(SlowReleaseArm):
-    def rollback(self):
-        self.rollback_called = time.time()
-        time.sleep(8.0)
-        return {"status": 200}
-
-
-class RollbackBudget(RollbackTime):
-    def test_a_rollback_gets_what_is_left_of_its_budget_not_a_second_one(self):
-        arm, trial = self.trial(arm=SlowRollbackArm(0.5), max_after_rb_s=2.0)
-        self.assertIn("rollback was still running", trial["unresolved"])
-        self.assertNotIn("ack", trial["rollback"])
-        # The observation loop wakes once a second, so it stops between 2 and 3 s after t_rb; a second budget would
-        # hold the traffic running to at least 4 s.
-        self.assertLess(trial["t_stop"] - trial["t_rb"], 3.5)
 
 
 class SustainedRecheck(unittest.TestCase):
