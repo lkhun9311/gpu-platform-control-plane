@@ -197,6 +197,24 @@ def main():
 
     write("2026-11-23-a10g-capacity/charts/pilot-ttft-p99.svg", capacity())
 
+    # hack/prefix-route/2026-12-08-gpu-case/gpu-case/routing-verdict.txt, the arm table at its end.
+    blocks = [("shared-941", 0.5589, 0.8201), ("shared-942", 0.5310, 0.8191)]
+    columns("2026-12-08-prefix-routing-gpu/charts/hit-ratio.svg",
+            "Engine prefix-cache hit ratio, LeastQueue and PrefixAffinity",
+            "EKS, two A10G vLLM replicas, one run per cell. shared-941: 0.5589 against 0.8201; shared-942: 0.5310 against 0.8191.",
+            [(blk, [(lq, "before", f"{lq:.4f}"), (pa, AFTER, f"{pa:.4f}")]) for blk, lq, pa in blocks],
+            1.0, [0, 0.25, 0.5, 0.75, 1.0], "hit ratio",
+            [("before", "LeastQueue"), (AFTER, "PrefixAffinity")], width=600, fmt=lambda v: f"{v:.2f}")
+
+    # Same file: TTFT p99 with each prefix group's first request, a compulsory miss, left out.
+    blocks = [("shared-941", 2012.6, 749.7), ("shared-942", 1996.2, 1114.3)]
+    columns("2026-12-08-prefix-routing-gpu/charts/ttft-p99-warm.svg",
+            "TTFT p99 without compulsory misses",
+            "Same run. shared-941: 2,012.6 ms against 749.7 ms; shared-942: 1,996.2 ms against 1,114.3 ms.",
+            [(blk, [(lq, "before", f"{lq:,.1f}"), (pa, AFTER, f"{pa:,.1f}")]) for blk, lq, pa in blocks],
+            2400, [0, 500, 1000, 1500, 2000], "TTFT p99 (ms)",
+            [("before", "LeastQueue"), (AFTER, "PrefixAffinity")], width=600)
+
 
 def ratio_strip(blocks):
     # Axis 0 to 1; the limit is the registered 0.85.

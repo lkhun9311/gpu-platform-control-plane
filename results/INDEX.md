@@ -19,7 +19,7 @@ Where it ran:
 - **kind**: a local Kubernetes-in-Docker cluster, with a CPU stub or simulated GPUs; no real GPU.
 
 Dates are the run's date as its record gives it; "by" marks a record that gives none, dated by the commit that added it.
-The six strongest results have their own page with a chart, and the end-to-end control plane run has a page without one: see [the list at the end](#result-pages).
+The seven strongest results have their own page with a chart, and the end-to-end control plane run has a page without one: see [the list at the end](#result-pages).
 
 | Date | Question | Key number, and its condition | Verdict | Where | Links |
 |---|---|---|---|---|---|
@@ -80,6 +80,7 @@ The six strongest results have their own page with a chart, and the end-to-end c
 | 2026-12-05 | With an inference-extension gateway and the llm-d EPP behind the Go gateway, does every request reach the endpoint the EPP chose? | 485 of 485 replayed requests in each of the Go gateway, llm-d standalone and Istio arms; identical streams per request across arms (content hash and frame count); fail-closed with the EPP stopped: no request reached an engine; a caller-set destination header was honoured 0 times | Passed; fail-open recovery not measured under the corrected criterion; no GPU, KV-locality or speed claim | kind, CPU stub | [summary](../docs/superpowers/specs/2026-12-05-gie-epp-arms-design.md#results-2026-12-05), [raw record](../hack/gie-epp/runs/20261205T050253Z/verdict-rescored.txt), [raw record](../hack/gie-epp/runs/20261205T060757Z/verdict-rescored.txt) |
 | 2026-12-06 | Do the control API, gateway, operator and usage ledger work together, per request, and what happens when the engine dies mid-stream? | 65 of 65 requests with one row in each ledger and equal tokens; revoke to first 401 p99 28.3 and 25.3 ms (n=100 each); a killed stream reached the client with no `[DONE]` and no error event, recorded `cut_short` with 0 tokens; two runs | PASS, both runs | kind, CPU stub | [page](2026-12-06-e2e-control-plane/README.md), [raw record](../hack/e2e-kind/runs/20261206T051502Z/verdict.json), [raw record](../hack/e2e-kind/runs/20261206T051725Z/verdict.json) |
 | 2026-12-06 | Prefix routing against least queue, replicated on fresh cards; Triton against vLLM; Open WebUI through the gateway | Hit ratio 0.8201 against 0.5576 (`shared-941`) and 0.8191 against 0.5310 (`shared-942`); TTFT p99 without compulsory misses 1005.3 against 2015.7 ms and 1115.0 against 1840.9 ms; Open WebUI 23 of 23 checks; Triton stopped before any number, vLLM exiting on a `VLLM_PORT` its own Service injected; at most about $10 | **Incomplete**: P1 to P4 held, but one cell fails the sample gap rule through a sampler defect; Triton **failed** | EKS + 2x A10G (Spot) | [raw record](../hack/prefix-route/2026-12-06-gpu-case/README.md), [summary](../hack/prefix-route/2026-12-04-gpu-case/README.md#8-2026-12-06-the-run) |
+| 2026-12-08 | The same routing case rerun, with the sampler fixed; Open WebUI through the gateway | Hit ratio 0.8201 against 0.5589 (`shared-941`) and 0.8191 against 0.5310 (`shared-942`); TTFT p99 without compulsory misses 749.7 against 2,012.6 ms and 1,114.3 against 1,996.2 ms; full p99 not lower in `shared-942` (3,165.0 against 3,142.6 ms), as registered; 1,934 of 1,934 requests HTTP 200; Open WebUI 23 of 23 checks; one run per cell, not preregistered as a rerun; about $3.2 or less, NAT data not estimated | P1, P2 and P4 **held** in both blocks and P3 in `shared-942`; the Triton phase stopped and is reported apart | EKS + 2x A10G (Spot) | [page](2026-12-08-prefix-routing-gpu/README.md), [raw record](../hack/prefix-route/2026-12-08-gpu-case/README.md) |
 
 Release verification is dated by its pull request's merge (#677, 2026-11-23).
 The usage-ledger capture predates the ledger's schema version 2 ([docs/05](../docs/05_LLM_SERVING_GATEWAY.md#usage-ledger)).
@@ -96,5 +97,6 @@ Nothing here has served production traffic or run in a high-availability setup.
 | [One shared rate limit across gateway replicas](2026-11-22-gateway-shared-ratelimit/README.md) | kind |
 | [Capacity, overload and recovery on one A10G](2026-11-23-a10g-capacity/README.md) | A10G |
 | [Control API, gateway, operator and ledger, per request](2026-12-06-e2e-control-plane/README.md) (no chart) | kind, CPU stub |
+| [Prefix-aware routing on two A10Gs](2026-12-08-prefix-routing-gpu/README.md) | EKS + 2x A10G |
 
 The charts on those pages are drawn by [make_charts.py](make_charts.py) from the values in its comments; run `python3 results/make_charts.py` from the repository root to redraw them.
