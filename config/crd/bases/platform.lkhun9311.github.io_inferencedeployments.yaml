@@ -279,7 +279,7 @@ spec:
                   Absent is Controller, which writes spec.replicas on every reconcile and so undoes any autoscaler.
                   External leaves spec.replicas to an autoscaler, which may patch the Deployment as an AIBrix PodAutoscaler does or use its scale subresource as an HPA does.
                   Turning External back to Controller sets the Deployment to spec.replicas on the next reconcile, whatever the autoscaler had chosen.
-                  External refuses HoldCap and PrefixAffinity, which are correct only on one engine and so cannot let a writer outside this spec add a second.
+                  External refuses HoldCap, PrefixAffinity and PendingPrefill, which are correct only on one engine and so cannot let a writer outside this spec add a second.
                 enum:
                 - Controller
                 - External
@@ -292,15 +292,18 @@ spec:
                 properties:
                   policy:
                     description: |-
-                      policy is RoundRobin, LeastQueue or PrefixAffinity.
+                      policy is RoundRobin, LeastQueue, PrefixAffinity or PendingPrefill.
                       LeastQueue picks the deployment with the fewest requests the gateway has outstanding on it.
                       PrefixAffinity picks the deployment the gateway last sent the longest run of this prompt's leading text to, an approximation of the engine's prefix cache, and falls back to LeastQueue when that deployment is busier by more than the matched prefix would save.
                       None of them was measured before docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md registered a study of all three.
-                      PrefixAffinity requires replicas at most 1, because the Service behind a deployment picks among its engines and the prefix lands on only one.
+                      PendingPrefill uses PrefixAffinity's index but reads load as the estimated uncached prompt tokens the gateway has sent each deployment and not yet seen first content for, so an unmatched prompt goes where the least prefill is waiting and a match is left once the prefill waiting ahead of it exceeds the tokens the match saves.
+                      It is opt-in and unmeasured.
+                      PrefixAffinity and PendingPrefill require replicas at most 1, because the Service behind a deployment picks among its engines and the prefix lands on only one.
                     enum:
                     - RoundRobin
                     - LeastQueue
                     - PrefixAffinity
+                    - PendingPrefill
                     type: string
                 required:
                 - policy
@@ -349,6 +352,19 @@ spec:
                 requires one engine, and the autoscaler may add a second'
               rule: '!has(self.autoscaling) || !has(self.routing) || self.routing.policy
                 != ''PrefixAffinity'''
+            - message: 'routing.policy PendingPrefill requires replicas at most 1:
+                it routes by the same prefix index as PrefixAffinity, so the prefix
+                the gateway remembers is cached on only one engine'
+              rule: '!has(self.routing) || self.routing.policy != ''PendingPrefill''
+                || self.replicas <= 1'
+            - message: 'replicasOwner External refuses routing.policy PendingPrefill:
+                PendingPrefill requires one engine, and an autoscaler may add a second'
+              rule: '!has(self.replicasOwner) || self.replicasOwner != ''External''
+                || !has(self.routing) || self.routing.policy != ''PendingPrefill'''
+            - message: 'autoscaling refuses routing.policy PendingPrefill: PendingPrefill
+                requires one engine, and the autoscaler may add a second'
+              rule: '!has(self.autoscaling) || !has(self.routing) || self.routing.policy
+                != ''PendingPrefill'''
             - message: 'spec.engine requires gpuCount 1: its only profile is one engine
                 on one A10G'
               rule: '!has(self.engine) || self.gpuCount == 1'
