@@ -18,7 +18,7 @@ import (
 // These specs run the gateway in front of engines that stop at the moment that matters and read the router there.
 var _ = Describe("PendingPrefill's charge through the whole pipeline", func() {
 	const policy = platformv1.RoutingPolicyPendingPrefill
-	// The prompt is 80 characters, so with its role and separators 86, which is 10 chunks of 8: 20 estimated tokens.
+	// The prompt is 80 characters, ceil(80 / 4) = 20 estimated input tokens, and no backend holds any of it.
 	const charge = 20
 	body := `{"model":"` + testModel + `","messages":[{"role":"user","content":"` + strings.Repeat("p", 80) + `"}],"stream":true}`
 	content := []byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n")

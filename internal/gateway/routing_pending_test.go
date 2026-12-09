@@ -20,15 +20,24 @@ func studyPrompt(group, request int) string {
 	return head + strings.Repeat("s", 40000-len(head)) + own + strings.Repeat("o", 1000-len(own))
 }
 
-// coldTokens is one unmatched study prompt's charge at the default configuration: 160 chunks of 64 estimated tokens.
-const coldTokens = 160 * 64
+const (
+	// studyInput is a study prompt's RequestMeta.EstInputTokens, ceil(41,000 / 4), and so the charge of one cold
+	// study prompt.
+	studyInput = (41000 + 3) / 4
+	// groupTokens is the 156 chunks a study prompt shares with its group, at 64 estimated tokens each.
+	groupTokens = 156 * 64
+	// wholeTokens is all 160 chunks of a study prompt.
+	wholeTokens = 160 * 64
+)
 
 // routingState is the load a decision sees, injected rather than built so each case states exactly what the
 // 2026-12-08 rows say was in flight.
 type routingState struct {
 	outstanding, pending map[string]int
-	// heldOn records the prompt's group, under another request, on this backend first, so it matches there.
+	// heldOn records the prompt's group, under another request, on this backend first, so 156 chunks match there.
 	heldOn string
+	// heldWhole records the arriving prompt itself on this backend first, so all 160 chunks match there.
+	heldWhole string
 	// tieTurn is the tie rotation's position, which decides LeastQueue's and PrefixAffinity's ties.
 	tieTurn uint64
 }
@@ -38,6 +47,9 @@ func (s routingState) router(t *testing.T, refs []*BackendRef) *router {
 	r := newRouter(DefaultRoutingConfig())
 	if s.heldOn != "" {
 		r.index.record("ns/"+s.heldOn, prefixChain("t", "m", studyPrompt(1, 0), r.cfg.ChunkChars, r.cfg.MaxChunks))
+	}
+	if s.heldWhole != "" {
+		r.index.record("ns/"+s.heldWhole, prefixChain("t", "m", studyPrompt(1, 99), r.cfg.ChunkChars, r.cfg.MaxChunks))
 	}
 	for k, v := range s.outstanding {
 		r.outstanding["ns/"+k] = v
@@ -63,14 +75,15 @@ type policyWant struct{ backend, reason string }
 // policies on the same state.
 // LeastQueue and PrefixAffinity are given the pending prefill too, and must decide exactly as the run's rows say they
 // did, because they never read it.
-// Mutations that turn this red: place an unmatched prompt by outstanding requests alone, compare outstanding rather
-// than pending in the escape, use >= for the escape's bound, or let PrefixAffinity read pending.
+// Mutations that turn this red: place an unmatched prompt by outstanding requests alone, cost a backend as though it
+// held none of the prompt, break an exact cost tie by anything before the longer match, or let PrefixAffinity read
+// pending.
 func TestPendingPrefillDecisions(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		backends []string
 		state    routingState
-		// prompt is the group and request of the arriving prompt; group 1 is the one heldOn recorded.
+		// prompt is the group and request of the arriving prompt; group 1 is the one heldOn and heldWhole recorded.
 		group   int
 		pending policyWant
 		pa, lq  policyWant
@@ -81,47 +94,60 @@ func TestPendingPrefillDecisions(t *testing.T) {
 		name:     "request 13 goes where one cold prefill waits, not three",
 		backends: []string{"a", "b"},
 		state: routingState{outstanding: map[string]int{"a": 5, "b": 5},
-			pending: map[string]int{"a": coldTokens, "b": 3 * coldTokens}, tieTurn: 1},
+			pending: map[string]int{"a": studyInput, "b": 3 * studyInput}, tieTurn: 1},
 		group:   2,
 		pending: policyWant{"a", routePrefixNone},
 		pa:      policyWant{"b", routePrefixNone},
 		lq:      policyWant{"b", routeLeastQueue},
 	}, {
 		// shared-942 request 18: 156 of 160 chunks matched on b, load 4/3, two cold prefills pending on b and none on a.
-		// One request of queue gap is 512 tokens against 9,984 matched, so PrefixAffinity stayed; the two prefills are
-		// 20,480 estimated tokens against the same 9,984.
-		name:     "request 18 escapes two cold prefills",
+		// One request of queue gap is 512 tokens against 9,984 matched, so PrefixAffinity stayed.
+		// PendingPrefill costs b at 20,500 pending plus 266 uncached, and a at 0 plus the whole 10,250.
+		name:     "request 18 leaves two cold prefills",
 		backends: []string{"a", "b"},
 		state: routingState{outstanding: map[string]int{"a": 3, "b": 4},
-			pending: map[string]int{"b": 2 * coldTokens}, heldOn: "b"},
+			pending: map[string]int{"b": 2 * studyInput}, heldOn: "b"},
 		group:   1,
 		pending: policyWant{"a", routePrefixEscape},
 		pa:      policyWant{"b", routePrefixMatch},
 		lq:      policyWant{"a", routeLeastQueue},
 		matched: 156,
 	}, {
-		name:     "a match stays when the pending gap equals the matched tokens",
+		// The boundary: b costs 9,984 + 266 and a costs 10,250, an exact tie.
+		// b has more outstanding, so only the tie going to the longer match keeps it.
+		name:     "an exact cost tie goes to the longer match before fewer outstanding",
 		backends: []string{"a", "b"},
-		state:    routingState{pending: map[string]int{"b": 156 * 64}, heldOn: "b"},
+		state:    routingState{outstanding: map[string]int{"b": 3}, pending: map[string]int{"b": groupTokens}, heldOn: "b"},
 		group:    1,
 		pending:  policyWant{"b", routePrefixMatch},
 		pa:       policyWant{"b", routePrefixMatch},
 		lq:       policyWant{"a", routeLeastQueue},
 		matched:  156,
 	}, {
-		name:     "a match escapes one token past the matched tokens",
+		name:     "one token past the tie leaves the match",
 		backends: []string{"a", "b"},
-		state:    routingState{pending: map[string]int{"b": 156*64 + 1}, heldOn: "b"},
-		group:    1,
-		pending:  policyWant{"a", routePrefixEscape},
-		pa:       policyWant{"b", routePrefixMatch},
-		lq:       policyWant{"a", routeLeastQueue},
-		matched:  156,
+		state: routingState{outstanding: map[string]int{"b": 3}, pending: map[string]int{"b": groupTokens + 1},
+			heldOn: "b"},
+		group:   1,
+		pending: policyWant{"a", routePrefixEscape},
+		pa:      policyWant{"b", routePrefixMatch},
+		lq:      policyWant{"a", routeLeastQueue},
+		matched: 156,
 	}, {
-		// The gap is measured against the least pending of the others, so prefill waiting everywhere does not move it.
+		// a holds all 160 chunks with 300 pending, so it costs 310; b holds 156 with nothing pending, so it costs 266.
+		// Comparing a's pending with the matched tokens as though b held nothing kept the request on a.
+		name:     "a shorter match with less waiting beats the longest match",
+		backends: []string{"a", "b"},
+		state:    routingState{pending: map[string]int{"a": 300}, heldWhole: "a", heldOn: "b"},
+		group:    1,
+		pending:  policyWant{"b", routePrefixEscape},
+		pa:       policyWant{"a", routePrefixMatch},
+		lq:       policyWant{"a", routeLeastQueue},
+		matched:  160,
+	}, {
 		name:     "a match stays when every backend has as much waiting",
 		backends: []string{"a", "b"},
-		state:    routingState{pending: map[string]int{"a": 5 * coldTokens, "b": 5 * coldTokens}, heldOn: "b"},
+		state:    routingState{pending: map[string]int{"a": 5 * studyInput, "b": 5 * studyInput}, heldOn: "b"},
 		group:    1,
 		pending:  policyWant{"b", routePrefixMatch},
 		pa:       policyWant{"b", routePrefixMatch},
@@ -131,25 +157,25 @@ func TestPendingPrefillDecisions(t *testing.T) {
 		name:     "an unmatched prompt breaks a pending tie by outstanding requests",
 		backends: []string{"a", "b"},
 		state: routingState{outstanding: map[string]int{"a": 3, "b": 1},
-			pending: map[string]int{"a": coldTokens, "b": coldTokens}},
+			pending: map[string]int{"a": studyInput, "b": studyInput}},
 		group:   2,
 		pending: policyWant{"b", routePrefixNone},
 		pa:      policyWant{"b", routePrefixNone},
 		lq:      policyWant{"b", routeLeastQueue},
 	}, {
-		// An escape leaves the match for the backend with the least prefill waiting, not the first other one.
-		name:     "an escape goes to the least pending of three",
+		name:     "a match is left for the cheapest of three",
 		backends: []string{"a", "b", "c"},
-		state:    routingState{pending: map[string]int{"a": 4 * coldTokens, "b": 2 * coldTokens, "c": coldTokens}, heldOn: "a"},
-		group:    1,
-		pending:  policyWant{"c", routePrefixEscape},
-		pa:       policyWant{"a", routePrefixMatch},
-		lq:       policyWant{"a", routeLeastQueue},
-		matched:  156,
+		state: routingState{pending: map[string]int{"a": 4 * studyInput, "b": 2 * studyInput, "c": studyInput},
+			heldOn: "a"},
+		group:   1,
+		pending: policyWant{"c", routePrefixEscape},
+		pa:      policyWant{"a", routePrefixMatch},
+		lq:      policyWant{"a", routeLeastQueue},
+		matched: 156,
 	}, {
-		name:     "one backend never escapes",
+		name:     "one backend keeps its match",
 		backends: []string{"a"},
-		state:    routingState{pending: map[string]int{"a": 10 * coldTokens}, heldOn: "a"},
+		state:    routingState{pending: map[string]int{"a": 10 * studyInput}, heldOn: "a"},
 		group:    1,
 		pending:  policyWant{"a", routePrefixMatch},
 		pa:       policyWant{"a", routePrefixMatch},
@@ -168,7 +194,7 @@ func TestPendingPrefillDecisions(t *testing.T) {
 			} {
 				refs := refsOf(p.policy, tc.backends...)
 				r := tc.state.router(t, refs)
-				_, dec := r.route(refs, p.policy, "t", "m", prompt)
+				_, dec := r.route(refs, p.policy, "t", "m", studyInput, prompt)
 				if dec.backend.Name != p.want.backend || dec.reason != p.want.reason {
 					t.Errorf("%s chose %s for %s, want %s for %s", p.policy, dec.backend.Name, dec.reason, p.want.backend, p.want.reason)
 				}
@@ -195,11 +221,12 @@ func TestOldPoliciesIgnorePendingPrefill(t *testing.T) {
 			var went []string
 			for i := range 200 {
 				prompt := studyPrompt(rng.IntN(5), i)
-				_, d := r.route(refsOf(policy, "a", "b", "c"), policy, "t", "m", func() string { return prompt })
+				_, d := r.route(refsOf(policy, "a", "b", "c"), policy, "t", "m", studyInput, func() string { return prompt })
 				went = append(went, fmt.Sprintf("%s/%s/%d/%d/%d", d.backend.Name, d.reason, d.matched, d.load, d.least))
 				held = append(held, d)
 				if rng.IntN(3) == 0 {
 					j := rng.IntN(len(held))
+					held[j].move(refsOf(policy, "c")[0])
 					held[j].firstContent()
 					held[j].done()
 				}
@@ -212,7 +239,7 @@ func TestOldPoliciesIgnorePendingPrefill(t *testing.T) {
 			return went
 		}
 		clean := run(nil)
-		skewed := run(map[string]int{"ns/a": 50 * coldTokens, "ns/b": 7})
+		skewed := run(map[string]int{"ns/a": 50 * studyInput, "ns/b": 7})
 		for i := range clean {
 			if clean[i] != skewed[i] {
 				t.Fatalf("%s decision %d changed with prefill pending: %s, then %s", policy, i, clean[i], skewed[i])
@@ -221,12 +248,12 @@ func TestOldPoliciesIgnorePendingPrefill(t *testing.T) {
 	}
 }
 
-// A request's charge is released exactly once, by whichever of first content and the end comes first, and follows a
-// retry to the backend serving it.
+// A request's charge is released exactly once, by whichever of first content and the end comes first, and a retry
+// before first content recharges it on the backend serving it.
 // Cancellation, an upstream error and a stream with no content all end through done without first content; the
 // pipeline specs check that each really reaches done.
 // Mutations that turn this red: skip the pending release in done, release it again after first content, drop the
-// transfer in move, or move a charge after the request ended.
+// pending in move, or move a charge after the request ended.
 func TestPendingPrefillChargeReleasedOnce(t *testing.T) {
 	type step string
 	const (
@@ -236,7 +263,9 @@ func TestPendingPrefillChargeReleasedOnce(t *testing.T) {
 		toA   step = "move-a"
 	)
 	type want struct{ a, b int }
-	charge := coldTokens
+	// a holds the whole prompt once the request is recorded there, so a request moved back is charged only the 10
+	// tokens of input past the last whole chunk.
+	const back = studyInput - wholeTokens
 	for _, tc := range []struct {
 		name  string
 		steps []step
@@ -247,17 +276,18 @@ func TestPendingPrefillChargeReleasedOnce(t *testing.T) {
 		{"first content twice", []step{first, first, done}, []want{{0, 0}, {0, 0}, {0, 0}}},
 		{"cancelled, errored or ended without content", []step{done}, []want{{0, 0}}},
 		{"done twice", []step{done, done, first}, []want{{0, 0}, {0, 0}, {0, 0}}},
-		{"retried to b, then first content", []step{toB, first, done}, []want{{0, charge}, {0, 0}, {0, 0}}},
-		{"retried to b, then ended without content", []step{toB, done}, []want{{0, charge}, {0, 0}}},
-		{"retried to b and back", []step{toB, toA, done}, []want{{0, charge}, {charge, 0}, {0, 0}}},
+		{"retried to b, then first content", []step{toB, first, done}, []want{{0, studyInput}, {0, 0}, {0, 0}}},
+		{"retried to b, then ended without content", []step{toB, done}, []want{{0, studyInput}, {0, 0}}},
+		{"retried to b and back", []step{toB, toA, done}, []want{{0, studyInput}, {back, 0}, {0, 0}}},
 		{"moved after first content", []step{first, toB, done}, []want{{0, 0}, {0, 0}, {0, 0}}},
 		{"moved after the end", []step{done, toB}, []want{{0, 0}, {0, 0}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRouter(DefaultRoutingConfig())
 			refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
-			_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", func() string { return studyPrompt(1, 0) })
-			if d.backend.Name != "a" || d.charge != charge || r.pending["ns/a"] != charge {
+			_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput,
+				func() string { return studyPrompt(1, 0) })
+			if d.backend.Name != "a" || d.charge != studyInput || r.pending["ns/a"] != studyInput {
 				t.Fatalf("routed to %s with charge %d, pending %v", d.backend.Name, d.charge, r.pending)
 			}
 			for i, s := range tc.steps {
@@ -282,6 +312,28 @@ func TestPendingPrefillChargeReleasedOnce(t *testing.T) {
 	}
 }
 
+// A retry is charged what the fallback lacks, not what the first choice lacked: here b holds the group's prefix, so
+// a cold charge on a becomes 266 tokens on b.
+// Mutation that turns this red: carry the old charge to the fallback unchanged.
+func TestPendingPrefillRetryRechargesOnTheFallback(t *testing.T) {
+	s := routingState{pending: map[string]int{"b": 3 * studyInput}, heldOn: "b"}
+	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
+	r := s.router(t, refs)
+	_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	if d.backend.Name != "a" || d.charge != studyInput {
+		t.Fatalf("routed to %s with charge %d", d.backend.Name, d.charge)
+	}
+	d.move(refs[1])
+	if r.pending["ns/a"] != 0 || r.pending["ns/b"] != 3*studyInput+studyInput-groupTokens {
+		t.Fatalf("after the retry: pending %v", r.pending)
+	}
+	d.firstContent()
+	d.done()
+	if r.pending["ns/a"] != 0 || r.pending["ns/b"] != 3*studyInput {
+		t.Fatalf("after the end: pending %v", r.pending)
+	}
+}
+
 // Many requests in flight, each taking its own random path through first content, retries and the end, in a random
 // interleaving: the pending prefill on every backend always equals the charges the live requests still hold, never
 // goes negative, and is zero once every request ended.
@@ -293,6 +345,8 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 		r := newRouter(DefaultRoutingConfig())
 		type live struct {
 			d       routingDecision
+			chain   []uint64
+			input   int
 			on      string
 			holds   int
 			content bool
@@ -318,8 +372,10 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 				if rng.IntN(4) == 0 {
 					prompt = "short"
 				}
-				_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", func() string { return prompt })
-				reqs = append(reqs, &live{d: d, on: d.backend.Name, holds: d.charge})
+				input := (len(prompt) + 3) / 4
+				_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", input, func() string { return prompt })
+				reqs = append(reqs, &live{d: d, chain: prefixChain("t", "m", prompt, r.cfg.ChunkChars, r.cfg.MaxChunks),
+					input: input, on: d.backend.Name, holds: d.charge})
 				check("route")
 			default:
 				q := reqs[rng.IntN(len(reqs))]
@@ -329,11 +385,14 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 					q.holds, q.content = 0, true
 				case 2:
 					to := refs[rng.IntN(len(refs))]
-					q.d.move(to)
 					// A move after the end changes nothing, as the gateway never retries once the request is over.
-					if !q.ended {
+					if !q.ended && to.Name != q.on {
 						q.on = to.Name
+						if !q.content {
+							q.holds = r.uncached(to, q.chain, q.input)
+						}
 					}
+					q.d.move(to)
 				case 3, 4:
 					q.d.done()
 					q.holds, q.ended = 0, true
@@ -354,39 +413,40 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 	}
 }
 
-// The charge is what the chosen backend lacks, so a request escaping its match is charged its whole prompt.
-// Mutation that turns this red: charge the best match's complement instead of the chosen backend's.
+// The charge is the whole estimated input less what the chosen backend holds, so input the chain does not cover is
+// charged too: a prompt shorter than one chunk, and the part of a long prompt past MaxChunks.
+// The escape case shows the chosen backend, not the best match, sets what is subtracted.
+// Mutations that turn this red: charge from the chain's chunks instead of the input, or subtract the best match's
+// tokens instead of the chosen backend's.
 func TestPendingPrefillChargesWhatTheChosenBackendLacks(t *testing.T) {
-	s := routingState{pending: map[string]int{"b": 2 * coldTokens}, heldOn: "b"}
 	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
+	short := newRouter(DefaultRoutingConfig())
+	_, d := short.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", 50, func() string { return strings.Repeat("x", 200) })
+	if d.total != 0 || d.charge != 50 {
+		t.Fatalf("a 200-character prompt hashed to %d chunks was charged %d, want 50", d.total, d.charge)
+	}
+
+	capped := DefaultRoutingConfig()
+	capped.MaxChunks = 4
+	long := newRouter(capped)
+	long.index.record("ns/a", prefixChain("t", "m", studyPrompt(1, 99), capped.ChunkChars, capped.MaxChunks))
+	_, d = long.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	if d.backend.Name != "a" || d.matched != 4 || d.charge != studyInput-4*64 {
+		t.Fatalf("a long prompt matching its 4 hashed chunks on %s was charged %d, want %d", d.backend.Name, d.charge,
+			studyInput-4*64)
+	}
+
+	s := routingState{pending: map[string]int{"b": 2 * studyInput}, heldOn: "b"}
 	r := s.router(t, refs)
-	_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", func() string { return studyPrompt(1, 99) })
-	if d.reason != routePrefixEscape || d.charge != coldTokens {
-		t.Fatalf("an escape was charged %d for %s, want %d", d.charge, d.reason, coldTokens)
+	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	if d.reason != routePrefixEscape || d.charge != studyInput {
+		t.Fatalf("a request leaving its match was charged %d for %s, want %d", d.charge, d.reason, studyInput)
 	}
 	s.pending = nil
 	r = s.router(t, refs)
-	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", func() string { return studyPrompt(1, 99) })
-	if d.reason != routePrefixMatch || d.charge != 4*64 {
-		t.Fatalf("a match was charged %d for %s, want %d", d.charge, d.reason, 4*64)
-	}
-}
-
-// An escape never lands back on the match it is leaving.
-// At a chunk size that is not a multiple of four the token estimate rounds, and the matched backend's cost can tie the
-// least pending other's, so without the exclusion the tie could send an escape to the backend it escaped.
-// Mutation that turns this red: let leastPrefill consider the matched backend after an escape.
-func TestPendingPrefillEscapeLeavesTheMatch(t *testing.T) {
-	r := newRouter(RoutingConfig{ChunkChars: 6, CapacityChunks: 100, MaxBackends: 8, MaxChunks: 64, StepBudgetTokens: 512})
-	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
-	// Two chunks, the first held on a: one matched chunk is 6/4 = 1 token.
-	// a's cost is its 2 pending plus 1 for the unmatched chunk, and b's is 0 plus 3 for the whole prompt, a tie.
-	r.index.record("ns/a", prefixChain("t", "m", "aaaaaaxxxxxx", 6, 64))
-	r.pending["ns/a"] = 2
-	// The rotation would take a, the earlier backend, on a tie of cost and outstanding.
-	_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", func() string { return "aaaaaayyyyyy" })
-	if d.reason != routePrefixEscape || d.backend.Name != "b" {
-		t.Fatalf("an escape went to %s for %s", d.backend.Name, d.reason)
+	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	if d.reason != routePrefixMatch || d.charge != studyInput-groupTokens {
+		t.Fatalf("a match was charged %d for %s, want %d", d.charge, d.reason, studyInput-groupTokens)
 	}
 }
 
@@ -394,8 +454,8 @@ func TestPendingPrefillEscapeLeavesTheMatch(t *testing.T) {
 func TestPendingPrefillReported(t *testing.T) {
 	h := http.Header{}
 	routingDecision{policy: platformv1.RoutingPolicyPendingPrefill, backend: routeRef("a", ""), reason: routePrefixNone,
-		total: 160, pending: 30720, leastPending: 10240, charge: 10240}.setHeaders(h)
-	if h.Get(HeaderRoutingPending) != "30720/10240/10240" || h.Get(HeaderRoutingMatch) != "0/160" {
+		total: 160, pending: 30750, leastPending: 10250, charge: 10250}.setHeaders(h)
+	if h.Get(HeaderRoutingPending) != "30750/10250/10250" || h.Get(HeaderRoutingMatch) != "0/160" {
 		t.Fatalf("headers %v", h)
 	}
 	for _, p := range []string{platformv1.RoutingPolicyPrefixAffinity, platformv1.RoutingPolicyLeastQueue} {
@@ -407,7 +467,7 @@ func TestPendingPrefillReported(t *testing.T) {
 	}
 	r := newRouter(DefaultRoutingConfig())
 	_, d := r.route(refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b"), platformv1.RoutingPolicyPendingPrefill, "t", "m",
-		func() string { return studyPrompt(3, 0) })
+		studyInput, func() string { return studyPrompt(3, 0) })
 	d.done()
 	families, err := metrics.Registry.Gather()
 	if err != nil {

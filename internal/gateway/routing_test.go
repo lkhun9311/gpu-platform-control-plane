@@ -58,9 +58,9 @@ func TestPrefixChainIsTenantScoped(t *testing.T) {
 	}
 	r := testRouter()
 	refs := twoRefs(platformv1.RoutingPolicyPrefixAffinity)
-	got, dec := r.route(refs, platformv1.RoutingPolicyPrefixAffinity, "tenant-a", "m", func() string { return "aaaabbbbcccc" })
+	got, dec := r.route(refs, platformv1.RoutingPolicyPrefixAffinity, "tenant-a", "m", 0, func() string { return "aaaabbbbcccc" })
 	dec.done()
-	_, dec2 := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "tenant-b", "m",
+	_, dec2 := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "tenant-b", "m", 0,
 		func() string { return "aaaabbbbcccc" })
 	dec2.done()
 	if dec2.reason != routePrefixNone || dec2.matched != 0 {
@@ -93,7 +93,7 @@ func TestRoundRobinAlternates(t *testing.T) {
 	r := testRouter()
 	var seen []string
 	for range 4 {
-		got, dec := r.route(twoRefs(platformv1.RoutingPolicyRoundRobin), platformv1.RoutingPolicyRoundRobin, "t", "m", nil)
+		got, dec := r.route(twoRefs(platformv1.RoutingPolicyRoundRobin), platformv1.RoutingPolicyRoundRobin, "t", "m", 0, nil)
 		dec.done()
 		if len(got) != 2 {
 			t.Fatalf("the fallback was dropped: %d targets", len(got))
@@ -109,14 +109,14 @@ func TestRoundRobinAlternates(t *testing.T) {
 // Mutation that turns this red: never call done, or count on the wrong backend.
 func TestLeastQueueFollowsOutstanding(t *testing.T) {
 	r := testRouter()
-	_, d1 := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", nil)
-	got, d2 := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", nil)
+	_, d1 := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", 0, nil)
+	got, d2 := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", 0, nil)
 	if d1.backend.Name != "a" || got[0].Name != "b" {
 		t.Fatalf("least queue chose %s then %s", d1.backend.Name, got[0].Name)
 	}
 	d1.done()
 	d1.done() // a second call must not release twice
-	got, d3 := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", nil)
+	got, d3 := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", 0, nil)
 	if got[0].Name != "a" || r.outstanding["ns/a"] != 1 || r.outstanding["ns/b"] != 1 {
 		t.Fatalf("after a finished: chose %s, outstanding %v", got[0].Name, r.outstanding)
 	}
@@ -131,11 +131,11 @@ func TestTiesRotate(t *testing.T) {
 	r := testRouter()
 	var lq, pa []string
 	for i := range 4 {
-		_, d := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", nil)
+		_, d := r.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", 0, nil)
 		d.done()
 		lq = append(lq, d.backend.Name)
 		prompt := strings.Repeat(string(rune('a'+i)), 64)
-		_, d = r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m2",
+		_, d = r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m2", 0,
 			func() string { return prompt })
 		d.done()
 		pa = append(pa, d.backend.Name)
@@ -152,20 +152,20 @@ func TestPrefixAffinityMatchesAndEscapes(t *testing.T) {
 	r := testRouter()
 	prompt := func() string { return strings.Repeat("s", 400) + "tail" }
 	refs := func() []*BackendRef { return twoRefs(platformv1.RoutingPolicyPrefixAffinity) }
-	_, first := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	_, first := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	if first.reason != routePrefixNone || first.backend.Name != "a" {
 		t.Fatalf("a cold prompt went %s for %s", first.backend.Name, first.reason)
 	}
 	// 64 chunks of 4 characters is 256 characters, 64 estimated tokens, so any queue gap at all outweighs it at a
 	// 512-token step budget: the first request is still outstanding on a, and b is empty.
-	_, second := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	_, second := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	if second.reason != routePrefixEscape || second.backend.Name != "b" || second.matched != 64 {
 		t.Fatalf("a busy match went %s for %s with %d matched", second.backend.Name, second.reason, second.matched)
 	}
 	first.done()
 	second.done()
 	// Both idle now, and both hold the prompt; the earlier backend wins the tie.
-	_, third := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	_, third := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	if third.reason != routePrefixMatch || third.matched != 64 {
 		t.Fatalf("an idle match went %s for %s with %d matched", third.backend.Name, third.reason, third.matched)
 	}
@@ -180,13 +180,13 @@ func TestPrefixAffinityToleratesAGapUpToTheMatch(t *testing.T) {
 	refs := func() []*BackendRef { return twoRefs(platformv1.RoutingPolicyPrefixAffinity) }
 	var held []routingDecision
 	for i := range 9 {
-		_, d := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+		_, d := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 		held = append(held, d)
 		if d.backend.Name != "a" {
 			t.Fatalf("request %d escaped at a gap of %d", i, i)
 		}
 	}
-	_, d := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	_, d := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	if d.reason != routePrefixEscape {
 		t.Fatalf("a gap of 9 kept the match: %s", d.reason)
 	}
@@ -277,7 +277,7 @@ func TestDecisionHeaders(t *testing.T) {
 // Mutation that turns this red: rename any of the four.
 func TestRoutingMetricNames(t *testing.T) {
 	r := testRouter()
-	_, d := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m",
+	_, d := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0,
 		func() string { return strings.Repeat("n", 64) })
 	d.done()
 	families, err := metrics.Registry.Gather()

@@ -759,7 +759,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// attempt cap all see the backend the request will actually be sent to first. routingPolicyFor returns none when
 	// any candidate is HoldCap, so the HoldCap step below is unchanged wherever it can matter.
 	st = rs.stage(stageRouting)
-	targets, routed := s.route(w, targets, tenant, meta.Model, body)
+	targets, routed := s.route(w, targets, tenant, meta.Model, meta.EstInputTokens, body)
 	// Released on every way out, refused requests included: an outstanding count that a refusal left raised would
 	// steer every later request away from a backend that is doing nothing.
 	defer routed.done()
@@ -1006,13 +1006,13 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 // It returns the candidates with the chosen backend first, and the decision, whose done releases the request's
 // outstanding count, whose move follows it to a fallback, and whose firstContent releases its pending prefill; with no
 // policy the candidates come back as they were and all three do nothing.
-func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string,
+func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
 	policy := routingPolicyFor(targets)
 	if policy == "" {
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
-	ordered, dec := s.routerFor().route(targets, policy, tenant, model, func() string {
+	ordered, dec := s.routerFor().route(targets, policy, tenant, model, input, func() string {
 		rc, err := body()
 		if err != nil {
 			return ""

@@ -17,6 +17,9 @@ import (
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 )
 
+// maxLoadMismatches is how many decisions per cell may read another X-Routing-Load than the one recorded.
+const maxLoadMismatches = 2
+
 // studyDir is the 2026-12-08 prefix routing run's committed evidence.
 var studyDir = filepath.Join("..", "..", "hack", "prefix-route", "2026-12-08-gpu-case", "prefix-route-study")
 
@@ -60,7 +63,7 @@ func TestPendingPrefillCounterfactual(t *testing.T) {
 			if load := loadOf(d, backends); load == d.row.RoutingLoad {
 				loadSame++
 			}
-			_, best, own := x.Choices(arm, d.chain, d.outstanding, d.pending)
+			_, best, own := x.Choices(arm, d.chain, d.row.EstInputTokens, d.outstanding, d.pending)
 			if arm == platformv1.RoutingPolicyPrefixAffinity {
 				matchSeen++
 				if fmt.Sprintf("%d/%d", best, len(d.chain)) == d.row.RoutingMatch {
@@ -72,8 +75,11 @@ func TestPendingPrefillCounterfactual(t *testing.T) {
 				ownTied++
 			case len(own) == 1 && own[0] == d.row.RoutedBackend:
 				ownSame++
+			default:
+				t.Errorf("%s request %d: the arm's own policy chooses %v on the reconstructed state, and the arm chose %s",
+					cell, d.row.Index, own, d.row.RoutedBackend)
 			}
-			pReason, _, picks := x.Choices(platformv1.RoutingPolicyPendingPrefill, d.chain, d.outstanding, d.pending)
+			pReason, _, picks := x.Choices(platformv1.RoutingPolicyPendingPrefill, d.chain, d.row.EstInputTokens, d.outstanding, d.pending)
 			switch {
 			case !slices.Contains(picks, d.row.RoutedBackend):
 				changed++
@@ -90,6 +96,15 @@ func TestPendingPrefillCounterfactual(t *testing.T) {
 		t.Logf("%s reconstruction: X-Routing-Load reproduced %d/%d; the arm's own policy reproduced its choice in %d "+
 			"and tied over it in %d of %d; PrefixAffinity's match reproduced %d/%d", cell, loadSame, n, ownSame, ownTied, n,
 			matchSame, matchSeen)
+		// The counts above are only a counterfactual of the run if the state they were read from is the run's.
+		// A load mismatch is allowed, at most two a cell as measured, because client stamps and the gateway's differ by
+		// the transport time, and a request ending inside that window is counted on the other side of the decision.
+		if n-loadSame > maxLoadMismatches {
+			t.Errorf("%s: X-Routing-Load reproduced %d of %d, more than %d mismatches", cell, loadSame, n, maxLoadMismatches)
+		}
+		if matchSame != matchSeen {
+			t.Errorf("%s: PrefixAffinity's match reproduced %d of %d", cell, matchSame, matchSeen)
+		}
 	}
 
 	// The two decisions the change was written for, read from the rows rather than from the description of them.
@@ -102,7 +117,7 @@ func TestPendingPrefillCounterfactual(t *testing.T) {
 		d := decisions[i]
 		x := gateway.NewReplayRouter(backends...)
 		replayIndex(x, decisions, d)
-		reason, best, picks := x.Choices(platformv1.RoutingPolicyPendingPrefill, d.chain, d.outstanding, d.pending)
+		reason, best, picks := x.Choices(platformv1.RoutingPolicyPendingPrefill, d.chain, d.row.EstInputTokens, d.outstanding, d.pending)
 		t.Logf("shared-942-PrefixAffinity request %d: the arm chose %s for %s at load %s, match %s; reconstructed "+
 			"outstanding %v, pending %v; PendingPrefill chooses %v for %s with %d matched", tc.index, d.row.RoutedBackend,
 			d.row.RoutingReason, d.row.RoutingLoad, d.row.RoutingMatch, d.outstanding, d.pending, picks, reason, best)
@@ -177,7 +192,7 @@ func reconstruct(t *testing.T, cell string) ([]replayDecision, []string) {
 		}
 		chains[i] = x.Chain(r.Tenant, "m", body)
 		// What PendingPrefill would have charged this request on the backend the arm sent it to.
-		charges[i] = x.Charge(r.RoutedBackend, chains[i])
+		charges[i] = x.Charge(r.RoutedBackend, chains[i], r.EstInputTokens)
 		x.Record(r.RoutedBackend, chains[i])
 		d := replayDecision{row: r, chain: chains[i], outstanding: map[string]int{}, pending: map[string]int{}}
 		for _, b := range backends {

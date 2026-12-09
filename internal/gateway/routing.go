@@ -187,7 +187,10 @@ func routingPolicyFor(targets []*BackendRef) string {
 //
 // prompt is read only under PrefixAffinity and PendingPrefill, so the other policies never decode the body a second
 // time.
-func (r *router) route(targets []*BackendRef, policy, tenant, model string, prompt func() string) ([]*BackendRef, routingDecision) {
+// input is the request's estimated input tokens, RequestMeta.EstInputTokens, which only PendingPrefill reads: the
+// chain stops at the last whole chunk and at MaxChunks, and the engine still computes the bytes past either.
+func (r *router) route(targets []*BackendRef, policy, tenant, model string, input int,
+	prompt func() string) ([]*BackendRef, routingDecision) {
 	dec := routingDecision{policy: policy}
 	var chain []uint64
 	if policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill {
@@ -211,12 +214,10 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 		dec.total = len(chain)
 		r.recordPrefix(targets[pick], chain)
 	case platformv1.RoutingPolicyPendingPrefill:
-		var onPick int
-		pick, dec.reason, dec.matched, onPick = r.pendingPick(targets, model, chain)
+		pick, dec.reason, dec.matched = r.pendingPick(targets, model, chain, input)
 		dec.total = len(chain)
-		// The charge is what the chosen engine is expected to compute, so it is the chunks that backend does not hold,
-		// which after an escape is not the best match's complement.
-		charge = r.chunkTokens(len(chain) - onPick)
+		// Charged before recording, because the charge is what the chosen engine does not yet hold.
+		charge = r.uncached(targets[pick], chain, input)
 		r.recordPrefix(targets[pick], chain)
 	}
 	chosen := targets[pick]
@@ -224,14 +225,15 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 	dec.load, dec.least = r.outstanding[key], r.minOutstanding(targets)
 	r.addOutstanding(chosen, 1)
 	if policy == platformv1.RoutingPolicyPendingPrefill {
-		dec.pending, dec.leastPending, dec.charge = r.pending[key], r.minPending(targets, -1), charge
+		dec.pending, dec.leastPending, dec.charge = r.pending[key], r.minPending(targets), charge
 		r.addPending(chosen, charge)
 	}
 	// The request is outstanding on whichever backend is serving it: the chosen one, or a fallback it moved to.
 	// Every closure takes the lock, and released keeps a move that races the end from counting a finished request.
 	// charged is the part of the charge still held, so whichever of first content and the end comes first releases
 	// it and the other finds nothing left; under every policy but PendingPrefill it starts at zero.
-	serving, released, charged := chosen, false, charge
+	// prefilled is set at first content, after which a move has no prefill left to carry.
+	serving, released, charged, prefilled := chosen, false, charge, false
 	var once sync.Once
 	dec.done = func() {
 		once.Do(func() {
@@ -246,6 +248,7 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 	dec.firstContent = func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		prefilled = true
 		r.addPending(serving, -charged)
 		charged = 0
 	}
@@ -259,6 +262,13 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 		r.addPending(serving, -charged)
 		serving = to
 		r.addOutstanding(serving, 1)
+		// The fallback computes whatever it does not hold, which is not what the first choice lacked, so the charge is
+		// recomputed there rather than carried.
+		// Zero is a real charge for a fully held prompt, so first content, not the amount, decides whether one is due.
+		charged = 0
+		if policy == platformv1.RoutingPolicyPendingPrefill && !prefilled {
+			charged = r.uncached(serving, chain, input)
+		}
 		r.addPending(serving, charged)
 	}
 	dec.backend = chosen
@@ -373,24 +383,29 @@ func (r *router) addPending(b *BackendRef, n int) {
 	routingPendingPrefill.WithLabelValues(b.Namespace, b.Name).Set(float64(r.pending[key]))
 }
 
-// minPending is the least pending prefill on any of the targets but the one at skip, which -1 skips none of.
-// With nothing left to compare it returns -1.
-func (r *router) minPending(targets []*BackendRef, skip int) int {
-	least := -1
-	for i, t := range targets {
-		if i == skip {
-			continue
-		}
-		if p := r.pending[routeKey(t)]; least < 0 || p < least {
-			least = p
-		}
+// minPending is the least pending prefill on any of the targets.
+func (r *router) minPending(targets []*BackendRef) int {
+	least := r.pending[routeKey(targets[0])]
+	for _, t := range targets[1:] {
+		least = min(least, r.pending[routeKey(t)])
 	}
 	return least
 }
 
-// pendingPick is PendingPrefill's choice: the longest indexed prefix, unless the prefill already waiting on that
-// backend outweighs what the match saves.
-// It returns the pick, the reason, the longest match in chunks, and the chunks the picked backend holds.
+// uncached is the tokens of a request b is expected to compute: its whole estimated input less the prefix b holds;
+// the caller holds the lock.
+//
+// The input, not the chain, is the base, because the chain stops at the last whole chunk and at MaxChunks, and the
+// engine computes the bytes past either.
+// The matched tokens come from the chain hashed over the role and content, which can run a token or two past the
+// input estimate, so the difference is floored at zero.
+func (r *router) uncached(b *BackendRef, chain []uint64, input int) int {
+	return max(0, input-r.chunkTokens(r.index.matched(routeKey(b), chain)))
+}
+
+// pendingPick is PendingPrefill's choice: the backend where this request's prefill would finish soonest by the
+// gateway's estimate, the prefill already pending there plus what this request would add there.
+// It returns the pick, the reason, and the longest match in chunks.
 //
 // The load it reads is pending prefill tokens, not requests.
 // PrefixAffinity's escape charges each extra outstanding request one engine step, which a request already decoding
@@ -400,75 +415,51 @@ func (r *router) minPending(targets []*BackendRef, skip int) int {
 // one went to the backend with three cold prefills waiting rather than the one with one, on a tie of outstanding
 // requests (hack/prefix-route/2026-12-08-gpu-case, shared-942 requests 18 and 13).
 //
-// The escape compares tokens with tokens: the pending prefill on the best match minus the least on any other
-// backend, against the matched tokens the match would save.
-// Placing the request on another backend costs it its matched tokens again, and the waiting prefill is what
-// it would sit behind.
-// Both sides are the gateway's characters-over-four estimate, so its bias is the same on each.
-func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64) (int, string, int, int) {
+// Every backend is costed with what it holds of the prompt, not only the longest match.
+// Comparing the best match against the others as though they held nothing kept a request behind 128 pending tokens
+// on a backend holding 10 of 10 chunks when another held 9 of them with nothing pending, 64 tokens of work.
+// An exact tie goes to the longer match, so the prefix stays where the next request of its group will look for it,
+// then to fewer outstanding requests, then in turn as leastLoaded takes ties.
+//
+// The reason says how the pick relates to the index: no backend held any of the prompt, the pick held the longest
+// match, or another backend held a longer one and the pick's lighter load outweighed it.
+// Both sides of every comparison are the gateway's characters-over-four estimate, so its bias is the same on each.
+func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64, input int) (int, string, int) {
 	held := make([]int, len(targets))
-	best, bestN := 0, -1
+	cost := make([]int, len(targets))
+	bestN := 0
 	for i, t := range targets {
 		held[i] = r.index.matched(routeKey(t), chain)
-		switch {
-		case held[i] > bestN:
-			best, bestN = i, held[i]
-		case held[i] == bestN && r.lighter(t, targets[best]):
-			best = i
-		}
+		cost[i] = r.pending[routeKey(t)] + r.uncached(t, chain, input)
+		bestN = max(bestN, held[i])
 	}
-	if bestN <= 0 {
-		pick := r.leastPrefill(targets, model, chain, held, -1)
-		return pick, routePrefixNone, 0, held[pick]
-	}
-	if others := r.minPending(targets, best); others >= 0 && r.pending[routeKey(targets[best])]-others > r.chunkTokens(bestN) {
-		pick := r.leastPrefill(targets, model, chain, held, best)
-		return pick, routePrefixEscape, bestN, held[pick]
-	}
-	return best, routePrefixMatch, bestN, bestN
-}
-
-// lighter orders two backends holding the same match: less pending prefill first, then fewer outstanding requests.
-func (r *router) lighter(a, b *BackendRef) bool {
-	pa, pb := r.pending[routeKey(a)], r.pending[routeKey(b)]
-	if pa != pb {
-		return pa < pb
-	}
-	return r.outstanding[routeKey(a)] < r.outstanding[routeKey(b)]
-}
-
-// leastPrefill is the index of the backend where this request's prefill would finish soonest by the gateway's
-// estimate: the prefill already pending there plus this request's own uncached tokens, ties broken by fewer
-// outstanding requests and then taken in turn as leastLoaded takes them.
-// skip excludes one backend, the match an escape is leaving, or none when it is -1.
-//
-// The own tokens differ per backend only through what each holds of the prompt, so for a prompt no backend holds
-// this is the least pending prefill.
-func (r *router) leastPrefill(targets []*BackendRef, model string, chain []uint64, held []int, skip int) int {
-	cost := func(i int) int { return r.pending[routeKey(targets[i])] + r.chunkTokens(len(chain)-held[i]) }
 	var tied []int
 	for i, t := range targets {
-		if i == skip {
-			continue
-		}
 		if len(tied) == 0 {
 			tied = append(tied, i)
 			continue
 		}
-		head := tied[0]
-		c, hc := cost(i), cost(head)
-		o, ho := r.outstanding[routeKey(t)], r.outstanding[routeKey(targets[head])]
+		h := tied[0]
+		o, ho := r.outstanding[routeKey(t)], r.outstanding[routeKey(targets[h])]
 		switch {
-		case c < hc || (c == hc && o < ho):
+		case cost[i] < cost[h],
+			cost[i] == cost[h] && held[i] > held[h],
+			cost[i] == cost[h] && held[i] == held[h] && o < ho:
 			tied = append(tied[:0], i)
-		case c == hc && o == ho:
+		case cost[i] == cost[h] && held[i] == held[h] && o == ho:
 			tied = append(tied, i)
 		}
 	}
 	key := "tie/" + targets[0].Namespace + "/" + model
 	pick := tied[r.next[key]%uint64(len(tied))]
 	r.next[key]++
-	return pick
+	switch {
+	case bestN == 0:
+		return pick, routePrefixNone, 0
+	case held[pick] < bestN:
+		return pick, routePrefixEscape, bestN
+	}
+	return pick, routePrefixMatch, bestN
 }
 
 // setHeaders reports the decision on the response.

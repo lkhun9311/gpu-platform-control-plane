@@ -36,16 +36,17 @@ func (x *ReplayRouter) Held(backend string, c ReplayChain) int { return x.r.inde
 // Record notes c as sent to backend, as a routing decision does.
 func (x *ReplayRouter) Record(backend string, c ReplayChain) { x.r.index.record(backend, c) }
 
-// Charge is PendingPrefill's charge for c placed on backend.
-func (x *ReplayRouter) Charge(backend string, c ReplayChain) int {
-	return x.r.chunkTokens(len(c) - x.Held(backend, c))
+// Charge is PendingPrefill's charge for a request of input estimated tokens and chain c placed on backend.
+func (x *ReplayRouter) Charge(backend string, c ReplayChain, input int) int {
+	ns, name, _ := strings.Cut(backend, "/")
+	return x.r.uncached(&BackendRef{Namespace: ns, Name: name}, c, input)
 }
 
 // Choices is every backend policy could choose for c on the given load, with its reason and longest match.
 //
 // The run's tie rotation positions and backend order are not in its rows, so every order of the backends and every
 // rotation position is tried, and a decision that depends on them comes back with more than one choice.
-func (x *ReplayRouter) Choices(policy string, c ReplayChain, outstanding, pending map[string]int) (string, int, []string) {
+func (x *ReplayRouter) Choices(policy string, c ReplayChain, input int, outstanding, pending map[string]int) (string, int, []string) {
 	r := x.r
 	r.outstanding, r.pending = maps.Clone(outstanding), maps.Clone(pending)
 	var reasons []string
@@ -67,7 +68,7 @@ func (x *ReplayRouter) Choices(policy string, c ReplayChain, outstanding, pendin
 			case platformv1.RoutingPolicyPrefixAffinity:
 				pick, reason, bestN = r.prefixPick(refs, "m", c)
 			case platformv1.RoutingPolicyPendingPrefill:
-				pick, reason, bestN, _ = r.pendingPick(refs, "m", c)
+				pick, reason, bestN = r.pendingPick(refs, "m", c, input)
 			default:
 				panic("no replay for policy " + policy)
 			}
