@@ -8,6 +8,7 @@ A record is ok only when the answer is HTTP 200, ends with [DONE], has content a
 chunk.
 
 It stops when --stop-file exists, and writes one JSON line per request to stdout, flushed as it goes.
+Its last line is {"end": true, "records": N}, written only on a clean stop.
 Usage: probe.py --url URL --key KEY --target-file F --stop-file F --interval-s N --timeout-s N
 """
 
@@ -71,6 +72,9 @@ def main():
             print(json.dumps(rec), flush=True)
             seq += 1
             time.sleep(max(a.interval_s - (time.monotonic() - start), 0))
+    # The last line says how many records came before it, so a file cut short, or a prober that died, cannot pass for
+    # a whole run: its records would still be numbered 0 to n-1, and only this line is missing.
+    print(json.dumps({"end": True, "records": seq}), flush=True)
     return 0
 
 

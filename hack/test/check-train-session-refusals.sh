@@ -263,6 +263,30 @@ session "release: the default type" "terraform variables for every apply and des
 session "release: g5.2xlarge is taken" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.2xlarge" \
   TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.2xlarge
 session "release: with TRAIN" "TRAIN=ddp with SERVE or STUDY would buy GPUs in two groups" STUDY=release TTL_MINUTES=252
+# The price gate reads SERVE_INSTANCE_TYPE, so a group named by hand would be bought unpriced (codex review of 1c69cc60).
+# Mutation that turns it red: drop the NODEGROUP check from the release study.
+session "release: a node group named by hand" "NODEGROUP=gpu would scale a group the price gate did not price" \
+  TRAIN= STUDY=release TTL_MINUTES=252 NODEGROUP=gpu
+# A rehearsal's settings must never reach a paid run, where they would be caught only after the card was used.
+# Mutation that turns it red: drop the rehearsal-settings check from the release study.
+session "release: a rehearsal's wait" "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG" \
+  TRAIN= STUDY=release TTL_MINUTES=252 WAIT_S=120
+session "release: a rehearsal flag" "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG" \
+  TRAIN= STUDY=release TTL_MINUTES=252 REHEARSAL=1
+# --- STUDY=release RELEASE_CARDS=2, the two-card surge --------------------------------------------------------------
+# Two cards come from the `gpu` group, sized for two, of the priced type and on Spot, or terraform plans another group.
+# Mutation that turns it red: leave the two-card terraform variables at the one card's.
+session "release: two cards" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2
+session "release: two cards of g5.2xlarge" "-var=gpu_node_instance_type=g5.2xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 SERVE_INSTANCE_TYPE=g5.2xlarge
+session "release: two cards one minute short" "SERVE=yes needs TTL_MINUTES of at least 252" \
+  TRAIN= STUDY=release TTL_MINUTES=251 RELEASE_CARDS=2
+session "release: three cards" "STUDY=release: RELEASE_CARDS must be 1 or 2, not '3'" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=3
+# Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
+session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
 session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" \
   TRAIN= STUDY=releases TTL_MINUTES=252
 

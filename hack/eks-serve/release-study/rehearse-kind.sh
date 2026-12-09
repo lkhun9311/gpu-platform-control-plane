@@ -3,13 +3,15 @@
 #
 #   CPUSET=16-31 hack/eks-serve/release-study/rehearse-kind.sh     # both runs, then delete the cluster
 #   RUNS=normal KEEP=1 hack/eks-serve/release-study/rehearse-kind.sh
+#   CARDS=2 CPUSET=16-31 hack/eks-serve/release-study/rehearse-kind.sh   # the two-card variant, on two stand-in cards
 #
 # What runs unchanged: the CRD with its image pin, the operator's own rendering of each release and its Recreate
 # rollout, the GPU ResourceQuota, the gateway and its routing, the client Pod, the prober, run.sh and the scorer.
 # What is substituted: the engine.
 # fake-vllm/ is tagged in every node's containerd under the pinned vLLM digest, so the kubelet runs it where the CRD
 # requires that digest; it takes the rendered arguments, and its readiness, crash and prefill time are configuration.
-# One kind worker is labelled as a g5.xlarge and the GPU simulator advertises one device on it.
+# One kind worker is labelled as a g5.xlarge and the GPU simulator advertises one device on it; with CARDS=2 both
+# workers are, so the two stand-in cards are two nodes of one device each, as the two g5.xlarge on EKS are.
 #
 # Two runs, each from a fresh evidence directory on the same cluster:
 #   normal   must score pass under --expect rehearsal;
@@ -30,9 +32,11 @@ TAG=relgpu
 VLLM_REF=docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
 KUEUE_VERSION=v0.18.3
 RUNS="${RUNS:-normal corrupt}"
+CARDS="${CARDS:-1}"
+[[ "$CARDS" == 1 || "$CARDS" == 2 ]] || { echo "CARDS must be 1 or 2, not '$CARDS'" >&2; exit 2; }
 # The never-ready candidate holds the whole wait, so a rehearsal shortens it; the paid run's is RELEASE_WAIT_S.
 WAIT_S="${WAIT_S:-120}"
-OUTROOT="$HERE/rehearsals/$(date -u +%Y%m%dT%H%M%SZ)"
+OUTROOT="$HERE/rehearsals/$(date -u +%Y%m%dT%H%M%SZ)-cards${CARDS:-1}"
 mkdir -p "$OUTROOT"
 LOG="$OUTROOT/rehearsal.log"
 
@@ -59,7 +63,7 @@ trap cleanup EXIT
 export PATH="$REPO/bin:$PATH"
 command -v kustomize >/dev/null || (cd "$REPO" && make kustomize >>"$LOG" 2>&1) || die "kustomize"
 cd "$REPO" || die "cd $REPO"
-log "commit $(git rev-parse HEAD), dirty files $(git status --porcelain | wc -l), runs: $RUNS, wait ${WAIT_S}s"
+log "commit $(git rev-parse HEAD), dirty files $(git status --porcelain | wc -l), runs: $RUNS, cards $CARDS, wait ${WAIT_S}s"
 log "images"
 make docker-build IMG=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 make docker-build-gateway GATEWAY_IMG=gateway:$TAG >>"$LOG" 2>&1 || die "gateway image"
@@ -104,9 +108,12 @@ k -n "$SYS" patch ds/gpu-simulator --type=json \
   -p '[{"op":"add","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]' >>"$LOG" 2>&1 || die "simulator pull policy"
 k -n "$SYS" set env ds/gpu-simulator FAKE_GPU_COUNT=1 >>"$LOG" 2>&1 || die "simulator count"
 k -n "$SYS" rollout status ds/gpu-simulator --timeout=180s >>"$LOG" 2>&1 || die "simulator rollout"
-# The rendered affinity asks for a one-A10G g5 node marked for GPU work; one worker is labelled to be it.
-W="$(k get nodes -o name | grep worker | head -1)"
-k label "$W" node.kubernetes.io/instance-type=g5.xlarge platform.lkhun9311.github.io/gpu=true --overwrite >>"$LOG" 2>&1 || die "label worker"
+# The rendered affinity asks for a one-A10G g5 node marked for GPU work; as many workers as cards are labelled to be it.
+workers="$(k get nodes -o name | grep worker | head -"$CARDS")"
+[[ "$(grep -c . <<<"$workers")" == "$CARDS" ]] || die "the cluster has fewer than $CARDS workers"
+for W in $workers; do
+  k label "$W" node.kubernetes.io/instance-type=g5.xlarge platform.lkhun9311.github.io/gpu=true --overwrite >>"$LOG" 2>&1 || die "label $W"
+done
 
 log "gateway"
 kustomize build config/gateway-kind | k apply -f - >>"$LOG" 2>&1 || die "gateway"
@@ -140,8 +147,8 @@ for r in $RUNS; do
   fi
   corrupt=""
   [[ "$r" == corrupt ]] && corrupt=1
-  CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 "$HERE/run.sh" prepare >>"$LOG" 2>&1 || die "prepare ($r): $(cat "$EXDIR/release-study/STOPPED" 2>/dev/null)"
-  CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 WAIT_S="$WAIT_S" CORRUPT_LKG="$corrupt" \
+  CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 RELEASE_CARDS="$CARDS" "$HERE/run.sh" prepare >>"$LOG" 2>&1 || die "prepare ($r): $(cat "$EXDIR/release-study/STOPPED" 2>/dev/null)"
+  CONTEXT="$CONTEXT" EXDIR="$EXDIR" REHEARSAL=1 WAIT_S="$WAIT_S" CORRUPT_LKG="$corrupt" RELEASE_CARDS="$CARDS" \
     STUDY_DEADLINE=$(($(date +%s) + budget + 600 + 300)) "$HERE/run.sh" run >>"$LOG" 2>&1
   rc=$?
   S="$EXDIR/release-study"
@@ -150,7 +157,7 @@ for r in $RUNS; do
     ((rc == 0)) || failed="$failed normal(exit $rc)"
   else
     # The corruption must be caught as registered, and the same evidence scored as a normal run must fail.
-    python3 -I "$HERE/check_release.py" --expect rehearsal --probe "$S/probe.jsonl" "$S/summary.json" >"$S/as-normal.json" 2>>"$LOG"
+    python3 -I "$HERE/check_release.py" --expect rehearsal --cards "$CARDS" --probe "$S/probe.jsonl" "$S/summary.json" >"$S/as-normal.json" 2>>"$LOG"
     as_normal=$?
     log "the corrupted run scored as a normal rehearsal: exit $as_normal, $(jq -r .verdict "$S/as-normal.json" 2>/dev/null)"
     ((rc == 0 && as_normal == 1)) || failed="$failed corrupt(exit $rc, as normal $as_normal)"

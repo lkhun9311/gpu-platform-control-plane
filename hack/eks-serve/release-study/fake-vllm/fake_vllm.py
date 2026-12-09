@@ -26,6 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # 0.034 ms a character is about 1.3 s for the 40,000-character prompt, the order of the A10G's measured 1.35 s.
 KNOWN = {
     "aa8e72537993ba99e69dfaafa59ed015b17504d1": ("Qwen/Qwen2.5-3B-Instruct", 8, 0.034),
+    # The two-card healthy candidate's revision: the parent commit, which differs from aa8e7253 only in README.md.
+    "82f42baa094a9600e39ccd80d34058aeeb3abbc1": ("Qwen/Qwen2.5-3B-Instruct", 8, 0.034),
     "a09a35458c702b33eeacc393d103063234e8bc28": ("Qwen/Qwen2.5-7B-Instruct", 15, 0.078),
 }
 ITL_S = 0.02

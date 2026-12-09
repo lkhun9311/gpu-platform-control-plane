@@ -55,6 +55,9 @@
 #                     gate against controller-rendered vLLM engines on it (hack/eks-serve/release-study/README.md): v1, a
 #                     healthy, a slow and a never-Ready candidate, each restored to the saved spec; implies SERVE=yes and
 #                     needs TTL_MINUTES of at least 252
+#   RELEASE_CARDS     with STUDY=release, 1 (default) for the one gpu_single card, or 2 for two cards of the same type in
+#                     the `gpu` group on Spot under the same price gate, where every release surges onto the second card
+#                     (engine.rollout Surge) and the claim is that no probe fails; never with any other study
 #   E2E_BUDGET        with STUDY=e2e, the seconds the harness may run before it is stopped (default 2100)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
@@ -187,7 +190,9 @@ case "$SERVE_INSTANCE_TYPE" in
   g5.xlarge | g5.2xlarge) ;;
   *) die "SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE is not g5.xlarge or g5.2xlarge, the one-A10G types gpu_single serves on" ;;
 esac
-export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
+# How many cards the serving path buys in $NODEGROUP; only the two-card release gate raises it.
+SERVE_CARDS=1
+RELEASE_CARDS="${RELEASE_CARDS:-}"
 WAIT_GPU_NODE="${WAIT_GPU_NODE:-900}"
 WAIT_GPU_PLUGIN="${WAIT_GPU_PLUGIN:-600}"
 WAIT_GPU_GONE="${WAIT_GPU_GONE:-600}"
@@ -257,11 +262,35 @@ case "$STUDY" in
     # shellcheck source=hack/eks-serve/release-study/lib.sh
     . hack/eks-serve/release-study/lib.sh || die "could not source hack/eks-serve/release-study/lib.sh"
     SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + RELEASE_PREPARE_S + $(release_budget) + WAIT_GPU_GONE + 300))
+    # The price gate reads SERVE_INSTANCE_TYPE and terraform sizes the group this study chooses, so a NODEGROUP named by
+    # hand would scale a group nobody priced: the `gpu` group defaults to an On-Demand g4dn.12xlarge.
+    [[ "$NODEGROUP" == gpu_single ]] ||
+      die "STUDY=release buys from the group RELEASE_CARDS chooses; NODEGROUP=$NODEGROUP would scale a group the price gate did not price"
+    # A paid run with a rehearsal's shortened wait or corrupted saved spec would be scored only after the card was used.
+    [[ -z "${REHEARSAL:-}${WAIT_S:-}${CORRUPT_LKG:-}" ]] ||
+      die "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG: they belong to the kind rehearsal, not to a paid run"
+    RELEASE_CARDS="${RELEASE_CARDS:-1}"
+    case "$RELEASE_CARDS" in
+      1) ;;
+      # gpu_single's max_size is 1, so the second card comes from the `gpu` group, which TRAIN and the GPU case buy two of.
+      # The surge holds both cards only while a release rolls out, but the group bills for both the whole time, so the
+      # deadline is the same and the cost is twice the one card's.
+      2)
+        NODEGROUP=gpu
+        SERVE_CARDS=2
+        ;;
+      *) die "STUDY=release: RELEASE_CARDS must be 1 or 2, not '$RELEASE_CARDS'" ;;
+    esac
+    export RELEASE_CARDS
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
   *) die "STUDY=$STUDY is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" ;;
 esac
+# A card count the session would ignore must not read as a two-card run.
+[[ "$STUDY" == release || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
+# Exported after the study chose its group, so the runbook's S2 compares the engine's node against the group bought.
+export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 if [[ "$SERVE" == yes ]]; then
   # The build, the baseline and the destroy are measured at 25 minutes for the whole 2026-09-25 cycle; an hour
   # is allowed for them here, on top of the card's budget.
@@ -329,8 +358,14 @@ if [[ "$STUDY" == holdcap ]]; then
 fi
 # The release gate buys the same gpu_single card, so the priced type must reach terraform too.
 # Its client Pod asks for a tenth of a CPU, so it keeps the one CPU node the cluster root defaults to.
+# Two cards come from the `gpu` group, which must then be sized for two, of the priced type, and on Spot, as the price
+# gate assumed: the group's own default is On-Demand.
 if [[ "$STUDY" == release ]]; then
-  TF_TRAIN_VARS="-var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
+  if [[ "$RELEASE_CARDS" == 2 ]]; then
+    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT"
+  else
+    TF_TRAIN_VARS="-var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
+  fi
   log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
 fi
 case "$TRAIN" in
@@ -833,8 +868,8 @@ release_step() {
   local deadline=$KILL_AT
   [[ "$1" == run ]] && deadline=$GPU_DEADLINE
   log "release gate: $1"
-  if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 \
-    hack/eks-serve/release-study/run.sh "$1" >>"$EXDIR/session.log" 2>&1; then
+  if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 RELEASE_CARDS="$RELEASE_CARDS" \
+    REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" hack/eks-serve/release-study/run.sh "$1" >>"$EXDIR/session.log" 2>&1; then
     ok "release gate $1: $(head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo "finished, no verdict yet")"
     return 0
   fi
@@ -912,57 +947,74 @@ gpu_up() {
   fi
   ok "GPU deadline armed for ${gpu_min} min: $TTL_SCHEDULE_NAME"
 
-  log "scaling $NODEGROUP to 1 -- the card starts billing here"
+  log "scaling $NODEGROUP to $SERVE_CARDS -- the card(s) start billing here"
   # Marked before the call, not after: a response lost after AWS accepted it would otherwise leave nothing to
   # scale back down.
   SCALED_UP=1
   aws eks update-nodegroup-config --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
-    --scaling-config minSize=0,maxSize=1,desiredSize=1 >>"$EXDIR/session.log" 2>&1 || {
+    --scaling-config "minSize=0,maxSize=$SERVE_CARDS,desiredSize=$SERVE_CARDS" >>"$EXDIR/session.log" 2>&1 || {
     bad "could not scale $NODEGROUP up"
     return 1
   }
 
-  # Accepted is not arrived: a Spot refusal leaves the request standing with no node. A Ready node, not the
-  # first name listed, since a replaced Spot node can linger NotReady.
-  local deadline=$((SECONDS + WAIT_GPU_NODE)) node=""
+  # Accepted is not arrived: a Spot refusal leaves the request standing with no node.
+  # Ready nodes, not the names listed, since a replaced Spot node can linger NotReady.
+  # Every card asked for, since a surge with one card has nowhere to start the new engine.
+  local deadline=$((SECONDS + WAIT_GPU_NODE)) nodes="" node
   while ((SECONDS < deadline)); do
-    node="$(kc get nodes -l "eks.amazonaws.com/nodegroup=$NODEGROUP" \
-      -o json 2>/dev/null | ready_names | head -1)"
-    [[ -n "$node" ]] && break
+    nodes="$(kc get nodes -l "eks.amazonaws.com/nodegroup=$NODEGROUP" \
+      -o json 2>/dev/null | ready_names | head -"$SERVE_CARDS")"
+    (($(grep -c . <<<"$nodes") == SERVE_CARDS)) && break
     sleep 15
   done
-  [[ -n "$node" ]] || { bad "no Ready $NODEGROUP node within ${WAIT_GPU_NODE}s (Spot capacity, or the bootstrap)"; return 1; }
-  # The instance this session bought, by its own ID, so the scale-down can follow that instance to terminated.
+  (($(grep -c . <<<"$nodes") == SERVE_CARDS)) ||
+    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (Spot capacity, or the bootstrap)"; return 1; }
+  # The instances this session bought, by their own IDs, so the scale-down can follow each to terminated.
   # printf, not the pipeline's own output: jsonpath ends without a newline, and the next ID appended to the file
   # would be glued onto this one.
   local iid
-  iid="$(kc get node "$node" -o jsonpath='{.spec.providerID}' 2>/dev/null | sed 's|.*/||')"
-  [[ -n "$iid" ]] && printf '%s\n' "$iid" >>"$GPU_INSTANCES_FILE"
-  ok "GPU node joined: $node ($(tail -1 "$GPU_INSTANCES_FILE" 2>/dev/null))"
+  for node in $nodes; do
+    iid="$(kc get node "$node" -o jsonpath='{.spec.providerID}' 2>/dev/null | sed 's|.*/||')"
+    [[ -n "$iid" ]] && printf '%s\n' "$iid" >>"$GPU_INSTANCES_FILE"
+    ok "GPU node joined: $node (${iid:-no instance ID read})"
+  done
 
-  # S1: the real plugin's Pod Ready on this node and the card advertised, with no simulator anywhere, since the
+  # S1: the real plugin's Pod Ready on each node and its card advertised, with no simulator anywhere, since the
   # simulator also advertises one GPU and would satisfy the count alone.
   deadline=$((SECONDS + WAIT_GPU_PLUGIN))
-  local gpus="" plugin="" sims=""
+  local gpus="" plugin="" sims="" short
   while ((SECONDS < deadline)); do
-    gpus="$(kc get node "$node" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' 2>/dev/null)"
-    plugin="$(kc get pods -A -l app.kubernetes.io/component=nvidia-device-plugin --field-selector "spec.nodeName=$node" \
-      -o json 2>/dev/null | ready_names | head -1)"
-    [[ "$gpus" == 1 && -n "$plugin" ]] && break
+    short=""
+    for node in $nodes; do
+      gpus="$(kc get node "$node" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' 2>/dev/null)"
+      plugin="$(kc get pods -A -l app.kubernetes.io/component=nvidia-device-plugin --field-selector "spec.nodeName=$node" \
+        -o json 2>/dev/null | ready_names | head -1)"
+      [[ "$gpus" == 1 && -n "$plugin" ]] || short="$short $node(nvidia.com/gpu=${gpus:-none}, plugin '${plugin:-none}')"
+    done
+    [[ -z "$short" ]] && break
     sleep 10
   done
   sims="$(kc get pods -A -l app.kubernetes.io/component=gpu-simulator -o name 2>&1)" || sims="unreadable: $sims"
-  kc get node "$node" -o json >"$EXDIR/gpu-node.json" 2>/dev/null || true
+  # gpu-node.json keeps the one-card name and shape; a second card's record goes beside it.
+  local n=0
+  for node in $nodes; do
+    n=$((n + 1))
+    if ((n == 1)); then
+      kc get node "$node" -o json >"$EXDIR/gpu-node.json" 2>/dev/null || true
+    else
+      kc get node "$node" -o json >"$EXDIR/gpu-node-$n.json" 2>/dev/null || true
+    fi
+  done
   kc get pods -A -l app.kubernetes.io/component=nvidia-device-plugin -o wide >"$EXDIR/gpu-plugin-pods.txt" 2>&1 || true
-  if [[ "$gpus" != 1 || -z "$plugin" ]]; then
-    bad "S1: within ${WAIT_GPU_PLUGIN}s the node advertised nvidia.com/gpu=${gpus:-none} with Ready plugin Pod '${plugin:-none}' (gpu-plugin-pods.txt)"
+  if [[ -n "$short" ]]; then
+    bad "S1: within ${WAIT_GPU_PLUGIN}s not every node advertised one GPU with a Ready plugin Pod:$short (gpu-plugin-pods.txt)"
     return 1
   fi
   if [[ -n "$sims" ]]; then
     bad "S1: the simulator is present ($sims), so the advertised GPU cannot be attributed to the real plugin"
     return 1
   fi
-  ok "S1: plugin $plugin Ready on $node, which advertises nvidia.com/gpu: 1, and no simulator runs"
+  ok "S1: a Ready plugin on each of $(tr '\n' ' ' <<<"$nodes"), each advertising nvidia.com/gpu: 1, and no simulator runs"
 }
 
 # Reached on every exit once the card or its deadline exists: from the normal path, and from the EXIT trap after
@@ -978,7 +1030,7 @@ gpu_down() {
     local i out accepted=""
     for i in 1 2 3 4 5 6; do
       if out="$(aws eks update-nodegroup-config --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
-        --scaling-config minSize=0,maxSize=1,desiredSize=0 2>&1)"; then
+        --scaling-config "minSize=0,maxSize=$SERVE_CARDS,desiredSize=0" 2>&1)"; then
         accepted=1
         break
       fi
