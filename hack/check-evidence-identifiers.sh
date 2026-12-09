@@ -89,7 +89,17 @@ for i in "${!paths[@]}"; do
 	archives["$a"]=1
 	# A deleted file has no content to read, but its archive's manifests must still list only what is committed.
 	[[ "$status" == D ]] && continue
-	content="$(read_file "$f" 2>/dev/null | tr -d '\0')"
+	# A gzipped file is read decompressed, because the rows an archive compresses are what would carry an identifier.
+	# A .gz that does not decompress is refused rather than read as empty, which would pass every kind.
+	if [[ "$f" == *.gz ]]; then
+		if ! content="$(set -o pipefail; read_file "$f" 2>/dev/null | gzip -dc 2>/dev/null | tr -d '\0')"; then
+			echo "FAIL: $f does not decompress, so its content could not be checked"
+			failures=$((failures + 1))
+			continue
+		fi
+	else
+		content="$(read_file "$f" 2>/dev/null | tr -d '\0')"
+	fi
 	for k in "${kinds[@]}"; do
 		name="${k%%|*}"
 		re="${k#*|}"
@@ -114,7 +124,8 @@ for a in "${!archives[@]}"; do
 		while read -r _ p; do
 			p="${p#./}"
 			[[ -n "$p" ]] || continue
-			if ! exists "$d/$p"; then
+			# A study lists its rows as raw.jsonl and the archive commits them gzipped, which the scorers read in its place.
+			if ! exists "$d/$p" && ! exists "$d/$p.gz"; then
 				echo "FAIL: $m lists $p, which is not committed (a .gitignore rule may hide it: git add -f)"
 				failures=$((failures + 1))
 			fi

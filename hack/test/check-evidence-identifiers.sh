@@ -124,6 +124,25 @@ for mode in staged range; do
 	(($? == 1)) && grep -q '(home directory)' <<<"$out" && ok "결과.txt ($mode) is read" || bad "a non-ASCII name ($mode) passed: $out"
 done
 
+echo "== gzipped rows are read decompressed, and stand in for the file a manifest lists"
+# The 2026-12-09 HoldCap archives commit each cell's raw.jsonl as raw.jsonl.gz, as the October one did.
+repo
+printf '{"note":"wrote /home/someone/x"}\n' | gzip -n >"$WORK/r/ev/cell/raw.jsonl.gz"
+out="$(cd "$WORK/r" && git add ev/cell/raw.jsonl.gz && "$SRC" --staged 2>&1)"
+(($? == 1)) && grep -q 'raw.jsonl.gz:1: /hom… (home directory)' <<<"$out" && ok "an identifier inside a .gz is refused" ||
+	bad "an identifier inside a .gz passed: $out"
+repo
+printf 'not gzip\n' >"$WORK/r/ev/cell/raw.jsonl.gz"
+out="$(cd "$WORK/r" && git add ev/cell/raw.jsonl.gz && "$SRC" --staged 2>&1)"
+(($? == 1)) && grep -q 'raw.jsonl.gz does not decompress' <<<"$out" && ok "a .gz that does not decompress is refused" ||
+	bad "a corrupt .gz passed: $out"
+repo
+printf '{"ok":1}\n' >"$WORK/r/ev/cell/raw.jsonl"
+(cd "$WORK/r/ev/cell" && sha256sum ./raw.jsonl >SHA256SUMS && gzip -n raw.jsonl)
+out="$(cd "$WORK/r" && git add ev/cell/raw.jsonl.gz ev/cell/SHA256SUMS && "$SRC" --staged 2>&1)"
+(($? == 0)) && ok "a manifest listing raw.jsonl passes with raw.jsonl.gz committed" ||
+	bad "raw.jsonl.gz did not stand in for raw.jsonl: $out"
+
 echo
 if ((failures)); then
 	echo "check-evidence-identifiers (test): $failures failure(s)" >&2
