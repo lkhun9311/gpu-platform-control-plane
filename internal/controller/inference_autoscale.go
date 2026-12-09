@@ -61,6 +61,11 @@ const (
 	// maxEngineMetricsBytes bounds a /metrics body, as the gateway's scraper does.
 	maxEngineMetricsBytes = 1 << 20
 
+	// surgeDrainSeconds is how long an engine a surge replaces keeps serving after it leaves the Service's endpoints.
+	// It is half the autoscaler's default, which is sized for long streams, because a release's own traffic is not.
+	// The time it must cover is the endpoint's removal reaching every node's proxy, which this repository has not measured.
+	surgeDrainSeconds = 30
+
 	// drainShutdownSeconds is the time left after the drain for the engine's own shutdown.
 	drainShutdownSeconds = 30
 
@@ -365,12 +370,22 @@ func decideReplicas(as *platformv1.InferenceAutoscaling, prev *platformv1.Infere
 	}
 }
 
-// applyDrain renders the scale-down drain onto the pod template, or removes one it rendered before.
+// applyDrain renders the drain onto the pod template, or removes one it rendered before.
 // The preStop sleep keeps a removed engine serving the streams it holds while the Service stops sending it new ones.
+// An autoscaled engine drains for its drainSeconds, and a surging engine that is not autoscaled for surgeDrainSeconds.
 func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
 	tmpl := &dep.Spec.Template
-	as := infd.Spec.Autoscaling
-	if as == nil {
+	var drain int32
+	switch as := infd.Spec.Autoscaling; {
+	case as != nil:
+		drain = as.DrainSeconds
+		if drain <= 0 {
+			drain = 60
+		}
+	case infd.Spec.Engine != nil && engineStrategy(infd).Type == appsv1.RollingUpdateDeploymentStrategyType:
+		drain = surgeDrainSeconds
+	}
+	if drain == 0 {
 		if _, rendered := tmpl.Annotations[drainAnnotation]; rendered {
 			delete(tmpl.Annotations, drainAnnotation)
 			tmpl.Spec.TerminationGracePeriodSeconds = new(int64(defaultGraceSeconds))
@@ -379,10 +394,6 @@ func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
 			}
 		}
 		return
-	}
-	drain := as.DrainSeconds
-	if drain <= 0 {
-		drain = 60
 	}
 	if tmpl.Annotations == nil {
 		tmpl.Annotations = map[string]string{}

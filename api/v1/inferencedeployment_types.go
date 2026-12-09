@@ -334,6 +334,7 @@ type InferenceEngine struct {
 	// rollout is how a new rendering of the engine replaces the running one.
 	// Recreate, and an absent rollout, stops every old engine before the first new one starts, so this deployment serves nothing until a new engine is Ready.
 	// Surge starts one new engine beside the old ones and stops an old engine only once a new one is Ready.
+	// An old engine Surge stops keeps serving for 30 s after it leaves the Service's endpoints, or for autoscaling.drainSeconds when autoscaling is set.
 	// So a new engine that never becomes Ready leaves the old engines in place, and the rollout does not finish.
 	// Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started and the old ones stay.
 	// Surge refuses admission.mode HoldCap, whose cap holds only while one engine serves, and backend KServe, which owns its own rollout.

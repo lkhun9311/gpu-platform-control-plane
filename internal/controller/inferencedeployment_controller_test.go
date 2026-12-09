@@ -804,6 +804,9 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			Expect(s.RollingUpdate).NotTo(BeNil())
 			Expect(s.RollingUpdate.MaxSurge.String()).To(Equal("1"))
 			Expect(s.RollingUpdate.MaxUnavailable.String()).To(Equal("0"))
+			pre := getDep().Spec.Template.Spec.Containers[0].Lifecycle
+			Expect(pre).NotTo(BeNil())
+			Expect(pre.PreStop.Sleep.Seconds).To(Equal(int64(surgeDrainSeconds)))
 			infd := mustGet(ctx, key)
 			infd.Spec.Engine.Rollout = ""
 			Expect(k8sClient.Update(ctx, infd)).To(Succeed())
@@ -811,6 +814,7 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			s = getDep().Spec.Strategy
 			Expect(s.Type).To(Equal(appsv1.RecreateDeploymentStrategyType))
 			Expect(s.RollingUpdate).To(BeNil())
+			Expect(getDep().Spec.Template.Spec.Containers[0].Lifecycle).To(BeNil())
 		})
 
 		It("reports HoldCap only after the capped rollout completes, and Off once it is turned off", func() {
