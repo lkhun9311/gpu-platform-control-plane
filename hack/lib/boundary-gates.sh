@@ -99,7 +99,10 @@ allowed = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192
                                              "100.64.0.0/10", "127.0.0.0/8", "0.0.0.0/32")]
 pattern = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.]*\d)")
 found = []
-for root, _, files in os.walk(sys.argv[1]):
+# os.walk skips a directory it cannot list unless told otherwise, and records under it would go unscanned.
+def unlisted(e):
+    found.append(f"{e.filename}: unreadable directory ({e.strerror})")
+for root, _, files in os.walk(sys.argv[1], onerror=unlisted):
     for name in sorted(files):
         path = os.path.join(root, name)
         try:

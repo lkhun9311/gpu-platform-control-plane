@@ -31,6 +31,7 @@ on:
       - hack/python-ci-check/**
       - experiments/pd-719/**
       - hack/tenant-boundary/**
+      - infra/aws/cluster/eks.tf
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
@@ -63,6 +64,7 @@ on:
       - hack/python-ci-check/**
       - experiments/pd-719/**
       - hack/tenant-boundary/**
+      - infra/aws/cluster/eks.tf
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml

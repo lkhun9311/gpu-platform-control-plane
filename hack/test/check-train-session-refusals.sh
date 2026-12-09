@@ -253,23 +253,32 @@ session "boundary: a lab budget that is not a number" "BOUNDARY_LAB_BUDGET must 
 session "boundary: an attack budget of zero" "BOUNDARY_ATTACK_BUDGET must be a whole number of seconds" \
   "${tb[@]}" BOUNDARY_ATTACK_BUDGET=0 TTL_MINUTES=300
 # 2,100 s of harness, 1,200 s of lab, 4,200 s of attacks, 3,000 s of the session's waits, and the suite's bounded phases:
-# clearing 900, plan 600, apply 900, rollout 600, two restarts of 300, three namespace waits of 300, two kill graces of
-# 120, the volumes' release 420 and 300 of calls, 5,460 s in all.
-session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES of at least 266" "${tb[@]}" TTL_MINUTES=265
-session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 283" \
-  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=266
-session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=266
+# clearing 1,180, plan 600, apply 900, rollout 600, two restarts of 300, three namespace waits of 300, two kill graces of
+# 120, the volumes' release 420 and 300 of calls, 5,740 s in all.
+session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES of at least 271" "${tb[@]}" TTL_MINUTES=270
+session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 288" \
+  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=271
+session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=271
 # The price gate reads one worker type in Seoul, so the session buys nothing else: no other Region, and no Terraform
 # variable from the environment that could change the worker beside the pinned -var arguments.
 # Mutations that turn these red: drop the Region check or the TF_VAR_ check.
-session "boundary: outside Seoul" "TENANT_BOUNDARY=yes runs only in ap-northeast-2" "${tb[@]}" REGION=us-east-1 TTL_MINUTES=266
+session "boundary: outside Seoul" "TENANT_BOUNDARY=yes runs only in ap-northeast-2" "${tb[@]}" REGION=us-east-1 TTL_MINUTES=271
 session "boundary: a worker type from the environment" "TENANT_BOUNDARY=yes refuses Terraform variables from the environment (TF_VAR_node_instance_type)" \
-  "${tb[@]}" TF_VAR_node_instance_type=m5.2xlarge TTL_MINUTES=266
+  "${tb[@]}" TF_VAR_node_instance_type=m5.2xlarge TTL_MINUTES=271
+session "boundary: Terraform arguments from the environment" "refuses Terraform variables from the environment (TF_CLI_ARGS_apply)" \
+  "${tb[@]}" TF_CLI_ARGS_apply=-var=efs_enabled=true TTL_MINUTES=271
+# Terraform loads these from the root unasked, and .gitignore keeps them out of the clean-tree check.
+# Mutation that turns it red: drop the variable-file check.
+mkdir -p "$repo/infra/aws/cluster"
+: >"$repo/infra/aws/cluster/restart.auto.tfvars"
+session "boundary: an auto-loaded variable file" "refuses variable files Terraform would load unasked (infra/aws/cluster/restart.auto.tfvars)" \
+  "${tb[@]}" TTL_MINUTES=271
+rm -f "$repo/infra/aws/cluster/restart.auto.tfvars"
 # Both scripts refuse a non-empty output directory, so a reused EXDIR with an earlier boundary run is refused here.
 mkdir -p "$work/boundary: an occupied output directory/boundary"
 : >"$work/boundary: an occupied output directory/boundary/prices-t3-large.json"
 session "boundary: an occupied output directory" "needs an empty $work/boundary: an occupied output directory/boundary" \
-  "${tb[@]}" TTL_MINUTES=266
+  "${tb[@]}" TTL_MINUTES=271
 # A python3 without PyYAML gets through every tool check otherwise, and neither script could run after the harness.
 mkdir -p "$work/noyaml"
 cat >"$work/noyaml/python3" <<'EOF'
@@ -279,12 +288,12 @@ exec /usr/bin/python3 "$@"
 EOF
 chmod +x "$work/noyaml/python3"
 session "boundary: no PyYAML" "TENANT_BOUNDARY=yes needs PyYAML for python3: ModuleNotFoundError" \
-  "${tb[@]}" PATH="$work/noyaml:$work/bin:/usr/bin:/bin" TTL_MINUTES=266
-# At 266 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
+  "${tb[@]}" PATH="$work/noyaml:$work/bin:/usr/bin:/bin" TTL_MINUTES=271
+# At 271 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
 # with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
 session "boundary: every refusal passed" \
   "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=node_instance_type=t3.large -var=network_policy_enabled=true -var=network_policy_strict=false" \
-  "${tb[@]}" TTL_MINUTES=266
+  "${tb[@]}" TTL_MINUTES=271
 if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
   ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
 else
@@ -394,6 +403,16 @@ if [[ "$(id -u)" != 0 ]]; then
   fi
 fi
 chmod 600 "$work/ips/lab/run.log"
+# A directory the scan cannot list would otherwise be skipped by os.walk, and its records with it.
+mkdir -p "$work/ips/attacks" && chmod 000 "$work/ips/attacks"
+if [[ "$(id -u)" != 0 ]]; then
+  if out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"; then
+    bad "ips: an unreadable directory passed as clean"
+  else
+    ok "ips: an unreadable directory is refused: $out"
+  fi
+fi
+chmod 700 "$work/ips/attacks"
 
 # The gate asks for the schema of the build the cluster root pins, and the scorer scopes the claim to that build.
 pin="$(sed -n '/vpc_cni_addon = merge(/{n;p}' infra/aws/cluster/eks.tf | grep -o 'v[0-9][^"]*')"

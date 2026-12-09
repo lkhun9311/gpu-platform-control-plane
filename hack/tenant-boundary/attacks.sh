@@ -107,9 +107,7 @@ cleanup() {
   # the policies, Workloads and Jobs; Kueue, the operator and the gateway go with the cluster.
   if [ "$TB_PLATFORM" = eks ] && [ "${KEEP:-0}" != 1 ]; then
     kubectl --kubeconfig "$KCFG" --context "$CTX" delete gpuquotapolicy train-a serve-a --ignore-not-found --wait=true --timeout=120s >>"$LOG" 2>&1 || true
-    for n in "${CREATED_NS[@]}"; do
-      kubectl --kubeconfig "$KCFG" --context "$CTX" delete namespace "$n" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
-    done
+    [ "${#CREATED_NS[@]}" = 0 ] || tb_delete_own "${CREATED_NS[@]}"
   fi
   rm -rf "$WORK"
 }
@@ -352,7 +350,7 @@ forward_up || die "gateway port-forward"
 
 step "tenants"
 for t in train-a serve-a; do
-  tb_own_ns "$t"
+  tb_own_ns "$t" || die "namespace $t"
   k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "tenant $t"
   # Until the quota controller has computed the quota's usage, the apiserver refuses every create it covers, so the
   # wait is for every hard key to have a used value (run.sh's first finding).
@@ -452,7 +450,10 @@ esac
 pod train-a attacker "$OTHER_NODE"
 pod train-a peer "$PB_NODE"
 pod "$PLATFORM_NS" gateway-probe "$OTHER_NODE" app.kubernetes.io/component=gateway
-for p in train-a/attacker train-a/peer "$PLATFORM_NS/gateway-probe"; do
+# A witness with no role label, in a namespace no tenant policy selects: B's ingress policies refuse it and A's egress
+# policies refuse the attacker's calls to it, so its own connections show when each removal has reached the nodes.
+pod "$PLATFORM_NS" np-witness "$OTHER_NODE"
+for p in train-a/attacker train-a/peer "$PLATFORM_NS/gateway-probe" "$PLATFORM_NS/np-witness"; do
   k -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=300s >>"$LOG" 2>&1 || die "pod $p"
 done
 tb_placement "$WORK/placement.json" train-a/attacker=attacker train-a/peer=peer "$PLATFORM_NS/gateway-probe=gateway-probe" \
@@ -489,7 +490,7 @@ EOF
 tb_record "$OUT/run.json" running_images "$WORK/running.json" || die "record the running images"
 if [ "$TB_PLATFORM" = eks ]; then
   step "strict mode"
-  tb_own_ns tb-strict-open tb-strict-bare
+  tb_own_ns tb-strict-open tb-strict-bare || die "the strict-mode namespaces"
   tb_strict_probes "$PROBE_REF" "${WORKERS[@]}" || die "the strict-mode probe could not be set up"
 fi
 printf '%s\n' "${TB_ENROLLED[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' >"$WORK/enrolled.json"
@@ -610,6 +611,10 @@ network_attacks() { # network_attacks <suffix>
   rec "n-attacker-to-a-engine-pod$s" post train-a attacker "http://$ENGINE_A:8090/v1/chat/completions" shared
 }
 network_attacks ""
+WITNESS=$(k -n "$PLATFORM_NS" get pod np-witness -o jsonpath='{.status.podIP}')
+# The two convergence controls, each blocked by exactly one side while both stand.
+rec "converge-witness-to-b-engine-pod" post "$PLATFORM_NS" np-witness "http://$ENGINE_B:8090/v1/chat/completions" model-b
+rec "converge-attacker-to-witness" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$WITNESS:8000/"
 k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG"
 # Each side of the connection is isolated on its own: B's engines admit only the gateway, and A's Pods may send only to
 # their own namespace and DNS.
@@ -625,12 +630,23 @@ A_EGRESS="default-deny allow-dns allow-same-namespace"
 # A one-sided removal that must stay blocked could pass before it applied, which is why @without-both follows it.
 NP_SETTLE=8
 [ "$TB_PLATFORM" = kind ] || NP_SETTLE=${TB_NP_SETTLE:-30}
+# A one-sided removal that stays blocked proves the other side only once the removal is in force on the node, and a
+# fixed wait does not show that, so a control blocked by the removed side alone must get through first.
+# The scorer counts the one-sided record only beside its control's success.
+CONVERGE_BOUND=30
+[ "$TB_PLATFORM" = kind ] || CONVERGE_BOUND=${TB_CONVERGE_BOUND:-180}
+converged() { # converged <id> <command...>: retries the command until it succeeds or the bound passes, then records it.
+  local id=$1 end=$((SECONDS + CONVERGE_BOUND))
+  shift
+  until "$@" >/dev/null 2>&1 || ((SECONDS >= end)); do sleep 2; done
+  rec "$id" "$@"
+}
 k -n serve-a delete networkpolicy $B_INGRESS >>"$LOG" 2>&1 || die "remove B's ingress policies"
-sleep "$NP_SETTLE"
+converged "converge-witness-to-b-engine-pod@without-b-ingress" post "$PLATFORM_NS" np-witness "http://$ENGINE_B:8090/v1/chat/completions" model-b
 rec "n-attacker-to-b-engine-pod@without-b-ingress" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
 k apply -k "$REPO/config/tenants/serve-a" >>"$LOG" 2>&1 || die "restore B's bundle"
 k -n train-a delete networkpolicy $A_EGRESS >>"$LOG" 2>&1 || die "remove A's egress policies"
-sleep "$NP_SETTLE"
+converged "converge-attacker-to-witness@without-a-egress" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$WITNESS:8000/"
 rec "n-attacker-to-b-engine-pod@without-a-egress" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
 k -n serve-a delete networkpolicy $B_INGRESS >>"$LOG" 2>&1 || die "remove B's ingress policies"
 sleep "$NP_SETTLE"

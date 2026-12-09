@@ -71,7 +71,7 @@ cleanup() {
   # On EKS only what this run made goes, and the session waits for the namespaces before the next suite starts.
   # The preflight found none of these, so whatever carries their names now is the run's own.
   kubectl --context "$CTX" delete gpuquotapolicy train-a --ignore-not-found >>"$LOG" 2>&1 || true
-  for n in "${CREATED_NS[@]}"; do kubectl --context "$CTX" delete namespace "$n" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true; done
+  [ "${#CREATED_NS[@]}" = 0 ] || tb_delete_own "${CREATED_NS[@]}"
 }
 trap cleanup EXIT
 
@@ -183,16 +183,15 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") 
 assert len(docs) == 1, f"expected one Namespace in config/default, got {len(docs)}"
 print(yaml.safe_dump(docs[0]))
 EOF
-tb_own_ns "$PLATFORM_NS"
+tb_own_ns "$PLATFORM_NS" || die "platform namespace"
 k apply -f "$WORK/platform-ns.yaml" >>"$LOG" 2>&1 || die "platform namespace"
 # Where Prometheus runs is the operator's choice; labelling it is the onboarding step the bundle relies on.
-tb_own_ns monitoring
-k create namespace monitoring >>"$LOG" 2>&1 || die "monitoring namespace"
+tb_own_ns monitoring || die "monitoring namespace"
 k label namespace monitoring platform.lkhun9311.github.io/role=monitoring >>"$LOG" 2>&1 || die "label monitoring"
 # Calico leaves these two without policies, so they are enrolled on EKS before any Pod starts in them.
 if [ "$TB_PLATFORM" = eks ]; then tb_enrol "$PLATFORM_NS" monitoring || die "enrol the platform and monitoring namespaces"; fi
 for t in train-a serve-a; do
-  tb_own_ns "$t"
+  tb_own_ns "$t" || die "namespace $t"
   k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "tenant $t"
   # Until the quota controller has computed the quota's usage, the apiserver refuses every create the quota covers
   # ("status unknown for quota"), so a tenant onboarded a moment ago is refused for a reason that is not the boundary.
@@ -255,7 +254,7 @@ EOF
 
 if [ "$TB_PLATFORM" = eks ]; then
   echo "== strict mode" | tee -a "$LOG"
-  tb_own_ns tb-strict-open tb-strict-bare
+  tb_own_ns tb-strict-open tb-strict-bare || die "the strict-mode namespaces"
   tb_strict_probes "$PROBE_REF" "$WORKER_A" "$WORKER_B" || die "the strict-mode probe could not be set up"
 fi
 printf '%s\n' "${TB_ENROLLED[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' >"$WORK/enrolled.json"

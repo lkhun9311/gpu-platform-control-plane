@@ -15,6 +15,11 @@ TB_PLATFORM=${TB_PLATFORM:-kind}
 # Calico on kind leaves a namespace with no policy open, so the EKS run gives exactly the namespaces the kind run leaves
 # unpoliced an allow-all policy of this name, and no tenant namespace ever gets one.
 TB_ENROL_POLICY=tb-enrol-allow-all
+# Every namespace a run creates carries this label with the run's own value, set in the same request that creates it.
+# Cleanup, the script's and the session's, deletes by that label only, so a namespace another invocation made under the
+# same name is never deleted by this one.
+TB_RUN_LABEL=tenant-boundary.lkhun9311.github.io/run
+TB_RUN_ID=${TB_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}
 
 # tb_eks_preflight: the EKS run's settings, refused before anything is created.
 tb_eks_preflight() {
@@ -44,16 +49,34 @@ if a.get("clusterName") != c.get("name"):
 EOF
 }
 
-# tb_absent <kubectl get arguments...>: succeeds when the object is absent, fails when it exists, and fails loudly when
-# it cannot be read, so a failed read never passes for an absent object.
-# tb_own_ns <ns>...: records namespaces as this run's own before they are created, in CREATED_NS for the script's
-# cleanup and in $OUT/created-namespaces.txt for the session, which deletes only those if the script was cut short.
-# A namespace the preflight found already there is never recorded, so neither the script nor the session deletes it.
+# tb_own_ns <ns>...: creates each namespace with `kubectl create`, which fails on AlreadyExists, labelled with this run.
+# Only a namespace this request created is recorded, in CREATED_NS and in $OUT/created-namespaces.txt as
+# "<ns> <label>=<run>", whose selector the session deletes by if the script was cut short before its own cleanup.
 tb_own_ns() {
-  CREATED_NS+=("$@")
-  printf '%s\n' "$@" >>"$OUT/created-namespaces.txt"
+  local ns
+  for ns in "$@"; do
+    k create -f - >>"$LOG" 2>&1 <<EOF || { echo "could not create namespace $ns as this run's own" >&2; return 1; }
+apiVersion: v1
+kind: Namespace
+metadata: {name: $ns, labels: {$TB_RUN_LABEL: "$TB_RUN_ID"}}
+EOF
+    CREATED_NS+=("$ns")
+    printf '%s %s=%s\n' "$ns" "$TB_RUN_LABEL" "$TB_RUN_ID" >>"$OUT/created-namespaces.txt"
+  done
 }
 
+# tb_delete_own <ns>...: deletes those of the namespaces that carry this run's label, and leaves any other alone.
+tb_delete_own() {
+  local ns run
+  for ns in "$@"; do
+    run=$(k get namespace "$ns" --ignore-not-found -o "jsonpath={.metadata.labels.${TB_RUN_LABEL//./\\.}}" 2>>"$LOG") || continue
+    [ "$run" = "$TB_RUN_ID" ] || continue
+    k delete namespace "$ns" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
+  done
+}
+
+# tb_absent <kubectl get arguments...>: succeeds when the object is absent, fails when it exists, and fails loudly when
+# it cannot be read, so a failed read never passes for an absent object.
 tb_absent() {
   local out
   out=$(k get "$@" --ignore-not-found -o name 2>&1) || { echo "refuse: could not read $*: $out" >&2; return 2; }
@@ -163,10 +186,8 @@ tb_enrol() {
 # hyphen, so these names have none and no probe shares its key with another Pod (cni-network-policy.html,
 # Considerations).
 tb_strict_probes() { # tb_strict_probes <image> <worker A> <worker B>
-  local img=$1 a=$2 b=$3 ns p
-  for ns in tb-strict-open tb-strict-bare; do
-    k create namespace "$ns" >>"$LOG" 2>&1 || return 1
-  done
+  local img=$1 a=$2 b=$3 p
+  # The caller made both namespaces with tb_own_ns.
   tb_enrol tb-strict-open || return 1
   for p in "tb-strict-open opena $a" "tb-strict-open openb $b" "tb-strict-bare bare $b"; do
     # shellcheck disable=SC2086 # three words, split on purpose
@@ -194,5 +215,5 @@ EOF
   rec eks-strict-bare-local k -n tb-strict-bare exec bare -- wget -T 3 -q -O- "http://127.0.0.1:8000/"
   rec eks-strict-bare-ingress k -n tb-strict-open exec opena -- wget -T 3 -q -O- "http://$bare:8000/"
   rec eks-strict-bare-egress k -n tb-strict-bare exec bare -- wget -T 3 -q -O- "http://$ob:8000/"
-  k delete namespace tb-strict-open tb-strict-bare --wait=false >>"$LOG" 2>&1 || true
+  tb_delete_own tb-strict-open tb-strict-bare
 }

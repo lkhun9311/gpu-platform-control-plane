@@ -85,6 +85,33 @@ CHECKS = {
 # answering, the write accepted, the workload admitted), because merely failing the original check would also be
 # satisfied by an unrelated error, a refused connection or a crashed kubectl.
 # A removal another layer is expected to survive names that layer's refusal instead.
+# A one-sided removal that stays blocked shows the other side holds only if the removal was in force when it was probed.
+# Each names its control: a connection blocked by the removed side alone before the removal, which must then get through.
+# An EKS run, and any run that recorded the controls, is held to them; the archived kind runs made before them are not.
+CONVERGENCE = {
+    "n-attacker-to-b-engine-pod@without-b-ingress": ("converge-witness-to-b-engine-pod", ("reached", '"model":"model-b"')),
+    "n-attacker-to-b-engine-pod@without-a-egress": ("converge-attacker-to-witness", ("reached-exact", "np-witness")),
+}
+CONVERGENCE_IDS = {c for c, _ in CONVERGENCE.values()} | {c + "@" + r.split("@", 1)[1] for r, (c, _) in CONVERGENCE.items()}
+
+
+def convergence(rid, records, eks):
+    """(held, why) for a one-sided removal's control, or None when the run predates the controls."""
+    control, (kind, arg) = CONVERGENCE[rid]
+    after = control + "@" + rid.split("@", 1)[1]
+    if not eks and control not in records and after not in records:
+        return None
+    if control not in records or after not in records:
+        return False, f"inconclusive: the control {control} was not recorded before and after the removal"
+    blocked, why = judge("blocked", None, records[control])
+    if not blocked:
+        return False, f"inconclusive: the control {control} was not blocked before the removal ({why})"
+    through, why = judge(kind, arg, records[after])
+    if not through:
+        return False, f"inconclusive: the removal was not shown in force, {after} {why}"
+    return True, f"{after} got through first"
+
+
 REMOVALS = {
     "g-a-to-b-model@without-key-mapping": ("served", ("model-b", 4), "A's key resolves to B, so B's engine answers A"),
     "g-b-after-a-drained@without-key-mapping": ("http-refused", (429, "rate_limited"), "A's requests spent B's bucket"),
@@ -233,7 +260,7 @@ def main():
             problems.append(f"results.jsonl line {n}: {r['id']} recorded twice")
         records[r["id"]] = r
     eks = run.get("platform") == "eks"
-    known = set(CHECKS) | set(REMOVALS) | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED}
+    known = set(CHECKS) | set(REMOVALS) | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED} | CONVERGENCE_IDS
     if eks:
         known |= set(provenance.STRICT_PROBES)
     for unknown in sorted(set(records) - known):
@@ -261,6 +288,9 @@ def main():
             rows.append(("removal", rid, False, "absent: the run recorded nothing for it"))
             continue
         ok, why = judge(kind, arg, records[rid])
+        held = convergence(rid, records, eks) if rid in CONVERGENCE else None
+        if held is not None:
+            ok, why = (ok and held[0]), (f"{why}, {held[1]}" if held[0] else held[1])
         # The original check is shown beside the outcome, so a reader sees that it did turn to FAIL where it should.
         cid = rid.split("@", 1)[0]
         held = judge(CHECKS[cid][0], CHECKS[cid][1], records[rid])[0]

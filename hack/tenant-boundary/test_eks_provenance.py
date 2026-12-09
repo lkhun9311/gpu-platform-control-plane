@@ -95,6 +95,20 @@ def good_probes():
     ]
 
 
+TIMEOUT = "wget: download timed out\ncommand terminated with exit code 1\n"
+MODEL_B = 'data: {"model":"model-b"}\n'
+
+
+def good_convergence():
+    """Each one-sided removal's control: blocked while both sides stood, through once the removal was in force."""
+    return [
+        probe("converge-witness-to-b-engine-pod", 1, err=TIMEOUT),
+        probe("converge-attacker-to-witness", 1, err=TIMEOUT),
+        probe("converge-witness-to-b-engine-pod@without-b-ingress", 0, MODEL_B),
+        probe("converge-attacker-to-witness@without-a-egress", 0, "np-witness\n"),
+    ]
+
+
 def eks_common(run):
     run.update({
         "platform": "eks",
@@ -166,7 +180,7 @@ def attacks_eks():
     fx.run["running_images"]["stub_engine"] = {e: [f"{PREFIX}/x@{DIGEST}"] for e in ("shared-a", "shared-b", "private-b")}
     fx.run["placement"] = {"attacker": WORKERS[0], "gateway-probe": WORKERS[0], "peer": WORKERS[1],
                            "private-b": WORKERS[1], "shared-b": WORKERS[0], "shared-a": WORKERS[1]}
-    fx.records += good_probes()
+    fx.records += good_probes() + good_convergence()
     return fx
 
 
@@ -368,6 +382,30 @@ class AttacksOnEks(unittest.TestCase):
         self.assertEqual(len(verdict["records"]), 92)
         self.assertEqual(len(verdict["strict_probes"]), 4)
 
+    def removal(self, rid):
+        rc, out, verdict = self.fx.score()
+        self.assertEqual(verdict["verdict"], "FAIL", out)
+        return [r for r in verdict["records"] if r["id"] == rid][0]
+
+    def test_a_one_sided_removal_without_its_control_is_inconclusive(self):
+        self.fx.records = [r for r in self.fx.records if r["id"] != "converge-attacker-to-witness@without-a-egress"]
+        row = self.removal("n-attacker-to-b-engine-pod@without-a-egress")
+        self.assertFalse(row["pass"])
+        self.assertIn("inconclusive: the control converge-attacker-to-witness was not recorded", row["observed"])
+
+    def test_a_removal_not_yet_in_force_is_inconclusive(self):
+        # The witness still timed out when the bound passed, so the timeout beside it may be the removed policy's.
+        self.fx.record("converge-witness-to-b-engine-pod@without-b-ingress").update(exit=1, stdout="", stderr=TIMEOUT)
+        row = self.removal("n-attacker-to-b-engine-pod@without-b-ingress")
+        self.assertFalse(row["pass"])
+        self.assertIn("inconclusive: the removal was not shown in force", row["observed"])
+
+    def test_a_control_open_before_the_removal_shows_nothing(self):
+        self.fx.record("converge-attacker-to-witness").update(exit=0, stdout="np-witness\n", stderr="")
+        row = self.removal("n-attacker-to-b-engine-pod@without-a-egress")
+        self.assertFalse(row["pass"])
+        self.assertIn("was not blocked before the removal", row["observed"])
+
     def test_an_image_by_tag_is_refused(self):
         self.fx.run["images"]["gateway"] = f"{PREFIX}/gateway:tenant-attack"
         self.refused("the gateway image")
@@ -548,6 +586,79 @@ esac
         r = self.run_sh("tb_absent namespace present")
         self.assertEqual(r.returncode, 1)
         self.assertIn("namespace/present already exists", r.stderr)
+
+
+class NamespaceOwnership(unittest.TestCase):
+    """tb_own_ns, tb_delete_own and the session's selector, with a stub kubectl holding namespaces and their run labels."""
+
+    STUB = r"""#!/usr/bin/env bash
+# The cluster is one file per namespace under $NS_DIR, holding that namespace's run label, possibly empty.
+args="$*"
+case "$args" in
+  *"create -f -"*)
+    doc=$(cat); ns=$(sed -n 's/.*metadata: {name: \([^,]*\),.*/\1/p' <<<"$doc")
+    run=$(sed -n 's/.*: "\([^"]*\)"}}.*/\1/p' <<<"$doc")
+    [ ! -e "$NS_DIR/$ns" ] || { echo "Error from server (AlreadyExists): namespaces \"$ns\" already exists" >&2; exit 1; }
+    printf %s "$run" >"$NS_DIR/$ns" ;;
+  *"get namespace "*)
+    ns=$(awk '{for (i = 1; i <= NF; i++) if ($i == "namespace") print $(i + 1)}' <<<"$args")
+    [ ! -e "$NS_DIR/$ns" ] || cat "$NS_DIR/$ns" ;;
+  *"delete namespace "*)
+    ns=$(awk '{for (i = 1; i <= NF; i++) if ($i == "namespace") print $(i + 1)}' <<<"$args")
+    echo "$ns" >>"$NS_DIR/../deleted"; rm -f "$NS_DIR/$ns" ;;
+  *) echo "unexpected: $args" >&2; exit 1 ;;
+esac
+"""
+
+    def run_sh(self, body, existing=None):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for sub in ("bin", "ns", "out"):
+            os.mkdir(os.path.join(d, sub))
+        for ns, run in (existing or {}).items():
+            with open(os.path.join(d, "ns", ns), "w") as f:
+                f.write(run)
+        stub = os.path.join(d, "bin", "kubectl")
+        with open(stub, "w") as f:
+            f.write(self.STUB)
+        os.chmod(stub, 0o755)
+        env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", NS_DIR=f"{d}/ns", TB_RUN_ID="20261209T000000Z-42")
+        script = (f'. {HERE}/platform.sh\nCTX=c\nOUT={d}/out\nLOG={d}/log\nCREATED_NS=()\n'
+                  f'k() {{ kubectl --context "$CTX" "$@"; }}\n{body}')
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        def lines(path):
+            if not os.path.exists(path):
+                return []
+            with open(path) as f:
+                return f.read().splitlines()
+        return r, lines(os.path.join(d, "deleted")), lines(os.path.join(d, "out", "created-namespaces.txt")), d
+
+    def test_a_created_namespace_is_recorded_with_its_run(self):
+        r, _, lines, _ = self.run_sh("tb_own_ns train-a serve-a")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(lines, ["train-a tenant-boundary.lkhun9311.github.io/run=20261209T000000Z-42",
+                                 "serve-a tenant-boundary.lkhun9311.github.io/run=20261209T000000Z-42"])
+
+    def test_a_namespace_another_run_made_is_refused_and_not_recorded(self):
+        r, deleted, lines, _ = self.run_sh('tb_own_ns monitoring || echo refused; tb_delete_own "${CREATED_NS[@]}" monitoring',
+                                           existing={"monitoring": "someone-else"})
+        self.assertIn("refused", r.stdout)
+        self.assertEqual(lines, [])
+        self.assertEqual(deleted, [])
+
+    def test_only_this_runs_namespaces_are_deleted(self):
+        r, deleted, _, _ = self.run_sh("tb_delete_own mine theirs unlabelled absent",
+                                       existing={"mine": "20261209T000000Z-42", "theirs": "20261209T000000Z-7", "unlabelled": ""})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(deleted, ["mine"])
+
+    def test_the_session_reads_the_selector_the_scripts_write(self):
+        r, _, _, d = self.run_sh("tb_own_ns train-a")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(HERE, "..", "eks-gitops-session.sh")) as f:
+            fn = re.search(r"^boundary_selectors\(\) \{.*\}$", f.read(), re.M).group(0)
+        out = subprocess.run(["bash", "-c", f"{fn}\nboundary_selectors {d}/out/created-namespaces.txt"], capture_output=True, text=True)
+        self.assertEqual(out.stdout.split(), ["tenant-boundary.lkhun9311.github.io/run=20261209T000000Z-42"])
 
 
 class RegisteredBuild(unittest.TestCase):
