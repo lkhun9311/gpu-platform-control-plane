@@ -9,17 +9,19 @@ The owner approved one CPU-only session at about $2–3; this page is not that a
 
 One session of `hack/eks-gitops-session.sh` with `STUDY=e2e TENANT_BOUNDARY=yes`:
 
-1. The cluster root is applied with `cpu_node_count=2`, `network_policy_enabled=true` and `network_policy_strict=false`, so two t3.large workers join the `cpu` group, every GPU group stays at zero, and the VPC CNI enforces NetworkPolicy in the agent's standard mode.
+1. The cluster root is applied with `cpu_node_count=2`, `node_instance_type=t3.large`, `network_policy_enabled=true` and `network_policy_strict=false`, so two t3.large workers join the `cpu` group, every GPU group stays at zero, and the VPC CNI enforces NetworkPolicy in the agent's standard mode.
    The `cpu` group is pinned to `private_subnets[0]` (`infra/aws/cluster/eks.tf`), so both workers are in one zone.
 2. The GitOps baseline and the end-to-end harness run as `STUDY=e2e` always has.
    No NetworkPolicy exists in their namespaces, so standard mode leaves them open, as the CNI without enforcement did.
 3. The harness's Kueue, operator, gateway and `GPUQuotaPolicy` objects are cleared.
 4. The cluster root is planned again with `network_policy_strict=true`.
    The plan is applied only if its one change is `module.eks.aws_eks_addon.this["vpc-cni"] update`; anything else stops the suite before it starts.
-   The session then waits for the `aws-node` rollout, reads `NETWORK_POLICY_ENFORCING_MODE=strict` back from the DaemonSet, gives `kube-system` an allow-all policy, restarts CoreDNS and the EBS CSI controller so they start under strict mode with it, and saves `aws eks describe-addon` for `vpc-cni`.
+   The session then waits for the `aws-node` rollout, reads `NETWORK_POLICY_ENFORCING_MODE=strict` back from the DaemonSet, gives `kube-system` an allow-all policy, restarts CoreDNS and the EBS CSI controller so they start under strict mode with it, and saves `aws eks describe-addon` for `vpc-cni` and the cluster's name, ARN and endpoint from `aws eks describe-cluster`.
+   The full `describe-cluster` answer is not kept, because its `publicAccessCidrs` is the operator's own address, and the strict plan, which holds that address and the prior state, is written to a temporary directory and removed.
 5. `hack/tenant-boundary/run.sh` (the lab, 23 checks) and then `hack/tenant-boundary/attacks.sh` (92 records) run with `TB_PLATFORM=eks`.
    The attacks build the controller, gateway and stub engine from the committed tree, push them to the `gpu-platform-e2e/*` ECR repositories under a tag of the run, and run every Pod by the digest the push returned.
-6. The suite's namespaces are deleted, the EBS volume of B's claim is waited for until EC2 reports it gone, and the session destroys the cluster as usual.
+6. The namespaces each script recorded as its own (`created-namespaces.txt`, written before each is created) are deleted, and no other: a namespace a script found already there and refused is never recorded, so the session cannot delete it.
+   The EBS volume of B's claim is waited for until EC2 reports it gone, and the session destroys the cluster as usual.
 
 ### Why the namespaces the kind run leaves open get an allow-all policy
 
@@ -81,7 +83,10 @@ The session stops the suite, and the record says which rule stopped it:
 4. The TTL kill switch (`TTL_MINUTES`, at least 266 with the default budgets; the session refuses less) or the session lease's reaper fires; the cluster is destroyed regardless of the suite.
    The minimum is derived from the suite's bounded phases (`BW_*` in `hack/eks-gitops-session.sh`, 5,460 s), the two budgets, the harness's 2,100 s and the session's 3,000 s.
 5. The GitOps baseline fails: neither the harness nor the suite runs.
+   The handoff to the harness fails (Argo CD's applications, the GitOps Kueue or the operator did not clear): the suite does not run, and it also checks for itself that Argo CD holds no application before it clears anything.
 6. Before anything is armed or billed, the t3.large On-Demand price in Seoul is above $0.15/h, or the `vpc-cni` `v1.22.4-eksbuild.3` configuration schema does not declare `enableNetworkPolicy` and `env.NETWORK_POLICY_ENFORCING_MODE`, or either answer cannot be read (`hack/lib/boundary-gates.sh`; the answers are kept in `boundary/`).
+   `BOUNDARY_MAX_T3_LARGE` can only tighten the $0.15/h ceiling; an override above it or not a finite price is refused.
+   The session also refuses, before it arms anything, a Region other than `ap-northeast-2`, any `TF_VAR_` variable in its environment (the worker type is pinned with `-var`), a python3 without PyYAML, and an `EXDIR/boundary` that is not empty.
    This one stops the whole session, not only the suite.
 
 A failure of the e2e harness does not stop the suite, which installs its own copies; it is reported beside it.
@@ -93,10 +98,15 @@ A run is **void**, and nothing from it is published as a result, if any of these
 - the scorer lists a provenance problem: the CNI is not the VPC CNI, the add-on API or the `aws-node` image names a build other than `v1.22.4-eksbuild.3`, the add-on answer is for another cluster or the kubectl context addresses another endpoint than `describe-cluster` reports, the add-on is not ACTIVE, enforcement or strict mode is missing from either the add-on configuration or the DaemonSet, the node agent container (`aws-eks-nodeagent`) is absent or not enforcing, or the `aws-node` rollout had not finished;
 - any strict probe fails, including a control;
 - a tenant namespace was enrolled, or `kube-system` was not;
-- the recorded placement does not match the registered layout, a recorded Pod ran on a node that is neither worker, the two workers are not two distinct nodes, or they are not in one recorded zone;
+- the recorded placement does not match the registered layout, a recorded Pod ran on a node that is neither worker, the two workers are not two distinct nodes, they are not in one recorded zone, or either is not a `t3.large`, the type the price gate read;
 - an image is not named by digest, a running Pod's image ID is not that digest, or the controller, the gateway or any of the three engines has no image evidence;
 - the attacks changed the shipped Kueue configuration (`kueue_config_deviation` is not `none`);
 - `dirty_paths` is not 0, or `git_head` is not the commit the session ran.
+
+A record is not committed while `boundary/DO-NOT-ARCHIVE` exists: the session scans every file under `boundary/` for an IPv4 address outside RFC 1918, link-local and loopback, and an unreadable file fails the scan as well.
+
+A blocked probe counts only as the probe's own client timing out inside the Pod: exit 1, `wget: download timed out`, and kubectl relaying `command terminated with exit code 1`.
+A timeout of kubectl's own stream means the probe never ran, and it fails the check rather than passing as a denial.
 
 A run where provenance holds but checks fail is **not void**: it is a result, and the failing ids are published with what they observed.
 In particular, a removal record that stays blocked under strict mode (for example an `@without-both` record, whose namespaces keep egress-only policies after the removal) is reported as what the VPC CNI did, not as a boundary failure, and the run is then not "92/92".
