@@ -182,6 +182,12 @@ var _ = Describe("a response cut short", func() {
 		// Mutation that turns these red: count a leading byte order mark as part of the first line.
 		Entry("cut after [DONE] behind a byte order mark: no error", "\xef\xbb\xbfdata: [DONE]\n\n", nil, "\xef\xbb\xbfdata: [DONE]\n\n"),
 		Entry("cut right after a byte order mark: one error event", "\xef\xbb\xbf", nil, "\xef\xbb\xbf"+errorEvent(cutShortUpstream)),
+		// Mutation that turns these red: treat a partly sent byte order mark as a boundary.
+		Entry("cut after the first byte of a byte order mark: nothing added", "\xef", nil, "\xef"),
+		Entry("cut after two bytes of a byte order mark: nothing added", "\xef\xbb", nil, "\xef\xbb"),
+		// Mutation that turns this red: split Cache-Control on every comma.
+		Entry("no-transform quoted inside another directive's argument: one error event", "data: {}\n\n",
+			map[string][]string{"Cache-Control": {`private="X-A, no-transform, X-B"`}}, "data: {}\n\n"+errorEvent(cutShortUpstream)),
 		// Mutation that turns this red: ignore Cache-Control.
 		Entry("an upstream that forbids transformation: nothing added", "data: {}\n\n",
 			map[string][]string{"Cache-Control": {"no-cache", "No-Transform"}}, "data: {}\n\n"),

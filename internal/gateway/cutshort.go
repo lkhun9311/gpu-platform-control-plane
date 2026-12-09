@@ -88,6 +88,36 @@ var cutShortMessages = map[string]string{
 // and keep the request's accounting and reservations from ever being released.
 const errorEventWriteTimeout = 2 * time.Second
 
+// hasDirective reports whether a Cache-Control value carries the named directive.
+// Commas inside a quoted argument, such as private="X-A, no-transform", separate field names, not directives.
+func hasDirective(value, name string) bool {
+	quoted, escaped, start := false, false, 0
+	for i := 0; i <= len(value); i++ {
+		if i < len(value) {
+			c := value[i]
+			switch {
+			case escaped:
+				escaped = false
+				continue
+			case quoted && c == '\\':
+				escaped = true
+				continue
+			case c == '"':
+				quoted = !quoted
+				continue
+			case quoted || c != ',':
+				continue
+			}
+		}
+		d, _, _ := strings.Cut(value[start:i], "=")
+		if strings.EqualFold(strings.TrimSpace(d), name) {
+			return true
+		}
+		start = i + 1
+	}
+	return false
+}
+
 // isEventStream reports whether a response's content type is a server-sent event stream.
 func isEventStream(h http.Header) bool {
 	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
@@ -209,8 +239,9 @@ func (t *eventTailWriter) FlushError() error {
 func (t *eventTailWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 // onBoundary reports whether the bytes sent so far end between events, which is also true before the first byte.
+// A byte order mark the client got only part of is not one, because appended bytes would follow a broken character.
 func (t *eventTailWriter) onBoundary() bool {
-	return !t.midLine && !t.inEvent
+	return !t.midLine && !t.inEvent && (t.started || t.bomLen == 0)
 }
 
 // endEventStreamWithError writes one OpenAI-style error event to a server-sent event stream that was cut short.
@@ -248,10 +279,8 @@ func endEventStreamWithError(tw *eventTailWriter, rec *statusRecorder, cause str
 		return
 	}
 	for _, cc := range h.Values("Cache-Control") {
-		for d := range strings.SplitSeq(cc, ",") {
-			if strings.EqualFold(strings.TrimSpace(d), "no-transform") {
-				return
-			}
+		if hasDirective(cc, "no-transform") {
+			return
 		}
 	}
 	for _, ce := range h.Values("Content-Encoding") {
