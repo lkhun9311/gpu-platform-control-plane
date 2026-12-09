@@ -1,0 +1,147 @@
+# Tenant boundary on EKS, registration, 2026-12-09
+
+**Status: registered, not run.**
+Nothing in this directory is a result.
+It says, before the session, what a run of the suite on EKS may claim, what it may not, and when it is void.
+The owner approved one CPU-only session at about $2–3; this page is not that approval and does not start it.
+
+## What runs
+
+One session of `hack/eks-gitops-session.sh` with `STUDY=e2e TENANT_BOUNDARY=yes`:
+
+1. The cluster root is applied with `cpu_node_count=2`, `network_policy_enabled=true` and `network_policy_strict=false`, so two t3.large workers join the `cpu` group, every GPU group stays at zero, and the VPC CNI enforces NetworkPolicy in the agent's standard mode.
+   The `cpu` group is pinned to `private_subnets[0]` (`infra/aws/cluster/eks.tf`), so both workers are in one zone.
+2. The GitOps baseline and the end-to-end harness run as `STUDY=e2e` always has.
+   No NetworkPolicy exists in their namespaces, so standard mode leaves them open, as the CNI without enforcement did.
+3. The harness's Kueue, operator, gateway and `GPUQuotaPolicy` objects are cleared.
+4. The cluster root is planned again with `network_policy_strict=true`.
+   The plan is applied only if its one change is `module.eks.aws_eks_addon.this["vpc-cni"] update`; anything else stops the suite before it starts.
+   The session then waits for the `aws-node` rollout, reads `NETWORK_POLICY_ENFORCING_MODE=strict` back from the DaemonSet, gives `kube-system` an allow-all policy, restarts CoreDNS and the EBS CSI controller so they start under strict mode with it, and saves `aws eks describe-addon` for `vpc-cni`.
+5. `hack/tenant-boundary/run.sh` (the lab, 23 checks) and then `hack/tenant-boundary/attacks.sh` (92 records) run with `TB_PLATFORM=eks`.
+   The attacks build the controller, gateway and stub engine from the committed tree, push them to the `gpu-platform-e2e/*` ECR repositories under a tag of the run, and run every Pod by the digest the push returned.
+6. The suite's namespaces are deleted, the EBS volume of B's claim is waited for until EC2 reports it gone, and the session destroys the cluster as usual.
+
+### Why the namespaces the kind run leaves open get an allow-all policy
+
+Strict mode denies every Pod that no policy selects, CoreDNS included (AWS, [cni-network-policy-configure](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html), step 1).
+Calico on kind leaves such a Pod open.
+So on EKS the namespaces the kind run leaves without a policy (`kube-system`, `kueue-system`, `gpu-platform-control-plane-system`, `monitoring`) get one policy, `tb-enrol-allow-all`, that allows everything, which reproduces what kind ran.
+The tenant namespaces `train-a` and `serve-a` never get one: `platform.sh` refuses to apply it there, and both scorers fail a run whose `enrolled_namespaces` names either.
+What isolates a tenant on EKS is therefore exactly the shipped bundle, as on kind.
+
+### Strict mode shown at work, not only configured
+
+Each script records four probes before its checks (`provenance.STRICT_PROBES`):
+
+| record | expected | why |
+|---|---|---|
+| `eks-strict-control` | `open-a` reaches `open-b` (enrolled namespace, the other worker) | the CNI carries traffic at all |
+| `eks-strict-bare-local` | `bare` answers itself on 127.0.0.1 | the Pod with no policy is serving |
+| `eks-strict-bare-ingress` | `open-a` to `bare` times out | strict mode denies a Pod no policy selects; standard mode and Calico would let it through |
+| `eks-strict-bare-egress` | `bare` to `open-b` times out | the same, outbound |
+
+A blocked probe counts only if both controls succeeded, so a run where nothing can talk fails here rather than passing every denial.
+The same rule already holds for every blocked check of the lab and the attacks.
+
+## What is claimed if it passes
+
+Only for a complete corresponding run, scored PASS by the committed scorer on the committed tree:
+
+- **"23/23 on EKS"**: every check of `check.py` passed, with the four strict probes, on EKS with the VPC CNI enforcing NetworkPolicy in strict mode, its version read both from the add-on API and from the `aws-node` image.
+- **"92/92 on EKS"**: every record of `attacks_check.py` (attacks, removals, impact, restores and context) passed on the same cluster, with every platform Pod running the pushed digest.
+
+Scope of both claims:
+
+- EKS, Kubernetes as `var.cluster_version`, VPC CNI `v1.22.4-eksbuild.3` (the pin in `eks.tf`), strict mode;
+- two t3.large workers in one availability zone;
+- **cross-node** where the record shows it: in the lab, `rank-to-rank`, `gateway-to-own-engine`, `monitoring-to-gateway`, `tenant-to-other-engine` and `tenant-to-gateway-metrics` cross nodes, while `gateway-to-other-engine`, `monitoring-to-rank` and `trainer-to-own-engine` stay on one (the layout of `check.PLACEMENT`, which the scorer holds the recorded placement to); in the attacks, the attacker and B's private engine, the attacker and its peer, and the gateway probe and B's private engine are on different nodes (`attacks_check.CROSS_NODE`), and the other placements are recorded, not claimed.
+
+A run that is not complete publishes the exact subset that passed, by record id, and never a fraction of the totals.
+
+## What is not claimed
+
+- **Identity.** Every tenant request is made by impersonation (`--as=user-<t> --as-group=tenant:<t>`) with the session's administrator credential; the checks exercise Kubernetes RBAC and admission on those subjects, not an EKS access entry, an IAM role or the authenticator that would map a real tenant to them.
+- **Storage beyond one claim.** B's claim is a gp3 EBS volume through the EBS CSI driver; nothing is claimed about shared EFS, the model store, or any volume a tenant does not bind itself.
+- **GPUs.** No GPU is bought; nothing about GPU isolation, device plugins or MIG/MPS sharing.
+- **Multiple zones, more nodes, other instance types, Calico on EKS, other VPC CNI versions or standard mode.**
+- **The gateway from outside the cluster.** On EKS the attacks reach the gateway through `kubectl port-forward` to its ClusterIP Service, as the M5 design does; no load balancer or ingress is tested.
+- **Anything about the e2e harness's result** beyond what its own scorer records.
+
+## Stop rules
+
+The session stops the suite, and the record says which rule stopped it:
+
+1. The strict-mode plan changes anything besides the `vpc-cni` add-on (`strict-plan-changes.txt`).
+2. After the apply, the `aws-node` DaemonSet does not run `NETWORK_POLICY_ENFORCING_MODE=strict`, or its rollout or CoreDNS's restart does not finish.
+3. The lab or the attacks exceed `BOUNDARY_LAB_BUDGET` (1,200 s) or `BOUNDARY_ATTACK_BUDGET` (4,200 s); the script is sent TERM and then KILL.
+4. The TTL kill switch (`TTL_MINUTES`, at least 220 with the default budgets; the session refuses less) or the session lease's reaper fires; the cluster is destroyed regardless of the suite.
+5. The GitOps baseline fails: neither the harness nor the suite runs.
+
+A failure of the e2e harness does not stop the suite, which installs its own copies; it is reported beside it.
+
+## Invalidity
+
+A run is **void**, and nothing from it is published as a result, if any of these hold:
+
+- the scorer lists a provenance problem: the CNI is not the VPC CNI, its version is older than v1.14.0 or differs between the add-on API and the `aws-node` image, the add-on is not ACTIVE, enforcement or strict mode is missing from either the add-on configuration or the DaemonSet, the `aws-network-policy-agent` container is absent or not enforcing, or the `aws-node` rollout had not finished;
+- any strict probe fails, including a control;
+- a tenant namespace was enrolled, or `kube-system` was not;
+- the recorded placement does not match the registered layout, the two workers are not two distinct nodes, or they are not in one recorded zone;
+- an image is not named by digest, or a running Pod's image ID is not that digest;
+- the attacks changed the shipped Kueue configuration (`kueue_config_deviation` is not `none`);
+- `dirty_paths` is not 0, or `git_head` is not the commit the session ran.
+
+A run where provenance holds but checks fail is **not void**: it is a result, and the failing ids are published with what they observed.
+In particular, a removal record that stays blocked under strict mode (for example an `@without-both` record, whose namespaces keep egress-only policies after the removal) is reported as what the VPC CNI did, not as a boundary failure, and the run is then not "92/92".
+
+## Cost estimate
+
+Hourly, `ap-northeast-2`, On-Demand list prices **from the repository's last Pricing API reading (2026-08-27, `docs/09_AWS_INFRA_ARCHITECTURE.md`)**:
+
+| item | $/h |
+|---|---|
+| EKS control plane | 0.100 |
+| t3.large × 2 | 0.208 |
+| NAT gateway | 0.059 |
+| public IPv4 address (the NAT gateway's EIP) | 0.005 |
+| **total** | **0.372** |
+
+Expected session: about 25 min to build the cluster and baseline (the 2026-09-25 measurement), up to 35 min of harness, about 20 min of clearing and the strict switch, about 5 min of lab and 25 min of attacks (the kind rehearsals of 2026-12-09 took about 5 and 14 min; the EKS run adds image pushes and longer policy waits), and about 15 min of destroy: about **2.1 h, $0.80**, plus NAT data processing ($0.059/GB) for roughly 3 GB of image pulls and pushes, **about $0.20**, and EBS for minutes, under $0.02.
+Expected total **about $1.0**.
+Worst case: the TTL at its minimum of 220 min plus the watchdog's 40-min destroy allowance, 4.3 h, **about $1.6**, plus data, **under $2**.
+
+**Price records were not refreshed for this registration.**
+The AWS SSO session for `gpu-lab` and `gpu-lab-ro` had expired when it was written (2026-12-09), and `aws sts get-caller-identity` failed for both, so no read-only pricing or describe call could be made.
+Before launch, the operator records, into this directory:
+
+```
+aws pricing get-products --region us-east-1 --service-code AmazonEC2 --filters \
+  Type=TERM_MATCH,Field=instanceType,Value=t3.large Type=TERM_MATCH,Field=location,Value="Asia Pacific (Seoul)" \
+  Type=TERM_MATCH,Field=operatingSystem,Value=Linux Type=TERM_MATCH,Field=tenancy,Value=Shared \
+  Type=TERM_MATCH,Field=preInstalledSw,Value=NA Type=TERM_MATCH,Field=capacitystatus,Value=Used > prices-t3-large.json
+aws eks describe-addon-configuration --region ap-northeast-2 --addon-name vpc-cni \
+  --addon-version v1.22.4-eksbuild.3 > vpc-cni-v1.22.4-eksbuild.3-schema.json
+```
+
+and the session does not start if the t3.large price is above $0.15/h or the schema does not accept `enableNetworkPolicy` and `env.NETWORK_POLICY_ENFORCING_MODE`.
+
+## What only EKS can show
+
+These were not and could not be verified on kind, and each is caught by a check rather than assumed:
+
+- that strict mode leaves a Pod no policy selects cut off indefinitely, rather than only until policies are first programmed (the bare probes);
+- that the VPC CNI applies egress rules to Service ClusterIPs, so `allow-dns` lets tenants resolve through the `kube-dns` Service and the engine Service records behave as the Pod-IP ones (`dns`, `n-*-svc`);
+- that a Pod selected only by egress policies is open for ingress under strict mode, as Kubernetes semantics say, which the `@without-*` removals depend on;
+- how long the agent takes to program a deleted or restored policy (`TB_NP_SETTLE`, 30 s by default on EKS; too short shows as a removal or restore that FAILs, never as a pass);
+- that the `aws-node` image tag carries the add-on's version (`v1.22.4`), which the provenance check compares;
+- that the strict-mode re-plan changes only the add-on (stop rule 1).
+
+## Rerun and rescoring
+
+```
+AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes TTL_MINUTES=220 hack/eks-gitops-session.sh
+python3 hack/tenant-boundary/check.py <EXDIR>/boundary/lab
+python3 hack/tenant-boundary/attacks_check.py <EXDIR>/boundary/attacks
+```
+
+The kind path is unchanged in what it claims: `hack/tenant-boundary/run.sh <dir>` and `attacks.sh <dir>` still build their own kind cluster with Calico when `TB_PLATFORM` is unset.
