@@ -169,6 +169,16 @@ var _ = Describe("a response cut short", func() {
 		Entry("cut inside [DONE] before its blank line: [DONE] is not completed", frame+"data: [DONE]\n", nil, frame+"data: [DONE]\n"),
 		// Mutation that turns this red: drop the [DONE] check.
 		Entry("cut after a complete [DONE]: the answer had ended, so no error", frame+"data: [DONE]\n\n", nil, frame+"data: [DONE]\n\n"),
+		// Mutation that turns these red: end lines only at LF.
+		Entry("cut between events framed with CRLF: one error event", "data: {}\r\n\r\n", nil, "data: {}\r\n\r\n"+errorEvent(cutShortUpstream)),
+		Entry("cut after a complete [DONE] framed with CRLF: no error", "data: [DONE]\r\n\r\n", nil, "data: [DONE]\r\n\r\n"),
+		Entry("cut between events framed with CR: one error event", "data: {}\r\r", nil, "data: {}\r\r"+errorEvent(cutShortUpstream)),
+		// Mutation that turns this red: require the space after the colon.
+		Entry("cut after [DONE] written without the optional space: no error", "data:[DONE]\n\n", nil, "data:[DONE]\n\n"),
+		// Mutation that turns this red: match [DONE] anywhere in the bytes.
+		Entry("a comment quoting [DONE] does not end the stream: one error event", ": data: [DONE]\n\n", nil, ": data: [DONE]\n\n"+errorEvent(cutShortUpstream)),
+		// Mutation that turns this red: treat any event with a [DONE] data line as the end.
+		Entry("an event whose data is more than [DONE] does not end the stream", "data: x\ndata: [DONE]\n\n", nil, "data: x\ndata: [DONE]\n\n"+errorEvent(cutShortUpstream)),
 		// Mutation that turns this red: read only the first Content-Encoding value.
 		// The bytes end in a blank line, so only the encoding check, not the event boundary, keeps the event out.
 		Entry("a compressed stream, even behind an identity value: nothing added", "\x1f\x8b\x08\x00\n\n",

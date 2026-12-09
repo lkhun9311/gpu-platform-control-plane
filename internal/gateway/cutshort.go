@@ -88,34 +88,92 @@ var cutShortMessages = map[string]string{
 // and keep the request's accounting and reservations from ever being released.
 const errorEventWriteTimeout = 2 * time.Second
 
-// doneMarker is the line that ends an OpenAI stream.
-const doneMarker = "data: [DONE]"
+// isEventStream reports whether a response's content type is a server-sent event stream.
+func isEventStream(h http.Header) bool {
+	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	return err == nil && mt == "text/event-stream"
+}
 
-// eventTailWriter remembers what the client has been sent of a server-sent event stream, so a cut can be told apart
+// eventTailWriter follows the server-sent event framing of what the client has been sent, so a cut can be told apart
 // from a stream that ended cleanly at the event layer.
 //
 // It sits next to the connection, below the usage strip writer, so it sees the bytes the client got and nothing the
 // strip writer held back or removed.
+// It parses line by line with fixed state and copies nothing, because it is on the path of every proxied byte.
 // It forwards Flush and Unwrap, because the proxy stream depends on reaching the underlying Flusher.
 type eventTailWriter struct {
 	http.ResponseWriter
-	// tail holds the last bytes written, enough to tell whether they end on an event boundary and to find [DONE] split
-	// across writes.
-	tail []byte
+	// checked and sse record whether the content type was read yet and whether it is an event stream; other bodies are
+	// not parsed.
+	checked, sse bool
+	// midLine is a line that has started and not ended, and inEvent an event with a line but no blank line yet.
+	midLine, inEvent bool
+	// afterCR is a line just ended by a carriage return, whose line feed, if it comes, belongs to the same ending.
+	afterCR bool
+	// line holds the start of the current line, enough to read a data field of [DONE], and lineLen its full length.
+	line    [len("data: [DONE]")]byte
+	lineLen int
+	// dataLines counts the event's data lines and dataDone records that its only data line so far is [DONE].
+	dataLines int
+	dataDone  bool
 	// done records that a complete [DONE] event reached the client.
 	done bool
 }
 
 func (t *eventTailWriter) Write(b []byte) (int, error) {
 	n, err := t.ResponseWriter.Write(b)
-	t.tail = append(t.tail, b[:n]...)
-	if !t.done && strings.Contains(string(t.tail), doneMarker+"\n\n") {
-		t.done = true
+	if !t.checked {
+		t.checked = true
+		t.sse = isEventStream(t.Header())
 	}
-	if keep := len(doneMarker) + 2; len(t.tail) > keep {
-		t.tail = t.tail[len(t.tail)-keep:]
+	if t.sse {
+		for _, c := range b[:n] {
+			t.scan(c)
+		}
 	}
 	return n, err
+}
+
+// scan advances the framing by one byte; a line ends at CR, LF or CRLF, as the event-stream format allows.
+func (t *eventTailWriter) scan(c byte) {
+	switch {
+	case c == '\n' && t.afterCR:
+		t.afterCR = false
+	case c == '\n' || c == '\r':
+		t.afterCR = c == '\r'
+		t.endLine()
+	default:
+		t.afterCR = false
+		t.midLine = true
+		if t.lineLen < len(t.line) {
+			t.line[t.lineLen] = c
+		}
+		t.lineLen++
+	}
+}
+
+// endLine dispatches the event on a blank line and otherwise notes a data line, ignoring comments and other fields.
+func (t *eventTailWriter) endLine() {
+	if t.lineLen == 0 {
+		if t.inEvent && t.dataLines == 1 && t.dataDone {
+			t.done = true
+		}
+		t.inEvent, t.dataLines, t.dataDone = false, 0, false
+	} else {
+		t.inEvent = true
+		if t.lineLen <= len(t.line) {
+			field, value, _ := strings.Cut(string(t.line[:t.lineLen]), ":")
+			if field == "data" {
+				t.dataLines++
+				t.dataDone = strings.TrimPrefix(value, " ") == "[DONE]"
+			}
+		} else if string(t.line[:len("data:")]) == "data:" {
+			// A data line longer than the buffer cannot be [DONE], but it still makes the event more than [DONE].
+			t.dataLines++
+			t.dataDone = false
+		}
+	}
+	t.midLine, t.lineLen = false, 0
 }
 
 func (t *eventTailWriter) Flush() {
@@ -133,7 +191,7 @@ func (t *eventTailWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter
 
 // onBoundary reports whether the bytes sent so far end between events, which is also true before the first byte.
 func (t *eventTailWriter) onBoundary() bool {
-	return len(t.tail) == 0 || strings.HasSuffix(string(t.tail), "\n\n")
+	return !t.midLine && !t.inEvent
 }
 
 // endEventStreamWithError writes one OpenAI-style error event to a server-sent event stream that was cut short.
@@ -174,7 +232,7 @@ func endEventStreamWithError(tw *eventTailWriter, rec *statusRecorder, cause str
 			return
 		}
 	}
-	if mt, _, err := mime.ParseMediaType(h.Get("Content-Type")); err != nil || mt != "text/event-stream" {
+	if !isEventStream(h) {
 		return
 	}
 	event, err := json.Marshal(errorBody{Error: errorDetail{Code: cause, Message: msg}})
