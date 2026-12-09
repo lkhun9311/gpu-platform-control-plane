@@ -113,6 +113,10 @@ class JudgeG4(unittest.TestCase):
         ok, label, _ = t.judge_g4(200, ["1", "2"], [], [self.bad], self.core_v2)
         self.assertEqual((ok, label), (False, "no-measurement"))
 
+    def test_an_unanswered_load_is_no_measurement_not_a_refusal(self):
+        ok, label, _ = t.judge_g4(None, None, [], [self.good], self.core_v2)
+        self.assertEqual((ok, label), (False, "no-measurement"))
+
     def test_a_refused_load_is_reported_before_the_empty_window_it_causes(self):
         ok, label, why = t.judge_g4(500, ["1"], [], [self.good], self.core_v2)
         self.assertEqual((ok, label), (False, "triton"))
@@ -161,6 +165,10 @@ class JudgeG5(unittest.TestCase):
 
     def test_request_served_by_version_2_after_rollback_fails(self):
         self.assertFalse(g5(kserve_after=[stream()])[0])
+
+    def test_an_unanswered_rollback_is_no_measurement(self):
+        self.assertEqual(g5(rstatus=None, ready=None)[:2], (False, "no-measurement"))
+        self.assertEqual(g5(rstatus=500)[:2], (False, "triton"))
 
     def test_version_2_still_ready_fails(self):
         self.assertFalse(g5(ready=["1", "2"])[0])
@@ -312,6 +320,18 @@ class KserveStream(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 4)
         self.assertTrue(rec["outcome"].startswith("timeout"), rec["outcome"])
 
+    def test_a_chunk_size_line_that_never_ends_is_cut_at_the_total_deadline(self):
+        import test_openloop
+        line = b"data: " + json.dumps({"model_version": "2", "text_output": "x"}).encode() + b"\n\n"
+
+        def h(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            test_openloop.trickle_chunk_size(self, line)
+        t0 = time.monotonic()
+        rec = t.kserve_stream(self.serve(h), timeout_s=1.5)
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertEqual(rec["outcome"], "timeout_mid_stream")
+
     def test_a_stream_that_never_ends_is_cut_at_the_total_deadline(self):
         def h(self):
             self.rfile.read(int(self.headers["Content-Length"]))
@@ -350,31 +370,41 @@ class CheckedArmLayout(unittest.TestCase):
         arm = t.CheckedArm("http://unused", repo, stage)
         vdir = os.path.join(repo, t.MODEL, "2")
         sent = []
+        # A fake clock that staging, renames, the load and cleanup each move by a different amount, so the windows
+        # can be checked exactly: copy 100, rename 1, load 10, cleanup 1000.
+        clock = [1000.0]
+
+        def advancing(fn, by):
+            def wrapped(*args, **kw):
+                clock[0] += by
+                return fn(*args, **kw)
+            return wrapped
 
         def load(*args, **kw):
-            sent.append((time.time(), os.path.isdir(vdir)))
-            time.sleep(0.2)
+            sent.append((clock[0], os.path.isdir(vdir)))
+            clock[0] += 10
             return 200, None
 
-        with unittest.mock.patch.object(t.release_driver, "http_json", side_effect=load):
+        rd = t.release_driver
+        with unittest.mock.patch.object(rd, "http_json", side_effect=load), \
+                unittest.mock.patch("time.time", side_effect=lambda: clock[0]), \
+                unittest.mock.patch.object(rd.shutil, "copytree", advancing(shutil.copytree, 100)), \
+                unittest.mock.patch.object(rd.shutil, "rmtree", advancing(shutil.rmtree, 1000)), \
+                unittest.mock.patch.object(rd.os, "rename", advancing(os.rename, 1)):
             arm.prepare()
             self.assertEqual(arm.release()["status"], 200)
             self.assertTrue(os.path.isdir(os.path.join(repo, t.MODEL, "2")))
             self.assertEqual(arm.rollback()["status"], 200)
         self.assertFalse(os.path.exists(os.path.join(repo, t.MODEL, "2")))
         self.assertEqual(arm.artefacts, [[], []])
-        # The gate windows are the API call's own: the release window opens after version 2 is in place and the
-        # rollback window after it is gone, and each closes when the call answers, not after the cleanup.
-        self.assertEqual([present for _, present in sent], [True, False])
-        self.assertEqual(len(arm.calls), 2)
-        for (t_sent, _), (t_call, t_return) in zip(sent, arm.calls):
-            self.assertLessEqual(t_call, t_sent)
-            self.assertLess(t_sent - t_call, 0.1)
-            self.assertGreaterEqual(t_return - t_sent, 0.2)
-            self.assertLess(t_return - t_sent, 0.3)
+        # The gate windows are the API call's own: the release window opens after the copy, the rename and the
+        # staging cleanup, and the rollback window closes before the park is removed.
+        self.assertEqual(sent, [(2101.0, True), (2112.0, False)])
+        self.assertEqual(arm.calls, [(2101.0, 2111.0), (2112.0, 2122.0)])
         self.assertTrue(os.path.isdir(foreign))
         # Nothing of the arm's own is left in the repository root either.
         self.assertEqual(os.listdir(repo), [t.MODEL])
+
 
 if __name__ == "__main__":
     unittest.main()

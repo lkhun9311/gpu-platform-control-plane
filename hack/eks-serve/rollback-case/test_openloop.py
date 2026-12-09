@@ -21,6 +21,44 @@ import engine_stub
 import openloop
 
 
+def trickle_chunk_size(h, first_line):
+    """Answers chunked, sends one whole chunk, then the next chunk-size line one digit at a time and never ends it.
+
+    http.client reads that line with a readline of its own, inside read1, so only a deadline that does not depend on
+    the reader returning can cut it.
+    """
+    h.send_response(200)
+    h.send_header("Transfer-Encoding", "chunked")
+    h.send_header("Connection", "close")
+    h.end_headers()
+    h.wfile.write(b"%x\r\n%s\r\n" % (len(first_line), first_line))
+    for _ in range(200):
+        try:
+            h.wfile.write(b"1")
+            h.wfile.flush()
+        except OSError:
+            return
+        time.sleep(0.1)
+
+
+class FakeResponse:
+    """A response that hands out fixed fragments, for timing the reader without a socket."""
+
+    def __init__(self, fragments):
+        self.fragments = list(fragments)
+
+    def isclosed(self):
+        return not self.fragments
+
+    def read1(self, n):
+        return self.fragments.pop(0) if self.fragments else b""
+
+
+class FakeSocket:
+    def settimeout(self, t):
+        pass
+
+
 def stub(revision="good", chunk_delay=0.01):
     """The study's own engine stub, which answers close-delimited: Connection: close and no length."""
     server = engine_stub.serve(revision, 0, chunk_delay, "test")
@@ -91,6 +129,29 @@ class Framing(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 4)
         self.assertTrue(rec["outcome"].startswith("timeout"), rec["outcome"])
 
+    def test_a_chunk_size_line_that_never_ends_is_cut_at_the_total_deadline(self):
+        line = b"data: " + json.dumps({"choices": [{"text": " x"}]}).encode() + b"\n\n"
+        t0 = time.monotonic()
+        rec = openloop.stream_completion(self.serve(lambda h: trickle_chunk_size(h, line)), "m", "p", timeout_s=1.5)
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertEqual(rec["outcome"], "timeout_mid_stream")
+
+
+class LineScanning(unittest.TestCase):
+    def test_a_long_line_in_small_fragments_costs_linear_time(self):
+        # 4 MB in 1 kB fragments: rescanning and recopying the whole buffer per fragment costs seconds, one pass
+        # over each fragment costs milliseconds.
+        fragments = [b"x" * 1024] * 4096 + [b"\nend\n"]
+        t0 = time.monotonic()
+        lines = list(openloop.sse_lines(FakeResponse(fragments), FakeSocket(), time.monotonic() + 60))
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual([len(x) for x in lines], [4 * 1024 * 1024, 3])
+
+    def test_lines_split_across_fragments_and_several_in_one(self):
+        lines = list(openloop.sse_lines(FakeResponse([b"da", b"ta: 1\nda", b"ta: 2\n\nta", b"il"]), FakeSocket(),
+                                        time.monotonic() + 60))
+        self.assertEqual(lines, [b"data: 1", b"data: 2", b"", b"tail"])
+
 
 class Schedule(unittest.TestCase):
     def test_a_rate_that_never_reaches_the_horizon_is_refused(self):
@@ -146,14 +207,14 @@ class SendsDoNotWaitForRecords(unittest.TestCase):
         # The record lock is held, as a slow flush or on_record would hold it, while two sends fall due.
         loop = openloop.OpenLoop("http://unused", "m", 1.0, 1, io.StringIO(), timeout_s=5)
         loop.offsets = [0.0, 0.1]
-        started = []
-        loop._one = lambda rid, scheduled: started.append(rid)
+        ran = [threading.Event(), threading.Event()]
+        loop._one = lambda rid, scheduled: ran[rid].set()
         with loop.lock:
             th = threading.Thread(target=loop.run, args=(time.time(),), daemon=True)
             th.start()
-            th.join(1.0)
-            sent_while_held = sorted(started)
-        self.assertEqual(sent_while_held, [0, 1])
+            # Each worker signals once it has run, so the check waits for the workers, not only for the scheduler.
+            sent_while_held = [e.wait(2.0) for e in ran]
+        self.assertEqual(sent_while_held, [True, True])
         loop.stop()
 
 
@@ -163,13 +224,18 @@ class StubShutdown(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-B", os.path.join(here, "engine_stub.py"), "--revision", "good",
                               "--port", "0", "--grace", "20"], stdout=subprocess.PIPE, text=True, cwd=here)
         self.addCleanup(p.kill)
+        ready = False
         for line in p.stdout:
             if "serving revision" in line:
+                ready = True
                 break
+        # A stub that never served, or one SIGTERM killed outright, would also exit fast, so both are ruled out.
+        self.assertTrue(ready, "the stub exited before it served")
         t0 = time.monotonic()
         p.send_signal(signal.SIGTERM)
-        p.wait(timeout=25)
+        rc = p.wait(timeout=25)
         self.assertLess(time.monotonic() - t0, 5)
+        self.assertEqual(rc, 0)
 
 
 class CompletionOrder(unittest.TestCase):

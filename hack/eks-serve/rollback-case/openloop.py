@@ -36,31 +36,71 @@ TIMEOUT_S = 30.0
 MAX_TOKENS = 16
 
 
-def sse_lines(resp, sock, deadline):
+class Watchdog:
+    """Shuts a request's socket down at its deadline, so no read outlives the deadline however the bytes are framed.
+
+    A socket timeout bounds one recv, and http.client reads a chunk-size line or a header with several of them, so a
+    peer trickling those bytes would keep a reader past any timeout it set; a shutdown ends every read at once.
+    """
+
+    def __init__(self, sock, deadline):
+        self.sock, self.fired = sock, threading.Event()
+        self.timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._fire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _fire(self):
+        self.fired.set()
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def expired(self):
+        return self.fired.is_set()
+
+    def cancel(self):
+        self.timer.cancel()
+
+
+def sse_lines(resp, sock, deadline, watchdog=None):
     """Yields a streamed response's lines until its end, and raises TimeoutError once the monotonic deadline passes.
 
     It reads whatever has arrived rather than a whole line, because a socket timeout bounds one read, not a readline,
     and a line that arrives in fragments would otherwise hold the reader past the deadline.
+    Bytes are scanned for a newline once, as they arrive, so a long line in small fragments costs linear time.
     It asks the response whether it has ended before touching the socket again, because a response with both
     Content-Length and Connection: close closes that socket as soon as its last byte is read.
+    When the watchdog has fired, whatever a read returned is a cut stream, never an end, so it raises TimeoutError.
     """
-    buf = b""
+    parts = []
     while True:
-        while b"\n" in buf:
-            line, buf = buf.split(b"\n", 1)
-            yield line
         if resp.isclosed():
             break
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if remaining <= 0 or (watchdog and watchdog.expired()):
             raise TimeoutError("total timeout")
         sock.settimeout(remaining)
-        data = resp.read1(65536)
+        try:
+            data = resp.read1(65536)
+        except (OSError, http.client.HTTPException):
+            if watchdog and watchdog.expired():
+                raise TimeoutError("total timeout") from None
+            raise
+        if watchdog and watchdog.expired():
+            raise TimeoutError("total timeout")
         if not data:
             break
-        buf += data
-    if buf:
-        yield buf
+        start = 0
+        while (i := data.find(b"\n", start)) >= 0:
+            parts.append(data[start:i])
+            yield b"".join(parts)
+            parts = []
+            start = i + 1
+        if start < len(data):
+            parts.append(data[start:])
+    if parts:
+        yield b"".join(parts)
 
 
 def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_TOKENS,
@@ -74,6 +114,7 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
                        "stream": True}).encode()
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout_s)
     chunks = 0
+    wd = None
     try:
         try:
             conn.connect()
@@ -86,6 +127,7 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
         except OSError as e:
             rec.update(outcome="connect_error", error=str(e))
             return rec
+        wd = Watchdog(conn.sock, deadline)
         try:
             conn.request("POST", "/v1/completions", body=body, headers={"Content-Type": "application/json"})
             # getresponse() hands a close-delimited response the socket and sets conn.sock to None, so the deadline
@@ -97,14 +139,15 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
             rec.update(outcome="timeout_no_first_byte", error=str(e))
             return rec
         except (http.client.RemoteDisconnected, ConnectionError, http.client.BadStatusLine) as e:
-            rec.update(outcome="reset_before_headers", error=f"{type(e).__name__}: {e}")
+            outcome = "timeout_no_first_byte" if wd.expired() else "reset_before_headers"
+            rec.update(outcome=outcome, error=f"{type(e).__name__}: {e}")
             return rec
         rec["status"] = resp.status
         rec["served_by"] = resp.getheader("X-Served-By")
         if resp.status != 200:
             rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"), end=time.time())
             return rec
-        for line in sse_lines(resp, sock, deadline):
+        for line in sse_lines(resp, sock, deadline, wd):
             line = line.strip()
             if not line.startswith(b"data:"):
                 continue
@@ -132,9 +175,14 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
         rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
         return rec
     except (ConnectionError, http.client.IncompleteRead, OSError) as e:
-        rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
+        if wd and wd.expired():
+            rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
+        else:
+            rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
         return rec
     finally:
+        if wd:
+            wd.cancel()
         if rec["end"] is None:
             rec["end"] = time.time()
         conn.close()

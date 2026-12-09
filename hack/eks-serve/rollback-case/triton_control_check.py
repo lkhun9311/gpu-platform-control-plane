@@ -183,18 +183,20 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     chunks = []
     deadline = time.monotonic() + timeout_s
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout_s)
+    wd = None
     try:
         conn.request("POST", path, body=json.dumps({"text_input": prompt, "stream": True, "max_tokens": 16}),
                      headers={"Content-Type": "application/json"})
         # The reference is taken first because a close-delimited response detaches conn.sock; openloop.sse_lines
         # applies the total deadline through it.
         sock = conn.sock
+        wd = openloop.Watchdog(sock, deadline)
         resp = conn.getresponse()
         rec["status"] = resp.status
         if resp.status != 200:
             rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"))
             return rec
-        for line in openloop.sse_lines(resp, sock, deadline):
+        for line in openloop.sse_lines(resp, sock, deadline, wd):
             line = line.strip()
             if not line.startswith(b"data:"):
                 continue
@@ -207,8 +209,13 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     except (TimeoutError, socket.timeout) as e:
         rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
     except (ConnectionError, http.client.HTTPException, OSError, ValueError) as e:
-        rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
+        if wd and wd.expired():
+            rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
+        else:
+            rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
     finally:
+        if wd:
+            wd.cancel()
         rec["end"] = time.time()
         conn.close()
         if rec["first_byte"] is None and on_first:
@@ -277,6 +284,9 @@ def judge_g4(lstatus, ready, during, openai_after, kserve_after):
                                              for r in kserve_after)
     # A refused load is measured whatever traffic was seen, and it empties the loading window by itself, so it is
     # judged before the window is required.
+    # A transport failure has no HTTP status, and Triton cannot have refused what it never answered.
+    if lstatus is None:
+        return False, "no-measurement", "the release load got no HTTP answer"
     if lstatus != 200:
         return False, "triton", f"load answered {lstatus}"
     if not during or not openai_after or not kserve_after:
@@ -321,6 +331,8 @@ def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after,
     if again:
         return False, "triton", (f"Triton initialised version 1 {len(again)} more time(s) with a clean repository; "
                                  + REINIT_COST)
+    if rstatus is None:
+        return False, "no-measurement", "the rollback load got no HTTP answer"
     if rstatus != 200 or ready != ["1"]:
         return False, "triton", f"rollback load answered {rstatus} and READY is {ready}"
     if not all(r["versions"] == ["1"] and r["answered_by"] == "good" for r in kserve_after):
