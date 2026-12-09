@@ -51,7 +51,7 @@ con "boot|$BOOT|backstop in ${left}s"
 step() {
   local name="b$BOOT-$1" rc
   shift
-  timeout 180 "$@" >"$EV/$name.txt" 2>&1
+  timeout -k "$KILL_S" 180 "$@" >"$EV/$name.txt" 2>&1
   rc=$?
   printf '%s\t%s\t%s\n' "$name" "$rc" "$*" >>"$EV/steps.tsv"
   con "step|$name|rc=$rc"
@@ -61,14 +61,27 @@ step() {
 # Seconds: a hung driver call must not outlive the budget that leads to the diagnostics.
 READY_S="${MIGPROBE_READY_SECONDS:-600}"
 QUERY_S="${MIGPROBE_QUERY_SECONDS:-30}"
+# Seconds after the TERM at a timeout before KILL: a driver call stuck in the kernel can ignore TERM.
+KILL_S="${MIGPROBE_KILL_SECONDS:-10}"
 
-# mig_mode prints "current,pending" for GPU 0, without spaces, and fails when the mode cannot be read.
+# read_mode NAME prints "current,pending" for GPU 0, without spaces, and fails when the mode cannot be read.
+# Its one bounded query is also the evidence, kept as NAME.txt with its exit code, so what decided is what was kept.
 # A failed read must stay distinct from a read that says Disabled, because only the second is the card's answer.
-mig_mode() {
-  local out
-  out=$(timeout "$QUERY_S" nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader 2>/dev/null) || return 1
-  out=$(tr -d ' \n' <<<"$out")
+# Only the values nvidia-smi gives for a MIG mode are a reading; any other text, an error in a field included, is not.
+# [N/A] is kept as a reading because it is what a card without MIG reports beside its refusal of -mig 1.
+read_mode() {
+  local name="b$BOOT-$1" rc out f
+  timeout -k "$KILL_S" "$QUERY_S" nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader \
+    >"$EV/$name.txt" 2>&1
+  rc=$?
+  printf '%s\t%s\t%s\n' "$name" "$rc" "nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader" >>"$EV/steps.tsv"
+  con "step|$name|rc=$rc"
+  [ "$rc" = 0 ] || return 1
+  out=$(tr -d ' \n' <"$EV/$name.txt")
   [[ "$out" =~ ^[^,]+,[^,]+$ ]] || return 1
+  for f in "${out%%,*}" "${out#*,}"; do
+    case "$f" in Enabled|Disabled|'[N/A]') ;; *) return 1 ;; esac
+  done
   printf '%s\n' "$out"
 }
 
@@ -78,12 +91,12 @@ finish() {
   con "verdict|$1|$2"
   # MIG is left off so the card is as the AMI found it; the instance is about to end anyway, so failures only report.
   local m
-  m=$(mig_mode) || m=unreadable
+  m=$(read_mode mode-at-finish) || m=unreadable
   if [ "${m%%,*}" = Enabled ] || [ "${m#*,}" = Enabled ]; then
     step disable-ci nvidia-smi mig -dci
     step disable-gi nvidia-smi mig -dgi
     step disable-mig nvidia-smi -i 0 -mig 0
-    step mode-after-disable nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
+    read_mode mode-after-disable >/dev/null
   fi
   echo finished >"$STATE/done"
   # The marker goes up only after the evidence, so the laptop never reads a marker ahead of what it marks.
@@ -103,7 +116,7 @@ ready_by=$(( $(date +%s) + READY_S ))
 while :; do
   remaining=$(( ready_by - $(date +%s) ))
   [ "$remaining" -gt 0 ] || break
-  if timeout "$(( remaining < 30 ? remaining : 30 ))" nvidia-smi -L >/dev/null 2>&1; then ready=1; break; fi
+  if timeout -k "$KILL_S" "$(( remaining < 30 ? remaining : 30 ))" nvidia-smi -L >/dev/null 2>&1; then ready=1; break; fi
   remaining=$(( ready_by - $(date +%s) ))
   [ "$remaining" -gt 0 ] || break
   sleep "$(( remaining < 10 ? remaining : 10 ))"
@@ -123,8 +136,7 @@ step units sh -c 'systemctl list-units --all --no-pager --type=service | grep -i
 try_reset() {
   step stop-persistenced systemctl stop nvidia-persistenced
   step reset nvidia-smi -i 0 -r
-  step mode-after-reset nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
-  mig_mode
+  read_mode mode-after-reset
 }
 
 if [ "$(cat "$STATE/stage" 2>/dev/null)" != after-reboot ]; then
@@ -132,8 +144,7 @@ if [ "$(cat "$STATE/stage" 2>/dev/null)" != after-reboot ]; then
   enable_rc=$?
   enable_text=$(tr '\n' ' ' <"$EV/b$BOOT-enable.txt" | cut -c1-400)
   mode_rc=0
-  mode=$(mig_mode) || mode_rc=$?
-  step mode-after-enable nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
+  mode=$(read_mode mode-after-enable) || mode_rc=$?
   # A refusal is a mode the driver reported; a mode it could not report says nothing about the card.
   [ "$mode_rc" = 0 ] ||
     finish INCONCLUSIVE "nvidia-smi -i 0 -mig 1 exited $enable_rc and the mode could not be read afterwards: $enable_text"
@@ -156,9 +167,8 @@ if [ "$(cat "$STATE/stage" 2>/dev/null)" != after-reboot ]; then
       ;;
   esac
 else
-  step mode-after-reboot nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
   first_enable=$(tr '\n' ' ' <"$EV/b1-enable.txt" 2>/dev/null | cut -c1-300)
-  mode=$(mig_mode) ||
+  mode=$(read_mode mode-after-reboot) ||
     finish INCONCLUSIVE "MIG was pending after the enable on boot 1, and the mode could not be read after the reboot: $first_enable"
   case "$mode" in
     Enabled,*) ;;
@@ -173,7 +183,7 @@ else
       step re-enable nvidia-smi -i 0 -mig 1
       reenable_rc=$?
       reenable_text=$(tr '\n' ' ' <"$EV/b$BOOT-re-enable.txt" | cut -c1-300)
-      again=$(mig_mode) || again=unreadable
+      again=$(read_mode mode-after-re-enable) || again=unreadable
       case "$again" in
         Enabled,*) ;;
         *,Enabled)

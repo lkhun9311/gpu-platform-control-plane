@@ -48,7 +48,8 @@ Each step's output is kept as `b<boot>-<name>.txt` and its exit code in `steps.t
 
 1. Arm `shutdown -h` for 30 minutes after the first boot (re-armed with the time left on every boot).
 2. Wait up to 600 s of elapsed time for `nvidia-smi -L`, each call cut at what is left of the 600 s; if it never answers, keep `lsmod`, the NVIDIA units and `dmesg`, and stop.
-   Every direct read of the MIG mode is cut at 30 s.
+   Every read of the MIG mode is one `--format=csv,noheader` query cut at 30 s, kept as that step's evidence and used for the decision.
+   Every driver call that times out is killed 10 s after its TERM, since a call stuck in the driver can ignore TERM.
 3. `nvidia-smi -q`, and a CSV of name, driver, VBIOS, MIG current/pending, display mode and bus id.
 4. The NVIDIA, DCGM and Fabric Manager units, so a process holding the GPU can be named.
 5. `nvidia-smi -i 0 -mig 1`.
@@ -70,11 +71,12 @@ Each step's output is kept as `b<boot>-<name>.txt` and its exit code in `steps.t
 - **MIG_OK**: the mode reads Enabled as current, at least one GPU instance was created, `nvidia-smi -L` lists at least one MIG device, and the CUDA check passed on every one (or was skipped, which the detail says).
   The detail names the profile used and the boot on which MIG became current.
 - **MIG_REFUSED**: on boot 1, `nvidia-smi -i 0 -mig 1` left a mode the driver reported as neither current nor pending (the detail quotes its exit code and its exact text), or the mode still read pending, not current, after a reset and a reboot.
-  A mode the driver could not report is never a refusal.
+  A mode the driver could not report is never a refusal: only `Enabled`, `Disabled` and `[N/A]` count as a reading, and any other text in a field is an unreadable mode.
 - **INCONCLUSIVE**: anything else — the driver never answered, the mode could not be read after the enable or after the reboot, the reboot dropped the pending enable and the second enable on boot 2 did not make it current, no GPU instance could be created even with the listed profile, MIG devices were listed but the CUDA check failed, the instance's deadline passed, or no verdict came back.
 
 The laptop reads the verdict from the uploaded evidence, or from the console if no usable upload arrived, and records which in `verdict.txt` (`source=`).
-When the `DONE` marker ends the wait but the evidence does not download or unpack, the console is read once more before the verdict falls back to INCONCLUSIVE.
+The upload is the source only when the archive unpacked without error and its `verdict=` is one of the three verdicts.
+Otherwise the console is read once more before the verdict falls back to INCONCLUSIVE, and a console verdict already seen is kept even if the later console window no longer shows it.
 A verdict from the console only is still the instance's verdict, but its step outputs are missing.
 
 ## What ends the instance
@@ -143,6 +145,8 @@ The run directory's `verdict.txt` is the answer and `instance/evidence/` holds e
 
 Before committing a run directory: on every exit, refusals included, the probe replaces in the files it keeps the account id (any 12-digit number), ARNs, SSO role names, IPv4 addresses, EC2 resource ids (`i-`, `sg-`, `subnet-`, `vpc-` …) and home directories, and then writes `SHA256SUMS`.
 The evidence archive is downloaded outside the run directory and only its unpacked files are kept, because the replacement cannot read inside a compressed file.
+Ids that sit next to each other on one line are all replaced.
+A replacement or a manifest that fails fails the run with `EVIDENCE NOT SEALED`, even when the teardown was verified.
 `SHA256SUMS` is what makes `hack/check-evidence-identifiers.sh --staged` treat the directory as an evidence archive and check the staged files again.
 
 ## Rehearsals

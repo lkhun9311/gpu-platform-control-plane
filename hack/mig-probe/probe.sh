@@ -107,25 +107,35 @@ LOG_ON=1
 # seal_out replaces identifiers in every file the run directory keeps, then lists the files in SHA256SUMS.
 # Every file here may be committed, and an AWS refusal can quote the account in an ARN before any later step runs.
 # SHA256SUMS is also what makes hack/check-evidence-identifiers.sh read this directory when it is staged.
+# It returns non-zero when any replacement or the manifest fails, and every caller turns that into a failed run.
+# The manifest is written even then, so the staged check still reads the directory and refuses what was left.
 ACCOUNT=""
 seal_out() {
   [ "$LOG_ON" = 1 ] || return 0
-  local sums
+  local sums ok=0
   if [ -n "$ACCOUNT" ]; then
-    find "$OUT" -type f ! -name SHA256SUMS -exec sed -i -e "s/$ACCOUNT/LAB-ACCOUNT/g" {} +
+    find "$OUT" -type f ! -name SHA256SUMS -exec sed -i -e "s/$ACCOUNT/LAB-ACCOUNT/g" {} + || ok=1
   fi
+  # The two patterns that need a boundary on both sides consume the character after a match, so with /g the next id
+  # in a tab- or space-separated list would lose its leading boundary.
+  # Each is applied once per pass and repeated until it stops matching, so every id gets a fresh boundary.
   find "$OUT" -type f ! -name SHA256SUMS -exec sed -i -E \
     -e 's/arn:aws[a-z-]*:[^[:space:]"'"'"',]*/ARN-REDACTED/g' \
     -e 's/AWSReservedSSO_[A-Za-z0-9_+=,.@-]*/SSO-ROLE-REDACTED/g' \
-    -e 's/(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)/\1ACCOUNT-REDACTED\2/g' \
+    -e ':account' -e 's/(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)/\1ACCOUNT-REDACTED\2/' -e 't account' \
     -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/IPV4-REDACTED/g' \
-    -e 's/(^|[^A-Za-z0-9_-])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})([^0-9a-f]|$)/\1\2-redacted\4/g' \
-    -e 's#/home/[A-Za-z0-9._-]+#~#g' {} +
-  sums=$(cd "$OUT" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) &&
-    printf '%s\n' "$sums" >"$OUT/SHA256SUMS"
+    -e ':resource' -e 's/(^|[^A-Za-z0-9_-])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})([^0-9a-f]|$)/\1\2-redacted\4/' -e 't resource' \
+    -e 's#/home/[A-Za-z0-9._-]+#~#g' {} + || ok=1
+  if sums=$(set -o pipefail; cd "$OUT" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum); then
+    printf '%s\n' "$sums" >"$OUT/SHA256SUMS" || ok=1
+  else
+    ok=1
+  fi
+  [ "$ok" = 0 ] || echo "EVIDENCE NOT SEALED: a replacement or the manifest failed in $OUT; do not stage it" >&2
+  return "$ok"
 }
-# Until the teardown trap replaces it, an exit still seals what the refusal left.
-trap seal_out EXIT
+# Until the teardown trap replaces it, an exit still seals what the refusal left, and a failed seal fails the exit.
+trap 'seal_out || exit 1' EXIT
 
 # shellcheck source=hack/lib/spot-run.sh
 . hack/lib/spot-run.sh
@@ -290,6 +300,8 @@ IID=""
 SG=""
 LAUNCH_UNCERTAIN=""
 LAUNCH_UNCERTAIN_SUBNET=""
+# The evidence download's directory, removed by the teardown so an interrupted download leaves no raw archive.
+FETCH=""
 cleanup_ran=0
 cleanup() {
   [ "$cleanup_ran" = 1 ] && return 0
@@ -339,8 +351,9 @@ cleanup() {
     echo "TERMINATION UNCONFIRMED -- check by hand: aws ec2 describe-instances --region $REGION --filters Name=tag:purpose,Values=$PURPOSE" |
       tee -a "$OUT/termination.txt" >&2
   fi
+  [ -z "$FETCH" ] || rm -rf "$FETCH"
   # Sealed last, so the lines above are redacted and listed with everything else.
-  seal_out
+  seal_out || bad=1
   [ "$bad" = 0 ] || exit 1
 }
 trap cleanup EXIT
@@ -379,6 +392,8 @@ for c in $LAUNCHABLE; do
   if grep -qiE 'InsufficientInstanceCapacity|capacity-not-available' "$OUT/launch-error.txt"; then
     LAUNCH_UNCERTAIN=""; continue
   fi
+  # A quota refusal is EC2's answer that nothing was launched, so there is no lost launch to reconcile.
+  grep -qi 'MaxSpotInstanceCountExceeded' "$OUT/launch-error.txt" && LAUNCH_UNCERTAIN=""
   fail "the launch of $type in $zone was refused for a reason that is not capacity; see $OUT/launch-errors.txt"
 done
 rm -f "$OUT/launch-error.txt"
@@ -391,11 +406,18 @@ say "launched $IID ($type in $zone)"
 deadline=$(( request_epoch + WAIT_S ))
 ended=""
 # read_console keeps the probe's own console lines, and only replaces the kept copy with a read that holds some.
+# A kept copy that holds a verdict is replaced only by one that holds a verdict too, because --latest is a window that
+# can move past the verdict line and leave only DONE.
 read_console() {
   # A serial console ends its lines with CR LF, and a kept CR would make every exact match below miss.
   aws ec2 get-console-output --region "$REGION" --instance-id "$IID" --latest --query Output --output text 2>/dev/null |
     tr -d '\r' | grep -a '^MIGPROBE|' >"$OUT/console.new" || true
-  if [ -s "$OUT/console.new" ]; then mv "$OUT/console.new" "$OUT/console-migprobe.txt"; else rm -f "$OUT/console.new"; fi
+  if [ -s "$OUT/console.new" ] &&
+    { grep -q '^MIGPROBE|verdict|' "$OUT/console.new" || ! grep -q '^MIGPROBE|verdict|' "$OUT/console-migprobe.txt" 2>/dev/null; }; then
+    mv "$OUT/console.new" "$OUT/console-migprobe.txt"
+  else
+    rm -f "$OUT/console.new"
+  fi
 }
 for _ in $(seq 1 200); do
   [ "$(date +%s)" -lt "$deadline" ] || { ended="the wait reached its ${WAIT_S}s deadline"; break; }
@@ -409,16 +431,26 @@ done
 say "the wait ended: ${ended:-its attempts ran out}"
 # The archive is fetched outside the run directory and only its unpacked files are kept.
 # seal_out cannot read inside a compressed archive, so a kept one would carry whatever the instance's logs named.
-fetch=$(mktemp -d) || fail "cannot make a directory for the evidence download"
-if aws s3 cp --only-show-errors "s3://$BUCKET/$RUN_ID/evidence.tgz" "$fetch/evidence.tgz" 2>>"$OUT/download-errors.txt"; then
-  mkdir -p "$OUT/instance" && tar -xzf "$fetch/evidence.tgz" -C "$OUT/instance" || echo "the evidence did not unpack" >>"$OUT/download-errors.txt"
+FETCH=$(mktemp -d) || fail "cannot make a directory for the evidence download"
+unpacked=0
+if aws s3 cp --only-show-errors "s3://$BUCKET/$RUN_ID/evidence.tgz" "$FETCH/evidence.tgz" 2>>"$OUT/download-errors.txt"; then
+  if mkdir -p "$OUT/instance" && tar -xzf "$FETCH/evidence.tgz" -C "$OUT/instance" 2>>"$OUT/download-errors.txt"; then
+    unpacked=1
+  else
+    echo "the evidence did not unpack" >>"$OUT/download-errors.txt"
+  fi
 fi
-rm -rf "$fetch"
-# The marker can end the wait before the console was read at all, so with no uploaded verdict it is read once more.
-[ -s "$OUT/instance/evidence/verdict.txt" ] || read_console
+rm -rf "$FETCH"; FETCH=""
+# The upload is the source only when it unpacked whole and its verdict is one of the three.
+# A truncated archive can leave a verdict.txt behind before tar reports the failure, and a cut line is not a verdict.
+up_verdict=""
+[ "$unpacked" = 1 ] && up_verdict=$(sed -n 's/^verdict=//p' "$OUT/instance/evidence/verdict.txt" 2>/dev/null | head -1)
+case "$up_verdict" in MIG_OK|MIG_REFUSED|INCONCLUSIVE) ;; *) up_verdict="" ;; esac
+# The marker can end the wait before the console was read at all, so with no usable uploaded verdict it is read once more.
+[ -n "$up_verdict" ] || read_console
 
-if [ -s "$OUT/instance/evidence/verdict.txt" ]; then
-  verdict=$(sed -n 's/^verdict=//p' "$OUT/instance/evidence/verdict.txt"); detail=$(sed -n 's/^detail=//p' "$OUT/instance/evidence/verdict.txt")
+if [ -n "$up_verdict" ]; then
+  verdict="$up_verdict"; detail=$(sed -n 's/^detail=//p' "$OUT/instance/evidence/verdict.txt")
   source_of="the uploaded evidence"
 elif grep -q '^MIGPROBE|verdict|' "$OUT/console-migprobe.txt" 2>/dev/null; then
   line=$(grep '^MIGPROBE|verdict|' "$OUT/console-migprobe.txt" | tail -1)

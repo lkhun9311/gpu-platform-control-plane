@@ -19,7 +19,10 @@
 # - a run directory carries SHA256SUMS, so the staged identifier check reads it, and that check finds nothing;
 # - one probe at a time in either market, a copy outside git is refused, the S3 prefix cannot be code on the
 #   instance, a Spot quota refusal is not a capacity answer, a lost launch that reconciliation finds is recorded, and a
-#   refused output directory is left as it was.
+#   refused output directory is left as it was;
+# - adjacent ids in one line are all redacted, a failed seal fails the run, the upload is the verdict's source only
+#   when it unpacked whole with a known verdict, a console verdict already seen is kept, a quota refusal is not a lost
+#   launch, and an interrupted download leaves no raw archive behind.
 #
 # The probe runs from a throwaway commit holding only its own scripts and spot-run.sh, because it refuses scripts that
 # differ from a commit.
@@ -32,7 +35,8 @@ fails=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# A case makes a directory unwritable on purpose, so write access is given back before the removal.
+trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
 mkdir -p "$work/repo/hack/lib" "$work/repo/hack/mig-probe"
 cp hack/lib/spot-run.sh hack/lib/train-session.sh "$work/repo/hack/lib/"
@@ -48,7 +52,7 @@ mkdir -p "$work/bin"
 # An answer file ending in .err is written to stderr, which is where the CLI puts a refusal.
 cat >"$work/bin/aws" <<'EOF'
 #!/usr/bin/env python3
-import fnmatch, os, shutil, sys
+import fnmatch, os, shutil, signal, sys
 stub = os.environ["STUB"]
 args = sys.argv[1:]
 line = " ".join(args)
@@ -60,6 +64,11 @@ if args[:2] == ["s3", "cp"]:
         fx = os.path.join(stub, "fixtures", os.path.basename(paths[0]))
         if os.path.exists(fx):
             shutil.copy(fx, paths[1])
+            # A case can stop the probe as the download lands, as a TERM from systemd would.
+            if os.path.exists(os.path.join(stub, "term-on-download")):
+                open(os.path.join(stub, "fetch-path"), "w").write(paths[1])
+                os.kill(os.getppid(), signal.SIGTERM)
+                sys.exit(1)
             sys.exit(0)
         sys.stderr.write("fatal error: An error occurred (404) when calling the HeadObject operation\n")
         sys.exit(1)
@@ -163,7 +172,7 @@ session() { session_in "$REPO" "$@"; }
 session_in() {
   local dir="$1"
   shift
-  out="$(cd "$dir" && env -i HOME="$work/home" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
+  out="$(cd "$dir" && env -i HOME="$work/home" TMPDIR="${TMPDIR:-/tmp}" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
     INVOCATION_ID=rehearsal OUT="$STUB/out" SPOT_TERMINATE_WAIT=0 SPOT_TERMINATE_TRIES=2 "$@" timeout 120 bash hack/mig-probe/probe.sh 2>&1)"
   rc=$?
   printf '%s\n' "$out" >"$STUB/session.out"
@@ -263,17 +272,29 @@ kept_clean "a whole probe"
 scene; put iid "i-0123456789abcdef0"; put sg "sg-0123456789abcdef0"; put subnet "subnet-0123456789abcdef0"; put vpc "vpc-0123456789abcdef0"
 put terminated "terminated"; rule "s3api head-object*" none; base_rules; evidence
 printf 'upload failed: s3://migprobe-%s/x AccessDenied for arn:aws:sts::%s:assumed-role/AWSReservedSSO_lab_abc/someone at 10.1.2.3\n' "$LAB" "$LAB" >"$STUB/ev/evidence/probe.log"
+# Adjacent ids, one separator apart, as --output text prints a list.
+printf 'ids i-0123456789abcdef0\ti-0123456789abcdef1 sg-0123456789abcdef0 sg-0123456789abcdef1\naccounts 111111111111\t222222222222\n' >>"$STUB/ev/evidence/probe.log"
 tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence
 session
 [ "$rc" = 0 ] && ok "a probe with real-shaped ids exited 0" || bad "a probe with real-shaped ids exited $rc: $(tail -3 "$STUB/session.out")"
 grep -q 'AccessDenied' "$STUB/out/instance/evidence/probe.log" && ok "the instance's log is kept, unpacked" || bad "the instance's log was not unpacked"
 kept_clean "real-shaped ids"
+if grep -rqE '111111111111|222222222222|i-0123456789abcdef1|sg-0123456789abcdef1' "$STUB/out"; then bad "the second of two adjacent ids survived: $(grep -rhE '111111111111|222222222222|abcdef1' "$STUB/out" | head -2 | paste -sd';')"
+else ok "every id in a line of adjacent ids is redacted"; fi
 [ -s "$STUB/out/SHA256SUMS" ] && (cd "$STUB/out" && sha256sum -c --quiet SHA256SUMS) && ok "the run directory lists every kept file in SHA256SUMS, and they match" || bad "SHA256SUMS: $(head -3 "$STUB/out/SHA256SUMS" 2>/dev/null)"
 rm -rf "$REPO/hack/mig-probe/runs"; mkdir -p "$REPO/hack/mig-probe/runs"; cp -r "$STUB/out" "$REPO/hack/mig-probe/runs/real-ids"
 check=$(cd "$REPO" && git add -A hack/mig-probe/runs && bash hack/check-evidence-identifiers.sh --staged 2>&1); check_rc=$?
 (cd "$REPO" && git reset -q && rm -rf hack/mig-probe/runs)
 [ "$check_rc" = 0 ] && [[ "$check" == *"1 evidence archive(s) checked, nothing found"* ]] &&
   ok "the staged identifier check reads the run directory and finds nothing" || bad "the staged check (rc $check_rc): $(tail -4 <<<"$check")"
+
+# A seal that cannot write fails the run, though the teardown itself was clean.
+scene; rule "s3api head-object*" none; base_rules; evidence
+chmod 0555 "$STUB/ev/evidence"; tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence; chmod 0755 "$STUB/ev/evidence"
+session
+[ "$rc" != 0 ] && [[ "$out" == *"EVIDENCE NOT SEALED"* ]] && grep -q 'teardown verified' "$STUB/session.out" &&
+  ok "a seal that fails fails the run, even after a verified teardown" || bad "a failed seal: rc $rc, $(grep -c 'EVIDENCE NOT SEALED' <<<"$out") warning(s)"
+chmod -R u+w "$STUB/out" 2>/dev/null
 
 # --- the candidates ----------------------------------------------------------------------------------------------
 scene; put dear4 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t2.989200'; rule "ec2 describe-spot-price-history*g7e.4xlarge*" dear4
@@ -298,6 +319,9 @@ rule "ec2 run-instances*" "quota.err" 254; base_rules; evidence
 session
 [ "$rc" != 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$out" == *"not capacity"* ]] &&
   ok "a Spot quota refusal stops at the first candidate" || bad "after a Spot quota refusal: rc $rc, $(grep -c '^ec2 run-instances' "$STUB/calls.log") launch(es)"
+grep -q 'no instance was launched' "$STUB/out/termination.txt" && ! grep -qE 'unresolved|TERMINATION UNCONFIRMED' "$STUB/out/termination.txt" &&
+  ! grep -q '^ec2 describe-instances.*client-token' "$STUB/calls.log" &&
+  ok "a Spot quota refusal is not a lost launch: no reconciliation, and nothing was launched" || bad "after a Spot quota refusal, termination.txt: $(paste -sd';' "$STUB/out/termination.txt")"
 scene; put lost.err "An error occurred (RequestLimitExceeded) when calling the RunInstances operation: the answer was lost"
 rule "ec2 run-instances*" "lost.err" 254; put lostid "i-0lost"; rule "ec2 describe-instances*client-token*" lostid; base_rules; evidence
 session
@@ -351,6 +375,29 @@ scene; rule "s3api head-object*" none; base_rules
 session
 grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
   ok "the marker arrived and the evidence did not: the console is read and its verdict kept" || bad "a marker with no evidence: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+# A truncated archive whose verdict.txt unpacks before tar fails: the console's verdict is the one kept.
+scene; rule "s3api head-object*" none; base_rules
+mkdir -p "$STUB/ev/evidence"; printf 'verdict=MIG_REFUSED\ndetail=from a broken archive\n' >"$STUB/ev/evidence/verdict.txt"
+head -c 400000 /dev/urandom >"$STUB/ev/evidence/zz-big.bin"
+tar -czf "$STUB/whole.tgz" -C "$STUB/ev" evidence/verdict.txt evidence/zz-big.bin
+head -c "$(( $(stat -c %s "$STUB/whole.tgz") / 2 ))" "$STUB/whole.tgz" >"$STUB/fixtures/evidence.tgz"
+session
+grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
+  ok "a truncated upload is not the source; the console's verdict is" || bad "a truncated upload: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+scene; rule "s3api head-object*" none; base_rules
+mkdir -p "$STUB/ev/evidence"; printf 'verdict=MIG_O' >"$STUB/ev/evidence/verdict.txt"; tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence
+session
+grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
+  ok "a cut verdict line in the upload is not the source; the console's verdict is" || bad "a cut upload verdict: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+scene; put doneonly 'MIGPROBE|DONE'; rule "ec2 get-console-output*" "console|doneonly"; base_rules
+session
+grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
+  ok "a later console window with only DONE does not erase the verdict already seen" || bad "a console verdict then DONE only: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+scene; rule "s3api head-object*" none; base_rules; evidence; : >"$STUB/term-on-download"
+session
+fetched=$(cat "$STUB/fetch-path" 2>/dev/null)
+[ "$rc" = 143 ] && [ -n "$fetched" ] && [ ! -e "$(dirname "$fetched")" ] &&
+  ok "a TERM as the download lands: the teardown removes the raw archive's directory" || bad "a TERM during the download: rc $rc, $fetched $( [ -e "$fetched" ] && echo still there)"
 scene; base_rules; evidence
 session OUT="$STUB/out x;y"
 envblock=$(sed -n "/^cat >\/var\/lib\/migprobe\/env <<'MIGPROBE_ENV'$/,/^MIGPROBE_ENV$/p" "$STUB/out x;y/user-data.sh" | sed '1d;$d')
