@@ -117,10 +117,14 @@ Expected session: about 25 min to build the cluster and baseline (the 2026-09-25
 Expected total **about $1.0**.
 Worst case: the TTL at its minimum of 266 min plus the watchdog's 40-min destroy allowance, 5.1 h, **about $1.90**, plus data, **about $2.1**.
 
-**Price records were not refreshed for this registration.**
-The AWS SSO session for `gpu-lab` and `gpu-lab-ro` had expired when it was written (2026-12-09), and `aws sts get-caller-identity` failed for both, so no read-only pricing or describe call could be made.
+**Price records were not refreshed when this registration was first written.**
+The AWS SSO session for `gpu-lab` and `gpu-lab-ro` had expired then (2026-12-09), so no read-only pricing or describe call could be made.
 So the session makes both reads itself before it arms anything (stop rule 6), keeps the answers in `boundary/prices-t3-large.json` and `boundary/vpc-cni-schema.json`, and refuses on a price above $0.15/h, a schema without either key, or an answer it cannot read.
-The gates were tested only against a stub `aws` (`hack/test/check-train-session-refusals.sh`); the real answers' shape, the schema's naming of the `env` key in particular, is seen first at launch, and a mismatch there refuses rather than passes.
+Both gates were then run against AWS itself on 2026-12-09, after the SSO session was renewed and before any launch.
+The price gate read one On-Demand t3.large price in Seoul, $0.104/h, the same as the 2026-08-27 record.
+The schema gate refused the real answer: the schema keeps its fields under `definitions` and points at them with `$ref`, and the stub had a flat shape nobody had seen.
+Both keys are in the real schema, at `definitions/VpcCni/properties/enableNetworkPolicy` and `definitions/Env/properties/NETWORK_POLICY_ENFORCING_MODE` (enum `standard`, `strict`).
+The gate now resolves `$ref`, and its tests serve AWS's own answer, kept in `hack/test/fixtures/vpc-cni-v1.22.4-eksbuild.3-configuration.json`, with one key removed for each refusal case.
 
 ## What only EKS can show
 
