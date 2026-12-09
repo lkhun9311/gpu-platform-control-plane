@@ -27,6 +27,29 @@ tb_eks_preflight() {
   [ -s "${TB_ADDON_JSON:-}" ] || { echo "refuse: TB_PLATFORM=eks needs TB_ADDON_JSON, the vpc-cni add-on as aws eks describe-addon prints it" >&2; return 2; }
   python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["addon"]; sys.exit(0 if a.get("addonName") == "vpc-cni" else 1)' "$TB_ADDON_JSON" 2>/dev/null ||
     { echo "refuse: $TB_ADDON_JSON is not a describe-addon answer for vpc-cni" >&2; return 2; }
+  # A context name is an alias, so the cluster it addresses is checked against the session's own answer for the cluster.
+  # The add-on answer must be for that cluster too, or the run would pair one cluster's DaemonSet with another's add-on.
+  [ -s "${TB_CLUSTER_JSON:-}" ] || { echo "refuse: TB_PLATFORM=eks needs TB_CLUSTER_JSON, the cluster as aws eks describe-cluster prints it" >&2; return 2; }
+  local server
+  server=$(kubectl config view --minify --context "$TB_CONTEXT" -o jsonpath='{.clusters[0].cluster.server}' 2>&1) ||
+    { echo "refuse: could not read the server of context $TB_CONTEXT: $server" >&2; return 2; }
+  python3 - "$TB_CLUSTER_JSON" "$TB_ADDON_JSON" "$server" <<'EOF' || return 2
+import json, sys
+c = json.load(open(sys.argv[1]))["cluster"]
+a = json.load(open(sys.argv[2]))["addon"]
+if not c.get("endpoint") or c["endpoint"] != sys.argv[3]:
+    sys.exit(f"refuse: the context addresses {sys.argv[3]!r}, not cluster {c.get('name')!r} at {c.get('endpoint')!r}")
+if a.get("clusterName") != c.get("name"):
+    sys.exit(f"refuse: the add-on answer is for cluster {a.get('clusterName')!r}, not {c.get('name')!r}")
+EOF
+}
+
+# tb_absent <kubectl get arguments...>: succeeds when the object is absent, fails when it exists, and fails loudly when
+# it cannot be read, so a failed read never passes for an absent object.
+tb_absent() {
+  local out
+  out=$(k get "$@" --ignore-not-found -o name 2>&1) || { echo "refuse: could not read $*: $out" >&2; return 2; }
+  [ -z "$out" ] || { echo "refuse: $out already exists on $CTX" >&2; return 1; }
 }
 
 # tb_workers: the two Ready, schedulable nodes that are not control planes, sorted, one per line.
@@ -87,38 +110,15 @@ tb_placement() {
   printf '}\n' >>"$out"
 }
 
-# tb_eks_cni_facts <out>: the VPC CNI as the add-on API reports it and as the aws-node DaemonSet runs it.
+# tb_eks_cni_facts <out> <dir>: the VPC CNI as the add-on API reports it and as the aws-node DaemonSet runs it.
+# The raw answers are kept in <dir> beside the facts, so the facts can be derived again from what the cluster said.
 tb_eks_cni_facts() {
-  k -n kube-system get daemonset aws-node -o json >"$WORK/aws-node.json" || return 1
-  python3 - "$WORK/aws-node.json" "$TB_ADDON_JSON" >"$1" <<'EOF'
-import json, sys
-ds = json.load(open(sys.argv[1]))
-addon = json.load(open(sys.argv[2]))["addon"]
-containers = {c["name"]: c for c in ds["spec"]["template"]["spec"]["containers"]}
-cni = containers.get("aws-node", {})
-agent = containers.get("aws-network-policy-agent", {})
-env = {e["name"]: e.get("value") for e in cni.get("env", [])}
-st = ds.get("status", {})
-try:
-    cfg = json.loads(addon.get("configurationValues") or "{}")
-except ValueError:
-    cfg = None
-print(json.dumps({
-    "vpc_cni_image": cni.get("image"),
-    "vpc_cni_addon_version": addon.get("addonVersion"),
-    "addon_status": addon.get("status"),
-    "addon_configuration": cfg,
-    "enforcing_mode": env.get("NETWORK_POLICY_ENFORCING_MODE"),
-    "network_policy_agent_image": agent.get("image"),
-    "network_policy_agent_args": agent.get("args", []),
-    "aws_node_rollout": {
-        "desired": st.get("desiredNumberScheduled"),
-        "updated": st.get("updatedNumberScheduled"),
-        "ready": st.get("numberReady"),
-        "generation_observed": st.get("observedGeneration") == ds["metadata"].get("generation"),
-    },
-}, indent=2))
-EOF
+  local out=$1 dir=$2 server
+  k -n kube-system get daemonset aws-node -o json >"$dir/aws-node.json" || return 1
+  cp "$TB_ADDON_JSON" "$dir/vpc-cni-addon.json" && cp "$TB_CLUSTER_JSON" "$dir/eks-cluster.json" || return 1
+  server=$(k config view --minify -o jsonpath='{.clusters[0].cluster.server}') || return 1
+  python3 "$(dirname "${BASH_SOURCE[0]}")/cni_facts.py" "$dir/aws-node.json" "$dir/vpc-cni-addon.json" "$dir/eks-cluster.json" \
+    "$server" >"$out"
 }
 
 # tb_enrol_yaml <ns>: the allow-all policy strict mode needs in a namespace the kind run leaves without policies.
@@ -148,16 +148,19 @@ tb_enrol() {
 }
 
 # tb_strict_probes: shows strict mode at work, as four records the scorer reads (provenance.STRICT_PROBES).
-# open-a and open-b sit in an enrolled namespace on the two workers, and bare in a namespace with no policy at all.
-# Under standard mode or Calico, open-a reaches bare; under strict mode bare is cut off both ways while open-a still
-# reaches open-b and bare still answers itself, so a probe that never started cannot pass for an isolated one.
+# opena and openb sit in an enrolled namespace on the two workers, and bare in a namespace with no policy at all.
+# Under standard mode or Calico, opena reaches bare; under strict mode bare is cut off both ways while opena still
+# reaches openb and bare still answers itself, so a probe that never started cannot pass for an isolated one.
+# The VPC CNI applies policies to Pods created directly too, but keys a Pod by the part of its name before the last
+# hyphen, so these names have none and no probe shares its key with another Pod (cni-network-policy.html,
+# Considerations).
 tb_strict_probes() { # tb_strict_probes <image> <worker A> <worker B>
   local img=$1 a=$2 b=$3 ns p
   for ns in tb-strict-open tb-strict-bare; do
     k create namespace "$ns" >>"$LOG" 2>&1 || return 1
   done
   tb_enrol tb-strict-open || return 1
-  for p in "tb-strict-open open-a $a" "tb-strict-open open-b $b" "tb-strict-bare bare $b"; do
+  for p in "tb-strict-open opena $a" "tb-strict-open openb $b" "tb-strict-bare bare $b"; do
     # shellcheck disable=SC2086 # three words, split on purpose
     set -- $p
     k apply -f - >>"$LOG" 2>&1 <<EOF || return 1
@@ -173,15 +176,15 @@ spec:
       command: ["sh", "-c", "mkdir -p /www && echo $2 > /www/index.html && exec httpd -f -p 8000 -h /www"]
 EOF
   done
-  for p in tb-strict-open/open-a tb-strict-open/open-b tb-strict-bare/bare; do
+  for p in tb-strict-open/opena tb-strict-open/openb tb-strict-bare/bare; do
     k -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=300s >>"$LOG" 2>&1 || return 1
   done
   local ob bare
-  ob=$(k -n tb-strict-open get pod open-b -o jsonpath='{.status.podIP}')
+  ob=$(k -n tb-strict-open get pod openb -o jsonpath='{.status.podIP}')
   bare=$(k -n tb-strict-bare get pod bare -o jsonpath='{.status.podIP}')
-  rec eks-strict-control k -n tb-strict-open exec open-a -- wget -T 3 -q -O- "http://$ob:8000/"
+  rec eks-strict-control k -n tb-strict-open exec opena -- wget -T 3 -q -O- "http://$ob:8000/"
   rec eks-strict-bare-local k -n tb-strict-bare exec bare -- wget -T 3 -q -O- "http://127.0.0.1:8000/"
-  rec eks-strict-bare-ingress k -n tb-strict-open exec open-a -- wget -T 3 -q -O- "http://$bare:8000/"
+  rec eks-strict-bare-ingress k -n tb-strict-open exec opena -- wget -T 3 -q -O- "http://$bare:8000/"
   rec eks-strict-bare-egress k -n tb-strict-bare exec bare -- wget -T 3 -q -O- "http://$ob:8000/"
   k delete namespace tb-strict-open tb-strict-bare --wait=false >>"$LOG" 2>&1 || true
 }

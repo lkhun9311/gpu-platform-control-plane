@@ -66,22 +66,32 @@ if [ "$TB_PLATFORM" = kind ] && kind get clusters 2>/dev/null | grep -qx "$CLUST
   echo "refuse: a kind cluster named $CLUSTER already exists; delete it (kind delete cluster --name $CLUSTER) first" >&2
   exit 2
 fi
+WORK=$(mktemp -d)
+# A private kubeconfig, so ~/.kube/config is never written.
+# On EKS it is the one context, flattened out of however KUBECONFIG is loaded (a colon-separated list included), so every
+# later --kubeconfig names one file that addresses the cluster the preflight checked.
+KCFG=$WORK/kubeconfig
 if [ "$TB_PLATFORM" = eks ]; then
+  kubectl config view --minify --flatten --context "$CTX" >"$KCFG" || { echo "refuse: could not extract context $CTX" >&2; rm -rf "$WORK"; exit 2; }
+fi
+k() { kubectl --kubeconfig "$KCFG" --context "$CTX" "$@"; }
+# Everything the run deletes on exit is refused here if it already exists, so the exit deletes only what the run made.
+if [ "$TB_PLATFORM" = eks ]; then
+  refused=0
   for n in train-a serve-a tb-strict-open tb-strict-bare kueue-system "$PLATFORM_NS"; do
-    if kubectl --context "$CTX" get namespace "$n" >/dev/null 2>&1; then echo "refuse: namespace $n already exists on $CTX" >&2; exit 2; fi
+    tb_absent namespace "$n" || refused=1
   done
-  for g in train-a serve-a; do
-    if kubectl --context "$CTX" get gpuquotapolicy "$g" >/dev/null 2>&1; then echo "refuse: GPUQuotaPolicy $g already exists on $CTX" >&2; exit 2; fi
-  done
+  # Without the CRD no policy can exist, and the run applies the CRD itself.
+  if ! tb_absent crd gpuquotapolicies.platform.lkhun9311.github.io 2>/dev/null; then
+    tb_absent gpuquotapolicy train-a || refused=1
+    tb_absent gpuquotapolicy serve-a || refused=1
+  fi
+  [ "$refused" = 0 ] || { rm -rf "$WORK"; exit 2; }
 fi
 mkdir -p "$OUT"
-[ -z "$(ls -A "$OUT")" ] || { echo "refuse: $OUT is not empty" >&2; exit 2; }
+[ -z "$(ls -A "$OUT")" ] || { echo "refuse: $OUT is not empty" >&2; rm -rf "$WORK"; exit 2; }
 OUT=$(cd "$OUT" && pwd)
 LOG=$OUT/run.log
-WORK=$(mktemp -d)
-# A private kubeconfig on kind, so ~/.kube/config is neither read nor written; on EKS the session's, which names TB_CONTEXT.
-KCFG=$WORK/kubeconfig
-[ "$TB_PLATFORM" = kind ] || KCFG=${KUBECONFIG:-$HOME/.kube/config}
 CREATED=0
 CREATED_NS=()
 PF_PID=""
@@ -105,7 +115,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-k() { kubectl --kubeconfig "$KCFG" --context "$CTX" "$@"; }
 # A tenant's request, made as a user of the group the bundle binds, the way the authenticator would present them.
 as_tenant() { local t=$1; shift; kubectl --kubeconfig "$KCFG" --context "$CTX" --as="user-$t" --as-group="tenant:$t" "$@"; }
 die() { echo "attacks: $*; see $LOG" >&2; tail -20 "$LOG" >&2; exit 1; }
@@ -237,7 +246,7 @@ tb_record "$OUT/run.json" workers "$WORK/workers.json" || die "record the worker
 # The controller pins training Pods to nodes carrying this label, as a GPU node group would on EKS.
 k label node "${WORKERS[@]}" platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label workers"
 if [ "$TB_PLATFORM" = eks ]; then
-  tb_eks_cni_facts "$WORK/cni.json" 2>>"$LOG" || die "read the VPC CNI"
+  tb_eks_cni_facts "$WORK/cni.json" "$OUT" 2>>"$LOG" || die "read the VPC CNI"
   tb_record "$OUT/run.json" cni_facts "$WORK/cni.json" || die "record the VPC CNI"
   # CoreDNS lives here, and strict mode cuts off a Pod no policy admits.
   tb_enrol kube-system || die "enrol kube-system"
@@ -435,9 +444,11 @@ engine_pod() { k -n "$1" get pod -l "app.kubernetes.io/instance=$2" -o jsonpath=
 PB_POD=$(engine_pod serve-a private-b) || die "no Pod for B's private engine"
 [ -n "$PB_POD" ] || die "no Pod for B's private engine"
 PB_NODE=$(k -n serve-a get pod "$PB_POD" -o jsonpath='{.spec.nodeName}')
-OTHER_NODE=${WORKERS[0]}
-[ "$OTHER_NODE" != "$PB_NODE" ] || OTHER_NODE=${WORKERS[1]}
-[ "$OTHER_NODE" != "$PB_NODE" ] || die "B's private engine is on neither worker ($PB_NODE)"
+case "$PB_NODE" in
+  "${WORKERS[0]}") OTHER_NODE=${WORKERS[1]} ;;
+  "${WORKERS[1]}") OTHER_NODE=${WORKERS[0]} ;;
+  *) die "B's private engine is on neither worker ($PB_NODE)" ;;
+esac
 pod train-a attacker "$OTHER_NODE"
 pod train-a peer "$PB_NODE"
 pod "$PLATFORM_NS" gateway-probe "$OTHER_NODE" app.kubernetes.io/component=gateway
@@ -452,14 +463,27 @@ tb_record "$OUT/run.json" placement "$WORK/placement.json" || die "record the pl
 python3 - "$WORK/running.json" "$KCFG" "$CTX" "$PLATFORM_NS" <<'EOF' || die "read the running images"
 import json, subprocess, sys
 out, kcfg, ctx, ns = sys.argv[1:]
+# Every Pod a selector finds must report an image ID for every container, so a Pod that never started cannot vanish
+# from the list the scorer checks.
 def ids(namespace, selector):
     pods = json.loads(subprocess.check_output(["kubectl", "--kubeconfig", kcfg, "--context", ctx, "-n", namespace, "get", "pods",
                                                "-l", selector, "-o", "json"]))["items"]
-    return [c["imageID"] for p in pods for c in p.get("status", {}).get("containerStatuses", [])]
+    assert pods, f"no Pod in {namespace} matches {selector}"
+    found = []
+    for p in pods:
+        spec = [c["name"] for c in p["spec"]["containers"]]
+        got = {c["name"]: c.get("imageID") for c in p.get("status", {}).get("containerStatuses", [])}
+        assert all(got.get(c) for c in spec), f"{namespace}/{p['metadata']['name']} reports no image ID for some of {spec}"
+        found += [got[c] for c in spec]
+    return found
 json.dump({
     "controller": ids(ns, "control-plane=controller-manager"),
     "gateway": ids(ns, "app.kubernetes.io/name=gpu-platform-control-plane,app.kubernetes.io/component=gateway"),
-    "stub_engine": ids("train-a", "app.kubernetes.io/name=inferencedeployment") + ids("serve-a", "app.kubernetes.io/name=inferencedeployment"),
+    "stub_engine": {
+        "shared-a": ids("train-a", "app.kubernetes.io/instance=shared-a"),
+        "shared-b": ids("serve-a", "app.kubernetes.io/instance=shared-b"),
+        "private-b": ids("serve-a", "app.kubernetes.io/instance=private-b"),
+    },
 }, open(out, "w"), indent=2)
 EOF
 tb_record "$OUT/run.json" running_images "$WORK/running.json" || die "record the running images"

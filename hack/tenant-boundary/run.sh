@@ -43,11 +43,17 @@ if [ "$TB_PLATFORM" = kind ] && kind get clusters | grep -qx "$CLUSTER"; then
   echo "refuse: a kind cluster named $CLUSTER already exists; delete it (kind delete cluster --name $CLUSTER) first" >&2
   exit 2
 fi
+k() { kubectl --context "$CTX" "$@"; }
+# Everything the run deletes on exit is refused here if it already exists, so the exit deletes only what the run made.
+# The platform namespace is among them: the session clears it before the lab, and the lab's gateway stand-in lives there.
 if [ "$TB_PLATFORM" = eks ]; then
-  for n in train-a serve-a monitoring tb-strict-open tb-strict-bare; do
-    if kubectl --context "$CTX" get namespace "$n" >/dev/null 2>&1; then echo "refuse: namespace $n already exists on $CTX" >&2; exit 2; fi
+  for n in train-a serve-a monitoring tb-strict-open tb-strict-bare "$PLATFORM_NS"; do
+    tb_absent namespace "$n" || exit 2
   done
-  if kubectl --context "$CTX" get gpuquotapolicy train-a >/dev/null 2>&1; then echo "refuse: GPUQuotaPolicy train-a already exists on $CTX" >&2; exit 2; fi
+  # Without the CRD no policy can exist, and the run applies the CRD itself.
+  if ! tb_absent crd gpuquotapolicies.platform.lkhun9311.github.io 2>/dev/null; then
+    tb_absent gpuquotapolicy train-a || exit 2
+  fi
 fi
 mkdir -p "$OUT"
 [ -z "$(ls -A "$OUT")" ] || { echo "refuse: $OUT is not empty" >&2; exit 2; }
@@ -63,13 +69,12 @@ cleanup() {
     return 0
   fi
   # On EKS only what this run made goes, and the session waits for the namespaces before the next suite starts.
+  # The preflight found none of these, so whatever carries their names now is the run's own.
   kubectl --context "$CTX" delete gpuquotapolicy train-a --ignore-not-found >>"$LOG" 2>&1 || true
-  kubectl --context "$CTX" -n "$PLATFORM_NS" delete pod gateway --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
   for n in "${CREATED_NS[@]}"; do kubectl --context "$CTX" delete namespace "$n" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true; done
 }
 trap cleanup EXIT
 
-k() { kubectl --context "$CTX" "$@"; }
 # A tenant's request, made as a user of the group the bundle binds, the way the authenticator would present them.
 as_tenant() { local t=$1; shift; kubectl --context "$CTX" --as="user-$t" --as-group="tenant:$t" "$@"; }
 die() { echo "run: $*; see $LOG" >&2; tail -20 "$LOG" >&2; exit 1; }
@@ -155,7 +160,7 @@ tb_record "$OUT/run.json" node_facts "$WORK/nodes.json" || die "record the worke
 printf '["%s", "%s"]\n' "$WORKER_A" "$WORKER_B" >"$WORK/workers.json"
 tb_record "$OUT/run.json" workers "$WORK/workers.json" || die "record the workers"
 if [ "$TB_PLATFORM" = eks ]; then
-  tb_eks_cni_facts "$WORK/cni.json" 2>>"$LOG" || die "read the VPC CNI"
+  tb_eks_cni_facts "$WORK/cni.json" "$OUT" 2>>"$LOG" || die "read the VPC CNI"
   tb_record "$OUT/run.json" cni_facts "$WORK/cni.json" || die "record the VPC CNI"
   # CoreDNS lives here, and strict mode cuts off a Pod no policy admits.
   tb_enrol kube-system || die "enrol kube-system"
@@ -178,7 +183,7 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") 
 assert len(docs) == 1, f"expected one Namespace in config/default, got {len(docs)}"
 print(yaml.safe_dump(docs[0]))
 EOF
-k get namespace "$PLATFORM_NS" >/dev/null 2>&1 || CREATED_NS+=("$PLATFORM_NS")
+CREATED_NS+=("$PLATFORM_NS")
 k apply -f "$WORK/platform-ns.yaml" >>"$LOG" 2>&1 || die "platform namespace"
 # Where Prometheus runs is the operator's choice; labelling it is the onboarding step the bundle relies on.
 CREATED_NS+=(monitoring)
