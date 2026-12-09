@@ -919,6 +919,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired)
 	ut.endStream()
+	endEventStreamWithError(w, rec, cut)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
 	rs.cutShort(cut)

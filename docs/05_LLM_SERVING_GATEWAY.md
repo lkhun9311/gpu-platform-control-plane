@@ -230,6 +230,9 @@ Each of those earlier steps is observed on its own in `gpuaas_gateway_pre_proxy_
 A response that had started and then ended before its upstream finished it is counted in `gpuaas_gateway_responses_cut_short_total{tenant,model,cause}`, with `cause` one of `upstream_aborted`, `client_gone` or `idle_timeout`, and the request record's done line carries the same value as `cutShort` (`internal/gateway/cutshort.go`).
 `requests_total` cannot say this: the status line had already gone out, so such a request counts there under the 200 it had.
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
+Before that abort, a server-sent event stream cut by its upstream or by the idle bound gets one last event, `data: {"error":{"code":"upstream_aborted"|"idle_timeout","message":...}}`, and no `[DONE]`.
+On 2026-12-06 such a cut reached the end-to-end client with no `[DONE]` and no error event, so a client that checks neither would take the truncated answer as whole ([results](../results/2026-12-06-e2e-control-plane/README.md)); whether a proxy in front of the gateway passes the abort on is up to the proxy, and the event does not depend on it.
+The event is not sent to a client that has gone, to a response that is not an event stream, or to a compressed one, where appended plain bytes would corrupt the body.
 
 ### Usage ledger
 
