@@ -238,6 +238,10 @@ class JudgeG7(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("did not", why)
 
+    def test_the_trigger_is_named_in_the_finding(self):
+        _, _, why = t.judge_g7(CLEAN + [ev(31, "initialize_start", 1, 99)], 30, 200, True, t.G7_PROBES[1][0])
+        self.assertIn("a new file in version 1's directory made Triton", why)
+
     def test_unmeasured_probe_fails(self):
         self.assertEqual(t.judge_g7([], 30, 200, False)[:2], (False, "no-measurement"))
         self.assertEqual(t.judge_g7(CLEAN, 30, 400, True)[:2], (False, "no-measurement"))

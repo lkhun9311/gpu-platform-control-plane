@@ -17,7 +17,8 @@ The exit status is 0 only when every gate passed.
   G6 what happens to streams in flight on version 2 when it is unloaded (recorded, and passed only if every stream was
      measurably on version 2 and in flight when the unload began, and ended one way or the other within its timeout;
      the outcome itself is X4's open question, not a pass bar);
-  G7 what makes Triton re-initialise a serving version on load (recorded, and passed only if the probe was measured).
+  G7 what makes Triton re-initialise a serving version on load: a non-numeric entry beside config.pbtxt, and a new
+     file in the version's directory, each probed alone (recorded, and passed only if both probes were measured).
 The release and the rollback are release_driver.ArmT's own, so the gates judge the code the trial runs.
 Labels: [harness] the check's own setup made the result meaningless; [no-measurement] the thing the gate judges was
 not observed; [triton] Triton core did it; [upstream #9108] the OpenAI frontend kept the version of its first request;
@@ -380,15 +381,22 @@ def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatu
     return True, "triton", f"every stream caught by the unload ended: {outcomes}"
 
 
-def judge_g7(ev, t_probe, probe_status, startup_seen):
-    """Returns (ok, label, why) for the re-initialisation probe; the outcome is recorded, only its absence fails."""
+G7_PROBES = (
+    # (what the probe writes, its path relative to the model directory)
+    ("a non-numeric entry beside config.pbtxt", ".config.pbtxt.swp"),
+    ("a new file in version 1's directory", os.path.join("1", "probe.txt")),
+)
+
+
+def judge_g7(ev, t_probe, probe_status, startup_seen, trigger=G7_PROBES[0][0]):
+    """Returns (ok, label, why) for one re-initialisation probe; the outcome is recorded, only its absence fails."""
     if not startup_seen or probe_status != 200:
         return False, "no-measurement", f"the probe load answered {probe_status} or the event log was empty"
     again = inits(ev, 1, after=t_probe)
     if again:
-        return True, "triton", ("FINDING: a non-numeric entry beside config.pbtxt made Triton initialise the serving "
-                                f"version again ({len(again)} time(s)); " + REINIT_COST)
-    return True, "triton", "FINDING: the entry did not make Triton initialise the serving version again"
+        return True, "triton", (f"FINDING: {trigger} made Triton initialise the serving version again "
+                                f"({len(again)} time(s)); " + REINIT_COST)
+    return True, "triton", f"FINDING: {trigger} did not make Triton initialise the serving version again"
 
 
 def wait_event(path, version, name, after, timeout_s):
@@ -507,21 +515,27 @@ def main(argv=None):
             "stream_end_minus_rollback_call_s": sorted(round(r["end"] - t_rollback, 2) for r in inflight),
             "v2_finalize_end_s": round(v2_final["t"] - t_rollback, 2) if v2_final else None})
 
-    # G7: the trigger the source names, an editor's swap file beside config.pbtxt, then a load with nothing else
-    # changed; Triton's mtimes have the filesystem's resolution, so the file is written a moment after the last load.
-    time.sleep(1.1)
-    swap = os.path.join(model_dir, ".config.pbtxt.swp")
-    with open(swap, "w") as f:
-        f.write("probe\n")
-    t_probe = time.time()
-    # The load call returns only after any re-initialisation it started has finished, so the log is complete here.
-    pstatus, pbody = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
-    os.remove(swap)
-    ev = events(a.events)
-    ok, label, why = judge_g7(ev, t_probe, pstatus, bool(inits(ev, 1)))
+    # G7: the two triggers the source names, each written alone and followed by a load with nothing else changed.
+    # Triton's mtimes have the filesystem's resolution, so each file is written a moment after the last load.
+    probes = []
+    for trigger, rel in G7_PROBES:
+        time.sleep(1.1)
+        path = os.path.join(model_dir, rel)
+        with open(path, "w") as f:
+            f.write("probe\n")
+        t_probe = time.time()
+        # The load call returns only after any re-initialisation it started has finished, so the log is complete.
+        pstatus, pbody = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
+        os.remove(path)
+        ev = events(a.events)
+        probes.append((judge_g7(ev, t_probe, pstatus, bool(inits(ev, 1)), trigger),
+                       {"entry": rel, "load_status": pstatus, "load_body": pbody,
+                        "v1_initialize_pids_after_probe": [e["pid"] for e in inits(ev, 1, after=t_probe)]}))
+    ok = all(p[0][0] for p in probes)
+    label = "triton" if ok else "no-measurement"
     report(results, "G7 what re-initialises a serving version (recorded)", ok, label,
-           {"why": why, "probe_entry": os.path.basename(swap), "load_status": pstatus, "load_body": pbody,
-            "v1_initialize_pids": [e["pid"] for e in inits(ev, 1)]})
+           {"why": " | ".join(p[0][2] for p in probes), "probes": [p[1] for p in probes],
+            "v1_initialize_pids": [e["pid"] for e in inits(events(a.events), 1)]})
 
     failed = [n for n, ok in results if not ok]
     print("result:", "PASS" if not failed else "FAIL " + "; ".join(failed))
