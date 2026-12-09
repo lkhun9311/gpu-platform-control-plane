@@ -1,4 +1,4 @@
-# Prefix-aware routing on two A10Gs: higher cache hit ratio and a shorter tail for repeat requests; the full p99 fell in one block and showed no policy difference in the other
+# Prefix-aware routing on two A10Gs: higher cache hit ratio and a shorter tail for repeat requests; the full p99 fell in one block, and in the other the same request set it in both arms
 
 ## What was asked
 
