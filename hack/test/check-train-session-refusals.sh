@@ -199,6 +199,9 @@ session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno'
 # The routing 2x2 alone is the node waits, the first start and eight cells: 16,800 s of GPU budget, so 340 minutes.
 session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 340" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=339
+# With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
+session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
   TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=375
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.

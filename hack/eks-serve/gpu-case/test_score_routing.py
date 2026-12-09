@@ -169,9 +169,9 @@ class PendingHeader(unittest.TestCase):
         self.assertEqual(sr.pending_check([pp_row(0), {"index": 1, "httpStatus": 0}], "PendingPrefill"), (1, 1))
 
 
-def run_2x2(cells, pin=True, missing=()):
+def run_2x2(cells, pin=True, missing=(), invalid=()):
     saved = sr.validate_2x2, sr.cell, sr.cell_rows
-    sr.validate_2x2 = lambda *a, **k: list(missing)
+    sr.validate_2x2 = lambda *a, **k: (list(missing), set(invalid))
     by_arm = {(b, sr.arm_2x2(p, n)): c for (b, p, n), c in cells.items()}
     sr.cell = lambda study_dir, b, a: by_arm[(b, a)]
     sr.cell_rows = lambda study_dir, b, a: ([pp_row(0)] if a.startswith("PendingPrefill") else
@@ -285,7 +285,7 @@ class Routing2x2Budget(unittest.TestCase):
                         f.write(json.dumps(row) + "\n")
         return d
 
-    def validate(self, d, calls=None):
+    def validate(self, d, calls=None, only=None):
         saved = sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell
         sr.study.frozen_checksums = lambda *a, **k: {}
         sr.study.load_trace = lambda *a, **k: ([], "x")
@@ -297,7 +297,7 @@ class Routing2x2Budget(unittest.TestCase):
 
         sr.study.score_cell = score_cell
         try:
-            return sr.validate_2x2(d, sr.study.CAPACITY_TOKENS, False)
+            return sr.validate_2x2(d, sr.study.CAPACITY_TOKENS, False, only=only)[0]
         finally:
             sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell = saved
 
@@ -322,6 +322,85 @@ class Routing2x2Budget(unittest.TestCase):
         failures = self.validate(self.build(wrong=("shared-942", "PrefixAffinity-mbt512")))
         self.assertEqual(failures, ["shared-942-PrefixAffinity-mbt512: engine a logged max_num_batched_tokens 2048, "
                                     "not the arm's 512"])
+
+    def test_the_per_cell_check_stops_on_that_cell_alone(self):
+        # The runner calls this after each cell, so a bad cell stops the session before the next one is bought.
+        # Mutation that turns this red: return 0 from check_one_2x2 whatever validate_2x2 found.
+        d = self.build(wrong=("shared-942", "PrefixAffinity-mbt512"))
+        saved = sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell
+        sr.study.frozen_checksums = lambda *a, **k: {}
+        sr.study.load_trace = lambda *a, **k: ([], "x")
+        sr.study.score_cell = lambda *a, **k: {}
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(sr.check_one_2x2(d, sr.study.CAPACITY_TOKENS, False, "shared-942-PrefixAffinity-mbt512"), 2)
+                self.assertEqual(sr.check_one_2x2(d, sr.study.CAPACITY_TOKENS, False, "shared-942-PendingPrefill-mbt512"), 0)
+                self.assertEqual(sr.check_one_2x2(d, sr.study.CAPACITY_TOKENS, False, "shared-942-LeastQueue"), 2)
+        finally:
+            sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell = saved
+
+    def test_a_failed_cell_is_marked_invalid(self):
+        # Mutation that turns this red: drop bad.add in validate_2x2's except branch.
+        d = self.build(wrong=("shared-945", "PendingPrefill-mbt512"))
+        saved = sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell
+        sr.study.frozen_checksums = lambda *a, **k: {}
+        sr.study.load_trace = lambda *a, **k: ([], "x")
+        sr.study.score_cell = lambda *a, **k: {}
+        try:
+            _, bad = sr.validate_2x2(d, sr.study.CAPACITY_TOKENS, False)
+        finally:
+            sr.study.frozen_checksums, sr.study.load_trace, sr.study.score_cell = saved
+        self.assertEqual(bad, {("shared-945", "PendingPrefill", 512)})
+
+
+class Routing2x2InvalidAndFailed(unittest.TestCase):
+    def test_an_invalid_cell_is_left_out_of_every_comparison(self):
+        # A 2048 engine outside the capacity bar makes the verdict incomplete and must not lend H4 or H5 a direction.
+        # Mutation that turns this red: load invalid cells into the comparisons as before.
+        bad = ("shared-945", "PendingPrefill", 2048)
+        code, lines = run_2x2(grid(), missing=["shared-945-PendingPrefill-mbt2048: capacity"], invalid=[bad])
+        self.assertEqual(code, 2)
+        self.assertFalse(any(l.startswith("H4 budget shared-945 PendingPrefill") for l in lines))
+        self.assertFalse(any(l.startswith("H5 interaction shared-945") for l in lines))
+        self.assertFalse(any(l.startswith("H2 full p99, secondary, shared-945 at 2048") for l in lines))
+        self.assertIn("block | shared-945 | 2048 | MISSING", lines)
+        self.assertTrue(any(l.startswith("H4 budget shared-942 PendingPrefill") for l in lines))
+        self.assertTrue(line(lines, "H2 full p99, primary").startswith("H2 full p99, primary, shared-942 at 512: SUPPORTED"))
+
+    def test_two_failed_p99s_get_no_direction(self):
+        # Five failures in each cell make both p99s infinite; inf - inf is NaN, which once read as "higher".
+        # Mutation that turns this red: subtract the p99s without the infinity check in p99_less.
+        inf = float("inf")
+        code, lines = run_2x2(grid(pp_p99=inf, pa_p99=inf))
+        self.assertEqual(code, 0)
+        self.assertEqual(line(lines, "H2 full p99, primary"),
+                         "H2 full p99, primary, shared-942 at 512: NOT SUPPORTED, PendingPrefill not comparable, "
+                         "failed requests set both  inf against inf ms")
+        self.assertIn("block | shared-942 | 512 | undefined, both failed | different |", "\n".join(lines))
+        self.assertFalse(any(l.startswith("H5 ") for l in lines))
+
+    def test_one_failed_p99_still_has_a_direction(self):
+        code, lines = run_2x2(grid(pp_p99=float("inf")))
+        self.assertIn("REFUTED, PendingPrefill higher", line(lines, "H2 full p99, primary"))
+
+
+class CapacityOverride(unittest.TestCase):
+    def test_a_moved_capacity_bar_is_refused_for_a_pinned_verdict(self):
+        # Mutation that turns this red: drop the pinned-capacity refusal in main.
+        import tempfile
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "study-id.txt"), "w") as f:
+            f.write(sr.STUDY_2X2 + "\n")
+        saved = sr.main_2x2
+        sr.main_2x2 = lambda *a, **k: 0
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(sr.main([d, "--capacity-tokens", "1000"]), 2)
+                self.assertEqual(sr.main([d, "--capacity-tokens", "1000", "--engine-unpinned"]), 0)
+        finally:
+            sr.main_2x2 = saved
+        self.assertIn("accepted only with --engine-unpinned", err.getvalue())
 
 
 if __name__ == "__main__":

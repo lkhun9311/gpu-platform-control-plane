@@ -722,6 +722,13 @@ for block in "${BLOCKS[@]}"; do
       "$D/cell.json" "$(date +%s%N)"
     (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl sampler-reads.tsv metrics-*.prom engine-*-args.txt manifest.yaml trace.jsonl identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
+    # The 2×2 registration stops at the first failed cell.
+    # A replay can exit 0 with no pending header or the wrong budget, so the cell's own checks run here, before the next cell is paid for.
+    if [[ -n "$ROUTING_STUDY" ]]; then
+      # shellcheck disable=SC2086
+      python3 "$SCORER" "$OUT" $SCORE_ARGS --cell "$name" >>"$OUT/run.log" 2>"$D/cell-check.err" ||
+        stop "cell $name failed its checks: $(tr '\n' ' ' <"$D/cell-check.err")"
+    fi
     if ! cmp -s <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","images","gatewayArgs","gpuNodes")}, sort_keys=True))' "$D/identity-after.json") \
       <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("argo","images","gatewayArgs","gpuNodes")}, sort_keys=True))' "$OUT/identity-start.json"); then
       stop "the product's identity changed after cell $name"

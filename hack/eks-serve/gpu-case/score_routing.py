@@ -205,28 +205,41 @@ def pending_check(rows, policy):
     return sum(1 for r in answered if r.get("routingPending")), len(answered)
 
 
-def validate_2x2(study_dir, capacity, pin_engine):
-    """The prefix study's completeness and validity lines on every 2×2 cell, with its arm's policy and engine pin."""
-    failures = []
+ALL_CELLS_2X2 = [(b, p, n) for b in BLOCKS_2X2 for p in POLICIES_2X2 for n in BUDGETS_2X2]
+
+
+def validate_2x2(study_dir, capacity, pin_engine, only=None):
+    """The prefix study's completeness and validity lines on every 2×2 cell, with its arm's policy and engine pin.
+
+    Returns the failures and the set of (block, policy, budget) cells that failed.
+    A failure that is not one cell's, such as the gateway's args or the frozen checksums, fails every cell.
+    With only set to one (block, policy, budget), that cell alone is checked, which is how the runner stops after it.
+    """
+    failures, bad = [], set()
     try:
         identity = study.read_json(os.path.join(study_dir, "identity-start.json"))
         if identity.get("gatewayArgs") != study.REGISTERED_GATEWAY_ARGS:
-            return [f"the gateway ran {identity.get('gatewayArgs')}, not {study.REGISTERED_GATEWAY_ARGS}"]
+            return [f"the gateway ran {identity.get('gatewayArgs')}, not {study.REGISTERED_GATEWAY_ARGS}"], set(ALL_CELLS_2X2)
         frozen = study.frozen_checksums("frozen-traces-routing-2x2.sha256", BLOCKS_2X2)
         present = set(os.listdir(os.path.join(study_dir, "cells")))
     except (OSError, ValueError, study.Unscorable) as e:
-        return [str(e)]
-    registered = {f"{b}-{arm_2x2(p, n)}" for b in BLOCKS_2X2 for p in POLICIES_2X2 for n in BUDGETS_2X2}
+        return [str(e)], set(ALL_CELLS_2X2)
+    registered = {f"{b}-{arm_2x2(p, n)}" for b, p, n in ALL_CELLS_2X2}
     if present - registered:
         failures.append(f"cells {sorted(present - registered)} are not registered")
     for b in BLOCKS_2X2:
+        if only and only[0] != b:
+            continue
         try:
             trace, checksum = study.load_trace(study_dir, b, frozen)
         except (OSError, ValueError, study.Unscorable) as e:
             failures.append(f"{b}: {e}")
+            bad |= {c for c in ALL_CELLS_2X2 if c[0] == b}
             continue
         for p in POLICIES_2X2:
             for n in BUDGETS_2X2:
+                if only and only != (b, p, n):
+                    continue
                 a = arm_2x2(p, n)
                 pin = dict(study.REGISTERED_ENGINE_ARGS, max_num_batched_tokens=n)
                 try:
@@ -244,7 +257,8 @@ def validate_2x2(study_dir, capacity, pin_engine):
                     pending_check(cell_rows(study_dir, b, a), p)
                 except (OSError, ValueError, KeyError, study.Unscorable, study.Invalid) as e:
                     failures.append(f"{b}-{a}: {e}")
-    return failures
+                    bad.add((b, p, n))
+    return failures, bad
 
 
 def same_tail(x, y):
@@ -252,11 +266,29 @@ def same_tail(x, y):
     return x["tail"]["tied"] == y["tail"]["tied"] and set(x["tail"]["above"]) == set(y["tail"]["above"])
 
 
+def p99_less(x, y):
+    """x's full p99 less y's, or None when both are failures.
+
+    A failed request is infinitely slow, so two cells whose p99 rows both failed have no difference: inf - inf is NaN,
+    and NaN compares false with everything, which would fall through to "higher".
+    """
+    if math.isinf(x["p99"]) and math.isinf(y["p99"]):
+        return None
+    return x["p99"] - y["p99"]
+
+
+def fmt_less(d, spec):
+    """A difference for the tables, or "undefined, both failed" where p99_less had none."""
+    return "undefined, both failed" if d is None else format(d, spec)
+
+
 def compare_p99(x, y):
     """How x's full p99 stands against y's: same requests, within the spread of repeated runs, lower or higher."""
     if same_tail(x, y):
         return "not comparable, the same requests set both"
-    diff = x["p99"] - y["p99"]
+    diff = p99_less(x, y)
+    if diff is None:
+        return "not comparable, failed requests set both"
     if abs(diff) <= SPREAD_MS:
         return f"within the {SPREAD_MS} ms spread of repeated runs"
     return "lower" if diff < 0 else "higher"
@@ -264,12 +296,16 @@ def compare_p99(x, y):
 
 def main_2x2(study_dir, capacity, pin_engine):
     """Scores the routing 2×2 and prints its verdict, the hypotheses, and per-cell and per-block tables."""
-    missing = validate_2x2(study_dir, capacity, pin_engine)
+    missing, invalid = validate_2x2(study_dir, capacity, pin_engine)
     cells, pending, reasons = {}, {}, {}
     for b in BLOCKS_2X2:
         for p in POLICIES_2X2:
             for n in BUDGETS_2X2:
                 a = arm_2x2(p, n)
+                # An invalid cell is left out of every comparison, so a valid pair still gets judged
+                # and a budget effect is never drawn from an engine that failed its own checks.
+                if (b, p, n) in invalid:
+                    continue
                 try:
                     cells[(b, p, n)] = cell(study_dir, b, a)
                     rows = cell_rows(study_dir, b, a)
@@ -326,8 +362,8 @@ def main_2x2(study_dir, capacity, pin_engine):
         for n in BUDGETS_2X2:
             pp, pa = pair(b, n)
             if pp and pa:
-                gains[n] = pa["p99"] - pp["p99"]
-        if len(gains) == 2:
+                gains[n] = p99_less(pa, pp)
+        if len(gains) == 2 and None not in gains.values():
             lines.append(f"H5 interaction {b} (reported, not judged): PrefixAffinity less PendingPrefill full p99 "
                          f"{gains[512]:+.1f} ms at 512, {gains[2048]:+.1f} ms at 2048, difference {gains[512] - gains[2048]:+.1f} ms")
 
@@ -361,7 +397,7 @@ def main_2x2(study_dir, capacity, pin_engine):
             if not (pp and pa):
                 print(f"block | {b} | {n} | MISSING")
                 continue
-            print(f"block | {b} | {n} | {pp['p99'] - pa['p99']:+.1f} | {'same' if same_tail(pp, pa) else 'different'} | "
+            print(f"block | {b} | {n} | {fmt_less(p99_less(pp, pa), '+.1f')} | {'same' if same_tail(pp, pa) else 'different'} | "
                   f"{pp['H'] - pa['H']:+.4f} | {pp['p50'] - pa['p50']:+.1f} | {pp['warm_p99'] - pa['warm_p99']:+.1f} | "
                   f"{pp['goodput'] - pa['goodput']:+.3f}")
     print("tail | block | policy | budget | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first")
@@ -374,6 +410,20 @@ def main_2x2(study_dir, capacity, pin_engine):
     return 2 if missing else 0
 
 
+def check_one_2x2(study_dir, capacity, pin_engine, name):
+    """The runner's per-cell stop: 0 when the named 2×2 cell passes its validity checks, 2 with the reason otherwise."""
+    match = [c for c in ALL_CELLS_2X2 if f"{c[0]}-{arm_2x2(c[1], c[2])}" == name]
+    if not match:
+        print(f"{name} is not a registered 2×2 cell", file=sys.stderr)
+        return 2
+    failures, bad = validate_2x2(study_dir, capacity, pin_engine, only=match[0])
+    # A finished cell with no later cells yet is the normal state here, so only failures about this cell or every cell count.
+    if match[0] in bad:
+        print("; ".join(failures), file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv):
     args = list(argv)
     pin_engine = "--engine-unpinned" not in args
@@ -383,7 +433,19 @@ def main(argv):
         i = args.index("--capacity-tokens")
         capacity = int(args[i + 1])
         del args[i:i + 2]
+    # The capacity bar is part of the registration, so only the kind rehearsal, which is never a result, may move it.
+    if pin_engine and capacity != study.CAPACITY_TOKENS:
+        print(f"--capacity-tokens {capacity} differs from the registered {study.CAPACITY_TOKENS}; "
+              "it is accepted only with --engine-unpinned", file=sys.stderr)
+        return 2
+    cell_only = None
+    if "--cell" in args:
+        i = args.index("--cell")
+        cell_only = args[i + 1]
+        del args[i:i + 2]
     study_dir = args[0]
+    if cell_only is not None:
+        return check_one_2x2(study_dir, capacity, pin_engine, cell_only)
     try:
         with open(os.path.join(study_dir, "study-id.txt")) as f:
             if f.read().strip() == STUDY_2X2:
