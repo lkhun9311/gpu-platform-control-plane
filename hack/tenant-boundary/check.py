@@ -12,10 +12,16 @@ Any other failure (a typo, a missing CRD, a webhook down) is not the boundary wo
 A blocked connection counts only as a timeout, and only when the same client and the same target each succeeded in
 another check, so a Pod that never started cannot pass for an isolated one.
 """
+import importlib.util
 import json
 import os
 import re
 import sys
+
+# Loaded by path, so the scorer works under python -I, which leaves its own directory off sys.path.
+_spec = importlib.util.spec_from_file_location("provenance", os.path.join(os.path.dirname(os.path.abspath(__file__)), "provenance.py"))
+provenance = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(provenance)
 
 TENANT_USER = 'User "user-train-a"'
 
@@ -47,9 +53,14 @@ CHECKS = {
     "trainer-to-own-engine": ("blocked", None, ("rank-to-rank", "gateway-to-own-engine")),
 }
 
+# The worker each stand-in is pinned to, as run.sh lays them out: rank-to-rank, both tenant-to-* denials and the
+# gateway's call to A's engine cross nodes; the gateway's call to B's engine and the trainer's to its own engine do not.
+# On EKS run.json must show this layout, because "cross-node" is part of what the run claims.
+PLACEMENT = {"rank-0": "A", "rank-1": "B", "engine-a": "A", "engine-b": "B", "gateway": "B", "prometheus": "A"}
+
 
 def judge(kind, arg, rec, run):
-    rc, out, err = rec["exit"], rec["stdout"], rec["stderr"]
+    rc, err = rec["exit"], rec["stderr"]
     if kind == "allowed":
         return rc == 0, f"exit {rc}" + ("" if rc == 0 else f": {err.strip()[:200]}")
     if rc == 0:
@@ -98,7 +109,9 @@ def main():
         if r["id"] in records:
             problems.append(f"results.jsonl line {n}: {r['id']} recorded twice")
         records[r["id"]] = r
-    for unknown in sorted(set(records) - set(CHECKS)):
+    eks = run.get("platform") == "eks"
+    known = set(CHECKS) | (set(provenance.STRICT_PROBES) if eks else set())
+    for unknown in sorted(set(records) - known):
         problems.append(f"{unknown} is recorded but not registered here")
 
     # The run must be of a committed tree, on the CNI and images it names, or the checks describe nothing anyone
@@ -107,8 +120,11 @@ def main():
         problems.append(f"the run was made with {run.get('dirty_paths')} uncommitted change(s) under its paths")
     if not run.get("git_head"):
         problems.append("run.json names no commit")
-    if run.get("cni") != "calico" or not run.get("calico_manifest_sha256"):
-        problems.append("run.json names no pinned enforcing CNI")
+    net, probes = provenance.network_problems(run, records)
+    problems += net
+    # A kind run made before placement was recorded is still scored; one that recorded it, and every EKS run, is held to it.
+    if eks or "placement" in run:
+        problems += provenance.placement_problems(run, PLACEMENT)
 
     results = {}
     for cid, (kind, arg, _) in CHECKS.items():
@@ -129,11 +145,16 @@ def main():
         "problems": problems,
         "checks": [{"id": c, "expected": CHECKS[c][0], "pass": results[c][0], "observed": results[c][1]} for c in CHECKS],
     }
+    if eks:
+        out["platform"] = "eks"
+        out["strict_probes"] = [{"id": i, "pass": ok, "observed": why} for i, (ok, why) in probes.items()]
     with open(os.path.join(d, "verdict.json"), "w") as f:
         json.dump(out, f, indent=2)
         f.write("\n")
     for c in CHECKS:
         print(f"{'ok  ' if results[c][0] else 'FAIL'} {c}: {results[c][1]}")
+    for i, (ok, why) in probes.items():
+        print(f"{'ok  ' if ok else 'FAIL'} {i}: {why}")
     for p in problems:
         print(f"FAIL {p}")
     print(f"tenant boundary: {verdict}")

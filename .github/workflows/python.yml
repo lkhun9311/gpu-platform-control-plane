@@ -30,6 +30,7 @@ on:
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
       - experiments/pd-719/**
+      - hack/tenant-boundary/**
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
@@ -61,6 +62,7 @@ on:
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
       - experiments/pd-719/**
+      - hack/tenant-boundary/**
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml

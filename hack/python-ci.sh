@@ -28,6 +28,7 @@ SUITES=(
   hack/prospective-pilot
   hack/python-ci-check
   experiments/pd-719/test
+  hack/tenant-boundary
 )
 LOG=$(mktemp -d)
 fails=0
