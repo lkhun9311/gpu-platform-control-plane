@@ -2,7 +2,8 @@
 
 Status: **registered, not run.**
 Written on 2026-12-09, before any paid session, and committed before the run it describes.
-Nothing here has been bought, and the owner has not approved the purchase.
+On 2026-12-10 KST the owner approved the two-card purchase below (「결정해 줄 것 모두 승인 진행」).
+The one-card purchase is not the one being bought.
 
 ## Why
 
@@ -223,12 +224,11 @@ systemd-run --user --unit=release-gate-gpu -p KillMode=process --same-dir -E PAT
 The evidence lands in `ex/eks-session-<UTC time>/release-study/`; `verdict.txt` is the score's first line.
 `release-key.txt` beside it is a gateway key of the destroyed cluster and is never committed.
 
-## Two cards (`RELEASE_CARDS=2`): draft, awaiting the owner's approval
+## Two cards (`RELEASE_CARDS=2`): registration
 
-**Status: draft, awaiting the owner's approval.**
-Nothing in this section is registered yet, nothing has been bought for it, and it changes no rule of the one-card
-registration above, which stays as written.
-It becomes a registration only when the owner approves it and it is committed before its run.
+**Status: registered, not run.**
+The owner approved it on 2026-12-10 KST (「결정해 줄 것 모두 승인 진행」), and this commit precedes its run.
+It changes no rule of the one-card registration above, which stays as written.
 
 ### What a PASS would claim
 
@@ -299,6 +299,9 @@ both the whole time (`hack/eks-gitops-session.sh`); Spot g5.xlarge $0.6084 to $0
 | cluster | about $0.73 | 2.0 h from apply to destroy at $0.364 |
 | NAT | about $3.87 | the 9.8 GB image pulled once on each card, 19.6 GB; the 3B's 6.17 GB five times, 30.85 GB, counted as on one card although a restore that reuses an earlier ReplicaSet may download less; the 7B's 15.2 GB once: 65.65 GB at $0.059 |
 | **total** | **about $6.13** | |
+
+Re-read before the purchase (Spot, 2026-12-09 22:01Z): g5.xlarge $0.6083 to $0.6400 an hour.
+At $0.6400 the cards line is 2 × 1.2 h × $0.6400 = $1.54 and the total about $6.14.
 
 Estimated worst case: both cards to their deadline, about 3.6 h at the $1.00 gate, 2 × 3.6 × $1.00 = $7.20, or
 2 × 4.03 h × $1.00 = $8.07 if the cards were bought at once (the GPU deadline is the watchdog's less 10 minutes, so
