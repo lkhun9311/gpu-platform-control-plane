@@ -42,7 +42,7 @@ Every one of the 1,934 requests succeeded.
 Several printed figures equal the 2026-12-06 run's (both PrefixAffinity hit ratios, `shared-942-LeastQueue`'s, and three of the four goodputs).
 The rows behind them are this session's: their send times run from 02:51 to 03:44 UTC on 2026-12-08.
 The PrefixAffinity hit ratios repeat exactly, 3,141,200 of 3,830,383 and 3,118,112 of 3,806,677 hit tokens in both runs, read from each cell's engine scrapes.
-Both runs replay the same traces, and in both, none of the 77 prefix groups per block was routed to more than one backend (`routedBackend` in `raw.jsonl`), so every request after a group's first hits a cached prefix whichever backend holds it.
+Both runs replay the same traces, and under PrefixAffinity none of the 77 prefix groups per block was routed to more than one backend in either run (`routedBackend` in `raw.jsonl`), so each group's requests met the same engine's cache in both runs, whichever engine that was; the engines' hit counters, summed over both engines, then agree to the token.
 `shared-942-LeastQueue`'s does not repeat exactly: 2,021,296 hit tokens against 2,021,280 on 2026-12-06, which both print as 0.5310.
 LeastQueue takes ties in turn (`internal/gateway/routing.go`, `leastLoaded`), so a route depends on the order of decisions and the loads they see, not on chance, and the two runs routed nearly alike.
 The goodput is a count of requests within 2000 ms over the trace's scheduled span, which is the same in both runs, so an equal count gives an equal figure.
