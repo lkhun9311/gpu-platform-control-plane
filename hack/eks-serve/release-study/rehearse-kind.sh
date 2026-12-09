@@ -3,7 +3,7 @@
 #
 #   CPUSET=16-31 hack/eks-serve/release-study/rehearse-kind.sh     # both runs, then delete the cluster
 #   RUNS=normal KEEP=1 hack/eks-serve/release-study/rehearse-kind.sh
-#   CARDS=2 CPUSET=16-31 hack/eks-serve/release-study/rehearse-kind.sh   # the two-card variant, on two stand-in cards
+#   CARDS=2 CPUSET=16-31 hack/eks-serve/release-study/rehearse-kind.sh   # the two-card variant: its normal run only
 #
 # What runs unchanged: the CRD with its image pin, the operator's own rendering of each release and its Recreate
 # rollout, the GPU ResourceQuota, the gateway and its routing, the client Pod, the prober, run.sh and the scorer.
@@ -18,6 +18,7 @@
 #   corrupt  CORRUPT_LKG=1 rewrites the saved spec to the 7B weights: it must score pass under --expect corrupted-lkg,
 #            and the same evidence must fail under --expect rehearsal, or the restore check guards nothing.
 # The rehearsal exits 0 only when both did what they must.
+# With CARDS=2 only the normal run is made, and RUNS=corrupt is refused: lib.sh's release_rehearsal_runs says why.
 set -uo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
@@ -31,9 +32,12 @@ SYS=gpu-platform-control-plane-system
 TAG=relgpu
 VLLM_REF=docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
 KUEUE_VERSION=v0.18.3
-RUNS="${RUNS:-normal corrupt}"
 CARDS="${CARDS:-1}"
 [[ "$CARDS" == 1 || "$CARDS" == 2 ]] || { echo "CARDS must be 1 or 2, not '$CARDS'" >&2; exit 2; }
+# The runs are settled before anything is built or created, so a refused combination costs nothing.
+# shellcheck source=hack/eks-serve/release-study/lib.sh
+. "$HERE/lib.sh" || exit 2
+RUNS="$(release_rehearsal_runs "$CARDS" "${RUNS:-}")" || exit 2
 # The never-ready candidate holds the whole wait, so a rehearsal shortens it; the paid run's is RELEASE_WAIT_S.
 WAIT_S="${WAIT_S:-120}"
 OUTROOT="$HERE/rehearsals/$(date -u +%Y%m%dT%H%M%SZ)-cards${CARDS:-1}"
@@ -55,9 +59,6 @@ cleanup() {
 # The machine is shared, and a kind cluster with a gateway, Kueue and an operator needs several GiB.
 avail_gib=$(awk '/^MemAvailable:/ {printf "%d", $2 / 1048576}' /proc/meminfo)
 ((avail_gib >= 12)) || die "only ${avail_gib} GiB of memory available; the rehearsal waits for at least 12"
-for r in $RUNS; do
-  [[ "$r" == normal || "$r" == corrupt ]] || die "RUNS names '$r', which is not normal or corrupt"
-done
 trap cleanup EXIT
 
 export PATH="$REPO/bin:$PATH"
@@ -129,8 +130,6 @@ k -n serve-a get inferencedeployment qwen25-3b-holdcap >>"$LOG" 2>&1 || die "con
 
 # The deadline comes from the runner's own budget at the rehearsal's wait; a sum written here drifted from it once,
 # when the served dwell was added, and the runner refused both runs.
-# shellcheck source=hack/eks-serve/release-study/lib.sh
-. "$HERE/lib.sh" || die "source lib.sh"
 budget=$(RELEASE_WAIT_S=$WAIT_S release_budget)
 failed=""
 for r in $RUNS; do

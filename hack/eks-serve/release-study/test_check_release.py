@@ -52,7 +52,8 @@ def on_eks(s, waited=cr.WAIT_S):
     s = copy.deepcopy(s)
     s["node"] = {"providerID": "aws:///ap-northeast-2a/i-0", "instanceType": "g5.xlarge"}
     for n in s["nodesStart"] + s["nodesEnd"]:
-        n.update(providerID="aws:///ap-northeast-2a/i-" + n["name"], instanceType="g5.xlarge")
+        n.update(providerID="aws:///ap-northeast-2a/i-" + n["name"], instanceType="g5.xlarge",
+                 nodegroup=cr.TWO_CARD_NODEGROUP if s.get("cards") == 2 else "gpu_single", capacityType="SPOT")
     for c in s["candidates"]:
         for k in ("run", "restore"):
             w = c[k]["wait"]
@@ -386,6 +387,90 @@ class TheRunnerRefusesBeforeAnyCluster(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("only a rehearsal may set it", why)
 
+    # Codex review of 2ea69462: a two-card corrupted run has no consistent expectation, so it is refused, not scored.
+    # Mutation that turns this red: drop run.sh's refusal of CORRUPT_LKG with two cards.
+    def test_a_two_card_rehearsal_with_a_corrupted_saved_spec(self):
+        rc, why = self.run_sh(REHEARSAL="1", CORRUPT_LKG="1", RELEASE_CARDS="2")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("CORRUPT_LKG is defined for one card only", why)
+
+
+class TheRehearsalRuns(unittest.TestCase):
+    """The kind runs rehearse-kind.sh makes, settled by lib.sh before anything is built or created."""
+
+    def runs(self, cards, runs=""):
+        out = subprocess.run(["bash", "-c", '. "$1" && release_rehearsal_runs "$2" "$3"', "_",
+                              os.path.join(HERE, "lib.sh"), cards, runs], capture_output=True, text=True, check=False)
+        return out.returncode, out.stdout.strip(), out.stderr
+
+    def test_one_card_makes_both_runs(self):
+        self.assertEqual(self.runs("1")[:2], (0, "normal corrupt"))
+
+    # Codex review of 2ea69462: the documented two-card rehearsal made a corrupt run no scorer rule could pass.
+    # Mutation that turns this red: default two cards to "normal corrupt" again.
+    def test_two_cards_make_the_normal_run_alone(self):
+        self.assertEqual(self.runs("2")[:2], (0, "normal"))
+
+    # Mutation that turns this red: accept corrupt for any card count.
+    def test_two_cards_refuse_a_corrupt_run(self):
+        rc, _, err = self.runs("2", "normal corrupt")
+        self.assertEqual(rc, 1)
+        self.assertIn("defined for one card only", err)
+
+    def test_an_unknown_run_is_refused(self):
+        self.assertEqual(self.runs("1", "normal weird")[0], 1)
+
+    def test_rehearse_kind_settles_its_runs_through_lib_sh(self):
+        # The refusal above guards nothing unless the rehearsal reads its runs from it.
+        with open(os.path.join(HERE, "rehearse-kind.sh"), encoding="utf-8") as f:
+            self.assertIn('RUNS="$(release_rehearsal_runs "$CARDS" "${RUNS:-}")" || exit 2', f.read())
+
+
+class TheNodeChecks(unittest.TestCase):
+    """check_nodes on recorded node lists alone, so these run without a rehearsal fixture."""
+
+    def problems(self, nodes, cards=2, expect="gpu"):
+        s = {"nodesStart": nodes, "nodesEnd": copy.deepcopy(nodes)}
+        waits = [{"engineNodes": [n["name"] for n in nodes]}]
+        out = []
+        cr.check_nodes(s, waits, expect, cards, out)
+        return out
+
+    def node(self, name, itype="g5.xlarge", group="gpu", capacity="SPOT"):
+        return {"name": name, "providerID": f"aws:///ap-northeast-2a/i-{name}", "instanceType": itype,
+                "nodegroup": group, "capacityType": capacity}
+
+    def test_two_spot_cards_of_one_type_in_the_gpu_group(self):
+        self.assertEqual(self.problems([self.node("a"), self.node("b")]), [])
+
+    # Codex review of 2ea69462: a mixed pair passed, so the claim's hardware was assumed, not established.
+    # Mutation that turns this red: drop the single-type check for two cards.
+    def test_a_mixed_pair(self):
+        p = self.problems([self.node("a"), self.node("b", itype="g5.2xlarge")])
+        self.assertTrue(any("not one type" in q for q in p), p)
+
+    # Mutation that turns this red: drop the capacity type from the two-card node check.
+    def test_an_on_demand_card(self):
+        p = self.problems([self.node("a"), self.node("b", capacity="ON_DEMAND")])
+        self.assertTrue(any("not SPOT in gpu" in q for q in p), p)
+
+    # Mutation that turns this red: drop the node group from the two-card node check.
+    def test_a_card_from_another_group(self):
+        p = self.problems([self.node("a"), self.node("b", group="gpu_single")])
+        self.assertTrue(any("not SPOT in gpu" in q for q in p), p)
+
+    def test_a_rehearsal_on_kind_needs_no_eks_labels(self):
+        kind = [{"name": n, "providerID": f"kind://docker/relgpu/{n}", "instanceType": "g5.xlarge"} for n in "ab"]
+        self.assertEqual(self.problems(kind, expect="rehearsal"), [])
+
+
+class TheCorruptionIsOneCardOnly(unittest.TestCase):
+    # Mutation that turns this red: drop the scorer's refusal of --expect corrupted-lkg with two cards.
+    def test_the_scorer_refuses_a_two_card_corruption(self):
+        r = cr.check({"cards": 2}, [], "corrupted-lkg", 2)
+        self.assertEqual(r["verdict"], "incomplete")
+        self.assertTrue(any("defined for one card only" in q for q in r["problems"]), r["problems"])
+
 
 class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
     """prepare pins what the run reads from the commit it records, and run executes only that pinned copy.
@@ -395,8 +480,9 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
     """
 
     # run.sh's TOOLING: every file the run reads, which prepare pins.
+    # README.md is not pinned, but a paid prepare requires it unchanged too.
     STUDY_FILES = ("run.sh", "lib.sh", "check_release.py", "probe.py", "prompt-40000.txt", "SHA256SUMS", "releases",
-                   "releases-surge")
+                   "releases-surge", "README.md")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -431,11 +517,11 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
                               env=self.env(), capture_output=True, text=True, check=True).stdout.strip()
 
-    def run_sh(self, sub, study=None, **extra):
-        e = self.env(CONTEXT="no-such-context", EXDIR=os.path.dirname(self.out),
+    def run_sh(self, sub, study=None, cwd=None, exdir=None, **extra):
+        e = self.env(CONTEXT="no-such-context", EXDIR=exdir or os.path.dirname(self.out),
                      STUDY_DEADLINE=str(int(time.time()) + 10**6), **extra)
         out = subprocess.run(["bash", os.path.join(study or self.study, "run.sh"), sub], env=e, capture_output=True,
-                             text=True, check=False, timeout=120)
+                             text=True, check=False, timeout=120, cwd=cwd)
         stopped, why = os.path.join(self.out, "STOPPED"), ""
         if os.path.exists(stopped):
             with open(stopped, encoding="utf-8") as f:
@@ -453,6 +539,26 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
     def edit_scorer(self):
         with open(os.path.join(self.study, "check_release.py"), "a", encoding="utf-8") as f:
             f.write("# edited\n")
+
+    # Codex review of 2ea69462: narrowing the check to the pinned files let an uncommitted registration through.
+    # Mutation that turns this red: check only TOOLING, not README.md, before a paid prepare.
+    def test_prepare_refuses_an_edited_registration(self):
+        with open(os.path.join(self.study, "README.md"), "a", encoding="utf-8") as f:
+            f.write("\nApproved.\n")
+        rc, why = self.run_sh("prepare")
+        self.assertEqual(rc, 1)
+        self.assertIn("the study's files differ from", why)
+        self.assertIn("README.md", why)
+
+    # Codex review of 2ea69462: with a relative EXDIR the working copy went to a path relative to the repository.
+    # Mutation that turns this red: leave OUT as given, relative.
+    def test_a_relative_evidence_directory_with_working_tooling(self):
+        self.edit_scorer()
+        rc, why = self.run_sh("prepare", cwd=self.study, REHEARSAL="1",
+                              exdir=os.path.relpath(os.path.dirname(self.out), self.study))
+        self.assertEqual(rc, 1)
+        with open(os.path.join(self.pinned, "check_release.py"), encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith("# edited\n"), why)
 
     def test_prepare_refuses_an_edited_scorer(self):
         self.edit_scorer()
@@ -527,6 +633,18 @@ class TheFixtures(unittest.TestCase):
 
 class TheRegistration(unittest.TestCase):
     """What README.md says the scorer reports must be what the scorer reports."""
+
+    # Codex review of 2ea69462: the price gate and the GPU deadline cap nothing, so no figure may read as a maximum.
+    # Mutation that turns this red: put back "at most about $14.62" or drop "not a cap" from a worst case.
+    def test_a_worst_case_is_an_estimate_not_a_cap(self):
+        with open(README, encoding="utf-8") as f:
+            text = f.read()
+        worst = [p for p in text.split("\n\n") if "worst case:" in p.lower()]
+        self.assertEqual(len(worst), 2, "one worst case for one card and one for two")
+        for p in worst:
+            self.assertRegex(p, r"estimates?, not (a )?caps?", p[:80])
+        for phrase in ("at most about $", "never more than 2 ×", "**About $9.60.**", "**About $13.75**,"):
+            self.assertNotIn(phrase, text)
 
     # Codex review of 1c69cc60: the outage was registered as measured from the apply, which no record holds.
     # Mutation that turns this red: put back README.md's unservedFromApplyS.

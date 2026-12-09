@@ -57,10 +57,15 @@ CLIENT_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee
 OUT="$EXDIR/release-study"
 KEYFILE="$EXDIR/release-key.txt"
 mkdir -p "$OUT"
-# Every file the run reads, from the repository root; prepare pins exactly these, and the dirty check covers exactly these.
+# Absolute, because pin_tooling copies into it from inside the repository, where a relative path names another place.
+OUT="$(cd "$OUT" && pwd)" || exit 1
+# Every file the run reads, from the repository root; prepare pins exactly these.
 TOOLING=(hack/eks-serve/release-study/run.sh hack/eks-serve/release-study/lib.sh hack/eks-serve/release-study/check_release.py
   hack/eks-serve/release-study/probe.py hack/eks-serve/release-study/prompt-40000.txt hack/eks-serve/release-study/SHA256SUMS
   hack/eks-serve/release-study/releases hack/eks-serve/release-study/releases-surge hack/serving-release/smoke.py)
+# What a paid prepare requires to be unchanged from the recorded commit: the tooling, and the registration it runs under,
+# which nothing reads at run time but which says what the commit's run claims.
+CLEAN=("${TOOLING[@]}" hack/eks-serve/release-study/README.md)
 PIN="$OUT/tooling"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
@@ -75,6 +80,8 @@ stop() {
 # The registered values are the paid run's; only a rehearsal may shorten the wait or corrupt the saved spec.
 if [[ "$REHEARSAL" == 1 ]]; then
   RELEASE_WAIT_S="${WAIT_S:-$RELEASE_WAIT_S}"
+  # lib.sh's release_rehearsal_runs says why a corrupted saved spec is defined for one card only.
+  [[ "${CORRUPT_LKG:-}" != 1 || "$RELEASE_CARDS" == 1 ]] || stop "CORRUPT_LKG is defined for one card only, not RELEASE_CARDS=$RELEASE_CARDS"
 else
   [[ -z "${WAIT_S:-}" ]] || stop "WAIT_S is registered at $RELEASE_WAIT_S s; only a rehearsal may change it"
   [[ -z "${CORRUPT_LKG:-}" ]] || stop "CORRUPT_LKG corrupts the saved spec; only a rehearsal may set it"
@@ -110,10 +117,11 @@ prepare() {
   # A failed read is fatal in a rehearsal too, or a tree with no repository would prepare under no recorded commit.
   local head dirty
   head="$(git -C "$REPO" rev-parse HEAD 2>&1)" || stop "git rev-parse HEAD: $head"
-  dirty="$(git -C "$REPO" status --porcelain -- "${TOOLING[@]}" 2>&1)" || stop "git status: $dirty"
+  dirty="$(git -C "$REPO" status --porcelain -- "${CLEAN[@]}" 2>&1)" || stop "git status: $dirty"
   log "prepare on $CONTEXT; tooling at $head, $(grep -c . <<<"$dirty") of its files modified"
   printf '%s\n' "$head" >"$OUT/tooling-commit.txt"
-  # The commit recorded is the tooling only when nothing the run reads differs from it; only a rehearsal may differ.
+  # The commit recorded is what runs, under the registration it carries, only when neither differs from it.
+  # Only a rehearsal may differ.
   [[ -z "$dirty" || "$REHEARSAL" == 1 ]] ||
     stop "the study's files differ from $head, so that commit is not what would run: $(tr '\n' ' ' <<<"$dirty")"
   pin_tooling "$head" "$dirty"
@@ -370,7 +378,8 @@ snapshot() { k -n "$SERVE_NS" get inferencedeployment "$NAME" -o yaml >"$1" 2>>"
 gpu_nodes() {
   k get nodes -l platform.lkhun9311.github.io/gpu=true -o json 2>>"$OUT/run.log" | jq '[.items[] | {name: .metadata.name,
     providerID: .spec.providerID, instanceType: .metadata.labels["node.kubernetes.io/instance-type"],
-    nodegroup: .metadata.labels["eks.amazonaws.com/nodegroup"]}] | sort_by(.name)' >"$1" 2>>"$OUT/run.log" || echo null >"$1"
+    nodegroup: .metadata.labels["eks.amazonaws.com/nodegroup"],
+    capacityType: .metadata.labels["eks.amazonaws.com/capacityType"]}] | sort_by(.name)' >"$1" 2>>"$OUT/run.log" || echo null >"$1"
 }
 
 # release runs one phase: target, apply, verify; an apply the API never accepted is recorded as such, never as a fail.

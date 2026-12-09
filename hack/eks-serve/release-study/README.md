@@ -154,9 +154,13 @@ processing at $0.059 per GB.
 | NAT | about $3.30 | the 9.1 GiB image once (9.8 GB), the 3B's 6.17 GB five times (v1, healthy, three restores: the emptyDir does not survive a new Pod), the 7B's 15.2 GB once: 56 GB at $0.059 |
 | **total** | **about $4.70** | |
 
-Worst case: the card to its deadline, about 3.6 h at the $1.00 gate, $3.60; the cluster to the 252-minute TTL and the
-40-minute destroy allowance, 4.9 h at $0.364, $1.78; NAT as above with one more 7B download, $4.20.
-**About $9.60.**
+Estimated worst case: the card to its deadline, about 3.6 h at the $1.00 gate, $3.60; the cluster to the 252-minute TTL
+and the 40-minute destroy allowance, 4.9 h at $0.364, $1.78; NAT as above with one more 7B download, $4.20.
+**About $9.60, an estimate, not a cap.**
+It holds only if the Spot price stays at or under $1.00 after the purchase and the instance terminates promptly once
+asked to: the price gate reads the price once, before the scale-up, and does not limit what AWS bills afterwards, and
+the GPU deadline sets the group's desired size to 0, which asks for the termination rather than completing it.
+A price that rises after the purchase, or a slow termination, or a destroy that runs past its allowance, costs more.
 A session that finds no Spot capacity costs the cluster's time only, about $0.35.
 
 ## Rehearsal
@@ -233,6 +237,9 @@ none removed before the new one is Ready):
    row, and **no probe failed in any phase after v1**: `releasesFailedProbes` is 0.
 5. Exactly two GPU nodes were recorded at the run's start, the same two at its end, and the releases' engines ran on
    both of them, so the surge used the second card.
+   Both nodes carried the same `node.kubernetes.io/instance-type`, `eks.amazonaws.com/nodegroup` `gpu` and
+   `eks.amazonaws.com/capacityType` `SPOT`, as `run.sh` records them from the node labels at the run's start and end;
+   so the hardware in the first paragraph is established by the score, not assumed from the provisioning.
 6. Every release's Deployment was rendered with the strategy `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`.
 
 `check_release.py --expect gpu --cards 2` decides all six; any failed probe after v1 fails the study.
@@ -279,19 +286,28 @@ both the whole time (`hack/eks-gitops-session.sh`); Spot g5.xlarge $0.6084 to $0
 | NAT | about $3.87 | the 9.8 GB image pulled once on each card, 19.6 GB; the 3B's 6.17 GB five times, 30.85 GB, counted as on one card although a restore that reuses an earlier ReplicaSet may download less; the 7B's 15.2 GB once: 65.65 GB at $0.059 |
 | **total** | **about $6.13** | |
 
-Worst case: both cards to their deadline, about 3.6 h at the $1.00 gate, 2 × 3.6 × $1.00 = $7.20 (the GPU deadline is
-the watchdog's less 10 minutes, at most 242 minutes, so never more than 2 × 4.03 h × $1.00 = $8.07); the cluster to
-the 252-minute TTL and the 40-minute destroy allowance, 4.9 h at $0.364, $1.78; NAT as above with one more 7B
-download, 80.85 GB, $4.77.
-**About $13.75**, and at most about $14.62 at the deadline's ceiling.
-A session that gets only one of the two cards buys nothing more: `gpu_up` fails after its 900 s node wait, so the cost
-is the cluster's time, about $0.35 as for one card, and that one card for at most the 900 s wait and the 600 s
-scale-down wait, 0.42 h at $0.6389, about $0.27.
+Estimated worst case: both cards to their deadline, about 3.6 h at the $1.00 gate, 2 × 3.6 × $1.00 = $7.20, or
+2 × 4.03 h × $1.00 = $8.07 if the cards were bought at once (the GPU deadline is the watchdog's less 10 minutes, so
+242 minutes from the session's start at the latest); the cluster to the 252-minute TTL and the 40-minute destroy
+allowance, 4.9 h at $0.364, $1.78; NAT as above with one more 7B download, 80.85 GB, $4.77.
+**About $13.75, or $14.62 with the cards bought at once: estimates, not caps.**
+They hold only if the Spot price stays at or under $1.00 after the purchase and both instances terminate promptly once
+asked to, for the reasons the one-card worst case gives: the gate reads the price once before the scale-up, and the
+deadline asks for desired size 0 without completing the termination.
+A session that gets only one of the two cards buys nothing more: `gpu_up` fails after its 900 s node wait, so the
+estimate is the cluster's time, about $0.35 as for one card, and that one card for the 900 s wait and the 600 s
+scale-down wait, 0.42 h at $0.6389, about $0.27, on the same conditions.
 
 ### Rehearsal and launch
 
 The rehearsal is `CARDS=2 hack/eks-serve/release-study/rehearse-kind.sh`, on two kind workers each labelled as a
-g5.xlarge with one simulated device; it must score `pass` under `--expect rehearsal --cards 2` before any purchase.
+g5.xlarge with one simulated device; its normal run must score `pass` under `--expect rehearsal --cards 2` before any
+purchase, and that run alone is the two-card prerequisite.
+There is no two-card corrupted run: on two cards the surge keeps whatever the restore before never-ready left serving,
+which a corrupted saved spec makes the slow 7B, so never-ready's smoke fails on it and the run cannot show what the
+one-card corruption shows.
+The restore check that corruption exercises is the same code for both card counts, and the one-card corrupt run covers
+it; `rehearse-kind.sh`, `run.sh` and `check_release.py` each refuse a two-card corruption rather than score one.
 After the owner's approval, the launch is the one-card command with `RELEASE_CARDS=2`:
 
 ```

@@ -60,6 +60,8 @@ TABLES = {
 # lib.sh's RELEASE_WAIT_S: a paid never-ready verdict must have watched the whole registered wait.
 WAIT_S = 900
 GPU_TYPES = ("g5.xlarge", "g5.2xlarge")
+# The node group hack/eks-gitops-session.sh sizes for two cards, on Spot, of the priced type.
+TWO_CARD_NODEGROUP = "gpu"
 # v1 must answer inside this ceiling before it may be saved, and every later release inside RATIO times v1's median.
 V1_CEILING_MS = 3000
 RATIO = 1.5
@@ -291,6 +293,16 @@ def check_nodes(summary, waits, expect, cards, problems):
                             "not an EKS g5.xlarge or g5.2xlarge")
         elif expect != "gpu" and not pid.startswith("kind://"):
             problems.append(f"incomplete: a {expect} must run on kind, and GPU node {n.get('name')} is {pid or 'unrecorded'}")
+    # The two-card claim names the hardware: two Spot cards of one type, both from the `gpu` node group the session
+    # sized and priced, so a mixed pair or a node from another group is not the run it registered.
+    if expect == "gpu" and cards == 2:
+        types = sorted({str(n.get("instanceType")) for n in ns})
+        if len(types) != 1:
+            problems.append(f"incomplete: the two GPU nodes are of types {types}, not one type")
+        for n in ns:
+            if n.get("nodegroup") != TWO_CARD_NODEGROUP or n.get("capacityType") != "SPOT":
+                problems.append(f"incomplete: GPU node {n.get('name')} is {n.get('capacityType')} in node group "
+                                f"{n.get('nodegroup')}, not SPOT in {TWO_CARD_NODEGROUP}")
     names = {n.get("name") for n in ns}
     used = set()
     for w in waits:
@@ -310,6 +322,9 @@ def check(summary, records, expect, cards=1, probe_sha=None):
     if not isinstance(summary, dict):
         return {"expect": expect, "verdict": "incomplete", "problems": ["the summary is not a JSON object"]}
     t = TABLES[cards]
+    # lib.sh's release_rehearsal_runs says why a corrupted saved spec is defined for one card only.
+    if expect == "corrupted-lkg" and cards != 1:
+        problems.append(f"incomplete: --expect corrupted-lkg is defined for one card only, not {cards}")
     if summary.get("cards") != cards:
         problems.append(f"incomplete: the summary is of a {summary.get('cards')!r}-card run, scored as {cards}")
     # The probe file must be the one this run collected, not another run's.

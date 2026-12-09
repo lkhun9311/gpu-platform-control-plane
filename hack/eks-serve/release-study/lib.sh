@@ -41,3 +41,25 @@ release_verify_s() {
 release_budget() {
   echo $(((1 + 2 * ${#RELEASE_CANDIDATES[@]}) * $(release_verify_s) + 300))
 }
+
+# release_rehearsal_runs prints the kind runs a rehearsal of CARDS cards makes, from RUNS or the default, or fails.
+# The corrupted saved spec is defined for one card only.
+# On two cards the surge keeps whatever the restore before never-ready left serving, which a corrupted spec makes the
+# slow 7B, so never-ready's smoke on it fails and the run cannot show what the one-card corruption shows.
+# The restore check the corruption exists to exercise is the same code for both card counts, so the one-card corrupt
+# run covers it, and the two-card purchase needs its normal run alone.
+release_rehearsal_runs() {
+  local cards=$1 runs=${2:-} r
+  if [[ -z "$runs" ]]; then
+    runs="normal corrupt"
+    [[ "$cards" == 2 ]] && runs=normal
+  fi
+  for r in $runs; do
+    case "$r" in
+      normal) ;;
+      corrupt) [[ "$cards" == 1 ]] || { echo "RUNS=corrupt is defined for one card only, not CARDS=$cards" >&2; return 1; } ;;
+      *) echo "RUNS names '$r', which is not normal or corrupt" >&2; return 1 ;;
+    esac
+  done
+  echo "$runs"
+}
