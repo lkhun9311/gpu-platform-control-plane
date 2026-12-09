@@ -61,7 +61,7 @@ NODES="$CLUSTER-worker $CLUSTER-worker2"
 # run_phase SCRIPT OUT: runs one copy of the phase against the stubs and prints its exit status and seconds taken.
 run_phase() {
   local t0=$SECONDS rc
-  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + 3600)) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
+  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + 3600 + 1800 * (${TRITON_SWEEPS:-1} - 1))) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
     bash "$1" >>"$LOG" 2>&1
   rc=$?
   echo "$rc $((SECONDS - t0))"
