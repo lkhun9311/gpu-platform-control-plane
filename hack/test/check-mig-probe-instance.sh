@@ -27,10 +27,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/bin"
-# The hung driver call is a copy of sleep under a name inside this run's directory, so only this run's hung calls are
-# found and killed at the end, never another rehearsal's or anything else on the host.
-HUNG="$work/hung-call"
+# The hung driver call is a copy of sleep inside this run's own directory, so only this run's hung calls are found and
+# killed at the end, never another rehearsal's or anything else on the host.
+# The copy keeps the name sleep because a multi-call coreutils (uutils here) picks its program from that name.
+# Under any other name it exits at once, and every hang case below would pass without hanging.
+mkdir -p "$work/hung"
+HUNG="$work/hung/sleep"
 cp "$(command -v sleep)" "$HUNG"
+timeout 1 "$HUNG" 5
+if [ $? -ne 124 ]; then
+  echo "FAIL: the hung-call stub $HUNG does not sleep, so no hang case could be tested"
+  exit 1
+fi
 # The stub card: MODE holds "current,pending"; SCENARIO picks how it answers the enable, the reset and the reboot.
 cat >"$work/bin/nvidia-smi" <<'EOF'
 #!/bin/bash
@@ -236,9 +244,11 @@ DEADLINE=30 run enabled
   ok "a deadline already passed: INCONCLUSIVE on the console and nothing probed" || bad "a passed deadline: $(paste -sd';' "$STUBDIR/console")"
 
 # A stub that ignored TERM and outlived a KILL that never came would still be running; none of this run's may be left.
-if pgrep -f "^$HUNG " >/dev/null; then
-  bad "a stub driver call outlived the probe: $(pgrep -af "^$HUNG " | paste -sd';')"
-  pkill -KILL -f "^$HUNG "
+# The path is compared literally, not as a pattern, because a mktemp path may hold regex metacharacters such as '.'.
+leftover=$(ps -eo pid=,args= | awk -v p="$HUNG" '{pid = $1; sub(/^ *[0-9]+ /, ""); if (index($0, p " ") == 1) print pid}')
+if [ -n "$leftover" ]; then
+  bad "a stub driver call outlived the probe: pids $(echo $leftover)"
+  kill -KILL $leftover
 else ok "no stub driver call of this run outlived the probe"; fi
 
 if [[ $fails -ne 0 ]]; then
