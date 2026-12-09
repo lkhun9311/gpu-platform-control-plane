@@ -16,6 +16,11 @@ func routeRef(name, policy string) *BackendRef {
 	return &BackendRef{Namespace: "ns", Name: name, URL: u, Model: "m", Routing: policy}
 }
 
+// textOf is a routing prompt that is all counted input, for tests whose prompts carry no roles.
+func textOf(s string) func() routingText {
+	return func() routingText { return routingText{text: s} }
+}
+
 func twoRefs(policy string) []*BackendRef {
 	return []*BackendRef{routeRef("a", policy), routeRef("b", policy)}
 }
@@ -58,10 +63,10 @@ func TestPrefixChainIsTenantScoped(t *testing.T) {
 	}
 	r := testRouter()
 	refs := twoRefs(platformv1.RoutingPolicyPrefixAffinity)
-	got, dec := r.route(refs, platformv1.RoutingPolicyPrefixAffinity, "tenant-a", "m", 0, func() string { return "aaaabbbbcccc" })
+	got, dec := r.route(refs, platformv1.RoutingPolicyPrefixAffinity, "tenant-a", "m", 0, textOf("aaaabbbbcccc"))
 	dec.done()
 	_, dec2 := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "tenant-b", "m", 0,
-		func() string { return "aaaabbbbcccc" })
+		textOf("aaaabbbbcccc"))
 	dec2.done()
 	if dec2.reason != routePrefixNone || dec2.matched != 0 {
 		t.Fatalf("tenant-b matched %d chunks of tenant-a's prompt sent to %s", dec2.matched, got[0].Name)
@@ -136,7 +141,7 @@ func TestTiesRotate(t *testing.T) {
 		lq = append(lq, d.backend.Name)
 		prompt := strings.Repeat(string(rune('a'+i)), 64)
 		_, d = r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m2", 0,
-			func() string { return prompt })
+			textOf(prompt))
 		d.done()
 		pa = append(pa, d.backend.Name)
 	}
@@ -150,7 +155,7 @@ func TestTiesRotate(t *testing.T) {
 // Mutation that turns this red: drop the escape, or compare the gap with the wrong side.
 func TestPrefixAffinityMatchesAndEscapes(t *testing.T) {
 	r := testRouter()
-	prompt := func() string { return strings.Repeat("s", 400) + "tail" }
+	prompt := textOf(strings.Repeat("s", 400) + "tail")
 	refs := func() []*BackendRef { return twoRefs(platformv1.RoutingPolicyPrefixAffinity) }
 	_, first := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	if first.reason != routePrefixNone || first.backend.Name != "a" {
@@ -176,7 +181,7 @@ func TestPrefixAffinityMatchesAndEscapes(t *testing.T) {
 func TestPrefixAffinityToleratesAGapUpToTheMatch(t *testing.T) {
 	r := newRouter(RoutingConfig{ChunkChars: 4, CapacityChunks: 1000, MaxBackends: 8, MaxChunks: 512, StepBudgetTokens: 64})
 	// 512 chunks of 4 characters, 512 estimated tokens: a gap of up to 8 requests is worth it at 64 tokens a step.
-	prompt := func() string { return strings.Repeat("p", 2048) }
+	prompt := textOf(strings.Repeat("p", 2048))
 	refs := func() []*BackendRef { return twoRefs(platformv1.RoutingPolicyPrefixAffinity) }
 	var held []routingDecision
 	for i := range 9 {
@@ -278,7 +283,7 @@ func TestDecisionHeaders(t *testing.T) {
 func TestRoutingMetricNames(t *testing.T) {
 	r := testRouter()
 	_, d := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0,
-		func() string { return strings.Repeat("n", 64) })
+		textOf(strings.Repeat("n", 64)))
 	d.done()
 	families, err := metrics.Registry.Gather()
 	if err != nil {

@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -183,7 +185,7 @@ func TestPendingPrefillDecisions(t *testing.T) {
 		matched:  156,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
-			prompt := func() string { return studyPrompt(tc.group, 99) }
+			prompt := textOf(studyPrompt(tc.group, 99))
 			for _, p := range []struct {
 				policy string
 				want   policyWant
@@ -221,7 +223,7 @@ func TestOldPoliciesIgnorePendingPrefill(t *testing.T) {
 			var went []string
 			for i := range 200 {
 				prompt := studyPrompt(rng.IntN(5), i)
-				_, d := r.route(refsOf(policy, "a", "b", "c"), policy, "t", "m", studyInput, func() string { return prompt })
+				_, d := r.route(refsOf(policy, "a", "b", "c"), policy, "t", "m", studyInput, textOf(prompt))
 				went = append(went, fmt.Sprintf("%s/%s/%d/%d/%d", d.backend.Name, d.reason, d.matched, d.load, d.least))
 				held = append(held, d)
 				if rng.IntN(3) == 0 {
@@ -286,7 +288,7 @@ func TestPendingPrefillChargeReleasedOnce(t *testing.T) {
 			r := newRouter(DefaultRoutingConfig())
 			refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
 			_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput,
-				func() string { return studyPrompt(1, 0) })
+				textOf(studyPrompt(1, 0)))
 			if d.backend.Name != "a" || d.charge != studyInput || r.pending["ns/a"] != studyInput {
 				t.Fatalf("routed to %s with charge %d, pending %v", d.backend.Name, d.charge, r.pending)
 			}
@@ -319,7 +321,7 @@ func TestPendingPrefillRetryRechargesOnTheFallback(t *testing.T) {
 	s := routingState{pending: map[string]int{"b": 3 * studyInput}, heldOn: "b"}
 	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
 	r := s.router(t, refs)
-	_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, textOf(studyPrompt(1, 99)))
 	if d.backend.Name != "a" || d.charge != studyInput {
 		t.Fatalf("routed to %s with charge %d", d.backend.Name, d.charge)
 	}
@@ -346,6 +348,7 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 		type live struct {
 			d       routingDecision
 			chain   []uint64
+			prompt  string
 			input   int
 			on      string
 			holds   int
@@ -373,9 +376,9 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 					prompt = "short"
 				}
 				input := (len(prompt) + 3) / 4
-				_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", input, func() string { return prompt })
+				_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", input, textOf(prompt))
 				reqs = append(reqs, &live{d: d, chain: prefixChain("t", "m", prompt, r.cfg.ChunkChars, r.cfg.MaxChunks),
-					input: input, on: d.backend.Name, holds: d.charge})
+					prompt: prompt, input: input, on: d.backend.Name, holds: d.charge})
 				check("route")
 			default:
 				q := reqs[rng.IntN(len(reqs))]
@@ -389,7 +392,7 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 					if !q.ended && to.Name != q.on {
 						q.on = to.Name
 						if !q.content {
-							q.holds = r.uncached(to, q.chain, q.input)
+							q.holds = r.uncached(r.index.matched(routeKey(to), q.chain), routingText{text: q.prompt}, q.input)
 						}
 					}
 					q.d.move(to)
@@ -421,7 +424,7 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 func TestPendingPrefillChargesWhatTheChosenBackendLacks(t *testing.T) {
 	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
 	short := newRouter(DefaultRoutingConfig())
-	_, d := short.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", 50, func() string { return strings.Repeat("x", 200) })
+	_, d := short.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", 50, textOf(strings.Repeat("x", 200)))
 	if d.total != 0 || d.charge != 50 {
 		t.Fatalf("a 200-character prompt hashed to %d chunks was charged %d, want 50", d.total, d.charge)
 	}
@@ -430,7 +433,7 @@ func TestPendingPrefillChargesWhatTheChosenBackendLacks(t *testing.T) {
 	capped.MaxChunks = 4
 	long := newRouter(capped)
 	long.index.record("ns/a", prefixChain("t", "m", studyPrompt(1, 99), capped.ChunkChars, capped.MaxChunks))
-	_, d = long.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	_, d = long.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, textOf(studyPrompt(1, 99)))
 	if d.backend.Name != "a" || d.matched != 4 || d.charge != studyInput-4*64 {
 		t.Fatalf("a long prompt matching its 4 hashed chunks on %s was charged %d, want %d", d.backend.Name, d.charge,
 			studyInput-4*64)
@@ -438,15 +441,115 @@ func TestPendingPrefillChargesWhatTheChosenBackendLacks(t *testing.T) {
 
 	s := routingState{pending: map[string]int{"b": 2 * studyInput}, heldOn: "b"}
 	r := s.router(t, refs)
-	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, textOf(studyPrompt(1, 99)))
 	if d.reason != routePrefixEscape || d.charge != studyInput {
 		t.Fatalf("a request leaving its match was charged %d for %s, want %d", d.charge, d.reason, studyInput)
 	}
 	s.pending = nil
 	r = s.router(t, refs)
-	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, func() string { return studyPrompt(1, 99) })
+	_, d = r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, textOf(studyPrompt(1, 99)))
 	if d.reason != routePrefixMatch || d.charge != studyInput-groupTokens {
 		t.Fatalf("a match was charged %d for %s, want %d", d.charge, d.reason, studyInput-groupTokens)
+	}
+}
+
+// chatBody is a request whose history is n one-character user messages followed by last.
+func chatBody(n int, last string) []byte {
+	var b strings.Builder
+	b.WriteString(`{"model":"m","messages":[`)
+	for range n {
+		b.WriteString(`{"role":"user","content":"x"},`)
+	}
+	b.WriteString(`{"role":"user","content":"` + last + `"}]}`)
+	return []byte(b.String())
+}
+
+// A matched prefix is credited in the bytes the input estimate counts: content, not the roles and separators the
+// chain hashes with it.
+// 256 one-character messages are 1,792 routing bytes, seven whole chunks, but 256 bytes of input.
+// So a backend holding that history saves 64 tokens of the new request's 192, and the new 512-byte message is charged
+// its 128, where crediting every matched byte saved 448 and charged nothing.
+// Mutation that turns this red: credit every matched byte, roles and separators included.
+func TestPendingPrefillCreditsOnlyMatchedInput(t *testing.T) {
+	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
+	r := newRouter(DefaultRoutingConfig())
+	old := routingPromptText(chatBody(256, strings.Repeat("o", 512)))
+	r.index.record("ns/a", prefixChain("t", "m", old.text, r.cfg.ChunkChars, r.cfg.MaxChunks))
+	body := chatBody(256, strings.Repeat("n", 512))
+	_, meta, err := readRequestMeta(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.EstInputTokens != (256+512+3)/4 {
+		t.Fatalf("the gateway estimated %d input tokens", meta.EstInputTokens)
+	}
+	r.pending["ns/b"] = 1000
+	_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", meta.EstInputTokens,
+		func() routingText { return routingPromptText(body) })
+	if d.backend.Name != "a" || d.matched != 7 || d.charge != 512/4 {
+		t.Fatalf("the cached history on %s matched %d chunks and left a charge of %d, want 7 and %d", d.backend.Name,
+			d.matched, d.charge, 512/4)
+	}
+}
+
+// The framing is found where routingPrompt writes it, and a prefix ending inside a role or separator counts only the
+// content before it.
+// Mutation that turns this red: subtract a framing range whole when the prefix ends inside it.
+func TestRoutingTextCountsInputWithinAPrefix(t *testing.T) {
+	text := routingPromptText([]byte(`{"messages":[{"role":"system","content":"ab"},{"role":"user","content":"cde"}]}`))
+	if text.text != "system\x00ab\x00user\x00cde\x00" {
+		t.Fatalf("routing text %q", text.text)
+	}
+	for _, tc := range []struct{ n, want int }{
+		{0, 0}, {3, 0}, {7, 0}, {8, 1}, {9, 2}, {10, 2}, {12, 2}, {15, 2}, {16, 3}, {18, 5}, {19, 5}, {100, 5},
+	} {
+		if got := text.inputWithin(tc.n); got != tc.want {
+			t.Errorf("inputWithin(%d) = %d, want %d", tc.n, got, tc.want)
+		}
+	}
+}
+
+// Two idle backends, each prompt sent twice and each request finished before the next: the cold prompts alternate,
+// because a repeat that matches one backend outright takes no turn from the next tie.
+// Mutation that turns this red: advance the tie turn on every pick.
+func TestPendingPrefillTurnAdvancesOnlyOnTies(t *testing.T) {
+	r := newRouter(DefaultRoutingConfig())
+	refs := refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b")
+	var went []string
+	for i := range 6 {
+		prompt := studyPrompt(10+i/2, 0)
+		_, d := r.route(refs, platformv1.RoutingPolicyPendingPrefill, "t", "m", studyInput, textOf(prompt))
+		d.firstContent()
+		d.done()
+		went = append(went, d.backend.Name+"/"+d.reason)
+	}
+	want := "a/prefix_none a/prefix_match b/prefix_none b/prefix_match a/prefix_none a/prefix_match"
+	if got := strings.Join(went, " "); got != want {
+		t.Fatalf("went %s, want %s", got, want)
+	}
+}
+
+// A retry under PendingPrefill records the prompt on the fallback that now computes it, so the next request of the
+// group is priced there as held.
+// PrefixAffinity records only its first choice, as it did when it was measured.
+// Mutations that turn this red: skip the record in move, or record a fallback under PrefixAffinity too.
+func TestRetryIsIndexedOnlyUnderPendingPrefill(t *testing.T) {
+	for _, tc := range []struct {
+		policy string
+		onB    int
+	}{{platformv1.RoutingPolicyPendingPrefill, 160}, {platformv1.RoutingPolicyPrefixAffinity, 0}} {
+		r := newRouter(DefaultRoutingConfig())
+		refs := refsOf(tc.policy, "a", "b")
+		_, d := r.route(refs, tc.policy, "t", "m", studyInput, textOf(studyPrompt(1, 0)))
+		d.move(refs[1])
+		d.done()
+		chain := prefixChain("t", "m", studyPrompt(1, 0), r.cfg.ChunkChars, r.cfg.MaxChunks)
+		if got := r.index.matched("ns/b", chain); got != tc.onB {
+			t.Errorf("%s: the fallback holds %d chunks after the retry, want %d", tc.policy, got, tc.onB)
+		}
+		if got := r.index.matched("ns/a", chain); got != 160 {
+			t.Errorf("%s: the first choice holds %d chunks, want 160", tc.policy, got)
+		}
 	}
 }
 
@@ -467,7 +570,7 @@ func TestPendingPrefillReported(t *testing.T) {
 	}
 	r := newRouter(DefaultRoutingConfig())
 	_, d := r.route(refsOf(platformv1.RoutingPolicyPendingPrefill, "a", "b"), platformv1.RoutingPolicyPendingPrefill, "t", "m",
-		studyInput, func() string { return studyPrompt(3, 0) })
+		studyInput, textOf(studyPrompt(3, 0)))
 	d.done()
 	families, err := metrics.Registry.Gather()
 	if err != nil {

@@ -66,7 +66,7 @@ func TestPendingPrefillCounterfactual(t *testing.T) {
 			_, best, own := x.Choices(arm, d.chain, d.row.EstInputTokens, d.outstanding, d.pending)
 			if arm == platformv1.RoutingPolicyPrefixAffinity {
 				matchSeen++
-				if fmt.Sprintf("%d/%d", best, len(d.chain)) == d.row.RoutingMatch {
+				if fmt.Sprintf("%d/%d", best, d.chain.Len()) == d.row.RoutingMatch {
 					matchSame++
 				}
 			}

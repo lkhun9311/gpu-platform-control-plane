@@ -17,8 +17,14 @@ type ReplayRouter struct {
 	names []string
 }
 
-// ReplayChain is a prompt's chunk chain, opaque to the replay.
-type ReplayChain []uint64
+// ReplayChain is a prompt's chunk chain and the text it was hashed from, opaque to the replay.
+type ReplayChain struct {
+	chain []uint64
+	text  routingText
+}
+
+// Len is the chain's length in chunks.
+func (c ReplayChain) Len() int { return len(c.chain) }
 
 // NewReplayRouter is a router at the default configuration over backends named "namespace/name".
 func NewReplayRouter(backends ...string) *ReplayRouter {
@@ -27,19 +33,21 @@ func NewReplayRouter(backends ...string) *ReplayRouter {
 
 // Chain hashes a request body's prompt as the gateway does.
 func (x *ReplayRouter) Chain(tenant, model string, body []byte) ReplayChain {
-	return prefixChain(tenant, model, routingPrompt(body), x.r.cfg.ChunkChars, x.r.cfg.MaxChunks)
+	text := routingPromptText(body)
+	return ReplayChain{chain: prefixChain(tenant, model, text.text, x.r.cfg.ChunkChars, x.r.cfg.MaxChunks), text: text}
 }
 
 // Held is how many leading chunks of c the index believes backend holds.
-func (x *ReplayRouter) Held(backend string, c ReplayChain) int { return x.r.index.matched(backend, c) }
+func (x *ReplayRouter) Held(backend string, c ReplayChain) int {
+	return x.r.index.matched(backend, c.chain)
+}
 
 // Record notes c as sent to backend, as a routing decision does.
-func (x *ReplayRouter) Record(backend string, c ReplayChain) { x.r.index.record(backend, c) }
+func (x *ReplayRouter) Record(backend string, c ReplayChain) { x.r.index.record(backend, c.chain) }
 
 // Charge is PendingPrefill's charge for a request of input estimated tokens and chain c placed on backend.
 func (x *ReplayRouter) Charge(backend string, c ReplayChain, input int) int {
-	ns, name, _ := strings.Cut(backend, "/")
-	return x.r.uncached(&BackendRef{Namespace: ns, Name: name}, c, input)
+	return x.r.uncached(x.Held(backend, c), c.text, input)
 }
 
 // Choices is every backend policy could choose for c on the given load, with its reason and longest match.
@@ -66,9 +74,9 @@ func (x *ReplayRouter) Choices(policy string, c ReplayChain, input int, outstand
 			case platformv1.RoutingPolicyLeastQueue:
 				pick, reason = r.leastLoaded(refs, "m"), routeLeastQueue
 			case platformv1.RoutingPolicyPrefixAffinity:
-				pick, reason, bestN = r.prefixPick(refs, "m", c)
+				pick, reason, bestN = r.prefixPick(refs, "m", c.chain)
 			case platformv1.RoutingPolicyPendingPrefill:
-				pick, reason, bestN = r.pendingPick(refs, "m", c, input)
+				pick, reason, bestN, _ = r.pendingPick(refs, "m", c.chain, c.text, input)
 			default:
 				panic("no replay for policy " + policy)
 			}

@@ -190,12 +190,14 @@ func routingPolicyFor(targets []*BackendRef) string {
 // input is the request's estimated input tokens, RequestMeta.EstInputTokens, which only PendingPrefill reads: the
 // chain stops at the last whole chunk and at MaxChunks, and the engine still computes the bytes past either.
 func (r *router) route(targets []*BackendRef, policy, tenant, model string, input int,
-	prompt func() string) ([]*BackendRef, routingDecision) {
+	prompt func() routingText) ([]*BackendRef, routingDecision) {
 	dec := routingDecision{policy: policy}
 	var chain []uint64
+	var text routingText
 	if policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill {
 		// Hashed before the lock: it is the only per-request cost that grows with the prompt.
-		chain = prefixChain(tenant, model, prompt(), r.cfg.ChunkChars, r.cfg.MaxChunks)
+		text = prompt()
+		chain = prefixChain(tenant, model, text.text, r.cfg.ChunkChars, r.cfg.MaxChunks)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -214,10 +216,9 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, inpu
 		dec.total = len(chain)
 		r.recordPrefix(targets[pick], chain)
 	case platformv1.RoutingPolicyPendingPrefill:
-		pick, dec.reason, dec.matched = r.pendingPick(targets, model, chain, input)
-		dec.total = len(chain)
 		// Charged before recording, because the charge is what the chosen engine does not yet hold.
-		charge = r.uncached(targets[pick], chain, input)
+		pick, dec.reason, dec.matched, charge = r.pendingPick(targets, model, chain, text, input)
+		dec.total = len(chain)
 		r.recordPrefix(targets[pick], chain)
 	}
 	chosen := targets[pick]
@@ -267,7 +268,11 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, inpu
 		// Zero is a real charge for a fully held prompt, so first content, not the amount, decides whether one is due.
 		charged = 0
 		if policy == platformv1.RoutingPolicyPendingPrefill && !prefilled {
-			charged = r.uncached(serving, chain, input)
+			charged = r.uncached(r.index.matched(routeKey(serving), chain), text, input)
+			// Recorded after pricing, as route records the first choice: the fallback is now computing the prompt, and
+			// an index that never learns it would price the next request of the group there as cold.
+			// PrefixAffinity does not record a fallback, and its decisions stay as they were measured.
+			r.recordPrefix(serving, chain)
 		}
 		r.addPending(serving, charged)
 	}
@@ -392,20 +397,24 @@ func (r *router) minPending(targets []*BackendRef) int {
 	return least
 }
 
-// uncached is the tokens of a request b is expected to compute: its whole estimated input less the prefix b holds;
-// the caller holds the lock.
+// uncached is the tokens a request is expected to compute on a backend holding held chunks of its chain: its whole
+// estimated input less the input inside those chunks.
 //
 // The input, not the chain, is the base, because the chain stops at the last whole chunk and at MaxChunks, and the
 // engine computes the bytes past either.
-// The matched tokens come from the chain hashed over the role and content, which can run a token or two past the
-// input estimate, so the difference is floored at zero.
-func (r *router) uncached(b *BackendRef, chain []uint64, input int) int {
-	return max(0, input-r.chunkTokens(r.index.matched(routeKey(b), chain)))
+// The credit counts only the content bytes inside the matched chunks, because the chain also hashes each message's
+// role and separators, which the input estimate never counted: crediting them let a cached history of short messages
+// make a new suffix look free.
+// The credit is floored to whole tokens, so it errs toward charging; the floor at zero only guards an input estimate
+// that left out content the chain hashed, which RequestMeta.EstInputTokens never does.
+func (r *router) uncached(held int, text routingText, input int) int {
+	return max(0, input-text.inputWithin(held*r.cfg.ChunkChars)/4)
 }
 
 // pendingPick is PendingPrefill's choice: the backend where this request's prefill would finish soonest by the
 // gateway's estimate, the prefill already pending there plus what this request would add there.
-// It returns the pick, the reason, and the longest match in chunks.
+// It returns the pick, the reason, the longest match in chunks, and the pick's charge, so the caller does not scan
+// the index again under the lock.
 //
 // The load it reads is pending prefill tokens, not requests.
 // PrefixAffinity's escape charges each extra outstanding request one engine step, which a request already decoding
@@ -419,18 +428,23 @@ func (r *router) uncached(b *BackendRef, chain []uint64, input int) int {
 // Comparing the best match against the others as though they held nothing kept a request behind 128 pending tokens
 // on a backend holding 10 of 10 chunks when another held 9 of them with nothing pending, 64 tokens of work.
 // An exact tie goes to the longer match, so the prefix stays where the next request of its group will look for it,
-// then to fewer outstanding requests, then in turn as leastLoaded takes ties.
+// then to fewer outstanding requests, then in turn.
+// The turn advances only when a tie was taken, as PrefixAffinity's turn does not move on a match: advancing on a
+// pick that had no rival sent every other cold prompt to the same backend when each prompt arrived twice.
 //
 // The reason says how the pick relates to the index: no backend held any of the prompt, the pick held the longest
 // match, or another backend held a longer one and the pick's lighter load outweighed it.
 // Both sides of every comparison are the gateway's characters-over-four estimate, so its bias is the same on each.
-func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64, input int) (int, string, int) {
+func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64, text routingText,
+	input int) (int, string, int, int) {
 	held := make([]int, len(targets))
+	own := make([]int, len(targets))
 	cost := make([]int, len(targets))
 	bestN := 0
 	for i, t := range targets {
 		held[i] = r.index.matched(routeKey(t), chain)
-		cost[i] = r.pending[routeKey(t)] + r.uncached(t, chain, input)
+		own[i] = r.uncached(held[i], text, input)
+		cost[i] = r.pending[routeKey(t)] + own[i]
 		bestN = max(bestN, held[i])
 	}
 	var tied []int
@@ -450,16 +464,19 @@ func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64
 			tied = append(tied, i)
 		}
 	}
-	key := "tie/" + targets[0].Namespace + "/" + model
-	pick := tied[r.next[key]%uint64(len(tied))]
-	r.next[key]++
+	pick := tied[0]
+	if len(tied) > 1 {
+		key := "tie/" + targets[0].Namespace + "/" + model
+		pick = tied[r.next[key]%uint64(len(tied))]
+		r.next[key]++
+	}
 	switch {
 	case bestN == 0:
-		return pick, routePrefixNone, 0
+		return pick, routePrefixNone, 0, own[pick]
 	case held[pick] < bestN:
-		return pick, routePrefixEscape, bestN
+		return pick, routePrefixEscape, bestN, own[pick]
 	}
-	return pick, routePrefixMatch, bestN
+	return pick, routePrefixMatch, bestN, own[pick]
 }
 
 // setHeaders reports the decision on the response.
@@ -488,22 +505,52 @@ func (d routingDecision) setHeaders(h interface{ Set(string, string) }) {
 // "Role" or "Content", so a decoy under a case variant after the real field chose the backend by a prompt the engine
 // never saw.
 func routingPrompt(body []byte) string {
+	return routingPromptText(body).text
+}
+
+// routingText is a request's routing prompt and which of its bytes are framing: the roles and separators the
+// prompt carries so a prefix means what the engine's template means, which RequestMeta.EstInputTokens does not count.
+type routingText struct {
+	text string
+	// framing is the [start, end) byte ranges of text that are not counted input, in increasing order.
+	framing [][2]int
+}
+
+// inputWithin is how many of the first n bytes of the text are counted input, so a matched prefix can be credited
+// in the same bytes as the input estimate it is subtracted from.
+func (t routingText) inputWithin(n int) int {
+	n = min(n, len(t.text))
+	in := n
+	for _, f := range t.framing {
+		if f[0] >= n {
+			break
+		}
+		in -= min(f[1], n) - f[0]
+	}
+	return in
+}
+
+// routingPromptText builds the routing prompt as routingPrompt describes, and records where its framing lies.
+func routingPromptText(body []byte) routingText {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
-		return ""
+		return routingText{}
 	}
 	var messages []chatMessage
 	if raw, ok := top["messages"]; ok && json.Unmarshal(raw, &messages) != nil {
-		return ""
+		return routingText{}
 	}
 	var b strings.Builder
+	var framing [][2]int
 	for _, m := range messages {
 		var role string
 		if raw, ok := m["role"]; ok && json.Unmarshal(raw, &role) != nil {
-			return ""
+			return routingText{}
 		}
+		start := b.Len()
 		b.WriteString(role)
 		b.WriteByte(0)
+		framing = append(framing, [2]int{start, b.Len()})
 		content := m["content"]
 		var text string
 		if json.Unmarshal(content, &text) == nil {
@@ -511,9 +558,10 @@ func routingPrompt(body []byte) string {
 		} else {
 			b.Write(content)
 		}
+		framing = append(framing, [2]int{b.Len(), b.Len() + 1})
 		b.WriteByte(0)
 	}
-	return b.String()
+	return routingText{text: b.String(), framing: framing}
 }
 
 var (

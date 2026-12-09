@@ -1012,16 +1012,16 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 	if policy == "" {
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
-	ordered, dec := s.routerFor().route(targets, policy, tenant, model, input, func() string {
+	ordered, dec := s.routerFor().route(targets, policy, tenant, model, input, func() routingText {
 		rc, err := body()
 		if err != nil {
-			return ""
+			return routingText{}
 		}
 		raw, err := io.ReadAll(rc)
 		if err != nil {
-			return ""
+			return routingText{}
 		}
-		return routingPrompt(raw)
+		return routingPromptText(raw)
 	})
 	dec.setHeaders(w.Header())
 	return ordered, dec
