@@ -188,6 +188,10 @@ var _ = Describe("a response cut short", func() {
 		// Mutation that turns this red: split Cache-Control on every comma.
 		Entry("no-transform quoted inside another directive's argument: one error event", "data: {}\n\n",
 			map[string][]string{"Cache-Control": {`private="X-A, no-transform, X-B"`}}, "data: {}\n\n"+errorEvent(cutShortUpstream)),
+		// Mutation that turns this red: read each Cache-Control line on its own.
+		// HTTP joins repeated lines with a comma, so a quoted argument can open on one line and close on the next.
+		Entry("no-transform after a quoted argument split across two lines: nothing added", "data: {}\n\n",
+			map[string][]string{"Cache-Control": {`private="X-A`, `X-B", no-transform`}}, "data: {}\n\n"),
 		// Mutation that turns this red: ignore Cache-Control.
 		Entry("an upstream that forbids transformation: nothing added", "data: {}\n\n",
 			map[string][]string{"Cache-Control": {"no-cache", "No-Transform"}}, "data: {}\n\n"),

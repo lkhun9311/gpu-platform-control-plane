@@ -278,10 +278,9 @@ func endEventStreamWithError(tw *eventTailWriter, rec *statusRecorder, cause str
 	if h.Get("Content-Length") != "" {
 		return
 	}
-	for _, cc := range h.Values("Cache-Control") {
-		if hasDirective(cc, "no-transform") {
-			return
-		}
+	// Repeated lines are one field value joined by commas, so a quoted argument may span two of them.
+	if hasDirective(strings.Join(h.Values("Cache-Control"), ", "), "no-transform") {
+		return
 	}
 	for _, ce := range h.Values("Content-Encoding") {
 		if ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {
