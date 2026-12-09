@@ -49,10 +49,10 @@ edit() {
 	python3 -I -c 'import json, sys; p = sys.argv[1] + "/" + sys.argv[2]; j = json.load(open(p)); j[sys.argv[3]] = json.loads(sys.argv[4]); json.dump(j, open(p, "w"))' "$@"
 }
 
-# expect NAME CODE PATTERN DIR: the scorer exits CODE on DIR and its output matches PATTERN.
+# expect NAME CODE PATTERN DIR [SWEEPS]: the scorer exits CODE on DIR and its output matches PATTERN.
 expect() {
 	local out rc
-	out="$(python3 -I "$SCORE" "$4" 2>&1)"
+	out="$(python3 -I "$SCORE" "$4" ${5:+"$5"} 2>&1)"
 	rc=$?
 	if ((rc == $2)) && grep -qE "$3" <<<"$out"; then ok "$1"; else bad "$1: exit $rc, output: $out"; fi
 }
@@ -102,6 +102,44 @@ done
 
 echo "== the committed 2026-12-08 archive is refused"
 expect "2026-12-08 gpu-case/triton" 2 "INCOMPLETE: 0 of 200" hack/prefix-route/2026-12-08-gpu-case/gpu-case/triton
+
+echo "== sweeps: every sweep's cells are read, and the paired summary follows the table"
+# sweeps DIR S: two rounds of S sweeps, Triton 2 ms slower in mean TTFT than vLLM in every cell, and at concurrency 1
+# the two servers' generated texts equal in all but one request of the first sweep.
+sweeps() {
+	rm -rf "$1"
+	mkdir -p "$1"
+	python3 -I - "$1" "$2" <<'EOF'
+import json, sys
+d, n = sys.argv[1], int(sys.argv[2])
+for r in (1, 2):
+    for k in range(1, n + 1):
+        for t in ("vllm", "triton"):
+            for c in (1, 4, 16):
+                j = {"completed": 200, "failed": 0, "num_prompts": 200, "total_input_tokens": 204800,
+                     "total_output_tokens": 25600, "p50_ttft_ms": 30.0, "p99_ttft_ms": 60.0, "output_throughput": 900.0,
+                     "mean_ttft_ms": 130.0 + (2.0 if t == "triton" else 0.0) + 0.1 * k}
+                texts = [f"text {i}" for i in range(200)]
+                if t == "triton" and r == 1 and k == 1:
+                    texts[7] = "other"
+                j["generated_texts"] = texts
+                json.dump(j, open(f"{d}/round{r}-s{k}-{t}-c{c}.json", "w"))
+EOF
+}
+sweeps "$WORK/s" 3
+expect "three sweeps a round are labelled by sweep" 0 "^2\.s3 \| triton \| 16 \| 200 " "$WORK/s" 3
+out="$(python3 -I "$SCORE" "$WORK/s" 3 2>&1)" && rc=0 || rc=$?
+if ((rc == 0)) && grep -qE '^1 \| \+2\.00 ms, 95% t interval \+2\.00 to \+2\.00 over 6 sweeps \| \+2\.00 ms, 95% t interval .* over 3 sweeps \| \+2\.00 ms, .* over 3 sweeps \| 1199 of 1200$' <<<"$out"; then
+	ok "the summary pairs six sweeps, splits them three and three by order, and counts identical texts at c1"
+else
+	bad "sweep summary: exit $rc, output: $out"
+fi
+rm "$WORK/s/round2-s2-vllm-c4.json"
+out="$(python3 -I "$SCORE" "$WORK/s" 3 2>&1)" && rc=0 || rc=$?
+((rc == 2)) && grep -qE '^2\.s2 \| vllm \| 4 \| MISSING' <<<"$out" && ok "a missing sweep cell is refused (exit 2)" ||
+	bad "missing sweep cell: exit $rc, output: $out"
+# Read with the default of one sweep, a sweep directory has none of the one-sweep files, so nothing is scored from it.
+expect "sweep files read as one sweep are all missing" 2 "^1 \| vllm \| 1 \| MISSING" "$WORK/s"
 
 echo
 if ((failures)); then

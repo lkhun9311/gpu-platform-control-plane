@@ -217,7 +217,8 @@ case "$STUDY" in
   # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the cards' release (RELEASE_BUDGET, 300 s), Triton (TRITON_BUDGET, 4,800 s)
   # and the scale-down.
   gpucase)
-    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + WAIT_GPU_GONE + 300))
+    # TRITON_SWEEPS adds 900 s of benchmarks per round for every sweep after the first, as run.sh's TRITON_BUDGET does.
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + 1800 * (${TRITON_SWEEPS:-1} - 1) + WAIT_GPU_GONE + 300))
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
