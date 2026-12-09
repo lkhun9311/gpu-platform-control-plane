@@ -268,7 +268,8 @@ These are within-run intervals, and none of them speaks to order or sampling.
 
 **What is reported, with no pass bar.** For each concurrency, Triton's mean TTFT less vLLM's in each of the six sweeps, their mean and a 95% t interval over the six (five degrees of freedom), the same split three and three by which engine ran first, and, at concurrency 1, how many of the 1,200 generated texts the two servers returned identical.
 The per-cell table stays as before.
-`score_triton.py <dir> 3` prints both; with one sweep it prints section 10's table byte for byte.
+`score_triton.py <dir> 3` prints both; with one sweep it prints `2026-12-08-gpu-case-triton/gpu-case/triton-score.txt` byte for byte from that run's rows.
+The `triton-table.txt` the session itself wrote came from the scorer as it was on that day, before the completeness checks, and has fewer columns, so it is not reproduced.
 
 **What would void it.** A cell short of 200 completions, or with output tokens other than 200 × 128, as before.
 Triton's frontend refusing `temperature` would stop the first Triton cell; that field is part of the OpenAI completions request the frontend implements, but no run has sent it yet.
