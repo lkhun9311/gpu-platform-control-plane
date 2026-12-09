@@ -7,6 +7,9 @@
 # Each scenario is a way the card can answer, and the check is that the probe reaches the registered verdict for it:
 # enabled at once, refused outright, pending until a reset, pending until a reboot, pending past the reboot, a driver
 # that never answers, a profile name the card does not list, a CUDA check that fails, and a deadline already passed.
+# Also the ways the evidence can fall short of a verdict: a mode that cannot be read after the enable or after the
+# reboot, a pending enable the reboot drops (enabled on the fresh driver, or pending there again), and a driver call
+# that hangs instead of failing.
 # The stub keeps the MIG mode in a file so a "reboot" is a second run of the script against the same state.
 # Every check is `condition && ok || bad`, and ok only echoes, so bad runs exactly when the condition fails.
 # shellcheck disable=SC2015
@@ -29,18 +32,27 @@ mode() { cat "$S/mode"; }
 case "$*" in
   -L)
     [ "$SCENARIO" = nodriver ] && { echo "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."; exit 9; }
+    # The real sleep, by its path, because the stub sleep on PATH returns at once.
+    [ "$SCENARIO" = hang ] && exec /bin/sleep 300
     echo "GPU 0: NVIDIA RTX PRO 6000 Blackwell Server Edition (UUID: GPU-11111111-2222-3333-4444-555555555555)"
     if [ -s "$S/gis" ]; then
       echo "  MIG 2g.48gb     Device  0: (UUID: MIG-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
       [ "$(cat "$S/gis")" = 2 ] && echo "  MIG 2g.48gb     Device  1: (UUID: MIG-ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee)"
     fi
     exit 0 ;;
-  "-i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader") tr ',' '\n' <"$S/mode" | paste -sd, | sed 's/,/, /'; exit 0 ;;
+  "-i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader")
+    [ "$SCENARIO" = modehang ] && exec /bin/sleep 300
+    if [ "$SCENARIO" = unreadable ] || { [ "$SCENARIO" = unreadable-after-reboot ] && [ -e "$S/rebooted" ]; }; then
+      echo "Unable to determine the device handle for GPU 00000000:00:1E.0: Unknown Error"; exit 15
+    fi
+    tr ',' '\n' <"$S/mode" | paste -sd, | sed 's/,/, /'; exit 0 ;;
   "-i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv") echo "mig.mode.current, mig.mode.pending"; mode | sed 's/,/, /'; exit 0 ;;
   "-i 0 -mig 1")
     case "$SCENARIO" in
       refused) echo "Unable to enable MIG Mode for GPU 00000000:00:1E.0: Not Supported"; echo "Treating as warning and moving on."; echo "All done."; echo "[N/A],[N/A]" >"$S/mode"; exit 3 ;;
-      pending-reset|pending-reboot|pending-forever) echo "Enabled MIG Mode for GPU 00000000:00:1E.0"; echo "Warning: MIG mode is in pending enable state for GPU 00000000:00:1E.0:In use by another client"; echo "All done."; echo "Disabled,Enabled" >"$S/mode"; exit 0 ;;
+      pending-lost) if [ -e "$S/rebooted" ]; then echo "Enabled MIG Mode for GPU 00000000:00:1E.0"; echo "All done."; echo "Enabled,Enabled" >"$S/mode"; exit 0; fi
+        echo "Enabled MIG Mode for GPU 00000000:00:1E.0"; echo "Warning: MIG mode is in pending enable state for GPU 00000000:00:1E.0:In use by another client"; echo "All done."; echo "Disabled,Enabled" >"$S/mode"; exit 0 ;;
+      pending-reset|pending-reboot|pending-forever|pending-lost-again|unreadable-after-reboot) echo "Enabled MIG Mode for GPU 00000000:00:1E.0"; echo "Warning: MIG mode is in pending enable state for GPU 00000000:00:1E.0:In use by another client"; echo "All done."; echo "Disabled,Enabled" >"$S/mode"; exit 0 ;;
       *) echo "Enabled MIG Mode for GPU 00000000:00:1E.0"; echo "All done."; echo "Enabled,Enabled" >"$S/mode"; exit 0 ;;
     esac ;;
   "-i 0 -r")
@@ -62,8 +74,14 @@ EOF
 cat >"$work/bin/systemctl" <<'EOF'
 #!/bin/bash
 echo "systemctl $*" >>"$STUBDIR/calls.log"
-if [ "$1" = reboot ] && [ "$SCENARIO" != pending-forever ]; then
-  sed -i 's/^Disabled,Enabled$/Enabled,Enabled/' "$STUBDIR/mode"
+if [ "$1" = reboot ]; then
+  touch "$STUBDIR/rebooted"
+  case "$SCENARIO" in
+    pending-forever) ;;
+    # A driver reload that drops the pending enable instead of applying it.
+    pending-lost|pending-lost-again) echo "Disabled,Disabled" >"$STUBDIR/mode" ;;
+    *) sed -i 's/^Disabled,Enabled$/Enabled,Enabled/' "$STUBDIR/mode" ;;
+  esac
 fi
 exit 0
 EOF
@@ -95,7 +113,9 @@ run() {
   printf 'BUCKET=b\nPREFIX=p\nDEADLINE_SECONDS=%s\n' "${DEADLINE:-1800}" >"$STUBDIR/state/env"
   local _
   for _ in $(seq 1 "${2:-1}"); do
-    PATH="$work/bin:$PATH" MIGPROBE_STATE="$STUBDIR/state" MIGPROBE_CONSOLE="$STUBDIR/console" timeout 60 bash "$PROBE" >/dev/null 2>&1
+    # The stub sleep returns at once, so the readiness budget is cut to seconds or a dead driver would spin for ten minutes.
+    PATH="$work/bin:$PATH" MIGPROBE_STATE="$STUBDIR/state" MIGPROBE_CONSOLE="$STUBDIR/console" MIGPROBE_READY_SECONDS=3 \
+      MIGPROBE_QUERY_SECONDS=2 timeout 60 bash "$PROBE" >/dev/null 2>&1
   done
   V=$(sed -n 's/^verdict=//p' "$STUBDIR/state/evidence/verdict.txt" 2>/dev/null)
   D=$(sed -n 's/^detail=//p' "$STUBDIR/state/evidence/verdict.txt" 2>/dev/null)
@@ -145,6 +165,32 @@ run otherprofile
 
 run cudafail
 [ "$V" = INCONCLUSIVE ] && [[ "$D" == *"CUDA check failed"* ]] && ok "a failing CUDA check: INCONCLUSIVE, not MIG_OK" || bad "cudafail gave $V: $D"
+
+run unreadable
+[ "$V" = INCONCLUSIVE ] && [[ "$D" == *"could not be read"* ]] && ok "a mode unreadable after the enable: INCONCLUSIVE, not MIG_REFUSED" || bad "unreadable gave $V: $D"
+
+run unreadable-after-reboot 2
+[ "$V" = INCONCLUSIVE ] && [[ "$D" == *"could not be read after the reboot"* ]] && [ "$(calls 'systemctl reboot')" = 1 ] &&
+  ok "a mode unreadable after the reboot: INCONCLUSIVE, not MIG_REFUSED" || bad "unreadable-after-reboot gave $V: $D"
+
+run pending-lost 2
+[ "$V" = MIG_OK ] && [[ "$D" == "MIG enabled on boot 2"* ]] && [ "$(calls 'nvidia-smi -i 0 -mig 1')" = 2 ] && [ "$(calls 'systemctl reboot')" = 1 ] &&
+  grep -q '^b2-re-enable	0' "$STUBDIR/state/evidence/steps.tsv" &&
+  ok "a pending enable the reboot dropped: enabled again on the fresh driver, MIG_OK on boot 2, one reboot" || bad "pending-lost gave $V: $D"
+
+run pending-lost-again 3
+[ "$V" = INCONCLUSIVE ] && [[ "$D" == *"was pending again"* ]] && [ "$(calls 'systemctl reboot')" = 1 ] && [ "$(calls 'nvidia-smi -i 0 -mig 1')" = 2 ] &&
+  ok "pending dropped by the reboot and pending again on the fresh driver: INCONCLUSIVE after one reboot" || bad "pending-lost-again gave $V: $D ($(calls 'systemctl reboot') reboot(s))"
+
+t0=$(date +%s)
+run hang
+[ "$V" = INCONCLUSIVE ] && [[ "$D" == *"did not answer nvidia-smi -L within 3 s"* ]] && grep -q '^b1-diag-dmesg	' "$STUBDIR/state/evidence/steps.tsv" &&
+  (( $(date +%s) - t0 < 30 )) && ok "a driver call that hangs: cut at the budget, diagnostics kept, INCONCLUSIVE" || bad "hang gave $V: $D in $(( $(date +%s) - t0 ))s"
+
+t0=$(date +%s)
+run modehang
+[ "$V" = INCONCLUSIVE ] && [[ "$D" == *"could not be read"* ]] && (( $(date +%s) - t0 < 30 )) &&
+  ok "a mode query that hangs: cut, and INCONCLUSIVE" || bad "modehang gave $V: $D in $(( $(date +%s) - t0 ))s"
 
 DEADLINE=30 run enabled
 [ "$V" = "" ] && grep -q '^MIGPROBE|verdict|INCONCLUSIVE|' "$STUBDIR/console" && ! grep -q -- '-mig 1' "$STUBDIR/calls.log" &&

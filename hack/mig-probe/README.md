@@ -2,6 +2,7 @@
 
 Written 2026-12-09, before any run.
 Amended the same day with an On-Demand market, before any On-Demand run (see "Amendment" below).
+Amended 2026-12-10 after a review, before any instance had launched (see "Amendment, 2026-12-10" below).
 
 ## The question
 
@@ -33,7 +34,7 @@ Only those lines are kept; the rest of the console (it carries addresses) is nev
 | Spot ceiling | $3.50/h. A candidate is tried only if it is offered in its zone and its live Spot price is at or under the ceiling. The ceiling is also the launch's MaxPrice. The G and VT Spot quota must be at least 16 vCPU. |
 | On-Demand candidates, in order | g7e.2xlarge in 2a, g7e.2xlarge in 2b, g7e.4xlarge in 2a, g7e.4xlarge in 2b |
 | On-Demand ceiling | $5.00/h against the list price from the Pricing API (us-east-1 endpoint; Seoul, Linux, Shared, NA, Used), read per type at the gate. A type is tried only if its price is at or under the ceiling and the G and VT On-Demand quota (L-DB2E81BA) has room for its default vCPU (8 or 16) beside every G and VT On-Demand instance running. On-Demand has no MaxPrice, so the list price is the charge. |
-| Moving on | Only on a capacity answer. Any other launch refusal stops the probe. |
+| Moving on | Only on a capacity answer (`InsufficientInstanceCapacity`). Any other launch refusal stops the probe, `MaxSpotInstanceCountExceeded` included: it is the account's Spot quota, not the zone's capacity. |
 | Network | The default subnet of the zone (public IP, no NAT charge), with a security group of the probe's own that admits nothing inbound. The default group in gpu-lab admits all TCP. |
 | Disk | The AMI's 20 GB root. `spot_launch` maps `/dev/sda1`, which on this AMI (root `/dev/xvda`) adds a second, unused 20 GB gp3 volume, deleted on termination. |
 
@@ -46,12 +47,15 @@ On-Demand list prices read the same day (read-only): g7e.2xlarge $4.13, g7e.4xla
 Each step's output is kept as `b<boot>-<name>.txt` and its exit code in `steps.tsv`.
 
 1. Arm `shutdown -h` for 30 minutes after the first boot (re-armed with the time left on every boot).
-2. Wait up to 600 s for `nvidia-smi -L`; if it never answers, keep `lsmod`, the NVIDIA units and `dmesg`, and stop.
+2. Wait up to 600 s of elapsed time for `nvidia-smi -L`, each call cut at what is left of the 600 s; if it never answers, keep `lsmod`, the NVIDIA units and `dmesg`, and stop.
+   Every direct read of the MIG mode is cut at 30 s.
 3. `nvidia-smi -q`, and a CSV of name, driver, VBIOS, MIG current/pending, display mode and bus id.
 4. The NVIDIA, DCGM and Fabric Manager units, so a process holding the GPU can be named.
 5. `nvidia-smi -i 0 -mig 1`.
 6. If MIG is pending rather than current: stop `nvidia-persistenced`, `nvidia-smi -i 0 -r`, re-read.
    If still not current: one reboot, then re-read on boot 2.
+   If boot 2 reads the mode as neither current nor pending, the reboot dropped the pending enable rather than refusing it (a reboot reloads the driver, and whether a pending enable survives that on this card is not documented).
+   Boot 2 then runs `nvidia-smi -i 0 -mig 1` once more, and if that is pending, one more persistence stop and reset; there is never a second reboot.
 7. `nvidia-smi mig -lgip`.
 8. `nvidia-smi mig -cgi 2g.48gb,2g.48gb -C`.
    If that fails, one GPU instance of the first profile `-lgip` lists, so a wrong profile name does not void the run.
@@ -65,10 +69,12 @@ Each step's output is kept as `b<boot>-<name>.txt` and its exit code in `steps.t
 
 - **MIG_OK**: the mode reads Enabled as current, at least one GPU instance was created, `nvidia-smi -L` lists at least one MIG device, and the CUDA check passed on every one (or was skipped, which the detail says).
   The detail names the profile used and the boot on which MIG became current.
-- **MIG_REFUSED**: `nvidia-smi -i 0 -mig 1` left the mode neither current nor pending (the detail quotes its exit code and its exact text), or the mode was still not current after a reset and a reboot.
-- **INCONCLUSIVE**: anything else — the driver never answered, no GPU instance could be created even with the listed profile, MIG devices were listed but the CUDA check failed, the instance's deadline passed, or no verdict came back.
+- **MIG_REFUSED**: on boot 1, `nvidia-smi -i 0 -mig 1` left a mode the driver reported as neither current nor pending (the detail quotes its exit code and its exact text), or the mode still read pending, not current, after a reset and a reboot.
+  A mode the driver could not report is never a refusal.
+- **INCONCLUSIVE**: anything else — the driver never answered, the mode could not be read after the enable or after the reboot, the reboot dropped the pending enable and the second enable on boot 2 did not make it current, no GPU instance could be created even with the listed profile, MIG devices were listed but the CUDA check failed, the instance's deadline passed, or no verdict came back.
 
-The laptop reads the verdict from the uploaded evidence, or from the console if no upload arrived, and records which in `verdict.txt` (`source=`).
+The laptop reads the verdict from the uploaded evidence, or from the console if no usable upload arrived, and records which in `verdict.txt` (`source=`).
+When the `DONE` marker ends the wait but the evidence does not download or unpack, the console is read once more before the verdict falls back to INCONCLUSIVE.
 A verdict from the console only is still the instance's verdict, but its step outputs are missing.
 
 ## What ends the instance
@@ -108,9 +114,15 @@ Every Spot candidate that passed the gate answered InsufficientInstanceCapacity,
 That is why the On-Demand candidates start with g7e.2xlarge in 2a.
 Everything else is unchanged: the AMI, the steps, the verdicts, the three ways the instance ends, the deadline tag and the evidence handling.
 
+## Amendment, 2026-12-10: after the review
+
+No instance had launched: all six runs of 2026-12-09 ended on capacity answers.
+Changed: a mode that cannot be read is INCONCLUSIVE, not MIG_REFUSED; boot 2 enables once more when the reboot dropped the pending enable, and that path ends in MIG_OK or INCONCLUSIVE only; the driver wait and the mode reads are bounded in time; `MaxSpotInstanceCountExceeded` stops the probe; one probe runs at a time across both markets; the run directory keeps no compressed archive and carries `SHA256SUMS`.
+Unchanged: the AMI, the candidates, the ceilings, the other steps and verdicts, and the three ways the instance ends.
+
 ## Refusals before anything is bought
 
-Not detached under systemd (`INVOCATION_ID` unset); `MIG_MARKET` neither `spot` nor `on-demand`; `SESSION_CONFIRM` not `yes`; `AWS_PROFILE` not `gpu-lab`; `AWS_REGION` or `AWS_DEFAULT_REGION` set to anything but ap-northeast-2; credentials in the environment or another account; `INSTANCE_TYPE`, `MAX_SPOT_PRICE`, `ZONE` or `AMI_ID` set; the probe's scripts differing from the commit; an output directory that exists; an AMI that is not the EKS 1.35 AL2023 NVIDIA one; no candidate under the ceiling; a G and VT Spot quota under 16 vCPU (Spot); no type with On-Demand quota headroom (On-Demand); the sweeper not running; credentials expiring within 70 minutes; an earlier `purpose=mig-probe` instance still live.
+Not detached under systemd (`INVOCATION_ID` unset); `MIG_MARKET` neither `spot` nor `on-demand`; `SESSION_CONFIRM` not `yes`; `AWS_PROFILE` not `gpu-lab`; `AWS_REGION` or `AWS_DEFAULT_REGION` set to anything but ap-northeast-2; credentials in the environment or another account; `INSTANCE_TYPE`, `MAX_SPOT_PRICE`, `ZONE` or `AMI_ID` set; another mig probe running on this machine, in either market (a `flock` on `~/.cache/gpu-platform-mig-probe.lock`, held until the teardown ends); git unable to read the probe's scripts or name the commit; the probe's scripts differing from the commit; an output directory that exists (left untouched); an AMI that is not the EKS 1.35 AL2023 NVIDIA one; no candidate under the ceiling; a G and VT Spot quota under 16 vCPU (Spot); no type with On-Demand quota headroom (On-Demand); the sweeper not running; credentials expiring within 70 minutes; an earlier `purpose=mig-probe` instance still live.
 
 ## How to run it
 
@@ -129,10 +141,13 @@ systemd-run --user --unit=mig-probe-od --same-dir -p KillMode=process --setenv=P
 Follow it with `journalctl --user -u mig-probe -f`, or read `hack/mig-probe/runs/<UTC>/session.log`.
 The run directory's `verdict.txt` is the answer and `instance/evidence/` holds every step.
 
-Before committing a run directory: the probe replaces the lab account id and every IPv4 address in the files it keeps, and `hack/check-evidence-identifiers.sh --staged` checks the staged files again.
+Before committing a run directory: on every exit, refusals included, the probe replaces in the files it keeps the account id (any 12-digit number), ARNs, SSO role names, IPv4 addresses, EC2 resource ids (`i-`, `sg-`, `subnet-`, `vpc-` …) and home directories, and then writes `SHA256SUMS`.
+The evidence archive is downloaded outside the run directory and only its unpacked files are kept, because the replacement cannot read inside a compressed file.
+`SHA256SUMS` is what makes `hack/check-evidence-identifiers.sh --staged` treat the directory as an evidence archive and check the staged files again.
 
 ## Rehearsals
 
-- `hack/test/check-mig-probe-instance.sh` runs `on-instance.sh` against a stub `nvidia-smi` through nine card behaviours.
+- `hack/test/check-mig-probe-instance.sh` runs `on-instance.sh` against a stub `nvidia-smi` through fifteen card behaviours, including a mode that cannot be read, a pending enable the reboot drops, and driver calls that hang.
 - `hack/test/check-mig-probe-session.sh` runs `probe.sh` against a stub `aws`: every refusal, the whole probe, the zone fallbacks, the console-only path and the failed teardowns.
   For On-Demand: an unknown market, a price over $5.00, too little quota, the whole probe (no market options, 2xlarge in 2a first) and the fallback to the 4xlarge when the 2xlarge is over the ceiling.
+  Also: a second probe while one holds the lock, a copy outside git, a Spot quota refusal, a lost launch found or not found by reconciliation, a marker with no evidence, an output directory whose name holds shell characters, and a run with real-shaped ids staged through `hack/check-evidence-identifiers.sh`.

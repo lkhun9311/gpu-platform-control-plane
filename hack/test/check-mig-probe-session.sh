@@ -14,7 +14,12 @@
 #   deadline tag; 2a is tried only when it passes the gate, and only after a capacity answer or a price refusal in 2b;
 # - the verdict comes from the uploaded evidence, or from the console when no upload came, or is INCONCLUSIVE;
 # - the teardown is confirmed by a direct describe-instances query, and an instance still running fails the probe;
-# - no file the probe keeps holds the account id or an IPv4 address.
+# - no file the probe keeps holds the account id or an IPv4 address, a refusal included, and no compressed archive is
+#   kept where the redaction cannot read;
+# - a run directory carries SHA256SUMS, so the staged identifier check reads it, and that check finds nothing;
+# - one probe at a time in either market, a copy outside git is refused, the S3 prefix cannot be code on the
+#   instance, a Spot quota refusal is not a capacity answer, a lost launch that reconciliation finds is recorded, and a
+#   refused output directory is left as it was.
 #
 # The probe runs from a throwaway commit holding only its own scripts and spot-run.sh, because it refuses scripts that
 # differ from a commit.
@@ -32,6 +37,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/hack/lib" "$work/repo/hack/mig-probe"
 cp hack/lib/spot-run.sh hack/lib/train-session.sh "$work/repo/hack/lib/"
 cp hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh "$work/repo/hack/mig-probe/"
+cp hack/check-evidence-identifiers.sh "$work/repo/hack/"
 (cd "$work/repo" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm test) || { echo "could not commit the copy"; exit 1; }
 REPO="$work/repo"
 # The lab account is the library's constant; the probe must keep it out of its files, so the checks search for it.
@@ -151,8 +157,13 @@ evidence() {
   printf 'b1-enable\t0\tnvidia-smi -i 0 -mig 1\n' >"$STUB/ev/evidence/steps.tsv"
   tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence
 }
-session() {
-  out="$(cd "$REPO" && env -i HOME="$HOME" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
+# HOME is the case's own, so the probe's lock is never the operator's.
+mkdir -p "$work/home"
+session() { session_in "$REPO" "$@"; }
+session_in() {
+  local dir="$1"
+  shift
+  out="$(cd "$dir" && env -i HOME="$work/home" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
     INVOCATION_ID=rehearsal OUT="$STUB/out" SPOT_TERMINATE_WAIT=0 SPOT_TERMINATE_TRIES=2 "$@" timeout 120 bash hack/mig-probe/probe.sh 2>&1)"
   rc=$?
   printf '%s\n' "$out" >"$STUB/session.out"
@@ -193,7 +204,27 @@ scene; put silent "None"; rule "cloudwatch get-metric-statistics*Invocations*" s
 scene; put soon "{\"Expiration\": \"$(date -u -d '+30 min' +%Y-%m-%dT%H:%M:%SZ)\"}"; rule "configure export-credentials*" soon; base_rules
 refused "credentials that expire too soon" "Re-authenticate"
 scene; put earlier "i-0earlier"; rule "ec2 describe-instances*tag:purpose*" earlier; base_rules; refused "an earlier probe still live" "still live (i-0earlier)"
-scene; base_rules; mkdir -p "$STUB/out"; refused "an output directory that exists" "already exists"
+scene; base_rules; mkdir -p "$STUB/out"; echo "an earlier run's line" >"$STUB/out/session.log"
+refused "an output directory that exists" "already exists"
+[ "$(cat "$STUB/out/session.log")" = "an earlier run's line" ] && [ "$(find "$STUB/out" -type f | wc -l)" = 1 ] &&
+  ok "the refusal leaves the earlier run's directory as it was" || bad "the earlier run's directory now holds: $(find "$STUB/out" -type f | paste -sd' '); session.log: $(paste -sd';' "$STUB/out/session.log")"
+scene; put acct2 "123456789012"; rule "sts get-caller-identity*" acct2; base_rules; refused "another account, kept clean" "paid runs launch only in gpu-lab"
+if grep -rlqE -- "123456789012|$LAB" "$STUB/out"; then bad "an account refusal kept an account id in $(grep -rlE -- "123456789012|$LAB" "$STUB/out" | paste -sd' ')"
+else ok "an account refusal keeps neither account id"; fi
+scene; base_rules
+mkdir -p "$work/home/.cache"
+# The holder is the sleeping process itself, so killing it is what releases the lock.
+(exec 8>>"$work/home/.cache/gpu-platform-mig-probe.lock"; flock 8; exec /bin/sleep 60) &
+holder=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$work/home/.cache/gpu-platform-mig-probe.lock" true || break; /bin/sleep 0.2; done
+refused "another probe running, in the other market" "another mig probe holds" MIG_MARKET=on-demand
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+scene; base_rules
+rm -rf "$work/nogit"; mkdir -p "$work/nogit"; cp -r "$REPO/hack" "$work/nogit/"
+session_in "$work/nogit" GIT_CEILING_DIRECTORIES="$work"
+if [ "$rc" = 0 ] || launched; then bad "a copy outside git: rc $rc, launched=$(launched && echo yes || echo no)"
+elif [[ "$out" != *"git could not read the probe's scripts"* ]]; then bad "a copy outside git: no git refusal in: $(tail -2 <<<"$out")"
+else ok "a copy outside git: refused before any launch"; fi
 
 # --- the whole probe ---------------------------------------------------------------------------------------------
 scene; rule "s3api head-object*" none; base_rules; evidence
@@ -224,6 +255,25 @@ grep -qx 'shutdown -h +30' "$ud" && grep -q '^DEADLINE_SECONDS=1800$' "$ud" && o
 sed -n "/^cat >\/opt\/migprobe\/run.sh <<'MIGPROBE_SCRIPT'$/,/^MIGPROBE_SCRIPT$/p" "$ud" | sed '1d;$d' | diff -q - "$REPO/hack/mig-probe/on-instance.sh" >/dev/null &&
   ok "the user-data carries on-instance.sh unchanged" || bad "the user-data's probe differs from on-instance.sh"
 kept_clean "a whole probe"
+[ -z "$(find "$STUB/out" -name '*.tgz')" ] && ok "no compressed archive is kept beside the unpacked evidence" || bad "kept archives: $(find "$STUB/out" -name '*.tgz' | paste -sd' ')"
+
+# --- what a committed run directory carries ---------------------------------------------------------------------
+# Real-shaped identifiers this time, in the answers and in the uploaded evidence, so the redaction and the staged check
+# are tried against what AWS and the instance would actually print.
+scene; put iid "i-0123456789abcdef0"; put sg "sg-0123456789abcdef0"; put subnet "subnet-0123456789abcdef0"; put vpc "vpc-0123456789abcdef0"
+put terminated "terminated"; rule "s3api head-object*" none; base_rules; evidence
+printf 'upload failed: s3://migprobe-%s/x AccessDenied for arn:aws:sts::%s:assumed-role/AWSReservedSSO_lab_abc/someone at 10.1.2.3\n' "$LAB" "$LAB" >"$STUB/ev/evidence/probe.log"
+tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence
+session
+[ "$rc" = 0 ] && ok "a probe with real-shaped ids exited 0" || bad "a probe with real-shaped ids exited $rc: $(tail -3 "$STUB/session.out")"
+grep -q 'AccessDenied' "$STUB/out/instance/evidence/probe.log" && ok "the instance's log is kept, unpacked" || bad "the instance's log was not unpacked"
+kept_clean "real-shaped ids"
+[ -s "$STUB/out/SHA256SUMS" ] && (cd "$STUB/out" && sha256sum -c --quiet SHA256SUMS) && ok "the run directory lists every kept file in SHA256SUMS, and they match" || bad "SHA256SUMS: $(head -3 "$STUB/out/SHA256SUMS" 2>/dev/null)"
+rm -rf "$REPO/hack/mig-probe/runs"; mkdir -p "$REPO/hack/mig-probe/runs"; cp -r "$STUB/out" "$REPO/hack/mig-probe/runs/real-ids"
+check=$(cd "$REPO" && git add -A hack/mig-probe/runs && bash hack/check-evidence-identifiers.sh --staged 2>&1); check_rc=$?
+(cd "$REPO" && git reset -q && rm -rf hack/mig-probe/runs)
+[ "$check_rc" = 0 ] && [[ "$check" == *"1 evidence archive(s) checked, nothing found"* ]] &&
+  ok "the staged identifier check reads the run directory and finds nothing" || bad "the staged check (rc $check_rc): $(tail -4 <<<"$check")"
 
 # --- the candidates ----------------------------------------------------------------------------------------------
 scene; put dear4 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t2.989200'; rule "ec2 describe-spot-price-history*g7e.4xlarge*" dear4
@@ -243,6 +293,21 @@ session
 [ "$rc" != 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$out" == *"not capacity"* ]] &&
   ok "a refusal that is not capacity stops at the first candidate" || bad "after a non-capacity refusal: rc $rc, $(grep -c '^ec2 run-instances' "$STUB/calls.log") launch(es)"
 kept_clean "a refused launch"
+scene; put quota.err "An error occurred (MaxSpotInstanceCountExceeded) when calling the RunInstances operation: Max spot instance count exceeded"
+rule "ec2 run-instances*" "quota.err" 254; base_rules; evidence
+session
+[ "$rc" != 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$out" == *"not capacity"* ]] &&
+  ok "a Spot quota refusal stops at the first candidate" || bad "after a Spot quota refusal: rc $rc, $(grep -c '^ec2 run-instances' "$STUB/calls.log") launch(es)"
+scene; put lost.err "An error occurred (RequestLimitExceeded) when calling the RunInstances operation: the answer was lost"
+rule "ec2 run-instances*" "lost.err" 254; put lostid "i-0lost"; rule "ec2 describe-instances*client-token*" lostid; base_rules; evidence
+session
+grep -q 'i-0lost state=terminated' "$STUB/out/termination.txt" && ! grep -q 'no instance was launched' "$STUB/out/termination.txt" &&
+  grep -q '^ec2 terminate-instances .*i-0lost' "$STUB/calls.log" &&
+  ok "a lost launch that reconciliation finds is recorded, terminated and confirmed" || bad "after a reconciled launch, termination.txt: $(paste -sd';' "$STUB/out/termination.txt")"
+scene; rule "ec2 run-instances*" "lost.err" 254; put lost.err "An error occurred (RequestLimitExceeded) when calling the RunInstances operation"; base_rules
+session
+[ "$rc" != 0 ] && grep -q 'is unresolved' "$STUB/out/termination.txt" && ! grep -q 'no instance was launched' "$STUB/out/termination.txt" &&
+  ok "a lost launch that reconciliation cannot find is unresolved, not none" || bad "an unresolved launch: rc $rc, $(paste -sd';' "$STUB/out/termination.txt")"
 
 # --- the On-Demand market ---------------------------------------------------------------------------------------
 scene; base_rules; refused "an unknown market" "MIG_MARKET is 'reserved'; it is spot or on-demand" MIG_MARKET=reserved
@@ -282,6 +347,17 @@ grep -q 'the wait ended: the console says done' "$STUB/session.out" && ok "the c
 grep -q '^MIGPROBE|' "$STUB/out/console-migprobe.txt" && ! grep -qv '^MIGPROBE|' "$STUB/out/console-migprobe.txt" &&
   ok "only the probe's own console lines are kept" || bad "the kept console: $(paste -sd';' "$STUB/out/console-migprobe.txt" 2>/dev/null)"
 kept_clean "a console-only probe"
+scene; rule "s3api head-object*" none; base_rules
+session
+grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
+  ok "the marker arrived and the evidence did not: the console is read and its verdict kept" || bad "a marker with no evidence: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+scene; base_rules; evidence
+session OUT="$STUB/out x;y"
+envblock=$(sed -n "/^cat >\/var\/lib\/migprobe\/env <<'MIGPROBE_ENV'$/,/^MIGPROBE_ENV$/p" "$STUB/out x;y/user-data.sh" | sed '1d;$d')
+mkdir -p "$STUB/src"
+prefix=$(cd "$STUB/src" && printf '%s\n' "$envblock" >env && env -i PATH=/usr/bin:/bin bash -c '. ./env 2>/dev/null; printf %s "$PREFIX"')
+[ "$rc" = 0 ] && [[ "$prefix" =~ ^[0-9A-Za-z-]+$ ]] && [ -z "$(ls -A "$STUB/src" | grep -vx env)" ] &&
+  ok "an output directory named with a space and a ';': the instance sources a whole, inert prefix ($prefix)" || bad "with OUT='out x;y': rc $rc, the instance would read PREFIX='$prefix'"
 scene; put quiet "ci-info: nothing from the probe"; rule "ec2 get-console-output*" quiet; base_rules
 session
 grep -qx 'verdict=INCONCLUSIVE' "$STUB/out/verdict.txt" && ok "nothing came back: INCONCLUSIVE" || bad "with nothing back: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"

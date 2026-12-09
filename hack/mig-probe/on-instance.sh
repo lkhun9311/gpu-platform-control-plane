@@ -58,9 +58,18 @@ step() {
   return "$rc"
 }
 
-# mig_mode prints "current,pending" for GPU 0, without spaces, or nothing when it cannot be read.
+# Seconds: a hung driver call must not outlive the budget that leads to the diagnostics.
+READY_S="${MIGPROBE_READY_SECONDS:-600}"
+QUERY_S="${MIGPROBE_QUERY_SECONDS:-30}"
+
+# mig_mode prints "current,pending" for GPU 0, without spaces, and fails when the mode cannot be read.
+# A failed read must stay distinct from a read that says Disabled, because only the second is the card's answer.
 mig_mode() {
-  nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader 2>/dev/null | tr -d ' '
+  local out
+  out=$(timeout "$QUERY_S" nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader 2>/dev/null) || return 1
+  out=$(tr -d ' \n' <<<"$out")
+  [[ "$out" =~ ^[^,]+,[^,]+$ ]] || return 1
+  printf '%s\n' "$out"
 }
 
 # finish VERDICT DETAIL: writes the verdict, disables MIG whatever happened, uploads, and halts.
@@ -68,7 +77,9 @@ finish() {
   printf 'verdict=%s\ndetail=%s\n' "$1" "$2" >"$EV/verdict.txt"
   con "verdict|$1|$2"
   # MIG is left off so the card is as the AMI found it; the instance is about to end anyway, so failures only report.
-  if [ "$(mig_mode | cut -d, -f1)" = Enabled ] || [ "$(mig_mode | cut -d, -f2)" = Enabled ]; then
+  local m
+  m=$(mig_mode) || m=unreadable
+  if [ "${m%%,*}" = Enabled ] || [ "${m#*,}" = Enabled ]; then
     step disable-ci nvidia-smi mig -dci
     step disable-gi nvidia-smi mig -dgi
     step disable-mig nvidia-smi -i 0 -mig 0
@@ -86,52 +97,96 @@ finish() {
 [ ! -e "$STATE/done" ] || { con "already done"; shutdown -h now; exit 0; }
 
 # The NVIDIA AMI resolves and loads its kernel module at boot, so the driver may answer minutes after cloud-init starts.
+# The budget is elapsed time, and each call is cut at what is left of it, so a call that hangs still reaches the diagnostics.
 ready=0
-for _ in $(seq 1 60); do
-  if nvidia-smi -L >/dev/null 2>&1; then ready=1; break; fi
-  sleep 10
+ready_by=$(( $(date +%s) + READY_S ))
+while :; do
+  remaining=$(( ready_by - $(date +%s) ))
+  [ "$remaining" -gt 0 ] || break
+  if timeout "$(( remaining < 30 ? remaining : 30 ))" nvidia-smi -L >/dev/null 2>&1; then ready=1; break; fi
+  remaining=$(( ready_by - $(date +%s) ))
+  [ "$remaining" -gt 0 ] || break
+  sleep "$(( remaining < 10 ? remaining : 10 ))"
 done
 if [ "$ready" != 1 ]; then
   step diag-lsmod sh -c 'lsmod | grep -i nvidia'
   step diag-units systemctl list-units --all --no-pager '*nvidia*'
   step diag-dmesg sh -c 'dmesg | grep -iE "nvidia|nvrm" | tail -50'
-  finish INCONCLUSIVE "the driver did not answer nvidia-smi -L within 600 s of boot $BOOT"
+  finish INCONCLUSIVE "the driver did not answer nvidia-smi -L within $READY_S s of boot $BOOT"
 fi
 
 step query nvidia-smi -q
 step summary nvidia-smi -i 0 --query-gpu=name,driver_version,vbios_version,mig.mode.current,mig.mode.pending,display_mode,display_active,pci.bus_id --format=csv
 step units sh -c 'systemctl list-units --all --no-pager --type=service | grep -iE "nvidia|dcgm|fabric"'
 
+# try_reset: frees the card and resets it so a pending mode can become current; it prints the mode it then reads.
+try_reset() {
+  step stop-persistenced systemctl stop nvidia-persistenced
+  step reset nvidia-smi -i 0 -r
+  step mode-after-reset nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
+  mig_mode
+}
+
 if [ "$(cat "$STATE/stage" 2>/dev/null)" != after-reboot ]; then
   step enable nvidia-smi -i 0 -mig 1
   enable_rc=$?
   enable_text=$(tr '\n' ' ' <"$EV/b$BOOT-enable.txt" | cut -c1-400)
-  mode=$(mig_mode)
+  mode_rc=0
+  mode=$(mig_mode) || mode_rc=$?
   step mode-after-enable nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
+  # A refusal is a mode the driver reported; a mode it could not report says nothing about the card.
+  [ "$mode_rc" = 0 ] ||
+    finish INCONCLUSIVE "nvidia-smi -i 0 -mig 1 exited $enable_rc and the mode could not be read afterwards: $enable_text"
   case "$mode" in
     Enabled,*) ;;
     *,Enabled)
       # Pending means the driver accepted the request and the card needs a reset; a process holding the GPU blocks that.
-      step stop-persistenced systemctl stop nvidia-persistenced
-      step reset nvidia-smi -i 0 -r
-      step mode-after-reset nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
-      if [ "$(mig_mode | cut -d, -f1)" != Enabled ]; then
+      after=$(try_reset) || after=unreadable
+      if [ "${after%%,*}" != Enabled ]; then
         # One reboot only: a mode still pending after it is the answer, not a reason to loop.
         echo after-reboot >"$STATE/stage"
-        con "reboot|mode was $(mig_mode) after the reset"
+        con "reboot|mode was $after after the reset"
         upload
         systemctl reboot
         exit 0
       fi
       ;;
     *)
-      finish MIG_REFUSED "nvidia-smi -i 0 -mig 1 exited $enable_rc and the mode reads '${mode:-unreadable}': $enable_text"
+      finish MIG_REFUSED "nvidia-smi -i 0 -mig 1 exited $enable_rc and the mode reads '$mode': $enable_text"
       ;;
   esac
 else
   step mode-after-reboot nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv
-  [ "$(mig_mode | cut -d, -f1)" = Enabled ] ||
-    finish MIG_REFUSED "MIG was pending after the enable and still reads '$(mig_mode)' after a reset and a reboot: $(tr '\n' ' ' <"$EV/b1-enable.txt" | cut -c1-300)"
+  first_enable=$(tr '\n' ' ' <"$EV/b1-enable.txt" 2>/dev/null | cut -c1-300)
+  mode=$(mig_mode) ||
+    finish INCONCLUSIVE "MIG was pending after the enable on boot 1, and the mode could not be read after the reboot: $first_enable"
+  case "$mode" in
+    Enabled,*) ;;
+    *,Enabled)
+      finish MIG_REFUSED "MIG was pending after the enable and still reads '$mode' after a reset and a reboot: $first_enable"
+      ;;
+    *)
+      # A reboot reloads the driver, and a pending enable may be dropped with it instead of applied.
+      # Disabled here is then the fresh driver's starting state, not the card's answer, so the enable is asked once more.
+      # There is no second reboot, so nothing on this path can show a refusal, and anything short of Enabled is
+      # INCONCLUSIVE.
+      step re-enable nvidia-smi -i 0 -mig 1
+      reenable_rc=$?
+      reenable_text=$(tr '\n' ' ' <"$EV/b$BOOT-re-enable.txt" | cut -c1-300)
+      again=$(mig_mode) || again=unreadable
+      case "$again" in
+        Enabled,*) ;;
+        *,Enabled)
+          again=$(try_reset) || again=unreadable
+          [ "${again%%,*}" = Enabled ] ||
+            finish INCONCLUSIVE "the pending enable of boot 1 was gone after the reboot ('$mode'); on the fresh driver -mig 1 exited $reenable_rc and was pending again, and a reset left '$again': $reenable_text"
+          ;;
+        *)
+          finish INCONCLUSIVE "the pending enable of boot 1 was gone after the reboot ('$mode'); on the fresh driver -mig 1 exited $reenable_rc and the mode reads '$again'; boot 1 accepted what boot 2 did not, so neither is the answer: $reenable_text"
+          ;;
+      esac
+      ;;
+  esac
 fi
 
 step lgip nvidia-smi mig -lgip

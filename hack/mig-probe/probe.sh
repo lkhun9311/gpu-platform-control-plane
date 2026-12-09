@@ -58,8 +58,11 @@ SWEEPER_MIN_RUNS=4
 VOLUME_GB=20
 
 OUT="${OUT:-hack/mig-probe/runs/$(date -u +%Y%m%dT%H%M%SZ)}"
-say() { echo "== $*" | { if [ -d "$OUT" ]; then tee -a "$OUT/session.log"; else cat; fi; }; }
-fail() { echo "PROBE REFUSED: $*" | { if [ -d "$OUT" ]; then tee -a "$OUT/session.log"; else cat; fi; } >&2; exit 1; }
+# The log goes to a file only once this invocation has created its own directory.
+# A refusal must not write into a directory an earlier run left, or it would change that run's evidence.
+LOG_ON=0
+say() { echo "== $*" | { if [ "$LOG_ON" = 1 ]; then tee -a "$OUT/session.log"; else cat; fi; }; }
+fail() { echo "PROBE REFUSED: $*" | { if [ "$LOG_ON" = 1 ]; then tee -a "$OUT/session.log"; else cat; fi; } >&2; exit 1; }
 spot_say() { say "$@"; }
 spot_fail() { fail "$@"; }
 
@@ -82,13 +85,47 @@ esac
 for v in AWS_REGION AWS_DEFAULT_REGION; do
   [ -z "${!v:-}" ] || [ "${!v}" = "$REGION" ] || fail "$v is ${!v}; the probe and the termination sweeper are in $REGION"
 done
-for tool in aws git tar sed awk python3; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
+for tool in aws git tar sed awk python3 flock sha256sum; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
+# One probe at a time, whatever its market or unit name: each checks for a live probe instance before it buys, and two
+# that check at once both see none.
+# The lock is held on an open descriptor until this process exits, so the teardown runs under it too.
+LOCK="$HOME/.cache/gpu-platform-mig-probe.lock"
+mkdir -p "$(dirname "$LOCK")" && exec 9>>"$LOCK" || fail "cannot open the probe lock $LOCK"
+flock -n 9 || fail "another mig probe holds $LOCK; one probe runs at a time, in either market"
 # The probe's provenance is a commit, so the files that decide what it does must be that commit's.
-[ -z "$(git status --porcelain -- hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh hack/lib/spot-run.sh hack/lib/train-session.sh)" ] ||
-  fail "the probe's scripts differ from the commit; commit them first"
-COMMIT=$(git rev-parse HEAD)
+# git's own failure is a refusal: outside a repository it prints nothing, and nothing would read as clean.
+dirty=$(git status --porcelain -- hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh hack/lib/spot-run.sh hack/lib/train-session.sh 2>&1) ||
+  fail "git could not read the probe's scripts, so their commit cannot be shown: $dirty"
+[ -z "$dirty" ] || fail "the probe's scripts differ from the commit; commit them first"
+COMMIT=$(git rev-parse --verify HEAD 2>&1) || fail "git could not name the commit: $COMMIT"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "git named the commit '$COMMIT'"
 [ ! -e "$OUT" ] || fail "$OUT already exists; each probe writes a new directory"
-mkdir -p "$OUT" || fail "cannot create $OUT"
+# mkdir without -p on the last component, so two invocations cannot both own one directory.
+mkdir -p "$(dirname "$OUT")" && mkdir "$OUT" || fail "cannot create $OUT"
+LOG_ON=1
+
+# seal_out replaces identifiers in every file the run directory keeps, then lists the files in SHA256SUMS.
+# Every file here may be committed, and an AWS refusal can quote the account in an ARN before any later step runs.
+# SHA256SUMS is also what makes hack/check-evidence-identifiers.sh read this directory when it is staged.
+ACCOUNT=""
+seal_out() {
+  [ "$LOG_ON" = 1 ] || return 0
+  local sums
+  if [ -n "$ACCOUNT" ]; then
+    find "$OUT" -type f ! -name SHA256SUMS -exec sed -i -e "s/$ACCOUNT/LAB-ACCOUNT/g" {} +
+  fi
+  find "$OUT" -type f ! -name SHA256SUMS -exec sed -i -E \
+    -e 's/arn:aws[a-z-]*:[^[:space:]"'"'"',]*/ARN-REDACTED/g' \
+    -e 's/AWSReservedSSO_[A-Za-z0-9_+=,.@-]*/SSO-ROLE-REDACTED/g' \
+    -e 's/(^|[^0-9A-Za-z])[0-9]{12}([^0-9A-Za-z]|$)/\1ACCOUNT-REDACTED\2/g' \
+    -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/IPV4-REDACTED/g' \
+    -e 's/(^|[^A-Za-z0-9_-])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})([^0-9a-f]|$)/\1\2-redacted\4/g' \
+    -e 's#/home/[A-Za-z0-9._-]+#~#g' {} +
+  sums=$(cd "$OUT" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) &&
+    printf '%s\n' "$sums" >"$OUT/SHA256SUMS"
+}
+# Until the teardown trap replaces it, an exit still seals what the refusal left.
+trap seal_out EXIT
 
 # shellcheck source=hack/lib/spot-run.sh
 . hack/lib/spot-run.sh
@@ -96,7 +133,8 @@ mkdir -p "$OUT" || fail "cannot create $OUT"
 . hack/lib/train-session.sh
 
 # spot_account refuses environment credentials and any account but the lab's.
-ACCOUNT=$(spot_account 2>"$OUT/account-error.txt") || fail "the account check refused: $(cat "$OUT/account-error.txt")"
+# A refusal here names the account it saw and the one it wanted; seal_out replaces both before the directory is kept.
+ACCOUNT=$(spot_account 2>"$OUT/account-error.txt") || { ACCOUNT=""; fail "the account check refused: $(cat "$OUT/account-error.txt")"; }
 say "the g7e MIG probe ($MARKET, ceiling \$$CEILING/h) from $COMMIT into $OUT"
 
 AMI=$(spot_resolve_ami "$REGION" "$AMI_PARAMETER" 2>&1) || fail "could not resolve $AMI_PARAMETER: $AMI"
@@ -198,7 +236,9 @@ live=$(aws ec2 describe-instances --region "$REGION" --filters "Name=tag:purpose
 
 # ---------------------------------------------------------------- what the instance runs
 RUN_NONCE=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-RUN_ID="$(basename "$OUT")-$RUN_NONCE"
+# The S3 prefix is sourced as shell on the instance, so it is built from characters that cannot be code, never from OUT.
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$RUN_NONCE"
+[[ "$RUN_ID" =~ ^[0-9A-Za-z-]+$ ]] || fail "the run id '$RUN_ID' is not safe to source on the instance"
 # The bucket name carries the account id, so the cleanup replaces it in every file this directory keeps.
 BUCKET="$STACK-$ACCOUNT"
 UD="$OUT/user-data.sh"
@@ -254,19 +294,31 @@ cleanup_ran=0
 cleanup() {
   [ "$cleanup_ran" = 1 ] && return 0
   cleanup_ran=1
-  local bad=0 state others i
+  local bad=0 state others i rec="" reconciled="" id
   if [ -n "$LAUNCH_UNCERTAIN" ]; then
-    spot_reconcile_token "$REGION" "$LAUNCH_UNCERTAIN" "$LAUNCH_UNCERTAIN_SUBNET" 6 || bad=1
+    # A launch whose answer was lost may have created an instance this script never learned the id of.
+    # What the reconciliation found is kept, so the receipt below cannot say nothing was launched when it was.
+    rec=$(spot_reconcile_token "$REGION" "$LAUNCH_UNCERTAIN" "$LAUNCH_UNCERTAIN_SUBNET" 6 2>&1) || bad=1
+    printf 'reconciling launch token %s: %s\n' "$LAUNCH_UNCERTAIN" "$(tr '\n' ' ' <<<"$rec")" >>"$OUT/termination.txt"
+    reconciled=$(grep -oE 'the lost launch created i-[0-9A-Za-z]+' <<<"$rec" | awk '{print $NF}')
   fi
   if [ -n "$IID" ]; then
     spot_terminate "$REGION" "$IID" || bad=1
+  fi
+  for id in $IID $reconciled; do
     # The termination is believed from a direct query, not from the call that asked for it.
-    state=$(aws ec2 describe-instances --region "$REGION" --instance-ids "$IID" \
+    state=$(aws ec2 describe-instances --region "$REGION" --instance-ids "$id" \
       --query 'Reservations[0].Instances[0].State.Name' --output text 2>&1) || state="unreadable: $state"
-    echo "$IID state=$state" >>"$OUT/termination.txt"
+    echo "$id state=$state" >>"$OUT/termination.txt"
     [ "$state" = terminated ] || bad=1
-  else
-    echo "no instance was launched by this probe" >>"$OUT/termination.txt"
+  done
+  if [ -z "$IID$reconciled" ]; then
+    if [ -n "$LAUNCH_UNCERTAIN" ]; then
+      echo "the launch under token $LAUNCH_UNCERTAIN is unresolved: no instance was found, which does not show that none exists" >>"$OUT/termination.txt"
+      bad=1
+    else
+      echo "no instance was launched by this probe" >>"$OUT/termination.txt"
+    fi
   fi
   others=$(aws ec2 describe-instances --region "$REGION" --filters "Name=tag:purpose,Values=$PURPOSE" \
     "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" \
@@ -281,16 +333,15 @@ cleanup() {
     done
     [ -z "$SG" ] || echo "the security group $SG could not be deleted; it costs nothing, delete it by hand" >>"$OUT/termination.txt"
   fi
-  # Every file this directory holds may be committed, so the account id and any IPv4 address are replaced in all of them.
-  find "$OUT" -type f ! -name '*.tgz' -exec sed -i -e "s/$ACCOUNT/LAB-ACCOUNT/g" \
-    -e 's/\b\([0-9]\{1,3\}\.\)\{3\}[0-9]\{1,3\}\b/IPV4-REDACTED/g' {} + 2>/dev/null
   if [ "$bad" = 0 ]; then
     say "teardown verified: $(paste -sd';' "$OUT/termination.txt")"
   else
     echo "TERMINATION UNCONFIRMED -- check by hand: aws ec2 describe-instances --region $REGION --filters Name=tag:purpose,Values=$PURPOSE" |
       tee -a "$OUT/termination.txt" >&2
-    exit 1
   fi
+  # Sealed last, so the lines above are redacted and listed with everything else.
+  seal_out
+  [ "$bad" = 0 ] || exit 1
 }
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT
@@ -324,7 +375,8 @@ for c in $LAUNCHABLE; do
   if [ -n "$IID" ] && [ "$IID" != None ]; then LAUNCH_UNCERTAIN=""; break; fi
   IID=""
   # Only a capacity answer moves on; any other refusal is a reason to stop, not to try a dearer candidate.
-  if grep -qiE 'InsufficientInstanceCapacity|capacity-not-available|MaxSpotInstanceCountExceeded' "$OUT/launch-error.txt"; then
+  # MaxSpotInstanceCountExceeded is the account's Spot quota, not the zone's capacity, so it stops the probe as well.
+  if grep -qiE 'InsufficientInstanceCapacity|capacity-not-available' "$OUT/launch-error.txt"; then
     LAUNCH_UNCERTAIN=""; continue
   fi
   fail "the launch of $type in $zone was refused for a reason that is not capacity; see $OUT/launch-errors.txt"
@@ -338,23 +390,32 @@ say "launched $IID ($type in $zone)"
 # Two ways out for the answer: the evidence in S3, or the probe's own lines on the serial console when no upload came.
 deadline=$(( request_epoch + WAIT_S ))
 ended=""
-for _ in $(seq 1 200); do
-  [ "$(date +%s)" -lt "$deadline" ] || { ended="the wait reached its ${WAIT_S}s deadline"; break; }
-  if aws s3api head-object --bucket "$BUCKET" --key "$RUN_ID/DONE" >/dev/null 2>&1; then ended="the marker arrived"; break; fi
+# read_console keeps the probe's own console lines, and only replaces the kept copy with a read that holds some.
+read_console() {
   # A serial console ends its lines with CR LF, and a kept CR would make every exact match below miss.
   aws ec2 get-console-output --region "$REGION" --instance-id "$IID" --latest --query Output --output text 2>/dev/null |
     tr -d '\r' | grep -a '^MIGPROBE|' >"$OUT/console.new" || true
-  [ -s "$OUT/console.new" ] && mv "$OUT/console.new" "$OUT/console-migprobe.txt"
+  if [ -s "$OUT/console.new" ]; then mv "$OUT/console.new" "$OUT/console-migprobe.txt"; else rm -f "$OUT/console.new"; fi
+}
+for _ in $(seq 1 200); do
+  [ "$(date +%s)" -lt "$deadline" ] || { ended="the wait reached its ${WAIT_S}s deadline"; break; }
+  if aws s3api head-object --bucket "$BUCKET" --key "$RUN_ID/DONE" >/dev/null 2>&1; then ended="the marker arrived"; break; fi
+  read_console
   if grep -qx 'MIGPROBE|DONE' "$OUT/console-migprobe.txt" 2>/dev/null; then ended="the console says done"; break; fi
   state=$(spot_instance_state "$REGION" "$IID")
   case "$state" in terminated|shutting-down) ended="the instance is $state"; break ;; esac
   sleep 20
 done
-rm -f "$OUT/console.new"
 say "the wait ended: ${ended:-its attempts ran out}"
-if aws s3 cp --only-show-errors "s3://$BUCKET/$RUN_ID/evidence.tgz" "$OUT/evidence.tgz" 2>>"$OUT/download-errors.txt"; then
-  mkdir -p "$OUT/instance" && tar -xzf "$OUT/evidence.tgz" -C "$OUT/instance" || echo "the evidence did not unpack" >>"$OUT/download-errors.txt"
+# The archive is fetched outside the run directory and only its unpacked files are kept.
+# seal_out cannot read inside a compressed archive, so a kept one would carry whatever the instance's logs named.
+fetch=$(mktemp -d) || fail "cannot make a directory for the evidence download"
+if aws s3 cp --only-show-errors "s3://$BUCKET/$RUN_ID/evidence.tgz" "$fetch/evidence.tgz" 2>>"$OUT/download-errors.txt"; then
+  mkdir -p "$OUT/instance" && tar -xzf "$fetch/evidence.tgz" -C "$OUT/instance" || echo "the evidence did not unpack" >>"$OUT/download-errors.txt"
 fi
+rm -rf "$fetch"
+# The marker can end the wait before the console was read at all, so with no uploaded verdict it is read once more.
+[ -s "$OUT/instance/evidence/verdict.txt" ] || read_console
 
 if [ -s "$OUT/instance/evidence/verdict.txt" ]; then
   verdict=$(sed -n 's/^verdict=//p' "$OUT/instance/evidence/verdict.txt"); detail=$(sed -n 's/^detail=//p' "$OUT/instance/evidence/verdict.txt")
