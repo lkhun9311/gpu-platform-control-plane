@@ -1,0 +1,40 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  creationTimestamp: "2026-12-09T17:33:44Z"
+  generation: 6
+  name: release
+  namespace: serve-a
+  resourceVersion: "2507"
+  uid: 5ce9e291-4f9a-423c-9140-782f9ae45536
+spec:
+  engine:
+    rollout: Surge
+    vllm:
+      modelRevision: "0000000000000000000000000000000000000000"
+      profile: v0.27.1-a10g
+  gpuClass: a10g
+  gpuCount: 1
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  model:
+    name: qwen25-release
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  port: 8000
+  replicas: 1
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-09T17:39:38Z"
+    message: waiting for old replicas to drain
+    observedGeneration: 6
+    reason: RolloutInProgress
+    status: "False"
+    type: Available
+  - lastTransitionTime: "2026-12-09T17:39:38Z"
+    message: the rendered engine is not yet the only one serving
+    observedGeneration: 6
+    reason: RenderedEngineRolloutInProgress
+    status: "False"
+    type: EngineInForce
+  observedGeneration: 6
+  phase: Progressing
+  readyReplicas: 1

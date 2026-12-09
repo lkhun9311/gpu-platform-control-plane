@@ -21,11 +21,11 @@ sys.path.insert(0, HERE)
 import check_release as cr  # noqa: E402
 
 # The committed rehearsal each card count's tests read, named here, so a newer local rehearsal cannot stand in for it.
-# None until that rehearsal is committed: every test that reads it fails until then, and none is skipped, because a
-# scorer whose fixtures are absent has been checked against nothing.
+# A name that is None or not committed fails every test that reads it, and none is skipped, because a scorer whose
+# fixtures are absent has been checked against nothing.
 # It is looked up when a test needs it, not at import, so the tests that read no rehearsal still run and report.
 # 20261209T140929Z, the first, predates the evidence the review asked for and is kept only as the record it was.
-FIXTURES = {1: None, 2: None}
+FIXTURES = {1: "20261209T171431Z-cards1", 2: "20261209T173140Z-cards2"}
 README = os.path.join(HERE, "README.md")
 
 

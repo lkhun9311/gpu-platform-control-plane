@@ -1,0 +1,158 @@
+{
+  "applied": true,
+  "generation": 6,
+  "model": "qwen25-release",
+  "wait": {
+    "wantGeneration": 6,
+    "readError": false,
+    "observedGeneration": 6,
+    "phase": "Progressing",
+    "renderedArgs": [
+      "Qwen/Qwen2.5-3B-Instruct",
+      "--dtype=half",
+      "--max-model-len=16384",
+      "--max-num-seqs=64",
+      "--gpu-memory-utilization=0.90",
+      "--no-enable-prefix-caching",
+      "--max-num-batched-tokens=512",
+      "--scheduling-policy=priority",
+      "--no-async-scheduling",
+      "--port=8000",
+      "--served-model-name=qwen25-release",
+      "--revision=0000000000000000000000000000000000000000",
+      "--tokenizer-revision=0000000000000000000000000000000000000000"
+    ],
+    "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "renderedStrategy": {
+      "rollingUpdate": {
+        "maxSurge": 1,
+        "maxUnavailable": 0
+      },
+      "type": "RollingUpdate"
+    },
+    "renderedNew": true,
+    "replicasConverged": false,
+    "infdStatus": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-09T17:39:38Z",
+          "message": "waiting for old replicas to drain",
+          "observedGeneration": 6,
+          "reason": "RolloutInProgress",
+          "status": "False",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-09T17:39:38Z",
+          "message": "the rendered engine is not yet the only one serving",
+          "observedGeneration": 6,
+          "reason": "RenderedEngineRolloutInProgress",
+          "status": "False",
+          "type": "EngineInForce"
+        }
+      ],
+      "observedGeneration": 6,
+      "phase": "Progressing",
+      "readyReplicas": 1
+    },
+    "deploymentStatus": {
+      "availableReplicas": 1,
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-09T17:33:55Z",
+          "lastUpdateTime": "2026-12-09T17:33:55Z",
+          "message": "Deployment has minimum availability.",
+          "reason": "MinimumReplicasAvailable",
+          "status": "True",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-09T17:33:44Z",
+          "lastUpdateTime": "2026-12-09T17:39:39Z",
+          "message": "ReplicaSet \"release-dcc9fcf4b\" is progressing.",
+          "reason": "ReplicaSetUpdated",
+          "status": "True",
+          "type": "Progressing"
+        }
+      ],
+      "observedGeneration": 6,
+      "readyReplicas": 1,
+      "replicas": 2,
+      "terminatingReplicas": 0,
+      "unavailableReplicas": 1,
+      "updatedReplicas": 1
+    },
+    "ready": false,
+    "newPodStartedUnready": true,
+    "newPodRestarts": 4,
+    "newPodReadySeen": false,
+    "engineNodes": [
+      "relgpu2-worker2"
+    ],
+    "result": "timeout",
+    "waitedSeconds": 120
+  },
+  "smoke": {
+    "pass": true,
+    "model": "qwen25-release",
+    "ttft_bound_ms": 2044.0,
+    "runId": "eeb4169a5b8643d18fc138f5720c207e",
+    "requested": 3,
+    "budget_s": 150.0,
+    "elapsed_s": 6.74,
+    "causes": [],
+    "requests": [
+      {
+        "status": 200,
+        "ttft_ms": 1362.6,
+        "chunks": 16,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      },
+      {
+        "status": 200,
+        "ttft_ms": 1362.0,
+        "chunks": 16,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      },
+      {
+        "status": 200,
+        "ttft_ms": 1362.4,
+        "chunks": 16,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      }
+    ],
+    "warmupRequested": 1,
+    "warmup": [
+      {
+        "status": 200,
+        "ttft_ms": 1363.8,
+        "chunks": 16,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      }
+    ],
+    "maxTokens": 16,
+    "promptFile": "/scripts/prompt.txt",
+    "promptChars": 40000
+  },
+  "smokeExit": 0
+}

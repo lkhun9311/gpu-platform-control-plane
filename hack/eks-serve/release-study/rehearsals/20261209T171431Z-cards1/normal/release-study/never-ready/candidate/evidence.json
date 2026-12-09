@@ -1,0 +1,159 @@
+{
+  "applied": true,
+  "generation": 6,
+  "model": "qwen25-3b-release-v4-badrev",
+  "wait": {
+    "wantGeneration": 6,
+    "readError": false,
+    "observedGeneration": 6,
+    "phase": "Pending",
+    "renderedArgs": [
+      "Qwen/Qwen2.5-3B-Instruct",
+      "--dtype=half",
+      "--max-model-len=16384",
+      "--max-num-seqs=64",
+      "--gpu-memory-utilization=0.90",
+      "--no-enable-prefix-caching",
+      "--max-num-batched-tokens=512",
+      "--scheduling-policy=priority",
+      "--no-async-scheduling",
+      "--port=8000",
+      "--served-model-name=qwen25-3b-release-v4-badrev",
+      "--revision=0000000000000000000000000000000000000000",
+      "--tokenizer-revision=0000000000000000000000000000000000000000"
+    ],
+    "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "renderedStrategy": {
+      "type": "Recreate"
+    },
+    "renderedNew": true,
+    "replicasConverged": false,
+    "infdStatus": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-09T17:20:53Z",
+          "message": "no replicas ready yet",
+          "observedGeneration": 6,
+          "reason": "RolloutInProgress",
+          "status": "False",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-09T17:20:53Z",
+          "message": "the rendered engine is not yet the only one serving",
+          "observedGeneration": 6,
+          "reason": "RenderedEngineRolloutInProgress",
+          "status": "False",
+          "type": "EngineInForce"
+        }
+      ],
+      "observedGeneration": 6,
+      "phase": "Pending"
+    },
+    "deploymentStatus": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-09T17:20:53Z",
+          "lastUpdateTime": "2026-12-09T17:20:53Z",
+          "message": "Deployment does not have minimum availability.",
+          "reason": "MinimumReplicasUnavailable",
+          "status": "False",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-09T17:16:46Z",
+          "lastUpdateTime": "2026-12-09T17:21:23Z",
+          "message": "ReplicaSet \"release-77565fd86b\" is progressing.",
+          "reason": "ReplicaSetUpdated",
+          "status": "True",
+          "type": "Progressing"
+        }
+      ],
+      "observedGeneration": 6,
+      "replicas": 1,
+      "terminatingReplicas": 0,
+      "unavailableReplicas": 1,
+      "updatedReplicas": 1
+    },
+    "ready": false,
+    "newPodStartedUnready": true,
+    "newPodRestarts": 3,
+    "newPodReadySeen": false,
+    "engineNodes": [
+      "relgpu1-worker"
+    ],
+    "result": "timeout",
+    "waitedSeconds": 120
+  },
+  "smoke": {
+    "pass": false,
+    "model": "qwen25-3b-release-v4-badrev",
+    "ttft_bound_ms": 2045.0,
+    "runId": "c5106ea8019442ce91ed77b53c2516b8",
+    "requested": 3,
+    "budget_s": 150.0,
+    "elapsed_s": 0.01,
+    "causes": [],
+    "requests": [
+      {
+        "status": 502,
+        "ttft_ms": null,
+        "chunks": 0,
+        "done": false,
+        "causes": [
+          "status"
+        ],
+        "reasons": [
+          "status 502"
+        ],
+        "models": []
+      },
+      {
+        "status": 502,
+        "ttft_ms": null,
+        "chunks": 0,
+        "done": false,
+        "causes": [
+          "status"
+        ],
+        "reasons": [
+          "status 502"
+        ],
+        "models": []
+      },
+      {
+        "status": 502,
+        "ttft_ms": null,
+        "chunks": 0,
+        "done": false,
+        "causes": [
+          "status"
+        ],
+        "reasons": [
+          "status 502"
+        ],
+        "models": []
+      }
+    ],
+    "warmupRequested": 1,
+    "warmup": [
+      {
+        "status": 502,
+        "ttft_ms": null,
+        "chunks": 0,
+        "done": false,
+        "causes": [
+          "status"
+        ],
+        "reasons": [
+          "status 502"
+        ],
+        "models": []
+      }
+    ],
+    "maxTokens": 16,
+    "promptFile": "/scripts/prompt.txt",
+    "promptChars": 40000
+  },
+  "smokeExit": 1
+}

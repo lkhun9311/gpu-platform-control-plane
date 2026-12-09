@@ -169,16 +169,29 @@ A session that finds no Spot capacity costs the cluster's time only, about $0.35
 digest, so the CRD's image rule, the operator's rendering and the `Recreate` rollout run unchanged around it.
 The fake's start-up, crash and prefill times are configuration; nothing about vLLM is measured there.
 
-`rehearsals/20261209T140929Z/`, from commit `38522e69` with a clean tree, $0, `CPUSET=16-31`, wait shortened to 120 s:
+The tests read the two rehearsals below, named in `FIXTURES` in `test_check_release.py`.
+Both ran from commit `53e4a69a` on 2026-12-09, $0, `CPUSET=16-31`, wait shortened to 120 s, and the runner was the copy prepare pinned from that commit.
+In each `rehearsal.log` the operator's home directory is replaced by `~`; no file a `SHA256SUMS` covers was changed.
+
+`rehearsals/20261209T171431Z-cards1/`, one card:
 
 | run | score | rows |
 |---|---|---|
-| normal | `pass` under `--expect rehearsal` | healthy pass, ttft-regression ttft (three requests at 3,123 ms against a bound of 2,045 ms set by v1's 1,363 ms), never-ready never-ready; every restore pass |
-| corrupt (`CORRUPT_LKG=1`, saved spec rewritten to the 7B) | `pass` under `--expect corrupted-lkg`; the same evidence scores `fail` under `--expect rehearsal`, on its three restores | every restore applied, became Ready and failed on TTFT alone |
+| normal | `pass` under `--expect rehearsal --cards 1` | healthy pass, ttft-regression ttft, never-ready never-ready; every restore pass |
+| corrupt (`CORRUPT_LKG=1`, saved spec rewritten to the 7B) | `pass` under `--expect corrupted-lkg`; the same evidence scores `fail` under `--expect rehearsal`, on its three restores | every restore rendered the 7B instead of v1's engine |
 
-The normal run's prober, which in the paid run is the number to read: a release was unserved for 42 s (healthy),
-51 s (ttft-regression) and 134 s (never-ready, the 120 s wait plus the restore), from the first probe of its phase to
-the first probe answered.
+The one-card normal run's prober, which in the paid run is the number to read: a release was unserved for 42 s
+(healthy), 51 s (ttft-regression) and 136 s (never-ready, the 120 s wait plus the restore), from the first probe of its
+phase to the first probe answered.
+
+`rehearsals/20261209T173140Z-cards2/`, two cards, normal only (the two-card purchase prerequisite):
+`pass` under `--expect rehearsal --cards 2`, with the same three rows and every restore pass.
+Its prober answered all 473 probes sent during the releases, so no release left the service unserved.
+On kind the fake engine's start-up time is configuration, so this shows that the surge rollout keeps the old engine
+serving, not how long a vLLM start takes on a card.
+
+The first rehearsal, `rehearsals/20261209T140929Z/` from commit `38522e69`, predates the evidence fields the review
+asked for and is kept only as the record it was.
 On the card each engine start downloads its weights, so the predicted figures are minutes, and for never-ready at least
 the 900 s wait.
 
