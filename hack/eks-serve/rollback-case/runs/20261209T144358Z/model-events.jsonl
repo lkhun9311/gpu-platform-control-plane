@@ -1,0 +1,16 @@
+{"t": 1796827446.1945503, "event": "initialize_start", "version": "1", "revision": "good", "pid": 73}
+{"t": 1796827448.1946914, "event": "initialize_end", "version": "1", "revision": "good", "pid": 73}
+{"t": 1796827453.97119, "event": "initialize_start", "version": "2", "revision": "bad", "pid": 294}
+{"t": 1796827458.9713187, "event": "initialize_end", "version": "2", "revision": "bad", "pid": 294}
+{"t": 1796827478.4455225, "event": "finalize_start", "version": "2", "revision": "bad", "pid": 294, "inflight": 0}
+{"t": 1796827478.4457235, "event": "finalize_end", "version": "2", "revision": "bad", "pid": 294}
+{"t": 1796827482.656313, "event": "initialize_start", "version": "1", "revision": "good", "pid": 396}
+{"t": 1796827484.6564393, "event": "initialize_end", "version": "1", "revision": "good", "pid": 396}
+{"t": 1796827485.6576488, "event": "finalize_start", "version": "1", "revision": "good", "pid": 73, "inflight": 0}
+{"t": 1796827485.6578481, "event": "finalize_end", "version": "1", "revision": "good", "pid": 73}
+{"t": 1796827489.010603, "event": "initialize_start", "version": "1", "revision": "good", "pid": 470}
+{"t": 1796827491.0107276, "event": "initialize_end", "version": "1", "revision": "good", "pid": 470}
+{"t": 1796827492.0118983, "event": "finalize_start", "version": "1", "revision": "good", "pid": 396, "inflight": 0}
+{"t": 1796827492.012025, "event": "finalize_end", "version": "1", "revision": "good", "pid": 396}
+{"t": 1796827494.2951436, "event": "initialize_start", "version": "1", "revision": "good", "pid": 544}
+{"t": 1796827496.2952914, "event": "initialize_end", "version": "1", "revision": "good", "pid": 544}

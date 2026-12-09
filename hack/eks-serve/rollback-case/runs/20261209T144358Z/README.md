@@ -1,16 +1,19 @@
-# Triton rollback control check, CPU run 2026-12-09T13:29:25Z
+# Triton rollback control check, CPU run 2026-12-09T14:43:58Z
 
 This is the evidence of one run of [`triton-control-check.sh`](../../triton-control-check.sh) on a workstation CPU.
 No GPU, no vLLM engine and no cloud resource was used.
 
 ## What ran
 
-- Image: `nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b`, which reports Triton 2.74.0 ([`identity.txt`](identity.txt) lines 1 and 3).
+- Image: `nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b`, which reports Triton 2.74.0 ([`identity.txt`](identity.txt) lines 1 and 4).
 - Model: `qwen`, a Python-backend stand-in ([`kind-model/model.py`](../../kind-model/model.py)), not the vLLM backend.
   Version 1 answers each prompt's code and version 2 a scrambled code, so a response says which revision produced it.
-- Harness: the code of commit `b2601cae` on `feat/triton-rollback-study`.
-  The run was made from the working tree just before that commit, and no file of the harness differed from it.
-- Command: `hack/eks-serve/rollback-case/triton-control-check.sh <evidence directory>`, with the default `CPUSET=16-31`.
+- Harness: commit `268bd717` on `feat/triton-rollback-study`, run from a clean working tree.
+- Command: `CPUSET=16-31 hack/eks-serve/rollback-case/triton-control-check.sh <evidence directory>`.
+  The container was pinned to CPUs 16 to 31 of a 32-CPU host ([`identity.txt`](identity.txt) line 3); no gate depends on that.
+
+It replaces the run of 13:29:25Z the same day, whose G7 changed two things between its two probe loads (the first probe's file was removed and the second's written), so the second reload could not be attributed to the second probe alone.
+In this run each probe sits between a control load, with nothing changed, and a cleanup load after its file was removed.
 
 ## Files
 
@@ -19,14 +22,15 @@ No GPU, no vLLM engine and no cloud resource was used.
 | [`check.txt`](check.txt) | The check's output: one line per gate, with its verdict, its label and the evidence it read. |
 | [`model-events.jsonl`](model-events.jsonl) | Every `initialize` and `finalize` of a model instance, with its version, process id and wall-clock time, written by the model itself. |
 | [`triton.log`](triton.log) | The container's log, including Triton's model-lifecycle lines. |
-| [`identity.txt`](identity.txt) | The image digest, Triton and bundled vLLM versions, and the container's start time and restart count before and after the check. |
+| [`identity.txt`](identity.txt) | The image digest, the CPU affinity, Triton and bundled vLLM versions, and the container's start time and restart count before and after the check. |
 
 The container id file the script also writes was left out; it identifies nothing outside this run.
+`model-events.jsonl` ends at the initialise of the last cleanup load's instance, because the check exits before the instance it replaced is finalised.
 
 ## Screening before commit
 
-Every file was searched for credentials (`AKIA`, `ASIA`, `secret`, `token`, `password`, private-key headers, Hugging Face tokens), for 12-digit numbers, and for IP addresses.
-None of the first two was found.
+Every file was searched for credentials (`AKIA`, `ASIA`, `secret`, `token`, `password`, private-key headers, Hugging Face tokens), for 12-digit numbers, for user names and home paths, and for IP addresses.
+None of the first three was found.
 The only addresses are `0.0.0.0` (Triton's listen address) and `172.17.0.1` (Docker's default bridge, a private RFC 1918 address).
 
 ## What this run does not show

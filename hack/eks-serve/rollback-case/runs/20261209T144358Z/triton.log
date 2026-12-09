@@ -1,32 +1,32 @@
-W1209 13:29:30.298345 1 pinned_memory_manager.cc:273] "Unable to allocate pinned system memory, pinned memory pool will not be available: CUDA driver version is insufficient for CUDA runtime version"
-E1209 13:29:30.298603 1 server.cc:248] "CudaDriverHelper has not been initialized."
-I1209 13:29:30.298550 1 cuda_memory_manager.cc:117] "CUDA memory pool disabled"
-I1209 13:29:30.300637 1 model_lifecycle.cc:478] "loading: qwen:1"
-I1209 13:29:32.372419 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
-I1209 13:29:34.453715 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
-I1209 13:29:34.453814 1 server.cc:640] 
+W1209 14:44:04.025430 1 pinned_memory_manager.cc:273] "Unable to allocate pinned system memory, pinned memory pool will not be available: CUDA driver version is insufficient for CUDA runtime version"
+I1209 14:44:04.025464 1 cuda_memory_manager.cc:117] "CUDA memory pool disabled"
+E1209 14:44:04.025531 1 server.cc:248] "CudaDriverHelper has not been initialized."
+I1209 14:44:04.028777 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1209 14:44:06.122568 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+I1209 14:44:08.196711 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+I1209 14:44:08.196812 1 server.cc:640] 
 +------------------+------+
 | Repository Agent | Path |
 +------------------+------+
 +------------------+------+
 
-I1209 13:29:34.453840 1 server.cc:667] 
+I1209 14:44:08.196836 1 server.cc:667] 
 +---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Backend | Path                                                  | Config                                                                                                                                                        |
 +---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | python  | /opt/tritonserver/backends/python/libtriton_python.so | {"cmdline":{"auto-complete-config":"true","backend-directory":"/opt/tritonserver/backends","min-compute-capability":"6.000000","default-max-batch-size":"4"}} |
 +---------+-------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
-I1209 13:29:34.453863 1 server.cc:710] 
+I1209 14:44:08.196861 1 server.cc:710] 
 +-------+---------+--------+
 | Model | Version | Status |
 +-------+---------+--------+
 | qwen  | 1       | READY  |
 +-------+---------+--------+
 
-W1209 13:29:34.461914 1 metrics.cc:873] "Cannot get CUDA device count, GPU metrics will not be available"
-I1209 13:29:34.462015 1 metrics.cc:782] "Collecting CPU metrics"
-I1209 13:29:34.462062 1 tritonserver.cc:2665] 
+W1209 14:44:08.205221 1 metrics.cc:873] "Cannot get CUDA device count, GPU metrics will not be available"
+I1209 14:44:08.205307 1 metrics.cc:782] "Collecting CPU metrics"
+I1209 14:44:08.205348 1 tritonserver.cc:2665] 
 +----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Option                           | Value                                                                                                                                                                                                           |
 +----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -46,8 +46,8 @@ I1209 13:29:34.462062 1 tritonserver.cc:2665]
 | cache_enabled                    | 0                                                                                                                                                                                                               |
 +----------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 
-I1209 13:29:34.498051 1 http_server.cc:5022] "Started HTTPService at 0.0.0.0:8000"
-I1209 13:29:34.545315 1 grpc_server.cc:2635] "Started GRPCInferenceService at 0.0.0.0:8001"
+I1209 14:44:08.240972 1 http_server.cc:5022] "Started HTTPService at 0.0.0.0:8000"
+I1209 14:44:08.292410 1 grpc_server.cc:2635] "Started GRPCInferenceService at 0.0.0.0:8001"
 INFO:     Started server process [1]
 INFO:     Waiting for application startup.
 INFO:     Application startup complete.
@@ -55,45 +55,51 @@ INFO:     Uvicorn running on http://0.0.0.0:9000 (Press CTRL+C to quit)
 Found model: name='qwen', backend='python'
 [WARNING] Adding CORS for the following origins: ['http://localhost']
 [INFO] HTTP request size limit set to 67108864 bytes
-INFO:     172.17.0.1:41774 - "GET /health/ready HTTP/1.1" 200 OK
-INFO:     172.17.0.1:41782 - "POST /v1/models/qwen/load HTTP/1.1" 400 Bad Request
-INFO:     172.17.0.1:41788 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:41802 - "POST /v1/completions HTTP/1.1" 200 OK
-I1209 13:29:38.826637 1 model_lifecycle.cc:478] "loading: qwen:1"
-I1209 13:29:38.826778 1 model_lifecycle.cc:478] "loading: qwen:2"
-INFO:     172.17.0.1:41818 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:41832 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:41840 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:41850 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:41852 - "POST /v1/completions HTTP/1.1" 200 OK
-I1209 13:29:40.916096 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
-INFO:     172.17.0.1:41856 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49864 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49876 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49890 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49906 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49912 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49916 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49924 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49930 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49940 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49950 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49960 - "POST /v1/completions HTTP/1.1" 200 OK
-I1209 13:29:45.990909 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
-INFO:     172.17.0.1:49972 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49974 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:49978 - "POST /v1/completions HTTP/1.1" 200 OK
-I1209 13:30:00.457949 1 model_lifecycle.cc:478] "loading: qwen:1"
-I1209 13:30:00.458081 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
-INFO:     172.17.0.1:53716 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:34310 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:34318 - "POST /v1/completions HTTP/1.1" 200 OK
-INFO:     172.17.0.1:34320 - "POST /v1/completions HTTP/1.1" 200 OK
-I1209 13:30:06.458134 1 model_lifecycle.cc:641] "successfully unloaded 'qwen' version 2"
-I1209 13:30:07.473008 1 model_lifecycle.cc:478] "loading: qwen:1"
-I1209 13:30:09.547579 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
-I1209 13:30:11.613618 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
-I1209 13:30:12.714931 1 model_lifecycle.cc:478] "loading: qwen:1"
-I1209 13:30:13.614322 1 model_lifecycle.cc:641] "successfully unloaded 'qwen' version 1"
-I1209 13:30:14.794118 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
-I1209 13:30:16.874339 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+INFO:     172.17.0.1:43908 - "GET /health/ready HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51736 - "POST /v1/models/qwen/load HTTP/1.1" 400 Bad Request
+INFO:     172.17.0.1:51738 - "POST /v1/completions HTTP/1.1" 200 OK
+I1209 14:44:11.827265 1 model_lifecycle.cc:478] "loading: qwen:1"
+INFO:     172.17.0.1:51746 - "POST /v1/completions HTTP/1.1" 200 OK
+I1209 14:44:11.827617 1 model_lifecycle.cc:478] "loading: qwen:2"
+INFO:     172.17.0.1:51750 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51756 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51766 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51782 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51796 - "POST /v1/completions HTTP/1.1" 200 OK
+I1209 14:44:13.901056 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+INFO:     172.17.0.1:51810 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51816 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51824 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51826 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51836 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51846 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51856 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51858 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51860 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51876 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51886 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51902 - "POST /v1/completions HTTP/1.1" 200 OK
+I1209 14:44:18.972469 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+INFO:     172.17.0.1:51916 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51918 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:51930 - "POST /v1/completions HTTP/1.1" 200 OK
+I1209 14:44:33.439821 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1209 14:44:33.439918 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+INFO:     172.17.0.1:56898 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:56914 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:56930 - "POST /v1/completions HTTP/1.1" 200 OK
+INFO:     172.17.0.1:56932 - "POST /v1/completions HTTP/1.1" 200 OK
+I1209 14:44:39.445747 1 model_lifecycle.cc:641] "successfully unloaded 'qwen' version 2"
+I1209 14:44:40.468356 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1209 14:44:42.583035 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+I1209 14:44:44.657202 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+I1209 14:44:45.758124 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1209 14:44:45.758366 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+I1209 14:44:46.657864 1 model_lifecycle.cc:641] "successfully unloaded 'qwen' version 1"
+I1209 14:44:46.860002 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1209 14:44:48.935151 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+I1209 14:44:51.011492 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
+I1209 14:44:52.112490 1 model_lifecycle.cc:478] "loading: qwen:1"
+I1209 14:44:53.012547 1 model_lifecycle.cc:641] "successfully unloaded 'qwen' version 1"
+I1209 14:44:54.187218 1 python_be.cc:2550] "TRITONBACKEND_ModelInstanceInitialize: qwen_0_0 (CPU device 0)"
+I1209 14:44:56.295981 1 model_lifecycle.cc:854] "successfully loaded 'qwen'"
