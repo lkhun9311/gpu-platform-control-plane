@@ -263,6 +263,23 @@ verify() {
   log "  ready $ready, smoke exit $smoke_exit: $(jq -c '[.requests[]? | {status, ttft_ms, causes}]' "$dir/smoke.json" 2>/dev/null)"
 }
 
+# await_served waits, at most RELEASE_SERVED_DWELL_S, until the prober's last three records are of this phase and
+# served, so the phase that follows starts from a release that answers.
+# It decides nothing: check_release.py reads the same records, and a phase that never got there fails there.
+await_served() {
+  local phase=$1 deadline=$(($(date +%s) + RELEASE_SERVED_DWELL_S)) tail3
+  while (($(date +%s) < deadline)); do
+    tail3="$(in_client tail -n 3 /work/probe.jsonl 2>>"$OUT/run.log")" || tail3=
+    if [[ "$(jq -s --arg p "$phase" 'length == 3 and all(.[]; .phase == $p and .ok == true)' <<<"$tail3" 2>/dev/null)" == true ]]; then
+      log "  $phase served three probes in a row"
+      return 0
+    fi
+    sleep 2
+  done
+  log "  $phase did not serve three probes in a row within ${RELEASE_SERVED_DWELL_S} s"
+  return 1
+}
+
 snapshot() { k -n "$SERVE_NS" get inferencedeployment "$NAME" -o yaml >"$1" 2>>"$OUT/run.log"; }
 
 # release runs one phase: target, apply, verify; an apply the API never accepted is recorded as such, never as a fail.
@@ -322,6 +339,7 @@ run() {
     stop "v1 did not pass its own smoke under ${ceiling} ms, so there is no last known good spec and no bound"
   }
   log "v1 passed; every later release is held to ${bound} ms"
+  await_served v1 || true
   LKG="$OUT/last-known-good.json"
   k -n "$SERVE_NS" get inferencedeployment "$NAME" -o json | spec_doc >"$LKG" || stop "save last known good"
   if [[ "${CORRUPT_LKG:-0}" == 1 ]]; then
@@ -343,6 +361,7 @@ run() {
     snapshot "$OUT/$c/candidate-cr.yaml"
     log "  restoring last known good ($lkg_model)"
     release "$c/restore" "$LKG" "$OUT/$c/restore" "$bound"
+    await_served "$c/restore" || true
     snapshot "$OUT/$c/after.yaml"
   done
   stop_probe

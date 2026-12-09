@@ -22,12 +22,18 @@ RELEASE_SMOKE_BUDGET_S=150
 RELEASE_PROBE_INTERVAL_S=1
 RELEASE_PROBE_TIMEOUT_S=10
 
+# After v1 and each restore, how long the runner waits for the prober to see three answers served in a row.
+# The gateway routes a renamed model only once its route cache settles, which on kind took longer than the smoke
+# after it; without the wait, the next candidate's apply raced the check that the restore was serving.
+RELEASE_SERVED_DWELL_S=60
+
 # Removing the GitOps engine, the client Pod and the key, before any card is bought.
 RELEASE_PREPARE_S=600
 
-# release_verify_s is one release's worst case: the wait, the smoke, and a minute for the replace and the copies.
+# release_verify_s is one release's worst case: the wait, the smoke, the served dwell, and a minute for the replace and
+# the copies.
 release_verify_s() {
-  echo $((RELEASE_WAIT_S + RELEASE_SMOKE_BUDGET_S + 60))
+  echo $((RELEASE_WAIT_S + RELEASE_SMOKE_BUDGET_S + RELEASE_SERVED_DWELL_S + 60))
 }
 
 # release_budget is every bounded step of the run phase: v1, then each candidate and its restore, and 300 s to stop

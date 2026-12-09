@@ -246,25 +246,25 @@ session "holdcap: g5.2xlarge is taken" "-var=cpu_node_count=2 -var=gpu_single_no
   TRAIN= STUDY=holdcap TTL_MINUTES=290 SERVE_INSTANCE_TYPE=g5.2xlarge
 # --- STUDY=release, the release gate on the one gpu_single card ---------------------------------------------------
 # Its deadline is the node, the plugin, the gate's prepare and release_budget, and the scale-down, plus the hour every
-# SERVE session keeps: 245 minutes with the registered waits.
+# SERVE session keeps: 252 minutes with the registered waits.
 # Mutation that turns it red: leave release's SERVE_BUDGET at SERVE's default, which needs only 180.
-session "release: one minute short of its budget" "SERVE=yes needs TTL_MINUTES of at least 245" \
-  TRAIN= STUDY=release TTL_MINUTES=244
+session "release: one minute short of its budget" "SERVE=yes needs TTL_MINUTES of at least 252" \
+  TRAIN= STUDY=release TTL_MINUTES=251
 session "release: a type with more than one card" "SERVE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
-  TRAIN= STUDY=release TTL_MINUTES=245 SERVE_INSTANCE_TYPE=g5.12xlarge
+  TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.12xlarge
 # The card is held for hours, and the watchdog's destroy runs with this credential, so one that expires first refuses.
 # Mutation that turns it red: check the credential for holdcap only.
 session "release: a credential that expires before the session" "STUDY=release: the credential expires in" \
-  TRAIN= STUDY=release TTL_MINUTES=245 STUB_CRED_MINUTES=200
+  TRAIN= STUDY=release TTL_MINUTES=252 STUB_CRED_MINUTES=200
 # The priced type reaches terraform's gpu_single group, and the one CPU node is kept.
 # Mutation that turns it red: drop the release branch of the terraform variables.
 session "release: the default type" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.xlarge" \
-  TRAIN= STUDY=release TTL_MINUTES=245
+  TRAIN= STUDY=release TTL_MINUTES=252
 session "release: g5.2xlarge is taken" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.2xlarge" \
-  TRAIN= STUDY=release TTL_MINUTES=245 SERVE_INSTANCE_TYPE=g5.2xlarge
-session "release: with TRAIN" "TRAIN=ddp with SERVE or STUDY would buy GPUs in two groups" STUDY=release TTL_MINUTES=245
+  TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.2xlarge
+session "release: with TRAIN" "TRAIN=ddp with SERVE or STUDY would buy GPUs in two groups" STUDY=release TTL_MINUTES=252
 session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" \
-  TRAIN= STUDY=releases TTL_MINUTES=245
+  TRAIN= STUDY=releases TTL_MINUTES=252
 
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.

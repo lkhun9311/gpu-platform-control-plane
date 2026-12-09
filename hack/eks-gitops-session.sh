@@ -54,7 +54,7 @@
 #                     STUDY=release buys the one gpu_single card SERVE buys, under its price gate, and runs the model release
 #                     gate against controller-rendered vLLM engines on it (hack/eks-serve/release-study/README.md): v1, a
 #                     healthy, a slow and a never-Ready candidate, each restored to the saved spec; implies SERVE=yes and
-#                     needs TTL_MINUTES of at least 245
+#                     needs TTL_MINUTES of at least 252
 #   E2E_BUDGET        with STUDY=e2e, the seconds the harness may run before it is stopped (default 2100)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
