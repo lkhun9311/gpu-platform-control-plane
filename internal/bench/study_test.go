@@ -197,7 +197,7 @@ var _ = Describe("the study registry", func() {
 var _ = Describe("the hold-cap product study's later runs", func() {
 	for _, id := range []string{
 		StudyHoldCapProductTransferR2, StudyHoldCapProductTransferBoundOff, StudyHoldCapProductRepeat,
-		StudyHoldCapProductSplitR1, StudyHoldCapProductSplitR2, StudyHoldCapProductSplitR3,
+		StudyHoldCapProductSplitR1, StudyHoldCapProductSplitR2, StudyHoldCapProductSplitR3, StudyHoldCapProductSplitR4,
 	} {
 		It(id+" is registered exactly like the first run but for its ID", func() {
 			first, ok := LookupStudy(StudyHoldCapProductTransfer)
