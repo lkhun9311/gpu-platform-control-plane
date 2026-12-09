@@ -41,8 +41,11 @@ in one session:
   serve behind one Service (`internal/controller/inference_engine.go`), and one A10G holds one engine at the profile's
   0.90 memory share anyway.
   So every release, good or bad, removes the serving engine before its own starts.
-  The prober's records give, per release, the seconds from apply until the gateway first served it again
-  (`unservedFromApplyS`) and the longest unserved stretch in each phase; they are reported, not judged.
+  The prober's records give, per release, the seconds from the first probe sent in its phase, which goes out just
+  before its apply, to the first probe sent that was answered (`unservedFromPhaseStartS`), and the longest unserved
+  stretch in each phase; they are reported, not judged.
+  Both ends are probe send times, so the figure is an estimate of the outage, not a measurement from the apply to an
+  answer; a release that was never answered reports `answered: false`, and its figure is then only a lower bound.
   The stub CI's never-Ready case kept the old Pod answering only because the stub is rendered with a rolling update;
   that does not carry over to a vLLM engine.
 - **A rollback controller or GitOps rollback.** The restore is the runner's `kubectl replace` of a saved spec, as in
@@ -160,7 +163,8 @@ The fake's start-up, crash and prefill times are configuration; nothing about vL
 | corrupt (`CORRUPT_LKG=1`, saved spec rewritten to the 7B) | `pass` under `--expect corrupted-lkg`; the same evidence scores `fail` under `--expect rehearsal`, on its three restores | every restore applied, became Ready and failed on TTFT alone |
 
 The normal run's prober, which in the paid run is the number to read: a release was unserved for 42 s (healthy),
-51 s (ttft-regression) and 134 s (never-ready, the 120 s wait plus the restore) from its apply.
+51 s (ttft-regression) and 134 s (never-ready, the 120 s wait plus the restore), from the first probe of its phase to
+the first probe answered.
 On the card each engine start downloads its weights, so the predicted figures are minutes, and for never-ready at least
 the 900 s wait.
 

@@ -80,15 +80,28 @@ spec_doc() {
        spec}'
 }
 
+# tooling_drift prints why the files the run reads are not the commit prepare recorded, and nothing when they are.
+# The run holds the card for hours after prepare, and the scorer it calls at the end is read from the working tree then,
+# so a checkout or an edit made meanwhile would decide the paid result under a commit it did not come from.
+tooling_drift() {
+  local head dirty
+  head="$(git -C "$REPO" rev-parse HEAD 2>&1)" || { echo "git rev-parse: $head"; return; }
+  [[ "$head" == "$(cat "$OUT/tooling-commit.txt" 2>/dev/null)" ]] ||
+    { echo "HEAD is $head, not the commit prepare recorded ($(cat "$OUT/tooling-commit.txt" 2>/dev/null))"; return; }
+  dirty="$(git -C "$REPO" status --porcelain -- hack/eks-serve/release-study hack/serving-release 2>&1)" ||
+    { echo "git status: $dirty"; return; }
+  [[ -z "$dirty" ]] || echo "the study's files differ from $head, so that commit is not what would run: $(tr '\n' ' ' <<<"$dirty")"
+}
+
 prepare() {
   [[ -z "$(find "$OUT" -mindepth 1 -maxdepth 1 ! -name run.log -print -quit)" ]] || stop "$OUT already holds an earlier attempt's files"
   log "prepare on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
   git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
   # The commit recorded is the tooling only when nothing the run reads differs from it; a rehearsal records the count.
-  local dirty
-  dirty="$(git -C "$REPO" status --porcelain -- hack/eks-serve/release-study hack/serving-release 2>&1)" || stop "git status: $dirty"
-  if [[ -n "$dirty" && "$REHEARSAL" != 1 ]]; then
-    stop "the study's files differ from $(cat "$OUT/tooling-commit.txt"), so that commit is not what would run: $(tr '\n' ' ' <<<"$dirty")"
+  local why
+  if [[ "$REHEARSAL" != 1 ]]; then
+    why="$(tooling_drift)"
+    [[ -z "$why" ]] || stop "$why"
   fi
   printf '%s\n' "$RELEASE_CARDS" >"$OUT/cards.txt"
   (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) >>"$OUT/run.log" 2>&1 || stop "the releases or the prompt do not match SHA256SUMS"
@@ -369,7 +382,11 @@ stop_probe() {
 run() {
   [[ -f "$OUT/prepared" && ! -e "$OUT/v1" ]] || stop "run needs a prepared $OUT with no earlier run in it"
   : "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
-  local budget ceiling bound lkg_model c
+  local budget ceiling bound lkg_model c why
+  if [[ "$REHEARSAL" != 1 ]]; then
+    why="$(tooling_drift)"
+    [[ -z "$why" ]] || stop "$why; nothing was released"
+  fi
   budget="$(release_budget)"
   (($(date +%s) + budget + TEARDOWN_RESERVE <= STUDY_DEADLINE)) ||
     stop "the run's ${budget} s and the ${TEARDOWN_RESERVE} s reserve do not fit before the deadline $(date -u -d "@$STUDY_DEADLINE" +%H:%M:%SZ)"
@@ -444,6 +461,11 @@ run() {
     '{v1: $v1, ttftBoundMs: $bound, node: $node, corruptLastKnownGood: $corrupt, cards: $cards, nodesStart: $ns, nodesEnd: $ne,
       probeSha256: $probe, candidates: .}' >"$OUT/evidence-summary.json" ||
     stop "write the summary"
+  # The evidence is kept either way; only the verdict waits for the scorer of the recorded commit.
+  if [[ "$REHEARSAL" != 1 ]]; then
+    why="$(tooling_drift)"
+    [[ -z "$why" ]] || stop "$why; evidence-summary.json is kept, to be scored from a clean checkout of $(cat "$OUT/tooling-commit.txt")"
+  fi
   local expect=gpu judgement status
   [[ "$REHEARSAL" == 1 ]] && expect=rehearsal
   [[ "${CORRUPT_LKG:-0}" == 1 ]] && expect=corrupted-lkg
