@@ -61,6 +61,35 @@ def histogram_bound(d, q):
     return None
 
 
+def p99_tail(ttft, qualifies):
+    """The rows that set a nearest-rank p99, and how many of them can qualify.
+
+    Nearest rank takes the k-th of n sorted values, so n - k + 1 rows sit at or above it.
+    Rows tied at the boundary make which of them are "the" tail a choice the evidence does not make.
+    So the qualifying count is returned as the smallest and largest it can be over every such choice.
+    A failed request counts as infinitely slow (study.ttft_ms), so failures tie with one another at the top.
+    """
+    n = len(ttft)
+    k = max(1, math.ceil(0.99 * n))
+    p99 = study.nearest_rank(list(ttft.values()), 0.99)
+    size = n - k + 1
+    above = sorted((i for i, v in ttft.items() if v > p99), key=lambda i: -ttft[i])
+    tied = sorted(i for i, v in ttft.items() if v == p99)
+    need = size - len(above)
+    sure = sum(1 for i in above if qualifies(i))
+    tied_yes = sum(1 for i in tied if qualifies(i))
+    tied_no = len(tied) - tied_yes
+    return {
+        "p99": p99,
+        "rank": k,
+        "size": size,
+        "above": above,
+        "tied": tied,
+        "qualify_min": sure + max(0, need - tied_no),
+        "qualify_max": sure + min(need, tied_yes),
+    }
+
+
 def cell(study_dir, block, arm):
     d = os.path.join(study_dir, "cells", f"{block}-{arm}")
     rows = study.read_jsonl(os.path.join(d, "raw.jsonl"))
@@ -77,17 +106,17 @@ def cell(study_dir, block, arm):
         hits += study.total(after, study.HITS) - study.total(before, study.HITS)
         queries += study.total(after, study.QUERIES) - study.total(before, study.QUERIES)
     ttft = {r["index"]: study.ttft_ms(r) for r in rows}
-    p99 = study.nearest_rank(list(ttft.values()), 0.99)
-    tail = [i for i, v in ttft.items() if v >= p99]
     offsets = {r["index"]: r["scheduledOffsetMs"] / 1000 for r in rows}
+    backends = {r["index"]: r.get("routedBackend", "?") for r in rows}
+    tail = p99_tail(ttft, lambda i: i in first and offsets[i] < COLD_WINDOW_S)
     span_s = (max(offsets.values()) - min(offsets.values())) or 1.0
     return {
         "H": hits / queries if queries > 0 else float("nan"),
         "p50": study.nearest_rank(list(ttft.values()), 0.50),
-        "p99": p99,
+        "p99": tail["p99"],
         "warm_p99": study.nearest_rank([v for i, v in ttft.items() if i not in first], 0.99),
-        "cold_early_tail": sum(1 for i in tail if i in first and offsets[i] < COLD_WINDOW_S),
-        "tail": len(tail),
+        "tail": tail,
+        "rows": {i: (ttft[i], backends[i], offsets[i], i in first) for i in tail["above"] + tail["tied"]},
         "goodput": sum(1 for v in ttft.values() if v <= GOODPUT_TTFT_MS) / span_s,
         "n": len(rows),
         "gw_p50": histogram_bound(d, 0.50),
@@ -157,11 +186,23 @@ def main(argv):
         judge("P1 hit ratio", b, pa["H"] - lq["H"] >= H_GAIN_MIN, f"H {pa['H']:.4f} against {lq['H']:.4f}")
         judge("P2 p99 without compulsory misses", b, pa["warm_p99"] < lq["warm_p99"], f"{pa['warm_p99']:.1f} against {lq['warm_p99']:.1f} ms")
         if b == "shared-942":
-            ok = all(c["cold_early_tail"] >= COLD_TAIL_MIN for c in (pa, lq))
-            judge("P3 tail set by cold misses", b, ok, f"PrefixAffinity {pa['cold_early_tail']} of {pa['tail']}, LeastQueue {lq['cold_early_tail']} of {lq['tail']}")
+            # A tie at the boundary can leave the count of qualifying rows undecided.
+            # That is a refusal, not a PASS or a FAIL, because which rows form the five is not in the evidence.
+            undecided = [a for a, c in (("PrefixAffinity", pa), ("LeastQueue", lq))
+                         if c["tail"]["qualify_min"] < COLD_TAIL_MIN <= c["tail"]["qualify_max"]]
+            if undecided:
+                missing.append(f"P3 {b}: a tie at the p99 boundary leaves {', '.join(undecided)} undecided")
+            else:
+                ok = all(c["tail"]["qualify_min"] >= COLD_TAIL_MIN for c in (pa, lq))
+                judge("P3 tail set by cold misses", b, ok,
+                      f"PrefixAffinity {pa['tail']['qualify_min']} of {pa['tail']['size']}, LeastQueue {lq['tail']['qualify_min']} of {lq['tail']['size']}")
         judge("P4 goodput", b, pa["goodput"] >= lq["goodput"], f"{pa['goodput']:.3f} against {lq['goodput']:.3f} requests/s within {GOODPUT_TTFT_MS:.0f} ms")
         # P5 is the claim run 2 failed; it is printed as an outcome and does not decide the verdict, as registered.
-        lines.append(f"P5 full p99 (reported, predicted unreliable) {b}: {'lower' if pa['p99'] < lq['p99'] else 'not lower'}  {pa['p99']:.1f} against {lq['p99']:.1f} ms")
+        # When the same requests set both arms' p99, the gap is one request measured twice, so no direction is printed.
+        # On 2026-12-08 shared-942 printed "not lower" for 22.4 ms between two measurements of index 6.
+        same = set(pa["tail"]["above"] + pa["tail"]["tied"]) == set(lq["tail"]["above"] + lq["tail"]["tied"])
+        outcome = "same requests in both arms, not comparable" if same else ("lower" if pa["p99"] < lq["p99"] else "not lower")
+        lines.append(f"P5 full p99 (reported, predicted unreliable) {b}: {outcome}  {pa['p99']:.1f} against {lq['p99']:.1f} ms")
     if missing:
         print("verdict: incomplete, " + "; ".join(missing))
     elif all(verdicts):
@@ -176,6 +217,14 @@ def main(argv):
     for (b, a), c in sorted(cells.items()):
         gw = "not scraped" if c["gw_p50"] is None else f"{c['gw_p50']:g}, {c['gw_p99']:g}"
         print(f"{a} | {b} | {c['n']} | {c['H']:.4f} | {c['p50']:.1f} | {c['p99']:.1f} | {c['warm_p99']:.1f} | {c['goodput']:.3f} | {gw}")
+    # The rows behind each p99, so a reader can see when two arms' tails are the same requests.
+    print("tail | arm | block | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first")
+    for (b, a), c in sorted(cells.items()):
+        t = c["tail"]
+        rows = "; ".join(
+            f"{i} {c['rows'][i][0]:.1f} {c['rows'][i][1]} {c['rows'][i][2]:.2f} {'yes' if c['rows'][i][3] else 'no'}"
+            for i in t["above"] + t["tied"])
+        print(f"tail | {a} | {b} | {t['rank']} of {c['n']} | {len(t['above'])}, {len(t['tied'])} | {rows}")
     return 2 if missing else 0
 
 
