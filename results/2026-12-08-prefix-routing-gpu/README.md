@@ -1,4 +1,4 @@
-# Prefix-aware routing on two A10Gs: higher cache hit ratio and a shorter tail for repeat requests; the full p99 fell in one block and could not be compared in the other
+# Prefix-aware routing on two A10Gs: higher cache hit ratio and a shorter tail for repeat requests; the full p99 fell in one block and showed no policy difference in the other
 
 ## What was asked
 
@@ -47,13 +47,13 @@ Open WebUI, unmodified, passed 23 of 23 checks through the gateway against these
 - **The gain is in the cache, the median and the tail of repeat requests.** Under `PrefixAffinity` the engines served about 82% of prompt tokens from cache against 53% to 56%.
   The median TTFT fell from 138 to 202 ms to about 81 ms.
   The p99 of requests that were not the first of their prefix group fell by 44% to 63%.
-- **In `shared-942` the full p99 cannot separate the two policies.** With 482 requests the nearest-rank p99 is the 478th, so five requests sit at or above it.
-  They are the same five in both arms, indexes 13, 17, 12, 16 and 6: compulsory misses scheduled 3.9 to 12.1 s into the trace, each sent to the same replica by both policies.
+- **In `shared-942` the full p99 does not establish a difference between the policies.** With 482 requests the nearest-rank p99 is the 478th, so five requests sit at or above it.
+  They are the same five in both arms, indexes 13, 17, 12, 16 and 6: compulsory misses scheduled 3.9s to 12.1s into the trace, each sent to the same replica by both policies.
   The p99 is index 6 in both arms, so 3,165.0 against 3,142.6 ms is one request measured twice.
-  The trace sends 20 requests in its first 15 s, 19 of them the first of their group, and all 19 went to the same replica under both policies, because a request with no cached prefix falls back to the shorter queue.
+  The trace sends 20 requests in its first 15s, 19 of them the first of their group, and all 19 went to the same replica under both policies, because a request with no cached prefix falls back to the shorter queue.
   Across the three runs of this block the gap has changed sign: +9.8 ms on 2026-10-28, −3.0 ms on 2026-12-06 and +22.4 ms here.
   These rows neither show nor refute a shorter full p99, which is why P5 was registered as unreliable for this block.
-  Leaving out the first 15 s gives 1,490.5 against 2,132.1 ms; that cut was chosen after seeing these rows, so it is exploratory and not a result.
+  Leaving out the first 15s gives 1,490.5 against 2,132.1 ms; that cut was chosen after seeing these rows, so it is exploratory and not a result.
 - **In `shared-941` the full p99 fell, from 2,058.5 to 1,384.4 ms**, and the slowest requests differ between the arms, so the comparison is a real one; it is one run.
 - **Goodput did not pay for it.** Requests with a TTFT of at most 2,000 ms per second of trace were 1% to 2% more, not fewer.
   This is goodput at a fixed offered load; no saturation throughput was measured.
