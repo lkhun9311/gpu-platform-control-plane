@@ -1,0 +1,212 @@
+"""The rollback study's open-loop canary client: Poisson arrivals, one connection per request, every request graded.
+
+    python3 openloop.py --url http://engine:8000 --model qwen --rate 2 --seconds 60 --out requests.jsonl
+
+A request's send time is its scheduled time, and nothing waits for an earlier request to finish before the next one is
+sent, so a slow or absent server cannot slow the offered load down.
+Each request gets its own connection, so a refused connect or a reset is the request's own outcome and never a pooled
+connection's.
+Every request ends in exactly one outcome, the causes E2 counts:
+  complete              HTTP 200 and the stream ended with [DONE];
+  refused               the connect was refused;
+  connect_error         the connect failed some other way (no route, reset during connect);
+  reset_before_headers  the connection closed or reset before a status line;
+  http_status           a status other than 200;
+  timeout_no_first_byte the total timeout passed before the first data chunk;
+  interrupted           at least one data chunk, then the stream ended without [DONE];
+  timeout_mid_stream    at least one data chunk, then the total timeout passed;
+  empty_stream          HTTP 200 and the stream ended with no data chunk and no [DONE].
+"correct" is true only for a complete stream whose text holds the prompt's code (canary.is_correct).
+"""
+
+import argparse
+import http.client
+import json
+import random
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+
+import canary
+
+TIMEOUT_S = 30.0
+MAX_TOKENS = 16
+
+
+def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_TOKENS,
+                      timeout_s: float = TIMEOUT_S) -> dict:
+    """Sends one streamed completion and returns what happened, with wall-clock times."""
+    u = urllib.parse.urlsplit(url)
+    deadline = time.monotonic() + timeout_s
+    rec = {"sent": time.time(), "first_byte": None, "end": None, "status": None, "done": False, "text": "",
+           "outcome": None, "served_by": None, "error": None}
+    body = json.dumps({"model": model, "prompt": prompt, "max_tokens": max_tokens, "temperature": 0,
+                       "stream": True}).encode()
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout_s)
+    chunks = 0
+    try:
+        try:
+            conn.connect()
+        except ConnectionRefusedError as e:
+            rec.update(outcome="refused", error=str(e))
+            return rec
+        except (TimeoutError, socket.timeout) as e:
+            rec.update(outcome="timeout_no_first_byte", error=f"connect: {e}")
+            return rec
+        except OSError as e:
+            rec.update(outcome="connect_error", error=str(e))
+            return rec
+        try:
+            conn.request("POST", "/v1/completions", body=body, headers={"Content-Type": "application/json"})
+            conn.sock.settimeout(max(0.001, deadline - time.monotonic()))
+            resp = conn.getresponse()
+        except (TimeoutError, socket.timeout) as e:
+            rec.update(outcome="timeout_no_first_byte", error=str(e))
+            return rec
+        except (http.client.RemoteDisconnected, ConnectionError, http.client.BadStatusLine) as e:
+            rec.update(outcome="reset_before_headers", error=f"{type(e).__name__}: {e}")
+            return rec
+        rec["status"] = resp.status
+        rec["served_by"] = resp.getheader("X-Served-By")
+        if resp.status != 200:
+            rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"), end=time.time())
+            return rec
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("total timeout")
+            conn.sock.settimeout(remaining)
+            line = resp.readline()
+            if not line:
+                break
+            line = line.strip()
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if rec["first_byte"] is None:
+                rec["first_byte"] = time.time()
+            if data == b"[DONE]":
+                rec["done"] = True
+                break
+            chunks += 1
+            try:
+                for choice in json.loads(data).get("choices") or []:
+                    rec["text"] += choice.get("text") or ""
+            except ValueError:
+                rec["error"] = "unparsable chunk"
+        rec["end"] = time.time()
+        if rec["done"]:
+            rec["outcome"] = "complete"
+        elif chunks:
+            rec["outcome"] = "interrupted"
+        else:
+            rec["outcome"] = "empty_stream"
+        return rec
+    except (TimeoutError, socket.timeout) as e:
+        rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
+        return rec
+    except (ConnectionError, http.client.IncompleteRead, OSError) as e:
+        rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
+        return rec
+    finally:
+        if rec["end"] is None:
+            rec["end"] = time.time()
+        conn.close()
+
+
+def schedule(rate: float, seed: int, seconds: float) -> list[float]:
+    """Poisson arrival offsets in seconds from the start, a pure function of its arguments."""
+    rng = random.Random(seed)
+    out, t = [], 0.0
+    while True:
+        t += rng.expovariate(rate)
+        if t >= seconds:
+            return out
+        out.append(t)
+
+
+class OpenLoop:
+    """Sends the scheduled requests from a start time until stop() and calls on_record for each finished one.
+
+    Records are written to out as JSON lines in the order they finish, with a lock, so a reader never sees half a line.
+    late_ids is a test hook: those request ids are sent late_by seconds after their scheduled time, so a rehearsal can
+    show that a client which fell behind is refused by the scorer.
+    """
+
+    def __init__(self, url, model, rate, seed, out, timeout_s=TIMEOUT_S, max_tokens=MAX_TOKENS, on_record=None,
+                 late_ids=(), late_by=0.0, horizon_s=7200.0):
+        self.url, self.model, self.timeout_s, self.max_tokens = url, model, timeout_s, max_tokens
+        self.offsets = schedule(rate, seed, horizon_s)
+        self.prompts = canary.prompts()
+        self.out = out
+        self.on_record = on_record
+        self.late_ids, self.late_by = set(late_ids), late_by
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.threads: list[threading.Thread] = []
+        self.count = 0
+        self.t0 = None
+
+    def _one(self, rid, scheduled):
+        prompt, code = self.prompts[rid % len(self.prompts)]
+        rec = stream_completion(self.url, self.model, prompt, self.max_tokens, self.timeout_s)
+        rec.update(id=rid, scheduled=scheduled, code=code,
+                   correct=rec["outcome"] == "complete" and canary.is_correct(rec["text"], code))
+        with self.lock:
+            self.out.write(json.dumps(rec) + "\n")
+            self.out.flush()
+            self.count += 1
+        if self.on_record:
+            self.on_record(rec)
+
+    def run(self, t0=None):
+        """Sends requests until stop(); blocks, so call it from a thread of its own."""
+        self.t0 = time.time() if t0 is None else t0
+        for rid, off in enumerate(self.offsets):
+            scheduled = self.t0 + off
+            if rid in self.late_ids:
+                scheduled_send = scheduled + self.late_by
+            else:
+                scheduled_send = scheduled
+            while not self.stopping.is_set():
+                wait = scheduled_send - time.time()
+                if wait <= 0:
+                    break
+                self.stopping.wait(min(wait, 0.5))
+            if self.stopping.is_set():
+                return
+            th = threading.Thread(target=self._one, args=(rid, scheduled), daemon=True)
+            th.start()
+            self.threads.append(th)
+
+    def stop(self):
+        """Stops scheduling and waits for every request already sent, each bounded by its own timeout."""
+        self.stopping.set()
+        for th in self.threads:
+            th.join(self.timeout_s + 5)
+        return sum(th.is_alive() for th in self.threads)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--url", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--rate", type=float, default=2.0)
+    ap.add_argument("--seed", type=int, default=canary.SEED)
+    ap.add_argument("--seconds", type=float, required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    with open(a.out, "w") as f:
+        loop = OpenLoop(a.url, a.model, a.rate, a.seed, f)
+        th = threading.Thread(target=loop.run, daemon=True)
+        th.start()
+        time.sleep(a.seconds)
+        stuck = loop.stop()
+    print(f"{loop.count} requests, {stuck} still open", file=sys.stderr)
+    return 1 if stuck else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
