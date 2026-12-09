@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -215,9 +216,7 @@ func TestOldPoliciesIgnorePendingPrefill(t *testing.T) {
 	for _, policy := range []string{platformv1.RoutingPolicyLeastQueue, platformv1.RoutingPolicyPrefixAffinity} {
 		run := func(skew map[string]int) []string {
 			r := newRouter(DefaultRoutingConfig())
-			for k, v := range skew {
-				r.pending[k] = v
-			}
+			maps.Copy(r.pending, skew)
 			rng := rand.New(rand.NewPCG(7, 7))
 			var held []routingDecision
 			var went []string
@@ -392,7 +391,7 @@ func TestPendingPrefillNeverLeaksOrGoesNegative(t *testing.T) {
 					if !q.ended && to.Name != q.on {
 						q.on = to.Name
 						if !q.content {
-							q.holds = r.uncached(r.index.matched(routeKey(to), q.chain), routingText{text: q.prompt}, q.input)
+							q.holds = uncached(r.index.matched(routeKey(to), q.chain), routingText{text: q.prompt}.chunkCredits(r.cfg.ChunkChars, len(q.chain)), q.input)
 						}
 					}
 					q.d.move(to)
@@ -505,6 +504,33 @@ func TestRoutingTextCountsInputWithinAPrefix(t *testing.T) {
 	} {
 		if got := text.inputWithin(tc.n); got != tc.want {
 			t.Errorf("inputWithin(%d) = %d, want %d", tc.n, got, tc.want)
+		}
+	}
+}
+
+// The credit table taken before the lock gives, for every held chunk count, what inputWithin gives at that chunk's end.
+// The chunk sizes are chosen so roles and separators straddle chunk ends, where a one-pass walk can miscount.
+// Mutation that turns this red: count a framing range straddling a chunk end whole, or not at all.
+func TestChunkCreditsMatchInputWithin(t *testing.T) {
+	bodies := []string{
+		`{"messages":[{"role":"system","content":"ab"},{"role":"user","content":"cde"}]}`,
+		string(chatBody(256, strings.Repeat("n", 512))),
+		`{"messages":[{"role":"user","content":"` + strings.Repeat("x", 1000) + `"}]}`,
+		`{"messages":[]}`,
+	}
+	for _, body := range bodies {
+		text := routingPromptText([]byte(body))
+		for _, chunk := range []int{1, 3, 5, 7, 64, 256} {
+			chunks := len(text.text) / chunk
+			credits := text.chunkCredits(chunk, chunks)
+			if len(credits) != chunks+1 {
+				t.Fatalf("chunk %d: %d credits for %d chunks", chunk, len(credits), chunks)
+			}
+			for k := 0; k <= chunks; k++ {
+				if want := text.inputWithin(k*chunk) / 4; credits[k] != want {
+					t.Fatalf("chunk %d, %d held: credit %d, want %d (body %.40q)", chunk, k, credits[k], want, body)
+				}
+			}
 		}
 	}
 }

@@ -193,11 +193,16 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, inpu
 	prompt func() routingText) ([]*BackendRef, routingDecision) {
 	dec := routingDecision{policy: policy}
 	var chain []uint64
-	var text routingText
+	var credits []int
 	if policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill {
 		// Hashed before the lock: it is the only per-request cost that grows with the prompt.
-		text = prompt()
+		text := prompt()
 		chain = prefixChain(tenant, model, text.text, r.cfg.ChunkChars, r.cfg.MaxChunks)
+		// The credits are taken here too, so pricing a backend under the lock is a lookup, and the prompt itself is not
+		// kept alive by the retry closure while the response streams.
+		if policy == platformv1.RoutingPolicyPendingPrefill {
+			credits = text.chunkCredits(r.cfg.ChunkChars, len(chain))
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -217,7 +222,7 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, inpu
 		r.recordPrefix(targets[pick], chain)
 	case platformv1.RoutingPolicyPendingPrefill:
 		// Charged before recording, because the charge is what the chosen engine does not yet hold.
-		pick, dec.reason, dec.matched, charge = r.pendingPick(targets, model, chain, text, input)
+		pick, dec.reason, dec.matched, charge = r.pendingPick(targets, model, chain, credits, input)
 		dec.total = len(chain)
 		r.recordPrefix(targets[pick], chain)
 	}
@@ -268,7 +273,7 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, inpu
 		// Zero is a real charge for a fully held prompt, so first content, not the amount, decides whether one is due.
 		charged = 0
 		if policy == platformv1.RoutingPolicyPendingPrefill && !prefilled {
-			charged = r.uncached(r.index.matched(routeKey(serving), chain), text, input)
+			charged = uncached(r.index.matched(routeKey(serving), chain), credits, input)
 			// Recorded after pricing, as route records the first choice: the fallback is now computing the prompt, and
 			// an index that never learns it would price the next request of the group there as cold.
 			// PrefixAffinity does not record a fallback, and its decisions stay as they were measured.
@@ -371,11 +376,6 @@ func (r *router) recordPrefix(b *BackendRef, chain []uint64) {
 	r.index.evictions = 0
 }
 
-// chunkTokens is n whole chunks in estimated tokens, at the gateway's four characters a token.
-func (r *router) chunkTokens(n int) int {
-	return n * r.cfg.ChunkChars / 4
-}
-
 // addPending moves backend's pending prefill by n tokens and publishes it; the caller holds the lock.
 //
 // A zero move touches nothing, so a policy that never charges never creates the series.
@@ -407,8 +407,9 @@ func (r *router) minPending(targets []*BackendRef) int {
 // make a new suffix look free.
 // The credit is floored to whole tokens, so it errs toward charging; the floor at zero only guards an input estimate
 // that left out content the chain hashed, which RequestMeta.EstInputTokens never does.
-func (r *router) uncached(held int, text routingText, input int) int {
-	return max(0, input-text.inputWithin(held*r.cfg.ChunkChars)/4)
+// credits[k] is the credit for k held chunks, from routingText.chunkCredits.
+func uncached(held int, credits []int, input int) int {
+	return max(0, input-credits[held])
 }
 
 // pendingPick is PendingPrefill's choice: the backend where this request's prefill would finish soonest by the
@@ -435,7 +436,7 @@ func (r *router) uncached(held int, text routingText, input int) int {
 // The reason says how the pick relates to the index: no backend held any of the prompt, the pick held the longest
 // match, or another backend held a longer one and the pick's lighter load outweighed it.
 // Both sides of every comparison are the gateway's characters-over-four estimate, so its bias is the same on each.
-func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64, text routingText,
+func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64, credits []int,
 	input int) (int, string, int, int) {
 	held := make([]int, len(targets))
 	own := make([]int, len(targets))
@@ -443,7 +444,7 @@ func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64
 	bestN := 0
 	for i, t := range targets {
 		held[i] = r.index.matched(routeKey(t), chain)
-		own[i] = r.uncached(held[i], text, input)
+		own[i] = uncached(held[i], credits, input)
 		cost[i] = r.pending[routeKey(t)] + own[i]
 		bestN = max(bestN, held[i])
 	}
@@ -528,6 +529,27 @@ func (t routingText) inputWithin(n int) int {
 		in -= min(f[1], n) - f[0]
 	}
 	return in
+}
+
+// chunkCredits is the input credit, in estimated tokens, for each count of held whole chunks from 0 to chunks.
+// It walks the framing once, so the whole table costs one pass over the prompt rather than one per backend priced.
+func (t routingText) chunkCredits(chunkChars, chunks int) []int {
+	credits := make([]int, chunks+1)
+	f, framed := 0, 0
+	for k := 1; k <= chunks; k++ {
+		n := min(k*chunkChars, len(t.text))
+		// framed counts the framing bytes before n; a range straddling n counts only its part before n.
+		for f < len(t.framing) && t.framing[f][1] <= n {
+			framed += t.framing[f][1] - t.framing[f][0]
+			f++
+		}
+		partial := 0
+		if f < len(t.framing) && t.framing[f][0] < n {
+			partial = n - t.framing[f][0]
+		}
+		credits[k] = (n - framed - partial) / 4
+	}
+	return credits
 }
 
 // routingPromptText builds the routing prompt as routingPrompt describes, and records where its framing lies.

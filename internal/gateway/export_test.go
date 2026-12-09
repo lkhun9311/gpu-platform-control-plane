@@ -47,7 +47,7 @@ func (x *ReplayRouter) Record(backend string, c ReplayChain) { x.r.index.record(
 
 // Charge is PendingPrefill's charge for a request of input estimated tokens and chain c placed on backend.
 func (x *ReplayRouter) Charge(backend string, c ReplayChain, input int) int {
-	return x.r.uncached(x.Held(backend, c), c.text, input)
+	return uncached(x.Held(backend, c), c.text.chunkCredits(x.r.cfg.ChunkChars, len(c.chain)), input)
 }
 
 // Choices is every backend policy could choose for c on the given load, with its reason and longest match.
@@ -76,7 +76,7 @@ func (x *ReplayRouter) Choices(policy string, c ReplayChain, input int, outstand
 			case platformv1.RoutingPolicyPrefixAffinity:
 				pick, reason, bestN = r.prefixPick(refs, "m", c.chain)
 			case platformv1.RoutingPolicyPendingPrefill:
-				pick, reason, bestN, _ = r.pendingPick(refs, "m", c.chain, c.text, input)
+				pick, reason, bestN, _ = r.pendingPick(refs, "m", c.chain, c.text.chunkCredits(r.cfg.ChunkChars, len(c.chain)), input)
 			default:
 				panic("no replay for policy " + policy)
 			}
