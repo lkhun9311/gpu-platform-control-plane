@@ -791,6 +791,28 @@ var _ = Describe("InferenceDeployment Controller", func() {
 			Expect(dep.Spec.Template.Spec.Containers[0].Args).To(ContainElement("--model-path"))
 		})
 
+		// The surge is written onto the Deployment the apiserver stores, and going back to Recreate clears its bounds, which the apiserver refuses alongside Recreate.
+		// Mutation that turns this red: render Recreate unconditionally, or keep RollingUpdate's bounds under Recreate.
+		It("renders engine.rollout Surge as a one-engine surge, and Recreate again once it is removed", func() {
+			o := newEngineInfD(platformv1.AdmissionModeOff)
+			o.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+			r := reconciler()
+			reconcileOK(r)
+			s := getDep().Spec.Strategy
+			Expect(s.Type).To(Equal(appsv1.RollingUpdateDeploymentStrategyType))
+			Expect(s.RollingUpdate).NotTo(BeNil())
+			Expect(s.RollingUpdate.MaxSurge.String()).To(Equal("1"))
+			Expect(s.RollingUpdate.MaxUnavailable.String()).To(Equal("0"))
+			infd := mustGet(ctx, key)
+			infd.Spec.Engine.Rollout = ""
+			Expect(k8sClient.Update(ctx, infd)).To(Succeed())
+			reconcileOK(r)
+			s = getDep().Spec.Strategy
+			Expect(s.Type).To(Equal(appsv1.RecreateDeploymentStrategyType))
+			Expect(s.RollingUpdate).To(BeNil())
+		})
+
 		It("reports HoldCap only after the capped rollout completes, and Off once it is turned off", func() {
 			Expect(k8sClient.Create(ctx, newEngineInfD(platformv1.AdmissionModeHoldCap))).To(Succeed())
 			r := reconciler()
