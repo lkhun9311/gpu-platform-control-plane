@@ -42,8 +42,9 @@ The figures below are re-derived from the per-cell `round*-s*-*-c*.json` files, 
 Triton 26.10 bundles its own build of vLLM: its engine logs `v0.31.0+88641915.dev` ([`round1-triton.log:20`](../../hack/prefix-route/2026-12-09-gpu-case-triton/gpu-case/triton/round1-triton.log)), where the vLLM image logs `version 0.31.0`.
 At concurrency 1, 1,158 of 1,200 generated texts were identical.
 The 42 that differ are the same 7 prompts (indexes 8, 57, 82, 113, 160, 186 and 194) in every one of the six sweeps, and each engine gave the same text for every prompt in all six.
-At concurrency 4 and 16, 9 and 8 prompts differ in every sweep, and they are not the same prompts as at concurrency 1, so how requests are batched changes which outputs diverge.
-The difference is deterministic, not sampling noise.
+At concurrency 4 and 16, 9 and 8 prompt positions differ in every sweep, not the same set as at concurrency 1.
+There the engines are not fully repeatable either: at concurrency 16 Triton gave two different texts for prompt 8 across the six sweeps, while every other prompt, and every vLLM prompt at every concurrency, gave one text.
+So the mismatches recur at the same positions and are not sampling noise, but this run does not say why the set changes with concurrency.
 The build difference is a possible cause; so is a different tokenization of the prompt, which the client could not check against Triton (above), and this run isolates neither.
 It also means the 1.8% is the cost of the whole Triton container, frontend, backend and build together, not of the Triton frontend alone.
 
