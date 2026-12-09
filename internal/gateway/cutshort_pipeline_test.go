@@ -179,6 +179,12 @@ var _ = Describe("a response cut short", func() {
 		Entry("a comment quoting [DONE] does not end the stream: one error event", ": data: [DONE]\n\n", nil, ": data: [DONE]\n\n"+errorEvent(cutShortUpstream)),
 		// Mutation that turns this red: treat any event with a [DONE] data line as the end.
 		Entry("an event whose data is more than [DONE] does not end the stream", "data: x\ndata: [DONE]\n\n", nil, "data: x\ndata: [DONE]\n\n"+errorEvent(cutShortUpstream)),
+		// Mutation that turns these red: count a leading byte order mark as part of the first line.
+		Entry("cut after [DONE] behind a byte order mark: no error", "\xef\xbb\xbfdata: [DONE]\n\n", nil, "\xef\xbb\xbfdata: [DONE]\n\n"),
+		Entry("cut right after a byte order mark: one error event", "\xef\xbb\xbf", nil, "\xef\xbb\xbf"+errorEvent(cutShortUpstream)),
+		// Mutation that turns this red: ignore Cache-Control.
+		Entry("an upstream that forbids transformation: nothing added", "data: {}\n\n",
+			map[string][]string{"Cache-Control": {"no-cache", "No-Transform"}}, "data: {}\n\n"),
 		// Mutation that turns this red: read only the first Content-Encoding value.
 		// The bytes end in a blank line, so only the encoding check, not the event boundary, keeps the event out.
 		Entry("a compressed stream, even behind an identity value: nothing added", "\x1f\x8b\x08\x00\n\n",

@@ -118,7 +118,14 @@ type eventTailWriter struct {
 	dataDone  bool
 	// done records that a complete [DONE] event reached the client.
 	done bool
+	// started is set once the stream is past its optional leading byte order mark, and bomLen counts the mark's
+	// bytes seen so far, which can span writes.
+	started bool
+	bomLen  int
 }
+
+// utf8BOM is the byte order mark an event stream may begin with, which clients discard.
+const utf8BOM = "\xef\xbb\xbf"
 
 func (t *eventTailWriter) Write(b []byte) (int, error) {
 	n, err := t.ResponseWriter.Write(b)
@@ -136,6 +143,18 @@ func (t *eventTailWriter) Write(b []byte) (int, error) {
 
 // scan advances the framing by one byte; a line ends at CR, LF or CRLF, as the event-stream format allows.
 func (t *eventTailWriter) scan(c byte) {
+	if !t.started {
+		if c == utf8BOM[t.bomLen] {
+			t.bomLen++
+			t.started = t.bomLen == len(utf8BOM)
+			return
+		}
+		// What looked like the start of a mark was content after all, so its bytes join the first line.
+		t.started = true
+		for i := range t.bomLen {
+			t.scan(utf8BOM[i])
+		}
+	}
 	switch {
 	case c == '\n' && t.afterCR:
 		t.afterCR = false
@@ -208,7 +227,8 @@ func (t *eventTailWriter) onBoundary() bool {
 //     malformed, or even complete a [DONE] whose blank line was never sent;
 //   - not after a complete [DONE], because the answer had already ended at the event layer;
 //   - not into a compressed body, where plain bytes would corrupt it, or one with a Content-Length, which the event
-//     would exceed or, worse, fill exactly and so turn the abort into a clean end.
+//     would exceed or, worse, fill exactly and so turn the abort into a clean end;
+//   - not when the upstream sent Cache-Control: no-transform, which forbids an intermediary to change the body.
 //
 // A cut in the middle of an event is left to the abort, and the client's parser then meets a truncated event.
 // The status line counts as committed even before any body, because an engine can send the headers and stall in
@@ -226,6 +246,13 @@ func endEventStreamWithError(tw *eventTailWriter, rec *statusRecorder, cause str
 	h := rec.Header()
 	if h.Get("Content-Length") != "" {
 		return
+	}
+	for _, cc := range h.Values("Cache-Control") {
+		for d := range strings.SplitSeq(cc, ",") {
+			if strings.EqualFold(strings.TrimSpace(d), "no-transform") {
+				return
+			}
+		}
 	}
 	for _, ce := range h.Values("Content-Encoding") {
 		if ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {

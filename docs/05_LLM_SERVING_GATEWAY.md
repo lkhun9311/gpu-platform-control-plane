@@ -232,7 +232,8 @@ A response that had started and then ended before its upstream finished it is co
 Until issue #571 a cut stream was missing from `requests_total` altogether and recorded as a complete 200, because `ReverseProxy` reports a failed body copy only by panicking with `http.ErrAbortHandler`; the client still sees the connection abort.
 Before that abort, a server-sent event stream cut by its upstream or by the idle bound gets one last event, `data: {"error":{"code":"upstream_aborted"|"idle_timeout","message":...}}`, and no `[DONE]`.
 On 2026-12-06 such a cut reached the end-to-end client with no `[DONE]` and no error event, so a client that checks neither would take the truncated answer as whole ([results](../results/2026-12-06-e2e-control-plane/README.md)); whether a proxy in front of the gateway passes the abort on is up to the proxy, and the event does not depend on it.
-The event is not sent to a client that has gone, to a response that is not an event stream, or to a compressed one, where appended plain bytes would corrupt the body.
+The event is best effort and is sent only where it cannot change what the client already has: on an event boundary, before a complete `[DONE]`, to a client still connected, and to an uncompressed event stream with no `Content-Length` and no `Cache-Control: no-transform`.
+A cut in the middle of an event is left to the abort, so the absence of an error event is not proof that a stream completed; only `[DONE]` or a `finish_reason` is.
 
 ### Usage ledger
 
