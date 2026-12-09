@@ -1,6 +1,6 @@
 # Routing 2×2, PendingPrefill against PrefixAffinity at two engine step budgets: plan, registration and cost
 
-**Status, 2026-12-09: registered before any purchase; nothing has been bought.**
+**Status, 2026-12-10: registered on 2026-12-09 before any purchase, and run once the same day; the result is section 11.**
 Written on `feat/routing-2x2-study`, branched from `feat/pending-prefill-routing` at `2007acba` (which contains `dev` at `0fdd9cb3`).
 The registration in force is sections 2 to 7.
 Anything added after a run is appended as a dated section and does not change them.
@@ -248,3 +248,54 @@ What it does not show:
 - The identity read of Argo applications fails on kind (`the server doesn't have a resource type "applications"`), as in earlier rehearsals.
 
 The full evidence (76 MB, 208 files: rows, samples, engine logs and the harness binary) is kept outside the repository, as for the earlier routing rehearsals; the three files beside this page are what the claims above rest on.
+
+## 11. Result, 2026-12-09
+
+Run once, in `eks-session-20261209T165534Z`, from `main` at `6166607a`, which carries sections 2 to 7 as committed in `43e6ac40` at 09:43 UTC, before the session began at 16:55 UTC.
+The evidence is [`eks-session-20261209T165534Z/`](eks-session-20261209T165534Z/README.md), and the [results page](../../../results/2026-12-09-routing-2x2/README.md) summarises this section.
+Every figure below is printed by `score_routing.py` in `eks-session-20261209T165534Z/prefix-route-study/verdict.txt` (cited as `verdict.txt` with its line), unless another file is named.
+
+### What ran
+
+- Two g5.xlarge Spot instances, the registered type, at most $0.6379 an hour over every zone at purchase (`session.log` line 34); no Spot interruption (`gpu-case/spot-interruptions.txt`).
+- All eight cells, in the order of section 2.3, from 17:21:04 to 19:16:37 UTC (`prefix-route-study/run.log` lines 32 to 127).
+- Every validity line of section 5 passed in every cell, so the verdict is not "incomplete" (`verdict.txt` line 1).
+  That includes the KV capacity at 2048, which section 5 left unverified: "capacity bar: 393232 tokens within 5%" (line 17).
+- 482 rows in each `shared-942` cell and 483 in each `shared-945` cell (lines 19 to 26).
+  Every row succeeded by section 3's definition, which was re-derived from `raw.jsonl` apart from the scorer.
+- Every `PendingPrefill` row carried `X-Routing-Pending` and no `PrefixAffinity` row did (lines 19 to 26).
+
+### The hypotheses
+
+| hypothesis | outcome | figures |
+|---|---|---|
+| H1, tail identity, `shared-942` at 512 | different requests, **as predicted** (line 2) | `PendingPrefill` tail indexes 12, 6, 16, 7, 4; `PrefixAffinity` 15, 6, 12, 13, 7 (lines 33, 35) |
+| H2, primary, `shared-942` at 512 | **NOT SUPPORTED**, within the 240.1 ms spread (line 3) | 2,470.3 against 2,610.1 ms, `PendingPrefill` lower by 139.9 ms (line 28) |
+| H2, secondary, the other three pairs | within the 240.1 ms spread in all three, no verdict of their own (lines 4 to 6) | 1,865.7 against 1,972.2; 2,368.1 against 2,349.2; 1,855.4 against 1,995.2 ms |
+| H3, hit ratio | **HELD** in 4 of 4 pairs (lines 7 to 10) | `PendingPrefill` lower by 0.0265 to 0.0369 (lines 28 to 31) |
+| H4, budget | **not refuted** in any of the four cases; 2048 lower than 512 in all four (lines 11 to 14) | 1,972.2 against 2,610.1; 1,865.7 against 2,470.3; 1,995.2 against 2,349.2; 1,855.4 against 2,368.1 ms |
+| H5, interaction, reported and not judged | `shared-942`: +139.9 ms at 512, +106.6 at 2048, difference +33.3; `shared-945`: −18.8 at 512, +139.8 at 2048, difference −158.6 (lines 15, 16) | |
+
+**H4 as registered.** Section 4 gives H4 a direction, the spread rule and a refutation ("refuted in a case where 2048 is higher by more than 240.1 ms"), and no outcome word of its own.
+No case is refuted.
+The scorer prints "lower" only when the two cells' tails are different requests and the 2048 cell is lower by more than 240.1 ms (`compare_p99` in `score_routing.py`), so in each of the four cases the evidence went the stated way beyond the spread rule, which is what section 4 calls "supported", in one run.
+The limits of section 7 apply: `PrefixAffinity` at 2048 still escapes on a 512 budget (section 2.4), the budget contrast cancels a linear drift only across the two blocks (section 2.3), and the capacity line bounds, but does not rule out, a KV capacity that moved with the budget.
+
+**Not registered: the p99 without compulsory misses.** `PendingPrefill`'s was higher than `PrefixAffinity`'s in all four pairs: +365.8, +82.2, +209.8 and +82.8 ms (lines 28 to 31).
+Section 3 lists it as an endpoint to report, and no hypothesis of section 4 predicts its direction; the spread rule of section 3 is defined for the full p99 only.
+So it is reported, not judged.
+These rows do not establish why it rose; `PendingPrefill` escaped a prefix match 10 to 16 times per cell (lines 19, 20, 23, 24) and `PrefixAffinity` never did, but no row here ties an escape to a slow warm request.
+
+**The same condition as 2026-12-08 moved more than the spread.** `PrefixAffinity-mbt512` on `shared-942` is the 2026-12-08 condition: the same trace, policy, budget and instance type, in a different session, gateway build and arm position.
+Its full p99 was 3,165.0 ms on 2026-12-08 (`../2026-12-08-gpu-case/gpu-case/routing-verdict.txt` line 15) and 2,610.1 ms here (line 21), 554.9 ms apart, against a spread of 26.0 ms for that cell over the three earlier runs (section 3) and the 240.1 ms the rule uses.
+The hit ratio repeated, 0.8191 in both.
+The rule is not changed after the fact, but a single cell's full p99 here can move by more than 240.1 ms between sessions, which weighs on every comparison above that rests on that rule, the four H4 cases included.
+
+### Cost and teardown
+
+The cards were scaled up at 17:11:55 UTC (`session.log` line 40) and both were terminated by the scale-down from 19:16:38 UTC, before the destroy began at 19:24:23 UTC (lines 110, 111 and 113).
+The cluster billed from `terraform apply` at 16:56:12 UTC (line 9) until the destroy returned at 19:36:08 UTC (line 116).
+At most 2 × 2.21 h × $0.6379, the session's dearest zone price (`prefix-route-study/price.txt`), is about $2.82 for the cards, and 2.67 h × $0.364 is about $0.97 for the cluster.
+So about $3.8 plus NAT data processing, which was not measured, against the expected about $12.0 and the worst case about $17.6 of section 6, most of whose expected cost was NAT data.
+These are estimates, not a bill.
+The residue check found "nothing of this session's that charges remains" (line 114), and the destroy returned zero (line 116); at 22:01 UTC the same day an AWS API read found no instance and no EKS cluster left.
