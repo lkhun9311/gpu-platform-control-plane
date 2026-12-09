@@ -405,19 +405,19 @@ say "launched $IID ($type in $zone)"
 # Two ways out for the answer: the evidence in S3, or the probe's own lines on the serial console when no upload came.
 deadline=$(( request_epoch + WAIT_S ))
 ended=""
-# read_console keeps the probe's own console lines, and only replaces the kept copy with a read that holds some.
-# A kept copy that holds a verdict is replaced only by one that holds a verdict too, because --latest is a window that
-# can move past the verdict line and leave only DONE.
+# read_console adds the probe's own lines from the latest console window to the kept copy, each line once.
+# --latest is a window that moves, so one read can hold the verdict and the next only DONE.
+# The kept copy is the union of every window, so neither signal is lost when a later window no longer shows it.
 read_console() {
   # A serial console ends its lines with CR LF, and a kept CR would make every exact match below miss.
   aws ec2 get-console-output --region "$REGION" --instance-id "$IID" --latest --query Output --output text 2>/dev/null |
     tr -d '\r' | grep -a '^MIGPROBE|' >"$OUT/console.new" || true
-  if [ -s "$OUT/console.new" ] &&
-    { grep -q '^MIGPROBE|verdict|' "$OUT/console.new" || ! grep -q '^MIGPROBE|verdict|' "$OUT/console-migprobe.txt" 2>/dev/null; }; then
-    mv "$OUT/console.new" "$OUT/console-migprobe.txt"
-  else
-    rm -f "$OUT/console.new"
+  if [ -s "$OUT/console.new" ]; then
+    { [ ! -e "$OUT/console-migprobe.txt" ] || cat "$OUT/console-migprobe.txt"; cat "$OUT/console.new"; } |
+      awk '!seen[$0]++' >"$OUT/console.merged" &&
+      mv "$OUT/console.merged" "$OUT/console-migprobe.txt"
   fi
+  rm -f "$OUT/console.new" "$OUT/console.merged"
 }
 for _ in $(seq 1 200); do
   [ "$(date +%s)" -lt "$deadline" ] || { ended="the wait reached its ${WAIT_S}s deadline"; break; }

@@ -10,7 +10,9 @@
 # Also the ways the evidence can fall short of a verdict: a mode that cannot be read after the enable or after the
 # reboot, a pending enable the reboot drops (enabled on the fresh driver, or pending there again), and a driver call
 # that hangs instead of failing, and ignores the TERM a timeout sends.
-# A mode field that holds error text is not a reading either, so it cannot become a refusal.
+# A mode field that holds error text is not a reading either, so it cannot become a refusal, nor can a value with a space
+# inside it; a warning on stderr beside a good row does not spoil the row; and a finish read with one unknown field
+# still disables a field that says Enabled.
 # The stub keeps the MIG mode in a file so a "reboot" is a second run of the script against the same state.
 # Every check is `condition && ok || bad`, and ok only echoes, so bad runs exactly when the condition fails.
 # shellcheck disable=SC2015
@@ -25,6 +27,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/bin"
+# The hung driver call is a copy of sleep under a name inside this run's directory, so only this run's hung calls are
+# found and killed at the end, never another rehearsal's or anything else on the host.
+HUNG="$work/hung-call"
+cp "$(command -v sleep)" "$HUNG"
 # The stub card: MODE holds "current,pending"; SCENARIO picks how it answers the enable, the reset and the reboot.
 cat >"$work/bin/nvidia-smi" <<'EOF'
 #!/bin/bash
@@ -34,8 +40,8 @@ case "$*" in
   -L)
     [ "$SCENARIO" = nodriver ] && { echo "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."; exit 9; }
     # The real sleep, by its path, because the stub sleep on PATH returns at once.
-    # TERM is ignored, as a call stuck in the driver would, so only a KILL ends it; 299 names these sleeps for cleanup.
-    [ "$SCENARIO" = hang ] && { trap '' TERM; exec /bin/sleep 299; }
+    # TERM is ignored, as a call stuck in the driver would, so only a KILL ends it.
+    [ "$SCENARIO" = hang ] && { trap '' TERM; exec "$HUNG" 299; }
     echo "GPU 0: NVIDIA RTX PRO 6000 Blackwell Server Edition (UUID: GPU-11111111-2222-3333-4444-555555555555)"
     if [ -s "$S/gis" ]; then
       echo "  MIG 2g.48gb     Device  0: (UUID: MIG-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
@@ -43,18 +49,26 @@ case "$*" in
     fi
     exit 0 ;;
   "-i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader")
-    [ "$SCENARIO" = modehang ] && { trap '' TERM; exec /bin/sleep 299; }
+    [ "$SCENARIO" = modehang ] && { trap '' TERM; exec "$HUNG" 299; }
     [ "$SCENARIO" = fielderror ] && [ -s "$S/enabled-once" ] && { echo "[Unknown Error], [Unknown Error]"; exit 0; }
+    [ "$SCENARIO" = spacedvalue ] && [ -s "$S/enabled-once" ] && { echo "Dis abled, Disabled"; exit 0; }
+    [ "$SCENARIO" = warn ] && echo "Warning: persistence mode is disabled on device 00000000:00:1E.0" >&2
+    # The second mode read is the one at the finish, ahead of the disable.
+    if [ "$SCENARIO" = partialfinish ]; then
+      q=$(( $(cat "$S/queries" 2>/dev/null || echo 0) + 1 )); echo "$q" >"$S/queries"
+      [ "$q" = 2 ] && { echo "Enabled, [Unknown Error]"; exit 0; }
+    fi
     if [ "$SCENARIO" = unreadable ] || { [ "$SCENARIO" = unreadable-after-reboot ] && [ -e "$S/rebooted" ]; }; then
       echo "Unable to determine the device handle for GPU 00000000:00:1E.0: Unknown Error"; exit 15
     fi
     tr ',' '\n' <"$S/mode" | paste -sd, | sed 's/,/, /'; exit 0 ;;
   "-i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv")
-    [ "$SCENARIO" = modehang ] && { trap '' TERM; exec /bin/sleep 299; }
+    [ "$SCENARIO" = modehang ] && { trap '' TERM; exec "$HUNG" 299; }
     echo "mig.mode.current, mig.mode.pending"; mode | sed 's/,/, /'; exit 0 ;;
   "-i 0 -mig 1")
     echo 1 >"$S/enabled-once"
     case "$SCENARIO" in
+      spacedvalue) echo "Unable to enable MIG Mode for GPU 00000000:00:1E.0: Unknown Error"; exit 3 ;;
       fielderror) echo "Unable to enable MIG Mode for GPU 00000000:00:1E.0: Unknown Error"; exit 3 ;;
       refused) echo "Unable to enable MIG Mode for GPU 00000000:00:1E.0: Not Supported"; echo "Treating as warning and moving on."; echo "All done."; echo "[N/A],[N/A]" >"$S/mode"; exit 3 ;;
       pending-lost) if [ -e "$S/rebooted" ]; then echo "Enabled MIG Mode for GPU 00000000:00:1E.0"; echo "All done."; echo "Enabled,Enabled" >"$S/mode"; exit 0; fi
@@ -121,7 +135,7 @@ run() {
   local _
   for _ in $(seq 1 "${2:-1}"); do
     # The stub sleep returns at once, so the readiness budget is cut to seconds or a dead driver would spin for ten minutes.
-    PATH="$work/bin:$PATH" MIGPROBE_STATE="$STUBDIR/state" MIGPROBE_CONSOLE="$STUBDIR/console" MIGPROBE_READY_SECONDS=3 \
+    PATH="$work/bin:$PATH" HUNG="$HUNG" MIGPROBE_STATE="$STUBDIR/state" MIGPROBE_CONSOLE="$STUBDIR/console" MIGPROBE_READY_SECONDS=3 \
       MIGPROBE_QUERY_SECONDS=2 MIGPROBE_KILL_SECONDS=2 timeout -k 5 60 bash "$PROBE" >/dev/null 2>&1
   done
   V=$(sed -n 's/^verdict=//p' "$STUBDIR/state/evidence/verdict.txt" 2>/dev/null)
@@ -193,6 +207,17 @@ run pending-lost-again 3
 [ "$V" = INCONCLUSIVE ] && [[ "$D" == *"was pending again"* ]] && [ "$(calls 'systemctl reboot')" = 1 ] && [ "$(calls 'nvidia-smi -i 0 -mig 1')" = 2 ] &&
   ok "pending dropped by the reboot and pending again on the fresh driver: INCONCLUSIVE after one reboot" || bad "pending-lost-again gave $V: $D ($(calls 'systemctl reboot') reboot(s))"
 
+run spacedvalue
+[ "$V" = INCONCLUSIVE ] && [[ "$D" == *"could not be read"* ]] && ok "a value with a space inside it is not squeezed into a known mode" || bad "spacedvalue gave $V: $D"
+
+run warn
+[ "$V" = MIG_OK ] && grep -q '^Warning' "$STUBDIR/state/evidence/b1-mode-after-enable.err" && grep -qx 'Enabled, Enabled' "$STUBDIR/state/evidence/b1-mode-after-enable.txt" &&
+  ok "a warning on stderr beside a good row: MIG_OK, the warning kept apart" || bad "warn gave $V: $D"
+
+run partialfinish
+[ "$V" = MIG_OK ] && grep -q 'nvidia-smi -i 0 -mig 0' "$STUBDIR/calls.log" &&
+  ok "a finish read of 'Enabled, [Unknown Error]' still disables MIG" || bad "partialfinish gave $V and $(grep -c -- '-mig 0' "$STUBDIR/calls.log") disable(s)"
+
 run fielderror
 [ "$V" = INCONCLUSIVE ] && [[ "$D" == *"could not be read"* ]] && ok "a mode field that holds error text: INCONCLUSIVE, not MIG_REFUSED" || bad "fielderror gave $V: $D"
 
@@ -210,11 +235,11 @@ DEADLINE=30 run enabled
 [ "$V" = "" ] && grep -q '^MIGPROBE|verdict|INCONCLUSIVE|' "$STUBDIR/console" && ! grep -q -- '-mig 1' "$STUBDIR/calls.log" &&
   ok "a deadline already passed: INCONCLUSIVE on the console and nothing probed" || bad "a passed deadline: $(paste -sd';' "$STUBDIR/console")"
 
-# A stub that ignored TERM and outlived a KILL that never came would still be running; none may be left behind.
-if pgrep -f '^/bin/sleep 299$' >/dev/null; then
-  bad "a stub driver call outlived the probe: $(pgrep -af '^/bin/sleep 299$' | paste -sd';')"
-  pkill -KILL -f '^/bin/sleep 299$'
-else ok "no stub driver call outlived the probe"; fi
+# A stub that ignored TERM and outlived a KILL that never came would still be running; none of this run's may be left.
+if pgrep -f "^$HUNG " >/dev/null; then
+  bad "a stub driver call outlived the probe: $(pgrep -af "^$HUNG " | paste -sd';')"
+  pkill -KILL -f "^$HUNG "
+else ok "no stub driver call of this run outlived the probe"; fi
 
 if [[ $fails -ne 0 ]]; then
   echo "check-mig-probe-instance: $fails failure(s)"

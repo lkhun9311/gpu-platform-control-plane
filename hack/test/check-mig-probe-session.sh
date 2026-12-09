@@ -289,12 +289,14 @@ check=$(cd "$REPO" && git add -A hack/mig-probe/runs && bash hack/check-evidence
   ok "the staged identifier check reads the run directory and finds nothing" || bad "the staged check (rc $check_rc): $(tail -4 <<<"$check")"
 
 # A seal that cannot write fails the run, though the teardown itself was clean.
+# The failure is a sed that refuses the seal's in-place pass, so it does not depend on who runs the rehearsal.
 scene; rule "s3api head-object*" none; base_rules; evidence
-chmod 0555 "$STUB/ev/evidence"; tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence; chmod 0755 "$STUB/ev/evidence"
-session
+mkdir -p "$STUB/sealfail"
+printf '#!/bin/sh\ncase " $* " in *" -i -E "*) echo "sed: cannot rename: Permission denied" >&2; exit 4 ;; esac\nexec %s "$@"\n' "$(command -v sed)" >"$STUB/sealfail/sed"
+chmod +x "$STUB/sealfail/sed"
+session PATH="$STUB/sealfail:$work/bin:$PATH"
 [ "$rc" != 0 ] && [[ "$out" == *"EVIDENCE NOT SEALED"* ]] && grep -q 'teardown verified' "$STUB/session.out" &&
   ok "a seal that fails fails the run, even after a verified teardown" || bad "a failed seal: rc $rc, $(grep -c 'EVIDENCE NOT SEALED' <<<"$out") warning(s)"
-chmod -R u+w "$STUB/out" 2>/dev/null
 
 # --- the candidates ----------------------------------------------------------------------------------------------
 scene; put dear4 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t2.989200'; rule "ec2 describe-spot-price-history*g7e.4xlarge*" dear4
@@ -393,6 +395,13 @@ scene; put doneonly 'MIGPROBE|DONE'; rule "ec2 get-console-output*" "console|don
 session
 grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
   ok "a later console window with only DONE does not erase the verdict already seen" || bad "a console verdict then DONE only: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+# One window shows the verdict and the next only DONE, with no marker and the instance still running: DONE ends the wait.
+scene; put verdictonly 'MIGPROBE|verdict|MIG_OK|MIG enabled on boot 1; 2 MIG device(s) with 2g.48gb; cuda=pass'
+put doneonly 'MIGPROBE|DONE'; put running "running"
+rule "ec2 get-console-output*" "verdictonly|doneonly"; rule "ec2 describe-instances*State.Name*" "running|terminated"; base_rules
+session
+grep -q 'the wait ended: the console says done' "$STUB/session.out" && grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" &&
+  ok "a verdict in one console window and DONE in the next: the wait ends on DONE and the verdict is kept" || bad "verdict then DONE: $(grep 'the wait ended' "$STUB/session.out"); $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
 scene; rule "s3api head-object*" none; base_rules; evidence; : >"$STUB/term-on-download"
 session
 fetched=$(cat "$STUB/fetch-path" 2>/dev/null)

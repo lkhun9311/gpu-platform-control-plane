@@ -48,7 +48,9 @@ Each step's output is kept as `b<boot>-<name>.txt` and its exit code in `steps.t
 
 1. Arm `shutdown -h` for 30 minutes after the first boot (re-armed with the time left on every boot).
 2. Wait up to 600 s of elapsed time for `nvidia-smi -L`, each call cut at what is left of the 600 s; if it never answers, keep `lsmod`, the NVIDIA units and `dmesg`, and stop.
-   Every read of the MIG mode is one `--format=csv,noheader` query cut at 30 s, kept as that step's evidence and used for the decision.
+   Every read of the MIG mode is one `--format=csv,noheader` query cut at 30 s, kept as that step's evidence (stdout and stderr apart) and used for the decision.
+   Only stdout is parsed: it must be one row of two fields, each trimmed at its ends only.
+   The read at the finish disables MIG if either field says `Enabled`, even when the other is unknown.
    Every driver call that times out is killed 10 s after its TERM, since a call stuck in the driver can ignore TERM.
 3. `nvidia-smi -q`, and a CSV of name, driver, VBIOS, MIG current/pending, display mode and bus id.
 4. The NVIDIA, DCGM and Fabric Manager units, so a process holding the GPU can be named.
@@ -76,7 +78,8 @@ Each step's output is kept as `b<boot>-<name>.txt` and its exit code in `steps.t
 
 The laptop reads the verdict from the uploaded evidence, or from the console if no usable upload arrived, and records which in `verdict.txt` (`source=`).
 The upload is the source only when the archive unpacked without error and its `verdict=` is one of the three verdicts.
-Otherwise the console is read once more before the verdict falls back to INCONCLUSIVE, and a console verdict already seen is kept even if the later console window no longer shows it.
+Otherwise the console is read once more before the verdict falls back to INCONCLUSIVE.
+The kept console file is the union of the probe's lines from every console window read, so a verdict seen in one window and `DONE` in a later one are both kept, and `DONE` ends the wait.
 A verdict from the console only is still the instance's verdict, but its step outputs are missing.
 
 ## What ends the instance

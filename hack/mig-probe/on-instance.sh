@@ -64,25 +64,43 @@ QUERY_S="${MIGPROBE_QUERY_SECONDS:-30}"
 # Seconds after the TERM at a timeout before KILL: a driver call stuck in the kernel can ignore TERM.
 KILL_S="${MIGPROBE_KILL_SECONDS:-10}"
 
-# read_mode NAME prints "current,pending" for GPU 0, without spaces, and fails when the mode cannot be read.
-# Its one bounded query is also the evidence, kept as NAME.txt with its exit code, so what decided is what was kept.
+# trim VALUE prints VALUE without the whitespace at its ends; whitespace inside it is part of the value.
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  printf '%s' "${v%"${v##*[![:space:]]}"}"
+}
+
+# read_mode NAME [teardown] prints "current,pending" for GPU 0 and fails when the mode cannot be read.
+# Its one bounded query is also the evidence, kept as NAME.txt (stdout) and NAME.err (stderr) with its exit code in
+# steps.tsv, so what decided is what was kept.
+# Only stdout is parsed, so a warning the driver writes beside a good row does not spoil the row.
 # A failed read must stay distinct from a read that says Disabled, because only the second is the card's answer.
+# The answer is one row of two fields, each trimmed at its ends only, so text cannot be squeezed into a known value.
 # Only the values nvidia-smi gives for a MIG mode are a reading; any other text, an error in a field included, is not.
 # [N/A] is kept as a reading because it is what a card without MIG reports beside its refusal of -mig 1.
+# With teardown, an unknown field prints as "unknown" instead of failing the read.
+# The disable steps then still run on a field that says Enabled, since a verdict is not decided by that read.
 read_mode() {
-  local name="b$BOOT-$1" rc out f
+  local name="b$BOOT-$1" rc row f fields=() rows
   timeout -k "$KILL_S" "$QUERY_S" nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader \
-    >"$EV/$name.txt" 2>&1
+    >"$EV/$name.txt" 2>"$EV/$name.err"
   rc=$?
   printf '%s\t%s\t%s\n' "$name" "$rc" "nvidia-smi -i 0 --query-gpu=mig.mode.current,mig.mode.pending --format=csv,noheader" >>"$EV/steps.tsv"
   con "step|$name|rc=$rc"
   [ "$rc" = 0 ] || return 1
-  out=$(tr -d ' \n' <"$EV/$name.txt")
-  [[ "$out" =~ ^[^,]+,[^,]+$ ]] || return 1
-  for f in "${out%%,*}" "${out#*,}"; do
-    case "$f" in Enabled|Disabled|'[N/A]') ;; *) return 1 ;; esac
+  rows=$(grep -c '[^[:space:]]' "$EV/$name.txt")
+  [ "$rows" = 1 ] || return 1
+  row=$(grep '[^[:space:]]' "$EV/$name.txt")
+  [[ "$row" =~ ^[^,]*,[^,]*$ ]] || return 1
+  for f in "${row%%,*}" "${row#*,}"; do
+    f=$(trim "$f")
+    case "$f" in
+      Enabled|Disabled|'[N/A]') fields+=("$f") ;;
+      *) [ "${2:-}" = teardown ] || return 1; fields+=(unknown) ;;
+    esac
   done
-  printf '%s\n' "$out"
+  printf '%s,%s\n' "${fields[0]}" "${fields[1]}"
 }
 
 # finish VERDICT DETAIL: writes the verdict, disables MIG whatever happened, uploads, and halts.
@@ -91,7 +109,7 @@ finish() {
   con "verdict|$1|$2"
   # MIG is left off so the card is as the AMI found it; the instance is about to end anyway, so failures only report.
   local m
-  m=$(read_mode mode-at-finish) || m=unreadable
+  m=$(read_mode mode-at-finish teardown) || m=unreadable
   if [ "${m%%,*}" = Enabled ] || [ "${m#*,}" = Enabled ]; then
     step disable-ci nvidia-smi mig -dci
     step disable-gi nvidia-smi mig -dgi
