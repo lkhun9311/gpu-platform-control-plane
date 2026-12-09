@@ -537,11 +537,14 @@ case "$TENANT_BOUNDARY" in
     [[ -z "$tf_env" ]] || die "TENANT_BOUNDARY=yes refuses Terraform variables from the environment ($tf_env); the session pins its own"
     # Terraform also loads these files from the root unasked, and .gitignore hides them from the clean-tree check, so a
     # restart session's leftovers could add EFS or another worker to the priced configuration.
-    # compgen -G takes one pattern per call.
-    # Terraform also loads dot-prefixed ones, even a bare .auto.tfvars, which a glob skips unless dotglob is set.
-    tf_files="$(shopt -s dotglob; for g in terraform.tfvars terraform.tfvars.json '*.auto.tfvars' '*.auto.tfvars.json'; do
-      compgen -G "$CLUSTER_DIR/$g" || true
-    done | paste -sd' ')"
+    # Terraform also loads dot-prefixed ones, even a bare .auto.tfvars.
+    # find's -name matches a leading dot with *, on every Bash; compgen -G ignores dotglob on Bash 5.0 and 5.2.
+    # A failed listing of a directory that exists is fatal, because an unread directory is not one without variable files.
+    # An absent one holds none, and the apply that needs it fails on its own.
+    tf_files=""
+    [[ ! -e "$CLUSTER_DIR" ]] || tf_files="$(find "$CLUSTER_DIR" -mindepth 1 -maxdepth 1 ! -type d \( -name terraform.tfvars -o -name terraform.tfvars.json \
+      -o -name '*.auto.tfvars' -o -name '*.auto.tfvars.json' \) -print 2>&1 | sort | paste -sd' '; exit "${PIPESTATUS[0]}")" ||
+      die "TENANT_BOUNDARY=yes could not list $CLUSTER_DIR for variable files Terraform would load: $tf_files"
     [[ -z "$tf_files" ]] || die "TENANT_BOUNDARY=yes refuses variable files Terraform would load unasked ($tf_files); move them aside"
     # Earlier sessions reused EXDIR, and both scripts refuse a non-empty output directory, so an occupied one is refused
     # here, before the cluster is bought, rather than after the harness.
