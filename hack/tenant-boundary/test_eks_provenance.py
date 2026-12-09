@@ -474,6 +474,58 @@ mkdir -p {d}/out && tb_eks_cni_facts {d}/facts.json {d}/out
             self.assertEqual(sorted(os.listdir(os.path.join(d, "out"))), ["aws-node.json", "eks-cluster.json", "vpc-cni-addon.json"])
 
 
+class Preflight(unittest.TestCase):
+    """tb_eks_preflight and tb_absent, with a stub kubectl that answers the context's server or fails a read."""
+
+    def run_sh(self, body, server=ENDPOINT, addon=ADDON, cluster=CLUSTER):
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "bin"))
+            stub = os.path.join(d, "bin", "kubectl")
+            with open(stub, "w") as f:
+                f.write(f"""#!/usr/bin/env bash
+case "$*" in
+  *"config view"*) printf %s {server} ;;
+  *missing*) exit 0 ;;
+  *present*) echo namespace/present ;;
+  *) echo "Unable to connect to the server" >&2; exit 1 ;;
+esac
+""")
+            os.chmod(stub, 0o755)
+            for name, obj in (("addon.json", addon), ("cluster.json", cluster)):
+                with open(os.path.join(d, name), "w") as f:
+                    json.dump(obj, f)
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", TB_CONTEXT="gpu-platform",
+                       TB_CONFIRM_CONTEXT="gpu-platform", TB_ADDON_JSON=f"{d}/addon.json", TB_CLUSTER_JSON=f"{d}/cluster.json")
+            script = f'. {HERE}/platform.sh\nCTX=gpu-platform\nk() {{ kubectl --context "$CTX" "$@"; }}\n{body}'
+            return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+
+    def test_the_session_cluster_passes(self):
+        r = self.run_sh("tb_eks_preflight")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_context_addressing_another_cluster_is_refused(self):
+        r = self.run_sh("tb_eks_preflight", server="https://elsewhere.example")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("the context addresses 'https://elsewhere.example'", r.stderr)
+
+    def test_an_add_on_answer_for_another_cluster_is_refused(self):
+        other = {"addon": dict(ADDON["addon"], clusterName="someone-else")}
+        r = self.run_sh("tb_eks_preflight", addon=other)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("the add-on answer is for cluster 'someone-else'", r.stderr)
+
+    def test_a_failed_read_is_not_an_absent_object(self):
+        r = self.run_sh("tb_absent namespace unreachable")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("could not read namespace unreachable", r.stderr)
+
+    def test_an_absent_and_a_present_object(self):
+        self.assertEqual(self.run_sh("tb_absent namespace missing").returncode, 0)
+        r = self.run_sh("tb_absent namespace present")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("namespace/present already exists", r.stderr)
+
+
 class RegisteredBuild(unittest.TestCase):
     def test_the_scorer_pins_what_the_cluster_root_pins(self):
         with open(os.path.join(HERE, "..", "..", "infra", "aws", "cluster", "eks.tf")) as f:
