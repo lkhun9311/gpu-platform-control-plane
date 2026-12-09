@@ -1,0 +1,74 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    creationTimestamp: "2026-12-07T05:55:21Z"
+    name: gpuquota-serve-a-quota
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: platform.lkhun9311.github.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: GPUQuotaPolicy
+      name: serve-a-quota
+      uid: 4ee4d724-aac6-446c-97a5-5d478eb428a4
+    resourceVersion: "4220"
+    uid: e9473cbc-2118-414b-89bb-9a902f03a7cd
+  spec:
+    hard:
+      requests.nvidia.com/gpu: "1"
+  status:
+    hard:
+      requests.nvidia.com/gpu: "1"
+    used:
+      requests.nvidia.com/gpu: "1"
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    creationTimestamp: "2026-12-07T06:05:14Z"
+    name: gpuquota-study-premium-1
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: platform.lkhun9311.github.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: GPUQuotaPolicy
+      name: study-premium-1
+      uid: 580c9099-7f16-4d8b-affc-433ffe8e54c1
+    resourceVersion: "7233"
+    uid: 3e0f3bf1-cc38-4f2f-ba42-ac6996f4da2d
+  spec:
+    hard:
+      requests.nvidia.com/gpu: "1"
+  status:
+    hard:
+      requests.nvidia.com/gpu: "1"
+    used:
+      requests.nvidia.com/gpu: "1"
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    creationTimestamp: "2026-12-07T06:05:14Z"
+    name: gpuquota-study-standard-noisy
+    namespace: serve-a
+    ownerReferences:
+    - apiVersion: platform.lkhun9311.github.io/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: GPUQuotaPolicy
+      name: study-standard-noisy
+      uid: ad434570-9569-4ad8-8997-01e12f123573
+    resourceVersion: "7237"
+    uid: 4da927cb-380e-436c-a2e1-47237095a7a3
+  spec:
+    hard:
+      requests.nvidia.com/gpu: "1"
+  status:
+    hard:
+      requests.nvidia.com/gpu: "1"
+    used:
+      requests.nvidia.com/gpu: "1"
+kind: List
+metadata:
+  resourceVersion: ""

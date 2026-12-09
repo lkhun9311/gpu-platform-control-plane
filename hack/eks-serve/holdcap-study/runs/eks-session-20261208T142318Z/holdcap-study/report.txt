@@ -1,0 +1,13 @@
+contender report for ~/workspace/temp/holdcap-r3/ex/eks-session-20261208T142318Z/holdcap-study (holdcap-product-split-2026-12-07-r3); reported, not gated
+
+| block | arm | n | completion | p50 ms | p95 ms | p99 ms | max ms | TTFT p50 ms | TTFT p95 ms | completed/min | engine tok/s | errors | not completed | hold timeouts | premium p99 ms | premium p99 ms, engine count |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 851 | Off | 186 | 1.0000 | 3,146 | 13,269 | 15,157 | 16,093 | 2,169 | 12,015 | 26.5 | 590 | 0 | 0 | 0 | 1,465 | 1,465 |
+| 852 | HoldCap | 232 | 1.0000 | 7,032 | 15,778 | 18,275 | 19,574 | 5,866 | 14,697 | 32.1 | 585 | 0 | 0 | 0 | 428 | 428 |
+| 852 | Off | 232 | 1.0000 | 5,112 | 11,594 | 14,194 | 15,643 | 3,890 | 10,536 | 32.5 | 593 | 0 | 0 | 0 | 1,504 | 1,504 |
+| 852 | HoldCap / Off | | | 1.38 | 1.36 | 1.29 | 1.25 | 1.51 | 1.39 | 0.99 | | | | | 0.28 | 0.28 |
+| 853 | HoldCap | 185 | 1.0000 | 3,928 | 9,377 | 11,921 | 12,674 | 2,956 | 8,234 | 26.3 | 601 | 0 | 0 | 0 | 466 | 436 |
+| 853 | Off | 185 | 1.0000 | 3,164 | 7,916 | 10,044 | 10,619 | 2,134 | 6,653 | 26.3 | 601 | 0 | 0 | 0 | 1,484 | 1,467 |
+| 853 | HoldCap / Off | | | 1.24 | 1.18 | 1.19 | 1.19 | 1.39 | 1.24 | 1.00 | | | | | 0.31 | 0.30 |
+
+851-HoldCap unscorable: cell 851-HoldCap: a 15.2 s gap between samples during the replay

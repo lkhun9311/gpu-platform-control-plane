@@ -1,0 +1,8 @@
+HTTP/1.1 502 Bad Gateway
+Content-Type: application/json
+X-Admission-Reason: admission_off
+X-Admission-Tier: standard
+X-Request-Id: f1c7c37dbd5d8bf6b4489bd159efab4c
+Date: Wed, 09 Dec 2026 01:59:26 GMT
+Content-Length: 84
+

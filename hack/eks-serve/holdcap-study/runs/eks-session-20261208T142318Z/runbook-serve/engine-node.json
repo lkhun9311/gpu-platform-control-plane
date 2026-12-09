@@ -1,0 +1,230 @@
+{
+    "apiVersion": "v1",
+    "kind": "Node",
+    "metadata": {
+        "annotations": {
+            "alpha.kubernetes.io/provided-node-ip": "10.0.123.58",
+            "csi.volume.kubernetes.io/nodeid": "{\"ebs.csi.aws.com\":\"i-redacted1\"}",
+            "node.alpha.kubernetes.io/ttl": "0",
+            "volumes.kubernetes.io/controller-managed-attach-detach": "true"
+        },
+        "creationTimestamp": "2026-12-08T14:41:03Z",
+        "labels": {
+            "beta.kubernetes.io/arch": "amd64",
+            "beta.kubernetes.io/instance-type": "g5.xlarge",
+            "beta.kubernetes.io/os": "linux",
+            "eks.amazonaws.com/capacityType": "SPOT",
+            "eks.amazonaws.com/nodegroup": "gpu_single",
+            "eks.amazonaws.com/nodegroup-image": "ami-0ff531f8ff3d1f864",
+            "eks.amazonaws.com/sourceLaunchTemplateId": "lt-redacted1",
+            "eks.amazonaws.com/sourceLaunchTemplateVersion": "1",
+            "failure-domain.beta.kubernetes.io/region": "ap-northeast-2",
+            "failure-domain.beta.kubernetes.io/zone": "ap-northeast-2d",
+            "k8s.io/cloud-provider-aws": "f60b2a7cd06af942e242313b01c4e1b7",
+            "kubernetes.io/arch": "amd64",
+            "kubernetes.io/hostname": "node-a.ap-northeast-2.compute.internal",
+            "kubernetes.io/os": "linux",
+            "node.kubernetes.io/instance-type": "g5.xlarge",
+            "nvidia.com/gpu.present": "true",
+            "platform.lkhun9311.github.io/gpu": "true",
+            "topology.ebs.csi.aws.com/zone": "ap-northeast-2d",
+            "topology.k8s.aws/zone-id": "apne2-az4",
+            "topology.kubernetes.io/region": "ap-northeast-2",
+            "topology.kubernetes.io/zone": "ap-northeast-2d"
+        },
+        "name": "node-a.ap-northeast-2.compute.internal",
+        "resourceVersion": "5870",
+        "uid": "c90bfd1a-bc92-4dd7-a9b2-e7c57c8391c1"
+    },
+    "spec": {
+        "providerID": "aws:///ap-northeast-2d/i-redacted1",
+        "taints": [
+            {
+                "effect": "NoSchedule",
+                "key": "nvidia.com/gpu",
+                "value": "present"
+            }
+        ]
+    },
+    "status": {
+        "addresses": [
+            {
+                "address": "10.0.123.58",
+                "type": "InternalIP"
+            },
+            {
+                "address": "node-a.ap-northeast-2.compute.internal",
+                "type": "InternalDNS"
+            },
+            {
+                "address": "node-a.ap-northeast-2.compute.internal",
+                "type": "Hostname"
+            }
+        ],
+        "allocatable": {
+            "cpu": "3920m",
+            "ephemeral-storage": "95491281146",
+            "hugepages-1Gi": "0",
+            "hugepages-2Mi": "0",
+            "memory": "15148020Ki",
+            "nvidia.com/gpu": "1",
+            "pods": "58"
+        },
+        "capacity": {
+            "cpu": "4",
+            "ephemeral-storage": "104779756Ki",
+            "hugepages-1Gi": "0",
+            "hugepages-2Mi": "0",
+            "memory": "16164852Ki",
+            "nvidia.com/gpu": "1",
+            "pods": "58"
+        },
+        "conditions": [
+            {
+                "lastHeartbeatTime": "2026-12-08T14:45:58Z",
+                "lastTransitionTime": "2026-12-08T14:40:58Z",
+                "message": "kubelet has sufficient memory available",
+                "reason": "KubeletHasSufficientMemory",
+                "status": "False",
+                "type": "MemoryPressure"
+            },
+            {
+                "lastHeartbeatTime": "2026-12-08T14:45:58Z",
+                "lastTransitionTime": "2026-12-08T14:40:58Z",
+                "message": "kubelet has no disk pressure",
+                "reason": "KubeletHasNoDiskPressure",
+                "status": "False",
+                "type": "DiskPressure"
+            },
+            {
+                "lastHeartbeatTime": "2026-12-08T14:45:58Z",
+                "lastTransitionTime": "2026-12-08T14:40:58Z",
+                "message": "kubelet has sufficient PID available",
+                "reason": "KubeletHasSufficientPID",
+                "status": "False",
+                "type": "PIDPressure"
+            },
+            {
+                "lastHeartbeatTime": "2026-12-08T14:45:58Z",
+                "lastTransitionTime": "2026-12-08T14:41:11Z",
+                "message": "kubelet is posting ready status",
+                "reason": "KubeletReady",
+                "status": "True",
+                "type": "Ready"
+            }
+        ],
+        "daemonEndpoints": {
+            "kubeletEndpoint": {
+                "Port": 10250
+            }
+        },
+        "features": {
+            "supplementalGroupsPolicy": true
+        },
+        "images": [
+            {
+                "names": [
+                    "docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
+                ],
+                "sizeBytes": 9110698465
+            },
+            {
+                "names": [
+                    "nvcr.io/nvidia/k8s-device-plugin@sha256:ed39e22c8b71343fb996737741a99da88ce6c75dd83b5c520e0b3d8e8a884c47"
+                ],
+                "sizeBytes": 126081487
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni-init@sha256:57866ee72791f6564a316a8e9ad5df0737200f64cbfcbf6ad4153b5bc80f4fb6",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni-init:v1.22.4-eksbuild.3"
+                ],
+                "sizeBytes": 69724381
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni@sha256:7ba0bb50de053432467d1cc629dfc846de4e534f00b73828a1ff33fcee70c8e7",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni:v1.22.4-eksbuild.3"
+                ],
+                "sizeBytes": 57915596
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/aws-ebs-csi-driver@sha256:acb9f71ee1735a1b9a67cb68c33047c9977ce7140825f1665442c1a4f712e23a",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/aws-ebs-csi-driver:v1.69.0"
+                ],
+                "sizeBytes": 37499326
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon/aws-network-policy-agent@sha256:c8555b6f2aed6d795a1637e0fe7f1f47cca2465354438157bdc8d8a6beb61045",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/amazon/aws-network-policy-agent:v1.4.0-eksbuild.1"
+                ],
+                "sizeBytes": 33957519
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/kube-proxy@sha256:5f610139b70e7d52f5b00bf9087a789585d21cbb880b5ab94e4209ba85fc3999",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/kube-proxy:v1.35.3-eksbuild.21"
+                ],
+                "sizeBytes": 31895353
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/livenessprobe@sha256:33489b53ec99ea535db3366ba323bb7853866f9b7c0563cc4fcaa05b32bd6b51",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/livenessprobe:v2.20.0-eksbuild.6"
+                ],
+                "sizeBytes": 17602479
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/csi-node-driver-registrar@sha256:7daa8a3559e3c16f39ab3fd040ff303c81870602f1d1cd1ae79a9d715a878911",
+                    "<eks-registry-account>.dkr.ecr.ap-northeast-2.amazonaws.com/eks/csi-node-driver-registrar:v2.18.0-eksbuild.6"
+                ],
+                "sizeBytes": 17460902
+            },
+            {
+                "names": [
+                    "<eks-registry-account>.dkr.ecr.us-west-2.amazonaws.com/eks/pause:3.10",
+                    "localhost/kubernetes/pause:latest"
+                ],
+                "sizeBytes": 318731
+            }
+        ],
+        "nodeInfo": {
+            "architecture": "amd64",
+            "bootID": "78ec4364-8bf0-432b-8044-4eed02898e97",
+            "containerRuntimeVersion": "containerd://2.3.7+unknown",
+            "kernelVersion": "6.12.115-140.210.amzn2023.x86_64",
+            "kubeProxyVersion": "",
+            "kubeletVersion": "v1.35.9-eks-9adbfea",
+            "machineID": "ec2f1d43036e1ada9a553590a4345886",
+            "operatingSystem": "linux",
+            "osImage": "Amazon Linux 2023.12.20261118",
+            "systemUUID": "ec2f1d43-036e-1ada-9a55-3590a4345886"
+        },
+        "runtimeHandlers": [
+            {
+                "features": {
+                    "recursiveReadOnlyMounts": true,
+                    "userNamespaces": true
+                },
+                "name": ""
+            },
+            {
+                "features": {
+                    "recursiveReadOnlyMounts": true,
+                    "userNamespaces": true
+                },
+                "name": "nvidia"
+            },
+            {
+                "features": {
+                    "recursiveReadOnlyMounts": true,
+                    "userNamespaces": true
+                },
+                "name": "runc"
+            }
+        ]
+    }
+}

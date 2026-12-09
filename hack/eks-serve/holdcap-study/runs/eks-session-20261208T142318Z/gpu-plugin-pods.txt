@@ -1,0 +1,2 @@
+NAMESPACE                           NAME                         READY   STATUS    RESTARTS   AGE   IP             NODE                                             NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-system   nvidia-device-plugin-pbqb4   1/1     Running   0          24s   10.0.123.242   node-a.ap-northeast-2.compute.internal   <none>           <none>

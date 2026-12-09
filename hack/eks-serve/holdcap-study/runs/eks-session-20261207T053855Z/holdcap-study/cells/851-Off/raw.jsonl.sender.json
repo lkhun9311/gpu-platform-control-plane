@@ -1,0 +1,13 @@
+{
+  "study": "holdcap-product-split-2026-12-07-r1",
+  "arm": "Off",
+  "connMode": "pooled",
+  "maxIdleConnsPerHost": 600,
+  "drainForReuse": true,
+  "timeoutMs": 30000,
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "priorities": {},
+  "requestIdPrefix": "study-851-Off",
+  "binarySha256": "bb324b22ef37ad5469049bad1bae577726ec3a9df5ce8feabfb45cd8c38998b8"
+}

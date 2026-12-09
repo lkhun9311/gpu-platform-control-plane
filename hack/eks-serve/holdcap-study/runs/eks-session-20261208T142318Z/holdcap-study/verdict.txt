@@ -1,0 +1,2 @@
+verdict: inconclusive
+  block 851 HoldCap unscorable: cell 851-HoldCap: a 15.2 s gap between samples during the replay
