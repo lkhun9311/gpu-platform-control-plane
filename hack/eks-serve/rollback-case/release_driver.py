@@ -9,7 +9,7 @@ network beside the engine, so every timestamp in a trial comes from one clock an
 Its files are written for score_rollback.py, which recomputes every endpoint and refuses a trial whose files disagree.
 
 Arm T (Triton, explicit model control): the release copies the staged bad revision into <repo>/<model>/2 and calls the
-KServe repository API's load; the rollback renames that directory out of the version range and calls load again.
+KServe repository API's load; the rollback moves that directory out of the model directory and calls load again.
 The OpenAI frontend's own /v1/models/<model>/load refuses a model that is already loaded (engine/triton_engine.py,
 load_model), so a version change can only go through the repository API.
 Arm K (Kubernetes): the release replaces the Deployment with the bad revision's container args, and the rollback
@@ -22,6 +22,7 @@ import os
 import shutil
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -153,19 +154,27 @@ class ArmT:
         return {"status": status, "detail": None if status == 200 else str(body)[:500]}
 
     def release(self):
-        # The copy is made under a non-numeric name and renamed, so Triton never sees a half-written version.
-        tmp = os.path.join(self.repo, self.model, ".staging-2")
-        shutil.rmtree(tmp, ignore_errors=True)
-        shutil.copytree(self.stage, tmp)
-        os.rename(tmp, self.vdir)
+        # The copy is made elsewhere and renamed in, so Triton never sees a half-written version.
+        # It is made in a directory of this call's own in the repository root: the root is on the model's filesystem,
+        # so the rename is atomic, and it is outside the model directory, where any non-numeric entry would make the
+        # load initialise version 1 again (triton_control_check.repository_artefacts, gate G7).
+        tmp = tempfile.mkdtemp(prefix=".staging-", dir=self.repo)
+        try:
+            staged = os.path.join(tmp, "2")
+            shutil.copytree(self.stage, staged)
+            os.rename(staged, self.vdir)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         return self._load()
 
     def rollback(self):
-        gone = os.path.join(self.repo, self.model, f".rolled-back-2-{int(now())}")
-        os.rename(self.vdir, gone)
-        r = self._load()
-        shutil.rmtree(gone, ignore_errors=True)
-        return r
+        # Parked where release stages, for the same reason: beside config.pbtxt it would cost version 1 a second engine.
+        park = tempfile.mkdtemp(prefix=".rolled-back-", dir=self.repo)
+        os.rename(self.vdir, os.path.join(park, "2"))
+        try:
+            return self._load()
+        finally:
+            shutil.rmtree(park, ignore_errors=True)
 
     def index(self):
         status, body = http_json("POST", f"{self.kserve}/v2/repository/index", {})
@@ -269,7 +278,7 @@ def run_trial(arm, a, out_dir):
     rel = {}
 
     def do(name, fn, into):
-        into["issued"] = now()
+        into.setdefault("issued", now())
         try:
             into.update(fn())
         except Exception as e:  # noqa: BLE001 - the failure is the trial's record, the scorer decides what it voids.
@@ -293,12 +302,15 @@ def run_trial(arm, a, out_dir):
         if fb is not None and t >= fb + cfg["detect_timeout_s"]:
             reason = "detector_timeout"
             break
-    trial["t_rb"] = now()
+    trial["t_trigger"] = now()
     trial["rollback_reason"] = reason
     trial["t_first_bad_end"] = first_bad.get("end")
     rel_th.join(cfg["never_bad_s"])
     trial["release"] = rel
-    rb = {}
+    # t_rb is the moment the rollback is issued, not the trigger: the join above can wait for a release still in flight,
+    # and a t_rb stamped before it would put pre-rollback traffic in the recovery window and spend its budget waiting.
+    trial["t_rb"] = now()
+    rb = {"issued": trial["t_rb"]}
     rb_th = threading.Thread(target=do, args=("rollback", arm.rollback, rb), daemon=True)
     rb_th.start()
 

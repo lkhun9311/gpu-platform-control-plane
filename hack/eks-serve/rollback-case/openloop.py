@@ -22,6 +22,7 @@ Every request ends in exactly one outcome, the causes E2 counts:
 import argparse
 import http.client
 import json
+import math
 import random
 import socket
 import sys
@@ -60,7 +61,10 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
             return rec
         try:
             conn.request("POST", "/v1/completions", body=body, headers={"Content-Type": "application/json"})
-            conn.sock.settimeout(max(0.001, deadline - time.monotonic()))
+            # getresponse() hands a close-delimited response the socket and sets conn.sock to None, so the deadline
+            # is applied through a reference taken before it; the response's reader still holds the same socket.
+            sock = conn.sock
+            sock.settimeout(max(0.001, deadline - time.monotonic()))
             resp = conn.getresponse()
         except (TimeoutError, socket.timeout) as e:
             rec.update(outcome="timeout_no_first_byte", error=str(e))
@@ -77,7 +81,7 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("total timeout")
-            conn.sock.settimeout(remaining)
+            sock.settimeout(remaining)
             line = resp.readline()
             if not line:
                 break
@@ -118,6 +122,10 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
 
 def schedule(rate: float, seed: int, seconds: float) -> list[float]:
     """Poisson arrival offsets in seconds from the start, a pure function of its arguments."""
+    # A rate that is not a positive finite number never reaches the horizon: a negative one walks t backwards and the
+    # list grows until memory runs out.
+    if not (isinstance(rate, (int, float)) and math.isfinite(rate) and rate > 0):
+        raise ValueError(f"rate must be a positive finite number, got {rate!r}")
     rng = random.Random(seed)
     out, t = [], 0.0
     while True:
@@ -131,6 +139,8 @@ class OpenLoop:
     """Sends the scheduled requests from a start time until stop() and calls on_record for each finished one.
 
     Records are written to out as JSON lines in the order they finish, with a lock, so a reader never sees half a line.
+    That order is also the one on_record sees, and each record carries it as seq, so detector.replay feeds the records
+    in the order the live detector took them rather than an order recomputed from end times that can tie or cross.
     late_ids is a test hook: those request ids are sent late_by seconds after their scheduled time, so a rehearsal can
     show that a client which fell behind is refused by the scorer.
     """
@@ -155,11 +165,13 @@ class OpenLoop:
         rec.update(id=rid, scheduled=scheduled, code=code,
                    correct=rec["outcome"] == "complete" and canary.is_correct(rec["text"], code))
         with self.lock:
+            rec["seq"] = self.count
             self.out.write(json.dumps(rec) + "\n")
             self.out.flush()
             self.count += 1
-        if self.on_record:
-            self.on_record(rec)
+            # on_record runs under the same lock, so no other record can reach it between this one's seq and its call.
+            if self.on_record:
+                self.on_record(rec)
 
     def run(self, t0=None):
         """Sends requests until stop(); blocks, so call it from a thread of its own."""
@@ -175,18 +187,23 @@ class OpenLoop:
                 if wait <= 0:
                     break
                 self.stopping.wait(min(wait, 0.5))
-            if self.stopping.is_set():
-                return
-            th = threading.Thread(target=self._one, args=(rid, scheduled), daemon=True)
-            th.start()
-            self.threads.append(th)
+            # The check, the start and the append are one step under the lock stop() takes, so stop() can never
+            # return having missed a worker that was started after it looked.
+            with self.lock:
+                if self.stopping.is_set():
+                    return
+                th = threading.Thread(target=self._one, args=(rid, scheduled), daemon=True)
+                th.start()
+                self.threads.append(th)
 
     def stop(self):
         """Stops scheduling and waits for every request already sent, each bounded by its own timeout."""
-        self.stopping.set()
-        for th in self.threads:
+        with self.lock:
+            self.stopping.set()
+            threads = list(self.threads)
+        for th in threads:
             th.join(self.timeout_s + 5)
-        return sum(th.is_alive() for th in self.threads)
+        return sum(th.is_alive() for th in threads)
 
 
 def main(argv=None):

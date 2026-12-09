@@ -12,14 +12,16 @@ The exit status is 0 only when every gate passed.
   G3 the OpenAI frontend streams a completion from a Python-backend model;
   G4 a version added and loaded through the repository API is served with no frontend restart, and a request that
      names no version goes to the newest READY version, on the OpenAI frontend as on Triton's own KServe API;
-  G5 after the rollback (version 2's directory removed, load called again) version 1 serves, version 2's instance is
-     finalised, and version 1 was not initialised a second time;
+  G5 after the rollback (version 2's directory moved out, load called again) version 1 serves on both APIs, version 2's
+     instance is finalised, and version 1 was not initialised a second time;
   G6 what happens to streams in flight on version 2 when it is unloaded (recorded, and passed only if every stream was
      measurably on version 2 and in flight when the unload began, and ended one way or the other within its timeout;
      the outcome itself is X4's open question, not a pass bar);
   G7 what makes Triton re-initialise a serving version on load (recorded, and passed only if the probe was measured).
+The release and the rollback are release_driver.ArmT's own, so the gates judge the code the trial runs.
 Labels: [harness] the check's own setup made the result meaningless; [no-measurement] the thing the gate judges was
-not observed; [triton] Triton core did it; [upstream #9108] the OpenAI frontend kept the version of its first request.
+not observed; [triton] Triton core did it; [upstream #9108] the OpenAI frontend kept the version of its first request;
+[openai-frontend] the OpenAI frontend failed some other way.
 """
 
 import argparse
@@ -29,12 +31,14 @@ import os
 import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 
 import canary
 import openloop
+import release_driver
 from release_driver import http_json
 
 MODEL = "qwen"
@@ -103,18 +107,31 @@ def ready_versions(kserve):
     return sorted(str(b["version"]) for b in body if b.get("name") == MODEL and b.get("state") == "READY")
 
 
-def stage_version(repo, model_src, version, revision, load_delay_s, chunk_delay_s):
-    # The staging directory sits outside the model directory, because a non-numeric entry there would date every
-    # served version as modified (see repository_artefacts).
-    d = os.path.join(repo, MODEL, str(version))
-    tmp = os.path.join(os.path.dirname(os.path.abspath(repo)), f"staging-{version}")
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
-    shutil.copy(os.path.join(model_src, "model.py"), tmp)
-    with open(os.path.join(tmp, "revision.json"), "w") as f:
+def stage_revision(parent, model_src, revision, load_delay_s, chunk_delay_s):
+    """Writes a version directory for ArmT.release to copy, in a directory of this run's own under parent."""
+    d = os.path.join(tempfile.mkdtemp(prefix="rollback-stage-", dir=parent), "2")
+    os.makedirs(d)
+    shutil.copy(os.path.join(model_src, "model.py"), d)
+    with open(os.path.join(d, "revision.json"), "w") as f:
         json.dump({"revision": revision, "load_delay_s": load_delay_s, "chunk_delay_s": chunk_delay_s}, f)
-    os.chmod(tmp, 0o777)
-    os.rename(tmp, d)
+    os.chmod(d, 0o777)
+    return d
+
+
+class CheckedArm(release_driver.ArmT):
+    """The trial's own arm T, so the gates judge the release and rollback the study runs, not a copy of them.
+
+    It only adds a look at the model directory at the moment each load is sent, which is the layout Triton dates
+    versions by.
+    """
+
+    def __init__(self, kserve, repo, stage):
+        super().__init__(kserve, repo, MODEL, stage, None)
+        self.artefacts = []
+
+    def _load(self):
+        self.artefacts.append(repository_artefacts(os.path.join(self.repo, self.model)))
+        return super()._load()
 
 
 def grade(text, code):
@@ -155,19 +172,29 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     prompt, code = canary.prompts()[i % canary.COUNT]
     u = urllib.parse.urlsplit(kserve)
     path = f"/v2/models/{MODEL}" + (f"/versions/{version}" if version else "") + "/generate_stream"
+    # answered_by is set here, so a record returned early still has every key the gates format.
     rec = {"sent": time.time(), "first_byte": None, "end": None, "status": None, "outcome": None, "text": "",
-           "versions": [], "error": None, "asked_version": version}
+           "versions": [], "error": None, "asked_version": version, "answered_by": "neither"}
     chunks = []
+    deadline = time.monotonic() + timeout_s
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout_s)
     try:
         conn.request("POST", path, body=json.dumps({"text_input": prompt, "stream": True, "max_tokens": 16}),
                      headers={"Content-Type": "application/json"})
+        # The socket's timeout only bounds silence, so a stream that never stops sending is bounded by resetting it
+        # to the time left before every read; the reference is taken first because a close-delimited response
+        # detaches conn.sock.
+        sock = conn.sock
         resp = conn.getresponse()
         rec["status"] = resp.status
         if resp.status != 200:
             rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"))
             return rec
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("total timeout")
+            sock.settimeout(remaining)
             line = resp.readline()
             if not line:
                 break
@@ -236,11 +263,21 @@ def summarise(recs):
     return out
 
 
+def loading_window(recs, t_release, t_v2_initialised):
+    """The poller's requests sent after the load was called that ended before version 2 finished initialising.
+
+    Only those were certainly answered while version 2 was still loading: the poller starts before the load call, and
+    a request that ends after version 2's initialise may rightly have been routed to version 2.
+    """
+    if t_v2_initialised is None:
+        return []
+    return [r for r in recs if r["sent"] >= t_release and r["end"] <= t_v2_initialised]
+
+
 def judge_g4(lstatus, ready, during, openai_after, kserve_after):
-    """Returns (ok, label, why) for the release."""
+    """Returns (ok, label, why) for the release; during is loading_window's subset of the poller's requests."""
     core_newest = bool(kserve_after) and all(r["versions"] == ["2"] and r["answered_by"] == "bad"
                                              for r in kserve_after)
-    openai_newest = bool(openai_after) and all(r["answered_by"] == "bad" for r in openai_after)
     if not during or not openai_after or not kserve_after:
         return False, "no-measurement", "a request set the gate reads is empty"
     if lstatus != 200 or ready != ["1", "2"]:
@@ -249,13 +286,18 @@ def judge_g4(lstatus, ready, during, openai_after, kserve_after):
         return False, "triton", "a request during the load was not answered by version 1"
     if not core_newest:
         return False, "triton", "Triton's own API did not route an unversioned request to version 2"
-    if not openai_newest:
+    if all(r["outcome"] == "complete" and r["answered_by"] == "bad" for r in openai_after):
+        return True, "triton", "both APIs route to the newest READY version"
+    # Only a complete answer from version 1 shows the frontend kept the old version; a failed or unrecognised answer
+    # is a frontend failure of another kind, and blaming it on #9108 would hide it.
+    if all(r["outcome"] == "complete" and r["answered_by"] == "good" for r in openai_after):
         return False, "upstream #9108", ("Triton routed to version 2, but the OpenAI frontend kept answering from the "
                                          "version that answered its first request")
-    return True, "triton", "both APIs route to the newest READY version"
+    return False, "openai-frontend", (f"Triton routed to version 2, and the OpenAI frontend answered "
+                                      f"{summarise(openai_after)}")
 
 
-def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after, v2_final):
+def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after, v2_final, openai_after):
     """Returns (ok, label, why) for the rollback.
 
     The gate reads initialize events and chunk versions, so it first asks whether each was there to read: an absent
@@ -268,6 +310,8 @@ def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after,
         return False, "no-measurement", "the event log holds no initialise of version 2 at the release"
     if not kserve_after or any(r["outcome"] != "complete" for r in kserve_after):
         return False, "no-measurement", "no complete unversioned request after the rollback"
+    if set(artefacts) != {"release", "rollback"}:
+        return False, "no-measurement", f"the model directory was seen at loads {sorted(artefacts)}, not both"
     found = sorted({a for loads in artefacts.values() for a in loads})
     if found:
         return False, "harness", (f"the model directory held {found} at a load, which dates version 1 as modified, "
@@ -282,10 +326,16 @@ def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after,
         return False, "triton", "an unversioned request after the rollback was not served by version 1"
     if v2_final is None:
         return False, "triton", "version 2's instance was never finalised, so it still holds what it loaded"
+    # The clients reach the model through the OpenAI frontend, so recovery needs that path answering too.
+    # While #9108 pins it to version 1 this passes trivially, but if the frontend held version 2 instead, its requests
+    # would fail here while every KServe request above succeeded.
+    if not openai_after or not all(r["outcome"] == "complete" and r["answered_by"] == "good" for r in openai_after):
+        return False, "openai-frontend", (f"Triton serves version 1, but the OpenAI frontend answered "
+                                          f"{summarise(openai_after)} after the rollback")
     return True, "triton", "version 1 serves on its first instance and version 2's instance was finalised"
 
 
-def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s):
+def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatus, v2_final):
     """Returns (ok, label, why) for the streams caught by the unload.
 
     Triton starts unloading version 2 once the rollback load returns, so a stream counts as caught only if version 2
@@ -293,7 +343,14 @@ def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s):
     The overlap is there because an idle version's instance is finalised about 1 s after the load returns, and the
     load returns within milliseconds, so a stream merely open at the return may have ended before the unload acted.
     A stream that missed that window says nothing about X4, and a gate that passed on it would pass on nothing.
+    Nor does a stream say anything if no unload happened, so a failed rollback load or a version 2 never finalised
+    leaves the gate unmeasured.
     """
+    if expected < 1:
+        return False, "no-measurement", f"{expected} streams were asked for"
+    if rstatus != 200 or v2_final is None:
+        return False, "no-measurement", (f"no unload of version 2 was established: the rollback load answered "
+                                         f"{rstatus} and its finalize was {'seen' if v2_final else 'not seen'}")
     if len(streams) != expected:
         return False, "no-measurement", f"{len(streams)} of {expected} streams returned"
     missed = [i for i, r in enumerate(streams)
@@ -347,7 +404,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     results = []
     model_dir = os.path.join(a.repo, MODEL)
-    artefacts = {}
+    # The staged revision lives beside the repository in a directory of this run's own, never inside it.
+    stage = stage_revision(os.path.dirname(os.path.abspath(a.repo)), a.model_src, "bad", a.load_delay,
+                           a.v2_chunk_delay)
+    arm = CheckedArm(a.kserve, a.repo, stage)
 
     # G1: the frontend's own load refuses a loaded model with "already loaded", which only its explicit-mode branch
     # says; in mode none it answers "requires --model-control-mode=explicit".
@@ -365,20 +425,25 @@ def main(argv=None):
            {k: rec[k] for k in ("outcome", "status", "text", "answered_by")})
 
     # G4: version 2 is the bad revision with a load delay, and its chunks are slow, so G6 can catch streams in flight.
-    stage_version(a.repo, a.model_src, 2, "bad", a.load_delay, a.v2_chunk_delay)
-    artefacts["release"] = repository_artefacts(model_dir)
+    arm.prepare()
     with Poller(a.openai) as during:
         t_release = time.time()
-        lstatus, lbody = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
+        r = arm.release()
         load_s = time.time() - t_release
+    lstatus, lbody = r["status"], r["detail"]
+    shutil.rmtree(os.path.dirname(stage), ignore_errors=True)
     versions = ready_versions(a.kserve)
     openai_after = [ask(a.openai, i, timeout_s=30) for i in range(3)]
     kserve_after = [kserve_stream(a.kserve, i, timeout_s=30) for i in range(2)]
     ev = events(a.events)
-    ok, label, why = judge_g4(lstatus, versions, during.recs, openai_after, kserve_after)
+    v2_up = first_event(ev, 2, "initialize_end", t_release)
+    loading = loading_window(during.recs, t_release, v2_up["t"] if v2_up else None)
+    ok, label, why = judge_g4(lstatus, versions, loading, openai_after, kserve_after)
     report(results, "G4 a loaded version is served without a restart, newest READY first", ok, label,
            {"why": why, "load_status": lstatus, "load_body": lbody, "load_seconds": round(load_s, 2),
-            "ready_after": versions, "during_load_openai": summarise(during.recs),
+            "ready_after": versions, "while_v2_loading_openai": summarise(loading),
+            "poller_all_openai": summarise(during.recs),
+            "after_load_openai_outcomes": [r["outcome"] for r in openai_after],
             "after_load_openai": [r["answered_by"] for r in openai_after],
             "after_load_kserve_unversioned": [(r["versions"], r["answered_by"]) for r in kserve_after],
             "initialize_v2": [e["event"] for e in ev if e["version"] == "2"]})
@@ -390,39 +455,38 @@ def main(argv=None):
     def stream(i):
         inflight.append(kserve_stream(a.kserve, 100 + i, version="2", timeout_s=60, on_first=started.release))
 
-    ths = [threading.Thread(target=stream, args=(i,)) for i in range(a.inflight)]
+    # Daemon threads, so a stream that outlives every bound cannot keep the check from reporting.
+    ths = [threading.Thread(target=stream, args=(i,), daemon=True) for i in range(a.inflight)]
     for th in ths:
         th.start()
     for _ in ths:
         started.acquire(timeout=60)
-    # The removed directory is parked outside the model directory for the reason stage_version stages outside it.
-    gone = os.path.join(os.path.dirname(os.path.abspath(a.repo)), "rolled-back-2")
-    os.rename(os.path.join(model_dir, "2"), gone)
-    artefacts["rollback"] = repository_artefacts(model_dir)
     with Poller(a.openai) as during_rb:
         t_rollback = time.time()
-        rstatus, rbody = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
+        r = arm.rollback()
         t_returned = time.time()
+    rstatus, rbody = r["status"], r["detail"]
+    artefacts = dict(zip(("release", "rollback"), arm.artefacts))
     for th in ths:
         th.join(90)
     v2_final = wait_event(a.events, 2, "finalize_end", t_rollback, 60)
-    shutil.rmtree(gone, ignore_errors=True)
     versions = ready_versions(a.kserve)
     openai_after = [ask(a.openai, i) for i in range(3)]
     kserve_after = [kserve_stream(a.kserve, i, timeout_s=30) for i in range(3)]
     ev = events(a.events)
     v2_life = [(e["event"], e.get("inflight"), round(e["t"] - t_rollback, 2)) for e in ev
                if e["version"] == "2" and e["event"].startswith(("finalize", "cancel"))]
-    ok, label, why = judge_g5(ev, t_release, t_rollback, artefacts, rstatus, versions, kserve_after, v2_final)
+    ok, label, why = judge_g5(ev, t_release, t_rollback, artefacts, rstatus, versions, kserve_after, v2_final,
+                              openai_after)
     report(results, "G5 rollback restores version 1 without initialising it again", ok, label,
            {"why": why, "load_status": rstatus, "load_body": rbody, "load_seconds": round(t_returned - t_rollback, 2),
             "ready_after": versions, "repository_artefacts_at_load": artefacts,
             "during_rollback_openai": summarise(during_rb.recs),
-            "after_openai": [r["answered_by"] for r in openai_after],
+            "after_openai": [(r["outcome"], r["answered_by"]) for r in openai_after],
             "after_kserve_unversioned": [(r["versions"], r["answered_by"]) for r in kserve_after],
             "v1_initialize_pids": [e["pid"] for e in inits(ev, 1)],
             "v2_lifecycle_s_after_rollback_call": v2_life})
-    ok, label, why = judge_g6(inflight, a.inflight, t_rollback, t_returned, 60, a.unload_overlap)
+    ok, label, why = judge_g6(inflight, a.inflight, t_rollback, t_returned, 60, a.unload_overlap, rstatus, v2_final)
     report(results, "G6 streams in flight on version 2 at its unload (X4, recorded)", ok, label,
            {"why": why, "load_returned_s": round(t_returned - t_rollback, 3),
             "streams": [{k: r[k] for k in ("outcome", "text", "versions", "answered_by", "error")} for r in inflight],

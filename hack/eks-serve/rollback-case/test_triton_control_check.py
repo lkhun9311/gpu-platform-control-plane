@@ -3,9 +3,15 @@
     cd hack/eks-serve/rollback-case && python3 -m unittest test_triton_control_check
 """
 
+import json
 import os
+import shutil
 import tempfile
+import threading
+import time
 import unittest
+import unittest.mock
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import triton_control_check as t
 
@@ -24,12 +30,13 @@ CLEAN = [ev(1, "initialize_start", 1, 73), ev(3, "initialize_end", 1, 73),
          ev(11, "initialize_start", 2, 90), ev(16, "initialize_end", 2, 90),
          ev(25, "finalize_start", 2, 90), ev(25, "finalize_end", 2, 90)]
 GOOD_AFTER = [stream(versions=("1",), answered="good")] * 3
+OPENAI_GOOD = [{"outcome": "complete", "answered_by": "good"}] * 3
 NO_ARTEFACTS = {"release": [], "rollback": []}
 
 
 def g5(**kw):
     args = dict(ev=CLEAN, t_release=10, t_rollback=20, artefacts=NO_ARTEFACTS, rstatus=200, ready=["1"],
-                kserve_after=GOOD_AFTER, v2_final=CLEAN[-1])
+                kserve_after=GOOD_AFTER, v2_final=CLEAN[-1], openai_after=OPENAI_GOOD)
     args.update(kw)
     return t.judge_g5(**args)
 
@@ -78,23 +85,44 @@ class FoldGenerateChunks(unittest.TestCase):
 class JudgeG4(unittest.TestCase):
     during = [{"outcome": "complete", "answered_by": "good"}] * 3
     core_v2 = [stream()]
+    good = {"outcome": "complete", "answered_by": "good"}
+    bad = {"outcome": "complete", "answered_by": "bad"}
 
     def test_openai_pinned_to_version_1_is_labelled_upstream(self):
-        ok, label, _ = t.judge_g4(200, ["1", "2"], self.during, [{"answered_by": "good"}], self.core_v2)
+        ok, label, _ = t.judge_g4(200, ["1", "2"], self.during, [self.good], self.core_v2)
         self.assertEqual((ok, label), (False, "upstream #9108"))
 
+    def test_openai_failures_are_not_blamed_on_the_pin(self):
+        for after in ([{"outcome": "timeout_no_first_byte", "answered_by": "neither"}],
+                      [{"outcome": "http_status", "answered_by": "neither"}],
+                      [{"outcome": "complete", "answered_by": "neither"}],
+                      [self.good, {"outcome": "interrupted", "answered_by": "neither"}]):
+            ok, label, _ = t.judge_g4(200, ["1", "2"], self.during, after, self.core_v2)
+            self.assertEqual((ok, label), (False, "openai-frontend"), after)
+
     def test_core_not_routing_is_labelled_triton(self):
-        ok, label, _ = t.judge_g4(200, ["1", "2"], self.during, [{"answered_by": "good"}],
+        ok, label, _ = t.judge_g4(200, ["1", "2"], self.during, [self.good],
                                   [stream(versions=("1",), answered="good")])
         self.assertEqual((ok, label), (False, "triton"))
 
     def test_both_routing_to_version_2_passes(self):
-        ok, _, _ = t.judge_g4(200, ["1", "2"], self.during, [{"answered_by": "bad"}], self.core_v2)
+        ok, _, _ = t.judge_g4(200, ["1", "2"], self.during, [self.bad], self.core_v2)
         self.assertTrue(ok)
 
     def test_no_request_during_the_load_is_no_measurement(self):
-        ok, label, _ = t.judge_g4(200, ["1", "2"], [], [{"answered_by": "bad"}], self.core_v2)
+        ok, label, _ = t.judge_g4(200, ["1", "2"], [], [self.bad], self.core_v2)
         self.assertEqual((ok, label), (False, "no-measurement"))
+
+
+class LoadingWindow(unittest.TestCase):
+    def test_only_requests_inside_the_load_before_version_2_initialised(self):
+        recs = [{"sent": 9.0, "end": 9.5}, {"sent": 10.5, "end": 11.0}, {"sent": 14.0, "end": 16.5},
+                {"sent": 16.0, "end": 16.2}]
+        # The load is called at 10 and version 2 finishes initialising at 15.
+        self.assertEqual(t.loading_window(recs, 10.0, 15.0), [recs[1]])
+
+    def test_no_initialise_of_version_2_leaves_nothing(self):
+        self.assertEqual(t.loading_window([{"sent": 10.5, "end": 11.0}], 10.0, None), [])
 
 
 class JudgeG5(unittest.TestCase):
@@ -132,11 +160,20 @@ class JudgeG5(unittest.TestCase):
     def test_version_2_still_ready_fails(self):
         self.assertFalse(g5(ready=["1", "2"])[0])
 
+    def test_openai_path_failing_after_the_rollback_fails(self):
+        failed = [{"outcome": "http_status", "answered_by": "neither"}] * 3
+        self.assertEqual(g5(openai_after=failed)[:2], (False, "openai-frontend"))
+        self.assertEqual(g5(openai_after=[])[:2], (False, "openai-frontend"))
+
+    def test_a_load_whose_layout_was_never_seen_is_no_measurement(self):
+        self.assertEqual(g5(artefacts={"release": []})[:2], (False, "no-measurement"))
+
 
 class JudgeG6(unittest.TestCase):
     # The rollback is called at t=2 and returns at t=2.1, and a stream must stay open until t=4.1.
-    def judge(self, streams, expected=None):
-        return t.judge_g6(streams, len(streams) if expected is None else expected, 2.0, 2.1, 60, 2.0)
+    def judge(self, streams, expected=None, rstatus=200, v2_final=CLEAN[-1]):
+        return t.judge_g6(streams, len(streams) if expected is None else expected, 2.0, 2.1, 60, 2.0, rstatus,
+                          v2_final)
 
     def test_streams_caught_by_the_unload_pass_whatever_their_outcome(self):
         ok, label, _ = self.judge([stream(), stream(outcome="interrupted")])
@@ -165,7 +202,15 @@ class JudgeG6(unittest.TestCase):
         self.assertEqual(self.judge([stream(outcome="timeout_mid_stream")])[:2], (False, "triton"))
 
     def test_no_streams_is_not_a_pass(self):
-        self.assertFalse(t.judge_g6([], 4, 2.0, 2.1, 60, 2.0)[0])
+        self.assertFalse(t.judge_g6([], 4, 2.0, 2.1, 60, 2.0, 200, CLEAN[-1])[0])
+
+    def test_zero_streams_asked_for_is_no_measurement(self):
+        self.assertEqual(self.judge([], expected=0)[:2], (False, "no-measurement"))
+
+    def test_no_unload_is_no_measurement(self):
+        # Slow streams outlive the overlap whether or not an unload happened, so they alone prove nothing.
+        self.assertEqual(self.judge([stream()], rstatus=400)[:2], (False, "no-measurement"))
+        self.assertEqual(self.judge([stream()], v2_final=None)[:2], (False, "no-measurement"))
 
 
 class JudgeG7(unittest.TestCase):
@@ -184,6 +229,95 @@ class JudgeG7(unittest.TestCase):
         self.assertEqual(t.judge_g7([], 30, 200, False)[:2], (False, "no-measurement"))
         self.assertEqual(t.judge_g7(CLEAN, 30, 400, True)[:2], (False, "no-measurement"))
 
+
+class Server:
+    """A local HTTP server whose POST handler is the test's, for the client paths no fixture of Triton reaches."""
+
+    def __init__(self, handler):
+        cls = type("H", (BaseHTTPRequestHandler,), {"do_POST": handler, "log_message": lambda *a: None})
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), cls)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class KserveStream(unittest.TestCase):
+    def serve(self, handler):
+        s = Server(handler)
+        self.addCleanup(s.close)
+        return s.url
+
+    def test_a_non_200_answer_has_every_key_the_gates_format(self):
+        def h(self):
+            self.send_error(404)
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual((rec["outcome"], rec["answered_by"]), ("http_status", "neither"))
+
+    def test_a_close_delimited_stream_is_read(self):
+        prompt, code = t.canary.prompts()[0]
+
+        def h(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            for part in (" " + code[:4], code[4:]):
+                self.wfile.write(b"data: " + json.dumps({"model_version": "1", "text_output": part}).encode()
+                                 + b"\n\n")
+            self.close_connection = True
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual((rec["outcome"], rec["versions"], rec["answered_by"]), ("complete", ["1"], "good"))
+
+    def test_a_stream_that_never_ends_is_cut_at_the_total_deadline(self):
+        def h(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            # Never silent for long, so only a total deadline can end it.
+            for _ in range(200):
+                try:
+                    self.wfile.write(b"data: {\"model_version\": \"2\", \"text_output\": \"x\"}\n\n")
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.1)
+        t0 = time.monotonic()
+        rec = t.kserve_stream(self.serve(h), timeout_s=1.5)
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertEqual(rec["outcome"], "timeout_mid_stream")
+
+
+class CheckedArmLayout(unittest.TestCase):
+    """The trial's ArmT, with the load call stubbed, leaves nothing in the model directory when each load is sent."""
+
+    def test_release_and_rollback_leave_the_model_directory_clean_and_spare_a_foreign_directory(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        repo = os.path.join(root, "models")
+        os.makedirs(os.path.join(repo, t.MODEL, "1"))
+        for f in (t.CONFIG, *(os.path.join("1", v) for v in t.VERSION_FILES)):
+            open(os.path.join(repo, t.MODEL, f), "w").close()
+        # Another run's directory under the name the old staging deleted.
+        foreign = os.path.join(root, "staging-2")
+        os.makedirs(foreign)
+        src = os.path.join(os.path.dirname(os.path.abspath(t.__file__)), "kind-model")
+        stage = t.stage_revision(root, src, "bad", 0, 0)
+        arm = t.CheckedArm("http://unused", repo, stage)
+        with unittest.mock.patch.object(t.release_driver, "http_json", return_value=(200, None)):
+            arm.prepare()
+            self.assertEqual(arm.release()["status"], 200)
+            self.assertTrue(os.path.isdir(os.path.join(repo, t.MODEL, "2")))
+            self.assertEqual(arm.rollback()["status"], 200)
+        self.assertFalse(os.path.exists(os.path.join(repo, t.MODEL, "2")))
+        self.assertEqual(arm.artefacts, [[], []])
+        self.assertTrue(os.path.isdir(foreign))
+        # Nothing of the arm's own is left in the repository root either.
+        self.assertEqual(os.listdir(repo), [t.MODEL])
 
 if __name__ == "__main__":
     unittest.main()

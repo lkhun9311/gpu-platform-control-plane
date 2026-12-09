@@ -38,9 +38,16 @@ class Detector:
 
 
 def replay(records: list[dict], armed_at: float, k: int = K_CONSECUTIVE) -> tuple[float | None, list[int] | None]:
-    """Feeds the records that finished at or after armed_at in finishing order; returns (end time, ids) of the firing."""
+    """Feeds the records that finished at or after armed_at in finishing order; returns (end time, ids) of the firing.
+
+    The finishing order is the client's seq when every record carries one, because that is the order the live detector
+    was fed; two requests ending in the same millisecond can reach it in either order, and (end, id) may pick the other.
+    Records from a client older than seq fall back to (end, id).
+    """
     d = Detector(k)
-    for rec in sorted((r for r in records if r["end"] >= armed_at), key=lambda r: (r["end"], r["id"])):
+    armed = [r for r in records if r["end"] >= armed_at]
+    key = (lambda r: r["seq"]) if all("seq" in r for r in armed) else (lambda r: (r["end"], r["id"]))
+    for rec in sorted(armed, key=key):
         if d.feed(rec):
             return rec["end"], d.fired_on
     return None, None
