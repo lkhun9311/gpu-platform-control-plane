@@ -76,7 +76,7 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh "$repo/hack/lib/"
+cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 # STUDY=holdcap reads its repetition count from the study's runner library.
 mkdir -p "$repo/hack/eks-serve/holdcap-study"
@@ -252,20 +252,86 @@ session "boundary: a lab budget that is not a number" "BOUNDARY_LAB_BUDGET must 
   "${tb[@]}" BOUNDARY_LAB_BUDGET=soon TTL_MINUTES=300
 session "boundary: an attack budget of zero" "BOUNDARY_ATTACK_BUDGET must be a whole number of seconds" \
   "${tb[@]}" BOUNDARY_ATTACK_BUDGET=0 TTL_MINUTES=300
-# 2,100 s of harness, 1,200 s of lab, 4,200 s of attacks, 2,700 s of the suite's waits and 3,000 s of the session's.
-session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES of at least 220" "${tb[@]}" TTL_MINUTES=219
-session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 237" \
-  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=220
-session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=220
-# At 220 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
+# 2,100 s of harness, 1,200 s of lab, 4,200 s of attacks, 3,000 s of the session's waits, and the suite's bounded phases:
+# clearing 900, plan 600, apply 900, rollout 600, two restarts of 300, three namespace waits of 300, two kill graces of
+# 120, the volumes' release 420 and 300 of calls, 5,460 s in all.
+session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES of at least 266" "${tb[@]}" TTL_MINUTES=265
+session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 283" \
+  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=266
+session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=266
+# At 266 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
 # with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
 session "boundary: every refusal passed" \
   "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=network_policy_enabled=true -var=network_policy_strict=false" \
-  "${tb[@]}" TTL_MINUTES=220
+  "${tb[@]}" TTL_MINUTES=266
 if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
   ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
 else
   bad "boundary: past its refusals, the session stopped elsewhere: $(grep FATAL "$work/boundary: every refusal passed/session.log" | head -1)"
+fi
+
+# --- TENANT_BOUNDARY=yes: the registered price and schema gates (hack/lib/boundary-gates.sh) -------------------------
+# The session reaches them only past e2e's tree check, which this copy of the repository fails, so they are run here on
+# their own against a stub aws that answers from GATE_PRICE, GATE_PRODUCTS and GATE_SCHEMA, or fails when told to.
+# Mutations that turn these red: drop the price bar, accept more than one product, or skip either schema key.
+mkdir -p "$work/gatebin" "$work/gate"
+cat >"$work/gatebin/aws" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "pricing get-products"*)
+    [[ -z "${GATE_FAIL:-}" ]] || { echo "An error occurred (ExpiredToken)" >&2; exit 255; }
+    python3 -c '
+import json, os
+p = {"terms": {"OnDemand": {"x": {"priceDimensions": {"y": {"pricePerUnit": {"USD": os.environ["GATE_PRICE"]}}}}}}}
+print(json.dumps({"PriceList": [json.dumps(p)] * int(os.environ.get("GATE_PRODUCTS", "1"))}))' ;;
+  "eks describe-addon-configuration"*)
+    [[ -z "${GATE_FAIL:-}" ]] || { echo "An error occurred (ExpiredToken)" >&2; exit 255; }
+    python3 -c '
+import json, os
+props = {"enableNetworkPolicy": {"type": "string"}}
+if os.environ.get("GATE_SCHEMA") != "no-env":
+    props["env"] = {"type": "object", "properties": {"NETWORK_POLICY_ENFORCING_MODE": {"type": "string"}}}
+print(json.dumps({"addonName": "vpc-cni", "configurationSchema": json.dumps({"properties": props})}))' ;;
+  *) echo "unexpected aws $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/gatebin/aws"
+# gate NAME WANT FUNCTION [VAR=VALUE...]: runs one gate with the stub aws; WANT is "pass" or a phrase its refusal prints.
+gate() {
+  local name="$1" want="$2" fn="$3" out rc
+  shift 3
+  # shellcheck disable=SC2016 # $1 is the inner shell's argument, expanded there
+  out="$(env "$@" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
+  rc=$?
+  if [[ "$want" == pass ]] && ((rc == 0)); then
+    ok "gate: $name: $out"
+  elif [[ "$want" == pass ]]; then
+    bad "gate: $name refused: $out"
+  elif ((rc == 0)); then
+    bad "gate: $name passed: $out"
+  elif [[ "$out" == *"$want"* ]]; then
+    ok "gate: $name: $out"
+  else
+    bad "gate: $name refused for another reason: $out"
+  fi
+}
+gate "the 2026-08-27 price" pass boundary_price_gate GATE_PRICE=0.1040000000
+# shellcheck disable=SC2016 # a literal dollar sign in the refusal
+gate "a price above the bar" 'above the registered $0.15/h' boundary_price_gate GATE_PRICE=0.1600000000
+gate "two products" "expected one product" boundary_price_gate GATE_PRICE=0.1040000000 GATE_PRODUCTS=2
+gate "no product" "expected one product" boundary_price_gate GATE_PRICE=0.1040000000 GATE_PRODUCTS=0
+gate "an expired credential on pricing" "could not read the t3.large price" boundary_price_gate GATE_PRICE=0.1 GATE_FAIL=1
+gate "a schema with both keys" pass boundary_schema_gate
+gate "a schema without the env key" "does not declare env.NETWORK_POLICY_ENFORCING_MODE" boundary_schema_gate GATE_SCHEMA=no-env
+gate "an expired credential on the schema" "could not read the vpc-cni" boundary_schema_gate GATE_FAIL=1
+# The gate asks for the schema of the build the cluster root pins, and the scorer scopes the claim to that build.
+pin="$(sed -n '/vpc_cni_addon = merge(/{n;p}' infra/aws/cluster/eks.tf | grep -o 'v[0-9][^"]*')"
+gate_pin="$(bash -c '. hack/lib/boundary-gates.sh && echo "$BOUNDARY_VPC_CNI_VERSION"')"
+scorer_pin="$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.REGISTERED_VPC_CNI)' hack/tenant-boundary/provenance.py)"
+if [[ -n "$pin" && "$pin" == "$gate_pin" && "$pin" == "$scorer_pin" ]]; then
+  ok "gate: eks.tf, the gate and the scorer all pin vpc-cni $pin"
+else
+  bad "gate: the vpc-cni pins differ: eks.tf '$pin', gate '$gate_pin', scorer '$scorer_pin'"
 fi
 
 # --- the kill switch, armed under an absolute EXDIR --------------------------------------------------------------

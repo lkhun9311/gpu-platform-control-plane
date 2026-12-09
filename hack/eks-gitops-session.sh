@@ -502,9 +502,18 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
 BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
 BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
-# The strict-mode switch (a cluster-root plan and apply, 900 s; the aws-node rollout and the restarts, 900 s), clearing
-# the harness's install (600 s), the wait for the lab's namespaces (300 s) and the claim volumes' release (600 s).
-BOUNDARY_WAITS=2700
+# Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
+# derived from the same numbers that bound the run.
+BW_CLEAR=900   # the policies' delete (120 s), the namespaces' wait (300 s), and up to 24 kubectl calls of 20 s each
+BW_PLAN=600    # the strict-mode plan, its show and the guard, under timeout
+BW_APPLY=900   # its apply, under timeout
+BW_ROLLOUT=600 # the aws-node rollout
+BW_RESTART=300 # each of the CoreDNS and EBS CSI controller restarts
+BW_NS=300      # each wait for the suite's namespaces: after the lab, after the attacks, and before the volumes' release
+BW_KILL=120    # each script's grace between TERM and KILL when it overruns its budget
+BW_RELEASE=420 # the claim volumes' release (300 s) and the describe calls that find them
+BW_MISC=300    # the StorageClass, the ECR login, the describe-addon and describe-cluster answers
+BOUNDARY_WAITS=$((BW_CLEAR + BW_PLAN + BW_APPLY + BW_ROLLOUT + 2 * BW_RESTART + 3 * BW_NS + 2 * BW_KILL + BW_RELEASE + BW_MISC))
 case "$TENANT_BOUNDARY" in
   "") ;;
   yes)
@@ -611,6 +620,17 @@ caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1
   die "could not read the caller's account: $caller_account"
 [[ "$caller_account" == "$LAB_ACCOUNT" ]] ||
   die "the credentials are for account $caller_account; paid sessions run only in gpu-lab ($LAB_ACCOUNT)"
+
+# --- TENANT_BOUNDARY=yes: the registered price and schema gates, before anything is armed or billed -------------
+if [[ "$TENANT_BOUNDARY" == yes ]]; then
+  # shellcheck source=hack/lib/boundary-gates.sh
+  . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
+  mkdir -p "$EXDIR/boundary" || die "could not make $EXDIR/boundary"
+  gate="$(boundary_price_gate "$EXDIR/boundary")" || die "TENANT_BOUNDARY=yes: $gate"
+  log "TENANT_BOUNDARY=yes: $gate"
+  gate="$(boundary_schema_gate "$EXDIR/boundary" "$REGION")" || die "TENANT_BOUNDARY=yes: $gate"
+  log "TENANT_BOUNDARY=yes: $gate"
+fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------
 #
@@ -1785,8 +1805,9 @@ boundary_clear() {
 # cluster the e2e harness has just passed on, in the middle of a session.
 boundary_strict() {
   local plan="$BOUNDARY_DIR/strict.tfplan" changed mode d
+  # Terraform stops cleanly on SIGINT, releasing its lock and saving what it changed, so each step is bounded that way.
   # shellcheck disable=SC2086 # TF_TRAIN_VARS is a list of -var arguments, as at the first apply
-  terraform -chdir="$CLUSTER_DIR" plan -input=false -lock-timeout=5m -out="$plan" \
+  timeout --signal=INT --kill-after=60 $((BW_PLAN - 120)) terraform -chdir="$CLUSTER_DIR" plan -input=false -lock-timeout=5m -out="$plan" \
     -var="region=$REGION" -var="cluster_name=$CLUSTER" -var="api_public_access_cidrs=[\"$EGRESS_CIDR\"]" \
     ${TF_TRAIN_VARS/-var=network_policy_strict=false/-var=network_policy_strict=true} >>"$EXDIR/terraform.log" 2>&1 || return 1
   changed="$(terraform -chdir="$CLUSTER_DIR" show -json "$plan" 2>>"$EXDIR/terraform.log" |
@@ -1797,8 +1818,9 @@ boundary_strict() {
     log "boundary: the strict-mode plan changes more than the vpc-cni add-on, so it is not applied: $(paste -sd';' "$BOUNDARY_DIR/strict-plan-changes.txt")"
     return 1
   fi
-  terraform -chdir="$CLUSTER_DIR" apply -input=false -lock-timeout=5m "$plan" >>"$EXDIR/terraform.log" 2>&1 || return 1
-  kb -n kube-system rollout status ds/aws-node --timeout=600s >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
+  timeout --signal=INT --kill-after=60 $((BW_APPLY - 60)) terraform -chdir="$CLUSTER_DIR" apply -input=false -lock-timeout=5m "$plan" \
+    >>"$EXDIR/terraform.log" 2>&1 || return 1
+  kb -n kube-system rollout status ds/aws-node --timeout="${BW_ROLLOUT}s" >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
   mode="$(kc -n kube-system get ds aws-node \
     -o jsonpath='{.spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="NETWORK_POLICY_ENFORCING_MODE")].value}' 2>>"$BOUNDARY_DIR/strict.log")" ||
     return 1
@@ -1813,11 +1835,14 @@ boundary_strict() {
     kc -n kube-system rollout restart "deploy/$d" >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
   done
   for d in coredns ebs-csi-controller; do
-    kb -n kube-system rollout status "deploy/$d" --timeout=300s >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
+    kb -n kube-system rollout status "deploy/$d" --timeout="${BW_RESTART}s" >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
   done
-  # The scripts read the add-on's configuration from this file; they hold no AWS credential themselves.
+  # The scripts read the add-on and the cluster from these files; they hold no AWS credential themselves.
+  # The cluster's answer is what they check their kubectl context against, so a stale alias cannot point them elsewhere.
   aws eks describe-addon --region "$REGION" --cluster-name "$CLUSTER" --addon-name vpc-cni --output json \
-    >"$BOUNDARY_DIR/vpc-cni-addon.json" 2>>"$BOUNDARY_DIR/strict.log"
+    >"$BOUNDARY_DIR/vpc-cni-addon.json" 2>>"$BOUNDARY_DIR/strict.log" || return 1
+  aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --output json \
+    >"$BOUNDARY_DIR/eks-cluster.json" 2>>"$BOUNDARY_DIR/strict.log"
 }
 
 # The suite's claims name no class; the GitOps gp3 class left with its Application and the harness's with its run.
@@ -1840,11 +1865,20 @@ boundary_suite() {
   local name="$1" budget="$2" script="$3" rc=0
   shift 3
   log "boundary: $name, at most ${budget}s"
-  env TB_PLATFORM=eks TB_CONTEXT="$CLUSTER" TB_CONFIRM_CONTEXT="$CLUSTER" TB_ADDON_JSON="$BOUNDARY_DIR/vpc-cni-addon.json" \
+  # STOP_AFTER and KEEP are the scripts' rehearsal switches: one exits 0 before any check, the other leaves the run's
+  # namespaces behind, so neither reaches a scored session from the caller's environment.
+  env -u STOP_AFTER -u KEEP TB_PLATFORM=eks TB_CONTEXT="$CLUSTER" TB_CONFIRM_CONTEXT="$CLUSTER" \
+    TB_ADDON_JSON="$BOUNDARY_DIR/vpc-cni-addon.json" TB_CLUSTER_JSON="$BOUNDARY_DIR/eks-cluster.json" \
     KUSTOMIZE="$(command -v kustomize)" "$@" \
-    timeout --signal=TERM --kill-after=120 "$budget" bash "$script" "$BOUNDARY_DIR/$name" >"$BOUNDARY_DIR/$name.console" 2>&1 || rc=$?
-  if ((rc == 0)); then
+    timeout --signal=TERM --kill-after="$BW_KILL" "$budget" bash "$script" "$BOUNDARY_DIR/$name" >"$BOUNDARY_DIR/$name.console" 2>&1 || rc=$?
+  # A PASS is the scorer's verdict file saying so, not only a zero exit.
+  local verdict
+  verdict="$(jq -r '.verdict // empty' "$BOUNDARY_DIR/$name/verdict.json" 2>/dev/null)"
+  if ((rc == 0)) && [[ "$verdict" == PASS ]]; then
     ok "boundary: $name scored PASS ($(tail -1 "$BOUNDARY_DIR/$name.console"))"
+  elif ((rc == 0)); then
+    bad "boundary: $name exited 0 without a PASS verdict ('${verdict:-no verdict.json}'); see $BOUNDARY_DIR/$name"
+    rc=1
   else
     bad "boundary: $name exited $rc ($(tail -1 "$BOUNDARY_DIR/$name.console")); see $BOUNDARY_DIR/$name"
   fi
@@ -1852,7 +1886,7 @@ boundary_suite() {
   # The lab also made the platform namespace, which attacks.sh refuses to find and makes again from config/operator.
   local wait_ns=("${BOUNDARY_NS[@]}")
   [[ "$name" != lab ]] || wait_ns+=(gpu-platform-control-plane-system)
-  e2e_wait 300 kc get namespace "${wait_ns[@]}" --ignore-not-found -o name ||
+  e2e_wait "$BW_NS" kc get namespace "${wait_ns[@]}" --ignore-not-found -o name ||
     log "boundary: the suite's namespaces are still deleting after $name"
   return "$rc"
 }
@@ -1883,7 +1917,7 @@ boundary_run() {
   boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
     TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
   kc delete namespace "${BOUNDARY_NS[@]}" --ignore-not-found --wait=false >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
-  e2e_wait 300 kc get namespace "${BOUNDARY_NS[@]}" --ignore-not-found -o name || log "boundary: the suite's namespaces are still deleting"
+  e2e_wait "$BW_NS" kc get namespace "${BOUNDARY_NS[@]}" --ignore-not-found -o name || log "boundary: the suite's namespaces are still deleting"
   release_claim_volumes boundary "$BOUNDARY_DIR" "$started" serve-a train-a || true
   kc delete storageclass "$BOUNDARY_SC" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
   kill "$watcher" 2>/dev/null || true
