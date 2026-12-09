@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 #
-# The g7e MIG probe: one single-GPU g7e Spot instance, one question, about $1 and at most 45 minutes of billing.
+# The g7e MIG probe: one single-GPU g7e instance, one question, about $1 and at most 45 minutes of billing.
 #
 #   systemd-run --user --unit=mig-probe --same-dir -p KillMode=process --setenv=PATH="$PATH" \
-#     --setenv=AWS_PROFILE=gpu-lab --setenv=SESSION_CONFIRM=yes bash hack/mig-probe/probe.sh
+#     --setenv=AWS_PROFILE=gpu-lab --setenv=SESSION_CONFIRM=yes [--setenv=MIG_MARKET=on-demand] bash hack/mig-probe/probe.sh
+#
+# MIG_MARKET is spot (the default) or on-demand.
+# On-Demand exists because the first approved run, 2026-12-09, found no Spot capacity for any candidate.
 #
 # Can MIG be enabled on an RTX PRO 6000 Blackwell Server Edition in a g7e.2xlarge or g7e.4xlarge, under the driver of
 # the EKS AL2023 NVIDIA AMI?
 # AWS documents MIG only for g7e.48xlarge, so the answer is a measurement, not a lookup.
 # hack/mig-probe/README.md is the registration, written before any run: the steps, the verdicts and the costs.
 #
-# The EC2 lifecycle is hack/lib/spot-run.sh's; this file adds only the probe, the gates and the evidence.
+# The EC2 lifecycle is hack/lib/spot-run.sh's, and the On-Demand price and quota gates are hack/lib/train-session.sh's.
+# This file adds only the probe, the Spot gate and the evidence.
 # The instance side is hack/mig-probe/on-instance.sh, rendered into the user-data unchanged.
 #
 # THREE THINGS END THE INSTANCE, AND NONE NEEDS THE OTHER TWO.
@@ -23,13 +27,20 @@ cd "$(dirname "$0")/../.." || exit 1
 
 REGION=ap-northeast-2
 PROFILE_WANT=gpu-lab
-# The registered ceiling: every candidate's live Spot price must be at or under it, and it is the launch's MaxPrice, so
-# the hourly charge can never exceed it even if the market moves after the gate.
+# The registered Spot ceiling: every candidate's live Spot price must be at or under it, and it is the launch's MaxPrice,
+# so the hourly charge can never exceed it even if the market moves after the gate.
 MAX_PRICE_FIXED=3.50
 # Ordered by preference: the cheaper 4xlarge zone first, and the 2xlarge only when no 4xlarge passes or has capacity.
-CANDIDATES="g7e.4xlarge:ap-northeast-2b g7e.4xlarge:ap-northeast-2a g7e.2xlarge:ap-northeast-2b g7e.2xlarge:ap-northeast-2a"
+SPOT_CANDIDATES="g7e.4xlarge:ap-northeast-2b g7e.4xlarge:ap-northeast-2a g7e.2xlarge:ap-northeast-2b g7e.2xlarge:ap-northeast-2a"
 # A g7e.4xlarge has 16 vCPUs, and the G and VT Spot quota is counted in vCPUs.
 QUOTA_NEED=16
+# The registered On-Demand ceiling, against the list price the Pricing API gives for the region.
+# On-Demand has no MaxPrice, so the list price read at the gate is the hourly charge.
+ON_DEMAND_CEILING=5.00
+# Ordered by preference: the cheaper 2xlarge first, in 2a, where AWS's capacity answer of 2026-12-09 said it had some.
+ON_DEMAND_CANDIDATES="g7e.2xlarge:ap-northeast-2a g7e.2xlarge:ap-northeast-2b g7e.4xlarge:ap-northeast-2a g7e.4xlarge:ap-northeast-2b"
+# Each type's default vCPU, which the On-Demand G and VT quota charges; read with describe-instance-types on 2026-12-09.
+declare -A TYPE_VCPU=([g7e.2xlarge]=8 [g7e.4xlarge]=16)
 AMI_PARAMETER=/aws/service/eks/optimized-ami/1.35/amazon-linux-2023/x86_64/nvidia/recommended/image_id
 AMI_NAME_PATTERN='amazon-eks-node-al2023-x86_64-nvidia-1.35-v*'
 STACK=migprobe
@@ -60,14 +71,20 @@ done
 # decides when it ends.
 # It comes first so that the detached command can be rehearsed with no confirmation and no AWS call.
 [ -n "${INVOCATION_ID:-}" ] || fail "run it detached under systemd-run --user -p KillMode=process (see the header); a terminal's scope can be killed under it"
+MARKET="${MIG_MARKET:-spot}"
+case "$MARKET" in
+  spot) CEILING="$MAX_PRICE_FIXED"; CANDIDATES="$SPOT_CANDIDATES" ;;
+  on-demand) CEILING="$ON_DEMAND_CEILING"; CANDIDATES="$ON_DEMAND_CANDIDATES" ;;
+  *) fail "MIG_MARKET is '$MARKET'; it is spot or on-demand" ;;
+esac
 [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 [ "${AWS_PROFILE:-}" = "$PROFILE_WANT" ] || fail "AWS_PROFILE is '${AWS_PROFILE:-unset}'; the probe runs only with AWS_PROFILE=$PROFILE_WANT"
 for v in AWS_REGION AWS_DEFAULT_REGION; do
   [ -z "${!v:-}" ] || [ "${!v}" = "$REGION" ] || fail "$v is ${!v}; the probe and the termination sweeper are in $REGION"
 done
-for tool in aws git tar sed awk; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
+for tool in aws git tar sed awk python3; do command -v "$tool" >/dev/null || fail "$tool is not installed"; done
 # The probe's provenance is a commit, so the files that decide what it does must be that commit's.
-[ -z "$(git status --porcelain -- hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh hack/lib/spot-run.sh)" ] ||
+[ -z "$(git status --porcelain -- hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh hack/lib/spot-run.sh hack/lib/train-session.sh)" ] ||
   fail "the probe's scripts differ from the commit; commit them first"
 COMMIT=$(git rev-parse HEAD)
 [ ! -e "$OUT" ] || fail "$OUT already exists; each probe writes a new directory"
@@ -75,10 +92,12 @@ mkdir -p "$OUT" || fail "cannot create $OUT"
 
 # shellcheck source=hack/lib/spot-run.sh
 . hack/lib/spot-run.sh
+# shellcheck source=hack/lib/train-session.sh
+. hack/lib/train-session.sh
 
 # spot_account refuses environment credentials and any account but the lab's.
 ACCOUNT=$(spot_account 2>"$OUT/account-error.txt") || fail "the account check refused: $(cat "$OUT/account-error.txt")"
-say "the g7e MIG probe from $COMMIT into $OUT"
+say "the g7e MIG probe ($MARKET, ceiling \$$CEILING/h) from $COMMIT into $OUT"
 
 AMI=$(spot_resolve_ami "$REGION" "$AMI_PARAMETER" 2>&1) || fail "could not resolve $AMI_PARAMETER: $AMI"
 [[ "$AMI" =~ ^ami-[0-9a-f]{8,17}$ ]] || fail "$AMI_PARAMETER resolved to '$AMI'"
@@ -91,10 +110,12 @@ case "$ami_name" in
 esac
 say "AMI $AMI: $ami_name"
 
+LAUNCHABLE=""
+# The Spot gate is left unindented inside this branch, so its lines are the ones the first approved run executed.
+if [ "$MARKET" = spot ]; then
 # The price gate, per type and zone, in the registered order; a candidate passes only when it is offered and at or
 # under the ceiling.
 : >"$OUT/spot-prices.txt"
-LAUNCHABLE=""
 for type in g7e.4xlarge g7e.2xlarge; do
   offered=$(spot_zones_offering "$REGION" "$type" 2>&1) || fail "could not read where $type is offered: $offered"
   prices=$(aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$type" \
@@ -116,6 +137,32 @@ say "under \$$MAX_PRICE_FIXED/h, in order: $LAUNCHABLE ($(paste -sd';' "$OUT/spo
 quota=$(aws service-quotas get-service-quota --region "$REGION" --service-code ec2 --quota-code L-3819A6DF \
   --query 'Quota.Value' --output text 2>&1) || fail "could not read the G and VT Spot quota: $quota"
 awk -v q="$quota" -v n="$QUOTA_NEED" 'BEGIN {exit !(q + 0 >= n)}' || fail "the G and VT Spot quota is $quota vCPU and a g7e.4xlarge needs $QUOTA_NEED"
+else
+  # One price and one quota answer per type, because neither varies by zone; a type passes only when both do.
+  # The quota is the headroom beside every G and VT On-Demand instance running now, as the training session reads it.
+  : >"$OUT/on-demand-gates.txt"
+  for type in $(for c in $CANDIDATES; do echo "${c%%:*}"; done | awk '!seen[$0]++'); do
+    if ! gate_line=$(train_price_gate "$REGION" "$type" "$CEILING"); then
+      printf '%s refused: %s\n' "$type" "$gate_line" >>"$OUT/on-demand-gates.txt"
+      continue
+    fi
+    if ! quota_line=$(train_quota_gate "$REGION" "${TYPE_VCPU[$type]}"); then
+      printf '%s refused: %s\n' "$type" "$quota_line" >>"$OUT/on-demand-gates.txt"
+      continue
+    fi
+    printf '%s: %s; %s\n' "$type" "$gate_line" "$quota_line" >>"$OUT/on-demand-gates.txt"
+    offered=$(spot_zones_offering "$REGION" "$type" 2>&1) || fail "could not read where $type is offered: $offered"
+    for c in $CANDIDATES; do
+      if [ "${c%%:*}" = "$type" ] && grep -qw -- "${c#*:}" <<<"$offered"; then LAUNCHABLE="$LAUNCHABLE $c"; fi
+    done
+  done
+  # The types were walked in order, so the candidates are put back in the registered order here.
+  ordered=""
+  for c in $CANDIDATES; do [[ " $LAUNCHABLE " == *" $c "* ]] && ordered="$ordered $c"; done
+  LAUNCHABLE="${ordered# }"
+  [ -n "$LAUNCHABLE" ] || fail "no g7e candidate passes the On-Demand gates: $(paste -sd';' "$OUT/on-demand-gates.txt")"
+  say "On-Demand under \$$CEILING/h with quota headroom, in order: $LAUNCHABLE ($(paste -sd';' "$OUT/on-demand-gates.txt"))"
+fi
 
 # The sweeper is the kill that needs neither the instance nor this laptop, so it is read before anything is bought.
 sw_state=$(aws lambda get-function --region "$REGION" --function-name gpu-platform-study-sweeper \
@@ -192,7 +239,8 @@ bash -n "$UD" || fail "the user-data does not parse"
   echo "commit=$COMMIT"
   echo "ami_id=$AMI"
   echo "ami_name=${ami_name%%[[:space:]]*}"
-  echo "max_spot_price=$MAX_PRICE_FIXED"
+  echo "market=$MARKET"
+  echo "ceiling=$CEILING"
   echo "candidates=$LAUNCHABLE"
   echo "run_nonce=$RUN_NONCE"
 } >"$OUT/provenance.txt"
@@ -264,14 +312,14 @@ SG=$(aws ec2 create-security-group --region "$REGION" --vpc-id "$VPC" --group-na
 
 request_epoch=$(date +%s)
 TAGS=$(spot_tags_with_deadline "ResourceType=instance,Tags=[{Key=Name,Value=$STACK},{Key=purpose,Value=$PURPOSE},{Key=run,Value=$RUN_NONCE}]" "$TAG_S")
-say "launching under \$$MAX_PRICE_FIXED/h, sweeper deadline $(sed -n 's/.*study-deadline,Value=\([^}]*\).*/\1/p' <<<"$TAGS") -- the instance bills from here"
+say "launching $MARKET under \$$CEILING/h, sweeper deadline $(sed -n 's/.*study-deadline,Value=\([^}]*\).*/\1/p' <<<"$TAGS") -- the instance bills from here"
 for c in $LAUNCHABLE; do
   type="${c%%:*}"; zone="${c#*:}"
   SUBNET=$(spot_subnet_in_zone "$REGION" "$zone") || continue
   token="migprobe-$RUN_NONCE-$type-$zone"
   LAUNCH_UNCERTAIN="$token"; LAUNCH_UNCERTAIN_SUBNET="$SUBNET"
   IID=$(spot_launch "$REGION" "$AMI" "$type" "$SUBNET" "$STACK" "$MAX_PRICE_FIXED" "$VOLUME_GB" \
-    "$UD" "$TAGS" "$token" "$SG" 2>"$OUT/launch-error.txt") || IID=""
+    "$UD" "$TAGS" "$token" "$SG" "" "" "" "$MARKET" 2>"$OUT/launch-error.txt") || IID=""
   cat "$OUT/launch-error.txt" >>"$OUT/launch-errors.txt"
   if [ -n "$IID" ] && [ "$IID" != None ]; then LAUNCH_UNCERTAIN=""; break; fi
   IID=""

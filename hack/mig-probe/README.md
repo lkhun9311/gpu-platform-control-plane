@@ -1,7 +1,7 @@
 # g7e MIG probe — registration
 
 Written 2026-12-09, before any run.
-Nothing has been launched under this registration yet.
+Amended the same day with an On-Demand market, before any On-Demand run (see "Amendment" below).
 
 ## The question
 
@@ -12,8 +12,9 @@ Whether the smaller sizes allow it is undocumented, so the answer is a measureme
 
 ## What runs
 
-- `hack/mig-probe/probe.sh` runs on the laptop: gates, one Spot launch, the wait, evidence retrieval and teardown.
+- `hack/mig-probe/probe.sh` runs on the laptop: gates, one launch (Spot by default, On-Demand with `MIG_MARKET=on-demand`), the wait, evidence retrieval and teardown.
   It uses `hack/lib/spot-run.sh` for the account check, the AMI, zones, subnet, launch, termination and the sweeper's deadline tag.
+  For On-Demand it uses `hack/lib/train-session.sh` for the list-price gate and the quota headroom gate.
 - `hack/mig-probe/on-instance.sh` runs on the instance as root from a systemd unit the user-data installs.
   It is a unit rather than the user-data itself because cloud-init runs user-data once and the probe may need one reboot.
 
@@ -27,14 +28,18 @@ Only those lines are kept; the rest of the console (it carries addresses) is nev
 | | |
 |---|---|
 | AMI | `/aws/service/eks/optimized-ami/1.35/amazon-linux-2023/x86_64/nvidia/recommended/image_id`, resolved at run time; its name must match `amazon-eks-node-al2023-x86_64-nvidia-1.35-v*`. On 2026-12-09 it was `amazon-eks-node-al2023-x86_64-nvidia-1.35-v20261204`. |
-| Candidates, in order | g7e.4xlarge in 2b, g7e.4xlarge in 2a, g7e.2xlarge in 2b, g7e.2xlarge in 2a |
-| Ceiling | $3.50/h. A candidate is tried only if it is offered in its zone and its live Spot price is at or under the ceiling. The ceiling is also the launch's MaxPrice. |
+| Market | `MIG_MARKET=spot` (the default) or `MIG_MARKET=on-demand`; any other value is refused. |
+| Spot candidates, in order | g7e.4xlarge in 2b, g7e.4xlarge in 2a, g7e.2xlarge in 2b, g7e.2xlarge in 2a |
+| Spot ceiling | $3.50/h. A candidate is tried only if it is offered in its zone and its live Spot price is at or under the ceiling. The ceiling is also the launch's MaxPrice. The G and VT Spot quota must be at least 16 vCPU. |
+| On-Demand candidates, in order | g7e.2xlarge in 2a, g7e.2xlarge in 2b, g7e.4xlarge in 2a, g7e.4xlarge in 2b |
+| On-Demand ceiling | $5.00/h against the list price from the Pricing API (us-east-1 endpoint; Seoul, Linux, Shared, NA, Used), read per type at the gate. A type is tried only if its price is at or under the ceiling and the G and VT On-Demand quota (L-DB2E81BA) has room for its default vCPU (8 or 16) beside every G and VT On-Demand instance running. On-Demand has no MaxPrice, so the list price is the charge. |
 | Moving on | Only on a capacity answer. Any other launch refusal stops the probe. |
 | Network | The default subnet of the zone (public IP, no NAT charge), with a security group of the probe's own that admits nothing inbound. The default group in gpu-lab admits all TCP. |
 | Disk | The AMI's 20 GB root. `spot_launch` maps `/dev/sda1`, which on this AMI (root `/dev/xvda`) adds a second, unused 20 GB gp3 volume, deleted on termination. |
 
 Spot prices read on 2026-12-09 (read-only): g7e.4xlarge 2b $2.68, 2a $2.99; g7e.2xlarge 2b $2.45, 2a $3.72.
 At those prices the first three candidates pass the gate and g7e.2xlarge in 2a does not.
+On-Demand list prices read the same day (read-only): g7e.2xlarge $4.13, g7e.4xlarge $4.92; both under $5.00, with 0 of 128 On-Demand G and VT vCPU in use.
 
 ## The steps on the instance
 
@@ -79,7 +84,7 @@ Three mechanisms, each independent of the other two:
 The first two run in AWS, so a laptop that sleeps, loses its shell or its credentials does not change them.
 What none of them covers: a reboot whose second boot never starts the unit loses mechanism 1 for that boot, leaving 2 and 3.
 
-## Cost
+## Cost — Spot
 
 | | |
 |---|---|
@@ -88,9 +93,24 @@ What none of them covers: a reboot whose second boot never starts the unit loses
 | Laptop gone, instance stuck | The sweeper ends it by 45 min after the request: **at most about $2.65**. |
 | Besides | Two 20 GB gp3 volumes and a public IPv4 for under an hour, and a few kilobytes in S3: under $0.02. |
 
+## Cost — On-Demand
+
+| | |
+|---|---|
+| Expected | The same 10–15 min at $4.13/h (2xlarge) or $4.92/h (4xlarge): **about $1–2**, including the one-minute minimum and the halt. |
+| Laptop alive, instance stuck | About 37 min at the list price: **at most about $3.05**. |
+| Laptop gone, instance stuck | The sweeper ends it by 45 min after the request: 45 min × $5.00 ceiling, **about $3.75**. |
+
+## Amendment, 2026-12-09: the On-Demand market
+
+The first approved run (`runs/20261209T134749Z`) launched nothing.
+Every Spot candidate that passed the gate answered InsufficientInstanceCapacity, and AWS's message for g7e.2xlarge said capacity existed in ap-northeast-2a.
+That is why the On-Demand candidates start with g7e.2xlarge in 2a.
+Everything else is unchanged: the AMI, the steps, the verdicts, the three ways the instance ends, the deadline tag and the evidence handling.
+
 ## Refusals before anything is bought
 
-Not detached under systemd (`INVOCATION_ID` unset); `SESSION_CONFIRM` not `yes`; `AWS_PROFILE` not `gpu-lab`; `AWS_REGION` or `AWS_DEFAULT_REGION` set to anything but ap-northeast-2; credentials in the environment or another account; `INSTANCE_TYPE`, `MAX_SPOT_PRICE`, `ZONE` or `AMI_ID` set; the probe's scripts differing from the commit; an output directory that exists; an AMI that is not the EKS 1.35 AL2023 NVIDIA one; no candidate under the ceiling; a G and VT Spot quota under 16 vCPU; the sweeper not running; credentials expiring within 70 minutes; an earlier `purpose=mig-probe` instance still live.
+Not detached under systemd (`INVOCATION_ID` unset); `MIG_MARKET` neither `spot` nor `on-demand`; `SESSION_CONFIRM` not `yes`; `AWS_PROFILE` not `gpu-lab`; `AWS_REGION` or `AWS_DEFAULT_REGION` set to anything but ap-northeast-2; credentials in the environment or another account; `INSTANCE_TYPE`, `MAX_SPOT_PRICE`, `ZONE` or `AMI_ID` set; the probe's scripts differing from the commit; an output directory that exists; an AMI that is not the EKS 1.35 AL2023 NVIDIA one; no candidate under the ceiling; a G and VT Spot quota under 16 vCPU (Spot); no type with On-Demand quota headroom (On-Demand); the sweeper not running; credentials expiring within 70 minutes; an earlier `purpose=mig-probe` instance still live.
 
 ## How to run it
 
@@ -98,6 +118,12 @@ Only with the owner's explicit approval.
 
 ```
 systemd-run --user --unit=mig-probe --same-dir -p KillMode=process --setenv=PATH="$PATH" --setenv=AWS_PROFILE=gpu-lab --setenv=SESSION_CONFIRM=yes bash hack/mig-probe/probe.sh
+```
+
+On-Demand:
+
+```
+systemd-run --user --unit=mig-probe-od --same-dir -p KillMode=process --setenv=PATH="$PATH" --setenv=AWS_PROFILE=gpu-lab --setenv=SESSION_CONFIRM=yes --setenv=MIG_MARKET=on-demand bash hack/mig-probe/probe.sh
 ```
 
 Follow it with `journalctl --user -u mig-probe -f`, or read `hack/mig-probe/runs/<UTC>/session.log`.
@@ -109,3 +135,4 @@ Before committing a run directory: the probe replaces the lab account id and eve
 
 - `hack/test/check-mig-probe-instance.sh` runs `on-instance.sh` against a stub `nvidia-smi` through nine card behaviours.
 - `hack/test/check-mig-probe-session.sh` runs `probe.sh` against a stub `aws`: every refusal, the whole probe, the zone fallbacks, the console-only path and the failed teardowns.
+  For On-Demand: an unknown market, a price over $5.00, too little quota, the whole probe (no market options, 2xlarge in 2a first) and the fallback to the 4xlarge when the 2xlarge is over the ceiling.

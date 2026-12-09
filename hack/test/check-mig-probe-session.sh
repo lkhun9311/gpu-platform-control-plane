@@ -30,7 +30,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/repo/hack/lib" "$work/repo/hack/mig-probe"
-cp hack/lib/spot-run.sh "$work/repo/hack/lib/"
+cp hack/lib/spot-run.sh hack/lib/train-session.sh "$work/repo/hack/lib/"
 cp hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh "$work/repo/hack/mig-probe/"
 (cd "$work/repo" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm test) || { echo "could not commit the copy"; exit 1; }
 REPO="$work/repo"
@@ -79,6 +79,17 @@ chmod +x "$work/bin/sleep"
 
 case_n=0
 put() { printf '%s\n' "$2" >"$STUB/$1"; }
+# od_price TYPE USD: a Pricing API answer holding one product with one hourly On-Demand price.
+od_price() {
+  python3 -c 'import json, sys
+product = {"terms": {"OnDemand": {"t": {"priceDimensions": {"d": {"unit": "Hrs", "pricePerUnit": {"USD": sys.argv[1]}}}}}}}
+print(json.dumps({"PriceList": [json.dumps(product)]}))' "$2" >"$STUB/od-$1"
+}
+# od_rules: the On-Demand answers, ahead of the base rules; a case changes one by writing its file first.
+od_rules() {
+  rule "pricing get-products*instanceType,Value=g7e.2xlarge*" od-g7e.2xlarge
+  rule "pricing get-products*instanceType,Value=g7e.4xlarge*" od-g7e.4xlarge
+}
 rule() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-0}" >>"$STUB/rules"; }
 scene() {
   case_n=$((case_n + 1))
@@ -98,6 +109,9 @@ scene() {
   put runs "6.0"; put errors "None"
   put creds "{\"Version\": 1, \"Expiration\": \"$(date -u -d '+3 hours' +%Y-%m-%dT%H:%M:%SZ)\"}"
   put none ""
+  put emptylist "[]"
+  # The Pricing API's answer: each product is a JSON document inside a string, as the real API returns it.
+  od_price g7e.2xlarge 4.1347800000; od_price g7e.4xlarge 4.9155300000
   put vpc "vpc-0default"; put sg "sg-0probe"
   put subnet "subnet-0b"
   put iid "i-0migprobe"
@@ -119,6 +133,7 @@ base_rules() {
   rule "cloudwatch get-metric-statistics*Errors*" errors
   rule "configure export-credentials*" creds
   rule "ec2 describe-instances*tag:purpose*" none
+  rule "ec2 describe-instances*InstanceLifecycle*" emptylist
   rule "ec2 describe-vpcs*" vpc
   rule "ec2 create-security-group*" sg
   rule "ec2 describe-subnets*" subnet
@@ -228,6 +243,33 @@ session
 [ "$rc" != 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$out" == *"not capacity"* ]] &&
   ok "a refusal that is not capacity stops at the first candidate" || bad "after a non-capacity refusal: rc $rc, $(grep -c '^ec2 run-instances' "$STUB/calls.log") launch(es)"
 kept_clean "a refused launch"
+
+# --- the On-Demand market ---------------------------------------------------------------------------------------
+scene; base_rules; refused "an unknown market" "MIG_MARKET is 'reserved'; it is spot or on-demand" MIG_MARKET=reserved
+scene; od_price g7e.2xlarge 5.2000000000; od_price g7e.4xlarge 5.5000000000; od_rules; base_rules
+refused "On-Demand above the \$5.00 ceiling" "above the ceiling of \$5.00" MIG_MARKET=on-demand
+scene; put odquota "4.0"; rule "service-quotas get-service-quota*L-DB2E81BA*" odquota; od_rules; base_rules
+refused "too little On-Demand G and VT quota" "plus 8 is above the quota of 4.0" MIG_MARKET=on-demand
+scene; od_rules; base_rules; evidence
+session MIG_MARKET=on-demand
+launch=$(grep '^ec2 run-instances' "$STUB/calls.log")
+[ "$rc" = 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$launch" == *"--instance-type g7e.2xlarge --subnet-id subnet-0b"* ]] &&
+  [[ "$(grep -m1 '^ec2 describe-subnets' "$STUB/calls.log")" == *"availability-zone,Values=ap-northeast-2a"* ]] &&
+  ok "On-Demand: one launch, g7e.2xlarge in 2a first" || bad "the On-Demand launch was: rc $rc, ${launch:0:200}"
+[[ "$launch" != *"--instance-market-options"* ]] && [[ "$launch" == *"Key=study-deadline,Value="* ]] && [[ "$launch" == *"--security-group-ids sg-0probe"* ]] &&
+  ok "On-Demand: no market options, and the same deadline tag and group" || bad "the On-Demand launch carries: ${launch:0:600}"
+grep -q '^pricing get-products --region us-east-1 --service-code AmazonEC2 .*regionCode,Value=ap-northeast-2.*operatingSystem,Value=Linux.*tenancy,Value=Shared.*preInstalledSw,Value=NA.*capacitystatus,Value=Used' "$STUB/calls.log" &&
+  ok "On-Demand: the price is read from the Pricing API in us-east-1 for Seoul, Linux, Shared, NA, Used" || bad "the pricing query was: $(grep '^pricing' "$STUB/calls.log" | head -1)"
+grep -q '^service-quotas get-service-quota .*L-DB2E81BA' "$STUB/calls.log" && ! grep -q 'describe-spot-price-history' "$STUB/calls.log" &&
+  ok "On-Demand: the On-Demand quota is read and no Spot price is" || bad "the On-Demand gates read the wrong things"
+grep -qx 'market=on-demand' "$STUB/out/provenance.txt" && grep -qx 'ceiling=5.00' "$STUB/out/provenance.txt" &&
+  ok "On-Demand: the market and ceiling are in the provenance" || bad "provenance: $(paste -sd';' "$STUB/out/provenance.txt")"
+grep -q 'i-0migprobe state=terminated' "$STUB/out/termination.txt" && ok "On-Demand: the teardown is confirmed the same way" || bad "On-Demand termination: $(paste -sd';' "$STUB/out/termination.txt")"
+kept_clean "an On-Demand probe"
+scene; od_price g7e.2xlarge 5.0100000000; od_rules; put subnet_a "subnet-0a"; rule "ec2 describe-subnets*ap-northeast-2a*" subnet_a; base_rules; evidence
+session MIG_MARKET=on-demand
+[[ "$(grep '^ec2 run-instances' "$STUB/calls.log")" == *"--instance-type g7e.4xlarge --subnet-id subnet-0a"* ]] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] &&
+  ok "On-Demand with the 2xlarge over the ceiling: the one launch is the 4xlarge in 2a" || bad "the launches were: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-120 | paste -sd';')"
 
 # --- the ways the end can go wrong -------------------------------------------------------------------------------
 # The console fixture ends its lines with CR LF, as a serial console does.
