@@ -36,6 +36,33 @@ TIMEOUT_S = 30.0
 MAX_TOKENS = 16
 
 
+def sse_lines(resp, sock, deadline):
+    """Yields a streamed response's lines until its end, and raises TimeoutError once the monotonic deadline passes.
+
+    It reads whatever has arrived rather than a whole line, because a socket timeout bounds one read, not a readline,
+    and a line that arrives in fragments would otherwise hold the reader past the deadline.
+    It asks the response whether it has ended before touching the socket again, because a response with both
+    Content-Length and Connection: close closes that socket as soon as its last byte is read.
+    """
+    buf = b""
+    while True:
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            yield line
+        if resp.isclosed():
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("total timeout")
+        sock.settimeout(remaining)
+        data = resp.read1(65536)
+        if not data:
+            break
+        buf += data
+    if buf:
+        yield buf
+
+
 def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_TOKENS,
                       timeout_s: float = TIMEOUT_S) -> dict:
     """Sends one streamed completion and returns what happened, with wall-clock times."""
@@ -77,14 +104,7 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
         if resp.status != 200:
             rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"), end=time.time())
             return rec
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("total timeout")
-            sock.settimeout(remaining)
-            line = resp.readline()
-            if not line:
-                break
+        for line in sse_lines(resp, sock, deadline):
             line = line.strip()
             if not line.startswith(b"data:"):
                 continue
@@ -154,6 +174,8 @@ class OpenLoop:
         self.on_record = on_record
         self.late_ids, self.late_by = set(late_ids), late_by
         self.lock = threading.Lock()
+        # Scheduling has a lock of its own, so a slow flush or on_record under self.lock never delays a send.
+        self.sched_lock = threading.Lock()
         self.stopping = threading.Event()
         self.threads: list[threading.Thread] = []
         self.count = 0
@@ -189,7 +211,7 @@ class OpenLoop:
                 self.stopping.wait(min(wait, 0.5))
             # The check, the start and the append are one step under the lock stop() takes, so stop() can never
             # return having missed a worker that was started after it looked.
-            with self.lock:
+            with self.sched_lock:
                 if self.stopping.is_set():
                     return
                 th = threading.Thread(target=self._one, args=(rid, scheduled), daemon=True)
@@ -198,7 +220,7 @@ class OpenLoop:
 
     def stop(self):
         """Stops scheduling and waits for every request already sent, each bounded by its own timeout."""
-        with self.lock:
+        with self.sched_lock:
             self.stopping.set()
             threads = list(self.threads)
         for th in threads:

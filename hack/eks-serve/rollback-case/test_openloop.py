@@ -6,6 +6,10 @@
 import io
 import json
 import math
+import os
+import signal
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -36,6 +40,56 @@ class CloseDelimited(unittest.TestCase):
         rec = openloop.stream_completion(url, "m", prompt, timeout_s=5)
         self.assertEqual(rec["outcome"], "complete")
         self.assertTrue(canary.is_correct(rec["text"], code))
+
+
+class Framing(unittest.TestCase):
+    def serve(self, body_fn):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        def do_POST(h):
+            h.rfile.read(int(h.headers["Content-Length"]))
+            body_fn(h)
+
+        cls = type("H", (BaseHTTPRequestHandler,), {"do_POST": do_POST, "log_message": lambda *a: None})
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), cls)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def test_content_length_with_connection_close_completes(self):
+        prompt, code = canary.prompts()[0]
+
+        def body(h):
+            chunk = json.dumps({"choices": [{"text": " " + code}]}).encode()
+            payload = b"data: " + chunk + b"\n\ndata: [DONE]\n\n"
+            h.send_response(200)
+            h.send_header("Content-Length", str(len(payload)))
+            h.send_header("Connection", "close")
+            h.end_headers()
+            h.wfile.write(payload)
+        rec = openloop.stream_completion(self.serve(body), "m", prompt, timeout_s=5)
+        self.assertEqual(rec["outcome"], "complete")
+        self.assertTrue(canary.is_correct(rec["text"], code))
+
+    def test_a_line_that_never_ends_is_cut_at_the_total_deadline(self):
+        def body(h):
+            h.send_response(200)
+            h.send_header("Connection", "close")
+            h.end_headers()
+            h.wfile.write(b"data: {")
+            for _ in range(200):
+                try:
+                    h.wfile.write(b"x")
+                    h.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.1)
+        t0 = time.monotonic()
+        rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=1.5)
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertTrue(rec["outcome"].startswith("timeout"), rec["outcome"])
 
 
 class Schedule(unittest.TestCase):
@@ -85,6 +139,37 @@ class Stop(unittest.TestCase):
         self.assertEqual(result["open"], 0)
         self.assertIn("worker", done, "stop() returned before the worker it should have joined finished")
         self.assertLessEqual(done["worker"], result["returned"])
+
+
+class SendsDoNotWaitForRecords(unittest.TestCase):
+    def test_a_stalled_record_hand_off_does_not_delay_the_next_send(self):
+        # The record lock is held, as a slow flush or on_record would hold it, while two sends fall due.
+        loop = openloop.OpenLoop("http://unused", "m", 1.0, 1, io.StringIO(), timeout_s=5)
+        loop.offsets = [0.0, 0.1]
+        started = []
+        loop._one = lambda rid, scheduled: started.append(rid)
+        with loop.lock:
+            th = threading.Thread(target=loop.run, args=(time.time(),), daemon=True)
+            th.start()
+            th.join(1.0)
+            sent_while_held = sorted(started)
+        self.assertEqual(sent_while_held, [0, 1])
+        loop.stop()
+
+
+class StubShutdown(unittest.TestCase):
+    def test_an_idle_stub_exits_on_sigterm_without_waiting_for_grace(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        p = subprocess.Popen([sys.executable, "-B", os.path.join(here, "engine_stub.py"), "--revision", "good",
+                              "--port", "0", "--grace", "20"], stdout=subprocess.PIPE, text=True, cwd=here)
+        self.addCleanup(p.kill)
+        for line in p.stdout:
+            if "serving revision" in line:
+                break
+        t0 = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=25)
+        self.assertLess(time.monotonic() - t0, 5)
 
 
 class CompletionOrder(unittest.TestCase):

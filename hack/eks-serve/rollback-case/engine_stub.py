@@ -91,7 +91,11 @@ def main(argv=None):
     def term(*_):
         print(f"{time.time():.3f} SIGTERM: closing the listener", flush=True)
         threading.Thread(target=server.shutdown, daemon=True).start()
-        threading.Timer(a.grace, lambda: os._exit(0)).start()
+        # A daemon timer, so an idle stub exits as soon as the listener closes and only a stream still draining is
+        # cut at --grace; a timer started here would otherwise inherit the main thread's non-daemon status.
+        timer = threading.Timer(a.grace, lambda: os._exit(0))
+        timer.daemon = True
+        timer.start()
 
     signal.signal(signal.SIGTERM, term)
     print(f"{time.time():.3f} serving revision {a.revision} on {a.port}", flush=True)

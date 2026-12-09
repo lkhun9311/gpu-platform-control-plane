@@ -122,16 +122,21 @@ class CheckedArm(release_driver.ArmT):
     """The trial's own arm T, so the gates judge the release and rollback the study runs, not a copy of them.
 
     It only adds a look at the model directory at the moment each load is sent, which is the layout Triton dates
-    versions by.
+    versions by, and the times the repository API call was sent and answered.
+    The gates' windows are those times, not the times around release() or rollback(), whose copying, renaming and
+    cleanup lie outside the load.
     """
 
     def __init__(self, kserve, repo, stage):
         super().__init__(kserve, repo, MODEL, stage, None)
-        self.artefacts = []
+        self.artefacts, self.calls = [], []
 
     def _load(self):
         self.artefacts.append(repository_artefacts(os.path.join(self.repo, self.model)))
-        return super()._load()
+        t_call = time.time()
+        r = super()._load()
+        self.calls.append((t_call, time.time()))
+        return r
 
 
 def grade(text, code):
@@ -181,23 +186,15 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     try:
         conn.request("POST", path, body=json.dumps({"text_input": prompt, "stream": True, "max_tokens": 16}),
                      headers={"Content-Type": "application/json"})
-        # The socket's timeout only bounds silence, so a stream that never stops sending is bounded by resetting it
-        # to the time left before every read; the reference is taken first because a close-delimited response
-        # detaches conn.sock.
+        # The reference is taken first because a close-delimited response detaches conn.sock; openloop.sse_lines
+        # applies the total deadline through it.
         sock = conn.sock
         resp = conn.getresponse()
         rec["status"] = resp.status
         if resp.status != 200:
             rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"))
             return rec
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("total timeout")
-            sock.settimeout(remaining)
-            line = resp.readline()
-            if not line:
-                break
+        for line in openloop.sse_lines(resp, sock, deadline):
             line = line.strip()
             if not line.startswith(b"data:"):
                 continue
@@ -278,9 +275,13 @@ def judge_g4(lstatus, ready, during, openai_after, kserve_after):
     """Returns (ok, label, why) for the release; during is loading_window's subset of the poller's requests."""
     core_newest = bool(kserve_after) and all(r["versions"] == ["2"] and r["answered_by"] == "bad"
                                              for r in kserve_after)
+    # A refused load is measured whatever traffic was seen, and it empties the loading window by itself, so it is
+    # judged before the window is required.
+    if lstatus != 200:
+        return False, "triton", f"load answered {lstatus}"
     if not during or not openai_after or not kserve_after:
         return False, "no-measurement", "a request set the gate reads is empty"
-    if lstatus != 200 or ready != ["1", "2"]:
+    if ready != ["1", "2"]:
         return False, "triton", f"load answered {lstatus} and READY is {ready}"
     if summarise(during) != {"good": len(during)}:
         return False, "triton", "a request during the load was not answered by version 1"
@@ -427,10 +428,10 @@ def main(argv=None):
     # G4: version 2 is the bad revision with a load delay, and its chunks are slow, so G6 can catch streams in flight.
     arm.prepare()
     with Poller(a.openai) as during:
-        t_release = time.time()
         r = arm.release()
-        load_s = time.time() - t_release
     lstatus, lbody = r["status"], r["detail"]
+    t_release, t_release_returned = arm.calls[0]
+    load_s = t_release_returned - t_release
     shutil.rmtree(os.path.dirname(stage), ignore_errors=True)
     versions = ready_versions(a.kserve)
     openai_after = [ask(a.openai, i, timeout_s=30) for i in range(3)]
@@ -462,10 +463,9 @@ def main(argv=None):
     for _ in ths:
         started.acquire(timeout=60)
     with Poller(a.openai) as during_rb:
-        t_rollback = time.time()
         r = arm.rollback()
-        t_returned = time.time()
     rstatus, rbody = r["status"], r["detail"]
+    t_rollback, t_returned = arm.calls[1]
     artefacts = dict(zip(("release", "rollback"), arm.artefacts))
     for th in ths:
         th.join(90)

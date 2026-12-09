@@ -113,6 +113,11 @@ class JudgeG4(unittest.TestCase):
         ok, label, _ = t.judge_g4(200, ["1", "2"], [], [self.bad], self.core_v2)
         self.assertEqual((ok, label), (False, "no-measurement"))
 
+    def test_a_refused_load_is_reported_before_the_empty_window_it_causes(self):
+        ok, label, why = t.judge_g4(500, ["1"], [], [self.good], self.core_v2)
+        self.assertEqual((ok, label), (False, "triton"))
+        self.assertIn("500", why)
+
 
 class LoadingWindow(unittest.TestCase):
     def test_only_requests_inside_the_load_before_version_2_initialised(self):
@@ -272,6 +277,41 @@ class KserveStream(unittest.TestCase):
         rec = t.kserve_stream(self.serve(h), timeout_s=5)
         self.assertEqual((rec["outcome"], rec["versions"], rec["answered_by"]), ("complete", ["1"], "good"))
 
+    def test_content_length_with_connection_close_completes(self):
+        # The response closes its socket on reading the declared length, which the reader once touched again.
+        prompt, code = t.canary.prompts()[0]
+
+        def h(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = b"data: " + json.dumps({"model_version": "1", "text_output": " " + code}).encode() + b"\n\n"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual((rec["outcome"], rec["answered_by"]), ("complete", "good"))
+
+    def test_a_line_that_never_ends_is_cut_at_the_total_deadline(self):
+        def h(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            # Fragments of one line with no newline, never silent for long, so no single read times out.
+            self.wfile.write(b"data: {")
+            for _ in range(200):
+                try:
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(0.1)
+        t0 = time.monotonic()
+        rec = t.kserve_stream(self.serve(h), timeout_s=1.5)
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertTrue(rec["outcome"].startswith("timeout"), rec["outcome"])
+
     def test_a_stream_that_never_ends_is_cut_at_the_total_deadline(self):
         def h(self):
             self.rfile.read(int(self.headers["Content-Length"]))
@@ -308,13 +348,30 @@ class CheckedArmLayout(unittest.TestCase):
         src = os.path.join(os.path.dirname(os.path.abspath(t.__file__)), "kind-model")
         stage = t.stage_revision(root, src, "bad", 0, 0)
         arm = t.CheckedArm("http://unused", repo, stage)
-        with unittest.mock.patch.object(t.release_driver, "http_json", return_value=(200, None)):
+        vdir = os.path.join(repo, t.MODEL, "2")
+        sent = []
+
+        def load(*args, **kw):
+            sent.append((time.time(), os.path.isdir(vdir)))
+            time.sleep(0.2)
+            return 200, None
+
+        with unittest.mock.patch.object(t.release_driver, "http_json", side_effect=load):
             arm.prepare()
             self.assertEqual(arm.release()["status"], 200)
             self.assertTrue(os.path.isdir(os.path.join(repo, t.MODEL, "2")))
             self.assertEqual(arm.rollback()["status"], 200)
         self.assertFalse(os.path.exists(os.path.join(repo, t.MODEL, "2")))
         self.assertEqual(arm.artefacts, [[], []])
+        # The gate windows are the API call's own: the release window opens after version 2 is in place and the
+        # rollback window after it is gone, and each closes when the call answers, not after the cleanup.
+        self.assertEqual([present for _, present in sent], [True, False])
+        self.assertEqual(len(arm.calls), 2)
+        for (t_sent, _), (t_call, t_return) in zip(sent, arm.calls):
+            self.assertLessEqual(t_call, t_sent)
+            self.assertLess(t_sent - t_call, 0.1)
+            self.assertGreaterEqual(t_return - t_sent, 0.2)
+            self.assertLess(t_return - t_sent, 0.3)
         self.assertTrue(os.path.isdir(foreign))
         # Nothing of the arm's own is left in the repository root either.
         self.assertEqual(os.listdir(repo), [t.MODEL])

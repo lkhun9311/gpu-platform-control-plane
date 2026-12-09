@@ -170,8 +170,10 @@ class ArmT:
     def rollback(self):
         # Parked where release stages, for the same reason: beside config.pbtxt it would cost version 1 a second engine.
         park = tempfile.mkdtemp(prefix=".rolled-back-", dir=self.repo)
-        os.rename(self.vdir, os.path.join(park, "2"))
+        # The rename is inside the cleanup, because a release that failed before creating version 2 makes it raise,
+        # and every such trial would otherwise leave an empty park behind.
         try:
+            os.rename(self.vdir, os.path.join(park, "2"))
             return self._load()
         finally:
             shutil.rmtree(park, ignore_errors=True)
@@ -277,8 +279,12 @@ def run_trial(arm, a, out_dir):
     armed.set()
     rel = {}
 
-    def do(name, fn, into):
-        into.setdefault("issued", now())
+    def do(name, fn, into, issued=None):
+        # issued is stamped here, in the worker, just before the arm is called, so a worker that starts late does not
+        # move the stamp earlier than the call it describes.
+        into["issued"] = now()
+        if issued is not None:
+            issued.set()
         try:
             into.update(fn())
         except Exception as e:  # noqa: BLE001 - the failure is the trial's record, the scorer decides what it voids.
@@ -309,10 +315,12 @@ def run_trial(arm, a, out_dir):
     trial["release"] = rel
     # t_rb is the moment the rollback is issued, not the trigger: the join above can wait for a release still in flight,
     # and a t_rb stamped before it would put pre-rollback traffic in the recovery window and spend its budget waiting.
-    trial["t_rb"] = now()
-    rb = {"issued": trial["t_rb"]}
-    rb_th = threading.Thread(target=do, args=("rollback", arm.rollback, rb), daemon=True)
+    # It is the worker's own stamp, read once the worker has set it.
+    rb, rb_issued = {}, threading.Event()
+    rb_th = threading.Thread(target=do, args=("rollback", arm.rollback, rb, rb_issued), daemon=True)
     rb_th.start()
+    rb_issued.wait()
+    trial["t_rb"] = rb["issued"]
 
     t_sus = None
     while True:
