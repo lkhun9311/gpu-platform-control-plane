@@ -172,6 +172,15 @@ prepare() {
     [[ "$hard" == 2 ]] || stop "the ResourceQuota in $SERVE_NS did not reach 2 GPUs within 300 s (read '$hard')"
   fi
 
+  # The cluster's API server, not the client, must accept every release before a card is bought.
+  # On 2026-12-09 the two-card run's v1 was refused for spec.engine.rollout only after both cards were billing, because
+  # EKS serves the CRD from main while the kind rehearsal had installed this branch's.
+  # A server-side dry run is strict about unknown fields and passes the admission webhooks, which have no side effects.
+  for f in "$RELEASES"/*.yaml; do
+    spec_json "$f" | spec_doc | k create --dry-run=server -o name -f - >>"$OUT/run.log" 2>&1 ||
+      stop "the cluster's API server refuses $(basename "$f") (see run.log), so its CRD or webhooks are not the ones this study needs"
+  done
+
   # The tenant's key is added to the Secret, never replacing it, and kept outside the evidence directory.
   if [[ ! -s "$KEYFILE" ]]; then
     local key
