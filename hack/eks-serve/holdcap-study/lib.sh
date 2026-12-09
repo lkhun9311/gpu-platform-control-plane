@@ -11,7 +11,7 @@ holdcap_repeats() {
   case "$1" in
     holdcap-product-repeat-2026-12-06) echo 3 ;;
     holdcap-product-transfer-2026-10-15 | holdcap-product-transfer-r2-2026-10-15 | holdcap-product-transfer-bound-off-2026-10-21) echo 1 ;;
-    holdcap-product-split-2026-12-07-r1 | holdcap-product-split-2026-12-07-r2 | holdcap-product-split-2026-12-07-r3) echo 1 ;;
+    holdcap-product-split-2026-12-07-r1 | holdcap-product-split-2026-12-07-r2 | holdcap-product-split-2026-12-07-r3 | holdcap-product-split-2026-12-07-r4) echo 1 ;;
     *) return 1 ;;
   esac
 }

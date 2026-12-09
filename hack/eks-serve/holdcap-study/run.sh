@@ -122,6 +122,75 @@ print(backend, process)
 ' "$SERVE_NS" "$SERVE_INFD"
 }
 
+# timed_read OUT LABEL TICK CMD... runs one of a tick's reads, keeps what it printed in OUT and its status in OUT.rc.
+# It appends the read's elapsed milliseconds and exit status to the cell's sampler-reads.tsv.
+# Session 3 of the split repeat lost block 851 to one 15.2 s interval, and nothing recorded which read was slow.
+timed_read() {
+  local out=$1 label=$2 tick=$3 t0 rc
+  shift 3
+  t0="$(date +%s%N)"
+  "$@" >"$out" 2>>"$D/sampler.err" && rc=0 || rc=$?
+  echo "$rc" >"$out.rc"
+  printf '%s\t%s\t%s\t%s\n' "$tick" "$label" "$((($(date +%s%N) - t0) / 1000000))" "$rc" >>"$D/sampler-reads.tsv"
+}
+engine_read() { engine_pods_json | live_one; }
+gateway_read() { gateway_pods_json | live_one; }
+status_read() { k -n "$SERVE_NS" get inferencedeployment "$SERVE_INFD" -o jsonpath='{.status.admission.mode} {.status.admission.observedGeneration} {.metadata.generation}'; }
+
+# modes_read prints the gateway's backend and process modes, retried within one 4 s deadline.
+# The first run lost one sample of 59 to a single failed read of the gateway's metrics, and the registration counts a
+# sample that cannot show the arm against validity.
+# The rule is unchanged: a read that fails until the deadline prints "- -" and exits 1.
+# Every attempt is bounded by what is left of the deadline, so the retries cannot outlast it.
+modes_read() {
+  local bm left retry_end=$((SECONDS + 4))
+  while ((SECONDS < retry_end)); do
+    left=$((retry_end - SECONDS))
+    if bm="$(backend_modes "$GW_IP" "$left")" && [[ -n "$bm" && "$bm" != "- -" ]]; then
+      echo "$bm"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "- -"
+  return 1
+}
+
+# tick_value FILE DEFAULT prints what a read printed when it succeeded with output, or DEFAULT, as the sequential
+# sampler wrote a failed read.
+tick_value() {
+  if [[ "$(cat "$1.rc" 2>/dev/null)" == 0 && -s "$1" ]]; then cat "$1"; else echo "$2"; fi
+}
+
+# sample_line T E G ST BM prints one sample in the format score.py reads.
+sample_line() {
+  python3 -c '
+import json, sys
+t, e, g, st, bm = sys.argv[1:6]
+e, g, st, bm = e.split(), g.split(), st.split(), bm.split()
+print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": st[1], "generation": st[2],
+                  "backendMode": bm[0], "processMode": bm[1], "engineUID": e[1], "engineRestarts": e[3],
+                  "gatewayUID": g[1], "gatewayRestarts": g[3]}))' "$@"
+}
+
+# sample_tick T writes the sample line of the tick that began at T, in unix nanoseconds.
+# The four reads run at once and the tick waits for all of them, so a tick lasts as long as its slowest read.
+# In sequence their times added up: in session 3 the median interval was about 6.7 s against the 5 s the loop sleeps,
+# and one tick's reads took 10.2 s, which put the next sample 15.2 s after it, past the scorer's 15 s line.
+# Each read keeps its own bound, so a read that hangs still shows as a gap or as an unreadable sample.
+sample_tick() {
+  local t=$1 w="$D/.tick"
+  rm -rf "$w"
+  mkdir -p "$w"
+  timed_read "$w/e" engine-pod "$t" engine_read &
+  timed_read "$w/g" gateway-pod "$t" gateway_read &
+  timed_read "$w/st" admission-status "$t" status_read &
+  timed_read "$w/bm" gateway-modes "$t" modes_read &
+  wait
+  sample_line "$t" "$(tick_value "$w/e" "- - - - - -")" "$(tick_value "$w/g" "- - - - - -")" \
+    "$(tick_value "$w/st" "- - -")" "$(tick_value "$w/bm" "- -")" >>"$D/samples.jsonl"
+}
+
 # engine_idle succeeds when the engine has reported nothing running or waiting for ten consecutive seconds.
 engine_idle() {
   local ip=$1 limit=$2 quiet=0 t0=$SECONDS
@@ -417,34 +486,20 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$CN.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
 
     # Samples every 5 s until the replay returns, in the background; each is one JSON line.
+    # Each tick's reads are timed in sampler-reads.tsv, so a long interval can be traced to the read that made it.
     : >"$D/samples.jsonl"
+    printf 'tick_unix_ns\tread\telapsed_ms\texit\n' >"$D/sampler-reads.tsv"
     (
       while [[ ! -f "$D/.stop-sampling" ]]; do
         t="$(date +%s%N)"
-        e="$(engine_pods_json 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err" || echo "- - - - - -")"
-        g="$(gateway_pods_json 2>>"$D/sampler.err" | live_one 2>>"$D/sampler.err" || echo "- - - - - -")"
-        st="$(k -n "$SERVE_NS" get inferencedeployment "$SERVE_INFD" -o jsonpath='{.status.admission.mode} {.status.admission.observedGeneration} {.metadata.generation}' 2>>"$D/sampler.err" || echo "- - -")"
-        # Retried within the tick: the first run lost one sample of 59 to a single failed read of the gateway's
-        # metrics, and the registration counts a sample that cannot show the arm against validity. The rule is
-        # unchanged; a read that fails until the deadline is still written as unreadable. Failures go to sampler.err.
-        # Every attempt shares one 4 s deadline and is bounded by what is left of it, so retries cannot stretch the
-        # tick: with the 5 s sleep below a sample still follows the last within the scorer's 15 s.
-        bm="- -"
-        retry_end=$((SECONDS + 4))
-        while ((SECONDS < retry_end)); do
-          left=$((retry_end - SECONDS))
-          bm="$(backend_modes "$GW_IP" "$left" 2>>"$D/sampler.err")" && [[ "$bm" != "- -" && -n "$bm" ]] && break
-          bm="- -"
-          sleep 0.5
-        done
-        python3 -c '
-import json, sys
-t, e, g, st, bm = sys.argv[1:6]
-e, g, st, bm = e.split(), g.split(), st.split(), bm.split()
-print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": st[1], "generation": st[2],
-                  "backendMode": bm[0], "processMode": bm[1], "engineUID": e[1], "engineRestarts": e[3],
-                  "gatewayUID": g[1], "gatewayRestarts": g[3]}))' "$t" "$e" "$g" "$st" "$bm" >>"$D/samples.jsonl" || true
-        sleep 5
+        # A tick that fails as a whole is reported rather than allowed to end the sampler, which would leave only a gap.
+        sample_tick "$t" ||
+          printf '%s sample_tick exited %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$?" >>"$D/sampler.err"
+        # The next tick starts 5 s after this one began, not 5 s after it ended, so a slow tick is not added to the
+        # sleep; at least 1 s is kept between ticks so a run of slow reads does not become back-to-back API calls.
+        rest_ms=$((5000 - ($(date +%s%N) - t) / 1000000))
+        if ((rest_ms < 1000)); then rest_ms=1000; fi
+        sleep "$((rest_ms / 1000)).$(printf '%03d' $((rest_ms % 1000)))"
       done
     ) &
     SAMPLER=$!
@@ -465,6 +520,7 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     touch "$D/.stop-sampling"
     wait "$SAMPLER" || true
     rm -f "$D/.stop-sampling"
+    rm -rf "$D/.tick"
     [[ "$rc" == 0 ]] || cell_failed "the replay exited '${rc:-without finishing}'"
     engine_idle "$E_IP" 120 || log "cell $name: the engine was not idle 120 s after the replay; the after metrics are read anyway"
     metrics_of "$E_IP:8000" >"$D/metrics-engine-after.prom" || cell_failed "engine metrics after"
@@ -473,7 +529,7 @@ print(json.dumps({"t": int(t), "statusMode": st[0], "statusObservedGeneration": 
     [[ "$(in_collector sha256sum "/study/raw-$CN.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] || cell_failed "the copied raw rows differ from the collector's"
     identity "$E_NODE" >"$D/identity-after.json" || cell_failed "identity after"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' "$D/cell.json" "$(date +%s%N)"
-    (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom manifest.json identity-after.json cell.json >SHA256SUMS)
+    (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl sampler-reads.tsv metrics-*.prom manifest.json identity-after.json cell.json >SHA256SUMS)
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
     if ! same_identity "$OUT/identity-start.json" "$D/identity-after.json"; then
       stop "the frozen identity changed after cell $name"

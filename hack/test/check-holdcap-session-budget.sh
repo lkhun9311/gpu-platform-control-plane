@@ -81,6 +81,19 @@ if grep -q "needs TTL_MINUTES of at least 290" <<<"$out"; then
 else
   bad "a split-repeat session did not ask for 290 minutes: $(grep -m1 FATAL <<<"$out")"
 fi
+# Session 4 replaces session 3 under the plan's 2026-12-09 amendment and needs what the others need; a fifth is not registered.
+out="$(session 290 holdcap-product-split-2026-12-07-r4)"
+if ! grep -q "needs TTL_MINUTES" <<<"$out" && ! grep -q "is not a registered run" <<<"$out"; then
+  ok "split-repeat session 4 is registered and fits in 290 minutes"
+else
+  bad "split-repeat session 4 was refused: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 290 holdcap-product-split-2026-12-07-r5)"
+if grep -q "STUDY_ID=holdcap-product-split-2026-12-07-r5 is not a registered run" <<<"$out"; then
+  ok "an unregistered fifth split session is refused"
+else
+  bad "an unregistered fifth split session was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
 out="$(session 600 no-such-study)"
 if grep -q "STUDY_ID=no-such-study is not a registered run" <<<"$out"; then
   ok "an unknown study is refused before anything is bought"

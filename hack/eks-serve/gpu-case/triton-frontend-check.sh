@@ -31,11 +31,20 @@ import dataclasses, sys
 from vllm.engine.arg_utils import AsyncEngineArgs
 names = {f.name for f in dataclasses.fields(AsyncEngineArgs)}
 want = ["model", "revision", "dtype", "max_model_len", "max_num_seqs", "gpu_memory_utilization", "enable_prefix_caching",
-        "max_num_batched_tokens", "async_scheduling"]
+        "max_num_batched_tokens", "async_scheduling", "generation_config"]
 unknown = [w for w in want if w not in names]
 for w in want:
     print(w, "UNKNOWN" if w in unknown else "known")
 sys.exit(1 if unknown else 0)
+'
+# The frontend refuses unknown request fields (extra="forbid"), so the fields the benchmark client sends to Triton are
+# validated against its own request model: temperature 0 is new for the three-sweep session, the others ran on 2026-12-08.
+step "the completions request the client sends is accepted, temperature 0 included" docker run --rm --cpuset-cpus "$CPUSET" \
+  --entrypoint python3 -w /opt/tritonserver/python/openai "$IMAGE" -c '
+from openai_frontend.schemas.openai import CreateCompletionRequest
+body = {"model": "qwen", "prompt": "hello", "temperature": 0.0, "max_tokens": 128, "stream": True, "ignore_eos": True}
+r = CreateCompletionRequest(**body)
+print("accepted", sorted(body), "temperature", r.temperature)
 '
 echo "result: $([[ $failed == 0 ]] && echo PASS || echo FAIL)"
 exit "$failed"

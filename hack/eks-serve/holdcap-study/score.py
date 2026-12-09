@@ -26,7 +26,8 @@ BOUND_OFF = "holdcap-product-transfer-bound-off-2026-10-21"
 # The repeat runs run 3's registration three times in one session; each repetition is a run directory of its own.
 REPEAT = "holdcap-product-repeat-2026-12-06"
 # The split repeat runs one repetition per session, each session under its own ID and scored as a run of its own.
-SPLIT = tuple(f"holdcap-product-split-2026-12-07-r{k}" for k in (1, 2, 3))
+# Session 4 replaces session 3 under the plan's "Amendment, 2026-12-09"; all four are reported.
+SPLIT = tuple(f"holdcap-product-split-2026-12-07-r{k}" for k in (1, 2, 3, 4))
 STUDIES = (STUDY, "holdcap-product-transfer-r2-2026-10-15", BOUND_OFF, REPEAT) + SPLIT
 SEEDS = (851, 852, 853)
 ARMS = ("Off", "HoldCap")

@@ -427,6 +427,9 @@ const (
 	StudyHoldCapProductSplitR1 = "holdcap-product-split-2026-12-07-r1"
 	StudyHoldCapProductSplitR2 = "holdcap-product-split-2026-12-07-r2"
 	StudyHoldCapProductSplitR3 = "holdcap-product-split-2026-12-07-r3"
+	// Session 4 replaces session 3, which a sampler defect left inconclusive, under the plan's "Amendment, 2026-12-09".
+	// It has an ID of its own so its rows are never read as session 3's.
+	StudyHoldCapProductSplitR4 = "holdcap-product-split-2026-12-07-r4"
 
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
@@ -1287,12 +1290,12 @@ func CanonicalStudyID(id string) string {
 	return id
 }
 
-// The split repeat's three sessions are the repeat's registration under three IDs.
-// They are copied from it rather than written out three times, so no one of them can drift from the others.
+// The split repeat's sessions, the replacement session 4 included, are the repeat's registration under their own IDs.
+// They are copied from it rather than written out once each, so no one of them can drift from the others.
 // The slice, map and pointer are copied too, so a change to one entry's value cannot reach another's.
 func init() {
 	repeat := studies[StudyHoldCapProductRepeat]
-	for _, id := range []string{StudyHoldCapProductSplitR1, StudyHoldCapProductSplitR2, StudyHoldCapProductSplitR3} {
+	for _, id := range []string{StudyHoldCapProductSplitR1, StudyHoldCapProductSplitR2, StudyHoldCapProductSplitR3, StudyHoldCapProductSplitR4} {
 		s := repeat
 		s.ID = id
 		s.Arms = slices.Clone(repeat.Arms)

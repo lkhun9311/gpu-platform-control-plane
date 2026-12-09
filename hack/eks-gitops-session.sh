@@ -46,7 +46,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 350, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 370, and a passing Triton runtime check
 #                     STUDY=e2e buys nothing: after the GitOps baseline it clears what Argo CD deployed and runs the
 #                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
 #                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
@@ -213,11 +213,26 @@ case "$STUDY" in
   prefixroute)
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 12 * 1500 + WAIT_GPU_GONE + 300))
     ;;
-  # The GPU case on the same two cards: node join, plugin, setup, the engines' first start, four routing cells of
-  # 1,500 s, Open WebUI (run.sh's OWUI_BUDGET, 1,500 s), the cards' release (RELEASE_BUDGET, 300 s), Triton (TRITON_BUDGET, 4,800 s)
-  # and the scale-down.
+  # The GPU case on the same two cards: node join, plugin, setup, the scale-down, and then only the phases selected by
+  # GPUCASE_PHASES: routing is the engines' first start and four cells of 1,500 s, Open WebUI is run.sh's OWUI_BUDGET
+  # (1,500 s), and Triton is the cards' release (RELEASE_BUDGET, 300 s) and its TRITON_BUDGET.
+  # A Triton-only session therefore does not hold the cards open for the 9,000 s of phases it never runs.
+  # With all three phases the sum is what it was before the phases were counted.
   gpucase)
-    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + 1500 + 4 * 1500 + 1500 + 300 + 4800 + WAIT_GPU_GONE + 300))
+    # A sweep count outside triton.sh's 1 to 5 would only be refused after the cards are bought, so it is refused here.
+    TRITON_SWEEPS="${TRITON_SWEEPS:-1}"
+    [[ "$TRITON_SWEEPS" =~ ^[1-5]$ ]] || die "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$TRITON_SWEEPS'"
+    export TRITON_SWEEPS
+    PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
+    for phase in ${GPUCASE_PHASES:-routing owui triton}; do
+      case "$phase" in
+        routing) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 4 * 1500)) ;;
+        owui) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500)) ;;
+        # Each round is triton.sh's WAIT_READY and SWEEP_BUDGET per sweep, as run.sh's TRITON_BUDGET counts it.
+        triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 2 * (1500 + 1500 * TRITON_SWEEPS))) ;;
+        *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, owui or triton" ;;
+      esac
+    done
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;

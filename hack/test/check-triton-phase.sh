@@ -236,6 +236,33 @@ else
 	bad "triton.sh does not patch each client, or goes on when the patch fails"
 fi
 
+say "both servers decode greedily with vLLM's defaults, and the engine measured first alternates by sweep"
+# On 2026-12-08 vLLM took its sampling from the model's generation_config.json, what Triton used was not recorded, and
+# vLLM ran first in both rounds.
+grep -q -- '"--generation-config=vllm"' "$SRC" && grep -q '"generation_config": "vllm"' "$SRC" &&
+	ok "both servers ignore the model's generation_config.json" || bad "a server still takes the model's sampling defaults"
+grep -q -- '--seed "$SEED" --temperature 0 ' "$SRC" && ok "the client asks both servers for temperature 0" ||
+	bad "the client does not send temperature 0"
+grep -q -- '--save-result --save-detailed ' "$SRC" && ok "each result keeps the generated texts" ||
+	bad "results do not keep the generated texts"
+grep -q 'score_triton.py" "$OUT" "$SWEEPS"' "$SRC" && ok "the scorer is told the number of sweeps" ||
+	bad "the scorer is not told the number of sweeps"
+# The order rule, copied from the runner, over two rounds of three sweeps: three each way, never the same twice running.
+rule="$(grep -E '^\s+if \(\(\(\(\(round - 1\) \* SWEEPS \+ sweep\) % 2\) == 1\)\); then order="vllm triton"; else order="triton vllm"; fi$' "$SRC")"
+if [[ -n "$rule" ]]; then
+	orders="$(SWEEPS=3 bash -c 'for round in 1 2; do for sweep in 1 2 3; do '"$rule"'; echo "${order%% *}"; done; done')"
+	[[ "$(tr '\n' ' ' <<<"$orders")" == "vllm triton vllm triton vllm triton " ]] &&
+		ok "over two rounds of three sweeps the first engine alternates, three times each" ||
+		bad "first engines over 2 x 3 sweeps: $(tr '\n' ' ' <<<"$orders")"
+else
+	bad "the order rule was not found in $SRC"
+fi
+for v in 0 6 x; do
+	out="$(CONTEXT=none OUT="$WORK/sw-$v" DEADLINE=0 TRITON_SWEEPS=$v bash "$SRC" 2>&1)" && rc=0 || rc=$?
+	((rc != 0)) && grep -q "TRITON_SWEEPS must be 1 to 5" <<<"$out" && ok "TRITON_SWEEPS=$v is refused before anything runs" ||
+		bad "TRITON_SWEEPS=$v: exit $rc, $out"
+done
+
 echo
 if ((failures)); then
 	echo "check-triton-phase: $failures failure(s)" >&2

@@ -128,3 +128,42 @@ The first 2026-12-07 version of this section said $13.3 and "about a third", whi
 **The collector.** Each session runs with `cpu_node_count=2`, a second t3.large beside the first, because the 2026-12-07 collector never became Ready on one node beside the product as deployed now; the node type is run 3's.
 
 Launch, per session `<k>` in 1, 2, 3: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=holdcap STUDY_ID=holdcap-product-split-2026-12-07-r<k> TTL_MINUTES=290 MAX_SPOT_PRICE=1.00 hack/eks-gitops-session.sh`.
+
+## Amendment, 2026-12-09: a fourth session replaces the third
+
+Registered before session 4 is bought, on the owner's approval the same day.
+
+**What the three sessions gave.** None produced a scorable verdict, each for a different reason, and all three are reported as they ended:
+
+| session | evidence | ended |
+|---|---|---|
+| 1, `eks-session-20261207T053855Z` | six cells | inconclusive: "block 852 invalid: Off premium loss 0.0161" |
+| 2, `eks-session-20261207T073854Z` | three cells | stopped: "cell 852-Off: no fresh engine in mode Off within 1200s" |
+| 3, `eks-session-20261208T142318Z` | six cells | inconclusive: "block 851 HoldCap unscorable: cell 851-HoldCap: a 15.2 s gap between samples during the replay" |
+
+Session 3 ran on a g5.xlarge (`gpu-node.json`), as registered; no session of the repeat has run on another type.
+
+**Why session 3 is replaced and the others are not.** Session 3's only refusal is a defect of the apparatus that is now named, fixed and tested.
+The sampler read four things one after another and then slept 5 s, so an interval was their sum plus 5 s: the median interval was about 6.7 s, and one tick whose reads took 10.2 s put the next sample 15.2 s after it.
+The prefix study's sampler had the same defect and was fixed on 2026-12-07; this runner was not.
+`run.sh` now runs a tick's four reads at once, records each read's elapsed time and exit status in `sampler-reads.tsv` (listed in the cell's `SHA256SUMS`), and sleeps the rest of 5 s from the tick's start, at least 1 s; `hack/test/check-holdcap-sampler.sh` refuses each of the three defects.
+The 15 s gap rule in `score.py` is unchanged.
+Sessions 1 and 2 ended on causes this change does not touch (an Off arm's premium loss, and an engine that did not come up in time), so they are not replaced and stand as reported.
+
+**The replacement rule, for this repeat only.** A session may be replaced once, by one more session, when its only refusal is an apparatus defect that is named, fixed, tested and rehearsed on kind before the purchase.
+The replaced session is still reported, beside its replacement, and the two are never pooled.
+This allows session 4 and no other.
+
+**What session 4 is.** `holdcap-product-split-2026-12-07-r4`, registered exactly as the other three (`internal/bench/study.go` copies the entry and `study_test.go` pins it equal to run 3's but for the ID), on one g5.xlarge Spot A10G with `cpu_node_count=2`, as sessions 1 to 3.
+Everything else in this plan holds: the apparatus, the traces, the arm order, the validity checks, and its own verdict.
+The four sessions are reported side by side in session order.
+
+**What it does not fix.** Session 1's block 852 was refused on its Off arm's premium loss, 0.0161 against the registered limit, and block 853 also counts short-by-one-frame premium rows as losses (see "Also reported" above).
+Nothing here changes either, so session 4 can still be refused on premium loss; it is reported as it ends.
+
+**Cost.** By the method above, session 4 costs about $5.1 expected and $8.9 at worst.
+The owner set a new ceiling of **$15** for session 4 alone on 2026-12-09, apart from the $25 that capped sessions 1 to 3, so its worst case fits without a start rule.
+
+**Before any money:** the sampler change and the ID merged, and the kind rehearsal (`rehearse-kind.sh`, `STUDY_ID=holdcap-product-split-2026-12-07-r4`) end to end against the stub engine with `sampler-reads.tsv` written for every cell.
+
+Launch: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=holdcap STUDY_ID=holdcap-product-split-2026-12-07-r4 TTL_MINUTES=290 MAX_SPOT_PRICE=1.00 hack/eks-gitops-session.sh`, with no `SERVE_INSTANCE_TYPE`, so the card is the default g5.xlarge.

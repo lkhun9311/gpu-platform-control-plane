@@ -61,7 +61,7 @@ NODES="$CLUSTER-worker $CLUSTER-worker2"
 # run_phase SCRIPT OUT: runs one copy of the phase against the stubs and prints its exit status and seconds taken.
 run_phase() {
   local t0=$SECONDS rc
-  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + 3600)) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
+  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + 3600 + 1800 * (${TRITON_SWEEPS:-1} - 1))) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
     bash "$1" >>"$LOG" 2>&1
   rc=$?
   echo "$rc $((SECONDS - t0))"
@@ -71,9 +71,11 @@ log "run 1: triton.sh as committed"
 read -r rc secs <<<"$(run_phase "$HERE/triton.sh" "$EX/as-committed")"
 log "run 1: exit $rc after ${secs}s"
 [[ "$rc" == 0 ]] || die "run 1 stopped: $(cat "$EX/as-committed/STOPPED" 2>/dev/null)"
-rows=$(grep -c '^[12] | \(vllm\|triton\) | [0-9]* | [0-9]' "$EX/as-committed/triton-table.txt")
-[[ "$rows" == 12 ]] || die "run 1 scored $rows of 12 rows"
-log "run 1: 12 of 12 rows, ready seconds: $(cat "$EX/as-committed/round1-ready-seconds.txt" | tr '\n' ' ')"
+# With more than one sweep a row's round is labelled 1.s1 to 2.sN, so the count is twelve rows per sweep.
+want=$((12 * ${TRITON_SWEEPS:-1}))
+rows=$(grep -c '^[12]\(\.s[1-5]\)\? | \(vllm\|triton\) | [0-9]* | [0-9]' "$EX/as-committed/triton-table.txt")
+[[ "$rows" == "$want" ]] || die "run 1 scored $rows of $want rows"
+log "run 1: $want of $want rows, ready seconds: $(cat "$EX/as-committed/round1-ready-seconds.txt" | tr '\n' ' ')"
 
 k delete namespace gpu-case-engines --wait=true >>"$LOG" 2>&1 || die "clear the namespace between runs"
 

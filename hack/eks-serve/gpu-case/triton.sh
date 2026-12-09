@@ -12,12 +12,19 @@
 #     OpenAI-compatible endpoints, at concurrency 1, 4 and 16;
 #   - the client runs in its own Pod on the node of the engine not being measured, so it never shares a node with its
 #     target and always crosses the same network hop (codex review: inside the vLLM Pod it competed with one target only);
-#   - round 1 puts vLLM on node A and Triton on node B, round 2 swaps them, and the rounds are reported apart.
+#   - round 1 puts vLLM on node A and Triton on node B, round 2 swaps them, and the rounds are reported apart;
+#   - each round runs TRITON_SWEEPS sweeps, and the engine measured first alternates from one sweep to the next;
+#   - both servers decode greedily with vLLM's own sampling defaults, not the model's generation_config.json.
 # What it records as operational cost: image size, Pod creation to Ready, resident memory, and the files each needs.
 #
-# Environment: CONTEXT, OUT (this phase's directory), DEADLINE (epoch seconds this phase must end by).
+# Environment: CONTEXT, OUT (this phase's directory), DEADLINE (epoch seconds this phase must end by), and
+# TRITON_SWEEPS (sweeps per round, 1 to 5, default 1).
 set -uo pipefail
 : "${CONTEXT:?}" "${OUT:?}" "${DEADLINE:?}"
+SWEEPS="${TRITON_SWEEPS:-1}"
+# One sweep is both engines at the three concurrencies; on 2026-12-08 round 1's took 1,358s (triton.log), of which the
+# client's own durations were 1,233s, so a sweep is budgeted 1,500s.
+SWEEP_BUDGET=1500
 NS=gpu-case-engines
 MODEL=Qwen/Qwen2.5-3B-Instruct
 REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
@@ -43,6 +50,7 @@ if [[ -n "$STUB_IMAGE" ]]; then
   BENCH=(python3 /stub/bench.py)
 fi
 mkdir -p "$OUT"
+[[ "$SWEEPS" =~ ^[1-5]$ ]] || { echo "TRITON_SWEEPS must be 1 to 5, not '$SWEEPS'" | tee "$OUT/STOPPED" >&2; exit 1; }
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$OUT/triton.log"; }
 # A stop releases both cards first, because run.sh goes on to the Open WebUI phase, whose engines need them.
@@ -84,9 +92,14 @@ data:
     instance_group [{ count: 1, kind: KIND_MODEL }]
   model.json: |
     {"model": "$MODEL", "revision": "$REVISION", "dtype": "half", "max_model_len": 16384, "max_num_seqs": 64,
-     "gpu_memory_utilization": 0.80, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false}
+     "gpu_memory_utilization": 0.80, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false,
+     "generation_config": "vllm"}
 EOF
-VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--port=8000"]'
+# generation_config=vllm on both servers: on 2026-12-08 vLLM took temperature 0.7, top_k 20 and top_p 0.8 from the
+# model's generation_config.json (its repetition_penalty 1.05 was overridden by the client's 1.0), and what Triton
+# sampled with was not recorded.
+# With vLLM's own defaults on both and the client's temperature 0, both decode greedily with no repetition penalty.
+VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--generation-config=vllm","--port=8000"]'
 
 # engine NAME NODE: one engine pinned to one node, created fresh, and its creation-to-Ready time recorded.
 engine() {
@@ -213,7 +226,7 @@ print(int((datetime.datetime.fromisoformat(r[0]["lastTransitionTime"].replace("Z
 
 for round in 1 2; do
   if ((round == 1)); then vnode=${NODES[0]}; tnode=${NODES[1]}; else vnode=${NODES[1]}; tnode=${NODES[0]}; fi
-  ((($(left)) > WAIT_READY + 900)) || stop "round $round would not finish before the phase's deadline"
+  ((($(left)) > WAIT_READY + SWEEP_BUDGET * SWEEPS)) || stop "round $round would not finish before the phase's deadline"
   log "round $round: vllm on $vnode, triton on $tnode"
   # Round 2 swaps the nodes, so each engine's new node is the one where the other engine still holds the only card.
   # On 2026-12-08 vllm was created on triton's node while round 1's triton was still there.
@@ -270,13 +283,20 @@ else:
       log "round $round: client on $n: $why"
     fi
   done
-  for target in vllm triton; do
+  for sweep in $(seq 1 "$SWEEPS"); do
+  # The engine measured first alternates from one sweep to the next, counted across both rounds.
+  # On 2026-12-08 vLLM ran first in both rounds, so the gap could not be told apart from the order.
+  if (((((round - 1) * SWEEPS + sweep) % 2) == 1)); then order="vllm triton"; else order="triton vllm"; fi
+  # One sweep keeps the 2026-12-08 file names, so that run's archive is read as it was written.
+  if ((SWEEPS == 1)); then tag="round$round"; else tag="round$round-s$sweep"; fi
+  log "round $round: sweep $sweep of $SWEEPS, order $order"
+  for target in $order; do
     if [[ "$target" == vllm ]]; then cnode=$tnode; else cnode=$vnode; fi
     # Each server names the model its own way: vLLM by its Hugging Face id, Triton by its repository directory.
     # The tokenizer is the same Hugging Face id for both, so the prompts are tokenized alike.
     if [[ "$target" == triton ]]; then served=qwen; else served=$MODEL; fi
     for c in $CONCURRENCY; do
-      log "round $round: $target at concurrency $c, client on $cnode"
+      log "round $round: sweep $sweep: $target at concurrency $c, client on $cnode"
       # No benchmark may outlive the phase: it gets what is left, less a minute for copying its result.
       budget=$(($(left) - 60))
       ((budget > 60)) || stop "round $round: no time left for $target at $c"
@@ -288,17 +308,18 @@ else:
       timeout "$budget" kubectl --context "$CONTEXT" -n "$NS" exec "client-$cnode" -- "${BENCH[@]}" --backend openai --base-url "http://$target.$NS.svc:8000" \
         --endpoint /v1/completions --model "$served" --tokenizer "$MODEL" --dataset-name random \
         --random-input-len "$INPUT_LEN" --random-output-len "$OUTPUT_LEN" --num-prompts "$PROMPTS" --max-concurrency "$c" \
-        --ignore-eos --seed "$SEED" --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \
-        --save-result --result-dir /tmp/bench --result-filename "r$round-$target-c$c.json" \
-        >"$OUT/round$round-$target-c$c.txt" 2>&1 || stop "round $round: the client against $target at $c failed"
-      k -n "$NS" exec "client-$cnode" -- cat "/tmp/bench/r$round-$target-c$c.json" >"$OUT/round$round-$target-c$c.json" ||
+        --ignore-eos --seed "$SEED" --temperature 0 --percentile-metrics ttft,tpot,itl,e2el --metric-percentiles 50,99 \
+        --save-result --save-detailed --result-dir /tmp/bench --result-filename "$tag-$target-c$c.json" \
+        >"$OUT/$tag-$target-c$c.txt" 2>&1 || stop "round $round: the client against $target at $c failed"
+      k -n "$NS" exec "client-$cnode" -- cat "/tmp/bench/$tag-$target-c$c.json" >"$OUT/$tag-$target-c$c.json" ||
         stop "round $round: could not copy the result for $target at $c"
       # The client exits 0 with every request failed, so its result is read before it is kept as a measurement.
       # On 2026-12-08 three Triton results with 0 completed and 200 failed were kept, and their zero latencies looked like data.
-      done_n="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("completed", 0))' "$OUT/round$round-$target-c$c.json" 2>&1)"
+      done_n="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("completed", 0))' "$OUT/$tag-$target-c$c.json" 2>&1)"
       [[ "$done_n" == "$PROMPTS" ]] ||
-        stop "round $round: $target at $c completed ${done_n} of $PROMPTS requests; see round$round-$target-c$c.txt"
+        stop "round $round: $target at $c completed ${done_n} of $PROMPTS requests; see $tag-$target-c$c.txt"
     done
+  done
   done
   for p in vllm triton; do
     k -n "$NS" exec "$p" -- sh -c 'cat /sys/fs/cgroup/memory.current 2>/dev/null || cat /sys/fs/cgroup/memory/memory.usage_in_bytes' \
@@ -307,5 +328,5 @@ else:
   done
 done
 k -n "$NS" delete pod vllm triton "client-${NODES[0]}" "client-${NODES[1]}" --wait=true >>"$OUT/triton.log" 2>&1
-python3 -I "$(dirname "$0")/score_triton.py" "$OUT" >"$OUT/triton-table.txt" 2>"$OUT/score-triton.err" || stop "score_triton.py failed"
+python3 -I "$(dirname "$0")/score_triton.py" "$OUT" "$SWEEPS" >"$OUT/triton-table.txt" 2>"$OUT/score-triton.err" || stop "score_triton.py failed"
 log "triton phase complete"
