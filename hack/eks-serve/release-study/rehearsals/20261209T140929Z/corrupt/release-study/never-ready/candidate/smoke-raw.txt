@@ -1,0 +1,9 @@
+--- warmup 1
+--- HTTP 502
+{"error":{"code":"bad_gateway","message":"the model backend could not be reached"}}
+--- HTTP 502
+{"error":{"code":"bad_gateway","message":"the model backend could not be reached"}}
+--- HTTP 502
+{"error":{"code":"bad_gateway","message":"the model backend could not be reached"}}
+--- HTTP 502
+{"error":{"code":"bad_gateway","message":"the model backend could not be reached"}}

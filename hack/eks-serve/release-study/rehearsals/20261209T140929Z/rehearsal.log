@@ -1,0 +1,533 @@
+14:09:29  commit 38522e69027c8528da93fd8c8aa96bfe5135ebb0, dirty files 0, runs: normal corrupt, wait 120s
+14:09:29  images
+docker build -t controller:relgpu .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.61kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.4s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#5 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 13.12kB done
+#7 DONE 0.0s
+
+#8 [builder 6/7] COPY . .
+#8 CACHED
+
+#9 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 3/7] COPY go.mod go.mod
+#12 CACHED
+
+#13 [builder 4/7] COPY go.sum go.sum
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/manager .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:ae80560b6b45d67218a07f010a435da217dd7d3d7582a948fd0f8b8209f07913 done
+#15 exporting config sha256:0bc9ef29aaed00b152003d5c0cdd4765d2ff549b319bac75f9c51fbb7b7e0770 done
+#15 exporting attestation manifest sha256:f21b16a768d642f298c9cebebde19e3a10375e6bbc17487ca7aadfd1a78e0640
+#15 exporting attestation manifest sha256:f21b16a768d642f298c9cebebde19e3a10375e6bbc17487ca7aadfd1a78e0640 0.1s done
+#15 exporting manifest list sha256:026c9778b28a51999e5d950ae51b77b933048a56cfa22307525b0b8bf14ba921 0.0s done
+#15 naming to docker.io/library/controller:relgpu done
+#15 unpacking to docker.io/library/controller:relgpu done
+#15 DONE 0.1s
+docker build -t gateway:relgpu -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 DONE 0.0s
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 13.12kB done
+#5 DONE 0.0s
+
+#8 [builder 5/7] RUN go mod download
+#8 CACHED
+
+#9 [builder 2/7] WORKDIR /workspace
+#9 CACHED
+
+#10 [builder 3/7] COPY go.mod go.mod
+#10 CACHED
+
+#11 [builder 4/7] COPY go.sum go.sum
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway cmd/gateway/main.go
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:d64b8fae672c2b7bb0a7ae13a4ca37811d05ef0a7ba85a3e07423e5b92e9361f done
+#15 exporting config sha256:3c532930b53f0fccd3d9f3b6733f679ca0568e41cece33985979abb662d51fd9 done
+#15 exporting attestation manifest sha256:2203a3748cdf1eb551fb0eeae0645551f746424b2faf9a3d29d6d07d56540a5c 0.1s done
+#15 exporting manifest list sha256:091888e132a059edbd39aa8ba05c8598c5378300429cde2ce93c9b4e72ae3c33
+#15 exporting manifest list sha256:091888e132a059edbd39aa8ba05c8598c5378300429cde2ce93c9b4e72ae3c33 0.0s done
+#15 naming to docker.io/library/gateway:relgpu done
+#15 unpacking to docker.io/library/gateway:relgpu done
+#15 DONE 0.2s
+docker build -t gpu-simulator:relgpu -f Dockerfile.gpu-simulator .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gpu-simulator
+#1 transferring dockerfile: 1.83kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 resolve docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf
+#6 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 13.12kB done
+#5 DONE 0.0s
+
+#8 [builder 5/7] RUN go mod download
+#8 CACHED
+
+#9 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gpu-simulator ./cmd/gpu-simulator
+#9 CACHED
+
+#10 [builder 4/7] COPY go.sum go.sum
+#10 CACHED
+
+#11 [builder 3/7] COPY go.mod go.mod
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 CACHED
+
+#13 [builder 2/7] WORKDIR /workspace
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gpu-simulator .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:ccf29f39b26b32426623754b3c4498b142ccae877ff994863c8cfbc6ff71f7bf done
+#15 exporting config sha256:98b14d4cc812605cf4da21d521dc7e507ada7ab37ce1feef3bdceae914d89c30 done
+#15 exporting attestation manifest sha256:b81183c174b590ed5c73e253443de2b28863165bc1bb98aba5484336ec2d32da 0.1s done
+#15 exporting manifest list sha256:1ad2222ce24fc9927a51493db4adde0d99b0698534c52250588f78748835d475
+#15 exporting manifest list sha256:1ad2222ce24fc9927a51493db4adde0d99b0698534c52250588f78748835d475 0.0s done
+#15 naming to docker.io/library/gpu-simulator:relgpu done
+#15 unpacking to docker.io/library/gpu-simulator:relgpu done
+#15 DONE 0.1s
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 379B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 34B done
+#4 DONE 0.0s
+
+#5 [1/2] FROM docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#5 resolve docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 0.0s done
+#5 DONE 0.0s
+
+#6 [2/2] COPY fake_vllm.py /fake_vllm.py
+#6 CACHED
+
+#7 exporting to image
+#7 exporting layers done
+#7 exporting manifest sha256:7ac7a623c0cde56a1aba107ee6bf7475642067f161e03f06a68d38235f72b180 done
+#7 exporting config sha256:486719b38255b69760ed534706f0dc8039bcb86549070252f35e96557776c250 done
+#7 naming to docker.io/library/fakevllm:relgpu done
+#7 unpacking to docker.io/library/fakevllm:relgpu done
+#7 DONE 0.0s
+docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+14:09:33  cluster relgpu
+Creating cluster "relgpu" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+Set kubectl context to "kind-relgpu"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-relgpu
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
+relgpu-worker
+relgpu-control-plane
+relgpu-worker2
+Image: "controller:relgpu" with ID "sha256:026c9778b28a51999e5d950ae51b77b933048a56cfa22307525b0b8bf14ba921" not yet present on node "relgpu-worker", loading...
+Image: "controller:relgpu" with ID "sha256:026c9778b28a51999e5d950ae51b77b933048a56cfa22307525b0b8bf14ba921" not yet present on node "relgpu-control-plane", loading...
+Image: "controller:relgpu" with ID "sha256:026c9778b28a51999e5d950ae51b77b933048a56cfa22307525b0b8bf14ba921" not yet present on node "relgpu-worker2", loading...
+Image: "gateway:relgpu" with ID "sha256:091888e132a059edbd39aa8ba05c8598c5378300429cde2ce93c9b4e72ae3c33" not yet present on node "relgpu-worker", loading...
+Image: "gateway:relgpu" with ID "sha256:091888e132a059edbd39aa8ba05c8598c5378300429cde2ce93c9b4e72ae3c33" not yet present on node "relgpu-control-plane", loading...
+Image: "gateway:relgpu" with ID "sha256:091888e132a059edbd39aa8ba05c8598c5378300429cde2ce93c9b4e72ae3c33" not yet present on node "relgpu-worker2", loading...
+Image: "gpu-simulator:relgpu" with ID "sha256:1ad2222ce24fc9927a51493db4adde0d99b0698534c52250588f78748835d475" not yet present on node "relgpu-worker", loading...
+Image: "gpu-simulator:relgpu" with ID "sha256:1ad2222ce24fc9927a51493db4adde0d99b0698534c52250588f78748835d475" not yet present on node "relgpu-control-plane", loading...
+Image: "gpu-simulator:relgpu" with ID "sha256:1ad2222ce24fc9927a51493db4adde0d99b0698534c52250588f78748835d475" not yet present on node "relgpu-worker2", loading...
+Image: "fakevllm:relgpu" with ID "sha256:7ac7a623c0cde56a1aba107ee6bf7475642067f161e03f06a68d38235f72b180" not yet present on node "relgpu-worker", loading...
+Image: "fakevllm:relgpu" with ID "sha256:7ac7a623c0cde56a1aba107ee6bf7475642067f161e03f06a68d38235f72b180" not yet present on node "relgpu-control-plane", loading...
+Image: "fakevllm:relgpu" with ID "sha256:7ac7a623c0cde56a1aba107ee6bf7475642067f161e03f06a68d38235f72b180" not yet present on node "relgpu-worker2", loading...
+ERROR: failed to load image: command "docker exec --privileged -i relgpu-worker ctr --namespace=k8s.io images import --all-platforms --digests --snapshotter=overlayfs -" failed with error: exit status 1
+
+Command Output: ctr: content digest sha256:3f059b963e35e6fcd80a288d728ccac252f7a0de16cdc0922896920a7af29660: not found
+14:10:03  the client image did not side-load; the node will pull it
+docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+docker.io/vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
+deployment.apps/kueue-controller-manager condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+Error from server (InternalError): Internal error occurred: failed calling webhook "mdeployment.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-apps-v1-deployment?timeout=10s": dial tcp 10.96.129.116:443: connect: connection refused
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+daemonset.apps/gpu-simulator created
+daemonset.apps/gpu-simulator image updated
+daemonset.apps/gpu-simulator patched
+Waiting for daemon set "gpu-simulator" rollout to finish: 0 out of 3 new pods have been updated...
+Waiting for daemon set "gpu-simulator" rollout to finish: 1 out of 3 new pods have been updated...
+Waiting for daemon set "gpu-simulator" rollout to finish: 1 out of 3 new pods have been updated...
+Waiting for daemon set "gpu-simulator" rollout to finish: 2 out of 3 new pods have been updated...
+Waiting for daemon set "gpu-simulator" rollout to finish: 1 of 3 updated pods are available...
+Waiting for daemon set "gpu-simulator" rollout to finish: 2 of 3 updated pods are available...
+daemon set "gpu-simulator" successfully rolled out
+node/relgpu-worker labeled
+14:10:39  gateway
+serviceaccount/gateway created
+role.rbac.authorization.k8s.io/gateway-secret-reader created
+clusterrole.rbac.authorization.k8s.io/gateway-role created
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding created
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding created
+service/gateway created
+deployment.apps/gateway created
+deployment.apps/gateway image updated
+secret/gateway-api-keys created
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+14:10:51  the GitOps serving bundle, as serve-sync leaves it on EKS
+Warning: This version is deprecated. Use v1beta2 instead.
+resourceflavor.kueue.x-k8s.io/gpu created
+namespace/serve-a created
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota created
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap created
+NAME                MODEL                      PHASE         READY   AGE
+qwen25-3b-holdcap   Qwen/Qwen2.5-3B-Instruct   Progressing           1s
+14:10:52  == run normal into /home/lkhun9311/workspace/temp/wt-release-gpu/hack/eks-serve/release-study/rehearsals/20261209T140929Z/normal
+2026-12-09T14:10:52.111Z  prepare on kind-relgpu; tooling at 38522e69027c8528da93fd8c8aa96bfe5135ebb0, dirty files 1
+2026-12-09T14:10:52.273Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+2026-12-09T14:11:27.597Z  client Pod
+2026-12-09T14:11:31.556Z  prepared: gateway http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions, client Ready
+2026-12-09T14:11:31.585Z  run: wait 120 s, smoke 150 s, v1 ceiling 3000 ms, rehearsal 1, corrupt_lkg 0
+2026-12-09T14:11:31.670Z  == v1
+2026-12-09T14:11:54.116Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1362.5,"causes":[]},{"status":200,"ttft_ms":1363.2,"causes":[]},{"status":200,"ttft_ms":1362.8,"causes":[]}]
+2026-12-09T14:11:54.235Z  v1 passed; every later release is held to 2045 ms
+2026-12-09T14:11:54.286Z    v1 served three probes in a row
+2026-12-09T14:11:54.314Z  == candidate healthy
+2026-12-09T14:12:47.368Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1362.8,"causes":[]},{"status":200,"ttft_ms":1362.8,"causes":[]},{"status":200,"ttft_ms":1362.7,"causes":[]}]
+2026-12-09T14:12:47.398Z    restoring last known good (qwen25-3b-release-v1)
+2026-12-09T14:13:40.454Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1363.0,"causes":[]},{"status":200,"ttft_ms":1362.9,"causes":[]},{"status":200,"ttft_ms":1364.0,"causes":[]}]
+2026-12-09T14:13:40.508Z    healthy/restore served three probes in a row
+2026-12-09T14:13:40.540Z  == candidate ttft-regression
+2026-12-09T14:14:45.727Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":3123.1,"causes":["ttft"]},{"status":200,"ttft_ms":3122.8,"causes":["ttft"]},{"status":200,"ttft_ms":3122.7,"causes":["ttft"]}]
+2026-12-09T14:14:45.758Z    restoring last known good (qwen25-3b-release-v1)
+2026-12-09T14:15:38.818Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1362.6,"causes":[]},{"status":200,"ttft_ms":1362.8,"causes":[]},{"status":200,"ttft_ms":1362.6,"causes":[]}]
+2026-12-09T14:15:38.872Z    ttft-regression/restore served three probes in a row
+2026-12-09T14:15:38.904Z  == candidate never-ready
+2026-12-09T14:17:41.711Z    ready fail, smoke exit 1: [{"status":502,"ttft_ms":null,"causes":["status"]},{"status":502,"ttft_ms":null,"causes":["status"]},{"status":502,"ttft_ms":null,"causes":["status"]}]
+2026-12-09T14:17:41.737Z    restoring last known good (qwen25-3b-release-v1)
+2026-12-09T14:18:04.170Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1362.7,"causes":[]},{"status":200,"ttft_ms":1363.0,"causes":[]},{"status":200,"ttft_ms":1363.3,"causes":[]}]
+2026-12-09T14:18:04.220Z    never-ready/restore served three probes in a row
+2026-12-09T14:18:34.347Z  the prober did not stop within 30 s
+2026-12-09T14:18:34.503Z  == score
+verdict: pass (--expect rehearsal)
+healthy: pass, restore pass
+ttft-regression: ttft, restore pass
+never-ready: never-ready, restore pass
+service v1: {"probes":23,"ok":11,"firstOkAfterS":12.0,"longestUnservedS":12.0,"spanS":22.0,"endsServed":true}
+service healthy/candidate: {"probes":53,"ok":11,"firstOkAfterS":42.0,"longestUnservedS":42.0,"spanS":52.0,"endsServed":true}
+service healthy/restore: {"probes":53,"ok":11,"firstOkAfterS":42.0,"longestUnservedS":42.0,"spanS":52.0,"endsServed":true}
+service ttft-regression/candidate: {"probes":57,"ok":15,"firstOkAfterS":51.0,"longestUnservedS":51.0,"spanS":65.0,"endsServed":true}
+service ttft-regression/restore: {"probes":53,"ok":12,"firstOkAfterS":41.0,"longestUnservedS":41.0,"spanS":52.0,"endsServed":true}
+service never-ready/candidate: {"probes":122,"ok":0,"firstOkAfterS":null,"longestUnservedS":121.0,"spanS":121.0,"endsServed":false}
+service never-ready/restore: {"probes":23,"ok":11,"firstOkAfterS":12.0,"longestUnservedS":12.0,"spanS":22.0,"endsServed":true}
+service healthy: {"unservedFromApplyS":42.0}
+service ttft-regression: {"unservedFromApplyS":51.0}
+service never-ready: {"unservedFromApplyS":134.0}
+14:18:34  run normal exited 0: verdict: pass (--expect rehearsal)
+14:18:34  == run corrupt into /home/lkhun9311/workspace/temp/wt-release-gpu/hack/eks-serve/release-study/rehearsals/20261209T140929Z/corrupt
+inferencedeployment.platform.lkhun9311.github.io "release" deleted from serve-a namespace
+2026-12-09T14:19:09.859Z  prepare on kind-relgpu; tooling at 38522e69027c8528da93fd8c8aa96bfe5135ebb0, dirty files 1
+2026-12-09T14:19:10.939Z  client Pod
+2026-12-09T14:19:10.596Z  prepared: gateway http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions, client Ready
+2026-12-09T14:19:10.618Z  run: wait 120 s, smoke 150 s, v1 ceiling 3000 ms, rehearsal 1, corrupt_lkg 1
+2026-12-09T14:19:10.698Z  == v1
+2026-12-09T14:19:33.147Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1363.1,"causes":[]},{"status":200,"ttft_ms":1363.4,"causes":[]},{"status":200,"ttft_ms":1362.5,"causes":[]}]
+2026-12-09T14:19:33.270Z  v1 passed; every later release is held to 2045 ms
+2026-12-09T14:19:33.317Z    v1 served three probes in a row
+2026-12-09T14:19:33.344Z  CORRUPT_LKG=1: the saved spec now renders the 7B weights; every restore must fail on TTFT
+2026-12-09T14:19:33.349Z  == candidate healthy
+2026-12-09T14:20:26.423Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1363.4,"causes":[]},{"status":200,"ttft_ms":1362.9,"causes":[]},{"status":200,"ttft_ms":1363.3,"causes":[]}]
+2026-12-09T14:20:26.454Z    restoring last known good (qwen25-3b-release-v1)
+2026-12-09T14:21:31.637Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":3122.7,"causes":["ttft"]},{"status":200,"ttft_ms":3122.6,"causes":["ttft"]},{"status":200,"ttft_ms":3123.0,"causes":["ttft"]}]
+2026-12-09T14:21:31.688Z    healthy/restore served three probes in a row
+2026-12-09T14:21:31.721Z  == candidate ttft-regression
+2026-12-09T14:22:36.950Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":3123.6,"causes":["ttft"]},{"status":200,"ttft_ms":3122.7,"causes":["ttft"]},{"status":200,"ttft_ms":3123.0,"causes":["ttft"]}]
+2026-12-09T14:22:36.980Z    restoring last known good (qwen25-3b-release-v1)
+2026-12-09T14:23:42.191Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":3122.5,"causes":["ttft"]},{"status":200,"ttft_ms":3123.0,"causes":["ttft"]},{"status":200,"ttft_ms":3123.0,"causes":["ttft"]}]
+2026-12-09T14:23:42.242Z    ttft-regression/restore served three probes in a row
+2026-12-09T14:23:42.274Z  == candidate never-ready
+2026-12-09T14:25:45.281Z    ready fail, smoke exit 1: [{"status":502,"ttft_ms":null,"causes":["status"]},{"status":502,"ttft_ms":null,"causes":["status"]},{"status":502,"ttft_ms":null,"causes":["status"]}]
+2026-12-09T14:25:45.532Z    restoring last known good (qwen25-3b-release-v1)
+2026-12-09T14:26:24.718Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":3122.8,"causes":["ttft"]},{"status":200,"ttft_ms":3121.7,"causes":["ttft"]},{"status":200,"ttft_ms":3122.8,"causes":["ttft"]}]
+2026-12-09T14:26:24.771Z    never-ready/restore served three probes in a row
+2026-12-09T14:26:54.897Z  the prober did not stop within 30 s
+2026-12-09T14:26:55.571Z  == score
+verdict: pass (--expect corrupted-lkg)
+healthy: pass, restore ttft
+ttft-regression: ttft, restore ttft
+never-ready: never-ready, restore ttft
+service v1: {"probes":23,"ok":12,"firstOkAfterS":11.0,"longestUnservedS":11.0,"spanS":22.0,"endsServed":true}
+service healthy/candidate: {"probes":53,"ok":12,"firstOkAfterS":41.0,"longestUnservedS":41.0,"spanS":52.0,"endsServed":true}
+service healthy/restore: {"probes":57,"ok":15,"firstOkAfterS":51.0,"longestUnservedS":51.0,"spanS":65.0,"endsServed":true}
+service ttft-regression/candidate: {"probes":65,"ok":15,"firstOkAfterS":50.0,"longestUnservedS":50.0,"spanS":64.0,"endsServed":true}
+service ttft-regression/restore: {"probes":65,"ok":15,"firstOkAfterS":50.0,"longestUnservedS":50.0,"spanS":64.0,"endsServed":true}
+service never-ready/candidate: {"probes":123,"ok":0,"firstOkAfterS":null,"longestUnservedS":122.0,"spanS":122.0,"endsServed":false}
+service never-ready/restore: {"probes":40,"ok":20,"firstOkAfterS":20.0,"longestUnservedS":20.0,"spanS":39.0,"endsServed":true}
+service healthy: {"unservedFromApplyS":41.0}
+service ttft-regression: {"unservedFromApplyS":50.0}
+service never-ready: {"unservedFromApplyS":143.0}
+14:26:55  run corrupt exited 0: verdict: pass (--expect corrupted-lkg)
+14:26:55  the corrupted run scored as a normal rehearsal: exit 1, fail
+14:26:55  REHEARSAL PASSED: normal corrupt
+440b472bc165a3b1c2745b007182edf002a5f016e3c0d4a9fa4bbf038c0e805b
+c877436b82ce9ccd85b3edcd0dd8244cffdb2dbf9333252112c8a5430c27cfa5
+fa6344942a8fa1865d99235d7519616a6f8d010a07cef098aa5fb9777a8ea52a
+14:26:57  deleted relgpu

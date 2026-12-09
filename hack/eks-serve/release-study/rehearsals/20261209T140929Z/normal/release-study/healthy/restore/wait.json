@@ -1,0 +1,76 @@
+{
+  "wantGeneration": 3,
+  "readError": false,
+  "observedGeneration": 3,
+  "phase": "Ready",
+  "renderedArgs": [
+    "Qwen/Qwen2.5-3B-Instruct",
+    "--dtype=half",
+    "--max-model-len=16384",
+    "--max-num-seqs=64",
+    "--gpu-memory-utilization=0.90",
+    "--no-enable-prefix-caching",
+    "--max-num-batched-tokens=512",
+    "--scheduling-policy=priority",
+    "--no-async-scheduling",
+    "--port=8000",
+    "--served-model-name=qwen25-3b-release-v1",
+    "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+  ],
+  "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+  "renderedNew": true,
+  "replicasConverged": true,
+  "infdStatus": {
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-09T14:13:29Z",
+        "message": "all replicas ready",
+        "observedGeneration": 3,
+        "reason": "MinimumReplicasAvailable",
+        "status": "True",
+        "type": "Available"
+      },
+      {
+        "lastTransitionTime": "2026-12-09T14:13:29Z",
+        "message": "every serving Pod runs the rendered engine",
+        "observedGeneration": 3,
+        "reason": "RenderedEngineInForce",
+        "status": "True",
+        "type": "EngineInForce"
+      }
+    ],
+    "observedGeneration": 3,
+    "phase": "Ready",
+    "readyReplicas": 1
+  },
+  "deploymentStatus": {
+    "availableReplicas": 1,
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-09T14:11:31Z",
+        "lastUpdateTime": "2026-12-09T14:12:35Z",
+        "message": "ReplicaSet \"release-66d4b94774\" has successfully progressed.",
+        "reason": "NewReplicaSetAvailable",
+        "status": "True",
+        "type": "Progressing"
+      },
+      {
+        "lastTransitionTime": "2026-12-09T14:13:29Z",
+        "lastUpdateTime": "2026-12-09T14:13:29Z",
+        "message": "Deployment has minimum availability.",
+        "reason": "MinimumReplicasAvailable",
+        "status": "True",
+        "type": "Available"
+      }
+    ],
+    "observedGeneration": 3,
+    "readyReplicas": 1,
+    "replicas": 1,
+    "terminatingReplicas": 0,
+    "updatedReplicas": 1
+  },
+  "ready": true,
+  "result": "ready",
+  "newPodRestarts": 0
+}
