@@ -35,20 +35,24 @@ Each script records four probes before its checks (`provenance.STRICT_PROBES`):
 
 | record | expected | why |
 |---|---|---|
-| `eks-strict-control` | `open-a` reaches `open-b` (enrolled namespace, the other worker) | the CNI carries traffic at all |
+| `eks-strict-control` | `opena` reaches `openb` (enrolled namespace, the other worker) | the CNI carries traffic at all |
 | `eks-strict-bare-local` | `bare` answers itself on 127.0.0.1 | the Pod with no policy is serving |
-| `eks-strict-bare-ingress` | `open-a` to `bare` times out | strict mode denies a Pod no policy selects; standard mode and Calico would let it through |
-| `eks-strict-bare-egress` | `bare` to `open-b` times out | the same, outbound |
+| `eks-strict-bare-ingress` | `opena` to `bare` times out | strict mode denies a Pod no policy selects; standard mode and Calico would let it through |
+| `eks-strict-bare-egress` | `bare` to `openb` times out | the same, outbound |
 
 A blocked probe counts only if both controls succeeded, so a run where nothing can talk fails here rather than passing every denial.
 The same rule already holds for every blocked check of the lab and the attacks.
+
+The probes and stand-ins are Pods created directly, which the VPC CNI covers: "Network policies apply to Pods that a controller creates, such as Deployment, StatefulSet, DaemonSet, and Job Pods, and to Pods that you create directly" ([cni-network-policy](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html), Considerations, read 2026-12-09).
+The same page says the agent keys a Pod by its namespace and the part of its name before the last hyphen, and Pods on one node sharing that key share one set of rules.
+So the probes are named `opena`, `openb` and `bare`, with no hyphen, and the lab's `rank-0` and `rank-1`, which share the key `rank`, are pinned to different workers, which the scorer holds the recorded placement to.
 
 ## What is claimed if it passes
 
 Only for a complete corresponding run, scored PASS by the committed scorer on the committed tree:
 
-- **"23/23 on EKS"**: every check of `check.py` passed, with the four strict probes, on EKS with the VPC CNI enforcing NetworkPolicy in strict mode, its version read both from the add-on API and from the `aws-node` image.
-- **"92/92 on EKS"**: every record of `attacks_check.py` (attacks, removals, impact, restores and context) passed on the same cluster, with every platform Pod running the pushed digest.
+- **"23/23 on EKS"**: every check of `check.py` passed, with the four strict probes, on EKS with the VPC CNI enforcing NetworkPolicy in strict mode, the registered build `v1.22.4-eksbuild.3` read both from the add-on API and from the `aws-node` image.
+- **"92/92 on EKS"**: every record of `attacks_check.py` (attacks, removals, impact, restores and context) was recorded and passed on the same cluster, with the controller, the gateway and each of the three engines running the pushed digest.
 
 Scope of both claims:
 
@@ -74,8 +78,11 @@ The session stops the suite, and the record says which rule stopped it:
 1. The strict-mode plan changes anything besides the `vpc-cni` add-on (`strict-plan-changes.txt`).
 2. After the apply, the `aws-node` DaemonSet does not run `NETWORK_POLICY_ENFORCING_MODE=strict`, or its rollout or CoreDNS's restart does not finish.
 3. The lab or the attacks exceed `BOUNDARY_LAB_BUDGET` (1,200 s) or `BOUNDARY_ATTACK_BUDGET` (4,200 s); the script is sent TERM and then KILL.
-4. The TTL kill switch (`TTL_MINUTES`, at least 220 with the default budgets; the session refuses less) or the session lease's reaper fires; the cluster is destroyed regardless of the suite.
+4. The TTL kill switch (`TTL_MINUTES`, at least 266 with the default budgets; the session refuses less) or the session lease's reaper fires; the cluster is destroyed regardless of the suite.
+   The minimum is derived from the suite's bounded phases (`BW_*` in `hack/eks-gitops-session.sh`, 5,460 s), the two budgets, the harness's 2,100 s and the session's 3,000 s.
 5. The GitOps baseline fails: neither the harness nor the suite runs.
+6. Before anything is armed or billed, the t3.large On-Demand price in Seoul is above $0.15/h, or the `vpc-cni` `v1.22.4-eksbuild.3` configuration schema does not declare `enableNetworkPolicy` and `env.NETWORK_POLICY_ENFORCING_MODE`, or either answer cannot be read (`hack/lib/boundary-gates.sh`; the answers are kept in `boundary/`).
+   This one stops the whole session, not only the suite.
 
 A failure of the e2e harness does not stop the suite, which installs its own copies; it is reported beside it.
 
@@ -83,11 +90,11 @@ A failure of the e2e harness does not stop the suite, which installs its own cop
 
 A run is **void**, and nothing from it is published as a result, if any of these hold:
 
-- the scorer lists a provenance problem: the CNI is not the VPC CNI, its version is older than v1.14.0 or differs between the add-on API and the `aws-node` image, the add-on is not ACTIVE, enforcement or strict mode is missing from either the add-on configuration or the DaemonSet, the `aws-network-policy-agent` container is absent or not enforcing, or the `aws-node` rollout had not finished;
+- the scorer lists a provenance problem: the CNI is not the VPC CNI, the add-on API or the `aws-node` image names a build other than `v1.22.4-eksbuild.3`, the add-on answer is for another cluster or the kubectl context addresses another endpoint than `describe-cluster` reports, the add-on is not ACTIVE, enforcement or strict mode is missing from either the add-on configuration or the DaemonSet, the node agent container (`aws-eks-nodeagent`) is absent or not enforcing, or the `aws-node` rollout had not finished;
 - any strict probe fails, including a control;
 - a tenant namespace was enrolled, or `kube-system` was not;
-- the recorded placement does not match the registered layout, the two workers are not two distinct nodes, or they are not in one recorded zone;
-- an image is not named by digest, or a running Pod's image ID is not that digest;
+- the recorded placement does not match the registered layout, a recorded Pod ran on a node that is neither worker, the two workers are not two distinct nodes, or they are not in one recorded zone;
+- an image is not named by digest, a running Pod's image ID is not that digest, or the controller, the gateway or any of the three engines has no image evidence;
 - the attacks changed the shipped Kueue configuration (`kueue_config_deviation` is not `none`);
 - `dirty_paths` is not 0, or `git_head` is not the commit the session ran.
 
@@ -108,22 +115,12 @@ Hourly, `ap-northeast-2`, On-Demand list prices **from the repository's last Pri
 
 Expected session: about 25 min to build the cluster and baseline (the 2026-09-25 measurement), up to 35 min of harness, about 20 min of clearing and the strict switch, about 5 min of lab and 25 min of attacks (the kind rehearsals of 2026-12-09 took about 5 and 14 min; the EKS run adds image pushes and longer policy waits), and about 15 min of destroy: about **2.1 h, $0.80**, plus NAT data processing ($0.059/GB) for roughly 3 GB of image pulls and pushes, **about $0.20**, and EBS for minutes, under $0.02.
 Expected total **about $1.0**.
-Worst case: the TTL at its minimum of 220 min plus the watchdog's 40-min destroy allowance, 4.3 h, **about $1.6**, plus data, **under $2**.
+Worst case: the TTL at its minimum of 266 min plus the watchdog's 40-min destroy allowance, 5.1 h, **about $1.90**, plus data, **about $2.1**.
 
 **Price records were not refreshed for this registration.**
 The AWS SSO session for `gpu-lab` and `gpu-lab-ro` had expired when it was written (2026-12-09), and `aws sts get-caller-identity` failed for both, so no read-only pricing or describe call could be made.
-Before launch, the operator records, into this directory:
-
-```
-aws pricing get-products --region us-east-1 --service-code AmazonEC2 --filters \
-  Type=TERM_MATCH,Field=instanceType,Value=t3.large Type=TERM_MATCH,Field=location,Value="Asia Pacific (Seoul)" \
-  Type=TERM_MATCH,Field=operatingSystem,Value=Linux Type=TERM_MATCH,Field=tenancy,Value=Shared \
-  Type=TERM_MATCH,Field=preInstalledSw,Value=NA Type=TERM_MATCH,Field=capacitystatus,Value=Used > prices-t3-large.json
-aws eks describe-addon-configuration --region ap-northeast-2 --addon-name vpc-cni \
-  --addon-version v1.22.4-eksbuild.3 > vpc-cni-v1.22.4-eksbuild.3-schema.json
-```
-
-and the session does not start if the t3.large price is above $0.15/h or the schema does not accept `enableNetworkPolicy` and `env.NETWORK_POLICY_ENFORCING_MODE`.
+So the session makes both reads itself before it arms anything (stop rule 6), keeps the answers in `boundary/prices-t3-large.json` and `boundary/vpc-cni-schema.json`, and refuses on a price above $0.15/h, a schema without either key, or an answer it cannot read.
+The gates were tested only against a stub `aws` (`hack/test/check-train-session-refusals.sh`); the real answers' shape, the schema's naming of the `env` key in particular, is seen first at launch, and a mismatch there refuses rather than passes.
 
 ## What only EKS can show
 
@@ -133,13 +130,15 @@ These were not and could not be verified on kind, and each is caught by a check 
 - that the VPC CNI applies egress rules to Service ClusterIPs, so `allow-dns` lets tenants resolve through the `kube-dns` Service and the engine Service records behave as the Pod-IP ones (`dns`, `n-*-svc`);
 - that a Pod selected only by egress policies is open for ingress under strict mode, as Kubernetes semantics say, which the `@without-*` removals depend on;
 - how long the agent takes to program a deleted or restored policy (`TB_NP_SETTLE`, 30 s by default on EKS; too short shows as a removal or restore that FAILs, never as a pass);
-- that the `aws-node` image tag carries the add-on's version (`v1.22.4`), which the provenance check compares;
+- that the `aws-node` image tag is the add-on's build exactly (`v1.22.4-eksbuild.3`, as earlier sessions' nodes recorded it), which the provenance check requires;
+- that the node agent container is named `aws-eks-nodeagent`, as the upstream chart names it; the collector was tested on a DaemonSet reconstructed from that chart, and the run keeps the real one as `aws-node.json`;
+- what strict mode does to a Pod whose ingress policies are removed while egress-only policies still select it: the troubleshooting page says that since VPC CNI 1.19.3, in strict mode, "once policies are removed, the pod will fall back to the default deny state", and it does not say whether that applies per direction, which decides the `@without-both` removals;
 - that the strict-mode re-plan changes only the add-on (stop rule 1).
 
 ## Rerun and rescoring
 
 ```
-AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes TTL_MINUTES=220 hack/eks-gitops-session.sh
+AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes TTL_MINUTES=266 hack/eks-gitops-session.sh
 python3 hack/tenant-boundary/check.py <EXDIR>/boundary/lab
 python3 hack/tenant-boundary/attacks_check.py <EXDIR>/boundary/attacks
 ```
