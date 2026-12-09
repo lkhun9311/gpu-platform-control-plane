@@ -261,6 +261,9 @@ Every figure below is printed by `score_routing.py` in `eks-session-20261209T165
 - All eight cells, in the order of section 2.3, from 17:21:04 to 19:16:37 UTC (`prefix-route-study/run.log` lines 32 to 127).
 - Every validity line of section 5 passed in every cell, so the verdict is not "incomplete" (`verdict.txt` line 1).
   That includes the KV capacity at 2048, which section 5 left unverified: "capacity bar: 393232 tokens within 5%" (line 17).
+  That line is the acceptance threshold, not the capacity observed.
+  Each engine logged its own: "GPU KV cache size: 393,232 tokens" in all eight 512 engine logs and "376,000 tokens" in all eight 2048 engine logs (`prefix-route-study/cells/*/engine-{a,b}.log`, line 41 in the 512 cells and line 39 or 40 in the 2048 cells).
+  So the 2048 engines held 17,232 fewer tokens, 4.38% less, inside the 5% line.
 - 482 rows in each `shared-942` cell and 483 in each `shared-945` cell (lines 19 to 26).
   Every row succeeded by section 3's definition, which was re-derived from `raw.jsonl` apart from the scorer.
 - Every `PendingPrefill` row carried `X-Routing-Pending` and no `PrefixAffinity` row did (lines 19 to 26).
@@ -279,12 +282,16 @@ Every figure below is printed by `score_routing.py` in `eks-session-20261209T165
 **H4 as registered.** Section 4 gives H4 a direction, the spread rule and a refutation ("refuted in a case where 2048 is higher by more than 240.1 ms"), and no outcome word of its own.
 No case is refuted.
 The scorer prints "lower" only when the two cells' tails are different requests and the 2048 cell is lower by more than 240.1 ms (`compare_p99` in `score_routing.py`), so in each of the four cases the evidence went the stated way beyond the spread rule, which is what section 4 calls "supported", in one run.
-The limits of section 7 apply: `PrefixAffinity` at 2048 still escapes on a 512 budget (section 2.4), the budget contrast cancels a linear drift only across the two blocks (section 2.3), and the capacity line bounds, but does not rule out, a KV capacity that moved with the budget.
+The limits of section 7 apply: `PrefixAffinity` at 2048 still escapes on a 512 budget (section 2.4), and the budget contrast cancels a linear drift only across the two blocks (section 2.3).
+The KV capacity did move with the budget, from 393,232 to 376,000 tokens (above), so H4 passed the registered comparison but this run does not separate the effect of the larger step from that of the 4.38% smaller cache, as section 7 says it cannot.
 
-**Not registered: the p99 without compulsory misses.** `PendingPrefill`'s was higher than `PrefixAffinity`'s in all four pairs: +365.8, +82.2, +209.8 and +82.8 ms (lines 28 to 31).
-Section 3 lists it as an endpoint to report, and no hypothesis of section 4 predicts its direction; the spread rule of section 3 is defined for the full p99 only.
+**A registered endpoint with no directional hypothesis: the p99 without compulsory misses.** `PendingPrefill`'s was higher than `PrefixAffinity`'s in all four pairs: +365.8, +82.2, +209.8 and +82.8 ms (lines 28 to 31).
+Section 3 registers it per cell and its difference per pair, and no hypothesis of section 4 predicts the direction of that difference; the spread rule of section 3 is defined for the full p99 only.
 So it is reported, not judged.
-These rows do not establish why it rose; `PendingPrefill` escaped a prefix match 10 to 16 times per cell (lines 19, 20, 23, 24) and `PrefixAffinity` never did, but no row here ties an escape to a slow warm request.
+`PendingPrefill` escaped a prefix match 10 to 16 times per cell (lines 19, 20, 23, 24), and `PrefixAffinity` never did.
+The rows tie those escapes to its slowest repeat requests: of the five rows at or above the p99 without compulsory misses in each `PendingPrefill` cell, 19 of the 20 carry `routingReason` `prefix_escape`, the boundary row included in all four (for example index 119 in `shared-942-PendingPrefill-mbt512`, 1,280.2 ms), and the other is index 58 in the same cell, a `prefix_match`.
+This was read from each cell's `raw.jsonl` with the trace's first request of each prefix group left out, as `score_routing.py` computes the endpoint.
+What the rows cannot show is how fast those requests would have been had they not escaped.
 
 **The same condition as 2026-12-08 moved more than the spread.** `PrefixAffinity-mbt512` on `shared-942` is the 2026-12-08 condition: the same trace, policy, budget and instance type, in a different session, gateway build and arm position.
 Its full p99 was 3,165.0 ms on 2026-12-08 (`../2026-12-08-gpu-case/gpu-case/routing-verdict.txt` line 15) and 2,610.1 ms here (line 21), 554.9 ms apart, against a spread of 26.0 ms for that cell over the three earlier runs (section 3) and the 240.1 ms the rule uses.
@@ -296,6 +303,7 @@ The rule is not changed after the fact, but a single cell's full p99 here can mo
 The cards were scaled up at 17:11:55 UTC (`session.log` line 40) and both were terminated by the scale-down from 19:16:38 UTC, before the destroy began at 19:24:23 UTC (lines 110, 111 and 113).
 The cluster billed from `terraform apply` at 16:56:12 UTC (line 9) until the destroy returned at 19:36:08 UTC (line 116).
 At most 2 × 2.21 h × $0.6379, the session's dearest zone price (`prefix-route-study/price.txt`), is about $2.82 for the cards, and 2.67 h × $0.364 is about $0.97 for the cluster.
-So about $3.8 plus NAT data processing, which was not measured, against the expected about $12.0 and the worst case about $17.6 of section 6, most of whose expected cost was NAT data.
+So about $3.8 for the cards and the cluster, against $4.09 expected for the same two items in section 6 ($3.00 and $1.09).
+NAT data processing, $7.93 of the expected about $12.0 and of the worst case about $17.6, was not measured, so the session's total is not known.
 These are estimates, not a bill.
 The residue check found "nothing of this session's that charges remains" (line 114), and the destroy returned zero (line 116); at 22:01 UTC the same day an AWS API read found no instance and no EKS cluster left.

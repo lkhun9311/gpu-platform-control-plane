@@ -44,7 +44,8 @@ Five hypotheses, H1 to H5, with their directions and refutations, were [register
 | PrefixAffinity | `shared-945` | 2048 | 483 | 0.8215 | 81.1 | 1,995.2 | 980.1 | 0.800 |
 | PendingPrefill | `shared-945` | 2048 | 483 | 0.7924 | 80.7 | 1,855.4 | 1,063.0 | 0.802 |
 
-All eight cells passed every registered validity check, including the KV capacity at 2048, which no A10G had run before.
+All eight cells passed every registered validity check, including the KV capacity line at 2048, which no A10G had run before.
+The engines logged 393,232 tokens of KV cache at 512 and 376,000 at 2048, 4.38% less, inside the registered 5% line.
 Every one of the 3,860 requests returned HTTP 200 with a terminated stream and 64 output tokens.
 
 ## What this shows
@@ -53,14 +54,17 @@ Every one of the 3,860 requests returned HTTP 200 with a terminated stream and 6
   It did change which requests set the tail, as H1 predicted, and in the other three pairs the difference also stayed inside the spread, in both directions.
 - **It cost some cache, within the registered bound.** It escaped a prefix match 10 to 16 times per cell, which `PrefixAffinity` never did, and its hit ratio was 0.0265 to 0.0369 lower.
 - **Its p99 without compulsory misses was higher in all four pairs**, by 365.8, 82.2, 209.8 and 82.8 ms.
-  No hypothesis predicted this endpoint's direction and the spread rule is not defined for it, so it is reported, not judged, and these rows do not show what caused it.
+  This is a registered endpoint with no directional hypothesis, and the spread rule is not defined for it, so it is reported, not judged.
+  19 of the 20 rows at or above that p99 in the `PendingPrefill` cells were prefix escapes, the boundary row in all four; how fast they would have been without the escape is not measured.
 - **A 2048-token step lowered the full p99 under both policies in both blocks**, each time by more than the spread and with different requests in the tail, from 2,349.2 to 2,610.1 ms at 512 to 1,855.4 to 1,995.2 ms at 2048.
   The median TTFT stayed between 79.9 and 82.3 ms, and goodput between 0.793 and 0.804 req/s, across all eight cells.
+  The 2048 engines also had 4.38% less KV cache, so this run does not separate the larger step from the smaller cache.
 
 ## What this does not show
 
 - **One run per cell.** No interval; each p99 is one observation, set by five requests.
-- **The spread rule may be too narrow.** `PrefixAffinity` at 512 on `shared-942` repeats the 2026-12-08 condition, and its full p99 was 3,165.0 ms then and 2,610.1 ms here, 554.9 ms apart, against the 240.1 ms the rule allows.
+- **The spread rule may be too narrow.** `PrefixAffinity` at 512 on `shared-942` ran on the same trace, policy, budget and instance type on 2026-12-08, and its full p99 was 3,165.0 ms then and 2,610.1 ms here, 554.9 ms apart, against the 240.1 ms the rule allows.
+  The two runs also differed in session, gateway build and arm position, so the gap is not a run-to-run variation with the setup held fixed.
   The rule was not changed after the fact, but the smallest of the four budget differences is smaller than that gap.
 - **`PrefixAffinity` at 2048 is not tuned for 2048.** The gateway's step budget stayed at 512 in every cell, so its load escape still assumed 512.
 - **The budget comparison balances order only across the two blocks.** The 2048 cells ran last in `shared-942` and first in `shared-945`, so a linear drift cancels only between the blocks, and one that is not linear is not balanced at all.
@@ -71,7 +75,8 @@ Every one of the 3,860 requests returned HTTP 200 with a terminated stream and 6
 
 Two g5.xlarge Spot at most $0.6379 an hour each, against an $0.80 ceiling.
 The cards ran from 17:11:55 UTC until the scale-down that began at 19:16:38, and the destroy returned at 19:36:08; every residue query was answered with none of the session's resources.
-Cost is an estimate, not a bill: about $2.82 or less for the cards and about $0.97 for the cluster, about $3.8 in all, against the registered expected about $12.0; NAT data was not measured.
+Cost is an estimate, not a bill: about $2.82 or less for the cards and about $0.97 for the cluster, about $3.8, against $4.09 registered for the same two items.
+NAT data processing, $7.93 of the registered expected about $12.0, was not measured, so the session's total is not known.
 
 ## Raw record
 
