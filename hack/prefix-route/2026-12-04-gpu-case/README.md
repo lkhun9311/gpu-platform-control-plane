@@ -262,7 +262,7 @@ These are within-run intervals, and none of them speaks to order or sampling.
 - `TRITON_SWEEPS=3`: each round runs every engine at every concurrency three times, so each concurrency has six paired sweeps.
 - The engine measured first alternates from sweep to sweep across both rounds, three sweeps each way.
 - Both servers decode greedily with vLLM's own defaults: `--generation-config=vllm` for vLLM, `"generation_config": "vllm"` in Triton's `model.json`, and `--temperature 0` from the client to both.
-  On 2026-12-08 vLLM took `repetition_penalty` 1.05, `temperature` 0.7, `top_k` 20 and `top_p` 0.8 from the model, and what Triton used was not recorded.
+  On 2026-12-08 vLLM's defaults came from the model's `generation_config.json` (`temperature` 0.7, `top_k` 20, `top_p` 0.8; its `repetition_penalty` 1.05 was overridden by the client's 1.0 for vLLM only), and what Triton used was not recorded.
 - `--save-detailed` keeps each request's generated text, so sampling parity is shown, not assumed.
 - Everything else is section 9's: `GPUCASE_PHASES=triton`, `/v1/completions`, the same images, engine settings, prompts, seed and concurrencies, the node swap between rounds.
 
@@ -276,10 +276,11 @@ Triton's frontend refusing `temperature` would stop the first Triton cell; that 
 
 **Instance type.** g5.2xlarge, as section 10, so that this run repeats its condition; the result is again not comparable in absolute terms with the g5.xlarge phases.
 
-**Cost.** The session now counts only its selected phases in its GPU budget, so Triton alone with three sweeps holds the cards for at most 12,000 s, not the full case's 21,000 s.
-Expected, from section 10's session (1.72 h) plus about 1.5 h of further sweeps: two cards for about 2.6 h at about $0.72 ($3.8), the cluster for about 3.7 h at $0.364 ($1.3), and NAT for both images and the model on both nodes, about $3.8; about **$9**.
-Worst: two cards for 3.33 h at the $0.80 gate ($5.3), the cluster for about 4.4 h ($1.6), and NAT as above; about **$10.7**, within the $15 ceiling.
+**Cost.** The session now counts only its selected phases in its GPU budget, and a sweep is budgeted 1,500s, because section 10's round 1 sweep took 1,358s.
+Triton alone with three sweeps therefore has a GPU budget of 15,600s, and the cards' deadline is 265 minutes, against the full case's 370-minute TTL.
+Expected, from section 10's session (1.72h) plus four more sweeps of about 1,358s (1.5h): two cards for about 2.8h at about $0.72 ($4.0), the cluster for about 3.2h at $0.364 ($1.2), and NAT for both images and the model on both nodes, about $3.8; about **$9**.
+Worst: two cards to the 265-minute deadline at the $0.80 gate ($7.1), the cluster for the 320-minute TTL ($1.9), and NAT as above; about **$12.8**, within the $15 ceiling.
 
-**Before any money:** the kind rehearsal (`rehearse-triton-kind.sh` with `TRITON_SWEEPS=3`) completing all six sweeps and the score, and `check-triton-phase.sh`, `check-triton-score.sh` and `check-train-session-refusals.sh` passing.
+**Before any money:** the kind rehearsal (`rehearse-triton-kind.sh` with `TRITON_SWEEPS=3`) completing all six sweeps and the score; `check-triton-phase.sh`, `check-triton-score.sh` and `check-train-session-refusals.sh` passing; and `triton-frontend-check.sh` passing on the pinned image, which now also checks that `generation_config` is an engine argument and that the frontend's request model accepts a completions request with `temperature` 0 (it refuses `repetition_penalty`, as on 2026-12-08).
 
-Launch: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS=3 GPUCASE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=260 hack/eks-gitops-session.sh`, with the Spot gate at $0.80 as before.
+Launch: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS=3 GPUCASE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=320 hack/eks-gitops-session.sh`, with the Spot gate at $0.80 as before.

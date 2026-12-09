@@ -62,8 +62,17 @@ backgrounded=$(extract sample_tick | grep -cE '^\s*timed_read .*&$')
 [[ $reads == 4 && $backgrounded == 4 ]] && ok "all four of sample_tick's reads run in the background" ||
 	bad "sample_tick has $reads reads, $backgrounded of them in the background"
 # The sampler loop alone; other loops in the runner may sleep a flat interval.
-loop="$(awk '/while \[\[ ! -f "\$D\/\.stop-sampling" \]\]; do/ { inside = 1 } inside { print } inside && /^\s+done$/ { exit }' "$SRC")"
+# [[:space:]] rather than \s, which mawk does not read as whitespace and so would run the extract to the end of the file.
+loop="$(awk '/while \[\[ ! -f "\$D\/\.stop-sampling" \]\]; do/ { inside = 1 } inside { print } inside && /^[[:space:]]+done$/ { exit }' "$SRC")"
 [[ -n "$loop" ]] || bad "the sampler loop was not found in $SRC"
+n=$(wc -l <<<"$loop")
+((n < 20)) && ok "the sampler loop alone was extracted ($n lines)" || bad "the loop extract ran to $n lines; it is not the sampler loop alone"
+grep -qE '^[[:space:]]+if \(\(rest_ms < 1000\)\); then rest_ms=1000; fi$' <<<"$loop" &&
+	ok "at least 1 s is kept between ticks" || bad "the 1 s floor between ticks is gone"
+grep -qF 'sleep "$((rest_ms / 1000)).$(printf '"'"'%03d'"'"' $((rest_ms % 1000)))"' <<<"$loop" &&
+	ok "the sleep is the computed rest in seconds and milliseconds" || bad "the sleep is not the computed rest"
+grep -qE '^  local bm left retry_end=\$\(\(SECONDS \+ 4\)\)$' <(extract modes_read) &&
+	ok "the gateway modes read keeps its 4 s deadline" || bad "the gateway modes read no longer has its 4 s deadline"
 grep -qE '^\s+sleep 5$' <<<"$loop" && bad "the sampler loop still sleeps a flat 5 s; the tick's own length is added to it" ||
 	ok "no flat 5 s sleep after the tick"
 grep -qE 'rest_ms=\$\(\(5000 - ' <<<"$loop" && ok "the loop sleeps the rest of 5 s from the tick's start" ||

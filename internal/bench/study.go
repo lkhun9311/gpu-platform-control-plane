@@ -1291,7 +1291,7 @@ func CanonicalStudyID(id string) string {
 }
 
 // The split repeat's sessions, the replacement session 4 included, are the repeat's registration under their own IDs.
-// They are copied from it rather than written out three times, so no one of them can drift from the others.
+// They are copied from it rather than written out once each, so no one of them can drift from the others.
 // The slice, map and pointer are copied too, so a change to one entry's value cannot reach another's.
 func init() {
 	repeat := studies[StudyHoldCapProductRepeat]

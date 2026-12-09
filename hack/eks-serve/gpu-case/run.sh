@@ -24,8 +24,8 @@ PHASES="${GPUCASE_PHASES:-routing owui triton}"
 # The session's PREFIX_GPU_BUDGET for STUDY=gpucase counts these two, so they are kept free while the routing cells run.
 # Open WebUI: its scenarios, up to 900 s for the killed engines to come back, and owui-eks.sh's 180 s hold for screenshots.
 OWUI_BUDGET=1500
-# Triton: two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and 900 s of benchmarks per sweep.
-TRITON_BUDGET=$((2 * (1500 + 900 * ${TRITON_SWEEPS:-1})))
+# Triton: two rounds, each up to triton.sh's WAIT_READY (1,500 s) for both engines and its SWEEP_BUDGET (1,500 s) per sweep.
+TRITON_BUDGET=$((2 * (1500 + 1500 * ${TRITON_SWEEPS:-1})))
 # Releasing the cards before Triton: the routing engines' deletion and up to 300 s for their Pods to go.
 RELEASE_BUDGET=300
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"

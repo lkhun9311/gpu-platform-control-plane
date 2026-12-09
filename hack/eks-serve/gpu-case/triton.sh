@@ -22,6 +22,9 @@
 set -uo pipefail
 : "${CONTEXT:?}" "${OUT:?}" "${DEADLINE:?}"
 SWEEPS="${TRITON_SWEEPS:-1}"
+# One sweep is both engines at the three concurrencies; on 2026-12-08 round 1's took 1,358s (triton.log), of which the
+# client's own durations were 1,233s, so a sweep is budgeted 1,500s.
+SWEEP_BUDGET=1500
 NS=gpu-case-engines
 MODEL=Qwen/Qwen2.5-3B-Instruct
 REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
@@ -92,8 +95,9 @@ data:
      "gpu_memory_utilization": 0.80, "enable_prefix_caching": false, "max_num_batched_tokens": 512, "async_scheduling": false,
      "generation_config": "vllm"}
 EOF
-# generation_config=vllm on both servers: on 2026-12-08 vLLM took repetition_penalty 1.05, temperature 0.7, top_k 20 and
-# top_p 0.8 from the model's generation_config.json, and what Triton sampled with was not recorded.
+# generation_config=vllm on both servers: on 2026-12-08 vLLM took temperature 0.7, top_k 20 and top_p 0.8 from the
+# model's generation_config.json (its repetition_penalty 1.05 was overridden by the client's 1.0), and what Triton
+# sampled with was not recorded.
 # With vLLM's own defaults on both and the client's temperature 0, both decode greedily with no repetition penalty.
 VLLM_ARGS='["--model=Qwen/Qwen2.5-3B-Instruct","--revision='"$REVISION"'","--dtype=half","--max-model-len=16384","--max-num-seqs=64","--gpu-memory-utilization=0.80","--no-enable-prefix-caching","--max-num-batched-tokens=512","--no-async-scheduling","--generation-config=vllm","--port=8000"]'
 
@@ -222,7 +226,7 @@ print(int((datetime.datetime.fromisoformat(r[0]["lastTransitionTime"].replace("Z
 
 for round in 1 2; do
   if ((round == 1)); then vnode=${NODES[0]}; tnode=${NODES[1]}; else vnode=${NODES[1]}; tnode=${NODES[0]}; fi
-  ((($(left)) > WAIT_READY + 900 * SWEEPS)) || stop "round $round would not finish before the phase's deadline"
+  ((($(left)) > WAIT_READY + SWEEP_BUDGET * SWEEPS)) || stop "round $round would not finish before the phase's deadline"
   log "round $round: vllm on $vnode, triton on $tnode"
   # Round 2 swaps the nodes, so each engine's new node is the one where the other engine still holds the only card.
   # On 2026-12-08 vllm was created on triton's node while round 1's triton was still there.
