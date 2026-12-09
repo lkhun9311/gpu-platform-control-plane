@@ -63,7 +63,8 @@ case "$tool $*" in
 esac
 EOF
 chmod +x "$work/bin/stub"
-for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
+# kustomize, docker, jq and make are what TENANT_BOUNDARY=yes needs before anything is built.
+for t in aws terraform kubectl helm gh kustomize docker jq make; do ln -s stub "$work/bin/$t"; done
 sha="$(sha256sum experiments/cpu-ddp/train.py | cut -d' ' -f1)"
 
 # The session runs from a copy holding only what it reads before Terraform, because it puts its own repository's bin/
@@ -235,6 +236,37 @@ session "holdcap: g5.2xlarge is taken" "-var=cpu_node_count=2 -var=gpu_single_no
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
   STUB_ACCOUNT=007635145730 STUB_OTHER_CLUSTER=gpu-other TRAIN= TTL_MINUTES=300
+
+# --- TENANT_BOUNDARY=yes, the tenant boundary suite after STUDY=e2e ------------------------------------------------
+# It adds a second CPU node and a strict-mode switch to a session that buys no GPU, so what it must refuse is running
+# without the harness it follows, a budget that is not a number, and a TTL that does not cover both suites.
+# Mutations that turn these red: drop the STUDY=e2e check, or leave BOUNDARY_TOTAL out of STUDY=e2e's TTL check.
+tb=(TRAIN= STUDY=e2e TENANT_BOUNDARY=yes)
+session "boundary: without STUDY=e2e" "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e" \
+  TRAIN= TENANT_BOUNDARY=yes TTL_MINUTES=300
+session "boundary: beside TRAIN" "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e" \
+  TENANT_BOUNDARY=yes TTL_MINUTES=300
+session "boundary: a value other than yes" "TENANT_BOUNDARY must be yes or unset; it is 'true'" \
+  TRAIN= STUDY=e2e TENANT_BOUNDARY=true TTL_MINUTES=300
+session "boundary: a lab budget that is not a number" "BOUNDARY_LAB_BUDGET must be a whole number of seconds" \
+  "${tb[@]}" BOUNDARY_LAB_BUDGET=soon TTL_MINUTES=300
+session "boundary: an attack budget of zero" "BOUNDARY_ATTACK_BUDGET must be a whole number of seconds" \
+  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=0 TTL_MINUTES=300
+# 2,100 s of harness, 1,200 s of lab, 4,200 s of attacks, 2,700 s of the suite's waits and 3,000 s of the session's.
+session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES of at least 220" "${tb[@]}" TTL_MINUTES=219
+session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 237" \
+  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=220
+session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=220
+# At 220 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
+# with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
+session "boundary: every refusal passed" \
+  "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=network_policy_enabled=true -var=network_policy_strict=false" \
+  "${tb[@]}" TTL_MINUTES=220
+if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
+  ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
+else
+  bad "boundary: past its refusals, the session stopped elsewhere: $(grep FATAL "$work/boundary: every refusal passed/session.log" | head -1)"
+fi
 
 # --- the kill switch, armed under an absolute EXDIR --------------------------------------------------------------
 # Without TRAIN nothing stops the session before its kill switch, so it arms one and then dies at the stub's terraform
