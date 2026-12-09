@@ -12,7 +12,8 @@ Each row is one `vllm bench serve` result file, the client's own numbers, never 
 A table is only a comparison if every cell measured the same work, so the exit status says whether it did:
 
   0  every cell is present and complete, and the two servers were given and returned the same tokens
-  2  a result file is missing, or a cell has a failed request or fewer completions than prompts
+  2  a result file is missing, a cell has a failed request or fewer completions than prompts, a real cell records no
+     input token total, or a cell's generated texts are not one per completed request
   3  every cell is complete, but a cell's token totals differ from its counterpart's or from the registered output length
 
 triton.sh already stops a round whose client completed fewer than all its prompts.
@@ -61,6 +62,7 @@ def summary(results, sweeps):
         diff = {"vllm": [], "triton": []}
         same = total = 0
         recorded = True
+        short = False
         for r in ROUNDS:
             for label, _, first in cells(r, sweeps):
                 v, t = results.get((label, "vllm", c)), results.get((label, "triton", c))
@@ -68,15 +70,24 @@ def summary(results, sweeps):
                     continue
                 diff[first].append(t["mean_ttft_ms"] - v["mean_ttft_ms"])
                 vt, tt = v.get("generated_texts"), t.get("generated_texts")
-                if vt is None or tt is None or len(vt) != len(tt):
+                if vt is None or tt is None:
                     recorded = False
+                # Two arrays of equal length can both be short, and zipping them would shrink the denominator unseen.
+                # main has already refused such a cell, so here the count is withheld rather than printed over fewer requests.
+                elif len(vt) != PROMPTS or len(tt) != PROMPTS:
+                    short = True
                 else:
                     same += sum(1 for a, b in zip(vt, tt) if a == b)
                     total += len(vt)
         both = diff["vllm"] + diff["triton"]
         if not both:
             continue
-        texts = "-" if c != 1 else (f"{same} of {total}" if recorded and total else "not recorded")
+        if c != 1:
+            texts = "-"
+        elif short:
+            texts = "refused: a text array is not one per completed request"
+        else:
+            texts = f"{same} of {total}" if recorded and total else "not recorded"
         print(f"{c} | {interval(both)} | {interval(diff['vllm']) if diff['vllm'] else '-'} | "
               f"{interval(diff['triton']) if diff['triton'] else '-'} | {texts}")
 
@@ -114,9 +125,19 @@ def main(d, sweeps=1):
                             f"INCOMPLETE: {completed} of {PROMPTS} completed, {failed} failed"
                         )
                         incomplete += 1
+                    texts = j.get("generated_texts")
+                    # The text parity counts one text per completed request, so an array of any other length is refused.
+                    # Comparing the two arms' lengths with each other is not enough: both can be short by the same amount.
+                    if texts is not None and len(texts) != completed:
+                        notes.append(f"GENERATED TEXTS {len(texts)}, completed {completed}")
+                        incomplete += 1
                     if j.get("stub"):
                         notes.append("stub")
                     else:
+                        # Two absent input totals would compare equal below, so an absent one is refused on its own row.
+                        if j.get("total_input_tokens") is None:
+                            notes.append("INPUT TOKENS NOT RECORDED")
+                            incomplete += 1
                         # --ignore-eos asks each request for exactly OUTPUT_LEN tokens.
                         # A server that stops early, or a client that counts the reply another way, changes tok/s without
                         # changing the work the column claims, so the total is checked rather than assumed.
@@ -136,9 +157,8 @@ def main(d, sweeps=1):
                         f"{ready.get(t, '?')} | {'; '.join(notes)}"
                     )
                 # Both clients use the same seed and tokenizer, so the two servers must have been sent the same prompts.
-                if len(rows) == 2 and rows["vllm"].get("total_input_tokens") != rows[
-                    "triton"
-                ].get("total_input_tokens"):
+                ins = [rows[t].get("total_input_tokens") for t in rows]
+                if len(rows) == 2 and None not in ins and ins[0] != ins[1]:
                     print(
                         f"{label} | both | {c} | INPUT TOKENS DIFFER: vllm {rows['vllm'].get('total_input_tokens')}, "
                         f"triton {rows['triton'].get('total_input_tokens')}"
