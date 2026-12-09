@@ -142,7 +142,7 @@ func replayTrace(t *testing.T, rows []limitTraceRow, replicas, restartAt int) re
 		prompt := limitTracePrompt(row)
 		chain := prefixChain(row.Tenant, sharedTraceModel, prompt, cfg.ChunkChars, cfg.MaxChunks)
 		_, dec := routers[i%replicas].route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, row.Tenant,
-			sharedTraceModel, func() string { return prompt })
+			sharedTraceModel, 0, textOf(prompt))
 		chosen := routeKey(dec.backend)
 		holds := engines.matched(chosen, chain) > 0
 		if dec.reason == routePrefixMatch && !holds {
@@ -235,10 +235,10 @@ func TestOutstandingCountsArePerReplicaLimitation(t *testing.T) {
 	a, b := testRouter(), testRouter()
 	var held []routingDecision
 	for range 4 {
-		_, d := a.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", nil)
+		_, d := a.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", 0, nil)
 		held = append(held, d)
 	}
-	_, d := b.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", nil)
+	_, d := b.route(twoRefs(platformv1.RoutingPolicyLeastQueue), platformv1.RoutingPolicyLeastQueue, "t", "m", 0, nil)
 	held = append(held, d)
 	if d.load != 0 || d.least != 0 {
 		t.Fatalf("replica b saw load %d/%d with 4 requests outstanding through replica a", d.load, d.least)
@@ -263,13 +263,13 @@ func TestPrefixIndexRecordsARefusedRequestLimitation(t *testing.T) {
 	// A prefix no row of the trace shares, so only the LRU can remove it.
 	refused := "user\x00" + limitFill(rows[0].PromptLenChars) + "\x00"
 	_, dec := r.route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, tenant, sharedTraceModel,
-		func() string { return refused })
+		0, textOf(refused))
 	// The engine answered 429 or 503, or admission refused: either way the request ends with nothing computed.
 	dec.done()
 	victim := routeKey(dec.backend)
 	chain := prefixChain(tenant, sharedTraceModel, refused, cfg.ChunkChars, cfg.MaxChunks)
 	_, again := r.route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, tenant, sharedTraceModel,
-		func() string { return refused })
+		0, textOf(refused))
 	again.done()
 	if again.reason != routePrefixMatch || again.matched != len(chain) || routeKey(again.backend) != victim {
 		t.Fatalf("after a refusal the same prefix went %s for %s with %d matched", routeKey(again.backend), again.reason,
@@ -278,14 +278,14 @@ func TestPrefixIndexRecordsARefusedRequestLimitation(t *testing.T) {
 	// Start over so the measurement counts from the refusal alone, the second request above having made it true.
 	r = newRouter(cfg)
 	_, dec = r.route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, tenant, sharedTraceModel,
-		func() string { return refused })
+		0, textOf(refused))
 	dec.done()
 	victim = routeKey(dec.backend)
 	evictedAt := -1
 	for i, row := range rows {
 		prompt := limitTracePrompt(row)
 		_, d := r.route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, row.Tenant, sharedTraceModel,
-			func() string { return prompt })
+			0, textOf(prompt))
 		d.done()
 		if r.index.matched(victim, chain) == 0 {
 			evictedAt = i
@@ -316,7 +316,7 @@ func TestPrefixIndexSurvivesEngineRestartLimitation(t *testing.T) {
 	rows := readSharedTrace(t)
 	prompt := limitTracePrompt(rows[0])
 	_, d := r.route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, rows[0].Tenant, sharedTraceModel,
-		func() string { return prompt })
+		0, textOf(prompt))
 	d.done()
 	cached := d.backend
 	// The engine restarts here; there is nothing to call, which is the limitation.
@@ -328,7 +328,7 @@ func TestPrefixIndexSurvivesEngineRestartLimitation(t *testing.T) {
 		PrefixGroup: rows[0].PrefixGroup, PrefixChars: rows[0].PrefixChars, PromptSeed: rows[0].PromptSeed}
 	otherPrompt := limitTracePrompt(other)
 	_, d = r.route(engineRefs(), platformv1.RoutingPolicyPrefixAffinity, other.Tenant, sharedTraceModel,
-		func() string { return otherPrompt })
+		0, textOf(otherPrompt))
 	d.done()
 	if d.reason != routePrefixMatch || routeKey(d.backend) != routeKey(cached) || d.load != 19 || d.least != 0 {
 		t.Fatalf("after a restart the prefix went %s for %s at load %d/%d", routeKey(d.backend), d.reason, d.load, d.least)
@@ -353,14 +353,14 @@ func TestPrefixIndexSurvivesEngineRestartLimitation(t *testing.T) {
 // Mutation that turns this red: key the index by URL, or by anything that changes with the Pods.
 func TestPrefixIndexKeysOnDeploymentNotAddressLimitation(t *testing.T) {
 	r := testRouter()
-	prompt := func() string { return strings.Repeat("p", 64) }
-	_, d := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	prompt := textOf(strings.Repeat("p", 64))
+	_, d := r.route(twoRefs(platformv1.RoutingPolicyPrefixAffinity), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	d.done()
 	moved := twoRefs(platformv1.RoutingPolicyPrefixAffinity)
 	for _, b := range moved {
 		b.URL, _ = url.Parse("http://" + b.Name + "-new.ns.svc:8000")
 	}
-	_, d2 := r.route(moved, platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	_, d2 := r.route(moved, platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	d2.done()
 	if d2.reason != routePrefixMatch || d2.backend.Name != d.backend.Name {
 		t.Fatalf("a new address lost the prefix: %s for %s", d2.backend.Name, d2.reason)
@@ -380,10 +380,10 @@ func TestPrefixAffinityTreatsAMultiEngineServiceAsOneCacheLimitation(t *testing.
 		}
 		return rs
 	}
-	prompt := func() string { return strings.Repeat("q", 64) }
-	_, d := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	prompt := textOf(strings.Repeat("q", 64))
+	_, d := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	d.done()
-	_, d2 := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", prompt)
+	_, d2 := r.route(refs(), platformv1.RoutingPolicyPrefixAffinity, "t", "m", 0, prompt)
 	d2.done()
 	if d2.reason != routePrefixMatch || d2.matched != d2.total {
 		t.Fatalf("a four-engine backend matched %d of %d for %s", d2.matched, d2.total, d2.reason)

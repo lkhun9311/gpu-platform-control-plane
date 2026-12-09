@@ -17,10 +17,11 @@ type ReplayRouter struct {
 	names []string
 }
 
-// ReplayChain is a prompt's chunk chain and the text it was hashed from, opaque to the replay.
+// ReplayChain is a prompt's chunk chain and its input credit per held chunk count, opaque to the replay.
+// The credits are taken once here, as the gateway takes them once per request, rather than per order and turn tried.
 type ReplayChain struct {
-	chain []uint64
-	text  routingText
+	chain   []uint64
+	credits []int
 }
 
 // Len is the chain's length in chunks.
@@ -34,7 +35,8 @@ func NewReplayRouter(backends ...string) *ReplayRouter {
 // Chain hashes a request body's prompt as the gateway does.
 func (x *ReplayRouter) Chain(tenant, model string, body []byte) ReplayChain {
 	text := routingPromptText(body)
-	return ReplayChain{chain: prefixChain(tenant, model, text.text, x.r.cfg.ChunkChars, x.r.cfg.MaxChunks), text: text}
+	chain := prefixChain(tenant, model, text.text, x.r.cfg.ChunkChars, x.r.cfg.MaxChunks)
+	return ReplayChain{chain: chain, credits: text.chunkCredits(x.r.cfg.ChunkChars, len(chain))}
 }
 
 // Held is how many leading chunks of c the index believes backend holds.
@@ -47,7 +49,7 @@ func (x *ReplayRouter) Record(backend string, c ReplayChain) { x.r.index.record(
 
 // Charge is PendingPrefill's charge for a request of input estimated tokens and chain c placed on backend.
 func (x *ReplayRouter) Charge(backend string, c ReplayChain, input int) int {
-	return uncached(x.Held(backend, c), c.text.chunkCredits(x.r.cfg.ChunkChars, len(c.chain)), input)
+	return uncached(x.Held(backend, c), c.credits, input)
 }
 
 // Choices is every backend policy could choose for c on the given load, with its reason and longest match.
@@ -76,7 +78,7 @@ func (x *ReplayRouter) Choices(policy string, c ReplayChain, input int, outstand
 			case platformv1.RoutingPolicyPrefixAffinity:
 				pick, reason, bestN = r.prefixPick(refs, "m", c.chain)
 			case platformv1.RoutingPolicyPendingPrefill:
-				pick, reason, bestN, _ = r.pendingPick(refs, "m", c.chain, c.text.chunkCredits(r.cfg.ChunkChars, len(c.chain)), input)
+				pick, reason, bestN, _ = r.pendingPick(refs, "m", c.chain, c.credits, input)
 			default:
 				panic("no replay for policy " + policy)
 			}
