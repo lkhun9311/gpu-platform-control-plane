@@ -39,9 +39,14 @@ A separate script that shares no code with `score_routing.py` re-derived each ce
 | P5 full p99, reported and not judged | lower: 1384.4 against 2058.5 ms | not lower: 3165.0 against 3142.6 ms |
 
 Every one of the 1,934 requests succeeded.
-Several figures equal the 2026-12-06 run's (both PrefixAffinity hit ratios, `shared-942-LeastQueue`'s, and three of the four goodputs).
+Several printed figures equal the 2026-12-06 run's (both PrefixAffinity hit ratios, `shared-942-LeastQueue`'s, and three of the four goodputs).
 The rows behind them are this session's: their send times run from 02:51 to 03:44 UTC on 2026-12-08.
-Why they repeat exactly was not re-derived.
+The PrefixAffinity hit ratios repeat exactly, 3,141,200 of 3,830,383 and 3,118,112 of 3,806,677 hit tokens in both runs, read from each cell's engine scrapes.
+Both runs replay the same traces, and within each run, under PrefixAffinity, none of the 77 prefix groups per block was routed to more than one backend (`routedBackend` in `raw.jsonl`); the backend a group went to can differ between the runs.
+The engines' hit counters, summed over both engines, agree to the token; per-run affinity is consistent with that but was not shown to cause it.
+`shared-942-LeastQueue`'s does not repeat exactly: 2,021,296 hit tokens against 2,021,280 on 2026-12-06, which both print as 0.5310.
+LeastQueue takes ties in turn (`internal/gateway/routing.go`, `leastLoaded`), so a route depends on the order of decisions and the loads they see, not on chance, and the two runs routed nearly alike.
+The goodput is a count of requests within 2000 ms over the trace's scheduled span, which is the same in both runs, so an equal count gives an equal figure.
 
 `prefix-route-study/verdict.txt` says "inconclusive" because it is the full study's scorer, which expects cells this case does not run (RoundRobin, `shared-943`, `control-944`); the case is judged by `gpu-case/routing-verdict.txt`.
 
