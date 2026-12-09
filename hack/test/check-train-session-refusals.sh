@@ -286,12 +286,18 @@ p = {"terms": {"OnDemand": {"x": {"priceDimensions": {"y": {"pricePerUnit": {"US
 print(json.dumps({"PriceList": [json.dumps(p)] * int(os.environ.get("GATE_PRODUCTS", "1"))}))' ;;
   "eks describe-addon-configuration"*)
     [[ -z "${GATE_FAIL:-}" ]] || { echo "An error occurred (ExpiredToken)" >&2; exit 255; }
+    # The answer is AWS's own for the pinned build, recorded 2026-12-09, because a schema written by hand had a flat
+    # shape the real one does not, and the gate passed on it while refusing the real answer.
     python3 -c '
-import json, os
-props = {"enableNetworkPolicy": {"type": "string"}}
-if os.environ.get("GATE_SCHEMA") != "no-env":
-    props["env"] = {"type": "object", "properties": {"NETWORK_POLICY_ENFORCING_MODE": {"type": "string"}}}
-print(json.dumps({"addonName": "vpc-cni", "configurationSchema": json.dumps({"properties": props})}))' ;;
+import json, os, sys
+answer = json.load(open(sys.argv[1]))
+schema = json.loads(answer["configurationSchema"])
+if os.environ.get("GATE_SCHEMA") == "no-env":
+    del schema["definitions"]["Env"]["properties"]["NETWORK_POLICY_ENFORCING_MODE"]
+if os.environ.get("GATE_SCHEMA") == "no-policy":
+    del schema["definitions"]["VpcCni"]["properties"]["enableNetworkPolicy"]
+answer["configurationSchema"] = json.dumps(schema)
+print(json.dumps(answer))' "$GATE_FIXTURE" ;;
   *) echo "unexpected aws $*" >&2; exit 1 ;;
 esac
 EOF
@@ -301,7 +307,7 @@ gate() {
   local name="$1" want="$2" fn="$3" out rc
   shift 3
   # shellcheck disable=SC2016 # $1 is the inner shell's argument, expanded there
-  out="$(env "$@" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
+  out="$(env "$@" GATE_FIXTURE="$PWD/hack/test/fixtures/vpc-cni-v1.22.4-eksbuild.3-configuration.json" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
   rc=$?
   if [[ "$want" == pass ]] && ((rc == 0)); then
     ok "gate: $name: $out"
@@ -323,6 +329,7 @@ gate "no product" "expected one product" boundary_price_gate GATE_PRICE=0.104000
 gate "an expired credential on pricing" "could not read the t3.large price" boundary_price_gate GATE_PRICE=0.1 GATE_FAIL=1
 gate "a schema with both keys" pass boundary_schema_gate
 gate "a schema without the env key" "does not declare env.NETWORK_POLICY_ENFORCING_MODE" boundary_schema_gate GATE_SCHEMA=no-env
+gate "a schema without enableNetworkPolicy" "does not declare enableNetworkPolicy" boundary_schema_gate GATE_SCHEMA=no-policy
 gate "an expired credential on the schema" "could not read the vpc-cni" boundary_schema_gate GATE_FAIL=1
 # The gate asks for the schema of the build the cluster root pins, and the scorer scopes the claim to that build.
 pin="$(sed -n '/vpc_cni_addon = merge(/{n;p}' infra/aws/cluster/eks.tf | grep -o 'v[0-9][^"]*')"

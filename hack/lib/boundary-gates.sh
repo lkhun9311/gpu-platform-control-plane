@@ -50,10 +50,22 @@ boundary_schema_gate() {
   out="$(python3 - "$dir/vpc-cni-schema.json" <<'EOF' 2>&1
 import json, sys
 schema = json.loads(json.load(open(sys.argv[1]))["configurationSchema"])
-props = schema.get("properties", {})
+# The real schema keeps its fields under definitions and points at them with local $ref, so each level is resolved.
+def resolve(node):
+    seen = set()
+    while isinstance(node, dict) and "$ref" in node:
+        ref = node["$ref"]
+        if not ref.startswith("#/") or ref in seen:
+            sys.exit(f"cannot resolve {ref}")
+        seen.add(ref)
+        node = schema
+        for part in ref[2:].split("/"):
+            node = node[part]
+    return node
+props = resolve(schema).get("properties", {})
+env = resolve(props.get("env", {})).get("properties", {})
 missing = [k for k, ok in (("enableNetworkPolicy", "enableNetworkPolicy" in props),
-                           ("env.NETWORK_POLICY_ENFORCING_MODE",
-                            "NETWORK_POLICY_ENFORCING_MODE" in props.get("env", {}).get("properties", {}))) if not ok]
+                           ("env.NETWORK_POLICY_ENFORCING_MODE", "NETWORK_POLICY_ENFORCING_MODE" in env)) if not ok]
 if missing:
     sys.exit(f"the schema does not declare {', '.join(missing)}")
 print("the vpc-cni schema declares enableNetworkPolicy and env.NETWORK_POLICY_ENFORCING_MODE")
