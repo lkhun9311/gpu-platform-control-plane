@@ -104,16 +104,21 @@ def index(kserve):
     return status, body
 
 
+def usable_version(v):
+    """Whether v names a model version: an integer that is not a bool, or a non-empty string."""
+    return (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, str) and v != "")
+
+
 def ready_in(status, body):
     """The READY versions in one index answer, or None when that answer is not an index, so no READY set was seen."""
     if status != 200 or not isinstance(body, list):
         return None
-    # An entry that is not an object, or a READY entry of this model with no version, leaves the set unknown, so the
-    # answer is refused whole rather than read as a set that lacks that entry.
+    # An entry that is not an object, or a READY entry of this model with no usable version, leaves the set unknown,
+    # so the answer is refused whole rather than read as a set that lacks that entry or holds "None".
     if not all(isinstance(b, dict) for b in body):
         return None
     ready = [b for b in body if b.get("name") == MODEL and b.get("state") == "READY"]
-    if not all("version" in b for b in ready):
+    if not all(usable_version(b.get("version")) for b in ready):
         return None
     return sorted(str(b["version"]) for b in ready)
 
@@ -168,9 +173,18 @@ def ask(openai, i=0, timeout_s=30.0):
 
 
 def malformed_chunk(c):
-    """Whether a parsed data line is not a generate chunk: not an object, or carrying a text that is not a string."""
+    """Whether a parsed data line is not a generate chunk.
+
+    An error chunk is one; any other must name its version, which is what the gates read, and any text it carries must
+    be a string.
+    """
+    if not isinstance(c, dict):
+        return True
+    if "error" in c:
+        return False
     # The supplied text is typed before any default, so 0, false or [] is malformed rather than an empty piece.
-    return not isinstance(c, dict) or ("text_output" in c and not isinstance(c["text_output"], str))
+    # An object with no usable version, {} among them, would otherwise end a stream as complete and read as a cut.
+    return not usable_version(c.get("model_version")) or ("text_output" in c and not isinstance(c["text_output"], str))
 
 
 def fold_generate_chunks(chunks):
@@ -443,13 +457,15 @@ def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatu
         return False, "no-measurement", (f"streams {missed} were not on version 2 with work left for {overlap_s} s "
                                          "past the rollback call")
     # A stream whose data could not be read has no fate to record, and it is not Triton's failure to end it either.
+    # It is set aside only after the other streams' timeouts are judged, so it cannot hide one that was observed.
     malformed = [i for i, r in enumerate(streams) if r["outcome"] == "malformed_stream"]
-    if malformed:
-        return False, "no-measurement", f"streams {malformed} sent data that is not a generate chunk"
     slow = [i for i, r in enumerate(streams) if r["end"] - r["sent"] > timeout_s]
-    ended = [i for i, r in enumerate(streams) if r["outcome"] not in ("complete", "interrupted")]
+    ended = [i for i, r in enumerate(streams)
+             if r["outcome"] not in ("complete", "interrupted", "malformed_stream")]
     if slow or ended:
         return False, "triton", f"streams {sorted(set(slow + ended))} did not end within their timeout"
+    if malformed:
+        return False, "no-measurement", f"streams {malformed} sent data that is not a generate chunk"
     fates = {}
     for r in streams:
         f = stream_fate(r, t_returned)

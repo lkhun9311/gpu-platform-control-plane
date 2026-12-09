@@ -193,24 +193,25 @@ class Framing(unittest.TestCase):
         self.assertEqual(openloop.chunk_text({"choices": []}), "")
 
     def test_an_error_status_ends_when_its_body_has_been_read(self):
-        def body(h):
-            h.send_response(503)
-            h.send_header("Content-Length", "4")
-            h.end_headers()
-            h.wfile.flush()
-            time.sleep(0.5)
-            h.wfile.write(b"busy")
-        t_headers = []
-        real = openloop.http.client.HTTPConnection.getresponse
+        # The body read advances a fake wall clock, so the order is pinned without racing the scheduler.
+        clock = [1000.0]
 
-        def getresponse(conn):
-            resp = real(conn)
-            t_headers.append(time.time())
-            return resp
-        with unittest.mock.patch.object(openloop.http.client.HTTPConnection, "getresponse", getresponse):
-            rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
-        self.assertEqual((rec["outcome"], rec["error"]), ("http_status", "busy"))
-        self.assertGreater(rec["end"] - t_headers[0], 0.4)
+        class Resp:
+            status = 503
+
+            def getheader(self, name):
+                return None
+
+            def read(self, n):
+                clock[0] += 10.0
+                return b"busy"
+        fake_time = unittest.mock.Mock(wraps=time)
+        fake_time.time = lambda: clock[0]
+        with unittest.mock.patch.object(openloop, "time", fake_time), \
+                unittest.mock.patch.object(openloop.http.client.HTTPConnection, "getresponse", lambda conn: Resp()):
+            rec = openloop.stream_completion(self.serve(lambda h: None), "m", "p", timeout_s=5)
+        self.assertEqual((rec["outcome"], rec["error"], rec["sent"], rec["end"]),
+                         ("http_status", "busy", 1000.0, 1010.0))
 
     def test_a_header_line_too_long_is_recorded_not_lost(self):
         def body(h):

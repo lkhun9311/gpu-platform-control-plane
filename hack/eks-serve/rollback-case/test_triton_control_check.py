@@ -81,9 +81,15 @@ class FoldGenerateChunks(unittest.TestCase):
     def test_a_malformed_chunk_is_an_error_not_an_exception(self):
         for chunk in (None, 7, "x", {"model_version": "2", "text_output": 7}, {"model_version": "2", "text_output": 0},
                       {"model_version": "2", "text_output": False}, {"model_version": "2", "text_output": []},
-                      {"model_version": "2", "text_output": None}):
+                      {"model_version": "2", "text_output": None}, {}, {"text_output": "x"},
+                      {"model_version": None, "text_output": "x"}, {"model_version": "", "text_output": "x"},
+                      {"model_version": True, "text_output": "x"}):
             _, _, err = t.fold_generate_chunks([{"model_version": "2", "text_output": " A"}, chunk])
             self.assertIn("malformed chunk", err, chunk)
+
+    def test_error_and_version_only_chunks_are_not_malformed(self):
+        for chunk in ({"error": "unloaded"}, {"model_version": "2"}, {"model_version": 2, "text_output": "x"}):
+            self.assertFalse(t.malformed_chunk(chunk), chunk)
 
     def test_error_chunk_is_reported(self):
         _, _, err = t.fold_generate_chunks([{"model_version": "2", "text_output": "x"}, {"error": "unloaded"}])
@@ -253,6 +259,11 @@ class JudgeG6(unittest.TestCase):
         self.assertEqual(self.judge([bad])[:2], (False, "no-measurement"))
         self.assertEqual(t.stream_fate(bad, 0.0), "unmeasured_malformed")
 
+    def test_a_malformed_stream_does_not_hide_another_streams_timeout(self):
+        bad = stream(outcome="malformed_stream", answered="neither")
+        late = stream(outcome="timeout_mid_stream", answered="neither", end=61.0)
+        self.assertEqual(self.judge([bad, late])[:2], (False, "triton"))
+
     def test_a_stream_that_ended_before_the_call_is_no_measurement(self):
         # It disconnected after its first chunk, before any unload, so reading it as cut would blame the unload.
         self.assertEqual(self.judge([stream(end=1.5, outcome="interrupted", answered="neither")])[:2],
@@ -378,6 +389,10 @@ class ReadyIn(unittest.TestCase):
         for body in ([other, "qwen 1 READY"], [other, {"name": t.MODEL, "state": "READY"}]):
             self.assertIsNone(t.ready_in(200, body), body)
         self.assertEqual(t.ready_in(200, [other, {"name": t.MODEL, "state": "UNAVAILABLE"}]), [])
+        for v in (None, "", True, [1], 1.5):
+            self.assertIsNone(t.ready_in(200, [{"name": t.MODEL, "version": v, "state": "READY"}]), v)
+        self.assertEqual(t.ready_in(200, [{"name": t.MODEL, "version": 2, "state": "READY"},
+                                          {"name": t.MODEL, "version": "1", "state": "READY"}]), ["1", "2"])
 
 
 class StubModel(unittest.TestCase):
@@ -522,6 +537,15 @@ class KserveStream(unittest.TestCase):
         rec = t.kserve_stream(self.serve(h), timeout_s=5)
         self.assertEqual((rec["status"], rec["outcome"]), (503, "http_status"))
         self.assertIn("body unread", rec["error"])
+
+    def test_an_empty_object_after_a_chunk_is_a_malformed_stream_not_a_cut(self):
+        def h(self):
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b'data: {"model_version": "2", "text_output": " A"}\n\ndata: {}\n\n')
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual(rec["outcome"], "malformed_stream")
 
     def test_an_unparsable_first_chunk_is_a_malformed_stream_not_a_reset(self):
         def h(self):
