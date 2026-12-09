@@ -2,7 +2,11 @@
 # Starts the pinned Triton image on CPU with the rollback study's Python-backend model and runs triton_control_check.py,
 # which settles, before any GPU is bought, the capabilities arm T depends on (its docstring lists the seven gates).
 #
-#   hack/eks-serve/rollback-case/triton-control-check.sh [evidence directory]
+#   [CPUSET=16-31] hack/eks-serve/rollback-case/triton-control-check.sh [evidence directory]
+#
+# CPUSET pins the container to those CPUs; it is unset by default, because no gate needs particular CPUs and Docker
+# refuses a set the machine does not have.
+# identity.txt records the affinity the run had either way.
 #
 # It needs no GPU: the Python backend runs on CPU, and the frontend, the repository API and model control are the
 # product's own code, not a stub's.
@@ -12,7 +16,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=hack/eks-serve/rollback-case/pins.sh
 . "$HERE/pins.sh"
 EX="${1:-$HERE/rehearsal-$(date -u +%Y%m%d)/triton-control}"
-CPUSET="${CPUSET:-16-31}"
+CPUSET="${CPUSET:-}"
+CPU_ARGS=()
+[ -n "$CPUSET" ] && CPU_ARGS=(--cpuset-cpus "$CPUSET")
 NAME="rollback-triton-check-$$"
 mkdir -p "$EX"
 WORK="$(mktemp -d)"
@@ -33,7 +39,7 @@ echo '{"revision": "good", "load_delay_s": 2, "chunk_delay_s": 0.05}' >"$WORK/mo
 # model.py from.
 # Triton dates a served version by the newest file under its directory, so that cache alone made every later load
 # initialise version 1 again, and G5 counted the harness instead of the release.
-docker run -d --name "$NAME" --user "$(id -u):$(id -g)" --cpuset-cpus "$CPUSET" --shm-size 1g \
+docker run -d --name "$NAME" --user "$(id -u):$(id -g)" "${CPU_ARGS[@]}" --shm-size 1g \
   -p 127.0.0.1::9000 -p 127.0.0.1::8000 -e HOME=/tmp -e ROLLBACK_EVENTS_FILE=/events/events.jsonl \
   -e PYTHONDONTWRITEBYTECODE=1 \
   -v "$WORK/models:/models" -v "$WORK/events:/events" --entrypoint python3 "$TRITON_IMAGE" \
@@ -49,6 +55,7 @@ done
 {
   echo "image: $TRITON_IMAGE"
   docker inspect --format 'started={{.State.StartedAt}} restarts={{.RestartCount}}' "$NAME"
+  docker inspect --format 'cpuset={{.HostConfig.CpusetCpus}} nproc_host='"$(nproc)" "$NAME"
   docker exec "$NAME" sh -c 'echo triton $(cat /opt/tritonserver/TRITON_VERSION); python3 -c "import vllm; print(\"vllm\", vllm.__version__)"'
 } >"$EX/identity.txt" 2>&1
 python3 -B "$HERE/triton_control_check.py" --openai "$OPENAI" --kserve "$KSERVE" --repo "$WORK/models" \

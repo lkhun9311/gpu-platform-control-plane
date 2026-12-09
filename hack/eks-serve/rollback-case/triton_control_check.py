@@ -14,11 +14,13 @@ The exit status is 0 only when every gate passed.
      names no version goes to the newest READY version, on the OpenAI frontend as on Triton's own KServe API;
   G5 after the rollback (version 2's directory moved out, load called again) version 1 serves on both APIs, version 2's
      instance is finalised, and version 1 was not initialised a second time;
-  G6 what happens to streams in flight on version 2 when it is unloaded (recorded, and passed only if every stream was
-     measurably on version 2 and in flight when the unload began, and ended one way or the other within its timeout;
-     the outcome itself is X4's open question, not a pass bar);
+  G6 what happens to streams in flight on version 2 when it is unloaded: cut, drained before the load returned, or
+     finished after it (recorded, and passed only if every stream was on version 2 with work left when the unload
+     began, and ended one way or the other within its timeout; the outcome itself is X4's open question, not a pass
+     bar);
   G7 what makes Triton re-initialise a serving version on load: a non-numeric entry beside config.pbtxt, and a new
-     file in the version's directory, each probed alone (recorded, and passed only if both probes were measured).
+     file in the version's directory, each probed alone between a control load and a cleanup load (recorded, and
+     passed only if both probes were measured).
 The release and the rollback are release_driver.ArmT's own, so the gates judge the code the trial runs.
 Labels: [harness] the check's own setup made the result meaningless; [no-measurement] the thing the gate judges was
 not observed; [triton] Triton core did it; [upstream #9108] the OpenAI frontend kept the version of its first request;
@@ -28,6 +30,7 @@ not observed; [triton] Triton core did it; [upstream #9108] the OpenAI frontend 
 import argparse
 import http.client
 import json
+import math
 import os
 import shutil
 import socket
@@ -186,6 +189,7 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
     conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout_s)
     wd = None
     try:
+        conn.sock = openloop.connect_by(u.hostname, u.port or 80, deadline)
         conn.request("POST", path, body=json.dumps({"text_input": prompt, "stream": True, "max_tokens": 16}),
                      headers={"Content-Type": "application/json"})
         # The reference is taken first because a close-delimited response detaches conn.sock; openloop.sse_lines
@@ -292,12 +296,19 @@ def judge_g4(lstatus, ready, during, openai_after, kserve_after):
         return False, "triton", f"load answered {lstatus}"
     if not during or not openai_after or not kserve_after:
         return False, "no-measurement", "a request set the gate reads is empty"
+    # A KServe request that failed in transport, or ended without a complete body, saw no routing decision.
+    # Only a complete answer naming its version says where Triton sent it.
+    if any(r["outcome"] != "complete" for r in kserve_after):
+        return False, "no-measurement", (f"Triton's own API did not answer every unversioned request completely "
+                                         f"({summarise(kserve_after)}), so no routing decision was observed")
     if ready != ["1", "2"]:
         return False, "triton", f"load answered {lstatus} and READY is {ready}"
+    # The loading window is seen only through the OpenAI frontend, so a failure there cannot be pinned on the core.
     if summarise(during) != {"good": len(during)}:
-        return False, "triton", "a request during the load was not answered by version 1"
+        return False, "openai-frontend", (f"a request through the OpenAI frontend while version 2 loaded was not "
+                                          f"answered by version 1: {summarise(during)}")
     if not core_newest:
-        return False, "triton", "Triton's own API did not route an unversioned request to version 2"
+        return False, "triton", "a complete answer on Triton's own API named a version other than 2"
     if all(r["outcome"] == "complete" and r["answered_by"] == "bad" for r in openai_after):
         return True, "triton", "both APIs route to the newest READY version"
     # Only a complete answer from version 1 shows the frontend kept the old version; a failed or unrecognised answer
@@ -349,14 +360,29 @@ def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after,
     return True, "triton", "version 1 serves on its first instance and version 2's instance was finalised"
 
 
+def stream_fate(r, t_returned):
+    """What the unload did to one caught stream, read from how and when it ended.
+
+    A stream the stub was cancelled in ends cleanly but short, so only a complete answer from version 2 counts as one
+    the unload let finish.
+    """
+    if r["outcome"] == "interrupted" or (r["outcome"] == "complete" and r["answered_by"] != "bad"):
+        return "cut"
+    if r["end"] <= t_returned:
+        return "drained_before_the_load_returned"
+    return "finished_after_the_load_returned"
+
+
 def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatus, v2_final):
     """Returns (ok, label, why) for the streams caught by the unload.
 
-    Triton starts unloading version 2 once the rollback load returns, so a stream counts as caught only if version 2
-    had already sent it a chunk before the load was called and it was still open overlap_s after the load returned.
-    The overlap is there because an idle version's instance is finalised about 1 s after the load returns, and the
-    load returns within milliseconds, so a stream merely open at the return may have ended before the unload acted.
-    A stream that missed that window says nothing about X4, and a gate that passed on it would pass on nothing.
+    A stream counts as caught if version 2 had already sent it a chunk before the rollback load was called and the
+    stub's remaining work (remaining_s, known from its chunk count and delay) would keep it open overlap_s past the
+    call.
+    The overlap is there because an idle version's instance is finalised about 1 s after the load returns, so a stream
+    due to end sooner may have ended before the unload acted.
+    Eligibility is decided before the outcome is read, so a stream the unload cut at once, or one the load waited for
+    before returning, is measured like one that finished later; each stream's fate is the finding.
     Nor does a stream say anything if no unload happened, so a failed rollback load or a version 2 never finalised
     leaves the gate unmeasured.
     """
@@ -369,16 +395,19 @@ def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatu
         return False, "no-measurement", f"{len(streams)} of {expected} streams returned"
     missed = [i for i, r in enumerate(streams)
               if r["versions"][:1] != ["2"] or r["first_byte"] is None or r["first_byte"] >= t_call
-              or r["end"] < t_returned + overlap_s]
+              or r["first_byte"] + r["remaining_s"] < t_call + overlap_s]
     if missed:
-        return False, "no-measurement", (f"streams {missed} were not on version 2 and in flight for {overlap_s} s "
-                                         "after its unload began")
+        return False, "no-measurement", (f"streams {missed} were not on version 2 with work left for {overlap_s} s "
+                                         "past the rollback call")
     slow = [i for i, r in enumerate(streams) if r["end"] - r["sent"] > timeout_s]
     ended = [i for i, r in enumerate(streams) if r["outcome"] not in ("complete", "interrupted")]
     if slow or ended:
         return False, "triton", f"streams {sorted(set(slow + ended))} did not end within their timeout"
-    outcomes = summarise(streams)
-    return True, "triton", f"every stream caught by the unload ended: {outcomes}"
+    fates = {}
+    for r in streams:
+        f = stream_fate(r, t_returned)
+        fates[f] = fates.get(f, 0) + 1
+    return True, "triton", f"every stream caught by the unload ended: {fates}"
 
 
 G7_PROBES = (
@@ -388,15 +417,31 @@ G7_PROBES = (
 )
 
 
-def judge_g7(ev, t_probe, probe_status, startup_seen, trigger=G7_PROBES[0][0]):
-    """Returns (ok, label, why) for one re-initialisation probe; the outcome is recorded, only its absence fails."""
-    if not startup_seen or probe_status != 200:
-        return False, "no-measurement", f"the probe load answered {probe_status} or the event log was empty"
-    again = inits(ev, 1, after=t_probe)
+def judge_g7(ev, trigger, ready_before, loads):
+    """Returns (ok, label, why) for one re-initialisation probe; the outcome is recorded, only its absence fails.
+
+    loads maps control, probe and cleanup to (time called, HTTP status), in that order, and each load returns only
+    after any initialisation it started has finished, so the time between two calls holds that load's initialisations.
+    The control load, with nothing changed since the previous load, is what isolates the probe: if it initialised
+    version 1, the repository already differed from Triton's record, and the probe's load cannot be attributed to the
+    probe alone.
+    Version 1 must be READY, and already initialised, before the control load, or a first load would read as a reload.
+    """
+    t_control, t_probe, t_cleanup = (loads[k][0] for k in ("control", "probe", "cleanup"))
+    if "1" not in (ready_before or []) or not inits(ev, 1, before=t_control):
+        return False, "no-measurement", f"version 1 was not serving before the probe (READY {ready_before})"
+    bad = {k: s for k, (_, s) in loads.items() if s != 200}
+    if bad:
+        return False, "no-measurement", f"a probe load did not answer 200: {bad}"
+    if inits(ev, 1, after=t_control, before=t_probe):
+        return False, "no-measurement", "the control load, with nothing changed, initialised version 1"
+    again = inits(ev, 1, after=t_probe, before=t_cleanup)
+    removed = inits(ev, 1, after=t_cleanup)
+    tail = f"; removing it then {'did' if removed else 'did not'} make the next load initialise it again"
     if again:
         return True, "triton", (f"FINDING: {trigger} made Triton initialise the serving version again "
-                                f"({len(again)} time(s)); " + REINIT_COST)
-    return True, "triton", f"FINDING: {trigger} did not make Triton initialise the serving version again"
+                                f"({len(again)} time(s)){tail}; " + REINIT_COST)
+    return True, "triton", f"FINDING: {trigger} did not make Triton initialise the serving version again{tail}"
 
 
 def wait_event(path, version, name, after, timeout_s):
@@ -474,7 +519,12 @@ def main(argv=None):
     inflight, started = [], threading.Semaphore(0)
 
     def stream(i):
-        inflight.append(kserve_stream(a.kserve, 100 + i, version="2", timeout_s=60, on_first=started.release))
+        rec = kserve_stream(a.kserve, 100 + i, version="2", timeout_s=60, on_first=started.release)
+        # The stub sends " " plus the code in four-character chunks, each after chunk_delay, so once the first has
+        # arrived the rest needs this long; G6 decides from it, not from when the stream ended, whether it was caught.
+        code = canary.prompts()[(100 + i) % canary.COUNT][1]
+        rec["remaining_s"] = (math.ceil((1 + len(code)) / 4) - 1) * a.v2_chunk_delay
+        inflight.append(rec)
 
     # Daemon threads, so a stream that outlives every bound cannot keep the check from reporting.
     ths = [threading.Thread(target=stream, args=(i,), daemon=True) for i in range(a.inflight)]
@@ -513,29 +563,49 @@ def main(argv=None):
             "first_chunk_minus_rollback_call_s": sorted(round(r["first_byte"] - t_rollback, 3)
                                                         for r in inflight if r["first_byte"]),
             "stream_end_minus_rollback_call_s": sorted(round(r["end"] - t_rollback, 2) for r in inflight),
+            "stream_fates": [stream_fate(r, t_returned) for r in inflight],
+            "stub_work_left_after_first_chunk_s": sorted({r["remaining_s"] for r in inflight}),
             "v2_finalize_end_s": round(v2_final["t"] - t_rollback, 2) if v2_final else None})
 
-    # G7: the two triggers the source names, each written alone and followed by a load with nothing else changed.
-    # Triton's mtimes have the filesystem's resolution, so each file is written a moment after the last load.
+    # G7: the two triggers the source names, each probed alone between a control load and a cleanup load.
+    # The control load has nothing changed, so a probe's load differs from the one before it by the probe file only;
+    # the cleanup load after the file is removed records whether the removal is itself a trigger, and leaves the next
+    # probe's control load a repository Triton has already dated.
+    # Triton's mtimes have the filesystem's resolution, so every change is made a moment after the last load.
+    def load():
+        t_call = time.time()
+        # The load call returns only after any re-initialisation it started has finished, so the log is complete.
+        status, _ = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
+        return t_call, status
+
     probes = []
     for trigger, rel in G7_PROBES:
-        time.sleep(1.1)
         path = os.path.join(model_dir, rel)
-        with open(path, "w") as f:
-            f.write("probe\n")
-        t_probe = time.time()
-        # The load call returns only after any re-initialisation it started has finished, so the log is complete.
-        pstatus, pbody = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
-        os.remove(path)
+        ready_before = ready_versions(a.kserve)
+        loads = {"control": load()}
+        time.sleep(1.1)
+        try:
+            with open(path, "w") as f:
+                f.write("probe\n")
+            loads["probe"] = load()
+            time.sleep(1.1)
+        finally:
+            os.remove(path)
+        loads["cleanup"] = load()
         ev = events(a.events)
-        probes.append((judge_g7(ev, t_probe, pstatus, bool(inits(ev, 1)), trigger),
-                       {"entry": rel, "load_status": pstatus, "load_body": pbody,
-                        "v1_initialize_pids_after_probe": [e["pid"] for e in inits(ev, 1, after=t_probe)]}))
+        t_c, t_p, t_u = (loads[k][0] for k in ("control", "probe", "cleanup"))
+        probes.append((judge_g7(ev, trigger, ready_before, loads),
+                       {"entry": rel, "ready_before": ready_before,
+                        "load_status": {k: s for k, (_, s) in loads.items()},
+                        "v1_initialize_pids": {
+                            "before": [e["pid"] for e in inits(ev, 1, before=t_c)],
+                            "control_load": [e["pid"] for e in inits(ev, 1, after=t_c, before=t_p)],
+                            "probe_load": [e["pid"] for e in inits(ev, 1, after=t_p, before=t_u)],
+                            "cleanup_load": [e["pid"] for e in inits(ev, 1, after=t_u)]}}))
     ok = all(p[0][0] for p in probes)
     label = "triton" if ok else "no-measurement"
     report(results, "G7 what re-initialises a serving version (recorded)", ok, label,
-           {"why": " | ".join(p[0][2] for p in probes), "probes": [p[1] for p in probes],
-            "v1_initialize_pids": [e["pid"] for e in inits(events(a.events), 1)]})
+           {"why": " | ".join(p[0][2] for p in probes), "probes": [p[1] for p in probes]})
 
     failed = [n for n, ok in results if not ok]
     print("result:", "PASS" if not failed else "FAIL " + "; ".join(failed))

@@ -20,9 +20,9 @@ def ev(t_, event, version, pid=1):
     return {"t": t_, "event": event, "version": str(version), "pid": pid}
 
 
-def stream(versions=("2",), sent=0.0, first=1.0, end=6.0, outcome="complete", answered="bad"):
+def stream(versions=("2",), sent=0.0, first=1.0, end=6.0, outcome="complete", answered="bad", remaining=4.0):
     return {"versions": list(versions), "sent": sent, "first_byte": first, "end": end, "outcome": outcome,
-            "answered_by": answered, "text": "", "error": None}
+            "answered_by": answered, "text": "", "error": None, "remaining_s": remaining}
 
 
 # A run's events with the release at t=10 and the rollback at t=20, as a clean repository leaves them.
@@ -105,6 +105,17 @@ class JudgeG4(unittest.TestCase):
                                   [stream(versions=("1",), answered="good")])
         self.assertEqual((ok, label), (False, "triton"))
 
+    def test_kserve_transport_failures_are_no_routing_decision(self):
+        # A refused connection leaves a record with no version, which once read as Triton routing to the wrong one.
+        refused = stream(versions=(), outcome="reset_before_headers", answered="neither")
+        ok, label, _ = t.judge_g4(200, ["1", "2"], self.during, [self.good], [refused])
+        self.assertEqual((ok, label), (False, "no-measurement"))
+
+    def test_a_failure_seen_only_through_the_openai_frontend_is_not_blamed_on_the_core(self):
+        for during in ([{"outcome": "reset_before_headers", "answered_by": "neither"}], [self.bad]):
+            ok, label, _ = t.judge_g4(200, ["1", "2"], during, [self.good], self.core_v2)
+            self.assertEqual((ok, label), (False, "openai-frontend"), during)
+
     def test_both_routing_to_version_2_passes(self):
         ok, _, _ = t.judge_g4(200, ["1", "2"], self.during, [self.bad], self.core_v2)
         self.assertTrue(ok)
@@ -183,9 +194,9 @@ class JudgeG5(unittest.TestCase):
 
 
 class JudgeG6(unittest.TestCase):
-    # The rollback is called at t=2 and returns at t=2.1, and a stream must stay open until t=4.1.
-    def judge(self, streams, expected=None, rstatus=200, v2_final=CLEAN[-1]):
-        return t.judge_g6(streams, len(streams) if expected is None else expected, 2.0, 2.1, 60, 2.0, rstatus,
+    # The rollback is called at t=2 and returns at t=2.1, and a stream must have work left until t=4.
+    def judge(self, streams, expected=None, rstatus=200, v2_final=CLEAN[-1], returned=2.1):
+        return t.judge_g6(streams, len(streams) if expected is None else expected, 2.0, returned, 60, 2.0, rstatus,
                           v2_final)
 
     def test_streams_caught_by_the_unload_pass_whatever_their_outcome(self):
@@ -196,13 +207,28 @@ class JudgeG6(unittest.TestCase):
         # The baseline run's shape: the OpenAI frontend sent the streams to version 1.
         self.assertEqual(self.judge([stream(versions=("1",), answered="good")])[:2], (False, "no-measurement"))
 
-    def test_streams_that_ended_before_the_load_returned_are_no_measurement(self):
-        self.assertEqual(self.judge([stream(end=2.05)])[:2], (False, "no-measurement"))
+    def test_streams_with_too_little_work_left_are_no_measurement(self):
+        # The mutation run's shape: 0.05 s chunks left every stream 0.1 s of work past the call.
+        self.assertEqual(self.judge([stream(remaining=0.1, end=2.1)])[:2], (False, "no-measurement"))
+        self.assertTrue(self.judge([stream(remaining=3.0)])[0])
 
-    def test_streams_that_ended_inside_the_idle_unload_time_are_no_measurement(self):
-        # The mutation run's shape: 0.05 s chunks left every stream open 0.1 s past a load that returned in 1 ms.
-        self.assertEqual(self.judge([stream(end=2.2)])[:2], (False, "no-measurement"))
-        self.assertTrue(self.judge([stream(end=4.1)])[0])
+    def test_streams_the_unload_cut_at_once_are_measured_as_cut(self):
+        # Cut within a millisecond of the call, so they ended long before the overlap the old rule demanded.
+        for cut in (stream(end=2.05, outcome="interrupted", answered="neither"),
+                    stream(end=2.05, answered="neither")):
+            ok, label, why = self.judge([cut])
+            self.assertEqual((ok, label), (True, "triton"), cut)
+            self.assertIn("'cut': 1", why)
+            self.assertEqual(t.stream_fate(cut, 2.1), "cut")
+
+    def test_streams_the_load_waited_for_are_measured_as_drained(self):
+        ok, label, why = self.judge([stream(end=5.0)], returned=5.5)
+        self.assertEqual((ok, label), (True, "triton"))
+        self.assertIn("'drained_before_the_load_returned': 1", why)
+
+    def test_streams_that_finished_after_the_load_returned_say_so(self):
+        _, _, why = self.judge([stream(end=5.0)])
+        self.assertIn("'finished_after_the_load_returned': 1", why)
 
     def test_streams_with_no_chunk_before_the_call_are_no_measurement(self):
         self.assertEqual(self.judge([stream(first=2.5)])[:2], (False, "no-measurement"))
@@ -226,25 +252,50 @@ class JudgeG6(unittest.TestCase):
         self.assertEqual(self.judge([stream()], v2_final=None)[:2], (False, "no-measurement"))
 
 
+# A probe whose control load is called at 30, its probe load at 32 and its cleanup load at 34.
+LOADS = {"control": (30, 200), "probe": (32, 200), "cleanup": (34, 200)}
+
+
+def g7(extra=(), ready=("1",), loads=LOADS, base=CLEAN, trigger=t.G7_PROBES[0][0]):
+    return t.judge_g7(base + [ev(t_, "initialize_start", 1, pid) for t_, pid in extra], trigger, list(ready), loads)
+
+
 class JudgeG7(unittest.TestCase):
-    def test_reinitialisation_is_recorded_as_a_finding(self):
-        ok, _, why = t.judge_g7(CLEAN + [ev(31, "initialize_start", 1, 99)], 30, 200, True)
-        self.assertTrue(ok)
+    def test_reinitialisation_by_the_probe_is_recorded_as_a_finding(self):
+        ok, label, why = g7([(32.5, 99)])
+        self.assertEqual((ok, label), (True, "triton"))
         self.assertIn("FINDING", why)
         self.assertIn("initialise the serving version again (1 time(s))", why)
+        self.assertIn("removing it then did not", why)
 
     def test_no_reinitialisation_is_also_recorded(self):
-        ok, _, why = t.judge_g7(CLEAN, 30, 200, True)
+        ok, _, why = g7()
         self.assertTrue(ok)
-        self.assertIn("did not", why)
+        self.assertIn("did not make Triton", why)
+
+    def test_a_reinitialisation_by_the_cleanup_is_not_the_probes(self):
+        ok, _, why = g7([(34.5, 99)])
+        self.assertTrue(ok)
+        self.assertIn("did not make Triton initialise the serving version again; removing it then did make", why)
 
     def test_the_trigger_is_named_in_the_finding(self):
-        _, _, why = t.judge_g7(CLEAN + [ev(31, "initialize_start", 1, 99)], 30, 200, True, t.G7_PROBES[1][0])
+        _, _, why = g7([(32.5, 99)], trigger=t.G7_PROBES[1][0])
         self.assertIn("a new file in version 1's directory made Triton", why)
 
+    def test_a_control_load_that_reinitialised_leaves_the_probe_unattributed(self):
+        # The previous probe's leftovers, or anything else Triton had not dated, would show here first.
+        self.assertEqual(g7([(30.5, 98), (32.5, 99)])[:2], (False, "no-measurement"))
+
+    def test_a_version_not_serving_before_the_probe_is_no_measurement(self):
+        # A first load of version 1 inside the probe window would otherwise read as a reload.
+        first_load = [e for e in CLEAN if e["version"] == "2"]
+        self.assertEqual(g7([(32.5, 99)], base=first_load)[:2], (False, "no-measurement"))
+        self.assertEqual(g7([(32.5, 99)], ready=())[:2], (False, "no-measurement"))
+
     def test_unmeasured_probe_fails(self):
-        self.assertEqual(t.judge_g7([], 30, 200, False)[:2], (False, "no-measurement"))
-        self.assertEqual(t.judge_g7(CLEAN, 30, 400, True)[:2], (False, "no-measurement"))
+        for k in LOADS:
+            loads = dict(LOADS, **{k: (LOADS[k][0], 400)})
+            self.assertEqual(g7(loads=loads)[:2], (False, "no-measurement"), k)
 
 
 class Server:
@@ -273,6 +324,15 @@ class KserveStream(unittest.TestCase):
             self.send_error(404)
         rec = t.kserve_stream(self.serve(h), timeout_s=5)
         self.assertEqual((rec["outcome"], rec["answered_by"]), ("http_status", "neither"))
+
+    def test_a_resolver_that_never_answers_is_cut_at_the_total_deadline(self):
+        def hang(*a, **kw):
+            time.sleep(10)
+        t0 = time.monotonic()
+        with unittest.mock.patch.object(t.openloop.socket, "getaddrinfo", hang):
+            rec = t.kserve_stream("http://triton.invalid:8000", timeout_s=0.5)
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertEqual(rec["outcome"], "timeout_no_first_byte")
 
     def test_a_close_delimited_stream_is_read(self):
         prompt, code = t.canary.prompts()[0]

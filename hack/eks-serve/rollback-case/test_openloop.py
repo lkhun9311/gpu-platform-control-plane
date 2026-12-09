@@ -136,6 +136,66 @@ class Framing(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 4)
         self.assertEqual(rec["outcome"], "timeout_mid_stream")
 
+    def test_a_malformed_event_is_recorded_not_lost(self):
+        # data: null and a null choice once raised AttributeError, which killed the worker before it wrote a record.
+        for event in (b"null", b'{"choices": [null]}', b'{"choices": [{"text": 7}]}', b'{"choices": {"text": "x"}}'):
+            def body(h, event=event):
+                payload = b"data: " + event + b"\n\ndata: [DONE]\n\n"
+                h.send_response(200)
+                h.send_header("Content-Length", str(len(payload)))
+                h.end_headers()
+                h.wfile.write(payload)
+            out = io.StringIO()
+            loop = openloop.OpenLoop(self.serve(body), "m", 1.0, 1, out, timeout_s=5)
+            loop._one(0, 0.0)
+            rec = json.loads(out.getvalue())
+            self.assertEqual((loop.count, rec["error"], rec["correct"]), (1, "unparsable chunk", False), event)
+
+
+class ConnectDeadline(unittest.TestCase):
+    def test_a_resolver_that_never_answers_is_cut_at_the_total_deadline(self):
+        def hang(*a, **kw):
+            time.sleep(10)
+        t0 = time.monotonic()
+        with unittest.mock.patch.object(openloop.socket, "getaddrinfo", hang):
+            rec = openloop.stream_completion("http://engine.invalid:8000", "m", "p", timeout_s=0.5)
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertEqual(rec["outcome"], "timeout_no_first_byte")
+        self.assertIn("name resolution", rec["error"])
+
+    def test_several_unreachable_addresses_share_one_deadline(self):
+        # Each address once had a connect timeout of its own, so three silent addresses cost three timeouts.
+        addrs = [(openloop.socket.AF_INET, openloop.socket.SOCK_STREAM, 6, "", ("10.255.255.1", 9))] * 3
+
+        class Silent:
+            def __init__(self, *a):
+                self.timeout = None
+
+            def settimeout(self, t):
+                self.timeout = t
+
+            def connect(self, addr):
+                time.sleep(self.timeout)
+                raise TimeoutError("timed out")
+
+            def close(self):
+                pass
+
+        t0 = time.monotonic()
+        with unittest.mock.patch.object(openloop.socket, "getaddrinfo", lambda *a, **kw: addrs), \
+                unittest.mock.patch.object(openloop.socket, "socket", Silent):
+            rec = openloop.stream_completion("http://engine:8000", "m", "p", timeout_s=0.6)
+        self.assertLess(time.monotonic() - t0, 1.2)
+        self.assertEqual(rec["outcome"], "timeout_no_first_byte")
+
+    def test_a_refused_connect_is_still_refused(self):
+        s = openloop.socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        rec = openloop.stream_completion(f"http://127.0.0.1:{port}", "m", "p", timeout_s=2)
+        self.assertEqual(rec["outcome"], "refused")
+
 
 class LineScanning(unittest.TestCase):
     def test_a_long_line_in_small_fragments_costs_linear_time(self):
@@ -162,6 +222,30 @@ class Schedule(unittest.TestCase):
     def test_a_positive_rate_schedules(self):
         offsets = openloop.schedule(2.0, 1, 10.0)
         self.assertTrue(offsets and all(0 < x < 10.0 for x in offsets))
+
+    def test_the_cli_schedules_for_the_whole_run(self):
+        # The CLI once built its schedule with the fixed 7,200 s horizon, so a longer run went silent after two hours.
+        seen = {}
+        real = openloop.OpenLoop
+
+        class Spy(real):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                seen["horizon_s"] = kw.get("horizon_s")
+                self.offsets = []
+
+        out = os.path.join(self.tmp(), "r.jsonl")
+        with unittest.mock.patch.object(openloop, "OpenLoop", Spy), \
+                unittest.mock.patch.object(openloop.time, "sleep", lambda s: None):
+            openloop.main(["--url", "http://unused", "--model", "m", "--seconds", "9000", "--out", out])
+        self.assertEqual(seen["horizon_s"], 9000.0)
+
+    def tmp(self):
+        import shutil
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        return d
 
 
 class Stop(unittest.TestCase):

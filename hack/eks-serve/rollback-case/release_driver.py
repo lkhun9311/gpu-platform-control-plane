@@ -205,6 +205,7 @@ class Sampler:
 
     def __init__(self, arm, out):
         self.arm, self.out, self.stop_evt, self.count = arm, out, threading.Event(), 0
+        self.lock, self.closed = threading.Lock(), False
         self.th = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
@@ -215,17 +216,28 @@ class Sampler:
             except Exception as e:  # noqa: BLE001 - a failed sample is recorded as one, never dropped.
                 rec = {"ok": False, "error": f"{type(e).__name__}: {e}"}
             rec["t"] = t
-            self.out.write(json.dumps(rec) + "\n")
-            self.out.flush()
-            self.count += 1
+            with self.lock:
+                # A sample still in flight when stop() gave up is dropped, not written after the trailer.
+                if self.closed:
+                    return
+                self.out.write(json.dumps(rec) + "\n")
+                self.out.flush()
+                self.count += 1
             self.stop_evt.wait(max(0.0, 1.0 - (now() - t)))
 
     def start(self):
         self.th.start()
 
-    def stop(self):
+    def stop(self, join_s=25.0):
+        """Stops sampling and returns whether the writer exited; after it returns nothing more is written.
+
+        An arm T sample is two calls with 10 s timeouts, so the join outlasts one whole sample.
+        """
         self.stop_evt.set()
-        self.th.join(15)
+        self.th.join(join_s)
+        with self.lock:
+            self.closed = True
+        return not self.th.is_alive()
 
 
 def boot_id():
@@ -256,7 +268,10 @@ def run_trial(arm, a, out_dir):
     def on_record(rec):
         with lock:
             records.append(rec)
-            if armed.is_set() and rec["outcome"] == "complete" and not rec["correct"] and "end" not in first_bad:
+            # t_rel is set before armed, by the release worker just before it calls the arm, so a baseline record that
+            # ended before the release was issued can neither start the detection timeout nor feed the detector.
+            if (armed.is_set() and rec["end"] >= trial["t_rel"] and rec["outcome"] == "complete"
+                    and not rec["correct"] and "end" not in first_bad):
                 first_bad.update(end=rec["end"], id=rec["id"])
             if armed.is_set() and rec["end"] >= trial["t_rel"] and det.feed(rec):
                 trial["t_det"] = rec["end"]
@@ -267,22 +282,25 @@ def run_trial(arm, a, out_dir):
     rdy_f = open(os.path.join(out_dir, "readiness.jsonl"), "w")
     sampler = Sampler(arm, rdy_f)
     late = [int(x) for x in a.late_ids.split(",")] if a.late_ids else []
+    # The schedule outlasts the longest trial the timings allow, so traffic never stops before the driver does.
+    horizon = (cfg["baseline_s"] + 2 * cfg["never_bad_s"] + cfg["detect_timeout_s"] + cfg["max_after_rb_s"]
+               + cfg["post_s"] + 60)
     loop = openloop.OpenLoop(a.url, a.model, cfg["rate"], a.seed, req_f, cfg["timeout_s"], cfg["max_tokens"],
-                             on_record=on_record, late_ids=late, late_by=a.late_by)
+                             on_record=on_record, late_ids=late, late_by=a.late_by, horizon_s=horizon)
     sampler.start()
     trial["t_base"] = now()
     client = threading.Thread(target=loop.run, args=(trial["t_base"],), daemon=True)
     client.start()
     time.sleep(cfg["baseline_s"])
 
-    trial["t_rel"] = now()
-    armed.set()
     rel = {}
 
-    def do(name, fn, into, issued=None):
+    def do(name, fn, into, issued=None, before=None):
         # issued is stamped here, in the worker, just before the arm is called, so a worker that starts late does not
         # move the stamp earlier than the call it describes.
         into["issued"] = now()
+        if before is not None:
+            before(into["issued"])
         if issued is not None:
             issued.set()
         try:
@@ -292,8 +310,14 @@ def run_trial(arm, a, out_dir):
         into["ack"] = now()
         ev(name + "_ack", status=into.get("status"))
 
-    rel_th = threading.Thread(target=do, args=("release", arm.release, rel), daemon=True)
+    def arm_detector(t):
+        trial["t_rel"] = t
+        armed.set()
+
+    rel_issued = threading.Event()
+    rel_th = threading.Thread(target=do, args=("release", arm.release, rel, rel_issued, arm_detector), daemon=True)
     rel_th.start()
+    rel_issued.wait()
     reason = None
     while True:
         if fired.wait(0.2):
@@ -313,6 +337,13 @@ def run_trial(arm, a, out_dir):
     trial["t_first_bad_end"] = first_bad.get("end")
     rel_th.join(cfg["never_bad_s"])
     trial["release"] = rel
+    if rel_th.is_alive():
+        # A rollback now would race the release: it could find no version 2 to move, and the release could then
+        # rename one in and load it afterwards, so the trial is recorded as unresolved and no rollback is issued.
+        trial["unresolved"] = f"the release was still running {cfg['never_bad_s']} s after the trigger"
+        # The worker may still write into rel, so the trial keeps a copy that cannot change while it is saved.
+        trial["release"] = dict(rel)
+        return finish_trial(trial, arm, loop, sampler, lock, records, cfg, req_f, rdy_f, out_dir, None)
     # t_rb is the moment the rollback is issued, not the trigger: the join above can wait for a release still in flight,
     # and a t_rb stamped before it would put pre-rollback traffic in the recovery window and spend its budget waiting.
     # It is the worker's own stamp, read once the worker has set it.
@@ -337,21 +368,40 @@ def run_trial(arm, a, out_dir):
         if t >= trial["t_rb"] + cfg["max_after_rb_s"]:
             break
     rb_th.join(cfg["max_after_rb_s"])
-    trial["rollback"] = rb
+    # A copy, for the same reason as the release's: a rollback still running may write into rb while it is saved.
+    trial["rollback"] = dict(rb)
+    return finish_trial(trial, arm, loop, sampler, lock, records, cfg, req_f, rdy_f, out_dir, t_sus)
+
+
+def finish_trial(trial, arm, loop, sampler, lock, records, cfg, req_f, rdy_f, out_dir, t_sus):
+    """Stops the client and the sampler and writes every file, whatever state the trial ended in."""
+    trial.setdefault("t_rb", None)
     trial["t_stop"] = now()
     stuck = loop.stop()
     trial["t_end"] = now()
-    sampler.stop()
+    trial["sampler_exited"] = sampler.stop()
     trial["t_sus_driver"] = t_sus
     trial["requests_still_open"] = stuck
-    ok, detail = arm.reset_ok()
+    if t_sus is not None:
+        # The live check saw only the records delivered by then, and a finished response can wait behind a slow flush,
+        # so the window is judged again on every record; a disagreement is recorded, not resolved here.
+        with lock:
+            final = detector.sustained_from(list(records), trial["t_rb"], cfg["window_s"],
+                                            observed_until=trial["t_stop"])
+        trial["t_sus_all_records"] = final
+        trial["t_sus_disagrees"] = final != t_sus
+    try:
+        ok, detail = arm.reset_ok()
+    except Exception as e:  # noqa: BLE001 - an unverifiable reset is a failed one, and the trial's files are kept.
+        ok, detail = False, {"error": f"{type(e).__name__}: {e}"}
     trial["reset_ok"], trial["reset_detail"] = ok, detail
     trial["node_end"] = os.environ.get("NODE_NAME")
     trial["boot_id_end"] = boot_id()
     # Each record file ends with a trailer naming the trial's release and rollback times and its own line count, so the
     # scorer can refuse a truncated file or one that belongs to another trial.
     trailer = {"trailer": {"t_rel": trial["t_rel"], "t_rb": trial["t_rb"]}}
-    with lock:
+    # The client writes its records under its own lock, so the trailer takes that one to follow the last of them.
+    with loop.lock:
         trailer["trailer"]["count"] = loop.count
         req_f.write(json.dumps(trailer) + "\n")
     req_f.close()
@@ -446,6 +496,8 @@ def main(argv=None):
     trial = run_trial(arm, a, a.out)
     print(json.dumps({k: trial.get(k) for k in ("arm", "trial", "rollback_reason", "t_rel", "t_det", "t_rb",
                                                   "t_sus_driver", "reset_ok")}))
+    if trial.get("unresolved") or trial.get("t_sus_disagrees") or not trial.get("sampler_exited"):
+        return 4
     return 0 if trial["reset_ok"] else 3
 
 

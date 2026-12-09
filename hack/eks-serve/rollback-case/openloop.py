@@ -63,6 +63,44 @@ class Watchdog:
         self.timer.cancel()
 
 
+def connect_by(host, port, deadline):
+    """Resolves host and connects to it, all before the monotonic deadline, and returns the connected socket.
+
+    A socket timeout bounds each connect attempt but not name resolution, and a name with several addresses costs one
+    timeout each, so a DNS outage could hold a request far past the total deadline it advertises.
+    Resolution runs in a thread of its own that is abandoned at the deadline, and each address gets only what is left.
+    """
+    found = {}
+
+    def resolve():
+        try:
+            found["addrs"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            found["error"] = e
+
+    th = threading.Thread(target=resolve, daemon=True)
+    th.start()
+    th.join(max(0.0, deadline - time.monotonic()))
+    if th.is_alive():
+        raise TimeoutError("name resolution passed the total deadline")
+    if "error" in found:
+        raise found["error"]
+    last = OSError(f"no address for {host}")
+    for family, kind, proto, _, addr in found["addrs"]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("connect passed the total deadline")
+        sock = socket.socket(family, kind, proto)
+        sock.settimeout(remaining)
+        try:
+            sock.connect(addr)
+            return sock
+        except OSError as e:
+            sock.close()
+            last = e
+    raise last
+
+
 def sse_lines(resp, sock, deadline, watchdog=None):
     """Yields a streamed response's lines until its end, and raises TimeoutError once the monotonic deadline passes.
 
@@ -103,6 +141,23 @@ def sse_lines(resp, sock, deadline, watchdog=None):
         yield b"".join(parts)
 
 
+def chunk_text(event):
+    """The text of one completion event, or ValueError when it is not shaped like one.
+
+    A data: null event or a null choice would otherwise raise AttributeError past the request's handlers, and the
+    worker would die before writing its record, taking the request out of the denominator.
+    """
+    if not isinstance(event, dict):
+        raise ValueError("event is not an object")
+    choices = event.get("choices") or []
+    if not isinstance(choices, list) or not all(isinstance(c, dict) for c in choices):
+        raise ValueError("choices are not objects")
+    texts = [c.get("text") or "" for c in choices]
+    if not all(isinstance(t, str) for t in texts):
+        raise ValueError("text is not a string")
+    return "".join(texts)
+
+
 def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_TOKENS,
                       timeout_s: float = TIMEOUT_S) -> dict:
     """Sends one streamed completion and returns what happened, with wall-clock times."""
@@ -117,7 +172,7 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
     wd = None
     try:
         try:
-            conn.connect()
+            conn.sock = connect_by(u.hostname, u.port or 80, deadline)
         except ConnectionRefusedError as e:
             rec.update(outcome="refused", error=str(e))
             return rec
@@ -159,8 +214,7 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
                 break
             chunks += 1
             try:
-                for choice in json.loads(data).get("choices") or []:
-                    rec["text"] += choice.get("text") or ""
+                rec["text"] += chunk_text(json.loads(data))
             except ValueError:
                 rec["error"] = "unparsable chunk"
         rec["end"] = time.time()
@@ -286,7 +340,8 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     with open(a.out, "w") as f:
-        loop = OpenLoop(a.url, a.model, a.rate, a.seed, f)
+        # The schedule ends where the run does, so a run longer than the default horizon is not silently idle.
+        loop = OpenLoop(a.url, a.model, a.rate, a.seed, f, horizon_s=a.seconds)
         th = threading.Thread(target=loop.run, daemon=True)
         th.start()
         time.sleep(a.seconds)
