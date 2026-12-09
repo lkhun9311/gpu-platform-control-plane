@@ -151,7 +151,34 @@ A session that finds no Spot capacity costs the cluster's time only, about $0.35
 `rehearse-kind.sh` runs `run.sh` on kind against `fake-vllm/`, tagged in each node's containerd under the pinned vLLM
 digest, so the CRD's image rule, the operator's rendering and the `Recreate` rollout run unchanged around it.
 The fake's start-up, crash and prefill times are configuration; nothing about vLLM is measured there.
-Its record is in `rehearsals/`; see the section below once filled.
+
+`rehearsals/20261209T140929Z/`, from commit `38522e69` with a clean tree, $0, `CPUSET=16-31`, wait shortened to 120 s:
+
+| run | score | rows |
+|---|---|---|
+| normal | `pass` under `--expect rehearsal` | healthy pass, ttft-regression ttft (three requests at 3,123 ms against a bound of 2,045 ms set by v1's 1,363 ms), never-ready never-ready; every restore pass |
+| corrupt (`CORRUPT_LKG=1`, saved spec rewritten to the 7B) | `pass` under `--expect corrupted-lkg`; the same evidence scores `fail` under `--expect rehearsal`, on its three restores | every restore applied, became Ready and failed on TTFT alone |
+
+The normal run's prober, which in the paid run is the number to read: a release was unserved for 42 s (healthy),
+51 s (ttft-regression) and 134 s (never-ready, the 120 s wait plus the restore) from its apply.
+On the card each engine start downloads its weights, so the predicted figures are minutes, and for never-ready at least
+the 900 s wait.
+
+Two earlier rehearsals each found a defect, and both are fixed in the commits named:
+
+- The never-ready revision, all zeros and unquoted, is a YAML integer; the API refused it three times, and the scorer
+  graded the run `incomplete` rather than crediting a refusal as never Ready (fixed: every revision is quoted).
+- The healthy restore ended with two served probes, not three: the gateway serves a renamed model only once its route
+  cache settles, and the next candidate's apply raced that check (fixed in `15e005d4`: the runner waits up to 60 s
+  for three served probes after v1 and each restore, and the scorer still judges them).
+  A third attempt then stopped both runs at the runner's deadline check, because the rehearsal's own deadline sum had
+  not grown with the wait (fixed in `38522e69`: it reads `release_budget`).
+
+Guards broken on purpose, each turning its check red: the session's release budget, its credential check and its
+terraform variables (`hack/test/check-train-session-refusals.sh`); the runner's refusals of `WAIT_S` and `CORRUPT_LKG` on
+a paid run, of a run without `prepare`, of an edited release and of a deadline too close; and nine scorer rules
+(restart required, all requests slow, prober gap, EKS node, never-ready answering, rendering, bound, served tail,
+apply-failed as incomplete), each caught by `test_check_release.py`, whose fixtures are this rehearsal's own output.
 
 ## Launch, after the owner's approval
 
