@@ -1,0 +1,392 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "annotations": {
+                    "platform.lkhun9311.github.io/admission": "Off",
+                    "platform.lkhun9311.github.io/rendered-engine": "{\"image\":\"vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967\",\"args\":[\"Qwen/Qwen2.5-3B-Instruct\",\"--dtype=half\",\"--max-model-len=16384\",\"--max-num-seqs=64\",\"--gpu-memory-utilization=0.90\",\"--no-enable-prefix-caching\",\"--max-num-batched-tokens=512\",\"--scheduling-policy=priority\",\"--no-async-scheduling\",\"--port=8000\",\"--served-model-name=Qwen/Qwen2.5-3B-Instruct\",\"--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1\",\"--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1\"]}"
+                },
+                "creationTimestamp": "2026-12-07T09:08:36Z",
+                "generateName": "qwen25-3b-holdcap-5f6d48d74b-",
+                "generation": 1,
+                "labels": {
+                    "app.kubernetes.io/instance": "qwen25-3b-holdcap",
+                    "app.kubernetes.io/managed-by": "gpu-platform-control-plane",
+                    "app.kubernetes.io/name": "inferencedeployment",
+                    "platform.lkhun9311.github.io/tenant": "serve-a",
+                    "pod-template-hash": "5f6d48d74b",
+                    "topology.kubernetes.io/region": "ap-northeast-2",
+                    "topology.kubernetes.io/zone": "ap-northeast-2d"
+                },
+                "name": "qwen25-3b-holdcap-5f6d48d74b-lxqmj",
+                "namespace": "serve-a",
+                "ownerReferences": [
+                    {
+                        "apiVersion": "apps/v1",
+                        "blockOwnerDeletion": true,
+                        "controller": true,
+                        "kind": "ReplicaSet",
+                        "name": "qwen25-3b-holdcap-5f6d48d74b",
+                        "uid": "c62652dd-c59f-43f1-8f91-2d5d4a890d46"
+                    }
+                ],
+                "resourceVersion": "26294",
+                "uid": "372e9c42-0503-4bec-b0e3-be5378555541"
+            },
+            "spec": {
+                "affinity": {
+                    "nodeAffinity": {
+                        "requiredDuringSchedulingIgnoredDuringExecution": {
+                            "nodeSelectorTerms": [
+                                {
+                                    "matchExpressions": [
+                                        {
+                                            "key": "node.kubernetes.io/instance-type",
+                                            "operator": "In",
+                                            "values": [
+                                                "g5.xlarge",
+                                                "g5.2xlarge",
+                                                "g5.4xlarge",
+                                                "g5.8xlarge",
+                                                "g5.16xlarge"
+                                            ]
+                                        },
+                                        {
+                                            "key": "platform.lkhun9311.github.io/gpu",
+                                            "operator": "In",
+                                            "values": [
+                                                "true"
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                },
+                "containers": [
+                    {
+                        "args": [
+                            "Qwen/Qwen2.5-3B-Instruct",
+                            "--dtype=half",
+                            "--max-model-len=16384",
+                            "--max-num-seqs=64",
+                            "--gpu-memory-utilization=0.90",
+                            "--no-enable-prefix-caching",
+                            "--max-num-batched-tokens=512",
+                            "--scheduling-policy=priority",
+                            "--no-async-scheduling",
+                            "--port=8000",
+                            "--served-model-name=Qwen/Qwen2.5-3B-Instruct",
+                            "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+                            "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+                        ],
+                        "image": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+                        "imagePullPolicy": "IfNotPresent",
+                        "name": "server",
+                        "ports": [
+                            {
+                                "containerPort": 8000,
+                                "name": "http",
+                                "protocol": "TCP"
+                            }
+                        ],
+                        "readinessProbe": {
+                            "failureThreshold": 3,
+                            "httpGet": {
+                                "path": "/health",
+                                "port": "http",
+                                "scheme": "HTTP"
+                            },
+                            "periodSeconds": 5,
+                            "successThreshold": 1,
+                            "timeoutSeconds": 1
+                        },
+                        "resources": {
+                            "limits": {
+                                "nvidia.com/gpu": "1"
+                            },
+                            "requests": {
+                                "nvidia.com/gpu": "1"
+                            }
+                        },
+                        "startupProbe": {
+                            "failureThreshold": 90,
+                            "httpGet": {
+                                "path": "/health",
+                                "port": "http",
+                                "scheme": "HTTP"
+                            },
+                            "periodSeconds": 10,
+                            "successThreshold": 1,
+                            "timeoutSeconds": 1
+                        },
+                        "terminationMessagePath": "/dev/termination-log",
+                        "terminationMessagePolicy": "File",
+                        "volumeMounts": [
+                            {
+                                "mountPath": "/dev/shm",
+                                "name": "dshm"
+                            },
+                            {
+                                "mountPath": "/root/.cache/huggingface",
+                                "name": "hf-cache"
+                            },
+                            {
+                                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                                "name": "kube-api-access-22zlh",
+                                "readOnly": true
+                            }
+                        ]
+                    }
+                ],
+                "dnsPolicy": "ClusterFirst",
+                "enableServiceLinks": true,
+                "nodeName": "node-b.ap-northeast-2.compute.internal",
+                "preemptionPolicy": "PreemptLowerPriority",
+                "priority": 0,
+                "restartPolicy": "Always",
+                "schedulerName": "default-scheduler",
+                "securityContext": {},
+                "serviceAccount": "default",
+                "serviceAccountName": "default",
+                "terminationGracePeriodSeconds": 30,
+                "tolerations": [
+                    {
+                        "effect": "NoSchedule",
+                        "key": "nvidia.com/gpu",
+                        "operator": "Equal",
+                        "value": "present"
+                    },
+                    {
+                        "effect": "NoExecute",
+                        "key": "node.kubernetes.io/not-ready",
+                        "operator": "Exists",
+                        "tolerationSeconds": 300
+                    },
+                    {
+                        "effect": "NoExecute",
+                        "key": "node.kubernetes.io/unreachable",
+                        "operator": "Exists",
+                        "tolerationSeconds": 300
+                    },
+                    {
+                        "effect": "NoSchedule",
+                        "key": "nvidia.com/gpu",
+                        "operator": "Exists"
+                    }
+                ],
+                "volumes": [
+                    {
+                        "emptyDir": {
+                            "medium": "Memory",
+                            "sizeLimit": "1Gi"
+                        },
+                        "name": "dshm"
+                    },
+                    {
+                        "emptyDir": {},
+                        "name": "hf-cache"
+                    },
+                    {
+                        "name": "kube-api-access-22zlh",
+                        "projected": {
+                            "defaultMode": 420,
+                            "sources": [
+                                {
+                                    "serviceAccountToken": {
+                                        "expirationSeconds": 3607,
+                                        "path": "token"
+                                    }
+                                },
+                                {
+                                    "configMap": {
+                                        "items": [
+                                            {
+                                                "key": "ca.crt",
+                                                "path": "ca.crt"
+                                            }
+                                        ],
+                                        "name": "kube-root-ca.crt"
+                                    }
+                                },
+                                {
+                                    "downwardAPI": {
+                                        "items": [
+                                            {
+                                                "fieldRef": {
+                                                    "apiVersion": "v1",
+                                                    "fieldPath": "metadata.namespace"
+                                                },
+                                                "path": "namespace"
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+            "status": {
+                "conditions": [
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-07T09:08:37Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "PodReadyToStartContainers"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-07T09:08:36Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "Initialized"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-07T09:08:36Z",
+                        "message": "containers with unready status: [server]",
+                        "observedGeneration": 1,
+                        "reason": "ContainersNotReady",
+                        "status": "False",
+                        "type": "Ready"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-07T09:08:36Z",
+                        "message": "containers with unready status: [server]",
+                        "observedGeneration": 1,
+                        "reason": "ContainersNotReady",
+                        "status": "False",
+                        "type": "ContainersReady"
+                    },
+                    {
+                        "lastProbeTime": null,
+                        "lastTransitionTime": "2026-12-07T09:08:36Z",
+                        "observedGeneration": 1,
+                        "status": "True",
+                        "type": "PodScheduled"
+                    }
+                ],
+                "containerStatuses": [
+                    {
+                        "image": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+                        "imageID": "",
+                        "lastState": {},
+                        "name": "server",
+                        "ready": false,
+                        "restartCount": 0,
+                        "started": false,
+                        "state": {
+                            "waiting": {
+                                "reason": "ContainerCreating"
+                            }
+                        },
+                        "volumeMounts": [
+                            {
+                                "mountPath": "/dev/shm",
+                                "name": "dshm"
+                            },
+                            {
+                                "mountPath": "/root/.cache/huggingface",
+                                "name": "hf-cache"
+                            },
+                            {
+                                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                                "name": "kube-api-access-22zlh",
+                                "readOnly": true,
+                                "recursiveReadOnly": "Disabled"
+                            }
+                        ]
+                    }
+                ],
+                "hostIP": "10.0.122.142",
+                "hostIPs": [
+                    {
+                        "ip": "10.0.122.142"
+                    }
+                ],
+                "observedGeneration": 1,
+                "phase": "Pending",
+                "qosClass": "BestEffort",
+                "startTime": "2026-12-07T09:08:36Z"
+            }
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}
+LAST SEEN   TYPE      REASON              OBJECT                                    MESSAGE
+60m         Normal    SuccessfulDelete    replicaset/qwen25-3b-holdcap-746c4f5556   Deleted pod: qwen25-3b-holdcap-746c4f5556-lzh44
+60m         Normal    Killing             pod/qwen25-3b-holdcap-746c4f5556-lzh44    Stopping container server
+60m         Normal    SuccessfulCreate    replicaset/qwen25-3b-holdcap-5f6d48d74b   Created pod: qwen25-3b-holdcap-5f6d48d74b-zqdj8
+60m         Normal    Scheduled           pod/qwen25-3b-holdcap-5f6d48d74b-zqdj8    Successfully assigned serve-a/qwen25-3b-holdcap-5f6d48d74b-zqdj8 to node-a.ap-northeast-2.compute.internal
+60m         Normal    Created             pod/qwen25-3b-holdcap-5f6d48d74b-zqdj8    Container created
+60m         Normal    Pulled              pod/qwen25-3b-holdcap-5f6d48d74b-zqdj8    Container image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967" already present on machine and can be accessed by the pod
+60m         Normal    Started             pod/qwen25-3b-holdcap-5f6d48d74b-zqdj8    Container started
+55m         Warning   Unhealthy           pod/qwen25-3b-holdcap-5f6d48d74b-zqdj8    Startup probe failed: Get "http://10.0.79.164:8000/health": dial tcp 10.0.79.164:8000: connect: connection refused
+42m         Normal    ScalingReplicaSet   deployment/qwen25-3b-holdcap              Scaled down replica set qwen25-3b-holdcap-5f6d48d74b from 1 to 0
+42m         Normal    Killing             pod/qwen25-3b-holdcap-5f6d48d74b-zqdj8    Stopping container server
+42m         Normal    SuccessfulDelete    replicaset/qwen25-3b-holdcap-5f6d48d74b   Deleted pod: qwen25-3b-holdcap-5f6d48d74b-zqdj8
+42m         Normal    ScalingReplicaSet   deployment/qwen25-3b-holdcap              Scaled up replica set qwen25-3b-holdcap-746c4f5556 from 0 to 1
+42m         Normal    Scheduled           pod/qwen25-3b-holdcap-746c4f5556-q74fr    Successfully assigned serve-a/qwen25-3b-holdcap-746c4f5556-q74fr to node-a.ap-northeast-2.compute.internal
+42m         Normal    SuccessfulCreate    replicaset/qwen25-3b-holdcap-746c4f5556   Created pod: qwen25-3b-holdcap-746c4f5556-q74fr
+42m         Normal    Pulled              pod/qwen25-3b-holdcap-746c4f5556-q74fr    Container image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967" already present on machine and can be accessed by the pod
+42m         Normal    Created             pod/qwen25-3b-holdcap-746c4f5556-q74fr    Container created
+42m         Normal    Started             pod/qwen25-3b-holdcap-746c4f5556-q74fr    Container started
+39m         Warning   Unhealthy           pod/qwen25-3b-holdcap-746c4f5556-q74fr    Startup probe failed: Get "http://10.0.69.179:8000/health": dial tcp 10.0.69.179:8000: connect: connection refused
+31m         Normal    Killing             pod/qwen25-3b-holdcap-746c4f5556-q74fr    Stopping container server
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-tsfzc" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-6dzrs" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-jsgk4" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-mhjkp" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-wjnzs" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-l8lg2" is forbidden: exceeded quota: gpuquota-study-standard-noisy, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-b5p4s" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Normal    SuccessfulCreate    replicaset/qwen25-3b-holdcap-746c4f5556   Created pod: qwen25-3b-holdcap-746c4f5556-2sbjg
+31m         Warning   FailedCreate        replicaset/qwen25-3b-holdcap-746c4f5556   Error creating: pods "qwen25-3b-holdcap-746c4f5556-5j72z" is forbidden: exceeded quota: gpuquota-study-standard-noisy, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+31m         Warning   Unhealthy           pod/qwen25-3b-holdcap-746c4f5556-q74fr    Readiness probe failed: Get "http://10.0.69.179:8000/health": dial tcp 10.0.69.179:8000: connect: connection refused
+31m         Normal    Scheduled           pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Successfully assigned serve-a/qwen25-3b-holdcap-746c4f5556-2sbjg to node-a.ap-northeast-2.compute.internal
+31m         Normal    Created             pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Container created
+31m         Normal    Pulled              pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Container image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967" already present on machine and can be accessed by the pod
+31m         Normal    Started             pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Container started
+21m         Warning   Unhealthy           pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Startup probe failed: Get "http://10.0.74.71:8000/health": dial tcp 10.0.74.71:8000: connect: connection refused
+11m         Normal    SuccessfulDelete    replicaset/qwen25-3b-holdcap-746c4f5556   Deleted pod: qwen25-3b-holdcap-746c4f5556-2sbjg
+11m         Normal    Killing             pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Stopping container server
+11m         Normal    ScalingReplicaSet   deployment/qwen25-3b-holdcap              Scaled down replica set qwen25-3b-holdcap-746c4f5556 from 1 to 0
+11m         Warning   Unhealthy           pod/qwen25-3b-holdcap-746c4f5556-2sbjg    Readiness probe failed: Get "http://10.0.74.71:8000/health": dial tcp 10.0.74.71:8000: connect: connection refused
+11m         Normal    Scheduled           pod/qwen25-3b-holdcap-5f6d48d74b-vtks5    Successfully assigned serve-a/qwen25-3b-holdcap-5f6d48d74b-vtks5 to node-a.ap-northeast-2.compute.internal
+11m         Normal    ScalingReplicaSet   deployment/qwen25-3b-holdcap              Scaled up replica set qwen25-3b-holdcap-5f6d48d74b from 0 to 1
+11m         Normal    SuccessfulCreate    replicaset/qwen25-3b-holdcap-5f6d48d74b   Created pod: qwen25-3b-holdcap-5f6d48d74b-vtks5
+11m         Normal    Pulled              pod/qwen25-3b-holdcap-5f6d48d74b-vtks5    Container image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967" already present on machine and can be accessed by the pod
+11m         Normal    Created             pod/qwen25-3b-holdcap-5f6d48d74b-vtks5    Container created
+11m         Normal    Started             pod/qwen25-3b-holdcap-5f6d48d74b-vtks5    Container started
+8m59s       Warning   Unhealthy           pod/qwen25-3b-holdcap-5f6d48d74b-vtks5    Startup probe failed: Get "http://10.0.74.139:8000/health": dial tcp 10.0.74.139:8000: connect: connection refused
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-nnk6h" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-c89kz" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-hxgtj" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-j4rpr" is forbidden: exceeded quota: gpuquota-study-premium-1, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-54h6b" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-tlqbc" is forbidden: exceeded quota: gpuquota-study-standard-noisy, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m51s       Normal    Killing             pod/qwen25-3b-holdcap-5f6d48d74b-vtks5    Stopping container server
+8m51s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-448gj" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m50s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-6jn9n" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m50s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-jh4tp" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+8m20s       Normal    Pulling             pod/qwen25-3b-holdcap-5f6d48d74b-wtz64    Pulling image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
+8m20s       Normal    SuccessfulCreate    replicaset/qwen25-3b-holdcap-5f6d48d74b   Created pod: qwen25-3b-holdcap-5f6d48d74b-wtz64
+8m20s       Normal    Scheduled           pod/qwen25-3b-holdcap-5f6d48d74b-wtz64    Successfully assigned serve-a/qwen25-3b-holdcap-5f6d48d74b-wtz64 to node-c.ap-northeast-2.compute.internal
+5m38s       Warning   FailedCreate        replicaset/qwen25-3b-holdcap-5f6d48d74b   (combined from similar events): Error creating: pods "qwen25-3b-holdcap-5f6d48d74b-2ckfh" is forbidden: exceeded quota: gpuquota-serve-a-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=1, limited: requests.nvidia.com/gpu=1
+3m46s       Normal    Pulled              pod/qwen25-3b-holdcap-5f6d48d74b-wtz64    Successfully pulled image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967" in 4m33.28s (4m33.28s including waiting). Image size: 9110698465 bytes.
+3m46s       Normal    Created             pod/qwen25-3b-holdcap-5f6d48d74b-wtz64    Container created
+3m42s       Normal    Started             pod/qwen25-3b-holdcap-5f6d48d74b-wtz64    Container started
+3m41s       Normal    Killing             pod/qwen25-3b-holdcap-5f6d48d74b-wtz64    Stopping container server
+3m41s       Normal    SuccessfulCreate    replicaset/qwen25-3b-holdcap-5f6d48d74b   Created pod: qwen25-3b-holdcap-5f6d48d74b-lxqmj
+3m41s       Normal    Scheduled           pod/qwen25-3b-holdcap-5f6d48d74b-lxqmj    Successfully assigned serve-a/qwen25-3b-holdcap-5f6d48d74b-lxqmj to node-b.ap-northeast-2.compute.internal
+3m40s       Normal    Pulling             pod/qwen25-3b-holdcap-5f6d48d74b-lxqmj    Pulling image "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"

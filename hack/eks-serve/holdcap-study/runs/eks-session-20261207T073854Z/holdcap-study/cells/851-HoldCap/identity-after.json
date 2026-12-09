@@ -1,0 +1,58 @@
+{
+ "argo": {
+  "cert-manager": "v1.21.1",
+  "gpu-platform-crds": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-device-plugin": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-gateway": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-kueue": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-nvidia-device-plugin": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-observability": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-operator": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-policy": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-root": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-samples": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-serving": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-storage": "c6f929aedece902af59720a721fc0fefe8096632",
+  "gpu-platform-training": "c6f929aedece902af59720a721fc0fefe8096632"
+ },
+ "node": "aws:///ap-northeast-2a/i-redacted1",
+ "pods": {
+  "gateway": {
+   "args": [
+    [
+     "/gateway"
+    ]
+   ],
+   "images": [
+    "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway@sha256:0b00a43cc8c855486eb7e66814df987c2c796bd357e8416e31181f1fce52fde5"
+   ],
+   "restarts": 0,
+   "uid": "bb08c0d4-d084-480f-a2cf-5da1a3f39581"
+  },
+  "gpu-platform-control-plane-controller-manager-5fc5856879-s5lsb": {
+   "args": [
+    [
+     "/manager",
+     "--leader-elect",
+     "--health-probe-bind-address=:8081",
+     "--webhook-cert-path=/tmp/k8s-webhook-server/serving-certs"
+    ]
+   ],
+   "images": [
+    "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-operator@sha256:d824a1bba5c2e06664982003b2aba923d63df973e31f25ae29751968950bb74b"
+   ],
+   "restarts": 0,
+   "uid": "174814b0-25a4-461d-8179-7564b2bd6f79"
+  },
+  "nvidia-device-plugin": {
+   "args": [
+    []
+   ],
+   "images": [
+    "nvcr.io/nvidia/k8s-device-plugin@sha256:ed39e22c8b71343fb996737741a99da88ce6c75dd83b5c520e0b3d8e8a884c47"
+   ],
+   "restarts": 0,
+   "uid": "245e6489-d7ba-4c95-87d3-ac0099639872"
+  }
+ }
+}

@@ -1,0 +1,19 @@
+verdict: observed on these traces
+  block 851 ok  1 premium TTFT p99 ratio: 418.9 / 1461.7 ms = 0.287
+  block 851 ok  2 contender completion: 1.0000
+  block 851 ok  3 contender p50 ratio and p95: p50 3986 against 3160 ms, p95 16781 ms
+  block 851 ok  4 refusals: 0
+  block 851 ok  5 premium content-event gap p99 ratio: 88904 / 91980 us = 0.967
+  block 851 ok  6 preemptions: 0
+  block 852 ok  1 premium TTFT p99 ratio: 449.3 / 1515.9 ms = 0.296
+  block 852 ok  2 contender completion: 1.0000
+  block 852 ok  3 contender p50 ratio and p95: p50 7065 against 5383 ms, p95 15610 ms
+  block 852 ok  4 refusals: 0
+  block 852 ok  5 premium content-event gap p99 ratio: 89600 / 93349 us = 0.960
+  block 852 ok  6 preemptions: 0
+  block 853 ok  1 premium TTFT p99 ratio: 474.2 / 1513.3 ms = 0.313
+  block 853 ok  2 contender completion: 1.0000
+  block 853 ok  3 contender p50 ratio and p95: p50 3993 against 3228 ms, p95 9606 ms
+  block 853 ok  4 refusals: 0
+  block 853 ok  5 premium content-event gap p99 ratio: 89524 / 91775 us = 0.975
+  block 853 ok  6 preemptions: 0

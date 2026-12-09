@@ -1,0 +1,55 @@
+2026-12-07T06:05:11.326Z  study holdcap-product-split-2026-12-07-r1, 1 repetition(s) of six cells, on gpu-platform; tooling at 2a30a65b17c89bfcbd69254fec9010dd14fe5cc1, dirty files 0
+2026-12-07T06:05:11.384Z  block 851 order: Off HoldCap 
+2026-12-07T06:05:11.390Z  block 852 order: HoldCap Off 
+2026-12-07T06:05:11.395Z  block 853 order: HoldCap Off 
+2026-12-07T06:05:11.409Z  building the harness
+2026-12-07T06:05:13.641Z  tenants
+gpuquotapolicy.platform.lkhun9311.github.io/study-premium-1 created
+gpuquotapolicy.platform.lkhun9311.github.io/study-standard-noisy created
+secret/gateway-api-keys patched
+2026-12-07T06:05:15.692Z  collector
+namespace/holdcap-study created
+pod/collector created
+pod/collector condition met
+2026-12-07T06:07:38.636Z  gateway gateway-756b6569c-dnxzj at 10.0.65.41; replay target http://gateway.gpu-platform-control-plane-system.svc:8080
+2026-12-07T06:07:40.538Z  == cell 1: repetition 1 of 1, 851-Off, to end by 06:32:40Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T06:19:10.416Z  cell 851-Off complete: 4019 rows, 65 samples
+2026-12-07T06:19:10.432Z  == cell 2: repetition 1 of 1, 851-HoldCap, to end by 06:44:10Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T06:31:34.976Z  cell 851-HoldCap complete: 4019 rows, 65 samples
+2026-12-07T06:31:34.996Z  == cell 3: repetition 1 of 1, 852-HoldCap, to end by 06:56:34Z
+pod "qwen25-3b-holdcap-746c4f5556-c74jb" deleted from serve-a namespace
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T06:43:00.992Z  cell 852-HoldCap complete: 4143 rows, 67 samples
+2026-12-07T06:43:00.116Z  == cell 4: repetition 1 of 1, 852-Off, to end by 07:08:00Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T06:55:12.940Z  cell 852-Off complete: 4143 rows, 65 samples
+2026-12-07T06:55:12.960Z  == cell 5: repetition 1 of 1, 853-HoldCap, to end by 07:20:12Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T07:07:12.824Z  cell 853-HoldCap complete: 4102 rows, 66 samples
+2026-12-07T07:07:12.842Z  == cell 6: repetition 1 of 1, 853-Off, to end by 07:32:12Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-07T07:18:25.447Z  cell 853-Off complete: 4102 rows, 64 samples
+2026-12-07T07:18:25.458Z  all 6 cells complete; scoring each repetition on its own
+verdict: inconclusive
+  block 852 invalid: Off premium loss 0.0161
+  block 852 invalid: an Off denominator is not finite and positive

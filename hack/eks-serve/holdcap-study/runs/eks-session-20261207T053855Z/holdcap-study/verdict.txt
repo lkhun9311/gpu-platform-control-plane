@@ -1,0 +1,3 @@
+verdict: inconclusive
+  block 852 invalid: Off premium loss 0.0161
+  block 852 invalid: an Off denominator is not finite and positive

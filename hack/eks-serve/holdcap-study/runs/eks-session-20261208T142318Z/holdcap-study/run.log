@@ -1,0 +1,63 @@
+2026-12-08T14:49:27.495Z  study holdcap-product-split-2026-12-07-r3, 1 repetition(s) of six cells, on gpu-platform; tooling at 2cdb537b84dd2540cf934f033b8c6b37bd10bc77, dirty files 0
+2026-12-08T14:49:27.560Z  block 851 order: Off HoldCap 
+2026-12-08T14:49:27.566Z  block 852 order: HoldCap Off 
+2026-12-08T14:49:27.571Z  block 853 order: HoldCap Off 
+2026-12-08T14:49:27.583Z  building the harness
+2026-12-08T14:49:30.555Z  tenants
+gpuquotapolicy.platform.lkhun9311.github.io/study-premium-1 created
+gpuquotapolicy.platform.lkhun9311.github.io/study-standard-noisy created
+secret/gateway-api-keys patched
+2026-12-08T14:49:32.605Z  collector
+namespace/holdcap-study created
+pod/collector created
+pod/collector condition met
+2026-12-08T14:52:08.750Z  gateway gateway-66d8cb698f-dztkx at 10.0.74.123; replay target http://gateway.gpu-platform-control-plane-system.svc:8080
+2026-12-08T14:52:10.812Z  == cell 1: repetition 1 of 1, 851-Off, to end by 15:17:10Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-08T14:55:08.348Z  cell 851-Off: engine qwen25-3b-holdcap-5f6d48d74b-vtppx ready on node-a.ap-northeast-2.compute.internal 177s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-08T15:02:59.533Z  cell 851-Off complete: 4019 rows, 62 samples
+2026-12-08T15:02:59.551Z  == cell 2: repetition 1 of 1, 851-HoldCap, to end by 15:27:59Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-08T15:05:48.884Z  cell 851-HoldCap: engine qwen25-3b-holdcap-746c4f5556-zp4vx ready on node-a.ap-northeast-2.compute.internal 169s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-08T15:13:41.421Z  cell 851-HoldCap complete: 4019 rows, 60 samples
+2026-12-08T15:13:41.444Z  == cell 3: repetition 1 of 1, 852-HoldCap, to end by 15:38:41Z
+pod "qwen25-3b-holdcap-746c4f5556-zp4vx" deleted from serve-a namespace
+2026-12-08T15:16:22.655Z  cell 852-HoldCap: engine qwen25-3b-holdcap-746c4f5556-c4bxt ready on node-a.ap-northeast-2.compute.internal 161s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-08T15:24:30.714Z  cell 852-HoldCap complete: 4143 rows, 66 samples
+2026-12-08T15:24:30.731Z  == cell 4: repetition 1 of 1, 852-Off, to end by 15:49:30Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-08T15:27:13.775Z  cell 852-Off: engine qwen25-3b-holdcap-5f6d48d74b-rxf4k ready on node-a.ap-northeast-2.compute.internal 163s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-08T15:35:09.587Z  cell 852-Off complete: 4143 rows, 64 samples
+2026-12-08T15:35:09.609Z  == cell 5: repetition 1 of 1, 853-HoldCap, to end by 16:00:09Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-08T15:37:48.585Z  cell 853-HoldCap: engine qwen25-3b-holdcap-746c4f5556-mhgd2 ready on node-a.ap-northeast-2.compute.internal 159s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-08T15:45:46.621Z  cell 853-HoldCap complete: 4102 rows, 65 samples
+2026-12-08T15:45:46.636Z  == cell 6: repetition 1 of 1, 853-Off, to end by 16:10:46Z
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap patched
+2026-12-08T15:48:18.243Z  cell 853-Off: engine qwen25-3b-holdcap-5f6d48d74b-8lhvz ready on node-a.ap-northeast-2.compute.internal 151s after the cell start (when the readiness poll first saw it)
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+tar: removing leading '/' from member names
+2026-12-08T15:56:14.405Z  cell 853-Off complete: 4102 rows, 66 samples
+2026-12-08T15:56:14.416Z  all 6 cells complete; scoring each repetition on its own
+verdict: inconclusive
+  block 851 HoldCap unscorable: cell 851-HoldCap: a 15.2 s gap between samples during the replay

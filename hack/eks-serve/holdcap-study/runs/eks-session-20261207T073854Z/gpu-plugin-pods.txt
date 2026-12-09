@@ -1,0 +1,2 @@
+NAMESPACE                           NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE                                            NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-system   nvidia-device-plugin-7dwsg   1/1     Running   0          13s   10.0.67.50   node-a.ap-northeast-2.compute.internal   <none>           <none>
