@@ -1,4 +1,4 @@
-# Triton against vLLM on one A10G each: 1.8% less output throughput, almost all of it per output token
+# Triton against vLLM on one A10G each: 1.8% less output throughput, almost all of it after the first token
 
 ## What was asked
 
@@ -9,7 +9,9 @@ This is the decision a platform makes when it chooses which server to put behind
 
 - **Where:** EKS in ap-northeast-2, two g5.2xlarge Spot instances (one A10G each), 2026-12-09, session `eks-session-20261209T033640Z` ([raw record](../../hack/prefix-route/2026-12-09-gpu-case-triton/README.md)).
 - **Engines:** `Qwen/Qwen2.5-3B-Instruct` on vLLM 0.31.0 (`vllm/vllm-openai`) and on Triton 26.10 (`nvcr.io/nvidia/tritonserver`, server 2.74.0, vLLM backend), both images pinned by digest in [`triton.sh`](../../hack/eks-serve/gpu-case/triton.sh).
-- **Load:** `vllm bench serve`, 200 requests per cell of 1,024 input and 128 output tokens (`ignore_eos`), at concurrency 1, 4 and 16.
+- **Load:** `vllm bench serve`, 200 requests per cell of 1,024 requested input and 128 output tokens (`ignore_eos`), at concurrency 1, 4 and 16.
+  The stock client sends `repetition_penalty`, which Triton's frontend refuses with HTTP 422, so [`bench-client-patch.py`](../../hack/eks-serve/gpu-case/bench-client-patch.py) drops that field from requests to Triton only.
+  Against Triton the client logged `/tokenize unavailable, skipping alignment` in all 18 cells, so the 1,024 input tokens are what the client asked for, not a check that Triton tokenized the same sequence as vLLM.
 - **Repetition:** two rounds of three sweeps, 36 cells in all.
   The rounds swap the engines' nodes, and the engine that runs first alternates sweep by sweep, so each engine ran first in three of the six sweeps.
 - **Sampling:** both servers decode greedily (temperature 0) with vLLM's own defaults (`generation_config=vllm`), not the model's `generation_config.json`.
@@ -25,9 +27,10 @@ The figures below are re-derived from the per-cell `round*-s*-*-c*.json` files, 
 | 4 | 197.11 | 193.47 | −1.85% | −1.97% to −1.71% | +3.14 ms (+3.00 to +3.29) | +0.36 ms |
 | 16 | 495.17 | 485.99 | −1.85% | −2.00% to −1.69% | +6.63 ms (+6.19 to +7.07) | +0.55 ms |
 
-- **The cost is per output token, not per request.**
+- **Most of the extra time comes after the first token.**
   vLLM's mean time per output token at concurrency 1 is 15.73 ms, so Triton's extra 0.29 ms is 1.8% of it, the same share as the throughput loss.
-  The few milliseconds of extra TTFT are small against the 128 decode steps of each request.
+  Over the 127 intervals after the first token that is about 37 ms of the roughly 39 ms Triton adds to each request; the extra TTFT is the rest.
+  Every response was 128 tokens long, so this run cannot tell a cost that grows with output length from a fixed cost paid while streaming.
 - **The order does not explain the gap.**
   With vLLM first, the TTFT difference was +2.63, +3.17 and +6.83 ms; with Triton first, +2.47, +3.12 and +6.43 ms (3 sweeps each, intervals in [`triton-table.txt`](../../hack/prefix-route/2026-12-09-gpu-case-triton/gpu-case/triton/triton-table.txt)).
 - **The tail moved with the mean:** TTFT p99, averaged over the six sweeps, was 132.5 against 134.9 ms, 315.4 against 322.8 ms and 1,871.1 against 1,893.3 ms.
@@ -39,7 +42,9 @@ The figures below are re-derived from the per-cell `round*-s*-*-c*.json` files, 
 Triton 26.10 bundles its own build of vLLM: its engine logs `v0.31.0+88641915.dev` ([`round1-triton.log:20`](../../hack/prefix-route/2026-12-09-gpu-case-triton/gpu-case/triton/round1-triton.log)), where the vLLM image logs `version 0.31.0`.
 At concurrency 1, 1,158 of 1,200 generated texts were identical.
 The 42 that differ are the same 7 prompts (indexes 8, 57, 82, 113, 160, 186 and 194) in every one of the six sweeps, and each engine gave the same text for every prompt in all six.
-So the difference is deterministic and belongs to the engines, not to sampling noise; the build difference is the likely cause, and this run does not isolate it.
+At concurrency 4 and 16, 9 and 8 prompts differ in every sweep, and they are not the same prompts as at concurrency 1, so how requests are batched changes which outputs diverge.
+The difference is deterministic, not sampling noise.
+The build difference is a possible cause; so is a different tokenization of the prompt, which the client could not check against Triton (above), and this run isolates neither.
 It also means the 1.8% is the cost of the whole Triton container, frontend, backend and build together, not of the Triton frontend alone.
 
 ## What changed since 2026-12-08
