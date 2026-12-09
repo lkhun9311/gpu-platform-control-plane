@@ -367,9 +367,12 @@ def run_trial(arm, a, out_dir):
             break
         if t >= trial["t_rb"] + cfg["max_after_rb_s"]:
             break
-    rb_th.join(cfg["max_after_rb_s"])
+    # The rollback gets what is left of its budget, not a fresh one, while traffic is still running.
+    rb_th.join(max(0.0, trial["t_rb"] + cfg["max_after_rb_s"] - now()))
     # A copy, for the same reason as the release's: a rollback still running may write into rb while it is saved.
     trial["rollback"] = dict(rb)
+    if rb_th.is_alive():
+        trial["unresolved"] = f"the rollback was still running {cfg['max_after_rb_s']} s after it was issued"
     return finish_trial(trial, arm, loop, sampler, lock, records, cfg, req_f, rdy_f, out_dir, t_sus)
 
 
@@ -382,9 +385,11 @@ def finish_trial(trial, arm, loop, sampler, lock, records, cfg, req_f, rdy_f, ou
     trial["sampler_exited"] = sampler.stop()
     trial["t_sus_driver"] = t_sus
     trial["requests_still_open"] = stuck
-    if t_sus is not None:
+    if trial["t_rb"] is not None:
         # The live check saw only the records delivered by then, and a finished response can wait behind a slow flush,
         # so the window is judged again on every record; a disagreement is recorded, not resolved here.
+        # That includes a live result of none, since a window that closed in the last timeout before the cap is only
+        # visible once the client has drained.
         with lock:
             final = detector.sustained_from(list(records), trial["t_rb"], cfg["window_s"],
                                             observed_until=trial["t_stop"])

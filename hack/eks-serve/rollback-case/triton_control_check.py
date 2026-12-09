@@ -104,11 +104,16 @@ def index(kserve):
     return status, body
 
 
-def ready_versions(kserve):
-    status, body = index(kserve)
-    if status != 200:
+def ready_in(status, body):
+    """The READY versions in one index answer, or None when that answer is not an index, so no READY set was seen."""
+    if status != 200 or not isinstance(body, list):
         return None
-    return sorted(str(b["version"]) for b in body if b.get("name") == MODEL and b.get("state") == "READY")
+    return sorted(str(b["version"]) for b in body
+                  if isinstance(b, dict) and b.get("name") == MODEL and b.get("state") == "READY")
+
+
+def ready_versions(kserve):
+    return ready_in(*index(kserve))
 
 
 def stage_revision(parent, model_src, revision, load_delay_s, chunk_delay_s):
@@ -160,6 +165,11 @@ def fold_generate_chunks(chunks):
     """Folds the parsed data lines of a KServe generate_stream into its text, versions and first error."""
     text, versions, error = "", [], None
     for c in chunks:
+        # A chunk that is not an object, or whose text is not a string, is a failed stream, not an exception that
+        # would end the whole check.
+        if not isinstance(c, dict) or not isinstance(c.get("text_output") or "", str):
+            error = error or f"malformed chunk: {str(c)[:200]}"
+            continue
         if "error" in c:
             error = error or str(c["error"])
             continue
@@ -199,7 +209,11 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
         resp = conn.getresponse()
         rec["status"] = resp.status
         if resp.status != 200:
-            rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"))
+            rec["outcome"] = "http_status"
+            try:
+                rec["error"] = resp.read(512).decode(errors="replace")
+            except (OSError, http.client.HTTPException) as e:
+                rec["error"] = f"body unread: {type(e).__name__}: {e}"
             return rec
         for line in openloop.sse_lines(resp, sock, deadline, wd):
             line = line.strip()
@@ -209,15 +223,17 @@ def kserve_stream(kserve, i=0, version=None, timeout_s=30.0, on_first=None):
                 rec["first_byte"] = time.time()
                 if on_first:
                     on_first()
-            chunks.append(json.loads(line[5:]))
+            # A line that does not parse is still a chunk that arrived, so it is kept for the fold to call malformed
+            # rather than raised and read as a connection that failed before any chunk.
+            try:
+                chunks.append(json.loads(line[5:]))
+            except ValueError:
+                chunks.append(line[5:].decode(errors="replace"))
         rec["outcome"] = "complete" if chunks else "empty_stream"
     except (TimeoutError, socket.timeout) as e:
         rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
     except (ConnectionError, http.client.HTTPException, OSError, ValueError) as e:
-        if wd and wd.expired():
-            rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
-        else:
-            rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
+        rec.update(outcome=openloop.failed_outcome(rec, len(chunks), wd), error=f"{type(e).__name__}: {e}")
     finally:
         if wd:
             wd.cancel()
@@ -296,6 +312,8 @@ def judge_g4(lstatus, ready, during, openai_after, kserve_after):
         return False, "triton", f"load answered {lstatus}"
     if not during or not openai_after or not kserve_after:
         return False, "no-measurement", "a request set the gate reads is empty"
+    if ready is None:
+        return False, "no-measurement", "the repository index returned no index, so the READY set was not observed"
     # A KServe request that failed in transport, or ended without a complete body, saw no routing decision.
     # Only a complete answer naming its version says where Triton sent it.
     if any(r["outcome"] != "complete" for r in kserve_after):
@@ -345,6 +363,8 @@ def judge_g5(ev, t_release, t_rollback, artefacts, rstatus, ready, kserve_after,
                                  + REINIT_COST)
     if rstatus is None:
         return False, "no-measurement", "the rollback load got no HTTP answer"
+    if ready is None:
+        return False, "no-measurement", "the repository index returned no index, so the READY set was not observed"
     if rstatus != 200 or ready != ["1"]:
         return False, "triton", f"rollback load answered {rstatus} and READY is {ready}"
     if not all(r["versions"] == ["1"] and r["answered_by"] == "good" for r in kserve_after):
@@ -395,7 +415,9 @@ def judge_g6(streams, expected, t_call, t_returned, timeout_s, overlap_s, rstatu
         return False, "no-measurement", f"{len(streams)} of {expected} streams returned"
     missed = [i for i, r in enumerate(streams)
               if r["versions"][:1] != ["2"] or r["first_byte"] is None or r["first_byte"] >= t_call
-              or r["first_byte"] + r["remaining_s"] < t_call + overlap_s]
+              or r["first_byte"] + r["remaining_s"] < t_call + overlap_s
+              # A stream that had already ended was not there for the unload to cut, whatever work it had left.
+              or r["end"] < t_call]
     if missed:
         return False, "no-measurement", (f"streams {missed} were not on version 2 with work left for {overlap_s} s "
                                          "past the rollback call")
@@ -444,6 +466,46 @@ def judge_g7(ev, trigger, ready_before, loads):
     return True, "triton", f"FINDING: {trigger} did not make Triton initialise the serving version again{tail}"
 
 
+def probe_g7(model_dir, trigger, rel, load, ready, read_events, settle_s=1.1):
+    """Runs one G7 probe, control load, probe file and load, removal and cleanup load; returns (judgement, evidence).
+
+    load, ready and read_events are the check's calls to Triton and the event log, passed in so a test can stand in
+    for them.
+    Triton's mtimes have the filesystem's resolution, so every change is made settle_s after the last load.
+    """
+    path = os.path.join(model_dir, rel)
+    # A file already there is not one this probe adds, and it is not the check's to overwrite or delete.
+    left_alone = (False, "no-measurement", f"{rel} existed before the probe, so it was left alone"), \
+        {"entry": rel, "preexisting": True}
+    if os.path.lexists(path):
+        return left_alone
+    ready_before = ready()
+    loads = {"control": load()}
+    time.sleep(settle_s)
+    try:
+        # Exclusive creation, so a file that appeared since the check above is refused rather than truncated.
+        f = open(path, "x")
+    except FileExistsError:
+        return left_alone
+    try:
+        with f:
+            f.write("probe\n")
+        loads["probe"] = load()
+        time.sleep(settle_s)
+    finally:
+        os.remove(path)
+    loads["cleanup"] = load()
+    ev = read_events()
+    t_c, t_p, t_u = (loads[k][0] for k in ("control", "probe", "cleanup"))
+    return judge_g7(ev, trigger, ready_before, loads), {
+        "entry": rel, "ready_before": ready_before, "load_status": {k: s for k, (_, s) in loads.items()},
+        "v1_initialize_pids": {
+            "before": [e["pid"] for e in inits(ev, 1, before=t_c)],
+            "control_load": [e["pid"] for e in inits(ev, 1, after=t_c, before=t_p)],
+            "probe_load": [e["pid"] for e in inits(ev, 1, after=t_p, before=t_u)],
+            "cleanup_load": [e["pid"] for e in inits(ev, 1, after=t_u)]}}
+
+
 def wait_event(path, version, name, after, timeout_s):
     deadline = time.time() + timeout_s
     while True:
@@ -481,9 +543,12 @@ def main(argv=None):
     report(results, "G1 explicit model control on the OpenAI frontend",
            status == 400 and "already loaded" in str(body), "triton", {"status": status, "body": body})
 
+    # The READY set is read from the answer the report prints, so a second index call that failed cannot fail the gate
+    # with evidence that shows it passing.
+    # An index request with no HTTP answer observed nothing of Triton.
     status, body = index(a.kserve)
-    report(results, "G2 repository API beside the OpenAI port",
-           status == 200 and ready_versions(a.kserve) == ["1"], "triton", {"status": status, "index": body})
+    report(results, "G2 repository API beside the OpenAI port", ready_in(status, body) == ["1"],
+           "no-measurement" if status is None else "triton", {"status": status, "index": body})
 
     rec = ask(a.openai)
     report(results, "G3 a Python-backend model streams through the OpenAI frontend",
@@ -578,30 +643,8 @@ def main(argv=None):
         status, _ = http_json("POST", f"{a.kserve}/v2/repository/models/{MODEL}/load", {}, timeout=600)
         return t_call, status
 
-    probes = []
-    for trigger, rel in G7_PROBES:
-        path = os.path.join(model_dir, rel)
-        ready_before = ready_versions(a.kserve)
-        loads = {"control": load()}
-        time.sleep(1.1)
-        try:
-            with open(path, "w") as f:
-                f.write("probe\n")
-            loads["probe"] = load()
-            time.sleep(1.1)
-        finally:
-            os.remove(path)
-        loads["cleanup"] = load()
-        ev = events(a.events)
-        t_c, t_p, t_u = (loads[k][0] for k in ("control", "probe", "cleanup"))
-        probes.append((judge_g7(ev, trigger, ready_before, loads),
-                       {"entry": rel, "ready_before": ready_before,
-                        "load_status": {k: s for k, (_, s) in loads.items()},
-                        "v1_initialize_pids": {
-                            "before": [e["pid"] for e in inits(ev, 1, before=t_c)],
-                            "control_load": [e["pid"] for e in inits(ev, 1, after=t_c, before=t_p)],
-                            "probe_load": [e["pid"] for e in inits(ev, 1, after=t_p, before=t_u)],
-                            "cleanup_load": [e["pid"] for e in inits(ev, 1, after=t_u)]}}))
+    probes = [probe_g7(model_dir, trigger, rel, load, lambda: ready_versions(a.kserve), lambda: events(a.events))
+              for trigger, rel in G7_PROBES]
     ok = all(p[0][0] for p in probes)
     label = "triton" if ok else "no-measurement"
     report(results, "G7 what re-initialises a serving version (recorded)", ok, label,

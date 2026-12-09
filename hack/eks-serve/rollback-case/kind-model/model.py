@@ -71,17 +71,31 @@ class TritonPythonModel:
 
     def execute(self, requests):
         for request in requests:
+            # The sender and the prompt are taken before execute returns, because the Python backend's guide hands a
+            # worker thread the request's data and its sender, and promises nothing about the request object after
+            # that return.
+            # Upstream's vLLM backend reads its request later, on its event loop, so this is the stricter of the two,
+            # and it changes nothing the rollback gates read.
+            sender = request.get_response_sender()
+            try:
+                prompt = pb_utils.get_input_tensor_by_name(request, "text_input").as_numpy().reshape(-1)[0]
+                if isinstance(prompt, bytes):
+                    prompt = prompt.decode()
+            except Exception as e:  # noqa: BLE001 - the error goes back to the client, as in _serve.
+                self._fail(sender, e)
+                continue
             with self.lock:
                 self.inflight += 1
-            threading.Thread(target=self._serve, args=(request,), daemon=True).start()
+            threading.Thread(target=self._serve, args=(sender, prompt), daemon=True).start()
         return None
 
-    def _serve(self, request):
-        sender = request.get_response_sender()
+    def _fail(self, sender, e):
+        self._event("error", error=str(e))
+        sender.send(pb_utils.InferenceResponse(error=pb_utils.TritonError(str(e))),
+                    flags=pb_utils.TRITONSERVER_RESPONSE_COMPLETE_FINAL)
+
+    def _serve(self, sender, prompt):
         try:
-            prompt = pb_utils.get_input_tensor_by_name(request, "text_input").as_numpy().reshape(-1)[0]
-            if isinstance(prompt, bytes):
-                prompt = prompt.decode()
             code = _code_of(prompt)
             answer = " " + (code if self.revision == "good" else _scramble(code))
             # The answer goes out in chunks of four characters with a delay between them, so a stream is in flight
@@ -97,9 +111,7 @@ class TritonPythonModel:
                 final = pb_utils.TRITONSERVER_RESPONSE_COMPLETE_FINAL if i == len(chunks) - 1 else 0
                 sender.send(pb_utils.InferenceResponse(output_tensors=[out]), flags=final)
         except Exception as e:  # noqa: BLE001 - the error goes back to the client, which is what a backend does.
-            self._event("error", error=str(e))
-            sender.send(pb_utils.InferenceResponse(error=pb_utils.TritonError(str(e))),
-                        flags=pb_utils.TRITONSERVER_RESPONSE_COMPLETE_FINAL)
+            self._fail(sender, e)
         finally:
             with self.lock:
                 self.inflight -= 1

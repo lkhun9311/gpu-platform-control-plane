@@ -12,7 +12,8 @@ This page reports a $0 check of that mechanism on a workstation CPU.
   No GPU, no Kubernetes and no cloud resource was used.
 - **Server:** `nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b`, Triton 2.74.0 (`identity.txt` lines 1 and 4), the image the [Triton against vLLM](../2026-12-09-triton-vs-vllm/README.md) comparison ran on a GPU.
   It was started with its OpenAI-compatible frontend, `--model-control-mode explicit` and the KServe frontends enabled ([`triton-control-check.sh`](../../hack/eks-serve/rollback-case/triton-control-check.sh)).
-- **Model:** a Python-backend stand-in ([`kind-model/model.py`](../../hack/eks-serve/rollback-case/kind-model/model.py)), **not vLLM**.
+- **Model:** a Python-backend stand-in ([`kind-model/model.py` at `268bd717`](https://github.com/lkhun9311/gpu-platform-control-plane/blob/268bd717/hack/eks-serve/rollback-case/kind-model/model.py), the commit this run used), **not vLLM**.
+  The stub on the branch has since been changed to read each prompt inside `execute`, which no answer of this run depends on.
   Version 1 copies the code each prompt asks for and version 2 answers a scrambled code, so every answer says which version produced it.
   Each version records its own `initialize` and `finalize`, with its process id, in [`model-events.jsonl`](../../hack/eks-serve/rollback-case/runs/20261209T144358Z/model-events.jsonl).
 - **Check:** [`triton_control_check.py`](../../hack/eks-serve/rollback-case/triton_control_check.py), at commit `268bd717`, gates G1 to G7.
@@ -85,6 +86,7 @@ Earlier runs of the same check gave wrong answers for reasons in the check itsel
   Its streams went through the OpenAI frontend, which sent them to version 1, and ended before the rollback; it now opens them on version 2 by name and waits for their first chunk.
   It then required each stream to stay open after the load returned, so an unload that cut the streams at once, or a load that waited for them, would have read as `[no-measurement]`.
   It now decides from the stub's remaining work, before reading the outcome, whether a stream was caught, and records each one as cut, drained before the load returned, or finished after it.
+  A stream that ended before the rollback call is never counted as caught.
 - **G7's second probe was not isolated.**
   Between its two probe loads it both removed the first probe's file and wrote the second's, so the second reload had two candidate causes.
   Each probe now sits between a control load and a cleanup load, and requires version 1 to be serving before it.

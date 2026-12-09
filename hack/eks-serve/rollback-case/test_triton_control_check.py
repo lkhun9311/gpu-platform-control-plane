@@ -6,6 +6,7 @@
 import json
 import os
 import shutil
+import struct
 import tempfile
 import threading
 import time
@@ -77,6 +78,11 @@ class FoldGenerateChunks(unittest.TestCase):
         _, versions, _ = t.fold_generate_chunks([{"model_version": "2"}, {"model_version": "1"}])
         self.assertEqual(versions, ["2", "1"])
 
+    def test_a_malformed_chunk_is_an_error_not_an_exception(self):
+        for chunk in (None, 7, {"model_version": "2", "text_output": 7}):
+            _, _, err = t.fold_generate_chunks([{"model_version": "2", "text_output": " A"}, chunk])
+            self.assertIn("malformed chunk", err, chunk)
+
     def test_error_chunk_is_reported(self):
         _, _, err = t.fold_generate_chunks([{"model_version": "2", "text_output": "x"}, {"error": "unloaded"}])
         self.assertEqual(err, "unloaded")
@@ -115,6 +121,10 @@ class JudgeG4(unittest.TestCase):
         for during in ([{"outcome": "reset_before_headers", "answered_by": "neither"}], [self.bad]):
             ok, label, _ = t.judge_g4(200, ["1", "2"], during, [self.good], self.core_v2)
             self.assertEqual((ok, label), (False, "openai-frontend"), during)
+
+    def test_an_unanswered_index_is_no_measurement_not_a_readiness_failure(self):
+        ok, label, _ = t.judge_g4(200, None, self.during, [self.bad], self.core_v2)
+        self.assertEqual((ok, label), (False, "no-measurement"))
 
     def test_both_routing_to_version_2_passes(self):
         ok, _, _ = t.judge_g4(200, ["1", "2"], self.during, [self.bad], self.core_v2)
@@ -181,6 +191,9 @@ class JudgeG5(unittest.TestCase):
         self.assertEqual(g5(rstatus=None, ready=None)[:2], (False, "no-measurement"))
         self.assertEqual(g5(rstatus=500)[:2], (False, "triton"))
 
+    def test_an_unanswered_index_after_the_rollback_is_no_measurement(self):
+        self.assertEqual(g5(ready=None)[:2], (False, "no-measurement"))
+
     def test_version_2_still_ready_fails(self):
         self.assertFalse(g5(ready=["1", "2"])[0])
 
@@ -229,6 +242,11 @@ class JudgeG6(unittest.TestCase):
     def test_streams_that_finished_after_the_load_returned_say_so(self):
         _, _, why = self.judge([stream(end=5.0)])
         self.assertIn("'finished_after_the_load_returned': 1", why)
+
+    def test_a_stream_that_ended_before_the_call_is_no_measurement(self):
+        # It disconnected after its first chunk, before any unload, so reading it as cut would blame the unload.
+        self.assertEqual(self.judge([stream(end=1.5, outcome="interrupted", answered="neither")])[:2],
+                         (False, "no-measurement"))
 
     def test_streams_with_no_chunk_before_the_call_are_no_measurement(self):
         self.assertEqual(self.judge([stream(first=2.5)])[:2], (False, "no-measurement"))
@@ -298,6 +316,140 @@ class JudgeG7(unittest.TestCase):
             self.assertEqual(g7(loads=loads)[:2], (False, "no-measurement"), k)
 
 
+class ProbeG7(unittest.TestCase):
+    def test_a_probe_file_already_there_is_neither_overwritten_nor_deleted(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "1"))
+        path = os.path.join(d, t.G7_PROBES[0][1])
+        with open(path, "w") as f:
+            f.write("an operator's swap file\n")
+        loads = []
+        (ok, label, why), ev = t.probe_g7(d, *t.G7_PROBES[0], lambda: loads.append(1) or (0, 200),
+                                          lambda: ["1"], lambda: CLEAN, settle_s=0)
+        self.assertEqual((ok, label, loads), (False, "no-measurement", []))
+        with open(path) as f:
+            self.assertEqual(f.read(), "an operator's swap file\n")
+
+    def test_a_probe_file_that_appears_after_the_first_look_is_left_alone(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "1"))
+        path = os.path.join(d, t.G7_PROBES[1][1])
+
+        def ready():
+            # Another writer creates the file between the existence check and the probe's own write.
+            with open(path, "w") as f:
+                f.write("someone else's\n")
+            return ["1"]
+        (ok, label, _), _ = t.probe_g7(d, *t.G7_PROBES[1], lambda: (0, 200), ready, lambda: CLEAN, settle_s=0)
+        self.assertEqual((ok, label), (False, "no-measurement"))
+        with open(path) as f:
+            self.assertEqual(f.read(), "someone else's\n")
+
+    def test_a_probe_it_created_is_removed_and_judged(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "1"))
+        clock = iter([30, 32, 34])
+        (ok, _, _), ev = t.probe_g7(d, *t.G7_PROBES[1], lambda: (next(clock), 200), lambda: ["1"],
+                                    lambda: CLEAN, settle_s=0)
+        self.assertTrue(ok)
+        self.assertFalse(os.path.exists(os.path.join(d, t.G7_PROBES[1][1])))
+
+
+class ReadyIn(unittest.TestCase):
+    def test_only_an_index_answer_is_a_ready_set(self):
+        self.assertEqual(t.ready_in(200, [{"name": t.MODEL, "version": 1, "state": "READY"}]), ["1"])
+        self.assertEqual(t.ready_in(200, []), [])
+        for status, body in ((None, "URLError: refused"), (500, "boom"), (200, "not an index"), (200, None)):
+            self.assertIsNone(t.ready_in(status, body), (status, body))
+
+
+class StubModel(unittest.TestCase):
+    """Runs kind-model/model.py against stand-ins for the Python backend, whose request dies when execute returns."""
+
+    def setUp(self):
+        import importlib.util
+        import sys
+        import types
+
+        class Arr(list):
+            def reshape(self, _):
+                return self
+
+        class Tensor:
+            def __init__(self, name, arr):
+                self.name, self.arr = name, arr
+
+            def as_numpy(self):
+                return Arr(self.arr)
+
+        class Response:
+            def __init__(self, output_tensors=None, error=None):
+                self.output_tensors, self.error = output_tensors, error
+
+        def get_input(request, name):
+            if not request.alive:
+                raise RuntimeError("the request was released when execute returned")
+            return Tensor(name, [request.prompt.encode()])
+
+        pb = types.SimpleNamespace(Tensor=Tensor, InferenceResponse=Response, TritonError=str,
+                                   TRITONSERVER_RESPONSE_COMPLETE_FINAL=1, get_input_tensor_by_name=get_input)
+        np = types.SimpleNamespace(array=lambda x, dtype=None: list(x), object_=object)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "1"))
+        with open(os.path.join(d, "1", "revision.json"), "w") as f:
+            json.dump({"revision": "good", "chunk_delay_s": 0}, f)
+        src = os.path.join(os.path.dirname(os.path.abspath(t.__file__)), "kind-model", "model.py")
+        with unittest.mock.patch.dict(sys.modules, {"numpy": np, "triton_python_backend_utils": pb}), \
+                unittest.mock.patch.dict(os.environ, {"ROLLBACK_EVENTS_FILE": os.path.join(d, "ev", "e.jsonl")}):
+            spec = importlib.util.spec_from_file_location("rollback_stub_model", src)
+            self.mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.mod)
+        self.model = self.mod.TritonPythonModel()
+        self.model.initialize({"model_version": "1", "model_repository": d})
+
+    def test_the_prompt_is_read_before_execute_returns(self):
+        prompt, code = t.canary.prompts()[0]
+        sent = []
+
+        class Sender:
+            def send(self, response=None, flags=0):
+                sent.append((response, flags))
+
+            def is_cancelled(self):
+                return False
+
+        class Request:
+            alive = True
+
+            def get_response_sender(self):
+                return Sender()
+
+        req = Request()
+        req.prompt = prompt
+        started = []
+
+        class Deferred:
+            # The worker starts only after execute has returned and the request is gone, the order a busy host allows.
+            def __init__(self, target, args, daemon):
+                self.run = lambda: target(*args)
+
+            def start(self):
+                started.append(self)
+
+        with unittest.mock.patch.object(self.mod.threading, "Thread", Deferred):
+            self.model.execute([req])
+        req.alive = False
+        for th in started:
+            th.run()
+        errors = [r.error for r, _ in sent if r is not None and r.error]
+        text = "".join(r.output_tensors[0].arr[0].decode() for r, _ in sent if r is not None and not r.error)
+        self.assertEqual((errors, text, sent[-1][1]), ([], " " + code, 1))
+
+
 class Server:
     """A local HTTP server whose POST handler is the test's, for the client paths no fixture of Triton reaches."""
 
@@ -333,6 +485,39 @@ class KserveStream(unittest.TestCase):
             rec = t.kserve_stream("http://triton.invalid:8000", timeout_s=0.5)
         self.assertLess(time.monotonic() - t0, 2)
         self.assertEqual(rec["outcome"], "timeout_no_first_byte")
+
+    def test_a_null_chunk_ends_the_stream_as_interrupted_not_the_check(self):
+        def h(self):
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b'data: {"model_version": "2", "text_output": " A"}\n\ndata: null\n\n')
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual((rec["outcome"], rec["answered_by"]), ("interrupted", "neither"))
+
+    def test_an_error_status_survives_a_body_that_is_reset(self):
+        def h(self):
+            self.send_response(503)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.flush()
+            time.sleep(0.3)
+            # A zero linger closes with a reset, which is what makes the body read raise rather than end.
+            self.connection.setsockopt(t.socket.SOL_SOCKET, t.socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.connection.close()
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual((rec["status"], rec["outcome"]), (503, "http_status"))
+        self.assertIn("body unread", rec["error"])
+
+    def test_an_unparsable_first_chunk_is_a_malformed_stream_not_a_reset(self):
+        def h(self):
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"data: {not json\n\n")
+        rec = t.kserve_stream(self.serve(h), timeout_s=5)
+        self.assertEqual(rec["outcome"], "interrupted")
+        self.assertIn("malformed chunk", rec["error"])
 
     def test_a_close_delimited_stream_is_read(self):
         prompt, code = t.canary.prompts()[0]

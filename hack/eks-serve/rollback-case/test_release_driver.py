@@ -134,6 +134,23 @@ class SamplerStop(unittest.TestCase):
         self.assertEqual((sampler.count, out.getvalue()), (count, written))
 
 
+class SlowRollbackArm(SlowReleaseArm):
+    def rollback(self):
+        self.rollback_called = time.time()
+        time.sleep(8.0)
+        return {"status": 200}
+
+
+class RollbackBudget(RollbackTime):
+    def test_a_rollback_gets_what_is_left_of_its_budget_not_a_second_one(self):
+        arm, trial = self.trial(arm=SlowRollbackArm(0.5), max_after_rb_s=2.0)
+        self.assertIn("rollback was still running", trial["unresolved"])
+        self.assertNotIn("ack", trial["rollback"])
+        # The observation loop wakes once a second, so it stops between 2 and 3 s after t_rb; a second budget would
+        # hold the traffic running to at least 4 s.
+        self.assertLess(trial["t_stop"] - trial["t_rb"], 3.5)
+
+
 class SustainedRecheck(unittest.TestCase):
     def test_a_window_judged_before_a_late_record_arrived_is_flagged(self):
         # The driver saw the correct requests at 1 and 70 and declared recovery from 1; the wrong answer sent at 2 was
@@ -159,6 +176,30 @@ class SustainedRecheck(unittest.TestCase):
         release_driver.finish_trial(trial, SlowReleaseArm(0), Loop(), Sampler(), threading.Lock(), records, cfg,
                                     io.StringIO(), io.StringIO(), out, 1.0)
         self.assertEqual((trial["t_sus_driver"], trial["t_sus_all_records"]), (1.0, 70.0))
+        self.assertTrue(trial["t_sus_disagrees"])
+
+    def test_a_censored_live_result_is_rechecked_too(self):
+        records = [dict(sent=1.0, correct=True), dict(sent=70.0, correct=True)]
+
+        class Loop:
+            lock, count = threading.Lock(), 2
+
+            def stop(self):
+                return 0
+
+        class Sampler:
+            count = 0
+
+            def stop(self):
+                return True
+
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        trial = {"t_rel": 0.0, "t_rb": 0.5, "events": []}
+        cfg = dict(release_driver.REGISTERED, window_s=60.0)
+        release_driver.finish_trial(trial, SlowReleaseArm(0), Loop(), Sampler(), threading.Lock(), records, cfg,
+                                    io.StringIO(), io.StringIO(), out, None)
+        self.assertEqual((trial["t_sus_driver"], trial["t_sus_all_records"]), (None, 1.0))
         self.assertTrue(trial["t_sus_disagrees"])
 
 

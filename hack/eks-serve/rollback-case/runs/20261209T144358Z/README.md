@@ -6,7 +6,7 @@ No GPU, no vLLM engine and no cloud resource was used.
 ## What ran
 
 - Image: `nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b`, which reports Triton 2.74.0 ([`identity.txt`](identity.txt) lines 1 and 4).
-- Model: `qwen`, a Python-backend stand-in ([`kind-model/model.py`](../../kind-model/model.py)), not the vLLM backend.
+- Model: `qwen`, a Python-backend stand-in ([`kind-model/model.py` at `268bd717`](https://github.com/lkhun9311/gpu-platform-control-plane/blob/268bd717/hack/eks-serve/rollback-case/kind-model/model.py)), not the vLLM backend.
   Version 1 answers each prompt's code and version 2 a scrambled code, so a response says which revision produced it.
 - Harness: commit `268bd717` on `feat/triton-rollback-study`, run from a clean working tree.
 - Command: `CPUSET=16-31 hack/eks-serve/rollback-case/triton-control-check.sh <evidence directory>`.

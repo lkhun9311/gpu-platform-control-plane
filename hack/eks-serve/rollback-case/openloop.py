@@ -15,7 +15,10 @@ Every request ends in exactly one outcome, the causes E2 counts:
   timeout_no_first_byte the total timeout passed before the first data chunk;
   interrupted           at least one data chunk, then the stream ended without [DONE];
   timeout_mid_stream    at least one data chunk, then the total timeout passed;
-  empty_stream          HTTP 200 and the stream ended with no data chunk and no [DONE].
+  empty_stream          HTTP 200 and the stream ended with no data chunk and no [DONE];
+  reset_before_first_chunk  HTTP 200, then the connection closed, reset or broke framing before any data chunk;
+  stream_error          HTTP 200, then an error event or a chunk that is not a completion event; never graded.
+An API error is not a wrong answer, so only a complete stream is ever graded and fed to the detector.
 "correct" is true only for a complete stream whose text holds the prompt's code (canary.is_correct).
 """
 
@@ -158,6 +161,19 @@ def chunk_text(event):
     return "".join(texts)
 
 
+def failed_outcome(rec, chunks, watchdog):
+    """The outcome of a request whose connection failed, by how far its response had got.
+
+    A failure after the status line is not one before it, so a reset between HTTP 200 and the first chunk keeps the
+    status it already has rather than reading as a refusal to answer.
+    """
+    if watchdog and watchdog.expired():
+        return "timeout_mid_stream" if chunks else "timeout_no_first_byte"
+    if chunks:
+        return "interrupted"
+    return "reset_before_first_chunk" if rec["status"] is not None else "reset_before_headers"
+
+
 def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_TOKENS,
                       timeout_s: float = TIMEOUT_S) -> dict:
     """Sends one streamed completion and returns what happened, with wall-clock times."""
@@ -193,14 +209,19 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
         except (TimeoutError, socket.timeout) as e:
             rec.update(outcome="timeout_no_first_byte", error=str(e))
             return rec
-        except (http.client.RemoteDisconnected, ConnectionError, http.client.BadStatusLine) as e:
-            outcome = "timeout_no_first_byte" if wd.expired() else "reset_before_headers"
-            rec.update(outcome=outcome, error=f"{type(e).__name__}: {e}")
+        except (ConnectionError, http.client.HTTPException) as e:
+            # Every HTTPException, a header line too long among them, is the response failing before its status.
+            rec.update(outcome=failed_outcome(rec, 0, wd), error=f"{type(e).__name__}: {e}")
             return rec
         rec["status"] = resp.status
         rec["served_by"] = resp.getheader("X-Served-By")
         if resp.status != 200:
-            rec.update(outcome="http_status", error=resp.read(512).decode(errors="replace"), end=time.time())
+            # The status is the outcome as soon as it arrives; the body is only a diagnostic, read if it comes.
+            rec.update(outcome="http_status", end=time.time())
+            try:
+                rec["error"] = resp.read(512).decode(errors="replace")
+            except (OSError, http.client.HTTPException) as e:
+                rec["error"] = f"body unread: {type(e).__name__}: {e}"
             return rec
         for line in sse_lines(resp, sock, deadline, wd):
             line = line.strip()
@@ -214,11 +235,20 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
                 break
             chunks += 1
             try:
-                rec["text"] += chunk_text(json.loads(data))
+                event = json.loads(data)
+                # A server reports a failure after HTTP 200 either under an error key or as a bare error object, and
+                # neither carries choices, so an object without choices is an error, never an empty piece of text.
+                if isinstance(event, dict) and ("error" in event or "choices" not in event):
+                    rec["error"] = "error event: " + str(event.get("error", event))[:300]
+                else:
+                    rec["text"] += chunk_text(event)
             except ValueError:
                 rec["error"] = "unparsable chunk"
         rec["end"] = time.time()
-        if rec["done"]:
+        if rec["error"]:
+            # A stream that carried an error or a malformed chunk did not answer, whatever end marker followed.
+            rec["outcome"] = "stream_error"
+        elif rec["done"]:
             rec["outcome"] = "complete"
         elif chunks:
             rec["outcome"] = "interrupted"
@@ -228,11 +258,8 @@ def stream_completion(url: str, model: str, prompt: str, max_tokens: int = MAX_T
     except (TimeoutError, socket.timeout) as e:
         rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
         return rec
-    except (ConnectionError, http.client.IncompleteRead, OSError) as e:
-        if wd and wd.expired():
-            rec.update(outcome="timeout_mid_stream" if chunks else "timeout_no_first_byte", error=str(e))
-        else:
-            rec.update(outcome="interrupted" if chunks else "reset_before_headers", error=f"{type(e).__name__}: {e}")
+    except (OSError, http.client.HTTPException) as e:
+        rec.update(outcome=failed_outcome(rec, chunks, wd), error=f"{type(e).__name__}: {e}")
         return rec
     finally:
         if wd:
@@ -248,6 +275,9 @@ def schedule(rate: float, seed: int, seconds: float) -> list[float]:
     # list grows until memory runs out.
     if not (isinstance(rate, (int, float)) and math.isfinite(rate) and rate > 0):
         raise ValueError(f"rate must be a positive finite number, got {rate!r}")
+    # An infinite or NaN horizon is never reached either, so the list would grow the same way.
+    if not (isinstance(seconds, (int, float)) and math.isfinite(seconds) and seconds >= 0):
+        raise ValueError(f"seconds must be a finite number at least 0, got {seconds!r}")
     rng = random.Random(seed)
     out, t = [], 0.0
     while True:

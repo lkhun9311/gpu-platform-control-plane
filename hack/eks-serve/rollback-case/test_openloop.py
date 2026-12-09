@@ -8,6 +8,7 @@ import json
 import math
 import os
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -149,7 +150,67 @@ class Framing(unittest.TestCase):
             loop = openloop.OpenLoop(self.serve(body), "m", 1.0, 1, out, timeout_s=5)
             loop._one(0, 0.0)
             rec = json.loads(out.getvalue())
-            self.assertEqual((loop.count, rec["error"], rec["correct"]), (1, "unparsable chunk", False), event)
+            self.assertEqual((loop.count, rec["error"], rec["outcome"]), (1, "unparsable chunk", "stream_error"),
+                             event)
+
+    def test_an_error_event_is_not_a_wrong_answer(self):
+        # HTTP 200, an error object, then [DONE]: once a complete, incorrect answer that the detector counted.
+        def body(h):
+            payload = b'data: {"error": {"message": "engine died"}}\n\ndata: [DONE]\n\n'
+            h.send_response(200)
+            h.send_header("Content-Length", str(len(payload)))
+            h.end_headers()
+            h.wfile.write(payload)
+        rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
+        self.assertEqual(rec["outcome"], "stream_error")
+        self.assertIn("engine died", rec["error"])
+        self.assertFalse(detector.Detector(1).feed(dict(rec, id=0, correct=False)))
+
+    def test_a_bare_error_object_is_not_a_wrong_answer(self):
+        # Not wrapped in an error key, and with no choices, which chunk_text would read as empty text.
+        def body(h):
+            payload = b'data: {"object": "error", "message": "engine died"}\n\ndata: [DONE]\n\n'
+            h.send_response(200)
+            h.send_header("Content-Length", str(len(payload)))
+            h.end_headers()
+            h.wfile.write(payload)
+        rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
+        self.assertEqual(rec["outcome"], "stream_error")
+        self.assertIn("engine died", rec["error"])
+
+    def test_a_header_line_too_long_is_recorded_not_lost(self):
+        def body(h):
+            h.wfile.write(b"HTTP/1.1 200 OK\r\nX-Long: " + b"x" * 70000 + b"\r\n\r\n")
+        out = io.StringIO()
+        loop = openloop.OpenLoop(self.serve(body), "m", 1.0, 1, out, timeout_s=5)
+        loop._one(0, 0.0)
+        self.assertEqual((loop.count, json.loads(out.getvalue())["outcome"]), (1, "reset_before_headers"))
+
+    def test_a_reset_after_the_status_keeps_its_phase(self):
+        def body(h):
+            h.send_response(200)
+            h.send_header("Transfer-Encoding", "chunked")
+            h.end_headers()
+            h.wfile.write(b"5\r\nda")
+            h.wfile.flush()
+            h.connection.shutdown(openloop.socket.SHUT_RDWR)
+        rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
+        self.assertEqual((rec["status"], rec["outcome"]), (200, "reset_before_first_chunk"))
+
+    def test_an_error_status_survives_a_body_that_is_reset(self):
+        def body(h):
+            h.send_response(503)
+            h.send_header("Content-Length", "100")
+            h.end_headers()
+            h.wfile.flush()
+            time.sleep(0.3)
+            # A zero linger closes with a reset, which is what makes the body read raise rather than end.
+            h.connection.setsockopt(openloop.socket.SOL_SOCKET, openloop.socket.SO_LINGER,
+                                    struct.pack("ii", 1, 0))
+            h.connection.close()
+        rec = openloop.stream_completion(self.serve(body), "m", "p", timeout_s=5)
+        self.assertEqual((rec["status"], rec["outcome"]), (503, "http_status"))
+        self.assertIn("body unread", rec["error"])
 
 
 class ConnectDeadline(unittest.TestCase):
@@ -218,6 +279,11 @@ class Schedule(unittest.TestCase):
         for rate in (0, 0.0, -1.0, math.nan, math.inf, -math.inf):
             with self.assertRaises(ValueError, msg=rate):
                 openloop.schedule(rate, 1, 10.0)
+
+    def test_a_horizon_that_is_never_reached_is_refused(self):
+        for seconds in (math.inf, math.nan, -1.0):
+            with self.assertRaises(ValueError, msg=seconds):
+                openloop.schedule(2.0, 1, seconds)
 
     def test_a_positive_rate_schedules(self):
         offsets = openloop.schedule(2.0, 1, 10.0)
@@ -337,6 +403,11 @@ class CompletionOrder(unittest.TestCase):
             th.join()
         self.assertEqual(seen, list(range(8)))
         self.assertEqual([json.loads(line)["seq"] for line in out.getvalue().splitlines()], list(range(8)))
+
+    def test_requests_sent_at_one_instant_share_one_window(self):
+        # The bad request sorts first; judged from the good one, the window would have dropped it.
+        recs = [dict(sent=1.0, correct=False), dict(sent=1.0, correct=True), dict(sent=100.0, correct=True)]
+        self.assertEqual(detector.sustained_from(recs, 0.0, 10.0, observed_until=200.0), 100.0)
 
     def test_replay_follows_seq_over_end_times(self):
         # Two incorrect answers fire a k=2 detector only if no correct one comes between them.

@@ -72,6 +72,10 @@ def sustained_from(records: list[dict], after: float, window_s: float = SUSTAIN_
     j = 0
     for i, r in enumerate(rs):
         t = r["sent"]
+        # Requests sent at the same instant open the same window, which is judged once from the first of them, so
+        # the order tied records sort in cannot drop a bad one from it.
+        if i and rs[i - 1]["sent"] == t:
+            continue
         if t + window_s > observed_until:
             return None
         j = max(j, i)
