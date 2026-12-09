@@ -240,3 +240,45 @@ Run on two g5.2xlarge Spot instances from `dev` at `2cdb537b`; evidence and the 
 - Both engines completed 200 of 200 requests in all twelve cells, with equal token totals.
 - Triton's median TTFT was 1.1% to 2.1% above vLLM's, and its output throughput 0.8% to 1.0% below, in both rounds.
 - The client was patched on the cluster to leave `repetition_penalty` out of Triton's requests, and the two engines did not sample alike; both are described there.
+
+## 11. 2026-12-09: three sweeps a round, registered before purchase
+
+The owner approved one more Triton-only session on 2026-12-09, with a new ceiling of **$15** for it alone.
+Section 10's result is one sweep per round with vLLM always first and the two engines sampling differently, so it gives no interval and cannot separate the gap from the order or the sampling.
+
+**What the committed rows already give, at $0.** From the twelve result files of section 10, Triton's mean TTFT less vLLM's, with a Welch 95% interval over each cell's 200 requests (`mean_ttft_ms` and `std_ttft_ms`):
+
+| concurrency | round 1 | round 2 |
+|---|---|---|
+| 1 | +2.08 ms, +1.86 to +2.29 | +2.12 ms, +1.89 to +2.36 |
+| 4 | +2.26 ms, -6.07 to +10.59 | +2.59 ms, -5.71 to +10.89 |
+| 16 | +5.68 ms, -52.56 to +63.92 | +6.10 ms, -52.41 to +64.62 |
+
+At concurrency 1 the requests run one at a time, so they are close to independent, and the interval excludes zero in both rounds.
+At 4 and 16 requests queue behind each other, so the interval treats dependent requests as independent and is at best indicative; neither excludes zero.
+These are within-run intervals, and none of them speaks to order or sampling.
+
+**What changes in the apparatus.**
+- `TRITON_SWEEPS=3`: each round runs every engine at every concurrency three times, so each concurrency has six paired sweeps.
+- The engine measured first alternates from sweep to sweep across both rounds, three sweeps each way.
+- Both servers decode greedily with vLLM's own defaults: `--generation-config=vllm` for vLLM, `"generation_config": "vllm"` in Triton's `model.json`, and `--temperature 0` from the client to both.
+  On 2026-12-08 vLLM took `repetition_penalty` 1.05, `temperature` 0.7, `top_k` 20 and `top_p` 0.8 from the model, and what Triton used was not recorded.
+- `--save-detailed` keeps each request's generated text, so sampling parity is shown, not assumed.
+- Everything else is section 9's: `GPUCASE_PHASES=triton`, `/v1/completions`, the same images, engine settings, prompts, seed and concurrencies, the node swap between rounds.
+
+**What is reported, with no pass bar.** For each concurrency, Triton's mean TTFT less vLLM's in each of the six sweeps, their mean and a 95% t interval over the six (five degrees of freedom), the same split three and three by which engine ran first, and, at concurrency 1, how many of the 1,200 generated texts the two servers returned identical.
+The per-cell table stays as before.
+`score_triton.py <dir> 3` prints both; with one sweep it prints section 10's table byte for byte.
+
+**What would void it.** A cell short of 200 completions, or with output tokens other than 200 × 128, as before.
+Triton's frontend refusing `temperature` would stop the first Triton cell; that field is part of the OpenAI completions request the frontend implements, but no run has sent it yet.
+
+**Instance type.** g5.2xlarge, as section 10, so that this run repeats its condition; the result is again not comparable in absolute terms with the g5.xlarge phases.
+
+**Cost.** The session now counts only its selected phases in its GPU budget, so Triton alone with three sweeps holds the cards for at most 12,000 s, not the full case's 21,000 s.
+Expected, from section 10's session (1.72 h) plus about 1.5 h of further sweeps: two cards for about 2.6 h at about $0.72 ($3.8), the cluster for about 3.7 h at $0.364 ($1.3), and NAT for both images and the model on both nodes, about $3.8; about **$9**.
+Worst: two cards for 3.33 h at the $0.80 gate ($5.3), the cluster for about 4.4 h ($1.6), and NAT as above; about **$10.7**, within the $15 ceiling.
+
+**Before any money:** the kind rehearsal (`rehearse-triton-kind.sh` with `TRITON_SWEEPS=3`) completing all six sweeps and the score, and `check-triton-phase.sh`, `check-triton-score.sh` and `check-train-session-refusals.sh` passing.
+
+Launch: `SESSION_CONFIRM=yes AWS_PROFILE=gpu-lab STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS=3 GPUCASE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=260 hack/eks-gitops-session.sh`, with the Spot gate at $0.80 as before.
