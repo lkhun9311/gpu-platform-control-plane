@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+#
+# Runs hack/mig-probe/probe.sh against a stub aws, without credentials, a card or money.
+#
+#   bash hack/test/check-mig-probe-session.sh
+#
+# What it pins, because each is a way the probe could buy the wrong thing, keep what must not be committed, or report
+# an answer it does not have:
+# - every pre-purchase refusal stops before run-instances: no confirmation, another profile, another region, another
+#   account, credentials in the environment, a shell that is not detached, a caller's instance type, a price over the
+#   ceiling everywhere, an AMI that is not the EKS NVIDIA one, a sweeper not running, credentials that expire too soon,
+#   an earlier probe still live, and an output directory that exists;
+# - the launch is the preferred candidate at the $3.50 MaxPrice, in a security group of its own, with the sweeper's
+#   deadline tag; 2a is tried only when it passes the gate, and only after a capacity answer or a price refusal in 2b;
+# - the verdict comes from the uploaded evidence, or from the console when no upload came, or is INCONCLUSIVE;
+# - the teardown is confirmed by a direct describe-instances query, and an instance still running fails the probe;
+# - no file the probe keeps holds the account id or an IPv4 address.
+#
+# The probe runs from a throwaway commit holding only its own scripts and spot-run.sh, because it refuses scripts that
+# differ from a commit.
+# Every check is `condition && ok || bad`, and ok only echoes, so bad runs exactly when the condition fails.
+# shellcheck disable=SC2015
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+
+fails=0
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/repo/hack/lib" "$work/repo/hack/mig-probe"
+cp hack/lib/spot-run.sh "$work/repo/hack/lib/"
+cp hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh "$work/repo/hack/mig-probe/"
+(cd "$work/repo" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm test) || { echo "could not commit the copy"; exit 1; }
+REPO="$work/repo"
+# The lab account is the library's constant; the probe must keep it out of its files, so the checks search for it.
+LAB=$(sed -n 's/^SPOT_LAB_ACCOUNT=//p' hack/lib/spot-run.sh)
+
+mkdir -p "$work/bin"
+# Rules are a glob over the arguments, answer files taken in turn on repeated calls, and an exit code.
+# An answer file ending in .err is written to stderr, which is where the CLI puts a refusal.
+cat >"$work/bin/aws" <<'EOF'
+#!/usr/bin/env python3
+import fnmatch, os, shutil, sys
+stub = os.environ["STUB"]
+args = sys.argv[1:]
+line = " ".join(args)
+with open(os.path.join(stub, "calls.log"), "a") as f:
+    f.write(line + "\n")
+if args[:2] == ["s3", "cp"]:
+    paths = [a for a in args[2:] if not a.startswith("--")]
+    if len(paths) == 2 and paths[0].startswith("s3://") and not paths[1].startswith("s3://"):
+        fx = os.path.join(stub, "fixtures", os.path.basename(paths[0]))
+        if os.path.exists(fx):
+            shutil.copy(fx, paths[1])
+            sys.exit(0)
+        sys.stderr.write("fatal error: An error occurred (404) when calling the HeadObject operation\n")
+        sys.exit(1)
+for i, rule in enumerate(open(os.path.join(stub, "rules")).read().splitlines()):
+    if not rule:
+        continue
+    glob, files, rc = rule.split("\t")
+    if fnmatch.fnmatchcase(line, glob):
+        counter = os.path.join(stub, f"count.{i}")
+        n = int(open(counter).read()) if os.path.exists(counter) else 0
+        open(counter, "w").write(str(n + 1))
+        seq = files.split("|")
+        name = seq[min(n, len(seq) - 1)]
+        if name != "-":
+            # Bytes, not text: text mode would turn a fixture's CR LF into LF and hide what the console really sends.
+            (sys.stderr if name.endswith(".err") else sys.stdout).buffer.write(open(os.path.join(stub, name), "rb").read())
+        sys.exit(int(rc))
+sys.exit(0)
+EOF
+chmod +x "$work/bin/aws"
+printf '#!/bin/sh\nexit 0\n' >"$work/bin/sleep"
+chmod +x "$work/bin/sleep"
+
+case_n=0
+put() { printf '%s\n' "$2" >"$STUB/$1"; }
+rule() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-0}" >>"$STUB/rules"; }
+scene() {
+  case_n=$((case_n + 1))
+  STUB="$work/s$case_n"
+  export STUB
+  mkdir -p "$STUB/fixtures"
+  : >"$STUB/rules"
+  : >"$STUB/calls.log"
+  put account "$LAB"
+  put ami "ami-0e5a1b2c3d4e5f607"
+  put aminame "amazon-eks-node-al2023-x86_64-nvidia-1.35-v20261204	available"
+  put offered "ap-northeast-2a	ap-northeast-2b"
+  put p4 $'ap-northeast-2b\t2.679900\nap-northeast-2a\t2.989200'
+  put p2 $'ap-northeast-2a\t3.721300\nap-northeast-2b\t2.447500'
+  put quota "64.0"
+  put active "Active"; put enabled $'ENABLED\trate(5 minutes)'
+  put runs "6.0"; put errors "None"
+  put creds "{\"Version\": 1, \"Expiration\": \"$(date -u -d '+3 hours' +%Y-%m-%dT%H:%M:%SZ)\"}"
+  put none ""
+  put vpc "vpc-0default"; put sg "sg-0probe"
+  put subnet "subnet-0b"
+  put iid "i-0migprobe"
+  put terminated "terminated"
+  # The console carries cloud-init's network table as well as the probe's lines; only the probe's may be kept.
+  put console $'ci-info: | ens5 | True | 192.0.2.10 | 255.255.240.0 |\nMIGPROBE|boot|1|backstop in 1790s\nMIGPROBE|verdict|MIG_OK|MIG enabled on boot 1; 2 MIG device(s) with 2g.48gb; cuda=pass\nMIGPROBE|DONE'
+}
+base_rules() {
+  rule "sts get-caller-identity*" account
+  rule "ssm get-parameter*" ami
+  rule "ec2 describe-images*" aminame
+  rule "ec2 describe-instance-type-offerings*" offered
+  rule "ec2 describe-spot-price-history*g7e.4xlarge*" p4
+  rule "ec2 describe-spot-price-history*g7e.2xlarge*" p2
+  rule "service-quotas get-service-quota*" quota
+  rule "lambda get-function*" active
+  rule "events describe-rule*" enabled
+  rule "cloudwatch get-metric-statistics*Invocations*" runs
+  rule "cloudwatch get-metric-statistics*Errors*" errors
+  rule "configure export-credentials*" creds
+  rule "ec2 describe-instances*tag:purpose*" none
+  rule "ec2 describe-vpcs*" vpc
+  rule "ec2 create-security-group*" sg
+  rule "ec2 describe-subnets*" subnet
+  rule "ec2 run-instances*" iid
+  rule "s3api head-object*" none 255
+  rule "s3api head-bucket*" none 255
+  rule "iam get-instance-profile*" none 255
+  rule "ec2 get-console-output*" console
+  rule "ec2 describe-instances*State.Name*" terminated
+}
+# Evidence as the instance would upload it, with the verdict the console also carries.
+evidence() {
+  mkdir -p "$STUB/ev/evidence"
+  printf 'verdict=MIG_OK\ndetail=MIG enabled on boot 1; 2 MIG device(s) with 2g.48gb; cuda=pass\n' >"$STUB/ev/evidence/verdict.txt"
+  printf 'b1-enable\t0\tnvidia-smi -i 0 -mig 1\n' >"$STUB/ev/evidence/steps.tsv"
+  tar -czf "$STUB/fixtures/evidence.tgz" -C "$STUB/ev" evidence
+}
+session() {
+  out="$(cd "$REPO" && env -i HOME="$HOME" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
+    INVOCATION_ID=rehearsal OUT="$STUB/out" SPOT_TERMINATE_WAIT=0 SPOT_TERMINATE_TRIES=2 "$@" timeout 120 bash hack/mig-probe/probe.sh 2>&1)"
+  rc=$?
+  printf '%s\n' "$out" >"$STUB/session.out"
+}
+launched() { grep -q '^ec2 run-instances' "$STUB/calls.log"; }
+refused() { # NAME NEEDLE [VAR=VALUE...]
+  local name="$1" needle="$2"
+  shift 2
+  session "$@"
+  if [ "$rc" = 0 ]; then bad "$name: the probe exited 0"
+  elif launched; then bad "$name: the probe launched before refusing"
+  elif [[ "$out" != *"$needle"* ]]; then bad "$name: no '$needle' in: $(tail -2 <<<"$out")"
+  else ok "$name: refused before any launch"; fi
+}
+# kept_clean: no file the probe kept names the lab account or an IPv4 address.
+kept_clean() {
+  if grep -rlq -- "$LAB" "$STUB/out" 2>/dev/null; then bad "$1: the account id is in $(grep -rl -- "$LAB" "$STUB/out" | paste -sd' ')"
+  elif grep -rIlqE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' --exclude='*.tgz' "$STUB/out"; then bad "$1: an IPv4 address is in $(grep -rIlE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "$STUB/out" | paste -sd' ')"
+  else ok "$1: no kept file holds the account id or an IPv4 address"; fi
+}
+
+# --- the refusals ------------------------------------------------------------------------------------------------
+scene; base_rules; refused "no confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
+scene; base_rules; refused "another profile" "only with AWS_PROFILE=gpu-lab" AWS_PROFILE=default
+scene; base_rules; refused "another region" "AWS_REGION is us-east-1" AWS_REGION=us-east-1
+scene; base_rules; refused "another default region" "AWS_DEFAULT_REGION is us-west-2" AWS_DEFAULT_REGION=us-west-2
+scene; put acct2 "123456789012"; rule "sts get-caller-identity*" acct2; base_rules; refused "another account" "paid runs launch only in gpu-lab"
+scene; base_rules; refused "credentials in the environment" "AWS_ACCESS_KEY_ID is set in the environment" AWS_ACCESS_KEY_ID=AKIAEXAMPLE
+scene; base_rules; refused "not detached" "run it detached under systemd-run" INVOCATION_ID=
+scene; base_rules; refused "a caller's instance type" "INSTANCE_TYPE is set" INSTANCE_TYPE=g7e.48xlarge
+scene; put dear4 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t3.900000'; put dear2 $'ap-northeast-2a\t3.721300\nap-northeast-2b\t3.510000'
+rule "ec2 describe-spot-price-history*g7e.4xlarge*" dear4; rule "ec2 describe-spot-price-history*g7e.2xlarge*" dear2; base_rules
+refused "a price over the ceiling everywhere" "at or under \$3.50/h"
+scene; put ami2 "al2023-ami-2023.9.20261201.0-kernel-6.12-x86_64	available"; rule "ec2 describe-images*" ami2; base_rules
+refused "an AMI that is not the EKS NVIDIA one" "not an available EKS 1.35 AL2023 NVIDIA AMI"
+scene; put inactive "Pending"; rule "lambda get-function*" inactive; base_rules; refused "a sweeper not Active" "is Pending, not Active"
+scene; put silent "None"; rule "cloudwatch get-metric-statistics*Invocations*" silent; base_rules; refused "a sweeper with no runs" "ran None time(s)"
+scene; put soon "{\"Expiration\": \"$(date -u -d '+30 min' +%Y-%m-%dT%H:%M:%SZ)\"}"; rule "configure export-credentials*" soon; base_rules
+refused "credentials that expire too soon" "Re-authenticate"
+scene; put earlier "i-0earlier"; rule "ec2 describe-instances*tag:purpose*" earlier; base_rules; refused "an earlier probe still live" "still live (i-0earlier)"
+scene; base_rules; mkdir -p "$STUB/out"; refused "an output directory that exists" "already exists"
+
+# --- the whole probe ---------------------------------------------------------------------------------------------
+scene; rule "s3api head-object*" none; base_rules; evidence
+t0=$(date +%s)
+session
+[ "$rc" = 0 ] && ok "a whole probe exited 0" || bad "a whole probe exited $rc: $(tail -4 "$STUB/session.out")"
+grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the uploaded evidence' "$STUB/out/verdict.txt" &&
+  ok "the verdict is read from the uploaded evidence" || bad "the verdict file: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+launch=$(grep '^ec2 run-instances' "$STUB/calls.log")
+[ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$launch" == *"--image-id ami-0e5a1b2c3d4e5f607 --instance-type g7e.4xlarge --subnet-id subnet-0b"* ]] &&
+  [[ "$launch" == *'"MaxPrice":"3.50"'* ]] && [[ "$launch" == *"--instance-initiated-shutdown-behavior terminate"* ]] &&
+  [[ "$launch" == *"--security-group-ids sg-0probe"* ]] && [[ "$launch" == *"--client-token migprobe-"*"-g7e.4xlarge-ap-northeast-2b"* ]] &&
+  ok "one launch: g7e.4xlarge in 2b, MaxPrice 3.50, terminate on shutdown, its own group, a token" || bad "the launch was: ${launch:0:400}"
+grep -q '^ec2 describe-subnets.*availability-zone,Values=ap-northeast-2b' "$STUB/calls.log" && ok "the subnet asked for is 2b's" || bad "the subnet query was not 2b's"
+tag=$(grep -o 'Key=study-deadline,Value=[0-9TZ:-]*' <<<"$launch" | sed 's/.*Value=//')
+got=$(date -u -d "$tag" +%s 2>/dev/null || echo 0)
+(( got >= t0 + 2400 && got <= t0 + 2460 )) && ok "the sweeper's deadline is the request plus 2,400 s ($tag)" || bad "the sweeper's deadline is '$tag'"
+grep -q '^ec2 create-security-group' "$STUB/calls.log" && ! grep -q 'authorize-security-group-ingress' "$STUB/calls.log" &&
+  grep -q '^ec2 delete-security-group .*sg-0probe' "$STUB/calls.log" && ok "the group admits nothing and is deleted at the end" || bad "the security group's calls are wrong"
+grep -q '^ec2 terminate-instances .*i-0migprobe' "$STUB/calls.log" && grep -q 'i-0migprobe state=terminated' "$STUB/out/termination.txt" &&
+  grep -q 'live instances tagged purpose=mig-probe: none' "$STUB/out/termination.txt" && ok "the termination is confirmed by direct queries" || bad "termination.txt: $(paste -sd';' "$STUB/out/termination.txt")"
+grep -q '^iam put-role-policy .*"Action":\["s3:PutObject"\]' "$STUB/calls.log" && ok "the instance role may only write" || bad "the role policy is not write-only"
+grep -q '^s3api put-bucket-lifecycle-configuration .*"Days":7' "$STUB/calls.log" && ok "the results bucket expires in seven days" || bad "the bucket's lifecycle is not seven days"
+grep -q 'the marker arrived' "$STUB/session.out" && ok "the wait ends on the S3 marker" || bad "the wait ended: $(grep 'the wait ended' "$STUB/session.out")"
+ud="$STUB/out/user-data.sh"
+bash -n "$ud" && ok "the kept user-data parses" || bad "the kept user-data does not parse"
+grep -qx 'shutdown -h +30' "$ud" && grep -q '^DEADLINE_SECONDS=1800$' "$ud" && ok "the user-data arms the 30-minute backstop before anything else" || bad "the backstop is not in the user-data"
+sed -n "/^cat >\/opt\/migprobe\/run.sh <<'MIGPROBE_SCRIPT'$/,/^MIGPROBE_SCRIPT$/p" "$ud" | sed '1d;$d' | diff -q - "$REPO/hack/mig-probe/on-instance.sh" >/dev/null &&
+  ok "the user-data carries on-instance.sh unchanged" || bad "the user-data's probe differs from on-instance.sh"
+kept_clean "a whole probe"
+
+# --- the candidates ----------------------------------------------------------------------------------------------
+scene; put dear4 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t2.989200'; rule "ec2 describe-spot-price-history*g7e.4xlarge*" dear4
+put subnet_a "subnet-0a"; rule "ec2 describe-subnets*ap-northeast-2a*" subnet_a; base_rules; evidence
+session
+[[ "$(grep '^ec2 run-instances' "$STUB/calls.log")" == *"--instance-type g7e.4xlarge --subnet-id subnet-0a"* ]] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] &&
+  ok "2b over the ceiling: the one launch is 2a's" || bad "with 2b over the ceiling the launches were: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-120 | paste -sd';')"
+scene; put cap.err "An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: no capacity"
+rule "ec2 run-instances*g7e.4xlarge*migprobe-*-g7e.4xlarge-ap-northeast-2b*" "cap.err" 254
+put subnet_a "subnet-0a"; rule "ec2 describe-subnets*ap-northeast-2a*" subnet_a; base_rules; evidence
+session
+[ "$rc" = 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 2 ] && grep -q 'i-0migprobe g7e.4xlarge ap-northeast-2a' "$STUB/out/instance.txt" &&
+  ok "no capacity in 2b: the second launch is 2a's" || bad "after a capacity answer: rc $rc, $(cat "$STUB/out/instance.txt" 2>/dev/null)"
+scene; put denied.err "An error occurred (UnauthorizedOperation) when calling the RunInstances operation"
+rule "ec2 run-instances*" "denied.err" 254; base_rules; evidence
+session
+[ "$rc" != 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$out" == *"not capacity"* ]] &&
+  ok "a refusal that is not capacity stops at the first candidate" || bad "after a non-capacity refusal: rc $rc, $(grep -c '^ec2 run-instances' "$STUB/calls.log") launch(es)"
+kept_clean "a refused launch"
+
+# --- the ways the end can go wrong -------------------------------------------------------------------------------
+# The console fixture ends its lines with CR LF, as a serial console does.
+scene; put refusedconsole $'ci-info: | ens5 | True | 192.0.2.10 | 255.255.240.0 |\r\nMIGPROBE|verdict|MIG_REFUSED|nvidia-smi -i 0 -mig 1 exited 3: Not Supported\r\nMIGPROBE|DONE\r'
+rule "ec2 get-console-output*" refusedconsole; base_rules
+session
+grep -qx 'verdict=MIG_REFUSED' "$STUB/out/verdict.txt" && grep -qx 'source=the serial console only' "$STUB/out/verdict.txt" &&
+  ok "no upload: the verdict comes from the console and says so" || bad "the console-only verdict: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+grep -q 'the wait ended: the console says done' "$STUB/session.out" && ok "the console's DONE ends the wait, CR and all" || bad "the wait ended: $(grep 'the wait ended' "$STUB/session.out")"
+grep -q '^MIGPROBE|' "$STUB/out/console-migprobe.txt" && ! grep -qv '^MIGPROBE|' "$STUB/out/console-migprobe.txt" &&
+  ok "only the probe's own console lines are kept" || bad "the kept console: $(paste -sd';' "$STUB/out/console-migprobe.txt" 2>/dev/null)"
+kept_clean "a console-only probe"
+scene; put quiet "ci-info: nothing from the probe"; rule "ec2 get-console-output*" quiet; base_rules
+session
+grep -qx 'verdict=INCONCLUSIVE' "$STUB/out/verdict.txt" && ok "nothing came back: INCONCLUSIVE" || bad "with nothing back: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+scene; put running "running"; rule "ec2 describe-instances*State.Name*" running; base_rules; evidence
+session
+[ "$rc" != 0 ] && grep -q 'TERMINATION UNCONFIRMED' "$STUB/out/termination.txt" && ok "an instance still running fails the probe" || bad "an instance still running exited $rc"
+scene; put leftover "i-0other"; rule "ec2 describe-instances*tag:purpose*" "none|leftover"; base_rules; evidence
+session
+[ "$rc" != 0 ] && grep -q 'purpose=mig-probe: i-0other' "$STUB/out/termination.txt" && ok "another live probe instance at the end fails the probe" || bad "a leftover instance exited $rc"
+
+if [[ $fails -ne 0 ]]; then
+  echo "check-mig-probe-session: $fails failure(s)"
+  exit 1
+fi
+echo "check-mig-probe-session: all checks passed"
