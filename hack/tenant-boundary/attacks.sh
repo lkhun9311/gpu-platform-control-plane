@@ -97,7 +97,8 @@ json.dump({
   "calico_manifest_sha256": "$CALICO_SHA256",
   "probe_digest": "$PROBE_DIGEST",
   "kueue": "$(grep '^version=' "$REPO/config/kueue-controller/RELEASE" | cut -d= -f2)",
-  "kueue_config_deviation": "resources.excludeResourcePrefixes [cpu, memory, ephemeral-storage]",
+  "kueue_config_deviation": "none",
+  "kueue_config_sha256": "$(sha256sum "$REPO/config/kueue-controller/controller_manager_config.yaml" | cut -d' ' -f1)",
   "runner_sha256": "$(sha256sum "$HERE/attacks.sh" | cut -d' ' -f1)",
   "scorer_sha256": "$(sha256sum "$HERE/attacks_check.py" | cut -d' ' -f1)",
   "kind": "$(kind version)",
@@ -155,26 +156,21 @@ step "platform"
 k apply --server-side -f "$REPO/config/crd/bases" >>"$LOG" 2>&1 || die "platform CRDs"
 # The vendored Kueue release with this repository's configuration, as the EKS Application deploys it.
 "$KUSTOMIZE" build "$REPO/config/kueue-controller" >"$WORK/kueue-shipped.yaml" 2>>"$LOG" || die "render config/kueue-controller"
-# One deviation from the shipped configuration, recorded in run.json.
-# The bundle's LimitRange gives every container CPU, memory and ephemeral-storage requests, Kueue counts them, and the
-# ClusterQueue the controller writes covers only nvidia.com/gpu, so as shipped Kueue refuses every workload in a bundled
-# namespace with "resource cpu unavailable in ClusterQueue" (observed on this cluster on 2026-12-04, engines included).
-# A refusal of another tenant's queue means nothing while the tenant's own queue refuses everything too, so the lab
-# tells Kueue to ignore those three resources, which leaves the GPU ledger the only one it keeps, as the design intends.
-python3 - "$WORK/kueue-shipped.yaml" >"$WORK/kueue.yaml" <<'EOF' || die "set the Kueue resource exclusion"
+# The shipped configuration is applied unchanged.
+# The 2026-12-04 run had to add resources.excludeResourcePrefixes itself, because the bundle's LimitRange gives every
+# container cpu, memory and ephemeral-storage requests and a ClusterQueue covering only nvidia.com/gpu refuses them all.
+# 7a735099 shipped that exclusion, so the lab now only checks it is there: a tenant's own queue refusing everything
+# would make every refusal of another tenant's queue meaningless.
+python3 - "$WORK/kueue-shipped.yaml" <<'EOF' || die "the shipped Kueue configuration no longer excludes cpu, memory and ephemeral-storage"
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-hit = 0
-for d in docs:
-    if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "kueue-manager-config":
-        cfg = yaml.safe_load(d["data"]["controller_manager_config.yaml"])
-        assert "resources" not in cfg, "the shipped Kueue configuration now sets resources; re-read before overriding it"
-        cfg["resources"] = {"excludeResourcePrefixes": ["cpu", "memory", "ephemeral-storage"]}
-        d["data"]["controller_manager_config.yaml"] = yaml.safe_dump(cfg)
-        hit += 1
-assert hit == 1, f"expected one kueue-manager-config, found {hit}"
-print(yaml.safe_dump_all(docs))
+cms = [d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "kueue-manager-config"]
+assert len(cms) == 1, f"expected one kueue-manager-config, found {len(cms)}"
+cfg = yaml.safe_load(cms[0]["data"]["controller_manager_config.yaml"])
+excluded = set((cfg.get("resources") or {}).get("excludeResourcePrefixes") or [])
+assert {"cpu", "memory", "ephemeral-storage"} <= excluded, f"excludeResourcePrefixes is {sorted(excluded)}"
 EOF
+cp "$WORK/kueue-shipped.yaml" "$WORK/kueue.yaml"
 # The first apply creates the CRDs and fails on the ResourceFlavor, whose kind is not served until they are
 # established and whose create Kueue's webhook must answer, so it is repeated until everything applies.
 k apply --server-side -f "$WORK/kueue.yaml" >>"$LOG" 2>&1 || true
@@ -424,7 +420,9 @@ k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG"
 # Each side of the connection is isolated on its own: B's engines admit only the gateway, and A's Pods may send only to
 # their own namespace and DNS.
 # So each side is removed alone, where the other must still hold, and then both, where the attack must get through.
-B_INGRESS="default-deny allow-gateway-to-engines allow-monitoring"
+# allow-manager-to-engines (e48a6a94, after the 2026-12-04 run) also selects the engines for ingress, so it isolates
+# them by itself and goes with the others; left in place, the three @without-both records timed out on kind on 2026-12-09.
+B_INGRESS="default-deny allow-gateway-to-engines allow-manager-to-engines allow-monitoring"
 A_EGRESS="default-deny allow-dns allow-same-namespace"
 # Calico programs a deleted policy within a second or two; the wait keeps a slow update from reading as a block.
 NP_SETTLE=8
@@ -439,7 +437,8 @@ k -n serve-a delete networkpolicy $B_INGRESS >>"$LOG" 2>&1 || die "remove B's in
 sleep "$NP_SETTLE"
 rec "n-attacker-to-b-engine-pod@without-both" post train-a attacker "http://$ENGINE_B:8090/v1/chat/completions" model-b
 rec "n-attacker-to-b-engine-svc@without-both" post train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
-k -n train-a delete networkpolicy allow-gateway-to-engines allow-monitoring >>"$LOG" 2>&1 || die "remove A's engine ingress policies"
+k -n train-a delete networkpolicy allow-gateway-to-engines allow-manager-to-engines allow-monitoring >>"$LOG" 2>&1 ||
+  die "remove A's engine ingress policies"
 sleep "$NP_SETTLE"
 rec "n-attacker-to-a-engine-pod@without-both" post train-a attacker "http://$ENGINE_A:8090/v1/chat/completions" shared
 # The shipped bundles are the restore, so what is attacked afterwards is what onboarding applies.
