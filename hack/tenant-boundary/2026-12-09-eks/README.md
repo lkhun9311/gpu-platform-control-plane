@@ -103,7 +103,7 @@ A run is **void**, and nothing from it is published as a result, if any of these
 - the attacks changed the shipped Kueue configuration (`kueue_config_deviation` is not `none`);
 - `dirty_paths` is not 0, or `git_head` is not the commit the session ran.
 
-A record is not committed while `boundary/DO-NOT-ARCHIVE` exists: the session scans every file under `boundary/` for an IPv4 address outside RFC 1918, link-local and loopback, and an unreadable file fails the scan as well.
+A record is not committed while `boundary/DO-NOT-ARCHIVE` exists: the session scans every file under `boundary/` for an IPv4 address outside RFC 1918, RFC 6598 shared space (which the tenant bundles' egress policy names), link-local and loopback, and an unreadable file fails the scan as well.
 
 A blocked probe counts only as the probe's own client timing out inside the Pod: exit 1, `wget: download timed out`, and kubectl relaying `command terminated with exit code 1`.
 A timeout of kubectl's own stream means the probe never ran, and it fails the check rather than passing as a denial.

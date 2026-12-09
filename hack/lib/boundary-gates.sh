@@ -86,15 +86,17 @@ EOF
   echo "$out"
 }
 
-# boundary_public_ips <dir>: succeeds when no file under <dir> holds an IPv4 address outside RFC 1918, link-local,
-# loopback and 0.0.0.0, and otherwise prints each file and line with the address masked and fails.
+# boundary_public_ips <dir>: succeeds when no file under <dir> holds an IPv4 address outside RFC 1918, RFC 6598 shared
+# space, link-local, loopback and 0.0.0.0, and otherwise prints each file and line with the address masked and fails.
+# Shared space is allowed because the tenant bundles' egress policy excepts 100.64.0.0/10, and no operator's public
+# address can fall inside it.
 # The operator's own address reaches a session as EGRESS_CIDR, and it must not be committed with the record.
 # A file that cannot be read fails the scan, so an unreadable file never passes as clean.
 boundary_public_ips() {
   python3 - "$1" <<'EOF'
 import ipaddress, os, re, sys
 allowed = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
-                                             "127.0.0.0/8", "0.0.0.0/32")]
+                                             "100.64.0.0/10", "127.0.0.0/8", "0.0.0.0/32")]
 pattern = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.]*\d)")
 found = []
 for root, _, files in os.walk(sys.argv[1]):

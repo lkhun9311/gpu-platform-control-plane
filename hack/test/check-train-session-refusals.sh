@@ -379,10 +379,12 @@ ips() {
   fi
 }
 ips "private, link-local and loopback addresses" clean - "pod 10.244.1.7 node 172.18.0.3 192.168.1.1 169.254.172.2 127.0.0.1 0.0.0.0" \
+  'except: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]' \
   "image v1.22.4-eksbuild.3 kueue 0.14.1"
 # The refusal masks the address, so the session log that prints it does not carry it either.
 ips "an operator's /32" "lab/run.log:2: 203.x.x.x" 203.0.113.9 "fine 10.0.0.1" "publicAccessCidrs 203.0.113.9/32"
 ips "an address inside a word" "lab/run.log:1: 8.x.x.x" 8.8.8.8 "dns=8.8.8.8,"
+ips "an address just outside shared space" "lab/run.log:1: 100.x.x.x" 100.128.0.1 "100.128.0.1"
 chmod 000 "$work/ips/lab/run.log" 2>/dev/null
 if [[ "$(id -u)" != 0 ]]; then
   if out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"; then
