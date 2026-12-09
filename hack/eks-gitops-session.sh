@@ -538,7 +538,8 @@ case "$TENANT_BOUNDARY" in
     # Terraform also loads these files from the root unasked, and .gitignore hides them from the clean-tree check, so a
     # restart session's leftovers could add EFS or another worker to the priced configuration.
     # compgen -G takes one pattern per call.
-    tf_files="$(for g in terraform.tfvars terraform.tfvars.json '*.auto.tfvars' '*.auto.tfvars.json'; do
+    # Terraform also loads dot-prefixed ones, even a bare .auto.tfvars, which a glob skips unless dotglob is set.
+    tf_files="$(shopt -s dotglob; for g in terraform.tfvars terraform.tfvars.json '*.auto.tfvars' '*.auto.tfvars.json'; do
       compgen -G "$CLUSTER_DIR/$g" || true
     done | paste -sd' ')"
     [[ -z "$tf_files" ]] || die "TENANT_BOUNDARY=yes refuses variable files Terraform would load unasked ($tf_files); move them aside"

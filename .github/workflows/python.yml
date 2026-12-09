@@ -31,6 +31,7 @@ on:
       - hack/python-ci-check/**
       - experiments/pd-719/**
       - hack/tenant-boundary/**
+      - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
       - "**/test_*.py"
       - Makefile
@@ -64,6 +65,7 @@ on:
       - hack/python-ci-check/**
       - experiments/pd-719/**
       - hack/tenant-boundary/**
+      - hack/eks-gitops-session.sh
       - infra/aws/cluster/eks.tf
       - "**/test_*.py"
       - Makefile

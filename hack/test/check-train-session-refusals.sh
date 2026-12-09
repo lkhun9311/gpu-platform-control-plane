@@ -274,6 +274,12 @@ mkdir -p "$repo/infra/aws/cluster"
 session "boundary: an auto-loaded variable file" "refuses variable files Terraform would load unasked (infra/aws/cluster/restart.auto.tfvars)" \
   "${tb[@]}" TTL_MINUTES=271
 rm -f "$repo/infra/aws/cluster/restart.auto.tfvars"
+# Terraform loads a dot-prefixed one too (measured on 1.16.0), and a glob skips dotfiles unless dotglob is set.
+# Mutation that turns it red: drop the shopt -s dotglob before the enumeration.
+: >"$repo/infra/aws/cluster/.restart.auto.tfvars"
+session "boundary: a hidden auto-loaded variable file" "refuses variable files Terraform would load unasked (infra/aws/cluster/.restart.auto.tfvars)" \
+  "${tb[@]}" TTL_MINUTES=271
+rm -f "$repo/infra/aws/cluster/.restart.auto.tfvars"
 # Both scripts refuse a non-empty output directory, so a reused EXDIR with an earlier boundary run is refused here.
 mkdir -p "$work/boundary: an occupied output directory/boundary"
 : >"$work/boundary: an occupied output directory/boundary/prices-t3-large.json"
