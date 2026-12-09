@@ -869,7 +869,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
-	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
+	tw := &eventTailWriter{ResponseWriter: w}
+	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
 		stream: newStreamTiming(entry, tenant, meta.Model)}
 	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
 	// without any, which the deferred done above covers.
@@ -919,7 +920,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}, func(i int) { routed.move(targets[i]) })
 	}, clientCtx, &idleExpired)
 	ut.endStream()
-	endEventStreamWithError(w, rec, cut)
+	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
 	tr.cutShort(cut)
 	rs.cutShort(cut)

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,70 +120,90 @@ var _ = Describe("a response cut short", func() {
 		Expect(doneLine(path)["cutShort"]).To(Equal(cutShortClient))
 	})
 
-	// lastEvent is the data of the last non-empty server-sent event in body.
-	lastEvent := func(body string) string {
-		events := strings.Split(body, "\n\n")
-		for _, ev := range slices.Backward(events) {
-			if e := strings.TrimSpace(ev); e != "" {
-				return e
-			}
-		}
-		return ""
+	// errorEvent is the event the gateway closes a cut stream with.
+	errorEvent := func(cause string) string {
+		return `data: {"error":{"code":"` + cause + `","message":"` + cutShortMessages[cause] + `"}}` + "\n\n"
 	}
-
-	// Mutations that turn this red: drop the call that writes the event, or skip the newlines before it.
-	It("ends an event stream whose upstream died mid-event with one error event and no [DONE]", func() {
-		url, path := serve(func(w http.ResponseWriter, _ *http.Request) {
+	// cutAfter is an upstream that sends sent with the given headers and then dies.
+	cutAfter := func(sent string, headers map[string][]string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
-			// The second event stops in the middle of its line, as a dying engine's last write can.
-			_, _ = w.Write([]byte(frame + `data: {"choices":[{"delta":{"con`))
+			for k, vs := range headers {
+				for _, v := range vs {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(sent))
 			w.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler)
-		}, nil)
-		resp, err := send(context.Background(), url)
+		}
+	}
+	// rawBody reads the whole response, asking for gzip so the client does not decode a compressed one.
+	rawBody := func(url string) (string, error) {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, url+"/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		req.Header.Set("Accept-Encoding", "gzip")
+		resp, err := http.DefaultClient.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		got, readErr := io.ReadAll(resp.Body)
-		Expect(readErr).To(MatchError(io.ErrUnexpectedEOF), "the connection must still be aborted")
-		Expect(string(got)).To(HavePrefix(frame), "the content that reached the client must be unchanged")
-		Expect(lastEvent(string(got))).To(Equal(`data: {"error":{"code":"upstream_aborted","message":"` + cutShortMessages[cutShortUpstream] + `"}}`))
-		Expect(string(got)).NotTo(ContainSubstring("[DONE]"))
-		Expect(doneLine(path)["cutShort"]).To(Equal(cutShortUpstream))
-	})
+		return string(got), readErr
+	}
+
+	// Each entry is what the upstream sent before it died, and the exact bytes the client must then hold.
+	// The connection is aborted in every case; only whether the error event is added differs.
+	DescribeTable("closing a stream its upstream cut",
+		func(sent string, headers map[string][]string, want string) {
+			url, path := serve(cutAfter(sent, headers), nil)
+			got, readErr := rawBody(url)
+			Expect(readErr).To(HaveOccurred(), "the connection must still be aborted")
+			Expect(got).To(Equal(want))
+			Expect(doneLine(path)["cutShort"]).To(Equal(cutShortUpstream))
+		},
+		// Mutation that turns these red: drop the call that writes the event.
+		Entry("cut between events: one error event, no [DONE]", frame, nil, frame+errorEvent(cutShortUpstream)),
+		Entry("cut after the headers, before any event: the error event alone", "", nil, errorEvent(cutShortUpstream)),
+		// Mutation that turns this red: drop the boundary check.
+		Entry("cut in the middle of an event: nothing added that would complete it", frame+`data: {"choices":[{"delta":{"con`, nil,
+			frame+`data: {"choices":[{"delta":{"con`),
+		Entry("cut inside [DONE] before its blank line: [DONE] is not completed", frame+"data: [DONE]\n", nil, frame+"data: [DONE]\n"),
+		// Mutation that turns this red: drop the [DONE] check.
+		Entry("cut after a complete [DONE]: the answer had ended, so no error", frame+"data: [DONE]\n\n", nil, frame+"data: [DONE]\n\n"),
+		// Mutation that turns this red: read only the first Content-Encoding value.
+		// The bytes end in a blank line, so only the encoding check, not the event boundary, keeps the event out.
+		Entry("a compressed stream, even behind an identity value: nothing added", "\x1f\x8b\x08\x00\n\n",
+			map[string][]string{"Content-Encoding": {"identity", "gzip"}}, "\x1f\x8b\x08\x00\n\n"),
+	)
 
 	// Mutation that turns this red: write the event whatever the content type.
 	It("appends nothing to a response that is not an event stream", func() {
-		const partial = `{"choices":[{"message":{"content":"x`
+		// It ends in a blank line, so only the content type, not the event boundary, keeps the event out.
+		const partial = "{\"choices\":[\n\n"
 		url, _ := serve(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(partial))
 			w.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler)
 		}, nil)
-		resp, err := send(context.Background(), url)
-		Expect(err).NotTo(HaveOccurred())
-		got, readErr := io.ReadAll(resp.Body)
-		Expect(readErr).To(MatchError(io.ErrUnexpectedEOF))
-		Expect(string(got)).To(Equal(partial))
+		got, readErr := rawBody(url)
+		Expect(readErr).To(HaveOccurred())
+		Expect(got).To(Equal(partial))
 	})
 
-	// Mutation that turns this red: write the event into a compressed stream.
-	It("appends nothing to a compressed event stream", func() {
-		const compressed = "\x1f\x8b\x08\x00"
+	// Mutation that turns this red: drop the Content-Length check.
+	// The event would fill the declared length exactly, and the client would then read a clean end.
+	It("appends nothing to an event stream with a Content-Length", func() {
+		event := errorEvent(cutShortUpstream)
 		url, _ := serve(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Content-Encoding", "gzip")
-			_, _ = w.Write([]byte(compressed))
+			w.Header().Set("Content-Length", strconv.Itoa(len(frame)+len(event)))
+			_, _ = w.Write([]byte(frame))
 			w.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler)
 		}, nil)
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, url+"/v1/chat/completions", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+testKey)
-		// Asking for gzip explicitly stops the client from decoding it, so the raw bytes can be compared.
-		req.Header.Set("Accept-Encoding", "gzip")
-		resp, err := http.DefaultClient.Do(req)
-		Expect(err).NotTo(HaveOccurred())
-		got, _ := io.ReadAll(resp.Body)
-		Expect(string(got)).To(Equal(compressed))
+		got, readErr := rawBody(url)
+		Expect(readErr).To(HaveOccurred(), "the cut must not read as a clean end")
+		Expect(got).To(Equal(frame))
 	})
 
 	// Mutation that turns this red: never set the idle flag when the bound fires.
@@ -200,7 +220,7 @@ var _ = Describe("a response cut short", func() {
 		Expect(err).NotTo(HaveOccurred())
 		got, readErr := io.ReadAll(resp.Body)
 		Expect(readErr).To(HaveOccurred(), "an idle cut must not read as a clean end")
-		Expect(lastEvent(string(got))).To(ContainSubstring(`"code":"idle_timeout"`))
+		Expect(string(got)).To(Equal(frame + errorEvent(cutShortIdle)))
 		Expect(doneLine(path)["cutShort"]).To(Equal(cutShortIdle))
 	})
 })
