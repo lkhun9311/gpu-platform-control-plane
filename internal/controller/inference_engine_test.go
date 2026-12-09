@@ -303,6 +303,11 @@ func TestEngineProfileRefusesCombinationsNobodyReviewed(t *testing.T) {
 			o.Spec.Engine.VLLM.Experimental = nil
 			o.Spec.Admission = &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap}
 		},
+		"HoldCap on prefix cache at 2048": func(o *platformv1.InferenceDeployment) {
+			o.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCacheMBT2048
+			o.Spec.Engine.VLLM.Experimental = nil
+			o.Spec.Admission = &platformv1.InferenceAdmission{Mode: platformv1.AdmissionModeHoldCap}
+		},
 	}
 	for name, mutate := range cases {
 		o := experimentalInfD(platformv1.AsyncSchedulingEnabled)
@@ -318,10 +323,13 @@ func TestEngineProfileRefusesCombinationsNobodyReviewed(t *testing.T) {
 func TestRenderedEngineAnnotationIsWhatTheContainerRuns(t *testing.T) {
 	prefix := engineInfD("")
 	prefix.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCache
+	prefix2048 := engineInfD("")
+	prefix2048.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCacheMBT2048
 	for name, infd := range map[string]*platformv1.InferenceDeployment{
-		"holdcap":      engineInfD(platformv1.AdmissionModeHoldCap),
-		"prefix-cache": prefix,
-		"async-on":     experimentalInfD(platformv1.AsyncSchedulingEnabled),
+		"holdcap":              engineInfD(platformv1.AdmissionModeHoldCap),
+		"prefix-cache":         prefix,
+		"prefix-cache-mbt2048": prefix2048,
+		"async-on":             experimentalInfD(platformv1.AsyncSchedulingEnabled),
 	} {
 		dep := &appsv1.Deployment{}
 		if !mutateEngineDeployment(infd, dep, engineCache{}) {
@@ -398,6 +406,32 @@ func TestPrefixCacheProfileDiffersOnlyInCaching(t *testing.T) {
 	}
 	if !slices.Equal(base.instanceTypes, pc.instanceTypes) {
 		t.Fatalf("instance types %v and %v differ", base.instanceTypes, pc.instanceTypes)
+	}
+}
+
+// The routing 2x2 study attributes its engine factor to the step budget alone, so the 2048 profile must be the
+// prefix-cache profile with that one argument moved.
+// Mutation that turns this red: change any other argument of the 2048 profile, or render it with 512.
+func TestPrefixCacheMBT2048ProfileDiffersOnlyInTheBudget(t *testing.T) {
+	pc := vllmProfiles[platformv1.VLLMProfileV0271A10GPrefixCache]
+	big, ok := vllmProfiles[platformv1.VLLMProfileV0271A10GPrefixCacheMBT2048]
+	if !ok {
+		t.Fatal("no rendering for the 2048-token prefix-cache profile")
+	}
+	if len(pc.args) != len(big.args) {
+		t.Fatalf("the profiles render %d and %d arguments", len(pc.args), len(big.args))
+	}
+	var diff []string
+	for i := range pc.args {
+		if pc.args[i] != big.args[i] {
+			diff = append(diff, pc.args[i]+" -> "+big.args[i])
+		}
+	}
+	if len(diff) != 1 || diff[0] != "--max-num-batched-tokens=512 -> --max-num-batched-tokens=2048" {
+		t.Fatalf("the profiles differ in %v, want only the step budget", diff)
+	}
+	if !slices.Equal(pc.instanceTypes, big.instanceTypes) {
+		t.Fatalf("instance types %v and %v differ", pc.instanceTypes, big.instanceTypes)
 	}
 }
 

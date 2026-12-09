@@ -1,0 +1,18 @@
+# Read-only AWS calls with --profile gpu-lab --region ap-northeast-2 at 2026-12-09T08:01:16Z, output as printed.
+# aws ec2 describe-spot-price-history --instance-types g5.xlarge g5.2xlarge --product-descriptions Linux/UNIX --start-time 2026-12-09T08:01:16Z
+g5.2xlarge	ap-northeast-2a	0.686700	2026-12-09T08:00:00+00:00
+g5.2xlarge	ap-northeast-2d	0.740700	2026-12-09T07:00:00+00:00
+g5.2xlarge	ap-northeast-2c	0.711400	2026-12-09T07:00:00+00:00
+g5.xlarge	ap-northeast-2c	0.639000	2026-12-09T05:00:00+00:00
+g5.xlarge	ap-northeast-2a	0.607900	2026-12-09T05:00:00+00:00
+g5.xlarge	ap-northeast-2d	0.623500	2026-12-09T04:00:00+00:00
+# aws ec2 get-spot-placement-scores --instance-types g5.xlarge --target-capacity 2 --single-availability-zone --region-names ap-northeast-2
+apne2-az3	1
+apne2-az1	1
+apne2-az4	1
+# aws ec2 get-spot-placement-scores --instance-types g5.2xlarge --target-capacity 2 --single-availability-zone --region-names ap-northeast-2
+apne2-az3	9
+apne2-az1	9
+apne2-az4	2
+# aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].[InstanceType,State.Name]'
+# (no output: no instance pending or running)

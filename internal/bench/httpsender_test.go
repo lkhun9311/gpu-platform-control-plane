@@ -512,6 +512,30 @@ var _ = Describe("the gateway's own decision in the evidence", func() {
 		Expect(rows).To(HaveLen(1))
 		Expect([]string{rows[0].RoutingPolicy, rows[0].RoutedBackend, rows[0].RoutingReason, rows[0].RoutingMatch, rows[0].RoutingLoad}).
 			To(Equal([]string{"PrefixAffinity", "prefix-route/qwen-b", "prefix_match", "156/160", "3/1"}))
+		// PrefixAffinity sets no pending header, and the row must not invent one.
+		Expect(rows[0].RoutingPending).To(BeEmpty())
+	})
+
+	// The routing 2x2 study reads what each PendingPrefill decision saw from this header alone.
+	// Mutation that turns this red: drop the RoutingPending line from withAdmissionDecision or from the RawRow literal
+	// in Replay.
+	It("carries PendingPrefill's pending header into the raw row and its JSON", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Routing-Policy", "PendingPrefill")
+			w.Header().Set("X-Routing-Backend", "prefix-route/qwen-a")
+			w.Header().Set("X-Routing-Reason", "prefix_escape")
+			w.Header().Set("X-Routing-Pending", "1975/0/1975")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+		sender := NewHTTPSender(srv.URL, "m", nil, 5*time.Second, SenderConn{MaxIdleConnsPerHost: 8, DrainForReuse: true})
+		rows := Replay(context.Background(), sender, []TraceRow{{Index: 0, PromptLenChars: 40, MaxOutputTokens: 4}}, ReplayOptions{})
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].RoutingPending).To(Equal("1975/0/1975"))
+		// The scorer reads the JSON key, so the tag is part of the contract too.
+		out, err := json.Marshal(rows[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(out)).To(ContainSubstring(`"routingPending":"1975/0/1975"`))
 	})
 
 	It("carries the bound priority into the raw row", func() {

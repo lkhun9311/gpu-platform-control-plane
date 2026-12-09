@@ -3,6 +3,7 @@
 # prefix cache.
 #
 #   hack/eks-serve/prefix-route-study/rehearse-kind.sh               # build, run all twelve cells, score, delete the cluster
+#   ROUTING_STUDY=2x2 hack/eks-serve/prefix-route-study/rehearse-kind.sh  # the routing 2x2's eight cells instead, the stubs following each cell's profile
 #   hack/eks-serve/prefix-route-study/rehearse-kind.sh write-status  # used by run.sh during a rehearsal; not for operators
 #
 # What it exercises: the gateway's real routing policies set through each InferenceDeployment's spec, fresh engines
@@ -32,12 +33,59 @@ KUEUE_VERSION=v0.18.3
 # Its prefill is 130 µs a token, so a full miss takes about 1.3 s, near the 1.35 s Finding 9 measured for 7,695 tokens.
 STUB_KV=513000
 STUB_ARGS="--port=8000 --metrics --tokens-from-request --ttft-ms=20 --itl-ms=5 --enable-prefix-caching --stub-kv-capacity-tokens=$STUB_KV --stub-prefill-us-per-token=130 --stub-serial-prefill"
+# With ROUTING_STUDY=2x2 the runner moves each engine's profile between max_num_batched_tokens 512 and 2048.
+# The stub has no scheduler for the budget to change, so it only reports it in its vLLM-style args line, which is what
+# the runner and the scorer read; the rehearsal shows the budget reaching the engine, not what the budget does.
+ROUTING_STUDY="${ROUTING_STUDY:-}"
+declare -A PROFILE_BUDGET=([v0.27.1-a10g-prefix-cache]=512 [v0.27.1-a10g-prefix-cache-mbt2048]=2048)
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+
+# stub_patch ARGS prints the JSON patch that points an engine's Deployment at the stub with ARGS.
+stub_patch() {
+  python3 -c '
+import json, sys
+print(json.dumps([
+    {"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "benchharness:" + sys.argv[1]},
+    {"op": "replace", "path": "/spec/template/spec/containers/0/imagePullPolicy", "value": "IfNotPresent"},
+    {"op": "replace", "path": "/spec/template/spec/containers/0/command", "value": ["/benchharness", "stub-serve"]},
+    {"op": "replace", "path": "/spec/template/spec/containers/0/args", "value": sys.argv[2].split()},
+]))' "$TAG" "$1"
+}
+
+# stub_args E prints the stub's arguments for engine E: the fixed ones, and under the 2×2 the budget its profile names.
+stub_args() {
+  local profile budget
+  if [[ "$ROUTING_STUDY" != 2x2 ]]; then
+    echo "$STUB_ARGS"
+    return
+  fi
+  profile="$(k -n "$NS" get inferencedeployment "$1" -o jsonpath='{.spec.engine.vllm.profile}')" || return 1
+  budget="${PROFILE_BUDGET[$profile]:-}"
+  [[ -n "$budget" ]] || { echo "profile '$profile' has no budget in the rehearsal's table" >&2; return 1; }
+  echo "$STUB_ARGS --max-num-batched-tokens=$budget"
+}
+
+# render_stubs does the re-render the stopped operator would after a profile change: each engine whose stub runs
+# other arguments than its profile asks for is patched and rolled out before its status is written.
+# The rollout is waited for so that no Pod of the old template is left for the runner to take as the fresh engine.
+render_stubs() {
+  local e dep want got
+  for e in qwen-a qwen-b; do
+    want="$(stub_args "$e")" || return 1
+    dep="$(k -n "$NS" get deploy -l "app.kubernetes.io/instance=$e" -o jsonpath='{.items[0].metadata.name}')" || return 1
+    got="$(k -n "$NS" get deploy "$dep" -o jsonpath='{.spec.template.spec.containers[0].args}' |
+      python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')" || return 1
+    [[ "$got" == "$want" ]] && continue
+    k -n "$NS" patch deploy "$dep" --type json -p "$(stub_patch "$want")" || return 1
+    k -n "$NS" rollout status "deploy/$dep" --timeout=240s || return 1
+  done
+}
 
 # write_status writes what the stopped operator would: EngineInForce True for each engine's current generation.
 write_status() {
   local e gen now
+  render_stubs || return 1
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   for e in qwen-a qwen-b; do
     gen="$(k -n "$NS" get inferencedeployment "$e" -o jsonpath='{.metadata.generation}')"
@@ -130,14 +178,8 @@ k -n "$SYS" wait --for=delete pod -l control-plane=controller-manager --timeout=
 for e in qwen-a qwen-b; do
   dep="$(k -n "$NS" get deploy -l "app.kubernetes.io/instance=$e" -o jsonpath='{.items[0].metadata.name}')"
   k -n "$NS" get deploy "$dep" -o yaml >"$EXDIR/engine-$e-as-rendered.yaml"
-  k -n "$NS" patch deploy "$dep" --type json -p "$(python3 -c '
-import json, sys
-print(json.dumps([
-    {"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "benchharness:" + sys.argv[1]},
-    {"op": "replace", "path": "/spec/template/spec/containers/0/imagePullPolicy", "value": "IfNotPresent"},
-    {"op": "replace", "path": "/spec/template/spec/containers/0/command", "value": ["/benchharness", "stub-serve"]},
-    {"op": "replace", "path": "/spec/template/spec/containers/0/args", "value": sys.argv[2].split()},
-]))' "$TAG" "$STUB_ARGS")" >>"$LOG" 2>&1 || die "point $e at the stub"
+  args="$(stub_args "$e" 2>>"$LOG")" || die "the stub's arguments for $e"
+  k -n "$NS" patch deploy "$dep" --type json -p "$(stub_patch "$args")" >>"$LOG" 2>&1 || die "point $e at the stub"
 done
 # The rendered affinity asks for a g5 node marked for GPU work; both workers are made one only now, after the stubs replaced
 # the rendered template. Labelled earlier, the rendered Pods start pulling the 9 GiB vLLM image, and a Pod mid-pull
@@ -152,7 +194,7 @@ for e in qwen-a qwen-b; do
 done
 
 log "runner"
-export CONTEXT EXDIR STUDY_REHEARSAL=1 STUDY_DEADLINE=$(($(date +%s) + 6 * 3600)) WAIT_ENGINE=300 SCORE_ARGS="--capacity-tokens $STUB_KV --engine-unpinned"
+export CONTEXT EXDIR ROUTING_STUDY STUDY_REHEARSAL=1 STUDY_DEADLINE=$(($(date +%s) + 6 * 3600)) WAIT_ENGINE=300 SCORE_ARGS="--capacity-tokens $STUB_KV --engine-unpinned"
 if ! "$HERE/run.sh"; then
   die "runner stopped: $(cat "$EXDIR/prefix-route-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
 fi
