@@ -38,6 +38,9 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="autoscaling refuses replicasOwner External: both would write the Deployment's replicas"
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.admission) || self.admission.mode != 'HoldCap'",message="autoscaling refuses admission.mode HoldCap: HoldCap requires one engine, and the autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.routing) || self.routing.policy != 'PrefixAffinity'",message="autoscaling refuses routing.policy PrefixAffinity: PrefixAffinity requires one engine, and the autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.routing) || self.routing.policy != 'PendingPrefill' || self.replicas <= 1",message="routing.policy PendingPrefill requires replicas at most 1: it routes by the same prefix index as PrefixAffinity, so the prefix the gateway remembers is cached on only one engine"
+// +kubebuilder:validation:XValidation:rule="!has(self.replicasOwner) || self.replicasOwner != 'External' || !has(self.routing) || self.routing.policy != 'PendingPrefill'",message="replicasOwner External refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and an autoscaler may add a second"
+// +kubebuilder:validation:XValidation:rule="!has(self.autoscaling) || !has(self.routing) || self.routing.policy != 'PendingPrefill'",message="autoscaling refuses routing.policy PendingPrefill: PendingPrefill requires one engine, and the autoscaler may add a second"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.gpuCount == 1",message="spec.engine requires gpuCount 1: its only profile is one engine on one A10G"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.model.storageUri.matches('^hf://[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$')",message="spec.engine requires model.storageUri of the form hf://<org>/<repo>"
 // +kubebuilder:validation:XValidation:rule="!has(self.engine) || self.engine.vllm.profile == 'experimental-a10g' || self.image.endsWith('@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967')",message="spec.engine requires spec.image pinned to the vLLM v0.27.1 digest the profile was measured on, from any registry"
@@ -90,7 +93,7 @@ type InferenceDeploymentSpec struct {
 	// Absent is Controller, which writes spec.replicas on every reconcile and so undoes any autoscaler.
 	// External leaves spec.replicas to an autoscaler, which may patch the Deployment as an AIBrix PodAutoscaler does or use its scale subresource as an HPA does.
 	// Turning External back to Controller sets the Deployment to spec.replicas on the next reconcile, whatever the autoscaler had chosen.
-	// External refuses HoldCap and PrefixAffinity, which are correct only on one engine and so cannot let a writer outside this spec add a second.
+	// External refuses HoldCap, PrefixAffinity and PendingPrefill, which are correct only on one engine and so cannot let a writer outside this spec add a second.
 	// +kubebuilder:validation:Enum=Controller;External
 	// +optional
 	ReplicasOwner string `json:"replicasOwner,omitempty"`
@@ -136,16 +139,19 @@ const (
 	RoutingPolicyRoundRobin     = "RoundRobin"
 	RoutingPolicyLeastQueue     = "LeastQueue"
 	RoutingPolicyPrefixAffinity = "PrefixAffinity"
+	RoutingPolicyPendingPrefill = "PendingPrefill"
 )
 
 // InferenceRouting selects the gateway's routing across the deployments serving one model.
 type InferenceRouting struct {
-	// policy is RoundRobin, LeastQueue or PrefixAffinity.
+	// policy is RoundRobin, LeastQueue, PrefixAffinity or PendingPrefill.
 	// LeastQueue picks the deployment with the fewest requests the gateway has outstanding on it.
 	// PrefixAffinity picks the deployment the gateway last sent the longest run of this prompt's leading text to, an approximation of the engine's prefix cache, and falls back to LeastQueue when that deployment is busier by more than the matched prefix would save.
 	// None of them was measured before docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md registered a study of all three.
-	// PrefixAffinity requires replicas at most 1, because the Service behind a deployment picks among its engines and the prefix lands on only one.
-	// +kubebuilder:validation:Enum=RoundRobin;LeastQueue;PrefixAffinity
+	// PendingPrefill uses PrefixAffinity's index but reads load as the estimated uncached prompt tokens the gateway has sent each deployment and not yet seen first content for, so an unmatched prompt goes where the least prefill is waiting and a match is left once the prefill waiting ahead of it exceeds the tokens the match saves.
+	// It is opt-in and unmeasured.
+	// PrefixAffinity and PendingPrefill require replicas at most 1, because the Service behind a deployment picks among its engines and the prefix lands on only one.
+	// +kubebuilder:validation:Enum=RoundRobin;LeastQueue;PrefixAffinity;PendingPrefill
 	// +required
 	Policy string `json:"policy"`
 }

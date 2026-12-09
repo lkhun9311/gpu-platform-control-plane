@@ -273,13 +273,14 @@ func CheckSharedStoreAdmission(mode AdmissionMode) error {
 const (
 	singleGatewayHoldCap        = "holdcap"
 	singleGatewayPrefixAffinity = "prefix_affinity"
+	singleGatewayPendingPrefill = "pending_prefill"
 )
 
 // singleGatewayFeature names the per-process feature a request would use, when the shared store means other replicas
 // may be applying their own copy of it, or returns empty.
 //
 // HoldCap counts only as the head, because holdCapTargets drops a HoldCap backend from the tail and nothing reaches it there.
-// PrefixAffinity counts when routingPolicyFor selects it, the same rule routing applies.
+// PrefixAffinity and PendingPrefill count when routingPolicyFor selects them, the same rule routing applies.
 // RoundRobin and LeastQueue keep per-replica counters too, but only spread load, and promise nothing N replicas break.
 func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if !s.sharedStore || len(targets) == 0 {
@@ -288,8 +289,11 @@ func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if targets[0].Admission == AdmissionHoldCap {
 		return singleGatewayHoldCap
 	}
-	if routingPolicyFor(targets) == platformv1.RoutingPolicyPrefixAffinity {
+	switch routingPolicyFor(targets) {
+	case platformv1.RoutingPolicyPrefixAffinity:
 		return singleGatewayPrefixAffinity
+	case platformv1.RoutingPolicyPendingPrefill:
+		return singleGatewayPendingPrefill
 	}
 	return ""
 }
@@ -867,6 +871,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer idle.stop()
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(w), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
 		stream: newStreamTiming(entry, tenant, meta.Model)}
+	// A request is pending prefill on its backend until its first content reaches the client, or until it ends
+	// without any, which the deferred done above covers.
+	rec.stream.onFirst = routed.firstContent
 	tr.watch(rec.stream)
 	// Each candidate is tried until one answers, and the two conditions below are what make that safe rather
 	// than merely useful.
@@ -997,13 +1004,13 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 // route applies the routing policy every candidate agrees on, if any, and reports the decision on the response.
 //
 // It returns the candidates with the chosen backend first, and the decision, whose done releases the request's
-// outstanding count and whose move follows it to a fallback; with no policy the candidates come back as they were and
-// both do nothing.
+// outstanding count, whose move follows it to a fallback, and whose firstContent releases its pending prefill; with no
+// policy the candidates come back as they were and all three do nothing.
 func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
 	policy := routingPolicyFor(targets)
 	if policy == "" {
-		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}}
+		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
 	ordered, dec := s.routerFor().route(targets, policy, tenant, model, func() string {
 		rc, err := body()

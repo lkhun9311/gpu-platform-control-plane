@@ -43,6 +43,10 @@ const (
 	// The load escape's one-step-per-request assumption is unmeasured, and these two numbers beside each request's
 	// matched chunks are what a study needs to test it afterwards.
 	HeaderRoutingLoad = "X-Routing-Load"
+	// HeaderRoutingPending is "<pending on the chosen backend>/<least pending>/<this request's charge>" in estimated
+	// prompt tokens under PendingPrefill, absent otherwise.
+	// The first two are what the decision read, before this request was charged.
+	HeaderRoutingPending = "X-Routing-Pending"
 	// HeaderDestinationEndpoint is the Gateway API Inference Extension's destination header, which the endpoint
 	// picker sets and the proxy in front of the engines obeys.
 	// The gateway only ever removes it from what a caller sent (proxy.go).
@@ -105,11 +109,15 @@ type router struct {
 	mu          sync.Mutex
 	next        map[string]uint64
 	outstanding map[string]int
-	index       *prefixIndex
+	// pending is PendingPrefill's load: per backend, the estimated uncached prompt tokens of requests routed there
+	// that have not yet produced first content.
+	// Only PendingPrefill charges it, so under every other policy it stays empty.
+	pending map[string]int
+	index   *prefixIndex
 }
 
 func newRouter(cfg RoutingConfig) *router {
-	return &router{cfg: cfg, next: map[string]uint64{}, outstanding: map[string]int{},
+	return &router{cfg: cfg, next: map[string]uint64{}, outstanding: map[string]int{}, pending: map[string]int{},
 		index: newPrefixIndex(cfg.CapacityChunks, cfg.MaxBackends)}
 }
 
@@ -122,10 +130,17 @@ type routingDecision struct {
 	matched, total int
 	// load and least are the outstanding counts on the chosen and the least loaded backend before this request.
 	load, least int
-	// done releases the request's place in the outstanding count of the backend serving it.
+	// pending and leastPending are the pending prefill tokens on the chosen and the least pending backend before this
+	// request, and charge is what this request added; all three are reported under PendingPrefill only.
+	pending, leastPending, charge int
+	// done releases the request's place in the outstanding count of the backend serving it, and any pending prefill
+	// charge first content has not already released.
 	done func()
-	// move transfers that place to a fallback the request has moved to.
+	// move transfers that place, and the charge still held, to a fallback the request has moved to.
 	move func(*BackendRef)
+	// firstContent releases the pending prefill charge, because the engine has finished this request's prompt by the
+	// time it emits content.
+	firstContent func()
 }
 
 // routeKey names a backend in the router's maps: its InferenceDeployment, or its URL when a test gave it none.
@@ -157,7 +172,8 @@ func routingPolicyFor(targets []*BackendRef) string {
 		}
 	}
 	switch p {
-	case platformv1.RoutingPolicyRoundRobin, platformv1.RoutingPolicyLeastQueue, platformv1.RoutingPolicyPrefixAffinity:
+	case platformv1.RoutingPolicyRoundRobin, platformv1.RoutingPolicyLeastQueue, platformv1.RoutingPolicyPrefixAffinity,
+		platformv1.RoutingPolicyPendingPrefill:
 		return p
 	}
 	// An unknown value is what the CRD's enum refuses; a gateway newer than its CRD keeps the ordering rather than
@@ -169,17 +185,18 @@ func routingPolicyFor(targets []*BackendRef) string {
 // order as fallback.
 // It also counts the request as outstanding on that backend until done is called.
 //
-// prompt is read only under PrefixAffinity, so the other policies never decode the body a second time.
+// prompt is read only under PrefixAffinity and PendingPrefill, so the other policies never decode the body a second
+// time.
 func (r *router) route(targets []*BackendRef, policy, tenant, model string, prompt func() string) ([]*BackendRef, routingDecision) {
 	dec := routingDecision{policy: policy}
 	var chain []uint64
-	if policy == platformv1.RoutingPolicyPrefixAffinity {
+	if policy == platformv1.RoutingPolicyPrefixAffinity || policy == platformv1.RoutingPolicyPendingPrefill {
 		// Hashed before the lock: it is the only per-request cost that grows with the prompt.
 		chain = prefixChain(tenant, model, prompt(), r.cfg.ChunkChars, r.cfg.MaxChunks)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	pick := 0
+	pick, charge := 0, 0
 	switch policy {
 	case platformv1.RoutingPolicyRoundRobin:
 		key := targets[0].Namespace + "/" + model
@@ -192,21 +209,29 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 	case platformv1.RoutingPolicyPrefixAffinity:
 		pick, dec.reason, dec.matched = r.prefixPick(targets, model, chain)
 		dec.total = len(chain)
-		// Recorded at decision time, as llm-d's producer does: the gateway assumes the chosen engine now holds the
-		// prefix, before it has computed anything.
-		// A request that then fails leaves a belief the engine does not share, which costs one later miss.
-		r.index.record(routeKey(targets[pick]), chain)
-		routingIndexEntries.Set(float64(r.index.entries))
-		routingIndexEvictions.Add(float64(r.index.evictions))
-		r.index.evictions = 0
+		r.recordPrefix(targets[pick], chain)
+	case platformv1.RoutingPolicyPendingPrefill:
+		var onPick int
+		pick, dec.reason, dec.matched, onPick = r.pendingPick(targets, model, chain)
+		dec.total = len(chain)
+		// The charge is what the chosen engine is expected to compute, so it is the chunks that backend does not hold,
+		// which after an escape is not the best match's complement.
+		charge = r.chunkTokens(len(chain) - onPick)
+		r.recordPrefix(targets[pick], chain)
 	}
 	chosen := targets[pick]
 	key := routeKey(chosen)
 	dec.load, dec.least = r.outstanding[key], r.minOutstanding(targets)
 	r.addOutstanding(chosen, 1)
+	if policy == platformv1.RoutingPolicyPendingPrefill {
+		dec.pending, dec.leastPending, dec.charge = r.pending[key], r.minPending(targets, -1), charge
+		r.addPending(chosen, charge)
+	}
 	// The request is outstanding on whichever backend is serving it: the chosen one, or a fallback it moved to.
-	// Both closures take the lock, and released keeps a move that races the end from counting a finished request.
-	serving, released := chosen, false
+	// Every closure takes the lock, and released keeps a move that races the end from counting a finished request.
+	// charged is the part of the charge still held, so whichever of first content and the end comes first releases
+	// it and the other finds nothing left; under every policy but PendingPrefill it starts at zero.
+	serving, released, charged := chosen, false, charge
 	var once sync.Once
 	dec.done = func() {
 		once.Do(func() {
@@ -214,7 +239,15 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 			defer r.mu.Unlock()
 			released = true
 			r.addOutstanding(serving, -1)
+			r.addPending(serving, -charged)
+			charged = 0
 		})
+	}
+	dec.firstContent = func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.addPending(serving, -charged)
+		charged = 0
 	}
 	dec.move = func(to *BackendRef) {
 		r.mu.Lock()
@@ -223,8 +256,10 @@ func (r *router) route(targets []*BackendRef, policy, tenant, model string, prom
 			return
 		}
 		r.addOutstanding(serving, -1)
+		r.addPending(serving, -charged)
 		serving = to
 		r.addOutstanding(serving, 1)
+		r.addPending(serving, charged)
 	}
 	dec.backend = chosen
 	routingDecisions.WithLabelValues(policy, chosen.Namespace, chosen.Name, dec.reason).Inc()
@@ -309,14 +344,144 @@ func (r *router) prefixPick(targets []*BackendRef, model string, chain []uint64)
 	return best, routePrefixMatch, bestN
 }
 
+// recordPrefix records chain as held by b; the caller holds the lock.
+//
+// Recorded at decision time, as llm-d's producer does: the gateway assumes the chosen engine now holds the prefix,
+// before it has computed anything.
+// A request that then fails leaves a belief the engine does not share, which costs one later miss.
+func (r *router) recordPrefix(b *BackendRef, chain []uint64) {
+	r.index.record(routeKey(b), chain)
+	routingIndexEntries.Set(float64(r.index.entries))
+	routingIndexEvictions.Add(float64(r.index.evictions))
+	r.index.evictions = 0
+}
+
+// chunkTokens is n whole chunks in estimated tokens, at the gateway's four characters a token.
+func (r *router) chunkTokens(n int) int {
+	return n * r.cfg.ChunkChars / 4
+}
+
+// addPending moves backend's pending prefill by n tokens and publishes it; the caller holds the lock.
+//
+// A zero move touches nothing, so a policy that never charges never creates the series.
+func (r *router) addPending(b *BackendRef, n int) {
+	if n == 0 {
+		return
+	}
+	key := routeKey(b)
+	r.pending[key] += n
+	routingPendingPrefill.WithLabelValues(b.Namespace, b.Name).Set(float64(r.pending[key]))
+}
+
+// minPending is the least pending prefill on any of the targets but the one at skip, which -1 skips none of.
+// With nothing left to compare it returns -1.
+func (r *router) minPending(targets []*BackendRef, skip int) int {
+	least := -1
+	for i, t := range targets {
+		if i == skip {
+			continue
+		}
+		if p := r.pending[routeKey(t)]; least < 0 || p < least {
+			least = p
+		}
+	}
+	return least
+}
+
+// pendingPick is PendingPrefill's choice: the longest indexed prefix, unless the prefill already waiting on that
+// backend outweighs what the match saves.
+// It returns the pick, the reason, the longest match in chunks, and the chunks the picked backend holds.
+//
+// The load it reads is pending prefill tokens, not requests.
+// PrefixAffinity's escape charges each extra outstanding request one engine step, which a request already decoding
+// costs, but a cold prompt waiting for its prefill costs its whole length at the step budget, about sixteen steps for
+// the routing study's prompts.
+// So on the 2026-12-08 run a request matching 156 of 160 chunks stayed behind two cold prefills, and an unmatched
+// one went to the backend with three cold prefills waiting rather than the one with one, on a tie of outstanding
+// requests (hack/prefix-route/2026-12-08-gpu-case, shared-942 requests 18 and 13).
+//
+// The escape compares tokens with tokens: the pending prefill on the best match minus the least on any other
+// backend, against the matched tokens the match would save.
+// Placing the request on another backend costs it its matched tokens again, and the waiting prefill is what
+// it would sit behind.
+// Both sides are the gateway's characters-over-four estimate, so its bias is the same on each.
+func (r *router) pendingPick(targets []*BackendRef, model string, chain []uint64) (int, string, int, int) {
+	held := make([]int, len(targets))
+	best, bestN := 0, -1
+	for i, t := range targets {
+		held[i] = r.index.matched(routeKey(t), chain)
+		switch {
+		case held[i] > bestN:
+			best, bestN = i, held[i]
+		case held[i] == bestN && r.lighter(t, targets[best]):
+			best = i
+		}
+	}
+	if bestN <= 0 {
+		pick := r.leastPrefill(targets, model, chain, held, -1)
+		return pick, routePrefixNone, 0, held[pick]
+	}
+	if others := r.minPending(targets, best); others >= 0 && r.pending[routeKey(targets[best])]-others > r.chunkTokens(bestN) {
+		pick := r.leastPrefill(targets, model, chain, held, best)
+		return pick, routePrefixEscape, bestN, held[pick]
+	}
+	return best, routePrefixMatch, bestN, bestN
+}
+
+// lighter orders two backends holding the same match: less pending prefill first, then fewer outstanding requests.
+func (r *router) lighter(a, b *BackendRef) bool {
+	pa, pb := r.pending[routeKey(a)], r.pending[routeKey(b)]
+	if pa != pb {
+		return pa < pb
+	}
+	return r.outstanding[routeKey(a)] < r.outstanding[routeKey(b)]
+}
+
+// leastPrefill is the index of the backend where this request's prefill would finish soonest by the gateway's
+// estimate: the prefill already pending there plus this request's own uncached tokens, ties broken by fewer
+// outstanding requests and then taken in turn as leastLoaded takes them.
+// skip excludes one backend, the match an escape is leaving, or none when it is -1.
+//
+// The own tokens differ per backend only through what each holds of the prompt, so for a prompt no backend holds
+// this is the least pending prefill.
+func (r *router) leastPrefill(targets []*BackendRef, model string, chain []uint64, held []int, skip int) int {
+	cost := func(i int) int { return r.pending[routeKey(targets[i])] + r.chunkTokens(len(chain)-held[i]) }
+	var tied []int
+	for i, t := range targets {
+		if i == skip {
+			continue
+		}
+		if len(tied) == 0 {
+			tied = append(tied, i)
+			continue
+		}
+		head := tied[0]
+		c, hc := cost(i), cost(head)
+		o, ho := r.outstanding[routeKey(t)], r.outstanding[routeKey(targets[head])]
+		switch {
+		case c < hc || (c == hc && o < ho):
+			tied = append(tied[:0], i)
+		case c == hc && o == ho:
+			tied = append(tied, i)
+		}
+	}
+	key := "tie/" + targets[0].Namespace + "/" + model
+	pick := tied[r.next[key]%uint64(len(tied))]
+	r.next[key]++
+	return pick
+}
+
 // setHeaders reports the decision on the response.
 func (d routingDecision) setHeaders(h interface{ Set(string, string) }) {
 	h.Set(HeaderRoutingPolicy, d.policy)
 	h.Set(HeaderRoutingBackend, routeKey(d.backend))
 	h.Set(HeaderRoutingReason, d.reason)
 	h.Set(HeaderRoutingLoad, strconv.Itoa(d.load)+"/"+strconv.Itoa(d.least))
-	if d.policy == platformv1.RoutingPolicyPrefixAffinity {
+	if d.policy == platformv1.RoutingPolicyPrefixAffinity || d.policy == platformv1.RoutingPolicyPendingPrefill {
 		h.Set(HeaderRoutingMatch, strconv.Itoa(d.matched)+"/"+strconv.Itoa(d.total))
+	}
+	if d.policy == platformv1.RoutingPolicyPendingPrefill {
+		h.Set(HeaderRoutingPending, strconv.Itoa(d.pending)+"/"+strconv.Itoa(d.leastPending)+"/"+strconv.Itoa(d.charge))
 	}
 }
 
@@ -372,6 +537,11 @@ var (
 	routingOutstanding = promauto.With(metrics.Registry).NewGaugeVec(prometheus.GaugeOpts{
 		Name: metricPrefix + "routing_outstanding_requests",
 		Help: "Requests this gateway has routed to a backend under a routing policy and not yet finished.",
+	}, []string{"namespace", "name"})
+	// routingPendingPrefill is the load PendingPrefill decides on, so a run can see what each decision read.
+	routingPendingPrefill = promauto.With(metrics.Registry).NewGaugeVec(prometheus.GaugeOpts{
+		Name: metricPrefix + "routing_pending_prefill_tokens",
+		Help: "Estimated uncached prompt tokens this gateway has routed to a backend under PendingPrefill and not yet seen first content for.",
 	}, []string{"namespace", "name"})
 	routingIndexEntries = promauto.With(metrics.Registry).NewGauge(prometheus.GaugeOpts{
 		Name: metricPrefix + "routing_prefix_index_entries",
