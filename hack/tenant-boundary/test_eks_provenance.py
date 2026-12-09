@@ -393,6 +393,13 @@ class AttacksOnEks(unittest.TestCase):
         self.assertFalse(row["pass"])
         self.assertIn("inconclusive: the control converge-attacker-to-witness was not recorded", row["observed"])
 
+    def test_an_eks_run_without_any_control_is_inconclusive(self):
+        # Only the archived kind runs, made before the controls existed, are scored without them.
+        self.fx.records = [r for r in self.fx.records if not r["id"].startswith("converge-")]
+        row = self.removal("n-attacker-to-b-engine-pod@without-b-ingress")
+        self.assertFalse(row["pass"])
+        self.assertIn("inconclusive: the control converge-witness-to-b-engine-pod was not recorded", row["observed"])
+
     def test_a_removal_not_yet_in_force_is_inconclusive(self):
         # The witness still timed out when the bound passed, so the timeout beside it may be the removed policy's.
         self.fx.record("converge-witness-to-b-engine-pod@without-b-ingress").update(exit=1, stdout="", stderr=TIMEOUT)

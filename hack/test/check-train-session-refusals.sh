@@ -404,6 +404,8 @@ if [[ "$(id -u)" != 0 ]]; then
 fi
 chmod 600 "$work/ips/lab/run.log"
 # A directory the scan cannot list would otherwise be skipped by os.walk, and its records with it.
+# The readable file is clean here, so the refusal can only come from the directory.
+echo "pod 10.244.1.7" >"$work/ips/lab/run.log"
 mkdir -p "$work/ips/attacks" && chmod 000 "$work/ips/attacks"
 if [[ "$(id -u)" != 0 ]]; then
   if out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"; then
