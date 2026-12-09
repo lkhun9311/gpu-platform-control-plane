@@ -1,0 +1,13 @@
+{
+  "study": "routing-2x2-2026-12-09",
+  "arm": "PendingPrefill-mbt2048",
+  "connMode": "pooled",
+  "maxIdleConnsPerHost": 600,
+  "drainForReuse": true,
+  "timeoutMs": 30000,
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "priorities": {},
+  "requestIdPrefix": "study-shared-945-PendingPrefill-mbt2048",
+  "binarySha256": "6e8eb7ed7d336be8b7c393f1c7c2a03924dad4eb0e6cc64c379ddb372e93bb0c"
+}

@@ -1,0 +1,31 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"platform.lkhun9311.github.io/v1","kind":"GPUQuotaPolicy","metadata":{"annotations":{"platform.lkhun9311.github.io/tier":"premium"},"name":"prefix-study-premium"},"spec":{"gpuClass":"a10g","limits":{"gpuCount":2},"targetNamespace":"prefix-route","tenant":"premium-1"}}
+    platform.lkhun9311.github.io/tier: premium
+  creationTimestamp: "2026-12-09T17:13:18Z"
+  finalizers:
+  - gpuquotapolicy.platform.lkhun9311.github.io/finalizer
+  generation: 1
+  name: prefix-study-premium
+  resourceVersion: "4369"
+  uid: b65f4d42-fd3f-41e9-b24f-e0e14f16e60f
+spec:
+  gpuClass: a10g
+  limits:
+    gpuCount: 2
+  targetNamespace: prefix-route
+  tenant: premium-1
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-09T17:13:18Z"
+    message: ResourceQuota synced from policy
+    observedGeneration: 1
+    reason: QuotaSynced
+    status: "True"
+    type: Synced
+  lastTransitionTime: "2026-12-09T17:13:18Z"
+  observedGeneration: 1
+  phase: Synced
