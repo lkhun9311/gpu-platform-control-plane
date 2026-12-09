@@ -198,9 +198,11 @@ def main(argv):
                       f"PrefixAffinity {pa['tail']['qualify_min']} of {pa['tail']['size']}, LeastQueue {lq['tail']['qualify_min']} of {lq['tail']['size']}")
         judge("P4 goodput", b, pa["goodput"] >= lq["goodput"], f"{pa['goodput']:.3f} against {lq['goodput']:.3f} requests/s within {GOODPUT_TTFT_MS:.0f} ms")
         # P5 is the claim run 2 failed; it is printed as an outcome and does not decide the verdict, as registered.
-        # When the same requests set both arms' p99, the gap is one request measured twice, so no direction is printed.
+        # When both arms' p99 is the same request, and the rows above it are the same requests too, the gap is that one request measured twice.
+        # No direction is printed then; this is a reporting rule, and the numbers stay on the line.
+        # Matching tails alone are not enough, because the boundary can be a different request in each arm.
         # On 2026-12-08 shared-942 printed "not lower" for 22.4 ms between two measurements of index 6.
-        same = set(pa["tail"]["above"] + pa["tail"]["tied"]) == set(lq["tail"]["above"] + lq["tail"]["tied"])
+        same = pa["tail"]["tied"] == lq["tail"]["tied"] and set(pa["tail"]["above"]) == set(lq["tail"]["above"])
         outcome = "same requests in both arms, not comparable" if same else ("lower" if pa["p99"] < lq["p99"] else "not lower")
         lines.append(f"P5 full p99 (reported, predicted unreliable) {b}: {outcome}  {pa['p99']:.1f} against {lq['p99']:.1f} ms")
     if missing:

@@ -85,6 +85,14 @@ class FullP99Comparability(unittest.TestCase):
         # The other block's tails differ, so its direction is still printed.
         self.assertIn(": lower  1000.0 against 2000.0 ms", p5(lines, "shared-941"))
 
+    def test_the_same_tail_with_a_different_boundary_request_keeps_the_direction(self):
+        # The same five rows, but the p99 is index 5 in one arm and index 4 in the other.
+        cells = passing()
+        cells[("shared-942", "LeastQueue")] = cell(0.53, 2000.0, 0.79, indexes=(1, 2, 3, 5, 4), p99=2000.0)
+        cells[("shared-942", "PrefixAffinity")] = cell(0.82, 1000.0, 0.80, indexes=(1, 2, 3, 4, 5), p99=1900.0)
+        code, lines = run(cells)
+        self.assertIn(": lower  1900.0 against 2000.0 ms", p5(lines, "shared-942"))
+
     def test_different_tail_rows_keep_the_direction(self):
         cells = passing()
         cells[("shared-942", "PrefixAffinity")] = cell(0.82, 1000.0, 0.80, p99=2500.0)
