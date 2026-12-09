@@ -14,13 +14,16 @@ One session of `hack/eks-gitops-session.sh` with `STUDY=e2e TENANT_BOUNDARY=yes`
 2. The GitOps baseline and the end-to-end harness run as `STUDY=e2e` always has.
    No NetworkPolicy exists in their namespaces, so standard mode leaves them open, as the CNI without enforcement did.
 3. The harness's Kueue, operator, gateway and `GPUQuotaPolicy` objects are cleared.
-4. The cluster root is planned again with `network_policy_strict=true`.
+   The harness's `ResourceFlavor` and any `ClusterQueue` left are deleted while Kueue still runs, because only Kueue releases their resource-in-use finalizer.
+4. The cluster root is planned again with `network_policy_strict=true`; the plan and its inspection share one deadline inside `BW_PLAN`.
    The plan is applied only if its one change is `module.eks.aws_eks_addon.this["vpc-cni"] update`; anything else stops the suite before it starts.
    The session then waits for the `aws-node` rollout, reads `NETWORK_POLICY_ENFORCING_MODE=strict` back from the DaemonSet, gives `kube-system` an allow-all policy, restarts CoreDNS and the EBS CSI controller so they start under strict mode with it, and saves `aws eks describe-addon` for `vpc-cni` and the cluster's name, ARN and endpoint from `aws eks describe-cluster`.
    The full `describe-cluster` answer is not kept, because its `publicAccessCidrs` is the operator's own address, and the strict plan, which holds that address and the prior state, is written to a temporary directory and removed.
 5. `hack/tenant-boundary/run.sh` (the lab, 23 checks) and then `hack/tenant-boundary/attacks.sh` (92 records) run with `TB_PLATFORM=eks`.
    The attacks build the controller, gateway and stub engine from the committed tree, push them to the `gpu-platform-e2e/*` ECR repositories under a tag of the run, and run every Pod by the digest the push returned.
-6. The namespaces each script recorded as its own (`created-namespaces.txt`, written before each is created) are deleted, and no other: a namespace a script found already there and refused is never recorded, so the session cannot delete it.
+6. The namespaces the scripts created are deleted, and no other.
+   Each script creates its namespaces with `kubectl create`, which fails on one already there, labelled `tenant-boundary.lkhun9311.github.io/run=<run>` in the same request, and records only those (`created-namespaces.txt`).
+   The scripts and the session delete by that label, so a namespace another invocation made under the same name is never deleted.
    The EBS volume of B's claim is waited for until EC2 reports it gone, and the session destroys the cluster as usual.
 
 ### Why the namespaces the kind run leaves open get an allow-all policy
@@ -80,13 +83,13 @@ The session stops the suite, and the record says which rule stopped it:
 1. The strict-mode plan changes anything besides the `vpc-cni` add-on (`strict-plan-changes.txt`).
 2. After the apply, the `aws-node` DaemonSet does not run `NETWORK_POLICY_ENFORCING_MODE=strict`, or its rollout or CoreDNS's restart does not finish.
 3. The lab or the attacks exceed `BOUNDARY_LAB_BUDGET` (1,200 s) or `BOUNDARY_ATTACK_BUDGET` (4,200 s); the script is sent TERM and then KILL.
-4. The TTL kill switch (`TTL_MINUTES`, at least 266 with the default budgets; the session refuses less) or the session lease's reaper fires; the cluster is destroyed regardless of the suite.
-   The minimum is derived from the suite's bounded phases (`BW_*` in `hack/eks-gitops-session.sh`, 5,460 s), the two budgets, the harness's 2,100 s and the session's 3,000 s.
+4. The TTL kill switch (`TTL_MINUTES`, at least 271 with the default budgets; the session refuses less) or the session lease's reaper fires; the cluster is destroyed regardless of the suite.
+   The minimum is derived from the suite's bounded phases (`BW_*` in `hack/eks-gitops-session.sh`, 5,740 s), the two budgets, the harness's 2,100 s and the session's 3,000 s.
 5. The GitOps baseline fails: neither the harness nor the suite runs.
    The handoff to the harness fails (Argo CD's applications, the GitOps Kueue or the operator did not clear): the suite does not run, and it also checks for itself that Argo CD holds no application before it clears anything.
 6. Before anything is armed or billed, the t3.large On-Demand price in Seoul is above $0.15/h, or the `vpc-cni` `v1.22.4-eksbuild.3` configuration schema does not declare `enableNetworkPolicy` and `env.NETWORK_POLICY_ENFORCING_MODE`, or either answer cannot be read (`hack/lib/boundary-gates.sh`; the answers are kept in `boundary/`).
    `BOUNDARY_MAX_T3_LARGE` can only tighten the $0.15/h ceiling; an override above it or not a finite price is refused.
-   The session also refuses, before it arms anything, a Region other than `ap-northeast-2`, any `TF_VAR_` variable in its environment (the worker type is pinned with `-var`), a python3 without PyYAML, and an `EXDIR/boundary` that is not empty.
+   The session also refuses, before it arms anything, a Region other than `ap-northeast-2`, any `TF_VAR_` or `TF_CLI_ARGS` variable in its environment (the worker type is pinned with `-var`), a `terraform.tfvars` or `*.auto.tfvars` file in `infra/aws/cluster` (Terraform loads them unasked and `.gitignore` hides them from the clean-tree check), a python3 without PyYAML, and an `EXDIR/boundary` that is not empty.
    This one stops the whole session, not only the suite.
 
 A failure of the e2e harness does not stop the suite, which installs its own copies; it is reported beside it.
@@ -103,12 +106,16 @@ A run is **void**, and nothing from it is published as a result, if any of these
 - the attacks changed the shipped Kueue configuration (`kueue_config_deviation` is not `none`);
 - `dirty_paths` is not 0, or `git_head` is not the commit the session ran.
 
-A record is not committed while `boundary/DO-NOT-ARCHIVE` exists: the session scans every file under `boundary/` for an IPv4 address outside RFC 1918, RFC 6598 shared space (which the tenant bundles' egress policy names), link-local and loopback, and an unreadable file fails the scan as well.
+A record is not committed while `boundary/DO-NOT-ARCHIVE` exists.
+The session writes it before the first gate's output and removes it only when its final scan finds the record clean, so a session that stopped early or was killed leaves it in place.
+The scan reads every file under `boundary/` for an IPv4 address outside RFC 1918, RFC 6598 shared space (which the tenant bundles' egress policy names), link-local and loopback, and an unreadable file or directory fails the scan as well.
 
 A blocked probe counts only as the probe's own client timing out inside the Pod: exit 1, `wget: download timed out`, and kubectl relaying `command terminated with exit code 1`.
 A timeout of kubectl's own stream means the probe never ran, and it fails the check rather than passing as a denial.
 
 A run where provenance holds but checks fail is **not void**: it is a result, and the failing ids are published with what they observed.
+The two one-sided removals (`@without-b-ingress`, `@without-a-egress`) count only beside a control: a connection from `np-witness`, blocked by the removed side alone before the removal, that gets through after it within a bound (180 s on EKS) before the attack is probed.
+Without that, a timeout could be the removed policy still in force on the node, and the record is reported inconclusive and fails.
 In particular, a removal record that stays blocked under strict mode (for example an `@without-both` record, whose namespaces keep egress-only policies after the removal) is reported as what the VPC CNI did, not as a boundary failure, and the run is then not "92/92".
 
 ## Cost estimate
@@ -125,7 +132,7 @@ Hourly, `ap-northeast-2`, On-Demand list prices **from the repository's last Pri
 
 Expected session: about 25 min to build the cluster and baseline (the 2026-09-25 measurement), up to 35 min of harness, about 20 min of clearing and the strict switch, about 5 min of lab and 25 min of attacks (the kind rehearsals of 2026-12-09 took about 5 and 14 min; the EKS run adds image pushes and longer policy waits), and about 15 min of destroy: about **2.1 h, $0.80**, plus NAT data processing ($0.059/GB) for roughly 3 GB of image pulls and pushes, **about $0.20**, and EBS for minutes, under $0.02.
 Expected total **about $1.0**.
-Worst case: the TTL at its minimum of 266 min plus the watchdog's 40-min destroy allowance, 5.1 h, **about $1.90**, plus data, **about $2.1**.
+Worst case: the TTL at its minimum of 271 min plus the watchdog's 40-min destroy allowance, 5.2 h, **about $1.92**, plus data, **about $2.1**.
 
 **Price records were not refreshed when this registration was first written.**
 The AWS SSO session for `gpu-lab` and `gpu-lab-ro` had expired then (2026-12-09), so no read-only pricing or describe call could be made.
@@ -152,7 +159,7 @@ These were not and could not be verified on kind, and each is caught by a check 
 ## Rerun and rescoring
 
 ```
-AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes TTL_MINUTES=266 hack/eks-gitops-session.sh
+AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes TTL_MINUTES=271 hack/eks-gitops-session.sh
 python3 hack/tenant-boundary/check.py <EXDIR>/boundary/lab
 python3 hack/tenant-boundary/attacks_check.py <EXDIR>/boundary/attacks
 ```
