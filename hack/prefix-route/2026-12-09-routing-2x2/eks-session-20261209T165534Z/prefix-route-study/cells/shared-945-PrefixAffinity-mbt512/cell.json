@@ -1,0 +1,12 @@
+{
+ "cell": "shared-945-PrefixAffinity-mbt512",
+ "endedUnixNanos": 1796843797379675316,
+ "engineARestarts": "0",
+ "engineAUID": "683b3dbf-2342-4f4a-8e94-4df916d48b75",
+ "engineBRestarts": "0",
+ "engineBUID": "25309831-5b84-4c16-9f69-a703d397a554",
+ "gatewayRestarts": "0",
+ "gatewayUID": "ec0f10e3-96f9-42a8-b3fb-66cdcac2e0ae",
+ "outcome": "complete",
+ "startedUnixNanos": 1796843147957517765
+}

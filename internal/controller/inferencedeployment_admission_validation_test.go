@@ -117,6 +117,50 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		}
 	})
 
+	// Surge serves two engines while it rolls out, which is the one thing the cap may never do.
+	// Mutation that turns this red: delete the Surge-HoldCap XValidation rule and regenerate the CRD.
+	It("refuses engine.rollout Surge under HoldCap, and accepts it without", func() {
+		o := holdCap("surge-cap")
+		o.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+		refused(o, "engine.rollout Surge refuses admission.mode HoldCap")
+		o = holdCap("surge-off")
+		o.Spec.Admission = nil
+		o.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+		o = holdCap("recreate-cap")
+		o.Spec.Engine.Rollout = platformv1.EngineRolloutRecreate
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+	})
+
+	// Turning HoldCap on later is an update, which the same rule must refuse, or the cap would be asked of a surging engine.
+	It("refuses turning HoldCap on for an engine that surges", func() {
+		o := holdCap("surge-then-cap")
+		capped := o.Spec.Admission
+		o.Spec.Admission = nil
+		o.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+		o.Spec.Admission = capped
+		err := k8sClient.Update(ctx, o)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("engine.rollout Surge refuses admission.mode HoldCap"))
+	})
+
+	// Mutation that turns this red: delete the Surge-KServe XValidation rule and regenerate the CRD.
+	It("refuses engine.rollout Surge on the KServe backend", func() {
+		o := holdCap("surge-kserve")
+		o.Spec.Admission = nil
+		o.Spec.Backend = platformv1.BackendKServe
+		o.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+		refused(o, "engine.rollout Surge refuses backend KServe")
+	})
+
+	It("refuses a rollout it does not know", func() {
+		o := holdCap("rollout-unknown")
+		o.Spec.Admission = nil
+		o.Spec.Engine.Rollout = "RollingUpdate"
+		refused(o, "spec.engine.rollout")
+	})
+
 	It("refuses an engine whose model is not on the Hub", func() {
 		o := holdCap("s3-model")
 		o.Spec.Model.StorageURI = "s3://models/qwen"

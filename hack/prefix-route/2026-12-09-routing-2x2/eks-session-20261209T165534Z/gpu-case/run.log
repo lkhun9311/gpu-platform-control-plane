@@ -1,0 +1,111 @@
+2026-12-09T17:13:15Z  routing2x2: eight cells of the routing 2x2
+2026-12-09T17:13:15.921Z  study routing-2x2-2026-12-09 on gpu-platform; tooling at 6166607aff4efe2199f04b5fccc0bc59862a1dfe, dirty files 0
+2026-12-09T17:13:16.305Z  building the harness
+2026-12-09T17:13:18.148Z  traces
+2026-12-09T17:13:18.238Z  study objects
+2026-12-09T17:13:27.160Z  collector
+2026-12-09T17:15:48.336Z  first start of both engines, outside every cell
+2026-12-09T17:21:01.693Z  both engines started once
+2026-12-09T17:21:02.636Z  engine qwen-a weight cache: emptyDir: the operator runs without --engine-weight-cache-dir
+2026-12-09T17:21:03.153Z  engine qwen-a downloaded its weights in 39.111421 s at the first start (limit 300 s, half the 600 s fresh-engine budget)
+2026-12-09T17:21:03.582Z  engine qwen-b weight cache: emptyDir: the operator runs without --engine-weight-cache-dir
+2026-12-09T17:21:04.486Z  engine qwen-b downloaded its weights in 42.754315 s at the first start (limit 300 s, half the 600 s fresh-engine budget)
+2026-12-09T17:21:04.493Z  == cell shared-942-PrefixAffinity-mbt512, to end by 17:46:04Z
+2026-12-09T17:35:43.531Z  cell shared-942-PrefixAffinity-mbt512 complete: 482 rows, 107 samples
+2026-12-09T17:35:43.575Z  == cell shared-942-PendingPrefill-mbt512, to end by 18:00:43Z
+2026-12-09T17:50:04.589Z  cell shared-942-PendingPrefill-mbt512 complete: 482 rows, 105 samples
+2026-12-09T17:50:04.635Z  == cell shared-942-PendingPrefill-mbt2048, to end by 18:15:04Z
+2026-12-09T18:04:54.846Z  cell shared-942-PendingPrefill-mbt2048 complete: 482 rows, 107 samples
+2026-12-09T18:04:54.890Z  == cell shared-942-PrefixAffinity-mbt2048, to end by 18:29:54Z
+2026-12-09T18:19:13.840Z  cell shared-942-PrefixAffinity-mbt2048 complete: 482 rows, 108 samples
+2026-12-09T18:19:13.884Z  == cell shared-945-PrefixAffinity-mbt2048, to end by 18:44:13Z
+2026-12-09T18:33:27.374Z  cell shared-945-PrefixAffinity-mbt2048 complete: 483 rows, 107 samples
+2026-12-09T18:33:27.417Z  == cell shared-945-PendingPrefill-mbt2048, to end by 18:58:27Z
+2026-12-09T18:47:44.723Z  cell shared-945-PendingPrefill-mbt2048 complete: 483 rows, 107 samples
+2026-12-09T18:47:44.767Z  == cell shared-945-PendingPrefill-mbt512, to end by 19:12:44Z
+2026-12-09T19:02:29.338Z  cell shared-945-PendingPrefill-mbt512 complete: 483 rows, 107 samples
+2026-12-09T19:02:29.383Z  == cell shared-945-PrefixAffinity-mbt512, to end by 19:27:29Z
+2026-12-09T19:16:37.396Z  cell shared-945-PrefixAffinity-mbt512 complete: 483 rows, 107 samples
+2026-12-09T19:16:37.436Z  every selected cell complete; scoring with score_routing.py
+verdict: H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs
+H1 tail identity shared-942 at 512: different requests set PendingPrefill's and PrefixAffinity's full p99 (predicted different)
+H2 full p99, primary, shared-942 at 512: NOT SUPPORTED, PendingPrefill within the 240.1 ms spread of repeated runs  2470.3 against 2610.1 ms
+H2 full p99, secondary, shared-942 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  1865.7 against 1972.2 ms
+H2 full p99, secondary, shared-945 at 512: PendingPrefill within the 240.1 ms spread of repeated runs  2368.1 against 2349.2 ms
+H2 full p99, secondary, shared-945 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  1855.4 against 1995.2 ms
+H3 hit ratio shared-942 at 512: HELD  PendingPrefill 0.7926 against PrefixAffinity 0.8191 (at most 0.05 lower)
+H3 hit ratio shared-942 at 2048: HELD  PendingPrefill 0.7822 against PrefixAffinity 0.8191 (at most 0.05 lower)
+H3 hit ratio shared-945 at 512: HELD  PendingPrefill 0.7872 against PrefixAffinity 0.8215 (at most 0.05 lower)
+H3 hit ratio shared-945 at 2048: HELD  PendingPrefill 0.7924 against PrefixAffinity 0.8215 (at most 0.05 lower)
+H4 budget shared-942 PrefixAffinity: the full p99 at 2048 against 512 is lower  1972.2 against 2610.1 ms
+H4 budget shared-942 PendingPrefill: the full p99 at 2048 against 512 is lower  1865.7 against 2470.3 ms
+H4 budget shared-945 PrefixAffinity: the full p99 at 2048 against 512 is lower  1995.2 against 2349.2 ms
+H4 budget shared-945 PendingPrefill: the full p99 at 2048 against 512 is lower  1855.4 against 2368.1 ms
+H5 interaction shared-942 (reported, not judged): PrefixAffinity less PendingPrefill full p99 +139.9 ms at 512, +106.6 ms at 2048, difference +33.3 ms
+H5 interaction shared-945 (reported, not judged): PrefixAffinity less PendingPrefill full p99 -18.8 ms at 512, +139.8 ms at 2048, difference -158.6 ms
+capacity bar: 393232 tokens within 5%
+cell | block | policy | budget | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | pending header rows | routing reasons
+cell | shared-942 | PendingPrefill | 512 | 482 | 0.7926 | 80.8 | 2470.3 | 1280.2 | 0.793 | 482 of 482 | prefix_escape 11, prefix_match 394, prefix_none 77
+cell | shared-942 | PendingPrefill | 2048 | 482 | 0.7822 | 79.9 | 1865.7 | 1059.1 | 0.804 | 482 of 482 | prefix_escape 15, prefix_match 390, prefix_none 77
+cell | shared-942 | PrefixAffinity | 512 | 482 | 0.8191 | 82.3 | 2610.1 | 914.4 | 0.793 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-942 | PrefixAffinity | 2048 | 482 | 0.8191 | 81.1 | 1972.2 | 977.0 | 0.801 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-945 | PendingPrefill | 512 | 483 | 0.7872 | 81.6 | 2368.1 | 1313.6 | 0.795 | 483 of 483 | prefix_escape 16, prefix_match 391, prefix_none 76
+cell | shared-945 | PendingPrefill | 2048 | 483 | 0.7924 | 80.7 | 1855.4 | 1063.0 | 0.802 | 483 of 483 | prefix_escape 10, prefix_match 397, prefix_none 76
+cell | shared-945 | PrefixAffinity | 512 | 483 | 0.8215 | 82.1 | 2349.2 | 1103.8 | 0.795 | 0 of 483 | prefix_match 407, prefix_none 76
+cell | shared-945 | PrefixAffinity | 2048 | 483 | 0.8215 | 81.1 | 1995.2 | 980.1 | 0.800 | 0 of 483 | prefix_match 407, prefix_none 76
+block | budget | p99 PendingPrefill less PrefixAffinity ms | tails | H less | p50 less ms | p99 without compulsory misses less ms | goodput less req/s
+block | shared-942 | 512 | -139.9 | different | -0.0265 | -1.5 | +365.8 | +0.000
+block | shared-942 | 2048 | -106.6 | different | -0.0369 | -1.2 | +82.2 | +0.003
+block | shared-945 | 512 | +18.8 | different | -0.0342 | -0.5 | +209.8 | +0.000
+block | shared-945 | 2048 | -139.8 | different | -0.0291 | -0.4 | +82.8 | +0.002
+tail | block | policy | budget | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first
+tail | shared-942 | PendingPrefill | 512 | 478 of 482 | 4, 1 | 12 3393.5 prefix-route/qwen-b 8.15 yes; 6 3170.4 prefix-route/qwen-b 3.88 yes; 16 3053.7 prefix-route/qwen-b 11.14 yes; 7 2634.7 prefix-route/qwen-a 4.57 yes; 4 2470.3 prefix-route/qwen-a 3.41 yes
+tail | shared-942 | PendingPrefill | 2048 | 478 of 482 | 4, 1 | 6 2390.0 prefix-route/qwen-b 3.88 yes; 4 2052.4 prefix-route/qwen-a 3.41 yes; 12 1888.1 prefix-route/qwen-a 8.15 yes; 7 1870.5 prefix-route/qwen-a 4.57 yes; 13 1865.7 prefix-route/qwen-b 8.80 yes
+tail | shared-942 | PrefixAffinity | 512 | 478 of 482 | 4, 1 | 15 3553.1 prefix-route/qwen-b 10.69 yes; 6 3156.1 prefix-route/qwen-a 3.88 yes; 12 2885.2 prefix-route/qwen-a 8.15 yes; 13 2786.9 prefix-route/qwen-b 8.80 yes; 7 2610.1 prefix-route/qwen-b 4.57 yes
+tail | shared-942 | PrefixAffinity | 2048 | 478 of 482 | 4, 1 | 12 3565.1 prefix-route/qwen-b 8.15 yes; 11 2659.7 prefix-route/qwen-b 8.11 yes; 16 2476.0 prefix-route/qwen-a 11.14 yes; 6 2398.4 prefix-route/qwen-a 3.88 yes; 22 1972.2 prefix-route/qwen-b 17.83 yes
+tail | shared-945 | PendingPrefill | 512 | 479 of 483 | 4, 1 | 14 3227.2 prefix-route/qwen-b 13.29 yes; 15 2628.2 prefix-route/qwen-a 13.52 yes; 24 2576.5 prefix-route/qwen-a 25.66 yes; 22 2390.3 prefix-route/qwen-b 24.69 yes; 8 2368.1 prefix-route/qwen-a 9.35 yes
+tail | shared-945 | PendingPrefill | 2048 | 479 of 483 | 4, 1 | 15 2864.0 prefix-route/qwen-b 13.52 yes; 14 2127.8 prefix-route/qwen-b 13.29 yes; 22 2083.2 prefix-route/qwen-b 24.69 yes; 24 1978.2 prefix-route/qwen-a 25.66 yes; 38 1855.4 prefix-route/qwen-b 42.18 yes
+tail | shared-945 | PrefixAffinity | 512 | 479 of 483 | 4, 1 | 15 3104.3 prefix-route/qwen-a 13.52 yes; 14 2701.6 prefix-route/qwen-b 13.29 yes; 24 2644.3 prefix-route/qwen-a 25.66 yes; 77 2361.0 prefix-route/qwen-b 100.20 yes; 25 2349.2 prefix-route/qwen-a 25.96 no
+tail | shared-945 | PrefixAffinity | 2048 | 479 of 483 | 4, 1 | 77 2087.1 prefix-route/qwen-b 100.20 yes; 15 2077.2 prefix-route/qwen-a 13.52 yes; 14 2069.5 prefix-route/qwen-b 13.29 yes; 24 2006.1 prefix-route/qwen-a 25.66 yes; 22 1995.2 prefix-route/qwen-a 24.69 yes
+2026-12-09T19:16:37Z  routing2x2: the eight cells ran
+gpu case: routing2x2: verdict: H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs; 
+verdict: H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs
+H1 tail identity shared-942 at 512: different requests set PendingPrefill's and PrefixAffinity's full p99 (predicted different)
+H2 full p99, primary, shared-942 at 512: NOT SUPPORTED, PendingPrefill within the 240.1 ms spread of repeated runs  2470.3 against 2610.1 ms
+H2 full p99, secondary, shared-942 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  1865.7 against 1972.2 ms
+H2 full p99, secondary, shared-945 at 512: PendingPrefill within the 240.1 ms spread of repeated runs  2368.1 against 2349.2 ms
+H2 full p99, secondary, shared-945 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  1855.4 against 1995.2 ms
+H3 hit ratio shared-942 at 512: HELD  PendingPrefill 0.7926 against PrefixAffinity 0.8191 (at most 0.05 lower)
+H3 hit ratio shared-942 at 2048: HELD  PendingPrefill 0.7822 against PrefixAffinity 0.8191 (at most 0.05 lower)
+H3 hit ratio shared-945 at 512: HELD  PendingPrefill 0.7872 against PrefixAffinity 0.8215 (at most 0.05 lower)
+H3 hit ratio shared-945 at 2048: HELD  PendingPrefill 0.7924 against PrefixAffinity 0.8215 (at most 0.05 lower)
+H4 budget shared-942 PrefixAffinity: the full p99 at 2048 against 512 is lower  1972.2 against 2610.1 ms
+H4 budget shared-942 PendingPrefill: the full p99 at 2048 against 512 is lower  1865.7 against 2470.3 ms
+H4 budget shared-945 PrefixAffinity: the full p99 at 2048 against 512 is lower  1995.2 against 2349.2 ms
+H4 budget shared-945 PendingPrefill: the full p99 at 2048 against 512 is lower  1855.4 against 2368.1 ms
+H5 interaction shared-942 (reported, not judged): PrefixAffinity less PendingPrefill full p99 +139.9 ms at 512, +106.6 ms at 2048, difference +33.3 ms
+H5 interaction shared-945 (reported, not judged): PrefixAffinity less PendingPrefill full p99 -18.8 ms at 512, +139.8 ms at 2048, difference -158.6 ms
+capacity bar: 393232 tokens within 5%
+cell | block | policy | budget | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | pending header rows | routing reasons
+cell | shared-942 | PendingPrefill | 512 | 482 | 0.7926 | 80.8 | 2470.3 | 1280.2 | 0.793 | 482 of 482 | prefix_escape 11, prefix_match 394, prefix_none 77
+cell | shared-942 | PendingPrefill | 2048 | 482 | 0.7822 | 79.9 | 1865.7 | 1059.1 | 0.804 | 482 of 482 | prefix_escape 15, prefix_match 390, prefix_none 77
+cell | shared-942 | PrefixAffinity | 512 | 482 | 0.8191 | 82.3 | 2610.1 | 914.4 | 0.793 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-942 | PrefixAffinity | 2048 | 482 | 0.8191 | 81.1 | 1972.2 | 977.0 | 0.801 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-945 | PendingPrefill | 512 | 483 | 0.7872 | 81.6 | 2368.1 | 1313.6 | 0.795 | 483 of 483 | prefix_escape 16, prefix_match 391, prefix_none 76
+cell | shared-945 | PendingPrefill | 2048 | 483 | 0.7924 | 80.7 | 1855.4 | 1063.0 | 0.802 | 483 of 483 | prefix_escape 10, prefix_match 397, prefix_none 76
+cell | shared-945 | PrefixAffinity | 512 | 483 | 0.8215 | 82.1 | 2349.2 | 1103.8 | 0.795 | 0 of 483 | prefix_match 407, prefix_none 76
+cell | shared-945 | PrefixAffinity | 2048 | 483 | 0.8215 | 81.1 | 1995.2 | 980.1 | 0.800 | 0 of 483 | prefix_match 407, prefix_none 76
+block | budget | p99 PendingPrefill less PrefixAffinity ms | tails | H less | p50 less ms | p99 without compulsory misses less ms | goodput less req/s
+block | shared-942 | 512 | -139.9 | different | -0.0265 | -1.5 | +365.8 | +0.000
+block | shared-942 | 2048 | -106.6 | different | -0.0369 | -1.2 | +82.2 | +0.003
+block | shared-945 | 512 | +18.8 | different | -0.0342 | -0.5 | +209.8 | +0.000
+block | shared-945 | 2048 | -139.8 | different | -0.0291 | -0.4 | +82.8 | +0.002
+tail | block | policy | budget | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first
+tail | shared-942 | PendingPrefill | 512 | 478 of 482 | 4, 1 | 12 3393.5 prefix-route/qwen-b 8.15 yes; 6 3170.4 prefix-route/qwen-b 3.88 yes; 16 3053.7 prefix-route/qwen-b 11.14 yes; 7 2634.7 prefix-route/qwen-a 4.57 yes; 4 2470.3 prefix-route/qwen-a 3.41 yes
+tail | shared-942 | PendingPrefill | 2048 | 478 of 482 | 4, 1 | 6 2390.0 prefix-route/qwen-b 3.88 yes; 4 2052.4 prefix-route/qwen-a 3.41 yes; 12 1888.1 prefix-route/qwen-a 8.15 yes; 7 1870.5 prefix-route/qwen-a 4.57 yes; 13 1865.7 prefix-route/qwen-b 8.80 yes
+tail | shared-942 | PrefixAffinity | 512 | 478 of 482 | 4, 1 | 15 3553.1 prefix-route/qwen-b 10.69 yes; 6 3156.1 prefix-route/qwen-a 3.88 yes; 12 2885.2 prefix-route/qwen-a 8.15 yes; 13 2786.9 prefix-route/qwen-b 8.80 yes; 7 2610.1 prefix-route/qwen-b 4.57 yes
+tail | shared-942 | PrefixAffinity | 2048 | 478 of 482 | 4, 1 | 12 3565.1 prefix-route/qwen-b 8.15 yes; 11 2659.7 prefix-route/qwen-b 8.11 yes; 16 2476.0 prefix-route/qwen-a 11.14 yes; 6 2398.4 prefix-route/qwen-a 3.88 yes; 22 1972.2 prefix-route/qwen-b 17.83 yes
+tail | shared-945 | PendingPrefill | 512 | 479 of 483 | 4, 1 | 14 3227.2 prefix-route/qwen-b 13.29 yes; 15 2628.2 prefix-route/qwen-a 13.52 yes; 24 2576.5 prefix-route/qwen-a 25.66 yes; 22 2390.3 prefix-route/qwen-b 24.69 yes; 8 2368.1 prefix-route/qwen-a 9.35 yes
+tail | shared-945 | PendingPrefill | 2048 | 479 of 483 | 4, 1 | 15 2864.0 prefix-route/qwen-b 13.52 yes; 14 2127.8 prefix-route/qwen-b 13.29 yes; 22 2083.2 prefix-route/qwen-b 24.69 yes; 24 1978.2 prefix-route/qwen-a 25.66 yes; 38 1855.4 prefix-route/qwen-b 42.18 yes
+tail | shared-945 | PrefixAffinity | 512 | 479 of 483 | 4, 1 | 15 3104.3 prefix-route/qwen-a 13.52 yes; 14 2701.6 prefix-route/qwen-b 13.29 yes; 24 2644.3 prefix-route/qwen-a 25.66 yes; 77 2361.0 prefix-route/qwen-b 100.20 yes; 25 2349.2 prefix-route/qwen-a 25.96 no
+tail | shared-945 | PrefixAffinity | 2048 | 479 of 483 | 4, 1 | 77 2087.1 prefix-route/qwen-b 100.20 yes; 15 2077.2 prefix-route/qwen-a 13.52 yes; 14 2069.5 prefix-route/qwen-b 13.29 yes; 24 2006.1 prefix-route/qwen-a 25.66 yes; 22 1995.2 prefix-route/qwen-a 24.69 yes

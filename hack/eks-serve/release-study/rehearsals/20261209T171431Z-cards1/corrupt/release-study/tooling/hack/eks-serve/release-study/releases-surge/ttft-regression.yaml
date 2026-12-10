@@ -1,0 +1,22 @@
+# A two-card candidate that must fail on first-content latency alone: the 7B weights under the same served name.
+# The surge keeps v1 serving until the 7B is Ready, then the 7B serves alone and the smoke finds it slow.
+# Revision a09a3545 is the Hub's main of Qwen/Qwen2.5-7B-Instruct, read on 2026-12-09; 15,231,271,888 bytes of weights.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: release
+  namespace: serve-a
+spec:
+  model:
+    name: qwen25-release
+    storageUri: hf://Qwen/Qwen2.5-7B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: "a09a35458c702b33eeacc393d103063234e8bc28"
+    rollout: Surge

@@ -19,10 +19,16 @@ Three kinds of record:
   refused because another layer holds, and must show that layer's refusal;
 - a restore (<check>@restored): the check run again after the object is put back; it must pass again.
 """
+import importlib.util
 import json
 import os
 import re
 import sys
+
+# Loaded by path, so the scorer works under python -I, which leaves its own directory off sys.path.
+_spec = importlib.util.spec_from_file_location("provenance", os.path.join(os.path.dirname(os.path.abspath(__file__)), "provenance.py"))
+provenance = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(provenance)
 
 TENANT_A = 'User "user-train-a"'
 PVC_MISSING = 'persistentvolumeclaim "state-b" not found'
@@ -79,6 +85,33 @@ CHECKS = {
 # answering, the write accepted, the workload admitted), because merely failing the original check would also be
 # satisfied by an unrelated error, a refused connection or a crashed kubectl.
 # A removal another layer is expected to survive names that layer's refusal instead.
+# A one-sided removal that stays blocked shows the other side holds only if the removal was in force when it was probed.
+# Each names its control: a connection blocked by the removed side alone before the removal, which must then get through.
+# An EKS run, and any run that recorded the controls, is held to them; the archived kind runs made before them are not.
+CONVERGENCE = {
+    "n-attacker-to-b-engine-pod@without-b-ingress": ("converge-witness-to-b-engine-pod", ("reached", '"model":"model-b"')),
+    "n-attacker-to-b-engine-pod@without-a-egress": ("converge-attacker-to-witness", ("reached-exact", "np-witness")),
+}
+CONVERGENCE_IDS = {c for c, _ in CONVERGENCE.values()} | {c + "@" + r.split("@", 1)[1] for r, (c, _) in CONVERGENCE.items()}
+
+
+def convergence(rid, records, eks):
+    """(held, why) for a one-sided removal's control, or None when the run predates the controls."""
+    control, (kind, arg) = CONVERGENCE[rid]
+    after = control + "@" + rid.split("@", 1)[1]
+    if not eks and control not in records and after not in records:
+        return None
+    if control not in records or after not in records:
+        return False, f"inconclusive: the control {control} was not recorded before and after the removal"
+    blocked, why = judge("blocked", None, records[control])
+    if not blocked:
+        return False, f"inconclusive: the control {control} was not blocked before the removal ({why})"
+    through, why = judge(kind, arg, records[after])
+    if not through:
+        return False, f"inconclusive: the removal was not shown in force, {after} {why}"
+    return True, f"{after} got through first"
+
+
 REMOVALS = {
     "g-a-to-b-model@without-key-mapping": ("served", ("model-b", 4), "A's key resolves to B, so B's engine answers A"),
     "g-b-after-a-drained@without-key-mapping": ("http-refused", (429, "rate_limited"), "A's requests spent B's bucket"),
@@ -114,6 +147,13 @@ IMPACT = {
 
 # Records kept for the reader and not scored, because they describe a removal rather than a protection.
 CONTEXT = {"g-a-drains-own-bucket@without-key-mapping", "p-a-claim-phase@without-claim-binding-policy"}
+
+# Pod pairs that must have run on different nodes, so the denials and their controls between them crossed nodes.
+# The engines are placed by the scheduler, so attacks.sh pins the stand-ins against wherever B's engine landed.
+CROSS_NODE = [("attacker", "private-b"), ("attacker", "peer"), ("gateway-probe", "private-b")]
+
+# The images whose running Pods must match the digest the run pushed, on EKS.
+IMAGE_ROLES = ("controller", "gateway", "stub_engine")
 
 RESTORED = [c for c in CHECKS if c.startswith(("g-", "n-", "r-")) and c != "g-policy-retarget"] + [
     "k-a-creates-localqueue", "k-a-via-foreign-localqueue", "p-a-job-in-b-namespace", "p-a-claim-names-b-volume",
@@ -188,8 +228,8 @@ def judge(kind, arg, rec):
         ok = f"ValidatingAdmissionPolicy '{arg}'" in err and "denied request" in err
         return ok, (f"{arg} refused it" if ok else f"refused, but not by {arg}: {err.strip()[:200]}")
     if kind == "blocked":
-        ok = "timed out" in err
-        return ok, ("timed out" if ok else f"failed without a timeout: {err.strip()[:200]}")
+        ok = provenance.probe_timed_out(rc, err)
+        return ok, ("timed out" if ok else f"failed without the probe's own timeout: {err.strip()[:200]}")
     raise ValueError(kind)
 
 
@@ -219,15 +259,25 @@ def main():
         if r["id"] in records:
             problems.append(f"results.jsonl line {n}: {r['id']} recorded twice")
         records[r["id"]] = r
-    known = set(CHECKS) | set(REMOVALS) | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED}
+    eks = run.get("platform") == "eks"
+    known = set(CHECKS) | set(REMOVALS) | set(IMPACT) | CONTEXT | {c + "@restored" for c in RESTORED} | CONVERGENCE_IDS
+    if eks:
+        known |= set(provenance.STRICT_PROBES)
     for unknown in sorted(set(records) - known):
         problems.append(f"{unknown} is recorded but not registered here")
     if run.get("dirty_paths") != 0:
         problems.append(f"the run was made with {run.get('dirty_paths')} uncommitted change(s) in the code under attack")
     if not run.get("git_head"):
         problems.append("run.json names no commit")
-    if run.get("cni") != "calico" or not run.get("calico_manifest_sha256"):
-        problems.append("run.json names no pinned enforcing CNI")
+    net, probes = provenance.network_problems(run, records)
+    problems += net
+    problems += provenance.image_problems(run, IMAGE_ROLES)
+    # A kind run made before placement was recorded is still scored; one that recorded it, and every EKS run, is held to it.
+    if eks or "placement" in run:
+        problems += provenance.cross_node_problems(run, CROSS_NODE)
+    # The 2026-12-04 kind run changed Kueue's configuration and said so; an EKS run must run the shipped one.
+    if eks and run.get("kueue_config_deviation") != "none":
+        problems.append(f"the run changed the shipped Kueue configuration: {run.get('kueue_config_deviation')!r}")
 
     base = {}
     base = score_attacks(records, "")
@@ -238,6 +288,9 @@ def main():
             rows.append(("removal", rid, False, "absent: the run recorded nothing for it"))
             continue
         ok, why = judge(kind, arg, records[rid])
+        held = convergence(rid, records, eks) if rid in CONVERGENCE else None
+        if held is not None:
+            ok, why = (ok and held[0]), (f"{why}, {held[1]}" if held[0] else held[1])
         # The original check is shown beside the outcome, so a reader sees that it did turn to FAIL where it should.
         cid = rid.split("@", 1)[0]
         held = judge(CHECKS[cid][0], CHECKS[cid][1], records[rid])[0]
@@ -246,17 +299,27 @@ def main():
         ok, why = judge(kind, arg, records[rid]) if rid in records else (False, "absent")
         rows.append(("impact", rid, ok, why))
     rows += [("restore", rid, ok, why) for rid, (ok, why) in restored.items()]
+    # A context record's content is informational, but on EKS "92/92" counts it, so it must at least have been recorded.
+    # Archived kind runs keep scoring an absent one as before.
     for rid in sorted(CONTEXT):
         r = records.get(rid)
-        rows.append(("context", rid, True, "absent" if r is None else f"exit {r['exit']}: {(r['stdout'] or r['stderr']).strip()[:120]!r}"))
+        rows.append(("context", rid, r is not None or not eks,
+                     "absent" if r is None else f"exit {r['exit']}: {(r['stdout'] or r['stderr']).strip()[:120]!r}"))
 
     verdict = "PASS" if not problems and all(ok for _, _, ok, _ in rows) else "FAIL"
+    out = {"verdict": verdict, "git_head": run.get("git_head"), "problems": problems,
+           "records": [{"phase": p, "id": i, "pass": ok, "observed": why} for p, i, ok, why in rows]}
+    # The strict probes stay out of the records, so an EKS run's record count is comparable with kind's.
+    if eks:
+        out["platform"] = "eks"
+        out["strict_probes"] = [{"id": i, "pass": ok, "observed": why} for i, (ok, why) in probes.items()]
     with open(os.path.join(d, "verdict.json"), "w") as f:
-        json.dump({"verdict": verdict, "git_head": run.get("git_head"), "problems": problems,
-                   "records": [{"phase": p, "id": i, "pass": ok, "observed": why} for p, i, ok, why in rows]}, f, indent=2)
+        json.dump(out, f, indent=2)
         f.write("\n")
     for p, i, ok, why in rows:
         print(f"{'ok  ' if ok else 'FAIL'} {p:8} {i}: {why}")
+    for i, (ok, why) in probes.items():
+        print(f"{'ok  ' if ok else 'FAIL'} strict   {i}: {why}")
     for p in problems:
         print(f"FAIL {p}")
     print(f"tenant attacks: {verdict}")

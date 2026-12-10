@@ -267,3 +267,34 @@ func TestEngineReaderRefusesARedirect(t *testing.T) {
 		t.Fatal("the redirect was followed")
 	}
 }
+
+// A surging engine that is not autoscaled drains too, or the engine a surge replaces is signalled while the Service may still send it requests.
+// Mutation that turns this red: drop the surge case from applyDrain, or render it for Recreate as well.
+func TestDrainIsRenderedForASurgeAndNotForRecreate(t *testing.T) {
+	infd := engineInfD(platformv1.AdmissionModeOff)
+	infd.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+	dep := &appsv1.Deployment{}
+	dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "server"}}
+	applyDrain(infd, dep)
+	pre := dep.Spec.Template.Spec.Containers[0].Lifecycle
+	if pre == nil || pre.PreStop == nil || pre.PreStop.Sleep == nil || pre.PreStop.Sleep.Seconds != surgeDrainSeconds {
+		t.Fatalf("lifecycle = %+v, want a %d-second preStop sleep", pre, surgeDrainSeconds)
+	}
+	if g := *dep.Spec.Template.Spec.TerminationGracePeriodSeconds; g != surgeDrainSeconds+drainShutdownSeconds || g > 120 {
+		t.Fatalf("grace = %d, want %d within the webhook's 120", g, surgeDrainSeconds+drainShutdownSeconds)
+	}
+	infd.Spec.Engine.Rollout = platformv1.EngineRolloutRecreate
+	applyDrain(infd, dep)
+	if dep.Spec.Template.Spec.Containers[0].Lifecycle != nil {
+		t.Fatal("the drain outlived the surge")
+	}
+	// HoldCap renders Recreate whatever rollout says, so it must not drain either.
+	held := engineInfD(platformv1.AdmissionModeHoldCap)
+	held.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+	dep = &appsv1.Deployment{}
+	dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "server"}}
+	applyDrain(held, dep)
+	if dep.Spec.Template.Spec.Containers[0].Lifecycle != nil {
+		t.Fatal("a HoldCap engine rendered Recreate was given a surge's drain")
+	}
+}

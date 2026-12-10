@@ -1,0 +1,5 @@
+client connection mode: pooled (MaxIdleConnsPerHost=600, drain=true) for 483 rows at timeout 30s
+request priorities: none (requests carry no priority field)
+request ids: study-shared-945-PendingPrefill-mbt2048-<index>
+recording complete: completed 483
+replayed 483 rows against http://gateway.gpu-platform-control-plane-system.svc:8080 (arm=PendingPrefill-mbt2048) to raw-shared-945-PendingPrefill-mbt2048.jsonl

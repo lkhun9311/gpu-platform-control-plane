@@ -45,6 +45,8 @@ docs/superpowers/*
 !/hack/prefix-route/*/README.md
 # The rollback harness's CPU runs say which harness ran, on which image, and what a CPU stub cannot show.
 !/hack/eks-serve/rollback-case/runs/*/README.md
+# The GPU release gate's registration, committed before its paid run so the run cannot move what it claims.
+!/hack/eks-serve/release-study/README.md
 # The kind rehearsal of the restart runner says what it substituted and what it does not show beside its evidence.
 !/hack/restart-lifecycle-kind-*/README.md
 # The restart trainer's directed kind runs say which trainer each ran and what each run does not show.

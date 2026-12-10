@@ -1,0 +1,1 @@
+http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions

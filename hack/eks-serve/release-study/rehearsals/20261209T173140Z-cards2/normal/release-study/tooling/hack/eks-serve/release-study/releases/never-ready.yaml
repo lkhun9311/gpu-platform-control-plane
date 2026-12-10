@@ -1,0 +1,23 @@
+# A candidate that must fail on readiness: a model revision the Hub does not have.
+# A revision is always quoted: an unquoted one of digits only, such as this one, is a YAML integer, and the API refuses it.
+# It passes the CRD, whose rule is only the form of a commit, and vLLM exits when it asks the Hub for the
+# configuration at that revision, so the engine restarts and is never Ready.
+# On 2026-12-09 the Hub answered 404 for this revision of Qwen/Qwen2.5-3B-Instruct and 200 for aa8e7253.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: release
+  namespace: serve-a
+spec:
+  model:
+    name: qwen25-3b-release-v4-badrev
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: "0000000000000000000000000000000000000000"

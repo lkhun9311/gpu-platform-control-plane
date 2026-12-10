@@ -48,6 +48,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.admission) || self.admission.mode != 'HoldCap' || !has(self.engine) || self.engine.vllm.profile == 'v0.27.1-a10g'",message="admission.mode HoldCap requires engine profile v0.27.1-a10g: HoldCap was measured with prefix caching off"
 // +kubebuilder:validation:XValidation:rule="(has(self.backend) ? self.backend : 'Native') == (has(oldSelf.backend) ? oldSelf.backend : 'Native')",message="spec.backend cannot change: serve the model from a second InferenceDeployment on the other backend, then delete this one"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="backend KServe refuses admission.mode HoldCap: the cap is proven only on a Recreate rollout this controller writes, and KServe owns the rollout"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.rollout) || self.engine.rollout != 'Surge' || !has(self.admission) || self.admission.mode != 'HoldCap'",message="engine.rollout Surge refuses admission.mode HoldCap: a surge serves the old and the new engine together, and the cap holds only while one engine serves"
+// +kubebuilder:validation:XValidation:rule="!has(self.engine) || !has(self.engine.rollout) || self.engine.rollout != 'Surge' || !has(self.backend) || self.backend != 'KServe'",message="engine.rollout Surge refuses backend KServe: KServe owns the predictor's rollout, and this controller has not reviewed how it surges"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.replicasOwner) || self.replicasOwner != 'External'",message="backend KServe refuses replicasOwner External: KServe owns the predictor's autoscaler, and this controller pins it to spec.replicas"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || self.backend != 'KServe' || !has(self.autoscaling)",message="backend KServe refuses autoscaling: the autoscaler scales a Deployment this controller renders, and KServe owns the predictor's replicas"
 type InferenceDeploymentSpec struct {
@@ -328,7 +330,24 @@ type InferenceEngine struct {
 	// vllm renders the pinned vLLM profile.
 	// +required
 	VLLM *VLLMEngine `json:"vllm"`
+
+	// rollout is how a new rendering of the engine replaces the running one.
+	// Recreate, and an absent rollout, stops every old engine before the first new one starts, so this deployment serves nothing until a new engine is Ready.
+	// Surge starts one new engine beside the old ones and stops an old engine only once a new one is Ready.
+	// An old engine Surge stops keeps serving for 30 s after it leaves the Service's endpoints, or for autoscaling.drainSeconds when autoscaling is set.
+	// So a new engine that never becomes Ready leaves the old engines in place, and the rollout does not finish.
+	// Surge needs room for one more engine of gpuCount GPUs, in the namespace's GPU quota and on a node; without it the new engine is not started and the old ones stay.
+	// Surge refuses admission.mode HoldCap, whose cap holds only while one engine serves, and backend KServe, which owns its own rollout.
+	// +kubebuilder:validation:Enum=Recreate;Surge
+	// +optional
+	Rollout string `json:"rollout,omitempty"`
 }
+
+// Values of spec.engine.rollout.
+const (
+	EngineRolloutRecreate = "Recreate"
+	EngineRolloutSurge    = "Surge"
+)
 
 // VLLMEngine is a pinned vLLM configuration.
 // It has no free-form arguments: a list would let HoldCap run on an engine the evidence says nothing about.

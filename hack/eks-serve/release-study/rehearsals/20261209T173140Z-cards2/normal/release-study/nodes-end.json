@@ -1,0 +1,16 @@
+[
+  {
+    "name": "relgpu2-worker",
+    "providerID": "kind://docker/relgpu2/relgpu2-worker",
+    "instanceType": "g5.xlarge",
+    "nodegroup": null,
+    "capacityType": null
+  },
+  {
+    "name": "relgpu2-worker2",
+    "providerID": "kind://docker/relgpu2/relgpu2-worker2",
+    "instanceType": "g5.xlarge",
+    "nodegroup": null,
+    "capacityType": null
+  }
+]

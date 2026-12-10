@@ -63,7 +63,8 @@ case "$tool $*" in
 esac
 EOF
 chmod +x "$work/bin/stub"
-for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
+# kustomize, docker, jq and make are what TENANT_BOUNDARY=yes needs before anything is built.
+for t in aws terraform kubectl helm gh kustomize docker jq make; do ln -s stub "$work/bin/$t"; done
 sha="$(sha256sum experiments/cpu-ddp/train.py | cut -d' ' -f1)"
 
 # The session runs from a copy holding only what it reads before Terraform, because it puts its own repository's bin/
@@ -75,11 +76,14 @@ cp hack/eks-gitops-session.sh "$repo/hack/"
 # STUDY=gpucase reads the Triton pin from triton.sh and requires its check script to test the same image.
 mkdir -p "$repo/hack/eks-serve/gpu-case"
 cp hack/eks-serve/gpu-case/triton-frontend-check.sh hack/eks-serve/gpu-case/triton.sh "$repo/hack/eks-serve/gpu-case/"
-cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh "$repo/hack/lib/"
+cp hack/lib/train-session.sh hack/lib/ddp-arms.sh hack/lib/gpu-ttl.sh hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
 cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 # STUDY=holdcap reads its repetition count from the study's runner library.
 mkdir -p "$repo/hack/eks-serve/holdcap-study"
 cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
+# STUDY=release reads its budget from the release gate's library.
+mkdir -p "$repo/hack/eks-serve/release-study"
+cp hack/eks-serve/release-study/lib.sh "$repo/hack/eks-serve/release-study/"
 mkdir -p "$repo/experiments/multi-gpu-throughput"
 cp hack/lib/allreduce-arms.sh "$repo/hack/lib/"
 cp experiments/multi-gpu-throughput/allreduce_bench.py experiments/multi-gpu-throughput/ddp_step_bench.py "$repo/experiments/multi-gpu-throughput/"
@@ -241,10 +245,259 @@ session "holdcap: the default type" "-var=cpu_node_count=2 -var=gpu_single_node_
   TRAIN= STUDY=holdcap TTL_MINUTES=290
 session "holdcap: g5.2xlarge is taken" "-var=cpu_node_count=2 -var=gpu_single_node_instance_type=g5.2xlarge" \
   TRAIN= STUDY=holdcap TTL_MINUTES=290 SERVE_INSTANCE_TYPE=g5.2xlarge
+# --- STUDY=release, the release gate on the one gpu_single card ---------------------------------------------------
+# Its deadline is the node, the plugin, the gate's prepare and release_budget, and the scale-down, plus the hour every
+# SERVE session keeps: 252 minutes with the registered waits.
+# Mutation that turns it red: leave release's SERVE_BUDGET at SERVE's default, which needs only 180.
+session "release: one minute short of its budget" "SERVE=yes needs TTL_MINUTES of at least 252" \
+  TRAIN= STUDY=release TTL_MINUTES=251
+session "release: a type with more than one card" "SERVE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
+  TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.12xlarge
+# The card is held for hours, and the watchdog's destroy runs with this credential, so one that expires first refuses.
+# Mutation that turns it red: check the credential for holdcap only.
+session "release: a credential that expires before the session" "STUDY=release: the credential expires in" \
+  TRAIN= STUDY=release TTL_MINUTES=252 STUB_CRED_MINUTES=200
+# The priced type reaches terraform's gpu_single group, and the one CPU node is kept.
+# Mutation that turns it red: drop the release branch of the terraform variables.
+session "release: the default type" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.xlarge" \
+  TRAIN= STUDY=release TTL_MINUTES=252
+session "release: g5.2xlarge is taken" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.2xlarge" \
+  TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.2xlarge
+session "release: with TRAIN" "TRAIN=ddp with SERVE or STUDY would buy GPUs in two groups" STUDY=release TTL_MINUTES=252
+# The price gate reads SERVE_INSTANCE_TYPE, so a group named by hand would be bought unpriced.
+# Mutation that turns it red: drop the NODEGROUP check from the release study.
+session "release: a node group named by hand" "NODEGROUP=gpu would scale a group the price gate did not price" \
+  TRAIN= STUDY=release TTL_MINUTES=252 NODEGROUP=gpu
+# A rehearsal's settings must never reach a paid run, where they would be caught only after the card was used.
+# Mutation that turns it red: drop the rehearsal-settings check from the release study.
+session "release: a rehearsal's wait" "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG" \
+  TRAIN= STUDY=release TTL_MINUTES=252 WAIT_S=120
+session "release: a rehearsal flag" "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG" \
+  TRAIN= STUDY=release TTL_MINUTES=252 REHEARSAL=1
+# --- STUDY=release RELEASE_CARDS=2, the two-card surge --------------------------------------------------------------
+# Two cards come from the `gpu` group, sized for two, of the priced type and on Spot, or terraform plans another group.
+# Mutation that turns it red: leave the two-card terraform variables at the one card's.
+session "release: two cards" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2
+session "release: two cards of g5.2xlarge" "-var=gpu_node_instance_type=g5.2xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 SERVE_INSTANCE_TYPE=g5.2xlarge
+session "release: two cards one minute short" "SERVE=yes needs TTL_MINUTES of at least 252" \
+  TRAIN= STUDY=release TTL_MINUTES=251 RELEASE_CARDS=2
+session "release: three cards" "STUDY=release: RELEASE_CARDS must be 1 or 2, not '3'" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=3
+# Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
+session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
+session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" \
+  TRAIN= STUDY=releases TTL_MINUTES=252
+
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
   STUB_ACCOUNT=007635145730 STUB_OTHER_CLUSTER=gpu-other TRAIN= TTL_MINUTES=300
+
+# --- TENANT_BOUNDARY=yes, the tenant boundary suite after STUDY=e2e ------------------------------------------------
+# It adds a second CPU node and a strict-mode switch to a session that buys no GPU, so what it must refuse is running
+# without the harness it follows, a budget that is not a number, and a TTL that does not cover both suites.
+# Mutations that turn these red: drop the STUDY=e2e check, or leave BOUNDARY_TOTAL out of STUDY=e2e's TTL check.
+tb=(TRAIN= STUDY=e2e TENANT_BOUNDARY=yes)
+session "boundary: without STUDY=e2e" "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e" \
+  TRAIN= TENANT_BOUNDARY=yes TTL_MINUTES=300
+session "boundary: beside TRAIN" "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e" \
+  TENANT_BOUNDARY=yes TTL_MINUTES=300
+session "boundary: a value other than yes" "TENANT_BOUNDARY must be yes or unset; it is 'true'" \
+  TRAIN= STUDY=e2e TENANT_BOUNDARY=true TTL_MINUTES=300
+session "boundary: a lab budget that is not a number" "BOUNDARY_LAB_BUDGET must be a whole number of seconds" \
+  "${tb[@]}" BOUNDARY_LAB_BUDGET=soon TTL_MINUTES=300
+session "boundary: an attack budget of zero" "BOUNDARY_ATTACK_BUDGET must be a whole number of seconds" \
+  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=0 TTL_MINUTES=300
+# 2,100 s of harness, 1,200 s of lab, 4,200 s of attacks, 3,000 s of the session's waits, and the suite's bounded phases:
+# clearing 1,180, plan 600, apply 900, rollout 600, two restarts of 300, three namespace waits of 300, two kill graces of
+# 120, the volumes' release 420 and 300 of calls, 5,740 s in all.
+session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES of at least 271" "${tb[@]}" TTL_MINUTES=270
+session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 288" \
+  "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=271
+session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=271
+# The price gate reads one worker type in Seoul, so the session buys nothing else: no other Region, and no Terraform
+# variable from the environment that could change the worker beside the pinned -var arguments.
+# Mutations that turn these red: drop the Region check or the TF_VAR_ check.
+session "boundary: outside Seoul" "TENANT_BOUNDARY=yes runs only in ap-northeast-2" "${tb[@]}" REGION=us-east-1 TTL_MINUTES=271
+session "boundary: a worker type from the environment" "TENANT_BOUNDARY=yes refuses Terraform variables from the environment (TF_VAR_node_instance_type)" \
+  "${tb[@]}" TF_VAR_node_instance_type=m5.2xlarge TTL_MINUTES=271
+session "boundary: Terraform arguments from the environment" "refuses Terraform variables from the environment (TF_CLI_ARGS_apply)" \
+  "${tb[@]}" TF_CLI_ARGS_apply=-var=efs_enabled=true TTL_MINUTES=271
+# Terraform loads these from the root unasked, and .gitignore keeps them out of the clean-tree check.
+# Mutation that turns it red: drop the variable-file check.
+mkdir -p "$repo/infra/aws/cluster"
+: >"$repo/infra/aws/cluster/restart.auto.tfvars"
+session "boundary: an auto-loaded variable file" "refuses variable files Terraform would load unasked (infra/aws/cluster/restart.auto.tfvars)" \
+  "${tb[@]}" TTL_MINUTES=271
+rm -f "$repo/infra/aws/cluster/restart.auto.tfvars"
+# Terraform loads a dot-prefixed one too (measured on 1.16.0), and a glob skips dotfiles unless dotglob is set.
+# Mutation that turns it red: drop the shopt -s dotglob before the enumeration.
+: >"$repo/infra/aws/cluster/.restart.auto.tfvars"
+session "boundary: a hidden auto-loaded variable file" "refuses variable files Terraform would load unasked (infra/aws/cluster/.restart.auto.tfvars)" \
+  "${tb[@]}" TTL_MINUTES=271
+rm -f "$repo/infra/aws/cluster/.restart.auto.tfvars"
+# Both scripts refuse a non-empty output directory, so a reused EXDIR with an earlier boundary run is refused here.
+mkdir -p "$work/boundary: an occupied output directory/boundary"
+: >"$work/boundary: an occupied output directory/boundary/prices-t3-large.json"
+session "boundary: an occupied output directory" "needs an empty $work/boundary: an occupied output directory/boundary" \
+  "${tb[@]}" TTL_MINUTES=271
+# A python3 without PyYAML gets through every tool check otherwise, and neither script could run after the harness.
+mkdir -p "$work/noyaml"
+cat >"$work/noyaml/python3" <<'EOF'
+#!/bin/sh
+[ "$*" != "-c import yaml" ] || { echo "ModuleNotFoundError: No module named 'yaml'" >&2; exit 1; }
+exec /usr/bin/python3 "$@"
+EOF
+chmod +x "$work/noyaml/python3"
+session "boundary: no PyYAML" "TENANT_BOUNDARY=yes needs PyYAML for python3: ModuleNotFoundError" \
+  "${tb[@]}" PATH="$work/noyaml:$work/bin:/usr/bin:/bin" TTL_MINUTES=271
+# At 271 minutes every boundary refusal passes, and the session logs the variables its applies and destroy will plan
+# with before e2e's tree check stops it, because this copy of the repository is not a git checkout.
+session "boundary: every refusal passed" \
+  "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=node_instance_type=t3.large -var=network_policy_enabled=true -var=network_policy_strict=false" \
+  "${tb[@]}" TTL_MINUTES=271
+if grep -q "STUDY=e2e could not read the tree" "$work/boundary: every refusal passed/session.log"; then
+  ok "boundary: past its refusals, the session stopped at e2e's tree check, before anything is built"
+else
+  bad "boundary: past its refusals, the session stopped elsewhere: $(grep FATAL "$work/boundary: every refusal passed/session.log" | head -1)"
+fi
+
+# --- TENANT_BOUNDARY=yes: the registered price and schema gates (hack/lib/boundary-gates.sh) -------------------------
+# The session reaches them only past e2e's tree check, which this copy of the repository fails, so they are run here on
+# their own against a stub aws that answers from GATE_PRICE, GATE_PRODUCTS and GATE_SCHEMA, or fails when told to.
+# Mutations that turn these red: drop the price bar, accept more than one product, or skip either schema key.
+mkdir -p "$work/gatebin" "$work/gate"
+cat >"$work/gatebin/aws" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "pricing get-products"*)
+    [[ -z "${GATE_FAIL:-}" ]] || { echo "An error occurred (ExpiredToken)" >&2; exit 255; }
+    python3 -c '
+import json, os
+p = {"terms": {"OnDemand": {"x": {"priceDimensions": {"y": {"pricePerUnit": {"USD": os.environ["GATE_PRICE"]}}}}}}}
+print(json.dumps({"PriceList": [json.dumps(p)] * int(os.environ.get("GATE_PRODUCTS", "1"))}))' ;;
+  "eks describe-addon-configuration"*)
+    [[ -z "${GATE_FAIL:-}" ]] || { echo "An error occurred (ExpiredToken)" >&2; exit 255; }
+    # The answer is AWS's own for the pinned build, recorded 2026-12-09, because a schema written by hand had a flat
+    # shape the real one does not, and the gate passed on it while refusing the real answer.
+    python3 -c '
+import json, os, sys
+answer = json.load(open(sys.argv[1]))
+schema = json.loads(answer["configurationSchema"])
+if os.environ.get("GATE_SCHEMA") == "no-env":
+    del schema["definitions"]["Env"]["properties"]["NETWORK_POLICY_ENFORCING_MODE"]
+if os.environ.get("GATE_SCHEMA") == "no-policy":
+    del schema["definitions"]["VpcCni"]["properties"]["enableNetworkPolicy"]
+answer["configurationSchema"] = json.dumps(schema)
+print(json.dumps(answer))' "$GATE_FIXTURE" ;;
+  *) echo "unexpected aws $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/gatebin/aws"
+# gate NAME WANT FUNCTION [VAR=VALUE...]: runs one gate with the stub aws; WANT is "pass" or a phrase its refusal prints.
+gate() {
+  local name="$1" want="$2" fn="$3" out rc
+  shift 3
+  # shellcheck disable=SC2016 # $1 is the inner shell's argument, expanded there
+  out="$(env "$@" GATE_FIXTURE="$PWD/hack/test/fixtures/vpc-cni-v1.22.4-eksbuild.3-configuration.json" PATH="$work/gatebin:$PATH" bash -c '. hack/lib/boundary-gates.sh && '"$fn"' "$1" ap-northeast-2' _ "$work/gate" 2>&1)"
+  rc=$?
+  if [[ "$want" == pass ]] && ((rc == 0)); then
+    ok "gate: $name: $out"
+  elif [[ "$want" == pass ]]; then
+    bad "gate: $name refused: $out"
+  elif ((rc == 0)); then
+    bad "gate: $name passed: $out"
+  elif [[ "$out" == *"$want"* ]]; then
+    ok "gate: $name: $out"
+  else
+    bad "gate: $name refused for another reason: $out"
+  fi
+}
+gate "the 2026-08-27 price" pass boundary_price_gate GATE_PRICE=0.1040000000
+# shellcheck disable=SC2016 # a literal dollar sign in the refusal
+gate "a price above the bar" 'above the registered $0.15/h' boundary_price_gate GATE_PRICE=0.1600000000
+gate "two products" "expected one product" boundary_price_gate GATE_PRICE=0.1040000000 GATE_PRODUCTS=2
+gate "no product" "expected one product" boundary_price_gate GATE_PRICE=0.1040000000 GATE_PRODUCTS=0
+gate "an expired credential on pricing" "could not read the t3.large price" boundary_price_gate GATE_PRICE=0.1 GATE_FAIL=1
+# The registered ceiling is a maximum: an override may tighten it, and one that raises it or is not a price is refused.
+# Mutation that turns these red: take BOUNDARY_MAX_T3_LARGE as the bar without bounding it.
+# shellcheck disable=SC2016 # a literal dollar sign in the refusal
+gate "a tightened ceiling below the price" 'above the registered $0.1/h' boundary_price_gate GATE_PRICE=0.1040000000 BOUNDARY_MAX_T3_LARGE=0.1
+gate "a raised ceiling" "it may only tighten the registered ceiling" boundary_price_gate GATE_PRICE=0.1600000000 BOUNDARY_MAX_T3_LARGE=0.2
+gate "a ceiling of nan" "it may only tighten the registered ceiling" boundary_price_gate GATE_PRICE=0.1600000000 BOUNDARY_MAX_T3_LARGE=nan
+gate "a ceiling that is not a number" "it may only tighten the registered ceiling" boundary_price_gate GATE_PRICE=0.1040000000 BOUNDARY_MAX_T3_LARGE=cheap
+gate "a price of nan" "above the registered" boundary_price_gate GATE_PRICE=NaN
+gate "a schema with both keys" pass boundary_schema_gate
+gate "a schema without the env key" "does not declare env.NETWORK_POLICY_ENFORCING_MODE" boundary_schema_gate GATE_SCHEMA=no-env
+gate "a schema without enableNetworkPolicy" "does not declare enableNetworkPolicy" boundary_schema_gate GATE_SCHEMA=no-policy
+gate "an expired credential on the schema" "could not read the vpc-cni" boundary_schema_gate GATE_FAIL=1
+# The record is committed, so a public IPv4 address anywhere in it is refused, and private, link-local and loopback ones
+# are not.
+# Mutations that turn these red: allow every address, or pass a file the scan could not read.
+ips() {
+  local name="$1" want="$2" hidden="$3" out rc
+  shift 3
+  rm -rf "$work/ips" && mkdir -p "$work/ips/lab"
+  printf '%s\n' "$@" >"$work/ips/lab/run.log"
+  out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"
+  rc=$?
+  if [[ "$want" == clean ]] && ((rc == 0)); then
+    ok "ips: $name passes"
+  elif [[ "$want" != clean ]] && ((rc != 0)) && [[ "$out" == *"$want"* ]] && [[ "$out" != *"$hidden"* ]]; then
+    ok "ips: $name is refused: $out"
+  else
+    bad "ips: $name: exit $rc, $out"
+  fi
+}
+ips "private, link-local and loopback addresses" clean - "pod 10.244.1.7 node 172.18.0.3 192.168.1.1 169.254.172.2 127.0.0.1 0.0.0.0" \
+  'except: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]' \
+  "image v1.22.4-eksbuild.3 kueue 0.14.1"
+# The refusal masks the address, so the session log that prints it does not carry it either.
+ips "an operator's /32" "lab/run.log:2: 203.x.x.x" 203.0.113.9 "fine 10.0.0.1" "publicAccessCidrs 203.0.113.9/32"
+ips "an address inside a word" "lab/run.log:1: 8.x.x.x" 8.8.8.8 "dns=8.8.8.8,"
+ips "an address just outside shared space" "lab/run.log:1: 100.x.x.x" 100.128.0.1 "100.128.0.1"
+chmod 000 "$work/ips/lab/run.log" 2>/dev/null
+if [[ "$(id -u)" != 0 ]]; then
+  if out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"; then
+    bad "ips: an unreadable file passed as clean"
+  else
+    ok "ips: an unreadable file is refused: $out"
+  fi
+fi
+chmod 600 "$work/ips/lab/run.log"
+# A directory the scan cannot list would otherwise be skipped by os.walk, and its records with it.
+# The readable file is clean here, so the refusal can only come from the directory.
+echo "pod 10.244.1.7" >"$work/ips/lab/run.log"
+mkdir -p "$work/ips/attacks" && chmod 000 "$work/ips/attacks"
+if [[ "$(id -u)" != 0 ]]; then
+  if out="$(bash -c '. hack/lib/boundary-gates.sh && boundary_public_ips "$1"' _ "$work/ips" 2>&1)"; then
+    bad "ips: an unreadable directory passed as clean"
+  else
+    ok "ips: an unreadable directory is refused: $out"
+  fi
+fi
+chmod 700 "$work/ips/attacks"
+
+# The gate asks for the schema of the build the cluster root pins, and the scorer scopes the claim to that build.
+pin="$(sed -n '/vpc_cni_addon = merge(/{n;p}' infra/aws/cluster/eks.tf | grep -o 'v[0-9][^"]*')"
+gate_pin="$(bash -c '. hack/lib/boundary-gates.sh && echo "$BOUNDARY_VPC_CNI_VERSION"')"
+scorer_pin="$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.REGISTERED_VPC_CNI)' hack/tenant-boundary/provenance.py)"
+# The worker type is priced by the gate, pinned in the session's apply and required of each worker by the scorer.
+gate_type="$(bash -c '. hack/lib/boundary-gates.sh && echo "$BOUNDARY_INSTANCE_TYPE"')"
+scorer_type="$(python3 -I -c 'import importlib.util as u, sys; s = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print(m.REGISTERED_INSTANCE_TYPE)' hack/tenant-boundary/provenance.py)"
+if [[ "$gate_type" == t3.large && "$gate_type" == "$scorer_type" ]]; then
+  ok "gate: the gate and the scorer both bind the worker to $gate_type"
+else
+  bad "gate: the worker types differ: gate '$gate_type', scorer '$scorer_type'"
+fi
+if [[ -n "$pin" && "$pin" == "$gate_pin" && "$pin" == "$scorer_pin" ]]; then
+  ok "gate: eks.tf, the gate and the scorer all pin vpc-cni $pin"
+else
+  bad "gate: the vpc-cni pins differ: eks.tf '$pin', gate '$gate_pin', scorer '$scorer_pin'"
+fi
 
 # --- the kill switch, armed under an absolute EXDIR --------------------------------------------------------------
 # Without TRAIN nothing stops the session before its kill switch, so it arms one and then dies at the stub's terraform
@@ -279,7 +532,7 @@ fi
 # The watchdog leads its own session (setsid), so its process group is its pid and holds its sleep too.
 [[ -n "$stray" ]] && kill -- "-$stray"
 sleep 1
-# A zombie is not a survivor: it has exited and only waits to be reaped (codex review of a7d10208).
+# A zombie is not a survivor: it has exited and only waits to be reaped.
 if [[ -n "$stray" ]] && ps -o stat= -g "$stray" | grep -qv '^Z'; then
   bad "$name: a watchdog survived the test: $(ps -o pid=,args= -g "$stray" | head -2)"
 else
@@ -313,6 +566,38 @@ ttl_role_from_state' _ "$d" "$repo/hack/eks-gitops-session.sh" 2>"$d/stderr")"
     bad "the TTL role's read from state that $what: got '$got', session.log: $(head -c 200 "$d/session.log" 2>&1)"
   fi
 done
+
+# The release gate's run launches the runner prepare pinned in the evidence directory, never the checkout's, which could
+# have been changed while the card was held; prepare, before any card, runs the checkout's.
+# Mutation that turns it red: launch hack/eks-serve/release-study/run.sh for run as well.
+d="$work/release-step"
+for where in "$d/hack/eks-serve/release-study" "$d/ex/release-study/tooling/hack/eks-serve/release-study"; do
+  mkdir -p "$where"
+done
+# shellcheck disable=SC2016 # $1 is the stand-in runner's own argument, so it must not expand here.
+printf '#!/bin/sh\necho "checkout $1" >>"%s/ran"\n' "$d" >"$d/hack/eks-serve/release-study/run.sh"
+# shellcheck disable=SC2016 # as above.
+printf '#!/bin/sh\necho "pinned $1" >>"%s/ran"\n' "$d" >"$d/ex/release-study/tooling/hack/eks-serve/release-study/run.sh"
+release_step_ran() {
+  (cd "$d" && PATH="/usr/bin:/bin" bash -c 'EXDIR="$1"; CLUSTER=stub KILL_AT=1 GPU_DEADLINE=2 RELEASE_CARDS=1
+log() { :; }; ok() { :; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
+eval "$(awk "/^release_step\\(\\)/,/^}/" "$2")"
+release_step prepare; release_step run' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" >/dev/null 2>&1)
+  tr '\n' ',' <"$d/ran" 2>/dev/null
+}
+got="$(release_step_ran)"
+if [[ "$got" == "checkout prepare,pinned run," ]]; then
+  ok "release_step runs prepare from the checkout and run from the pinned copy"
+else
+  bad "release_step ran '$got', want prepare from the checkout and run from the pinned copy"
+fi
+rm -rf "$d/ex/release-study/tooling" "$d/ran"
+got="$(release_step_ran)"
+if [[ "$got" == "checkout prepare," ]] && grep -q "prepare pinned no runner" "$d/ex/bad"; then
+  ok "release_step refuses a run with no pinned runner instead of running the checkout's"
+else
+  bad "release_step with no pinned runner ran '$got', bad: $(cat "$d/ex/bad" 2>&1)"
+fi
 
 # A reused EXDIR holds the last session's ttl.pid, and the session read that pid before its new watchdog wrote its own,
 # so it would have disarmed the dead one and left the live one to destroy the cluster at its TTL (gpt-6-astra's defect

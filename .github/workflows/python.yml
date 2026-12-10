@@ -23,6 +23,7 @@ on:
       - hack/eks-serve/prefix-route-study/**
       - hack/prefix-route/**
       - hack/eks-serve/holdcap-study/**
+      - hack/eks-serve/release-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
       - hack/eks-serve/gpu-case/**
@@ -31,6 +32,9 @@ on:
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
       - experiments/pd-719/**
+      - hack/tenant-boundary/**
+      - hack/eks-gitops-session.sh
+      - infra/aws/cluster/eks.tf
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml
@@ -55,6 +59,7 @@ on:
       - hack/eks-serve/prefix-route-study/**
       - hack/prefix-route/**
       - hack/eks-serve/holdcap-study/**
+      - hack/eks-serve/release-study/**
       - hack/gie-epp/**
       - hack/e2e-kind/**
       - hack/eks-serve/gpu-case/**
@@ -63,6 +68,9 @@ on:
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
       - experiments/pd-719/**
+      - hack/tenant-boundary/**
+      - hack/eks-gitops-session.sh
+      - infra/aws/cluster/eks.tf
       - "**/test_*.py"
       - Makefile
       - .gitleaks.toml

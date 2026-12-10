@@ -1,0 +1,6 @@
+{
+  "name": "relgpu1-worker",
+  "providerID": "kind://docker/relgpu1/relgpu1-worker",
+  "instanceType": "g5.xlarge",
+  "nodegroup": null
+}

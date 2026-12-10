@@ -3,6 +3,9 @@
 #
 #   hack/tenant-boundary/run.sh <out-dir>            # builds kind-tenantlab, runs every check, deletes the cluster
 #   KEEP=1 hack/tenant-boundary/run.sh <out-dir>     # leaves the cluster for inspection
+#   CPUSET=16-31 hack/tenant-boundary/run.sh <out-dir> # confines the kind nodes to those CPUs
+#   TB_PLATFORM=eks TB_CONTEXT=ctx TB_CONFIRM_CONTEXT=ctx TB_ADDON_JSON=file hack/tenant-boundary/run.sh <out-dir>
+#                                                    # an existing EKS cluster made for the run (platform.sh)
 #
 # It records what happened in <out-dir>/results.jsonl and the run's facts in <out-dir>/run.json, and scores them
 # with check.py into <out-dir>/verdict.json; check.py holds what each check must observe, not this script.
@@ -11,12 +14,19 @@ set -euo pipefail
 # Clusters are created and deleted through kind-owned, so a cluster this run did not create is never deleted.
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/tenant-boundary/platform.sh
+. "$(dirname "$0")/platform.sh" || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
 OUT=$1
 CLUSTER=tenantlab
 CTX=kind-$CLUSTER
+case "$TB_PLATFORM" in
+  kind) ;;
+  eks) tb_eks_preflight || exit 2; CTX=$TB_CONTEXT ;;
+  *) echo "refuse: TB_PLATFORM=$TB_PLATFORM is neither kind nor eks" >&2; exit 2 ;;
+esac
 NODE_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 # NetworkPolicy is enforced by the CNI, and kindnet's enforcement is not what EKS runs, so the proof runs Calico at
 # a pinned manifest; the hash is of the file as fetched on 2026-11-07.
@@ -28,22 +38,43 @@ KUSTOMIZE=${KUSTOMIZE:-$REPO/bin/kustomize}
 [ -x "$KUSTOMIZE" ] || KUSTOMIZE=$(command -v kustomize) || { echo "refuse: no kustomize" >&2; exit 2; }
 
 # The cluster is this script's own: it refuses one it did not create rather than run checks on someone's state.
-if kind get clusters | grep -qx "$CLUSTER"; then
+# On EKS the cluster is the session's, so what must not exist yet is every namespace and policy this run creates.
+if [ "$TB_PLATFORM" = kind ] && kind get clusters | grep -qx "$CLUSTER"; then
   echo "refuse: a kind cluster named $CLUSTER already exists; delete it (kind delete cluster --name $CLUSTER) first" >&2
   exit 2
+fi
+k() { kubectl --context "$CTX" "$@"; }
+# Everything the run deletes on exit is refused here if it already exists, so the exit deletes only what the run made.
+# The platform namespace is among them: the session clears it before the lab, and the lab's gateway stand-in lives there.
+if [ "$TB_PLATFORM" = eks ]; then
+  for n in train-a serve-a monitoring tb-strict-open tb-strict-bare "$PLATFORM_NS"; do
+    tb_absent namespace "$n" || exit 2
+  done
+  # Without the CRD no policy can exist, and the run applies the CRD itself.
+  if ! tb_absent crd gpuquotapolicies.platform.lkhun9311.github.io 2>/dev/null; then
+    tb_absent gpuquotapolicy train-a || exit 2
+  fi
 fi
 mkdir -p "$OUT"
 [ -z "$(ls -A "$OUT")" ] || { echo "refuse: $OUT is not empty" >&2; exit 2; }
 OUT=$(cd "$OUT" && pwd)
 LOG=$OUT/run.log
 WORK=$(mktemp -d)
+CREATED_NS=()
 cleanup() {
   rm -rf "$WORK"
-  if [ "${KEEP:-0}" != 1 ]; then ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2; fi
+  [ "${KEEP:-0}" != 1 ] || return 0
+  if [ "$TB_PLATFORM" = kind ]; then
+    ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2
+    return 0
+  fi
+  # On EKS only what this run made goes, and the session waits for the namespaces before the next suite starts.
+  # The preflight found none of these, so whatever carries their names now is the run's own.
+  kubectl --context "$CTX" delete gpuquotapolicy train-a --ignore-not-found >>"$LOG" 2>&1 || true
+  [ "${#CREATED_NS[@]}" = 0 ] || tb_delete_own "${CREATED_NS[@]}"
 }
 trap cleanup EXIT
 
-k() { kubectl --context "$CTX" "$@"; }
 # A tenant's request, made as a user of the group the bundle binds, the way the authenticator would present them.
 as_tenant() { local t=$1; shift; kubectl --context "$CTX" --as="user-$t" --as-group="tenant:$t" "$@"; }
 die() { echo "run: $*; see $LOG" >&2; tail -20 "$LOG" >&2; exit 1; }
@@ -69,19 +100,32 @@ json.dump({
   "started": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "git_head": "$(git -C "$REPO" rev-parse HEAD)",
   "dirty_paths": $dirty,
-  "cluster": "$CLUSTER",
-  "node_image": "$NODE_IMAGE",
-  "cni": "calico",
-  "calico_version": "$CALICO_VERSION",
-  "calico_manifest_sha256": "$CALICO_SHA256",
+  "platform": "$TB_PLATFORM",
+  "cluster": "$([ "$TB_PLATFORM" = kind ] && echo "$CLUSTER" || echo "$CTX")",
   "probe_image": "busybox:1.37.0",
   "probe_digest": "$PROBE_DIGEST",
-  "kind": "$(kind version)",
   "kubectl": "$(kubectl version --client | head -1)",
 }, open(sys.argv[1], "w"), indent=2)
 EOF
+if [ "$TB_PLATFORM" = kind ]; then
+  python3 - "$OUT/run.json" <<EOF
+import json, sys
+r = json.load(open(sys.argv[1]))
+r.update({"node_image": "$NODE_IMAGE", "cni": "calico", "calico_version": "$CALICO_VERSION",
+          "calico_manifest_sha256": "$CALICO_SHA256", "kind": "$(kind version)"})
+json.dump(r, open(sys.argv[1], "w"), indent=2)
+EOF
+else
+  python3 - "$OUT/run.json" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r["cni"] = "aws-vpc-cni"
+json.dump(r, open(sys.argv[1], "w"), indent=2)
+EOF
+fi
 
 echo "== cluster" | tee -a "$LOG"
+if [ "$TB_PLATFORM" = kind ]; then
 cat >"$WORK/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -94,6 +138,10 @@ nodes:
   - role: worker
 EOF
 ko_create "$CLUSTER" "$KO_MARK" --image "$NODE_IMAGE" --config "$WORK/kind.yaml" >>"$LOG" 2>&1 || die "kind create"
+# The host is shared with other sessions' clusters, so CPUSET confines this one's nodes the way hack/e2e-kind/run.sh does.
+if [ -n "${CPUSET:-}" ]; then
+  for n in $(kind get nodes --name "$CLUSTER"); do docker update --cpuset-cpus "$CPUSET" "$n" >>"$LOG" 2>&1 || die "confine $n to $CPUSET"; done
+fi
 curl -sSfL -o "$WORK/calico.yaml" "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml" >>"$LOG" 2>&1 ||
   die "fetch calico"
 echo "$CALICO_SHA256  $WORK/calico.yaml" | sha256sum -c >>"$LOG" 2>&1 || die "the calico manifest is not the pinned one"
@@ -102,6 +150,21 @@ k -n kube-system rollout status ds/calico-node --timeout=600s >>"$LOG" 2>&1 || d
 k -n kube-system rollout status deploy/calico-kube-controllers --timeout=300s >>"$LOG" 2>&1 || die "calico-kube-controllers"
 k wait --for=condition=Ready node --all --timeout=300s >>"$LOG" 2>&1 || die "nodes Ready"
 k -n kube-system rollout status deploy/coredns --timeout=300s >>"$LOG" 2>&1 || die "coredns"
+fi
+# The two workers every Pod is pinned to, by their real names, so the same layout runs on kind and on EKS.
+mapfile -t WORKERS < <(tb_workers 2>>"$LOG")
+[ "${#WORKERS[@]}" = 2 ] || die "the cluster does not have exactly two Ready, schedulable workers"
+WORKER_A=${WORKERS[0]} WORKER_B=${WORKERS[1]}
+tb_node_facts "$WORK/nodes.json" "$WORKER_A" "$WORKER_B" 2>>"$LOG" || die "read the workers"
+tb_record "$OUT/run.json" node_facts "$WORK/nodes.json" || die "record the workers"
+printf '["%s", "%s"]\n' "$WORKER_A" "$WORKER_B" >"$WORK/workers.json"
+tb_record "$OUT/run.json" workers "$WORK/workers.json" || die "record the workers"
+if [ "$TB_PLATFORM" = eks ]; then
+  tb_eks_cni_facts "$WORK/cni.json" "$OUT" 2>>"$LOG" || die "read the VPC CNI"
+  tb_record "$OUT/run.json" cni_facts "$WORK/cni.json" || die "record the VPC CNI"
+  # CoreDNS lives here, and strict mode cuts off a Pod no policy admits.
+  tb_enrol kube-system || die "enrol kube-system"
+fi
 # The nodes pull the probe by digest: `kind load` of a multi-platform image fails on the attestation manifests a
 # local save carries, and a digest is the pin either way.
 PROBE_REF=busybox@$PROBE_DIGEST
@@ -120,11 +183,15 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") 
 assert len(docs) == 1, f"expected one Namespace in config/default, got {len(docs)}"
 print(yaml.safe_dump(docs[0]))
 EOF
+tb_own_ns "$PLATFORM_NS" || die "platform namespace"
 k apply -f "$WORK/platform-ns.yaml" >>"$LOG" 2>&1 || die "platform namespace"
 # Where Prometheus runs is the operator's choice; labelling it is the onboarding step the bundle relies on.
-k create namespace monitoring >>"$LOG" 2>&1 || die "monitoring namespace"
+tb_own_ns monitoring || die "monitoring namespace"
 k label namespace monitoring platform.lkhun9311.github.io/role=monitoring >>"$LOG" 2>&1 || die "label monitoring"
+# Calico leaves these two without policies, so they are enrolled on EKS before any Pod starts in them.
+if [ "$TB_PLATFORM" = eks ]; then tb_enrol "$PLATFORM_NS" monitoring || die "enrol the platform and monitoring namespaces"; fi
 for t in train-a serve-a; do
+  tb_own_ns "$t" || die "namespace $t"
   k apply -k "$REPO/config/tenants/$t" >>"$LOG" 2>&1 || die "tenant $t"
   # Until the quota controller has computed the quota's usage, the apiserver refuses every create the quota covers
   # ("status unknown for quota"), so a tenant onboarded a moment ago is refused for a reason that is not the boundary.
@@ -151,7 +218,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: $name, namespace: $ns, labels: {$labels}}
 spec:
-  nodeName: $CLUSTER-$node
+  nodeName: $node
   automountServiceAccountToken: false
   containers:
     - name: c
@@ -159,15 +226,19 @@ spec:
       command: ["sh", "-c", "mkdir -p /www && echo $name > /www/index.html && exec httpd -f -p $port -h /www"]
 EOF
 }
-pod train-a rank-0 worker 8000
-pod train-a rank-1 worker2 8000
-pod train-a engine-a worker 8000 app.kubernetes.io/name=inferencedeployment
-pod serve-a engine-b worker2 8000 app.kubernetes.io/name=inferencedeployment
-pod "$PLATFORM_NS" gateway worker2 9090 app.kubernetes.io/component=gateway
-pod monitoring prometheus worker 8000
+# The layout is check.py's PLACEMENT, which the scorer holds the recorded placement to.
+pod train-a rank-0 "$WORKER_A" 8000
+pod train-a rank-1 "$WORKER_B" 8000
+pod train-a engine-a "$WORKER_A" 8000 app.kubernetes.io/name=inferencedeployment
+pod serve-a engine-b "$WORKER_B" 8000 app.kubernetes.io/name=inferencedeployment
+pod "$PLATFORM_NS" gateway "$WORKER_B" 9090 app.kubernetes.io/component=gateway
+pod monitoring prometheus "$WORKER_A" 8000
 for p in train-a/rank-0 train-a/rank-1 train-a/engine-a serve-a/engine-b "$PLATFORM_NS/gateway" monitoring/prometheus; do
   k -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=300s >>"$LOG" 2>&1 || die "pod $p"
 done
+tb_placement "$WORK/placement.json" train-a/rank-0=rank-0 train-a/rank-1=rank-1 train-a/engine-a=engine-a \
+  serve-a/engine-b=engine-b "$PLATFORM_NS/gateway=gateway" monitoring/prometheus=prometheus 2>>"$LOG" || die "read the placement"
+tb_record "$OUT/run.json" placement "$WORK/placement.json" || die "record the placement"
 ip() { k -n "$1" get pod "$2" -o jsonpath='{.status.podIP}'; }
 RANK1=$(ip train-a rank-1) RANK0=$(ip train-a rank-0) ENGINE_A=$(ip train-a engine-a) ENGINE_B=$(ip serve-a engine-b)
 GATEWAY=$(ip "$PLATFORM_NS" gateway)
@@ -180,6 +251,14 @@ r["kubernetes_service_ip"] = "$KUBERNETES_IP"
 r["pod_ips"] = {"rank-0": "$RANK0", "rank-1": "$RANK1", "engine-a": "$ENGINE_A", "engine-b": "$ENGINE_B", "gateway": "$GATEWAY"}
 json.dump(r, open(sys.argv[1], "w"), indent=2)
 EOF
+
+if [ "$TB_PLATFORM" = eks ]; then
+  echo "== strict mode" | tee -a "$LOG"
+  tb_own_ns tb-strict-open tb-strict-bare || die "the strict-mode namespaces"
+  tb_strict_probes "$PROBE_REF" "$WORKER_A" "$WORKER_B" || die "the strict-mode probe could not be set up"
+fi
+printf '%s\n' "${TB_ENROLLED[@]}" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))' >"$WORK/enrolled.json"
+tb_record "$OUT/run.json" enrolled_namespaces "$WORK/enrolled.json" || die "record the enrolled namespaces"
 
 echo "== api checks" | tee -a "$LOG"
 job() { # job <ns> <name>

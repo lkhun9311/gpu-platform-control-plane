@@ -160,6 +160,20 @@ func admissionLabel(infd *platformv1.InferenceDeployment) string {
 	return platformv1.AdmissionModeOff
 }
 
+// engineStrategy is the Deployment strategy for spec.engine.rollout.
+// Recreate is the default, so a capped and an uncapped engine never serve behind the Service at the same time.
+// Surge adds one engine before it removes one and never goes below the replicas asked for, so an engine that is never Ready replaces nothing.
+// HoldCap and KServe render Recreate whatever rollout says.
+// The CRD refuses Surge with either, and an object admitted before those rules must not lose the cap's one-engine guarantee or hand KServe a strategy nobody reviewed.
+func engineStrategy(infd *platformv1.InferenceDeployment) appsv1.DeploymentStrategy {
+	if infd.Spec.Engine.Rollout != platformv1.EngineRolloutSurge || holdCapRequested(infd) || infd.Spec.Backend == platformv1.BackendKServe {
+		return appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+	}
+	surge, unavailable := intstr.FromInt32(1), intstr.FromInt32(0)
+	return appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType,
+		RollingUpdate: &appsv1.RollingUpdateDeployment{MaxSurge: &surge, MaxUnavailable: &unavailable}}
+}
+
 // mutateEngineDeployment renders the pinned engine onto the Deployment.
 // It returns false for a combination with no rendering, which the CRD's enums and CEL rules make unreachable and the parity tests keep so.
 // cache says where the engine keeps downloaded weights; its zero value is the per-Pod emptyDir.
@@ -173,8 +187,7 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	}
 	dep.Annotations[renderedGenerationAnnotation] = strconv.FormatInt(infd.Generation, 10)
 	dep.Annotations[weightCacheAnnotation] = cache.describe()
-	// Recreate, so a capped and an uncapped engine never serve behind the Service at the same time.
-	dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+	dep.Spec.Strategy = engineStrategy(infd)
 	if dep.Spec.Template.Annotations == nil {
 		dep.Spec.Template.Annotations = map[string]string{}
 	}

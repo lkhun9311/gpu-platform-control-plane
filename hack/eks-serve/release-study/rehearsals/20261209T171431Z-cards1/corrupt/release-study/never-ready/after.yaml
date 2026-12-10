@@ -1,0 +1,39 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  creationTimestamp: "2026-12-09T17:23:56Z"
+  generation: 7
+  name: release
+  namespace: serve-a
+  resourceVersion: "4301"
+  uid: 61a04127-9025-47ed-94ee-fc28886ab96a
+spec:
+  engine:
+    vllm:
+      modelRevision: a09a35458c702b33eeacc393d103063234e8bc28
+      profile: v0.27.1-a10g
+  gpuClass: a10g
+  gpuCount: 1
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  model:
+    name: qwen25-3b-release-v1
+    storageUri: hf://Qwen/Qwen2.5-7B-Instruct
+  port: 8000
+  replicas: 1
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-09T17:30:52Z"
+    message: all replicas ready
+    observedGeneration: 7
+    reason: MinimumReplicasAvailable
+    status: "True"
+    type: Available
+  - lastTransitionTime: "2026-12-09T17:30:52Z"
+    message: every serving Pod runs the rendered engine
+    observedGeneration: 7
+    reason: RenderedEngineInForce
+    status: "True"
+    type: EngineInForce
+  observedGeneration: 7
+  phase: Ready
+  readyReplicas: 1
