@@ -27,6 +27,7 @@ on:
       - hack/gie-epp/**
       - hack/e2e-kind/**
       - hack/eks-serve/gpu-case/**
+      - hack/eks-serve/rollback-case/**
       - hack/prospective-pilot/**
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**
@@ -62,6 +63,7 @@ on:
       - hack/gie-epp/**
       - hack/e2e-kind/**
       - hack/eks-serve/gpu-case/**
+      - hack/eks-serve/rollback-case/**
       - hack/prospective-pilot/**
       - hack/lib/prospective-pilot.sh
       - hack/python-ci-check/**

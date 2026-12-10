@@ -26,6 +26,7 @@ SUITES=(
   hack/gie-epp
   hack/e2e-kind
   hack/eks-serve/gpu-case
+  hack/eks-serve/rollback-case
   hack/prospective-pilot
   hack/python-ci-check
   experiments/pd-719/test
