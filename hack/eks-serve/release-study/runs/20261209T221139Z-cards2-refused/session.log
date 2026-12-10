@@ -1,0 +1,99 @@
+22:11:39Z  [session] API endpoint will admit this machine's address only (/32)
+22:11:40Z  [session] the credential expires in 719 minutes, at least the 292 the session needs
+22:11:40Z  [session] terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT
+22:11:40Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+22:11:47Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261209T221139Z-20261209T221144Z, reaped from 2026-12-10T03:18:44Z if nothing tears down first
+22:11:47Z  [session] TTL kill switch armed: PID 1757894, fires in 252m, log ~/workspace/temp/wt-release-gpu/ex/eks-session-20261209T221139Z/ttl-kill-switch.log
+22:11:47Z  [session] terraform init (cluster)
+22:12:15Z  [session] terraform apply (cluster) -- this is where the billing starts
+22:24:38Z  [session] cluster up in 743s
+22:24:43Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+22:25:54Z  [session] runbook: apply
+2026-12-09T22:25:54.977Z  context: gpu-platform
+2026-12-09T22:25:55.412Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-09T22:26:52.927Z  root resolved revision: 6166607aff4efe2199f04b5fccc0bc59862a1dfe (targetRevision is the mutable branch main)
+2026-12-09T22:26:52.944Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-09T22:27:56.404Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+22:27:56Z  [session] runbook: seed-key
+2026-12-09T22:27:56.430Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+22:27:57Z  [session] runbook: verify
+2026-12-09T22:27:57.254Z  context: gpu-platform
+2026-12-09T22:27:57.630Z  probing gateway-665b898f78-b79f7 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-09T22:27:58.157Z     forwarding 127.0.0.1:42197 -> 8080 and 127.0.0.1:39703 -> 8081
+2026-12-09T22:27:58.627Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+22:27:58Z  [session] runbook: serve-sync
+2026-12-09T22:27:58.657Z  context: gpu-platform
+   ok   added a key for serve-a to gateway-api-keys (recorded in serve-key.txt)
+   ok   gpu-platform-serving synced at 6166607aff4efe2199f04b5fccc0bc59862a1dfe
+   ok   runbook serve-sync
+22:28:08Z  [session] runbook: serve-rehearse
+2026-12-09T22:28:08.946Z  context: gpu-platform
+   ok   the engine Pod was created: qwen25-3b-holdcap-746c4f5556-59g48
+2026-12-09T22:28:16.353Z     phase=Pending used=1 scheduling: 0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+   ok   Pending for node affinity, as a cluster with no GPU node must leave it
+   ok   charged against gpuquota-serve-a-quota (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)
+   ok   status reports Off while no engine is ready
+   ok   serve-a's key was accepted and no backend answered: 502 bad_gateway
+   ok   runbook serve-rehearse
+22:28:18Z  [session] release gate: prepare (hack/eks-serve/release-study/run.sh)
+2026-12-09T22:28:18.224Z  prepare on gpu-platform; tooling at 25aa7254f4fa78fbfc36bbec9fed7bbeb9447136, 0 of its files modified
+2026-12-09T22:28:20.507Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+2026-12-09T22:28:21.379Z  raising serve-a's GPU quota to 2 for the surge
+2026-12-09T22:28:22.629Z  client Pod
+2026-12-09T22:28:35.268Z  prepared: gateway http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions, client Ready
+   ok   release gate prepare: finished, no verdict yet
+   ok   Spot price at most $1.00 an hour in every zone (ap-northeast-2c 0.640000;ap-northeast-2d 0.624700;ap-northeast-2a 0.608300;)
+22:28:37Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu goes to desiredSize=0 at 2026-12-10T02:13:38Z (in 225m), schedule gpu-ttl-gpu-platform-gpu-20261209222838
+   ok   GPU deadline armed for 225 min: gpu-ttl-gpu-platform-gpu-20261209222838
+22:28:40Z  [session] scaling gpu to 2 -- the card(s) start billing here
+{
+    "update": {
+        "id": "f5ccee2e-d500-3f11-8c6c-b6fa77194999",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "2"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "2"
+            }
+        ],
+        "createdAt": "2026-12-10T07:28:40.935000+09:00",
+        "errors": []
+    }
+}
+   ok   GPU node joined: node-redacted.ap-northeast-2.compute.internal (i-redacted2)
+   ok   GPU node joined: node-redacted.ap-northeast-2.compute.internal (i-redacted1)
+   ok   S1: a Ready plugin on each of node-redacted.ap-northeast-2.compute.internal node-redacted.ap-northeast-2.compute.internal , each advertising nvidia.com/gpu: 1, and no simulator runs
+22:36:39Z  [session] study: release, until 02:13:40Z less a 10 min margin
+22:36:39Z  [session] release gate: run (~/workspace/temp/wt-release-gpu/ex/eks-session-20261209T221139Z/release-study/tooling/hack/eks-serve/release-study/run.sh)
+2026-12-09T22:36:39.157Z  run: wait 900 s, smoke 150 s, v1 ceiling 3000 ms, rehearsal 0, corrupt_lkg 0
+2026-12-09T22:36:40.442Z  == v1
+2026-12-09T22:36:42.344Z  STOP: create v1
+   FAIL release gate run: create v1
+22:36:42Z  [session] scaling gpu to 0
+   ok   S6 (GPU half): gpu at desiredSize 0 and instance(s) i-redacted1 i-redacted2  terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu-20261209222838
+22:43:32Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+22:54:50Z  [session] session lease removed
+22:54:50Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+22:54:50Z  [session] evidence in ~/workspace/temp/wt-release-gpu/ex/eks-session-20261209T221139Z
+22:54:50Z  [session] 1 check(s) failed

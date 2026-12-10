@@ -1,0 +1,22 @@
+# A two-card candidate that must pass: the same weights and tokenizer under the parent Hub commit of v1's revision.
+# 82f42baa differs from aa8e7253 only in README.md (the Hub's file listing, read on 2026-12-09), so the weights and
+# their answers are the same, while the revision in the rendered arguments changes and the engine is replaced.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: release
+  namespace: serve-a
+spec:
+  model:
+    name: qwen25-release
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: "82f42baa094a9600e39ccd80d34058aeeb3abbc1"
+    rollout: Surge

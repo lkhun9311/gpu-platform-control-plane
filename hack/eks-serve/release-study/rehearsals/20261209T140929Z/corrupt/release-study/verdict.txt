@@ -1,0 +1,14 @@
+verdict: pass (--expect corrupted-lkg)
+healthy: pass, restore ttft
+ttft-regression: ttft, restore ttft
+never-ready: never-ready, restore ttft
+service v1: {"probes":23,"ok":12,"firstOkAfterS":11.0,"longestUnservedS":11.0,"spanS":22.0,"endsServed":true}
+service healthy/candidate: {"probes":53,"ok":12,"firstOkAfterS":41.0,"longestUnservedS":41.0,"spanS":52.0,"endsServed":true}
+service healthy/restore: {"probes":57,"ok":15,"firstOkAfterS":51.0,"longestUnservedS":51.0,"spanS":65.0,"endsServed":true}
+service ttft-regression/candidate: {"probes":65,"ok":15,"firstOkAfterS":50.0,"longestUnservedS":50.0,"spanS":64.0,"endsServed":true}
+service ttft-regression/restore: {"probes":65,"ok":15,"firstOkAfterS":50.0,"longestUnservedS":50.0,"spanS":64.0,"endsServed":true}
+service never-ready/candidate: {"probes":123,"ok":0,"firstOkAfterS":null,"longestUnservedS":122.0,"spanS":122.0,"endsServed":false}
+service never-ready/restore: {"probes":40,"ok":20,"firstOkAfterS":20.0,"longestUnservedS":20.0,"spanS":39.0,"endsServed":true}
+service healthy: {"unservedFromApplyS":41.0}
+service ttft-regression: {"unservedFromApplyS":50.0}
+service never-ready: {"unservedFromApplyS":143.0}

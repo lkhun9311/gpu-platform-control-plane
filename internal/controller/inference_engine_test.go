@@ -526,3 +526,58 @@ func TestValidateEngineWeightCacheDir(t *testing.T) {
 		}
 	}
 }
+
+// The rollout field changes how serving behaves during every release, so each value and each refusal is pinned here.
+// Mutation that turns this red: return the RollingUpdate strategy without the HoldCap or KServe check, or swap maxSurge and maxUnavailable.
+func TestEngineStrategyFollowsRolloutAndKeepsRecreateWhereOneEngineIsRequired(t *testing.T) {
+	surge := func(mode, backend string) *platformv1.InferenceDeployment {
+		infd := engineInfD(mode)
+		infd.Spec.Engine.Rollout = platformv1.EngineRolloutSurge
+		infd.Spec.Backend = backend
+		return infd
+	}
+	recreate := func(mode string) *platformv1.InferenceDeployment {
+		infd := engineInfD(mode)
+		infd.Spec.Engine.Rollout = platformv1.EngineRolloutRecreate
+		return infd
+	}
+	for name, tc := range map[string]struct {
+		infd  *platformv1.InferenceDeployment
+		surge bool
+	}{
+		"absent is Recreate":                 {engineInfD(platformv1.AdmissionModeOff), false},
+		"Recreate is Recreate":               {recreate(platformv1.AdmissionModeOff), false},
+		"Surge is a one-engine surge":        {surge(platformv1.AdmissionModeOff, ""), true},
+		"Surge with no admission surges":     {surge("", ""), true},
+		"Surge under HoldCap stays Recreate": {surge(platformv1.AdmissionModeHoldCap, ""), false},
+		"Surge on KServe stays Recreate":     {surge(platformv1.AdmissionModeOff, platformv1.BackendKServe), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := engineStrategy(tc.infd)
+			if !tc.surge {
+				if got.Type != appsv1.RecreateDeploymentStrategyType || got.RollingUpdate != nil {
+					t.Fatalf("strategy %+v, want Recreate", got)
+				}
+				return
+			}
+			ru := got.RollingUpdate
+			if got.Type != appsv1.RollingUpdateDeploymentStrategyType || ru == nil || ru.MaxSurge == nil || ru.MaxUnavailable == nil {
+				t.Fatalf("strategy %+v, want RollingUpdate with both bounds set", got)
+			}
+			// maxUnavailable 0 is what keeps the old engine while the new one is not Ready; 1 more engine is what the second card holds.
+			if ru.MaxSurge.String() != "1" || ru.MaxUnavailable.String() != "0" {
+				t.Fatalf("maxSurge %s maxUnavailable %s, want 1 and 0", ru.MaxSurge.String(), ru.MaxUnavailable.String())
+			}
+		})
+	}
+}
+
+// A rollout the CRD accepts and the controller does not know would render Recreate silently, which is the outage the field exists to avoid.
+// Mutation that turns this red: add a value to the enum on InferenceEngine.Rollout without handling it, or drop Surge from the enum.
+func TestEveryRolloutInTheCRDIsOneTheControllerRenders(t *testing.T) {
+	got := crdEnum(t, "rollout")
+	want := []string{platformv1.EngineRolloutRecreate, platformv1.EngineRolloutSurge}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the CRD's rollout enum is %v, want %v", got, want)
+	}
+}

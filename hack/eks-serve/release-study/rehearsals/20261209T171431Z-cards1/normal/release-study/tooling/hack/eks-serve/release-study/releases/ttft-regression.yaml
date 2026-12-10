@@ -1,0 +1,23 @@
+# A candidate that must fail on first-content latency alone: a model upgrade from 3B to Qwen2.5-7B-Instruct.
+# It becomes Ready and answers correctly, but prefill of the same 7,695-token prompt costs about 2.4 times the
+# multiply-adds (6.5 against 2.8 billion non-embedding parameters), so its first content should take about twice v1's.
+# The 7B's tokenizer files are byte-identical to the 3B's at these revisions, so the prompt is the same 7,695 tokens.
+# Revision a09a3545 is the Hub's main of Qwen/Qwen2.5-7B-Instruct, read on 2026-12-09; 15,231,271,888 bytes of weights.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  name: release
+  namespace: serve-a
+spec:
+  model:
+    name: qwen25-7b-release-v3
+    storageUri: hf://Qwen/Qwen2.5-7B-Instruct
+  image: vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: "a09a35458c702b33eeacc393d103063234e8bc28"
