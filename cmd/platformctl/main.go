@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command platformctl reads and writes the operations ledger from a shell.
+// Command platformctl reads and writes the operations ledger, and reads the GPU meter's ledger, from a shell.
 //
 // It exists because the ledger's whole claim is evidence that outlives the cluster that produced it, and a
 // record that needs Go written against it to be read is not evidence anyone can check.
@@ -54,6 +54,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "gpu-usage" {
+		if err := gpuUsage(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "platformctl: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) < 3 || os.Args[1] != "workload-runs" {
 		usage()
 		os.Exit(2)
@@ -77,7 +84,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `platformctl reads and writes the operations ledger.
+	fmt.Fprint(os.Stderr, `platformctl reads and writes the operations ledger and reads the GPU meter's ledger.
 
   platformctl workload-runs project -ledger PATH [-namespace NS]
         read WorkloadRuns from the cluster in the current kubecontext and record them
@@ -91,6 +98,10 @@ func usage() {
   platformctl workload-runs get -ledger PATH -uid UID
         the same, by object UID. Kubernetes reuses names, so a namespace/name can match more than one
         recorded run; that is refused rather than guessed, and the refusal names the UIDs to pass here.
+
+  platformctl gpu-usage -ledger PATH -from RFC3339 -to RFC3339 [-tenant TENANT]
+        print each tenant's GPU-seconds in [from, to) from the operator's GPU meter ledger,
+        with exact, provisional and lower-bound time kept in separate columns
 
 -ledger has no default on purpose: a default would create or read a database nobody named.
 `)
