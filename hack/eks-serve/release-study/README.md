@@ -404,3 +404,44 @@ systemd-run --user --unit=release-gate-gpu2 -p KillMode=process --same-dir -E PA
 
 For attempt 3, "both Spot" in the first paragraph of the claim and `SPOT` in its item 5 read "both On-Demand" and `ON_DEMAND`.
 Nothing else in the registration changes: the releases, the bound, the waits, the stop rules, the scorer's rules other than the purchase type, and the rest of what a PASS would and would not claim are as written above.
+
+### Attempt 3, 2026-12-10: pass on On-Demand cards
+
+Evidence: [`runs/20261210T111440Z-cards2-pass/`](runs/20261210T111440Z-cards2-pass/), with the account, the two instance ids, the two GPU node names (`node-a`, `node-b`), the home path and the other instance-level identifiers replaced.
+It ran from the tooling at `8fc450e8` (`release-study/tooling-commit.txt`) with `RELEASE_CAPACITY=ON_DEMAND`.
+The price gate read g5.xlarge On-Demand in ap-northeast-2 at $1.237 an hour against the $1.40 ceiling, before the cluster was built and again at the purchase (`on-demand-price.txt`).
+The cluster was up at 11:27:10Z, the `gpu` group was scaled to two cards at 11:31:19Z, and the gate ran from 11:33:24Z to 12:18:38Z.
+
+The summary records `capacity` as `ON_DEMAND` and `cards` as 2.
+The two GPU nodes at the end are the two at the start, unchanged (`release-study/nodes-start.json` and `nodes-end.json` are identical).
+
+| Release | Judged | Restore |
+|---|---|---|
+| healthy | pass | pass |
+| ttft-regression | `ttft`, smoke TTFT about 2.69 s against the bound | pass |
+| never-ready | `never-ready` | pass |
+
+`check_release.py` scored the run `pass` (`release-study/verdict.txt`).
+The bound is `ttftBoundMs` 1701.
+v1 served at about 1.13 s, and the healthy release and every restore served at about 1.13 s.
+The ttft-regression candidate served at 2,694 ms to 2,712 ms, the three smoke probes each carrying the cause `ttft`.
+
+The probes taken during the three releases (candidate and restore phases) were 2,221 (`releasesProbes`), and none failed (`releasesFailedProbes` 0).
+The service was answering at the start of every release phase (`unservedFromPhaseStartS` 0.0 for all three).
+The first v1 row (`service v1`: 484 probes, first OK after 473.1 s) is the initial deployment, not a release.
+The scorer does not count it among the release probes, so it is not in the 2,221, and it is not a failure.
+
+Re-derived on the archived copies after the redaction, not taken from the archive's own verdict:
+
+```
+python3 -I check_release.py --expect gpu --cards 2 --probe <archived probe.jsonl> <archived summary.json>
+```
+
+It printed `"verdict": "pass"`, `"releasesFailedProbes": 0` and `"releasesProbes": 2221`, and its service rows match `release-study/verdict.txt`.
+
+Teardown: the cards were scaled to 0 at 12:18:38Z, the destroy returned zero, and the session's residue queries were all answered and found no resource of the session (`session.log`, 12:38:01Z).
+The session was running from 11:14:40Z to 12:38:01Z.
+
+Cost: not yet in the billing data.
+The session's three billing files read `none`, which is no figure, so none is stated here.
+The amendment's estimate above is the only number, and it is an estimate made before the run.
