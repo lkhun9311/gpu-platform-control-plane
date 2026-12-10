@@ -263,7 +263,7 @@ session "release: the default type" "terraform variables for every apply and des
 session "release: g5.2xlarge is taken" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.2xlarge" \
   TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.2xlarge
 session "release: with TRAIN" "TRAIN=ddp with SERVE or STUDY would buy GPUs in two groups" STUDY=release TTL_MINUTES=252
-# The price gate reads SERVE_INSTANCE_TYPE, so a group named by hand would be bought unpriced (codex review of 1c69cc60).
+# The price gate reads SERVE_INSTANCE_TYPE, so a group named by hand would be bought unpriced.
 # Mutation that turns it red: drop the NODEGROUP check from the release study.
 session "release: a node group named by hand" "NODEGROUP=gpu would scale a group the price gate did not price" \
   TRAIN= STUDY=release TTL_MINUTES=252 NODEGROUP=gpu
@@ -328,7 +328,7 @@ fi
 # The watchdog leads its own session (setsid), so its process group is its pid and holds its sleep too.
 [[ -n "$stray" ]] && kill -- "-$stray"
 sleep 1
-# A zombie is not a survivor: it has exited and only waits to be reaped (codex review of a7d10208).
+# A zombie is not a survivor: it has exited and only waits to be reaped.
 if [[ -n "$stray" ]] && ps -o stat= -g "$stray" | grep -qv '^Z'; then
   bad "$name: a watchdog survived the test: $(ps -o pid=,args= -g "$stray" | head -2)"
 else
@@ -364,7 +364,7 @@ ttl_role_from_state' _ "$d" "$repo/hack/eks-gitops-session.sh" 2>"$d/stderr")"
 done
 
 # The release gate's run launches the runner prepare pinned in the evidence directory, never the checkout's, which could
-# have been changed while the card was held (codex review of 46ac462b); prepare, before any card, runs the checkout's.
+# have been changed while the card was held; prepare, before any card, runs the checkout's.
 # Mutation that turns it red: launch hack/eks-serve/release-study/run.sh for run as well.
 d="$work/release-step"
 for where in "$d/hack/eks-serve/release-study" "$d/ex/release-study/tooling/hack/eks-serve/release-study"; do

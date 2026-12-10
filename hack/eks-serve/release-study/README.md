@@ -2,7 +2,7 @@
 
 Status: **registered, not run.**
 Written on 2026-12-09, before any paid session, and committed before the run it describes.
-On 2026-12-10 KST the owner approved the two-card purchase below (「결정해 줄 것 모두 승인 진행」).
+On 2026-12-10 KST the owner approved the two-card purchase below.
 The one-card purchase is not the one being bought.
 
 ## Why
@@ -227,7 +227,7 @@ The evidence lands in `ex/eks-session-<UTC time>/release-study/`; `verdict.txt` 
 ## Two cards (`RELEASE_CARDS=2`): registration
 
 **Status: registered, not run.**
-The owner approved it on 2026-12-10 KST (「결정해 줄 것 모두 승인 진행」), and this commit precedes its run.
+The owner approved it on 2026-12-10 KST, and this commit precedes its run.
 It changes no rule of the one-card registration above, which stays as written.
 
 ### What a PASS would claim

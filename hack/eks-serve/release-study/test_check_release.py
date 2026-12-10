@@ -95,7 +95,7 @@ class TheRehearsalItself(Fixture):
         self.assertEqual(r["verdict"], "pass", r["problems"])
 
     def test_a_shortened_wait_is_not_the_gpu_result(self):
-        # Codex review of 1c69cc60: a rehearsal's 120 s wait passed as the registered 900 s.
+        # A rehearsal's 120 s wait passed as the registered 900 s.
         # Mutation that turns this red: drop the waitedSeconds check for --expect gpu.
         self.assertVerdict(self.score("gpu", on_eks(self.s, waited=120)), "incomplete", "never-ready showed unreadable")
 
@@ -169,7 +169,7 @@ class ItRefusesMissingEvidence(Fixture):
         p[-2]["phase"] = "v1"
         self.assertVerdict(self.score(p=p), "incomplete", "the prober saw phases")
 
-    # Codex review of 1c69cc60: dropping the last eight records left a contiguous prefix that passed.
+    # Dropping the last eight records left a contiguous prefix that passed.
     # Mutation that turns this red: drop the end-record check from probe_report.
     def test_a_probe_file_cut_short(self):
         self.assertVerdict(self.score(p=copy.deepcopy(self.p[:-8])), "incomplete", "end record")
@@ -179,18 +179,18 @@ class ItRefusesMissingEvidence(Fixture):
         p[-1]["records"] += 1
         self.assertVerdict(self.score(p=p), "incomplete", "end record")
 
-    # Codex review of 1c69cc60: a null line crashed the scorer with exit 3 instead of grading it incomplete.
+    # A null line crashed the scorer with exit 3 instead of grading it incomplete.
     def test_a_line_that_is_not_a_record(self):
         p = copy.deepcopy(self.p)
         p.insert(3, None)
         self.assertVerdict(self.score(p=p), "incomplete", "not a record")
 
-    # Codex review of 1c69cc60: the normal summary passed with the corrupted run's probe file.
+    # The normal summary passed with the corrupted run's probe file.
     # Mutation that turns this red: stop comparing the probe file's digest with the summary's.
     def test_a_probe_file_from_another_run(self):
         self.assertVerdict(self.score(sha="0" * 64), "incomplete", "not the one this summary recorded")
 
-    # Codex review of 1c69cc60: a Spot card replaced between candidates would pass under the first card's identity.
+    # A Spot card replaced between candidates would pass under the first card's identity.
     # Mutation that turns this red: stop comparing nodesEnd with nodesStart.
     def test_a_card_replaced_during_the_run(self):
         s = copy.deepcopy(self.s)
@@ -214,7 +214,7 @@ class ItFailsTheWrongOutcome(Fixture):
         row(s, "never-ready")["run"]["wait"]["newPodRestarts"] = 0
         self.assertVerdict(self.score(s=s), "fail", "never-ready showed other, want never-ready")
 
-    # Codex review of 1c69cc60: a candidate that served one probe and then crashed still passed as never Ready.
+    # A candidate that served one probe and then crashed still passed as never Ready.
     # Mutation that turns this red: stop passing the phase's answered probes to classify.
     def test_a_never_ready_candidate_that_answered_a_probe(self):
         p = copy.deepcopy(self.p)
@@ -228,7 +228,7 @@ class ItFailsTheWrongOutcome(Fixture):
         row(s, "never-ready")["run"]["wait"]["newPodReadySeen"] = True
         self.assertVerdict(self.score(s=s), "fail", "never-ready showed other")
 
-    # Codex review of 1c69cc60: a restore at --max-num-seqs=1 passed, though it is not the engine that passed as v1.
+    # A restore at --max-num-seqs=1 passed, though it is not the engine that passed as v1.
     # Mutation that turns this red: drop the full-rendering comparison of each restore with v1.
     def test_a_restore_that_rendered_other_engine_arguments(self):
         s = copy.deepcopy(self.s)
@@ -387,7 +387,7 @@ class TheRunnerRefusesBeforeAnyCluster(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("only a rehearsal may set it", why)
 
-    # Codex review of 2ea69462: a two-card corrupted run has no consistent expectation, so it is refused, not scored.
+    # A two-card corrupted run has no consistent expectation, so it is refused, not scored.
     # Mutation that turns this red: drop run.sh's refusal of CORRUPT_LKG with two cards.
     def test_a_two_card_rehearsal_with_a_corrupted_saved_spec(self):
         rc, why = self.run_sh(REHEARSAL="1", CORRUPT_LKG="1", RELEASE_CARDS="2")
@@ -406,7 +406,7 @@ class TheRehearsalRuns(unittest.TestCase):
     def test_one_card_makes_both_runs(self):
         self.assertEqual(self.runs("1")[:2], (0, "normal corrupt"))
 
-    # Codex review of 2ea69462: the documented two-card rehearsal made a corrupt run no scorer rule could pass.
+    # The documented two-card rehearsal made a corrupt run no scorer rule could pass.
     # Mutation that turns this red: default two cards to "normal corrupt" again.
     def test_two_cards_make_the_normal_run_alone(self):
         self.assertEqual(self.runs("2")[:2], (0, "normal"))
@@ -443,7 +443,7 @@ class TheNodeChecks(unittest.TestCase):
     def test_two_spot_cards_of_one_type_in_the_gpu_group(self):
         self.assertEqual(self.problems([self.node("a"), self.node("b")]), [])
 
-    # Codex review of 2ea69462: a mixed pair passed, so the claim's hardware was assumed, not established.
+    # A mixed pair passed, so the claim's hardware was assumed, not established.
     # Mutation that turns this red: drop the single-type check for two cards.
     def test_a_mixed_pair(self):
         p = self.problems([self.node("a"), self.node("b", itype="g5.2xlarge")])
@@ -540,7 +540,7 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         with open(os.path.join(self.study, "check_release.py"), "a", encoding="utf-8") as f:
             f.write("# edited\n")
 
-    # Codex review of 2ea69462: narrowing the check to the pinned files let an uncommitted registration through.
+    # Narrowing the check to the pinned files let an uncommitted registration through.
     # Mutation that turns this red: check only TOOLING, not README.md, before a paid prepare.
     def test_prepare_refuses_an_edited_registration(self):
         with open(os.path.join(self.study, "README.md"), "a", encoding="utf-8") as f:
@@ -550,7 +550,7 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         self.assertIn("the study's files differ from", why)
         self.assertIn("README.md", why)
 
-    # Codex review of 2ea69462: with a relative EXDIR the working copy went to a path relative to the repository.
+    # With a relative EXDIR the working copy went to a path relative to the repository.
     # Mutation that turns this red: leave OUT as given, relative.
     def test_a_relative_evidence_directory_with_working_tooling(self):
         self.edit_scorer()
@@ -567,7 +567,7 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         self.assertIn("the study's files differ from", why)
         self.assertFalse(os.path.exists(self.pinned))
 
-    # Codex review of 46ac462b: with REHEARSAL=1 a tree with no repository prepared under no recorded commit.
+    # With REHEARSAL=1 a tree with no repository prepared under no recorded commit.
     # Mutation that turns this red: make the git reads fatal only outside a rehearsal.
     def test_a_rehearsal_without_a_repository_stops(self):
         shutil.rmtree(os.path.join(self.repo, ".git"))
@@ -575,7 +575,7 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("git rev-parse HEAD", why)
 
-    # Codex review of 46ac462b: the manifests and the scorer must be the recorded commit's, not the working tree's.
+    # The manifests and the scorer must be the recorded commit's, not the working tree's.
     # A change git status does not report is still not pinned, because the copy comes from the commit's objects.
     # Mutation that turns this red: pin by copying the working files when the tree is clean.
     def test_the_pin_is_the_commit_not_the_working_file(self):
@@ -588,7 +588,7 @@ class TheRunnerRunsOnlyTheRecordedCommit(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(self.pinned, rel)), rel)
         self.assertTrue(os.path.isfile(os.path.join(self.out, "tooling", "hack", "serving-release", "smoke.py")))
 
-    # Codex review of 46ac462b: a checkout changed after prepare ran its own runner, which could skip every check.
+    # A checkout changed after prepare ran its own runner, which could skip every check.
     # Mutation that turns this red: drop run's refusal to be any copy but the pinned one.
     def test_run_refuses_the_checkouts_runner(self):
         self.prepare()
@@ -614,7 +614,7 @@ class TheFixtures(unittest.TestCase):
         saved = dict(FIXTURES)
         self.addCleanup(lambda: (FIXTURES.clear(), FIXTURES.update(saved)))
 
-    # Codex review of 46ac462b: the newest rehearsals/*-cardsN stood in for the committed fixture.
+    # The newest rehearsals/*-cardsN stood in for the committed fixture.
     # Mutation that turns this red: choose the last directory matching *-cards1 again.
     def test_an_unset_name_is_refused(self):
         FIXTURES[1] = None
@@ -634,7 +634,7 @@ class TheFixtures(unittest.TestCase):
 class TheRegistration(unittest.TestCase):
     """What README.md says the scorer reports must be what the scorer reports."""
 
-    # Codex review of 2ea69462: the price gate and the GPU deadline cap nothing, so no figure may read as a maximum.
+    # The price gate and the GPU deadline cap nothing, so no figure may read as a maximum.
     # Mutation that turns this red: put back "at most about $14.62" or drop "not a cap" from a worst case.
     def test_a_worst_case_is_an_estimate_not_a_cap(self):
         with open(README, encoding="utf-8") as f:
@@ -646,7 +646,7 @@ class TheRegistration(unittest.TestCase):
         for phrase in ("at most about $", "never more than 2 ×", "**About $9.60.**", "**About $13.75**,"):
             self.assertNotIn(phrase, text)
 
-    # Codex review of 1c69cc60: the outage was registered as measured from the apply, which no record holds.
+    # The outage was registered as measured from the apply, which no record holds.
     # Mutation that turns this red: put back README.md's unservedFromApplyS.
     def test_the_outage_figure_is_named_as_the_scorer_names_it(self):
         phases = ["v1"] + [f"{c}/{k}" for c in cr.ORDER for k in ("candidate", "restore")]
