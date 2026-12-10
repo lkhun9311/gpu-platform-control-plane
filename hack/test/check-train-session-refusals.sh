@@ -36,11 +36,20 @@ case "$tool $*" in
     echo "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found" >&2
     exit 254 ;;
   "aws sts get-caller-identity"*) echo "${STUB_ACCOUNT:-111111111111}" ;;
-  # The credential's expiry, minutes from now; STUB_CRED_MINUTES sets it, and the default outlives any session here.
+  # The credential and its expiry, minutes from now; STUB_CRED_MINUTES sets it, and the default outlives any session here.
+  # STUB_CRED_LATER_MINUTES, when set, is the expiry of every export after the first, as when the CLI re-issues the
+  # credential between two reads; the key ID then changes too, so what is exported can be told from what was checked.
   "aws configure export-credentials"*)
-    printf '{"Version": 1, "Expiration": "%s"}\n' "$(date -u -d "+${STUB_CRED_MINUTES:-900} minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
+    minutes="${STUB_CRED_MINUTES:-900}" key=ASIASTUBCHECKED
+    if [[ -n "${STUB_CRED_LATER_MINUTES:-}" && -e "$STUB_CALLS.cred" ]]; then minutes="$STUB_CRED_LATER_MINUTES" key=ASIASTUBREISSUED; fi
+    : >"$STUB_CALLS.cred"
+    # STUB_CRED_SECONDS, when set, is the expiry in seconds from now, for a credential that passes a check by less than a minute.
+    life="+$minutes minutes"; [[ -z "${STUB_CRED_SECONDS:-}" ]] || life="+$STUB_CRED_SECONDS seconds"
+    printf '{"Version": 1, "AccessKeyId": "%s", "SecretAccessKey": "stub-secret", "SessionToken": "stub-token", "Expiration": "%s"}\n' \
+      "$key" "$(date -u -d "$life" +%Y-%m-%dT%H:%M:%SZ)" ;;
   # The session lease (hack/lib/session-lease.sh): an Active reaper, and a store kept in one file beside the call log.
-  "aws lambda get-function"*) echo Active ;;
+  # STUB_LEASE_SLEEP stands for the calls between the pin and the kill switch taking that many seconds.
+  "aws lambda get-function"*) sleep "${STUB_LEASE_SLEEP:-0}"; echo Active ;;
   "aws ssm get-parameter --region"*"--name /gpu-platform/session-reaper/last-ok"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
   # Before get-parameter, whose pattern it also matches: the account-wide listing of leases the arm refuses on.
   "aws ssm get-parameters-by-path"*)
@@ -56,9 +65,28 @@ case "$tool $*" in
     while [[ $# -gt 0 && "$1" != --value ]]; do shift; done
     printf '%s' "$2" >"$STUB_CALLS.lease"
     echo '{"Version": 1}' ;;
+  # The On-Demand gates of STUDY=release RELEASE_CAPACITY=ON_DEMAND: one product at STUB_OD_PRICE an hour, a g5.xlarge of
+  # four vCPU, a quota of 128 and nothing running.
+  "aws pricing get-products"*)
+    STUB_OD_PRICE="${STUB_OD_PRICE:-1.2370000000}" python3 -c '
+import json, os
+p = {"terms": {"OnDemand": {"x": {"priceDimensions": {"y": {"unit": "Hrs", "pricePerUnit": {"USD": os.environ["STUB_OD_PRICE"]}}}}}}}
+print(json.dumps({"PriceList": [json.dumps(p)]}))' ;;
+  "aws ec2 describe-instance-types"*) echo 4 ;;
+  "aws service-quotas get-service-quota"*) echo 128.0 ;;
+  "aws ec2 describe-instances"*) echo "[]" ;;
+  # STUB_GH_OK answers the nightly destroy check as passed (the workflow disabled, no run pending), so a case can reach
+  # the account check, the kill switch and the cluster's init.
+  "gh api repos/"*"/destroy.yml --jq .state"*) [[ -n "${STUB_GH_OK:-}" ]] && { echo disabled_manually; exit 0; }
+    echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
+  "gh api --paginate "*) [[ -n "${STUB_GH_OK:-}" ]] && { echo 0; exit 0; }
+    echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "gh "*) echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo "stub" ;;
-  "terraform "*) echo "terraform reached" >&2; exit 1 ;;
+  # The environment terraform was run in, one file per call, so a check can see the credential and profile it was handed.
+  "terraform "*)
+    [[ -n "${STUB_TF_ENV:-}" ]] && env >"$STUB_TF_ENV.$(wc -l <"$STUB_CALLS")"
+    echo "terraform reached" >&2; exit 1 ;;
   *) exit 0 ;;
 esac
 EOF
@@ -285,6 +313,31 @@ session "release: two cards one minute short" "SERVE=yes needs TTL_MINUTES of at
   TRAIN= STUDY=release TTL_MINUTES=251 RELEASE_CARDS=2
 session "release: three cards" "STUDY=release: RELEASE_CARDS must be 1 or 2, not '3'" \
   TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=3
+# --- STUDY=release RELEASE_CAPACITY=ON_DEMAND, the amendment before attempt 3 --------------------------------------
+# On-Demand cards come from the `gpu` group for one card or two, sized for the count and bought On-Demand.
+# Mutation that turns these red: leave gpu_capacity_type=SPOT in the release's terraform variables.
+session "release: two on-demand cards" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=ON_DEMAND" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 RELEASE_CAPACITY=ON_DEMAND
+session "release: one on-demand card" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=1 -var=gpu_capacity_type=ON_DEMAND" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CAPACITY=ON_DEMAND
+# The price is the list price, read before anything is built, and recorded; no Spot price is read or written.
+# Mutation that turns it red: price the On-Demand release from the Spot price history.
+od="$work/release: two on-demand cards"
+if grep -q 'STUDY=release RELEASE_CAPACITY=ON_DEMAND: g5.xlarge On-Demand in ap-northeast-2 at \$1.2370000000 an hour, ceiling \$1.40; G and VT On-Demand vCPU in use 0 (none) plus 8 fits the quota of 128.0' "$od/session.log" &&
+  grep -qx 'before-build: g5.xlarge On-Demand in ap-northeast-2 at \$1.2370000000 an hour, ceiling \$1.40' "$od/on-demand-price.txt" &&
+  [[ ! -e "$od/spot-price.txt" ]] && ! grep -q 'describe-spot-price-history' "$od.calls"; then
+  ok "release: two on-demand cards are priced from the list price and the On-Demand quota before anything is built, and recorded"
+else
+  bad "release: two on-demand cards' price: log=[$(grep -m1 'RELEASE_CAPACITY=ON_DEMAND' "$od/session.log")] evidence=[$(cat "$od/on-demand-price.txt" 2>&1)]"
+fi
+# Mutation that turns it red: drop the On-Demand gates from before the build.
+session "release: an on-demand price above the ceiling" 'the g5.xlarge On-Demand price in ap-northeast-2 is $1.5000000000 an hour, above the ceiling of $1.40' \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 RELEASE_CAPACITY=ON_DEMAND STUB_OD_PRICE=1.5000000000
+# Mutation that turns these red: drop the RELEASE_CAPACITY checks.
+session "release: a capacity that is not one" "STUDY=release: RELEASE_CAPACITY must be SPOT or ON_DEMAND, not 'on-demand'" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CAPACITY=on-demand
+session "release capacity without the release study" "RELEASE_CAPACITY is read only with STUDY=release, not STUDY=holdcap" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CAPACITY=ON_DEMAND
 # Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
 session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
   TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
@@ -627,6 +680,191 @@ if [[ -n "$left" ]] || { [[ -n "$stray" ]] && ps -o stat= -g "$stray" | grep -qv
   bad "$name: a watchdog survived the test: ${left:-$(ps -o pid=,args= -g "$stray" | head -2)}"
 else
   ok "$name: the test stopped its watchdog"
+fi
+
+# --- The credential the gate checked is the one terraform and the kill switch run on ---------------------------------
+# On 2026-12-10 the release gate's credential check passed on a role credential the CLI held in its cache, and both
+# terraform destroys then failed at once: given the sso_session profile, terraform's SDK refreshed the SSO token itself
+# and never read what had been checked, and the kill switch runs the same terraform.
+# The session now exports the checked credential and drops the profile, so this case runs STUDY=release up to the
+# cluster's init and reads the environment the stub terraform and the armed watchdog were given.
+# Mutation that turns it red: remove the restart_credential_pin call, and terraform runs with AWS_PROFILE=stub and no key.
+# pinned_session NAME [VAR=VALUE...]: runs the two-card release gate with every refusal passed, up to the cluster's init;
+# prints what it said and leaves the watchdog's pid, if one was armed, in $work/NAME.watchdog.
+pinned_session() {
+  local name="$1"
+  shift
+  export STUB_CALLS="$work/$name.calls"
+  : >"$STUB_CALLS"
+  rm -f "$STUB_CALLS.cred"
+  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub \
+    STUB_ACCOUNT=007635145730 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
+    STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 "$@" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
+  pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned" | head -1 >"$work/$name.watchdog"
+}
+# stop_watchdogs NAME: stops every watchdog the case armed, which would otherwise fire at its TTL.
+stop_watchdogs() {
+  local p
+  for p in $(pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned"); do kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null; done
+  sleep 1
+  [[ -z "$(pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned")" ]] || bad "$1: a watchdog survived the test"
+}
+name="release pinned"
+out="$(pinned_session "$name")"
+tfenv="$(find "$work" -maxdepth 1 -name "$name.tfenv.*" | sort -V | head -1)"
+if [[ "$out" == *"FATAL: cluster init"* && -n "$tfenv" ]] && grep -qx 'AWS_ACCESS_KEY_ID=ASIASTUBCHECKED' "$tfenv" &&
+  grep -qx 'AWS_SECRET_ACCESS_KEY=stub-secret' "$tfenv" && grep -qx 'AWS_SESSION_TOKEN=stub-token' "$tfenv" &&
+  ! grep -q '^AWS_PROFILE=' "$tfenv"; then
+  ok "$name: terraform runs on the credential the gate checked, with no profile beside it"
+else
+  bad "$name: terraform's credential: $(grep -o '^AWS_[A-Z_]*=' "${tfenv:-/dev/null}" | paste -sd' ') profile=[$(grep '^AWS_PROFILE=' "${tfenv:-/dev/null}")], said: $(grep -m1 FATAL <<<"$out")"
+fi
+if grep -q "that credential is now the session's" "$work/$name/session.log" 2>/dev/null; then
+  ok "$name: the session log says the checked credential was pinned"
+else
+  bad "$name: the session log does not record the pin"
+fi
+# The watchdog inherits the session's environment when it is armed, and that is what its destroy runs with.
+wd="$(cat "$work/$name.watchdog" 2>/dev/null)"
+if [[ "$wd" =~ ^[0-9]+$ ]] && tr '\0' '\n' <"/proc/$wd/environ" | grep -qx 'AWS_ACCESS_KEY_ID=ASIASTUBCHECKED' &&
+  ! tr '\0' '\n' <"/proc/$wd/environ" | grep -q '^AWS_PROFILE=' && tr '\0' '\n' <"/proc/$wd/cmdline" | grep -q "^PROFILE=''$"; then
+  ok "$name: the watchdog was armed holding the checked credential and no profile"
+else
+  bad "$name: the watchdog ${wd:-was never armed}: $(tr '\0' '\n' <"/proc/${wd:-0}/environ" 2>&1 | grep -o '^AWS_[A-Z_]*=' | paste -sd' ')"
+fi
+stop_watchdogs "$name"
+# The credential is measured again when it is pinned, and a credential re-issued in between with too short a life is
+# refused rather than exported: what is exported is always what that second measure read.
+# Mutation that turns it red: export without measuring, and the re-issued key reaches terraform.
+name="release pinned reissued"
+out="$(pinned_session "$name" STUB_CRED_LATER_MINUTES=100)"
+if [[ "$out" == *"FATAL: the credential to pin: the credential expires in"* ]] &&
+  [[ -z "$(find "$work" -maxdepth 1 -name "$name.tfenv.*")" ]] && ! grep -q 'TTL kill switch armed' "$work/$name/session.log"; then
+  ok "$name: a credential re-issued with too short a life is refused at the pin, before the kill switch and terraform"
+else
+  bad "$name: said: $(grep -m1 FATAL <<<"$out")"
+fi
+stop_watchdogs "$name"
+# The watchdog's TTL starts when it is armed, so a credential that outlived the need at the pin by less than the calls in
+# between must be refused when the watchdog is armed, before anything is created.
+# The credential here passes the pin with 20 seconds to spare, and the lease's calls then take 25.
+# Mutation that turns it red: drop the expiry check before the kill switch, and the watchdog is armed.
+name="release pinned arm late"
+out="$(pinned_session "$name" STUB_CRED_SECONDS=$(((252 + 40) * 60 + 20)) STUB_LEASE_SLEEP=25)"
+if [[ "$out" == *"FATAL: the pinned credential would not outlast the kill switch armed now"* ]] &&
+  ! grep -q 'TTL kill switch armed' "$work/$name/session.log" && [[ -z "$(find "$work" -maxdepth 1 -name "$name.tfenv.*")" ]]; then
+  ok "$name: a pinned credential that the calls before the kill switch leave too short is refused before it is armed"
+else
+  bad "$name: said: $(grep -m1 FATAL <<<"$out")"
+fi
+# A watchdog armed when the check is missing would fire at its TTL and refuse every later case here, as one left by a
+# mutation run did.
+stop_watchdogs "$name"
+
+# --- Capacity Rebalance is off before the release gate buys Spot cards, and only then -------------------------------
+# gpu_up is run as the session defines it, read from the session at run time, with aws a function answering from rules,
+# from a directory whose hack/lib holds the real capacity-rebalance.sh and train-session.sh and a stand-in deadline
+# library.
+# gpu_up_run REBALANCE STUDY CAPACITY NODEGROUP: REBALANCE is what the group reads back after the opt-out, and the On-Demand
+# list price is GPU_UP_OD_PRICE.
+d="$work/gpu-up"
+mkdir -p "$d/hack/lib" "$d/ex"
+cp hack/lib/capacity-rebalance.sh hack/lib/train-session.sh "$d/hack/lib/"
+cat >"$d/hack/lib/gpu-ttl.sh" <<'EOF'
+ttl_arm() { echo "ttl_arm $*" >>"$EXDIR/calls"; TTL_SCHEDULE_NAME=stub-ttl; }
+EOF
+gpu_up_run() {
+  rm -f "$d/ex/"*
+  (cd "$d" && PATH="/usr/bin:/bin" STUB_REBALANCE="$1" GPU_UP_OD_PRICE="${GPU_UP_OD_PRICE:-1.2370000000}" bash -c 'EXDIR="$1"
+STUDY="$3" RELEASE_CAPACITY="$4" NODEGROUP="$5"
+CLUSTER=stub SERVE_CARDS=2 MAX_SPOT_PRICE=1.00 REGION=ap-northeast-2 SERVE_INSTANCE_TYPE=g5.xlarge RELEASE_OD_MAX_PRICE=1.40
+KILL_AT=$(($(date +%s) + 600 * 60)) SERVE_BUDGET=100 WAIT_GPU_NODE=0 TTL_ROLE_ARN=stub LEASE_KEY=stub
+GPU_TTL_FILE="$EXDIR/gpu-ttl" SCALED_UP="" GPU_ARMED=""
+log() { :; }; ok() { printf "%s\n" "$*" >>"$EXDIR/ok"; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
+kc() { return 1; }
+ready_names() { :; }
+lease_set_gpu() { echo "lease_set_gpu $*" >>"$EXDIR/calls"; }
+ttl_role_from_state() { :; }
+aws() {
+  echo "aws $*" >>"$EXDIR/calls"
+  case "$*" in
+    "eks list-nodegroups"*) echo "$NODEGROUP" ;;
+    "eks describe-nodegroup"*desiredSize*) echo 0 ;;
+    "eks describe-nodegroup"*autoScalingGroups*) echo eks-gpu-stub-asg ;;
+    "ec2 describe-spot-price-history"*) printf "ap-northeast-2a\t0.50\n" ;;
+    "autoscaling describe-auto-scaling-groups"*) echo "$STUB_REBALANCE" ;;
+    "pricing get-products"*) python3 -c "
+import json, os
+p = {\"terms\": {\"OnDemand\": {\"x\": {\"priceDimensions\": {\"y\": {\"unit\": \"Hrs\", \"pricePerUnit\": {\"USD\": os.environ[\"GPU_UP_OD_PRICE\"]}}}}}}}
+print(json.dumps({\"PriceList\": [json.dumps(p)]}))" ;;
+    "ec2 describe-instance-types"*) echo 4 ;;
+    "service-quotas get-service-quota"*) echo 128.0 ;;
+    "ec2 describe-instances"*) echo "[]" ;;
+    *) : ;;
+  esac
+}
+. hack/lib/train-session.sh
+eval "$(awk "/^release_on_demand_gates\\(\\)/,/^}/" "$2")"
+eval "$(awk "/^gpu_up\\(\\)/,/^}/" "$2")"
+gpu_up; echo "rc=$?" >>"$EXDIR/calls"' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" "$2" "$3" "$4" >/dev/null 2>&1)
+}
+# Mutation that turns it red: drop the read-back's refusal in rebalance_off, and the group is scaled up with it on.
+gpu_up_run True release SPOT gpu
+if grep -q 'reads back CapacityRebalance=True after it was turned off' "$d/ex/bad" 2>/dev/null &&
+  ! grep -q 'update-nodegroup-config\|^ttl_arm\|^lease_set_gpu' "$d/ex/calls" && grep -qx 'rc=1' "$d/ex/calls" &&
+  grep -qx 'eks-gpu-stub-asg CapacityRebalance=True' "$d/ex/capacity-rebalance.txt"; then
+  ok "a group that reads back CapacityRebalance=True refuses before any deadline or scale-up, and the evidence says so"
+else
+  bad "with CapacityRebalance=True read back: bad=[$(cat "$d/ex/bad" 2>&1)] calls=[$(grep -o 'update-nodegroup-config\|^ttl_arm\|rc=[0-9]*' "$d/ex/calls" | paste -sd' ')]"
+fi
+# Mutation that turns it red: move the opt-out after the scale-up, or drop it.
+gpu_up_run False release SPOT gpu
+off="$(grep -n -- 'autoscaling update-auto-scaling-group --auto-scaling-group-name eks-gpu-stub-asg --no-capacity-rebalance' "$d/ex/calls" | head -1 | cut -d: -f1)"
+read_at="$(grep -n -- 'autoscaling describe-auto-scaling-groups' "$d/ex/calls" | head -1 | cut -d: -f1)"
+up="$(grep -n -- 'eks update-nodegroup-config --cluster-name stub --nodegroup-name gpu' "$d/ex/calls" | head -1 | cut -d: -f1)"
+if [[ -n "$off" && -n "$read_at" && -n "$up" ]] && ((off < read_at && read_at < up)) &&
+  grep -qx 'eks-gpu-stub-asg CapacityRebalance=False' "$d/ex/capacity-rebalance.txt" &&
+  grep -qx 'after-scale-up eks-gpu-stub-asg CapacityRebalance=False' "$d/ex/capacity-rebalance.txt"; then
+  ok "release on Spot: Capacity Rebalance is turned off and read back (calls $off, $read_at) before the scale-up (call $up), and recorded before and after it"
+else
+  bad "release on Spot, the opt-out's order: off=${off:-never} read=${read_at:-never} scale-up=${up:-never}; evidence: $(paste -sd';' "$d/ex/capacity-rebalance.txt" 2>&1)"
+fi
+# AWS documents Capacity Rebalance as what lets a managed node group drain a Spot node, so no other purchase touches it.
+# Mutation that turns these red: run the opt-out for every study again.
+for c in "holdcap||gpu_single" "||gpu_single" "release|ON_DEMAND|gpu"; do
+  IFS='|' read -r st cap ng <<<"$c"
+  gpu_up_run True "$st" "$cap" "$ng"
+  if ! grep -q 'autoscaling' "$d/ex/calls" && [[ ! -e "$d/ex/capacity-rebalance.txt" ]] &&
+    grep -q "eks update-nodegroup-config --cluster-name stub --nodegroup-name $ng" "$d/ex/calls"; then
+    ok "STUDY=${st:-none} ${cap:-}: no Auto Scaling group is touched, and the scale-up goes ahead"
+  else
+    bad "STUDY=${st:-none} ${cap:-}: autoscaling calls [$(grep -c autoscaling "$d/ex/calls")], bad=[$(cat "$d/ex/bad" 2>&1)]"
+  fi
+done
+# An On-Demand card is priced from the list price, and the evidence never shows a Spot price for it.
+# Mutation that turns it red: let the release on On-Demand read the Spot price as before.
+gpu_up_run True release ON_DEMAND gpu
+if grep -q '^purchase: g5.xlarge On-Demand in ap-northeast-2 at \$1.2370000000 an hour, ceiling \$1.40$' "$d/ex/on-demand-price.txt" 2>/dev/null &&
+  [[ ! -e "$d/ex/spot-price.txt" ]] && ! grep -q 'describe-spot-price-history' "$d/ex/calls" &&
+  grep -q "service-quotas get-service-quota --region ap-northeast-2 --service-code ec2 --quota-code L-DB2E81BA" "$d/ex/calls"; then
+  ok "release on On-Demand: priced from the list price with the On-Demand quota, recorded in on-demand-price.txt, no spot-price.txt"
+else
+  bad "release on On-Demand: on-demand-price=[$(cat "$d/ex/on-demand-price.txt" 2>&1)] spot-price.txt=$([[ -e "$d/ex/spot-price.txt" ]] && echo present || echo absent) bad=[$(cat "$d/ex/bad" 2>&1)]"
+fi
+# A list price above the ceiling at the purchase buys nothing.
+GPU_UP_OD_PRICE=1.5000000000 gpu_up_run True release ON_DEMAND gpu
+if grep -q 'above the ceiling of \$1.40; nothing is bought' "$d/ex/bad" 2>/dev/null &&
+  ! grep -q 'update-nodegroup-config\|^ttl_arm' "$d/ex/calls"; then
+  ok "release on On-Demand: a list price above \$1.40 at the purchase refuses before any deadline or scale-up"
+else
+  bad "release on On-Demand above the ceiling: bad=[$(cat "$d/ex/bad" 2>&1)]"
+fi
+# The GPU case buys from prefix_run, which keeps the setting EKS gave its group.
+# Mutation that turns it red: put the GPU case's opt-out back.
+if ! awk '/^prefix_run\(\)/,/^}/' "$repo/hack/eks-gitops-session.sh" | grep -q 'rebalance_'; then
+  ok "the GPU case does not touch Capacity Rebalance"
+else
+  bad "prefix_run still calls a rebalance function"
 fi
 
 # Every call the session makes to the node gates passes the GPUs per node they require.

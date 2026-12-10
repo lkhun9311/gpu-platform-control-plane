@@ -201,6 +201,10 @@ esac
 # How many cards the serving path buys in $NODEGROUP; only the two-card release gate raises it.
 SERVE_CARDS=1
 RELEASE_CARDS="${RELEASE_CARDS:-}"
+# How the release gate's cards are bought, SPOT or ON_DEMAND; read only with STUDY=release, which defaults it to SPOT.
+RELEASE_CAPACITY="${RELEASE_CAPACITY:-}"
+# The On-Demand ceiling per card, an hour: g5.xlarge listed at $1.237 in ap-northeast-2 on 2026-12-10.
+RELEASE_OD_MAX_PRICE=1.40
 WAIT_GPU_NODE="${WAIT_GPU_NODE:-900}"
 WAIT_GPU_PLUGIN="${WAIT_GPU_PLUGIN:-600}"
 WAIT_GPU_GONE="${WAIT_GPU_GONE:-600}"
@@ -212,6 +216,9 @@ SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 30
 # setup (docs/superpowers/specs/2026-10-15-holdcap-on-the-product-path-design.md); the deadline must cover them.
 STUDY="${STUDY:-}"
 MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
+# Set by every mode that checks its credential's expiry, so the account check below pins that credential into the
+# environment (restart_credential_pin) and terraform runs on the credential that was checked.
+CREDENTIAL_PIN=""
 case "$STUDY" in
   "") ;;
   # STUDY_ID picks the registered run; the repeat runs its six cells three times, so the deadline covers eighteen.
@@ -290,6 +297,17 @@ case "$STUDY" in
       *) die "STUDY=release: RELEASE_CARDS must be 1 or 2, not '$RELEASE_CARDS'" ;;
     esac
     export RELEASE_CARDS
+    # Spot is what the registration first chose; On-Demand is its amendment before attempt 3, which lost no card to the
+    # market (hack/eks-serve/release-study/README.md).
+    # gpu_single is Spot in the cluster root with no variable to change it, so On-Demand cards always come from the
+    # `gpu` group, which terraform then sizes for the card count and buys On-Demand.
+    RELEASE_CAPACITY="${RELEASE_CAPACITY:-SPOT}"
+    case "$RELEASE_CAPACITY" in
+      SPOT) ;;
+      ON_DEMAND) NODEGROUP=gpu ;;
+      *) die "STUDY=release: RELEASE_CAPACITY must be SPOT or ON_DEMAND, not '$RELEASE_CAPACITY'" ;;
+    esac
+    export RELEASE_CAPACITY
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
@@ -297,6 +315,33 @@ case "$STUDY" in
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
+# A purchase type the session would ignore must not read as an On-Demand run either.
+[[ "$STUDY" == release || -z "$RELEASE_CAPACITY" ]] ||
+  die "RELEASE_CAPACITY is read only with STUDY=release, not STUDY=${STUDY:-none}"
+
+# release_on_demand_gates WHEN: the On-Demand list price of the release card against its ceiling, and the On-Demand G and
+# VT quota's room for every card, each appended to the session's evidence under WHEN; prints one line, or why it refused.
+# The Spot price the serving path reads is not what an On-Demand card costs, so it is neither read nor written here.
+release_on_demand_gates() {
+  local when="$1" price quota vcpu
+  price="$(train_price_gate "$REGION" "$SERVE_INSTANCE_TYPE" "$RELEASE_OD_MAX_PRICE")" || {
+    printf '%s: refused: %s\n' "$when" "$price" >>"$EXDIR/on-demand-price.txt"
+    echo "$price"
+    return 1
+  }
+  printf '%s: %s\n' "$when" "$price" >>"$EXDIR/on-demand-price.txt"
+  vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
+    --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
+  [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || {
+    echo "could not read $SERVE_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"
+    return 1
+  }
+  quota="$(train_quota_gate "$REGION" $((vcpu * SERVE_CARDS)))" || {
+    echo "$quota"
+    return 1
+  }
+  echo "$price; $quota"
+}
 # Exported after the study chose its group, so the runbook's S2 compares the engine's node against the group bought.
 export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 if [[ "$SERVE" == yes ]]; then
@@ -313,6 +358,15 @@ if [[ "$SERVE" == yes ]]; then
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
     log "$why"
+    CREDENTIAL_PIN=yes
+  fi
+  # An On-Demand card dearer than its ceiling, or one the quota has no room for, is refused before the cluster bills;
+  # gpu_up reads both again at the purchase.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    # shellcheck source=hack/lib/train-session.sh
+    . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
+    why="$(release_on_demand_gates before-build)" || die "STUDY=release RELEASE_CAPACITY=ON_DEMAND: $why"
+    log "STUDY=release RELEASE_CAPACITY=ON_DEMAND: $why"
   fi
 fi
 
@@ -369,8 +423,9 @@ fi
 # Two cards come from the `gpu` group, which must then be sized for two, of the priced type, and on Spot, as the price
 # gate assumed: the group's own default is On-Demand.
 if [[ "$STUDY" == release ]]; then
-  if [[ "$RELEASE_CARDS" == 2 ]]; then
-    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT"
+  # On-Demand takes the `gpu` group for one card too, since gpu_single has no purchase-type variable.
+  if [[ "$RELEASE_CARDS" == 2 || "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=$SERVE_CARDS -var=gpu_capacity_type=$RELEASE_CAPACITY"
   else
     TF_TRAIN_VARS="-var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
   fi
@@ -491,6 +546,7 @@ case "$TRAIN" in
     # KILL_DESTROY_MINUTES, a bound the watchdog itself enforces.
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "$why"
     log "$why"
+    CREDENTIAL_PIN=yes
     why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
     log "$why"
     # Read before anything is built, and again at T4 and T5 before the nodes are bought: a cluster built for a session
@@ -537,6 +593,7 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     . hack/lib/restart-session.sh
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=gpucase: $why"
     log "$why"
+    CREDENTIAL_PIN=yes
     TRITON_CHECK_FILE="${TRITON_CHECK_FILE:-hack/prefix-route/2026-12-04-gpu-case/triton-frontend-runtime.txt}"
     # The pin is the one the paid phase runs, and the check script must test that same image.
     triton_pin="$(grep -o '^TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton.sh 2>/dev/null | head -1 || true)"
@@ -648,6 +705,7 @@ if [[ "$STUDY" == e2e ]]; then
   . hack/lib/restart-session.sh
   why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=e2e: $why"
   log "$why"
+  CREDENTIAL_PIN=yes
   command -v docker >/dev/null 2>&1 || die "STUDY=e2e needs docker to build the harness's images"
   dirty="$(git status --porcelain -- . ':!hack/e2e-kind/runs' 2>&1)" || die "STUDY=e2e could not read the tree: ${dirty:0:200}"
   [[ -z "$dirty" ]] || die "STUDY=e2e: the working tree has uncommitted changes, and the harness runs only a commit"
@@ -707,6 +765,14 @@ fi
 for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
   [[ -z "${!v:-}" ]] || die "$v is set in the environment, and environment credentials take precedence over AWS_PROFILE=$AWS_PROFILE; unset it"
 done
+# The checked credential becomes the environment's here, after the refusal above has shown the environment held none of
+# its own, and before the account is read, so the account checked is the pinned credential's.
+# Everything after this line, the kill switch's destroy included, runs on it; restart_credential_pin says why.
+# The expiry is measured again on the credential exported, since minutes may have passed since the first check.
+if [[ -n "$CREDENTIAL_PIN" ]]; then
+  restart_credential_pin $((TTL_MINUTES + KILL_DESTROY_MINUTES)) || die "the credential to pin: $RESTART_CREDENTIAL_WHY"
+  log "$RESTART_CREDENTIAL_WHY"
+fi
 LAB_ACCOUNT=007635145730
 caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1)" ||
   die "could not read the caller's account: $caller_account"
@@ -769,9 +835,17 @@ rm -f "$KILL_PIDFILE" && [[ ! -e "$KILL_PIDFILE" ]] || die "could not remove the
 # This session's pid goes with it, so a session still running at the TTL is stopped before the destroy, rather than left
 # holding the state lock the destroy needs.
 # Under systemd-run the watchdog gets a scope of its own, or the unit's stop would kill it with the session.
+# The pinned credential cannot refresh, and the watchdog's TTL starts here, not at the pin, so the pin's margin is spent
+# by every call between the two.
+# Its expiry is measured again against the watchdog's own deadline before the watchdog is armed.
+if [[ -n "$CREDENTIAL_PIN" ]]; then
+  why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
+    <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
+    die "the pinned credential would not outlast the kill switch armed now: $why"
+fi
 mapfile -t KILL_SCOPE < <(killswitch_scope "$(basename "$EXDIR")")
 "${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
-  $((KILL_DESTROY_MINUTES * 60)) "$AWS_PROFILE" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
+  $((KILL_DESTROY_MINUTES * 60)) "${AWS_PROFILE:-}" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
   "$(lease_name "$LEASE_KEY")")" >/dev/null 2>&1 &
 # The watchdog reports its own pid, because `$!` here is the setsid process and not the watchdog.
 #
@@ -969,7 +1043,7 @@ release_step() {
   fi
   log "release gate: $1 ($runner)"
   if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 RELEASE_CARDS="$RELEASE_CARDS" \
-    REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
+    RELEASE_CAPACITY="$RELEASE_CAPACITY" REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
     ok "release gate $1: $(head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo "finished, no verdict yet")"
     return 0
   fi
@@ -997,7 +1071,16 @@ gpu_up() {
 
   # The price is read at purchase, because the figures in the repository disagree with each other; a session
   # that cannot say what it paid does not buy.
-  if ! aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
+  # An On-Demand release card is priced from the list price into on-demand-price.txt, and no spot-price.txt is written,
+  # so the evidence never shows a Spot price for a card that was not bought on Spot.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    local od
+    od="$(release_on_demand_gates purchase)" || {
+      bad "$od; nothing is bought"
+      return 1
+    }
+    ok "$od"
+  elif ! aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
     --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output text >"$EXDIR/spot-price.txt" 2>&1 ||
     [[ ! -s "$EXDIR/spot-price.txt" ]]; then
@@ -1006,7 +1089,7 @@ gpu_up() {
   fi
   # A study holds the card for hours, so its price is a gate, not a record. Every zone is judged, because the
   # node group chooses the zone and this script does not.
-  if [[ -n "$STUDY" ]]; then
+  if [[ -n "$STUDY" && "$RELEASE_CAPACITY" != ON_DEMAND ]]; then
     local dear
     dear="$(awk -v max="$MAX_SPOT_PRICE" 'NF == 2 && $2 + 0 > max + 0 {printf "%s %s; ", $1, $2}' "$EXDIR/spot-price.txt")"
     if [[ -n "$dear" ]]; then
@@ -1024,6 +1107,19 @@ gpu_up() {
   if ((gpu_min * 60 < SERVE_BUDGET)); then
     bad "the watchdog fires in ${left_min} min, leaving the card ${gpu_min} min against the ${SERVE_BUDGET}s its steps may take; raise TTL_MINUTES"
     return 1
+  fi
+  # Only the release gate on Spot opts out of Capacity Rebalance, for the reason and with the cost
+  # hack/lib/capacity-rebalance.sh states; every other purchase keeps the setting EKS gave its group.
+  # It goes before the deadlines, so a refusal leaves nothing armed and buys nothing.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+    # shellcheck source=hack/lib/capacity-rebalance.sh
+    . hack/lib/capacity-rebalance.sh
+    local why
+    why="$(rebalance_off "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")" || {
+      bad "$why; no card is bought while the group may replace it on a rebalance recommendation"
+      return 1
+    }
+    ok "$why"
   fi
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
@@ -1056,8 +1152,12 @@ gpu_up() {
     bad "could not scale $NODEGROUP up"
     return 1
   }
+  # Recorded, not judged: the cards are bought by now, and a value that came back on is for the evidence to show.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+    log "$(rebalance_read "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")"
+  fi
 
-  # Accepted is not arrived: a Spot refusal leaves the request standing with no node.
+  # Accepted is not arrived: a Spot refusal, or On-Demand capacity the zone lacks, leaves the request standing with no node.
   # Ready nodes, not the names listed, since a replaced Spot node can linger NotReady.
   # Every card asked for, since a surge with one card has nowhere to start the new engine.
   local deadline=$((SECONDS + WAIT_GPU_NODE)) nodes="" node
@@ -1068,7 +1168,7 @@ gpu_up() {
     sleep 15
   done
   (($(grep -c . <<<"$nodes") == SERVE_CARDS)) ||
-    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (Spot capacity, or the bootstrap)"; return 1; }
+    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (capacity, or the bootstrap)"; return 1; }
   # The instances this session bought, by their own IDs, so the scale-down can follow each to terminated.
   # printf, not the pipeline's own output: jsonpath ends without a newline, and the next ID appended to the file
   # would be glued onto this one.

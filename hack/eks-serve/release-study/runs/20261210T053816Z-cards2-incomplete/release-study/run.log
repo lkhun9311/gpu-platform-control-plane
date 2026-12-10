@@ -1,0 +1,58 @@
+2026-12-10T05:54:42.155Z  prepare on gpu-platform; tooling at 001e2d0f286d30ca7de809f3a82a258b83c599a9, 0 of its files modified
+2026-12-10T05:54:44.553Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+inferencedeployment.platform.lkhun9311.github.io "qwen25-3b-holdcap" deleted from serve-a namespace
+2026-12-10T05:54:45.296Z  raising serve-a's GPU quota to 2 for the surge
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota patched
+inferencedeployment.platform.lkhun9311.github.io/release
+inferencedeployment.platform.lkhun9311.github.io/release
+inferencedeployment.platform.lkhun9311.github.io/release
+inferencedeployment.platform.lkhun9311.github.io/release
+secret/gateway-api-keys patched
+2026-12-10T05:54:50.530Z  client Pod
+namespace/release-client created
+configmap/release-client created
+pod/client created
+pod/client condition met
+2026-12-10T05:55:01.796Z  prepared: gateway http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions, client Ready
+2026-12-10T05:57:11.331Z  run: wait 900 s, smoke 150 s, v1 ceiling 3000 ms, rehearsal 0, corrupt_lkg 0
+2026-12-10T05:57:12.609Z  == v1
+inferencedeployment.platform.lkhun9311.github.io/release created
+2026-12-10T06:05:03.544Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1133.5,"causes":[]},{"status":200,"ttft_ms":1134.2,"causes":[]},{"status":200,"ttft_ms":1130.7,"causes":[]}]
+2026-12-10T06:05:04.646Z  v1 passed; every later release is held to 1701 ms
+2026-12-10T06:05:05.106Z    v1 served three probes in a row
+2026-12-10T06:05:05.468Z  == candidate healthy
+2026-12-10T06:13:20.909Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1129.7,"causes":[]},{"status":200,"ttft_ms":1133.4,"causes":[]},{"status":200,"ttft_ms":1131.3,"causes":[]}]
+2026-12-10T06:13:21.261Z    restoring last known good (qwen25-release)
+2026-12-10T06:17:34.470Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1132.7,"causes":[]},{"status":200,"ttft_ms":1133.4,"causes":[]},{"status":200,"ttft_ms":1131.2,"causes":[]}]
+2026-12-10T06:17:34.969Z    healthy/restore served three probes in a row
+2026-12-10T06:17:35.343Z  == candidate ttft-regression
+command terminated with exit code 1
+2026-12-10T06:30:22.704Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":2693.7,"causes":["ttft"]},{"status":200,"ttft_ms":2689.1,"causes":["ttft"]},{"status":200,"ttft_ms":2688.0,"causes":["ttft"]}]
+2026-12-10T06:30:23.686Z    restoring last known good (qwen25-release)
+2026-12-10T06:33:50.220Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1132.9,"causes":[]},{"status":200,"ttft_ms":1133.4,"causes":[]},{"status":200,"ttft_ms":1128.8,"causes":[]}]
+2026-12-10T06:33:50.691Z    ttft-regression/restore served three probes in a row
+2026-12-10T06:33:51.472Z  == candidate never-ready
+[{"name":"release-5ffd995cbc-r7hd2","served":"--served-model-name=qwen25-release","state":["running"],"restarts":0,"ready":true},{"name":"release-84df5bf79-fjhr4","served":"--served-model-name=qwen25-release","state":["waiting"],"restarts":7,"ready":false}]
+2026-12-10T06:49:04.986Z    ready fail, smoke exit 0: [{"status":200,"ttft_ms":1130.9,"causes":[]},{"status":200,"ttft_ms":1134.0,"causes":[]},{"status":200,"ttft_ms":1135.9,"causes":[]}]
+2026-12-10T06:49:05.355Z    restoring last known good (qwen25-release)
+2026-12-10T06:49:15.703Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1134.0,"causes":[]},{"status":200,"ttft_ms":1132.1,"causes":[]},{"status":200,"ttft_ms":1136.1,"causes":[]}]
+2026-12-10T06:49:16.204Z    never-ready/restore served three probes in a row
+2026-12-10T06:49:19.517Z  == score
+verdict: incomplete (--expect gpu --cards 2)
+healthy: pass, restore pass
+ttft-regression: ttft, restore pass
+never-ready: never-ready, restore pass
+problem: incomplete: the GPU nodes at the run's end differ from its start, so a card was replaced
+problem: 461 of 2645 probes failed during the releases, the first in never-ready/candidate (status 502, causes [])
+service v1: {"probes":474,"ok":11,"firstOkAfterS":463.1,"longestUnservedS":463.1,"spanS":473.2,"endsServed":true}
+service healthy/candidate: {"probes":496,"ok":496,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":495.1,"endsServed":true}
+service healthy/restore: {"probes":254,"ok":254,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":253.1,"endsServed":true}
+service ttft-regression/candidate: {"probes":763,"ok":763,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":766.8,"endsServed":true}
+service ttft-regression/restore: {"probes":208,"ok":208,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":207.0,"endsServed":true}
+service never-ready/candidate: {"probes":914,"ok":453,"firstOkAfterS":0.0,"longestUnservedS":461.1,"spanS":913.5,"endsServed":true}
+service never-ready/restore: {"probes":10,"ok":10,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":9.0,"endsServed":true}
+service healthy: {"unservedFromPhaseStartS":0.0,"answered":true}
+service ttft-regression: {"unservedFromPhaseStartS":0.0,"answered":true}
+service never-ready: {"unservedFromPhaseStartS":0.0,"answered":true}
+service releasesFailedProbes: 461
+service releasesProbes: 2645

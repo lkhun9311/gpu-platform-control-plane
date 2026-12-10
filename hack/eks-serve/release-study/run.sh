@@ -24,6 +24,7 @@
 #   CORRUPT_LKG       rehearsal only: rewrites the saved spec to the 7B weights, so every restore must fail on TTFT
 #   RELEASE_CARDS     1 (default): releases/, rendered Recreate on one card
 #                     2: releases-surge/, rendered Surge across two cards, with serve-a's GPU quota raised to 2
+#   RELEASE_CAPACITY  SPOT (default) or ON_DEMAND, how the session bought the cards; recorded in the summary and scored
 #
 # Exit 0 is a passing score, 1 a stop or a failing score, 2 incomplete evidence.
 set -uo pipefail
@@ -45,6 +46,15 @@ case "$RELEASE_CARDS" in
     ;;
 esac
 RELEASES="$HERE/$RELEASES_DIR"
+# How the session bought the cards; the score holds every EKS card to it, so it is recorded and never guessed.
+RELEASE_CAPACITY="${RELEASE_CAPACITY:-SPOT}"
+case "$RELEASE_CAPACITY" in
+  SPOT | ON_DEMAND) ;;
+  *)
+    echo "RELEASE_CAPACITY must be SPOT or ON_DEMAND, not '$RELEASE_CAPACITY'" >&2
+    exit 1
+    ;;
+esac
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-600}"
 SERVE_NS=serve-a
 TENANT=serve-a
@@ -130,6 +140,7 @@ prepare() {
   HERE="$PIN/hack/eks-serve/release-study"
   RELEASES="$HERE/$RELEASES_DIR"
   printf '%s\n' "$RELEASE_CARDS" >"$OUT/cards.txt"
+  printf '%s\n' "$RELEASE_CAPACITY" >"$OUT/capacity.txt"
   (cd "$HERE" && sha256sum -c --quiet SHA256SUMS) >>"$OUT/run.log" 2>&1 || stop "the releases or the prompt do not match SHA256SUMS"
   local f
   for f in "$RELEASES"/*.yaml; do
@@ -491,9 +502,9 @@ run() {
   done
   printf '%s\n' "${rows[@]}" | jq -s --argjson v1 "$(json_or_null "$OUT/v1/evidence.json")" --argjson bound "$bound" \
     --argjson node "$(json_or_null "$OUT/node.json")" --argjson corrupt "$([[ "${CORRUPT_LKG:-0}" == 1 ]] && echo true || echo false)" \
-    --argjson cards "$RELEASE_CARDS" --argjson ns "$(json_array_or_null "$OUT/nodes-start.json")" --argjson ne "$(json_array_or_null "$OUT/nodes-end.json")" \
+    --argjson cards "$RELEASE_CARDS" --arg capacity "$RELEASE_CAPACITY" --argjson ns "$(json_array_or_null "$OUT/nodes-start.json")" --argjson ne "$(json_array_or_null "$OUT/nodes-end.json")" \
     --arg probe "$(sha256sum "$OUT/probe.jsonl" 2>/dev/null | cut -d' ' -f1)" \
-    '{v1: $v1, ttftBoundMs: $bound, node: $node, corruptLastKnownGood: $corrupt, cards: $cards, nodesStart: $ns, nodesEnd: $ne,
+    '{v1: $v1, ttftBoundMs: $bound, node: $node, corruptLastKnownGood: $corrupt, cards: $cards, capacity: $capacity, nodesStart: $ns, nodesEnd: $ne,
       probeSha256: $probe, candidates: .}' >"$OUT/evidence-summary.json" ||
     stop "write the summary"
   local expect=gpu judgement status

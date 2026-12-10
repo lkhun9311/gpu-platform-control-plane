@@ -164,10 +164,13 @@ killswitch_program() {
   cat <<'PROGRAM'
 # gpu-platform-killswitch-watchdog: killswitch_others finds an armed watchdog by this line.
 echo $$ >"$KILL_PIDFILE"
+# An empty PROFILE means the session pinned its checked credential into the environment this process inherited, and a
+# profile named here would let terraform's SDK resolve that profile instead (restart_credential_pin).
+if [ -n "$PROFILE" ]; then export AWS_PROFILE="$PROFILE"; else unset AWS_PROFILE AWS_DEFAULT_PROFILE; fi
 sleep "$TTL_SECONDS"
 echo "[ttl] $(date -u +%H:%M:%SZ) TTL reached; force-destroying" >>"$KILL_LOG" 2>&1
 if [ -n "$LEASE_NAME" ]; then
-  if lease_out="$(AWS_PROFILE="$PROFILE" timeout 60 aws ssm get-parameter --region "$REGION" --name "$LEASE_NAME" \
+  if lease_out="$(timeout 60 aws ssm get-parameter --region "$REGION" --name "$LEASE_NAME" \
     --query Parameter.Name --output text 2>&1)"; then
     echo "[ttl] the session lease $LEASE_NAME is still held; this session still owns the state" >>"$KILL_LOG"
   elif printf '%s' "$lease_out" | grep -q ParameterNotFound; then
@@ -254,7 +257,7 @@ for attempt in 1 2 3; do
     echo "[ttl] the ${DESTROY_SECONDS}s destroy allowance ran out before attempt $attempt" >>"$KILL_LOG"
     break
   fi
-  AWS_PROFILE="$PROFILE" AWS_REGION="$REGION" timeout -k "$GRACE_SECONDS" "$left" terraform -chdir="$CLUSTER_DIR" \
+  AWS_REGION="$REGION" timeout -k "$GRACE_SECONDS" "$left" terraform -chdir="$CLUSTER_DIR" \
     destroy -auto-approve -lock-timeout=10m -var="region=$REGION" -var="cluster_name=$CLUSTER" "${tfvars[@]}" \
     >"$KILL_LOG.attempt" 2>&1 &
   destroy=$!
@@ -278,7 +281,7 @@ for attempt in 1 2 3; do
       echo "[ttl] the state lock $lock_id is held by $lock_who, this host's user, with the session stopped and no terraform of that user left on $CLUSTER_DIR; releasing it" >>"$KILL_LOG"
       # Inside what is left of the allowance, and recorded as the destroy is, so a disarm stops it too (codex review of
       # 3e3896cb).
-      AWS_PROFILE="$PROFILE" AWS_REGION="$REGION" timeout -k "$GRACE_SECONDS" "$left" terraform -chdir="$CLUSTER_DIR" \
+      AWS_REGION="$REGION" timeout -k "$GRACE_SECONDS" "$left" terraform -chdir="$CLUSTER_DIR" \
         force-unlock -force "$lock_id" >>"$KILL_LOG" 2>&1 &
       unlock=$!
       echo "$unlock" >"$KILL_PIDFILE.destroy"
@@ -302,7 +305,7 @@ if [ "$ttl_rc" = 0 ]; then
   gpu_ttl=""
   [ -f "$EXDIR/gpu-ttl-schedule.txt" ] && gpu_ttl=$(cat "$EXDIR/gpu-ttl-schedule.txt")
   # Asked as the foreground teardown asks, into a directory of its own so the session's census evidence is kept.
-  export AWS_PROFILE="$PROFILE" AWS_REGION="$REGION"
+  export AWS_REGION="$REGION"
   mkdir -p "$EXDIR/ttl-residue"
   teardown_residue "$REGION" "$CLUSTER" "$EXDIR/ttl-residue"
   # The session's own GPU deadline is still registered at this point, and is removed below only once the rest is clean.

@@ -1,0 +1,16 @@
+[
+  {
+    "name": "node-a",
+    "providerID": "aws:///ap-northeast-2a/i-redacted1",
+    "instanceType": "g5.xlarge",
+    "nodegroup": "gpu",
+    "capacityType": "SPOT"
+  },
+  {
+    "name": "node-b",
+    "providerID": "aws:///ap-northeast-2d/i-redacted2",
+    "instanceType": "g5.xlarge",
+    "nodegroup": "gpu",
+    "capacityType": "SPOT"
+  }
+]
