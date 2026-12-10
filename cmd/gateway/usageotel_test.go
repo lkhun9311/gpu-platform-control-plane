@@ -50,7 +50,7 @@ func fakeUsageExporter(t *testing.T) (*captureExporter, *int) {
 	t.Helper()
 	exp, made := &captureExporter{}, new(int)
 	prev := usageMetricExporter
-	usageMetricExporter = func(context.Context) (sdkmetric.Exporter, error) {
+	usageMetricExporter = func(context.Context, usageEndpoint) (sdkmetric.Exporter, error) {
 		*made++
 		return exp, nil
 	}
@@ -210,7 +210,7 @@ func TestUsageOTLPMetricsOverflowKeepsTheTotal(t *testing.T) {
 func TestUsageOTLPExporterIgnoresADeltaPreference(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
-	exp, err := usageMetricExporter(context.Background())
+	exp, err := usageMetricExporter(context.Background(), usageEndpoint{hostPort: "127.0.0.1:1", insecure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,71 +287,104 @@ func exportedHasOverflow(exp *captureExporter, name string) bool {
 	return found
 }
 
-// The endpoint checked is the one the exporter will use, chosen by the exporter's own precedence, and a value the
-// exporter would skip refuses the start instead of sending usage somewhere else.
-// Mutations that turn this red: check only that a variable is non-empty, fall back to the generic variable when the
-// metrics one does not parse, or skip the url.Parse error.
-func TestUsageOTLPMetricsEndpointIsTheOneTheExporterUses(t *testing.T) {
+// Usage export takes one form of endpoint, http(s)://HOST:PORT or HOST:PORT, from the variable the exporter would
+// choose, and refuses every other form the exporter would accept.
+// Mutations that turn this red: skip the port range check, accept a host without a port, accept another scheme, or
+// skip the label check on a name.
+func TestUsageOTLPMetricsEndpointTakesOneForm(t *testing.T) {
 	const metricsVar, genericVar = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"
+	type want struct {
+		hostPort string
+		insecure bool
+	}
 	for _, c := range []struct {
 		name             string
 		metrics, generic string
-		want             string
+		want             want
 	}{
-		{name: "generic host:port", generic: "collector:4317", want: "collector:4317"},
-		{name: "generic http url", generic: "http://collector:4317", want: "collector:4317"},
+		{name: "host:port", generic: "collector:4317", want: want{hostPort: "collector:4317"}},
+		{name: "http is insecure", generic: "http://collector:4317", want: want{"collector:4317", true}},
+		{name: "https", generic: "https://collector.example.com:4317", want: want{hostPort: "collector.example.com:4317"}},
+		{name: "scheme is case-insensitive", generic: "HTTP://collector:4317", want: want{"collector:4317", true}},
 		{name: "metrics wins over generic", metrics: "https://usage:4317", generic: "http://traces:4317",
-			want: "usage:4317"},
+			want: want{hostPort: "usage:4317"}},
 		{name: "blank metrics is unset, as the exporter trims it", metrics: "  \t", generic: "traces:4317",
-			want: "traces:4317"},
-		{name: "scheme-less with slashes", generic: "//collector:4317", want: "collector:4317"},
-		{name: "grpc resolver target", metrics: "dns:///collector:4317", want: "dns:///collector:4317"},
-		{name: "padded value", metrics: "  collector:4317\n", want: "collector:4317"},
+			want: want{hostPort: "traces:4317"}},
+		{name: "padded value", metrics: "  collector:4317\n", want: want{hostPort: "collector:4317"}},
+		{name: "ipv4", metrics: "http://10.0.0.1:4317", want: want{"10.0.0.1:4317", true}},
+		{name: "ipv6 in brackets", metrics: "https://[2001:db8::1]:4317", want: want{hostPort: "[2001:db8::1]:4317"}},
+		{name: "port 65535", metrics: "collector:65535", want: want{hostPort: "collector:65535"}},
+
 		{name: "both blank", metrics: " ", generic: "\t"},
 		{name: "neither set"},
-		// url.Parse rejects an IP with a port and no scheme, and the exporter would then use the generic endpoint.
-		{name: "malformed metrics does not fall back", metrics: "10.0.0.1:4317", generic: "http://traces:4317"},
-		{name: "malformed generic", generic: "10.0.0.1:4317"},
-		{name: "control character", metrics: "http://collector:4317/\x7f"},
-		{name: "scheme without host", metrics: "http://", generic: "http://traces:4317"},
-		// grpc-go's DNS resolver adds port 443 to a host given alone (dns_resolver.go defaultPort).
-		{name: "bare hostname", generic: "collector.example.com", want: "collector.example.com"},
-		{name: "bare word", generic: "collector", want: "collector"},
-		{name: "http url without port", metrics: "https://collector.example.com", want: "collector.example.com"},
-		{name: "credentials are not part of the target", metrics: "https://user:pw@collector:4317",
-			want: "collector:4317"},
-		// grpc-go and net.Dial read an empty host as localhost.
-		{name: "port only in a url", metrics: "http://:4317"},
-		{name: "port only after slashes", metrics: "//:4317"},
-		{name: "trailing colon", metrics: "http://collector:"},
-		// In dns://authority/endpoint the authority is the DNS server, so this names no endpoint at all.
-		{name: "dns authority without endpoint", metrics: "dns://collector:4317"},
-		{name: "dns server and endpoint", metrics: "dns://8.8.8.8/collector:4317", want: "dns://8.8.8.8/collector:4317"},
+		{name: "a bad metrics value does not fall back", metrics: "collector", generic: "http://traces:4317"},
+		{name: "ipv6 without a port", metrics: "https://[2001:db8::1]"},
+		{name: "host without a port", generic: "collector.example.com"},
+		{name: "https host without a port", metrics: "https://collector.example.com"},
+		{name: "port above 65535", metrics: "collector:65536"},
+		{name: "port 0", metrics: "collector:0"},
+		{name: "port with a sign", metrics: "collector:+4317"},
+		{name: "port with a leading zero", metrics: "collector:04317"},
+		{name: "port that is a name", metrics: "collector:otlp"},
+		{name: "empty port", metrics: "http://collector:"},
+		{name: "port only", metrics: "http://:4317"},
+		{name: "otlp scheme", metrics: "otlp:///"},
+		{name: "passthrough", metrics: "passthrough:///collector:4317"},
+		{name: "dns resolver target", metrics: "dns:///collector:4317"},
+		{name: "dns server authority", metrics: "dns://collector:4317"},
+		{name: "unix socket", metrics: "unix:///var/run/otel.sock"},
+		{name: "authority without scheme", metrics: "//collector:4317"},
+		{name: "path after the port", metrics: "http://collector:4317/v1/metrics"},
+		{name: "credentials", metrics: "https://user:pw@collector:4317"},
+		{name: "ipv6 unbracketed", metrics: "2001:db8::1:4317"},
+		{name: "ipv6 zone", metrics: "http://[fe80::1%25eth0]:4317"},
+		{name: "ipv4 in brackets", metrics: "http://[10.0.0.1]:4317"},
+		{name: "label starting with a hyphen", metrics: "-collector:4317"},
+		{name: "label ending with a hyphen", metrics: "collector-.example.com:4317"},
+		{name: "empty label", metrics: "collector..example.com:4317"},
+		{name: "trailing dot", metrics: "collector.example.com.:4317"},
+		{name: "underscore", metrics: "otel_collector:4317"},
+		{name: "label over 63 bytes", metrics: strings.Repeat("a", 64) + ".example.com:4317"},
+		{name: "all-digit last label", metrics: "10.0.0.999:4317"},
 		{name: "path that is no host", generic: "/var/run/collector"},
 	} {
 		env := map[string]string{metricsVar: c.metrics, genericVar: c.generic}
 		got, err := usageMetricsEndpoint(func(k string) string { return env[k] })
 		switch {
-		case c.want == "" && err == nil:
-			t.Errorf("%s: accepted, target %q", c.name, got)
-		case c.want != "" && err != nil:
+		case c.want.hostPort == "" && err == nil:
+			t.Errorf("%s: accepted as %q", c.name, got.hostPort)
+		case c.want.hostPort != "" && err != nil:
 			t.Errorf("%s: refused: %v", c.name, err)
-		case got != c.want:
-			t.Errorf("%s: target %q, want %q", c.name, got, c.want)
+		case c.want.hostPort != "" && (got.hostPort != c.want.hostPort || got.insecure != c.want.insecure):
+			t.Errorf("%s: %q insecure %v, want %q insecure %v", c.name, got.hostPort, got.insecure, c.want.hostPort,
+				c.want.insecure)
 		}
 	}
-	// Through startup too: a refused endpoint makes no exporter.
-	// The value is also echoed nowhere in the refusal, since it can carry a password.
-	_, made := fakeUsageExporter(t)
-	env := map[string]string{metricsVar: "10.0.0.1:4317", genericVar: "http://traces:4317"}
-	if steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{
-		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
-		getenv: func(k string) string { return env[k] }}); err == nil {
-		runExitSteps(context.Background(), steps...)
-		t.Fatal("a metrics endpoint the exporter would skip was accepted")
+	// An insecure variable would send an https endpoint in plain text, so the two together are refused.
+	env := map[string]string{metricsVar: "https://collector:4317", "OTEL_EXPORTER_OTLP_INSECURE": "true"}
+	if _, err := usageMetricsEndpoint(func(k string) string { return env[k] }); err == nil {
+		t.Error("https with OTEL_EXPORTER_OTLP_INSECURE=true was accepted")
 	}
-	if *made != 0 {
-		t.Fatalf("%d exporters made for a refused endpoint", *made)
+
+	// Through startup, the exporter is given exactly the address that was checked, and a refused one makes none.
+	var gave []usageEndpoint
+	prev := usageMetricExporter
+	usageMetricExporter = func(_ context.Context, ep usageEndpoint) (sdkmetric.Exporter, error) {
+		gave = append(gave, ep)
+		return &captureExporter{}, nil
+	}
+	t.Cleanup(func() { usageMetricExporter = prev })
+	for _, v := range []string{"collector", "http://[2001:db8::1]:4317"} {
+		env := map[string]string{metricsVar: v, genericVar: "http://traces:4317"}
+		steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{
+			ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
+			getenv: func(k string) string { return env[k] }})
+		if err == nil {
+			runExitSteps(context.Background(), steps...)
+		}
+	}
+	if len(gave) != 1 || gave[0] != (usageEndpoint{variable: metricsVar, hostPort: "[2001:db8::1]:4317", insecure: true}) {
+		t.Fatalf("exporters were given %+v, want only the checked [2001:db8::1]:4317 over plain text", gave)
 	}
 }
 
@@ -408,14 +441,17 @@ func TestUsageExitStepsRunWhenStartupFailsAfterTheLedger(t *testing.T) {
 }
 
 // A refusal names the variable and the reason, never the value, because an endpoint can carry credentials.
-// Mutation that turns this red: wrap url.Parse's error, or quote the value in the no-target refusal.
+// The exporter constructor's own error is not passed on either, since it may quote what it was given.
+// Mutations that turn this red: quote the value in a refusal, or wrap the constructor's error.
 func TestUsageOTLPMetricsEndpointRefusalHidesTheValue(t *testing.T) {
 	const secret = "s3cr3t-pw"
 	for _, v := range []string{
-		"https://user:" + secret + "@",          // parses, names no host
-		"https://user:" + secret + "@:4317",     // parses, port only
-		"https://user:" + secret + "@[::1",      // does not parse
-		"https://user:" + secret + "@host:port", // does not parse: the port is not a number
+		"https://user:" + secret + "@",
+		"https://user:" + secret + "@:4317",
+		"https://user:" + secret + "@[::1",
+		"https://user:" + secret + "@collector:4317",
+		"otlp://user:" + secret + "@collector:4317",
+		"user:" + secret,
 	} {
 		_, err := usageMetricsEndpoint(func(k string) string {
 			if k == "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" {
@@ -424,14 +460,32 @@ func TestUsageOTLPMetricsEndpointRefusalHidesTheValue(t *testing.T) {
 			return ""
 		})
 		if err == nil {
-			t.Errorf("a value with no usable host was accepted")
+			t.Errorf("a value carrying credentials was accepted")
 			continue
 		}
-		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "user:") {
+		if strings.Contains(err.Error(), secret) {
 			t.Errorf("the refusal carries the endpoint's credentials: %v", err)
 		}
 		if !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") {
 			t.Errorf("the refusal does not name the variable: %v", err)
 		}
+	}
+
+	prev := usageMetricExporter
+	usageMetricExporter = func(context.Context, usageEndpoint) (sdkmetric.Exporter, error) {
+		return nil, errors.New("exporter refused header Authorization=Bearer " + secret)
+	}
+	t.Cleanup(func() { usageMetricExporter = prev })
+	_, _, err := startUsageMetrics(context.Background(), true, func(k string) string {
+		if k == "OTEL_EXPORTER_OTLP_ENDPOINT" {
+			return "https://collector:4317"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("a failed exporter constructor was not reported")
+	}
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_ENDPOINT") {
+		t.Fatalf("the constructor's failure is reported as %q, want the variable name and no secret", err)
 	}
 }

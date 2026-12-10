@@ -9,19 +9,39 @@ The SQLite ledger stays the record; the OTLP counters let a pipeline that takes 
 ## Turning it on
 
 `--usage-otlp-metrics` (off by default) together with `--usage-ledger-path`.
-The endpoint, headers, TLS and timeout come from the same `OTEL_EXPORTER_OTLP_*` variables the trace exporter reads; `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` must be set.
+The collector address comes from `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or, when that is blank, `OTEL_EXPORTER_OTLP_ENDPOINT`, the precedence the exporter applies.
+Headers, certificates, compression and timeout come from the same `OTEL_EXPORTER_OTLP_*` variables the trace exporter reads.
 The export interval is `OTEL_METRIC_EXPORT_INTERVAL` (SDK default 60 s).
+
+### The one accepted endpoint form
+
+`http://HOST:PORT`, `https://HOST:PORT` or `HOST:PORT`, where HOST is a DNS name of valid labels (letters, digits and inner hyphens, at most 63 bytes each, the last not all digits) or an IP address, an IPv6 one in brackets, and PORT is a decimal integer from 1 to 65535.
+`http://` sends without TLS; `https://` with TLS; `HOST:PORT` with TLS unless `OTEL_EXPORTER_OTLP_INSECURE` or `OTEL_EXPORTER_OTLP_METRICS_INSECURE` is true, as the exporter decides it.
+`https://` together with either insecure variable set to true is refused, because the exporter would let the variable win and send in plain text.
+
+This is deliberately narrower than what the exporter accepts.
+The exporter, and grpc-go under it, read many more forms, and several of them export somewhere other than the value seems to say:
+
+- a value `url.Parse` rejects (such as `10.0.0.1:4317` read as a URL) is logged and skipped, so usage goes to the generic (trace) endpoint, or to `localhost:4317`;
+- a host without a port gets port 443 from grpc-go's DNS resolver;
+- an empty host (`http://:4317`) means localhost;
+- `dns://collector:4317` names the DNS server and no endpoint, so startup succeeds and every export fails;
+- `passthrough:`, `unix:` and other resolver schemes each have their own reading.
+
+Mirroring that resolution was tried first and kept producing edge cases, and usage export is a new opt-in with no existing configurations to keep working.
+So it takes the one form whose destination can be read off the value, and refuses the rest before the gateway listens.
+The address it accepted is then handed to the exporter as an explicit endpoint option, which applies after the environment, so what is dialled is exactly what was checked.
+
+A refusal, and a failure to build the exporter, names the variable and the reason, never the value, which can carry credentials.
+The pinning tests are `TestUsageOTLPMetricsEndpointTakesOneForm` and `TestUsageOTLPMetricsEndpointRefusalHidesTheValue`.
+
+### Refused settings
 
 The gateway refuses to start when the flag is set and any of these holds:
 
 - no `--usage-ledger-path`, because the counters are moved by ledger inserts and would never move;
 - neither endpoint variable is set, because the exporter would send to `localhost:4317`, where a pod has no collector;
-- the endpoint the exporter would use does not parse or names no host (`usageMetricsEndpoint`).
-  The exporter trims each variable, prefers `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` when it is non-blank, and logs and skips a value `url.Parse` rejects, such as `10.0.0.1:4317` without a scheme.
-  Skipping would send usage to the generic (trace) endpoint, or to `localhost:4317`, so the variable the exporter would choose is checked by the same precedence and a value it would skip refuses the start.
-  The target is then checked the way grpc-go v1.85.0 resolves it (`checkGRPCTarget`): a host given without a port gets the DNS resolver's default 443, an empty host (`http://:4317`) would mean localhost and is refused, and `dns://collector:4317` is refused because its authority is the DNS server and it names no endpoint.
-  Accepted forms: `http(s)://host[:port]`, `//host:port`, `host:port`, a bare `host`, and a gRPC resolver target such as `dns:///host:port`.
-  A refusal names the variable and the reason, never the value, which can carry credentials;
+- the endpoint is not in the accepted form above;
 - `OTEL_SDK_DISABLED=true` or `OTEL_METRICS_EXPORTER=none`, which contradict the flag.
 
 The flag is required even when an OTLP endpoint is already set for traces.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,9 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"net/url"
 	"os"
-	"path"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -19,7 +16,6 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
-	grpcresolver "google.golang.org/grpc/resolver"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 )
@@ -32,13 +28,20 @@ import (
 // It is stated here rather than left to the SDK's default, which is the same number today and is not ours to keep.
 const usageMetricCardinalityLimit = 2000
 
-// usageMetricExporter builds the OTLP exporter; tests replace it to count how often an exporter is made.
-// The exporter reads its endpoint, headers, TLS and timeout from the same OTEL_EXPORTER_OTLP_* variables the trace
-// exporter reads.
-// Cumulative temporality is fixed in code, after the environment, so OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE
-// cannot turn it to delta, under which one lost export is usage lost for good.
-var usageMetricExporter = func(ctx context.Context) (sdkmetric.Exporter, error) {
-	return otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithTemporalitySelector(cumulative))
+// usageMetricExporter builds the OTLP exporter for ep; tests replace it to count how often an exporter is made.
+//
+// The endpoint is passed as an option, and options apply after the environment, so the exporter dials the host and
+// port usageMetricsEndpoint checked and never re-reads the endpoint variables itself.
+// Headers, certificates, compression and timeout still come from the OTEL_EXPORTER_OTLP_* variables.
+// Cumulative temporality is fixed the same way, so OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE cannot turn it to
+// delta, under which one lost export is usage lost for good.
+var usageMetricExporter = func(ctx context.Context, ep usageEndpoint) (sdkmetric.Exporter, error) {
+	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(ep.hostPort),
+		otlpmetricgrpc.WithTemporalitySelector(cumulative)}
+	if ep.insecure {
+		opts = append(opts, otlpmetricgrpc.WithInsecure())
+	}
+	return otlpmetricgrpc.New(ctx, opts...)
 }
 
 func cumulative(sdkmetric.InstrumentKind) metricdata.Temporality {
@@ -60,12 +63,15 @@ func startUsageMetrics(ctx context.Context, enabled bool, getenv func(string) st
 		return nil, nil, errors.New("--usage-otlp-metrics conflicts with OTEL_SDK_DISABLED=true or " +
 			"OTEL_METRICS_EXPORTER=none")
 	}
-	if _, err := usageMetricsEndpoint(getenv); err != nil {
+	ep, err := usageMetricsEndpoint(getenv)
+	if err != nil {
 		return nil, nil, err
 	}
-	exp, err := usageMetricExporter(ctx)
+	exp, err := usageMetricExporter(ctx, ep)
 	if err != nil {
-		return nil, nil, fmt.Errorf("usage metrics exporter: %w", err)
+		// The constructor's error is not wrapped, because it may quote the endpoint or other variables, which can carry
+		// credentials.
+		return nil, nil, fmt.Errorf("--usage-otlp-metrics: the OTLP exporter for %s could not be built", ep.variable)
 	}
 	// Every replica reports the same attribute sets, so each process needs its own instance id or a backend would read
 	// several replicas' cumulative counts as one series that keeps jumping.
@@ -94,20 +100,29 @@ func startUsageMetrics(ctx context.Context, enabled bool, getenv func(string) st
 	return m, []exitStep{{name: "flush usage metrics", run: mp.Shutdown}}, nil
 }
 
-// usageMetricsEndpoint is the gRPC target the exporter will send to, chosen and read the way the exporter reads it.
+// usageEndpoint is the collector address usage metrics are sent to, as usageMetricsEndpoint accepted it.
+type usageEndpoint struct {
+	// variable is the environment variable it came from, which is all a refusal may name.
+	variable string
+	// hostPort is passed to the exporter as its endpoint.
+	hostPort string
+	// insecure is set for http://, which asks for a connection without TLS.
+	insecure bool
+}
+
+// usageMetricsEndpoint reads the collector address from the variable the exporter would choose, and accepts it in one
+// form only: http://HOST:PORT, https://HOST:PORT or HOST:PORT.
+// HOST is a DNS name or an IP address, an IPv6 one in brackets, and PORT is 1 to 65535.
 //
-// The exporter trims each variable and treats an empty one as unset, prefers the metrics variable over the generic
-// one, and logs and skips a value url.Parse rejects.
-// Skipping is the danger: a malformed metrics endpoint quietly sends usage to the generic, trace, endpoint, and with
-// neither usable it sends to localhost:4317, where a pod has no collector.
-// So the variable the exporter would choose is the one checked, and a value it would skip refuses the start instead
-// of letting the exporter fall through to another destination.
-// The target is derived as the exporter's grpcEndpoint derives it (otlpmetricgrpc internal/oconf/envconfig.go, v1.47.0),
-// and then checked the way grpc-go will resolve it (checkGRPCTarget).
+// The exporter accepts much more, and each extra form is a way to export somewhere other than the operator meant.
+// A value it cannot parse is skipped for the generic, trace, endpoint or for localhost:4317; a host alone gets port 443
+// from the resolver; an empty host means localhost; dns://server:port names the DNS server and no endpoint.
+// Usage export is a new opt-in, so it takes the one form whose destination can be read off the value, and refuses the
+// rest before the gateway listens.
 //
-// A refusal names the variable and the reason, never the value: an endpoint can carry user:password, and url.Parse's
-// error quotes the whole input.
-func usageMetricsEndpoint(getenv func(string) string) (string, error) {
+// The variables are trimmed and a blank one is unset, and the metrics one wins, as in the exporter.
+// A refusal names the variable and the reason, never the value, which can carry credentials.
+func usageMetricsEndpoint(getenv func(string) string) (usageEndpoint, error) {
 	name := "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
 	v := strings.TrimSpace(getenv(name))
 	if v == "" {
@@ -115,81 +130,83 @@ func usageMetricsEndpoint(getenv func(string) string) (string, error) {
 		v = strings.TrimSpace(getenv(name))
 	}
 	if v == "" {
-		return "", errors.New("--usage-otlp-metrics needs OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or " +
+		return usageEndpoint{}, errors.New("--usage-otlp-metrics needs OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or " +
 			"OTEL_EXPORTER_OTLP_ENDPOINT")
 	}
-	u, err := url.Parse(v)
+	refuse := func(reason string) (usageEndpoint, error) {
+		return usageEndpoint{}, fmt.Errorf("--usage-otlp-metrics: %s %s; the accepted form is http://HOST:PORT, "+
+			"https://HOST:PORT or HOST:PORT", name, reason)
+	}
+	ep := usageEndpoint{variable: name}
+	rest := v
+	if scheme, after, ok := strings.Cut(v, "://"); ok {
+		switch strings.ToLower(scheme) {
+		case "http":
+			ep.insecure = true
+		case "https":
+			// The exporter lets an insecure variable override an https endpoint, which would send in plain text.
+			if isTrue(getenv("OTEL_EXPORTER_OTLP_INSECURE")) || isTrue(getenv("OTEL_EXPORTER_OTLP_METRICS_INSECURE")) {
+				return refuse("is https while OTEL_EXPORTER_OTLP_INSECURE or OTEL_EXPORTER_OTLP_METRICS_INSECURE is true")
+			}
+		default:
+			return refuse("has a scheme other than http or https")
+		}
+		rest = after
+	}
+	host, port, err := net.SplitHostPort(rest)
 	if err != nil {
-		return "", fmt.Errorf("--usage-otlp-metrics: %s does not parse as a URL, and the exporter would skip it and "+
-			"send elsewhere", name)
+		return refuse("is not HOST:PORT")
 	}
-	var target string
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-		target = u.Host
-	case "":
-		target = path.Join(u.Host, u.Path)
-	default:
-		target = u.String()
+	if !validPort(port) {
+		return refuse("has a port that is not 1 to 65535")
 	}
-	if reason := checkGRPCTarget(target); reason != "" {
-		return "", fmt.Errorf("--usage-otlp-metrics: %s gives the exporter a gRPC target that %s", name, reason)
+	if !validHost(host, strings.HasPrefix(rest, "[")) {
+		return refuse("has a host that is neither a DNS name nor an IP address")
 	}
-	return target, nil
+	ep.hostPort = net.JoinHostPort(host, port)
+	return ep, nil
 }
 
-// checkGRPCTarget says why grpc-go could not reach target, or returns "" when it names a host to resolve.
-//
-// It follows grpc-go v1.85.0, which the exporter dials with grpc.NewClient.
-// A target whose scheme has a registered resolver goes to that resolver with Target.Endpoint, the path or opaque part
-// without its leading slash; any other target, a scheme-less host or a host:port that parses as scheme and opaque,
-// is resolved as dns:///target, because NewClient's default scheme is dns (clientconn.go
-// initParsedTargetAndResolverBuilder, dialoptions.go defaultDialOptions).
-// So in dns://collector:4317 the collector is the DNS server and the endpoint is empty.
-func checkGRPCTarget(target string) string {
-	scheme, endpoint := "dns", target
-	if u, err := url.Parse(target); err == nil && u.Scheme != "" && grpcresolver.Get(u.Scheme) != nil {
-		scheme, endpoint = u.Scheme, strings.TrimPrefix(cmp.Or(u.Path, u.Opaque), "/")
-	}
-	if endpoint == "" {
-		return "has no endpoint"
-	}
-	if scheme != "dns" && scheme != "passthrough" {
-		return ""
-	}
-	// The DNS resolver's parseTarget (internal/resolver/dns/dns_resolver.go) takes an address, host:port, or a host
-	// alone, to which it adds defaultPort 443.
-	// Passthrough hands the same string to net.Dial, which reads it the same way apart from the default port.
-	if _, err := netip.ParseAddr(endpoint); err == nil {
-		return ""
-	}
-	host, port, err := net.SplitHostPort(endpoint)
-	if err != nil {
-		host, port = endpoint, "443"
-	}
-	switch {
-	case port == "":
-		return "ends with a colon"
-	case host == "":
-		// Both grpc-go and net.Dial read an empty host as localhost, where a pod has no collector.
-		return "names a port and no host"
-	case !validHost(host):
-		return "names no valid host"
-	}
-	return ""
-}
+func isTrue(s string) bool { return strings.EqualFold(strings.TrimSpace(s), "true") }
 
-// validHost reports whether h is an IP address or a DNS name, which is all a collector address can be.
-func validHost(h string) bool {
-	if _, err := netip.ParseAddr(h); err == nil {
-		return true
+// validPort reports whether p is a decimal port from 1 to 65535, with no sign and no leading zero.
+func validPort(p string) bool {
+	if p == "" || len(p) > 5 || p[0] == '0' {
+		return false
 	}
-	for _, c := range h {
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+	n := 0
+	for _, c := range p {
+		if c < '0' || c > '9' {
 			return false
 		}
+		n = n*10 + int(c-'0')
 	}
-	return true
+	return n <= 65535
+}
+
+// validHost reports whether h is an IP address or a DNS name of valid labels.
+// An IPv6 address must have been bracketed, because unbracketed it cannot be told from its port; a zone is refused,
+// because a collector is not reached through a link-local interface name.
+// A name's last label may not be all digits, so a mistyped IPv4 address is not read as a name.
+func validHost(h string, bracketed bool) bool {
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Zone() == "" && a.Is6() == bracketed
+	}
+	if bracketed || h == "" || len(h) > 253 {
+		return false
+	}
+	labels := strings.Split(h, ".")
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, c := range l {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
 // getenvOr is getenv, or the process environment when getenv is nil.
