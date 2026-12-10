@@ -65,8 +65,8 @@ func terminated(startSec, finishSec int) corev1.ContainerState {
 // gpuPod is a running pod with one container holding gpus devices since startSec.
 func gpuPod(ns, name, uid string, gpus int64, startSec int) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: types.UID(uid)},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{gpuContainer("main", gpus)}},
+		Namespace: ns, Name: name, UID: types.UID(uid),
+		Spec: corev1.PodSpec{Containers: []corev1.Container{gpuContainer("main", gpus)}},
 		Status: corev1.PodStatus{
 			Phase:             corev1.PodRunning,
 			ContainerStatuses: []corev1.ContainerStatus{running("main", startSec)},
@@ -84,8 +84,8 @@ func finish(p *corev1.Pod, startSec, finishSec int) *corev1.Pod {
 
 func policy(name, tenant, ns string) *platformv1.GPUQuotaPolicy {
 	return &platformv1.GPUQuotaPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       platformv1.GPUQuotaPolicySpec{Tenant: tenant, TargetNamespace: ns},
+		Name: name,
+		Spec: platformv1.GPUQuotaPolicySpec{Tenant: tenant, TargetNamespace: ns},
 	}
 }
 

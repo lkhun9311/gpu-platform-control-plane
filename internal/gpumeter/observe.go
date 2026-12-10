@@ -167,7 +167,7 @@ func statusTimes(cs *corev1.ContainerStatus, start, end *time.Time) {
 		if !s.IsZero() && (start.IsZero() || s.Time.Before(*start)) {
 			*start = s.Time
 		}
-		if !f.IsZero() && f.Time.After(*end) {
+		if !f.IsZero() && f.After(*end) {
 			*end = f.Time
 		}
 	}

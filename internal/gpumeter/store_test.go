@@ -52,7 +52,7 @@ func TestStoreRoundTripsEveryStateThroughAReadOnlyOpen(t *testing.T) {
 	obs := []Observation{
 		{UID: "u-obs", Namespace: "ns-a", Name: "a", Attribution: teamA, GPUs: 2, Start: at(10), End: at(70), Terminal: true},
 		{UID: "u-open", Namespace: "ns-a", Name: "b", Attribution: teamA, GPUs: 1, Start: at(20)},
-		{UID: "u-gone", Namespace: "ns-x", Name: "c", Attribution: Attribution{Unattributed: ReasonNoPolicy}, GPUs: 4, Start: at(5)},
+		{UID: "u-gone", Namespace: "ns-x", Name: "c", Unattributed: ReasonNoPolicy, GPUs: 4, Start: at(5)},
 	}
 	if _, err := s.Apply(ctx, at(80), obs, map[string]bool{"u-obs": true, "u-open": true, "u-gone": true}); err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestStoreRoundTripsEveryStateThroughAReadOnlyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Interval{
-		{UID: "u-gone", Namespace: "ns-x", Name: "c", Attribution: Attribution{Unattributed: ReasonNoPolicy}, GPUs: 4,
+		{UID: "u-gone", Namespace: "ns-x", Name: "c", Unattributed: ReasonNoPolicy, GPUs: 4,
 			State: StateUnobservedEnd, Start: at(5), LastSeen: at(80)},
 		{UID: "u-obs", Namespace: "ns-a", Name: "a", Attribution: teamA, GPUs: 2, State: StateObserved,
 			Start: at(10), End: at(70), LastSeen: at(80)},

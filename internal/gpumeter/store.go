@@ -82,7 +82,7 @@ type Interval struct {
 	Start time.Time
 	// End is zero unless State is StateObserved.
 	End time.Time
-	// LastSeen is the start of the last list that saw the pod while its row was open.
+	// LastSeen is the start of the latest list that recorded the pod before its row closed.
 	// For an unobserved_end interval it is the latest moment the pod is known to have held its devices.
 	LastSeen time.Time
 }

@@ -47,9 +47,9 @@ func meterLedger(t *testing.T) string {
 		{UID: "u2", Namespace: "ns-a", Name: "live", Attribution: a, GPUs: 1, Start: meterAt(60)},
 		{UID: "u3", Namespace: "ns-b", Name: "half", Attribution: b, GPUs: 1, Start: meterAt(10), End: meterAt(10), Terminal: true},
 		{UID: "u4", Namespace: "ns-b", Name: "gone", Attribution: b, GPUs: 4, Start: meterAt(20)},
-		{UID: "u5", Namespace: "ns-x", Name: "free", Attribution: gpumeter.Attribution{Unattributed: gpumeter.ReasonNoPolicy},
+		{UID: "u5", Namespace: "ns-x", Name: "free", Unattributed: gpumeter.ReasonNoPolicy,
 			GPUs: 1, Start: meterAt(0), End: meterAt(1), Terminal: true},
-		{UID: "u6", Namespace: "ns-s", Name: "shared", Attribution: gpumeter.Attribution{Unattributed: gpumeter.ReasonMultiplePolicies},
+		{UID: "u6", Namespace: "ns-s", Name: "shared", Unattributed: gpumeter.ReasonMultiplePolicies,
 			GPUs: 3, Start: meterAt(5), End: meterAt(7), Terminal: true},
 	}
 	all := map[string]bool{"u1": true, "u2": true, "u3": true, "u4": true, "u5": true, "u6": true}
