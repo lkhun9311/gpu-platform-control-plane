@@ -19,7 +19,9 @@ The gateway refuses to start when the flag is set and any of these holds:
 - the endpoint the exporter would use does not parse or names no host (`usageMetricsEndpoint`).
   The exporter trims each variable, prefers `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` when it is non-blank, and logs and skips a value `url.Parse` rejects, such as `10.0.0.1:4317` without a scheme.
   Skipping would send usage to the generic (trace) endpoint, or to `localhost:4317`, so the variable the exporter would choose is checked by the same precedence and a value it would skip refuses the start.
-  Accepted forms: `http(s)://host:port`, `//host:port`, `name:port`, and a gRPC resolver target such as `dns:///host:port`;
+  The target is then checked the way grpc-go v1.85.0 resolves it (`checkGRPCTarget`): a host given without a port gets the DNS resolver's default 443, an empty host (`http://:4317`) would mean localhost and is refused, and `dns://collector:4317` is refused because its authority is the DNS server and it names no endpoint.
+  Accepted forms: `http(s)://host[:port]`, `//host:port`, `host:port`, a bare `host`, and a gRPC resolver target such as `dns:///host:port`.
+  A refusal names the variable and the reason, never the value, which can carry credentials;
 - `OTEL_SDK_DISABLED=true` or `OTEL_METRICS_EXPORTER=none`, which contradict the flag.
 
 The flag is required even when an OTLP endpoint is already set for traces.

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -16,6 +19,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
+	grpcresolver "google.golang.org/grpc/resolver"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 )
@@ -98,7 +102,11 @@ func startUsageMetrics(ctx context.Context, enabled bool, getenv func(string) st
 // neither usable it sends to localhost:4317, where a pod has no collector.
 // So the variable the exporter would choose is the one checked, and a value it would skip refuses the start instead
 // of letting the exporter fall through to another destination.
-// The target is derived as the exporter's grpcEndpoint derives it (otlpmetricgrpc internal/oconf/envconfig.go, v1.47.0).
+// The target is derived as the exporter's grpcEndpoint derives it (otlpmetricgrpc internal/oconf/envconfig.go, v1.47.0),
+// and then checked the way grpc-go will resolve it (checkGRPCTarget).
+//
+// A refusal names the variable and the reason, never the value: an endpoint can carry user:password, and url.Parse's
+// error quotes the whole input.
 func usageMetricsEndpoint(getenv func(string) string) (string, error) {
 	name := "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
 	v := strings.TrimSpace(getenv(name))
@@ -112,29 +120,76 @@ func usageMetricsEndpoint(getenv func(string) string) (string, error) {
 	}
 	u, err := url.Parse(v)
 	if err != nil {
-		return "", fmt.Errorf("--usage-otlp-metrics: %s does not parse, and the exporter would skip it and send "+
-			"elsewhere: %w", name, err)
+		return "", fmt.Errorf("--usage-otlp-metrics: %s does not parse as a URL, and the exporter would skip it and "+
+			"send elsewhere", name)
 	}
 	var target string
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
 		target = u.Host
 	case "":
-		// Without a scheme only the //host:port form names a host.
-		// A bare word parses as a path, which the exporter would dial with no port, so it is refused here.
-		if u.Host != "" {
-			target = path.Join(u.Host, u.Path)
-		}
+		target = path.Join(u.Host, u.Path)
 	default:
-		// A host:port with a name for a host parses as scheme and opaque, and the exporter passes it on whole.
-		if u.Opaque != "" || u.Host != "" || strings.Trim(u.Path, "/") != "" {
-			target = u.String()
-		}
+		target = u.String()
 	}
-	if target == "" {
-		return "", fmt.Errorf("--usage-otlp-metrics: %s=%q names no host to send to", name, v)
+	if reason := checkGRPCTarget(target); reason != "" {
+		return "", fmt.Errorf("--usage-otlp-metrics: %s gives the exporter a gRPC target that %s", name, reason)
 	}
 	return target, nil
+}
+
+// checkGRPCTarget says why grpc-go could not reach target, or returns "" when it names a host to resolve.
+//
+// It follows grpc-go v1.85.0, which the exporter dials with grpc.NewClient.
+// A target whose scheme has a registered resolver goes to that resolver with Target.Endpoint, the path or opaque part
+// without its leading slash; any other target, a scheme-less host or a host:port that parses as scheme and opaque,
+// is resolved as dns:///target, because NewClient's default scheme is dns (clientconn.go
+// initParsedTargetAndResolverBuilder, dialoptions.go defaultDialOptions).
+// So in dns://collector:4317 the collector is the DNS server and the endpoint is empty.
+func checkGRPCTarget(target string) string {
+	scheme, endpoint := "dns", target
+	if u, err := url.Parse(target); err == nil && u.Scheme != "" && grpcresolver.Get(u.Scheme) != nil {
+		scheme, endpoint = u.Scheme, strings.TrimPrefix(cmp.Or(u.Path, u.Opaque), "/")
+	}
+	if endpoint == "" {
+		return "has no endpoint"
+	}
+	if scheme != "dns" && scheme != "passthrough" {
+		return ""
+	}
+	// The DNS resolver's parseTarget (internal/resolver/dns/dns_resolver.go) takes an address, host:port, or a host
+	// alone, to which it adds defaultPort 443.
+	// Passthrough hands the same string to net.Dial, which reads it the same way apart from the default port.
+	if _, err := netip.ParseAddr(endpoint); err == nil {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		host, port = endpoint, "443"
+	}
+	switch {
+	case port == "":
+		return "ends with a colon"
+	case host == "":
+		// Both grpc-go and net.Dial read an empty host as localhost, where a pod has no collector.
+		return "names a port and no host"
+	case !validHost(host):
+		return "names no valid host"
+	}
+	return ""
+}
+
+// validHost reports whether h is an IP address or a DNS name, which is all a collector address can be.
+func validHost(h string) bool {
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
+	}
+	for _, c := range h {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // getenvOr is getenv, or the process environment when getenv is nil.

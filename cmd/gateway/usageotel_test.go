@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -313,7 +314,20 @@ func TestUsageOTLPMetricsEndpointIsTheOneTheExporterUses(t *testing.T) {
 		{name: "malformed generic", generic: "10.0.0.1:4317"},
 		{name: "control character", metrics: "http://collector:4317/\x7f"},
 		{name: "scheme without host", metrics: "http://", generic: "http://traces:4317"},
-		{name: "bare word", generic: "collector"},
+		// grpc-go's DNS resolver adds port 443 to a host given alone (dns_resolver.go defaultPort).
+		{name: "bare hostname", generic: "collector.example.com", want: "collector.example.com"},
+		{name: "bare word", generic: "collector", want: "collector"},
+		{name: "http url without port", metrics: "https://collector.example.com", want: "collector.example.com"},
+		{name: "credentials are not part of the target", metrics: "https://user:pw@collector:4317",
+			want: "collector:4317"},
+		// grpc-go and net.Dial read an empty host as localhost.
+		{name: "port only in a url", metrics: "http://:4317"},
+		{name: "port only after slashes", metrics: "//:4317"},
+		{name: "trailing colon", metrics: "http://collector:"},
+		// In dns://authority/endpoint the authority is the DNS server, so this names no endpoint at all.
+		{name: "dns authority without endpoint", metrics: "dns://collector:4317"},
+		{name: "dns server and endpoint", metrics: "dns://8.8.8.8/collector:4317", want: "dns://8.8.8.8/collector:4317"},
+		{name: "path that is no host", generic: "/var/run/collector"},
 	} {
 		env := map[string]string{metricsVar: c.metrics, genericVar: c.generic}
 		got, err := usageMetricsEndpoint(func(k string) string { return env[k] })
@@ -327,6 +341,7 @@ func TestUsageOTLPMetricsEndpointIsTheOneTheExporterUses(t *testing.T) {
 		}
 	}
 	// Through startup too: a refused endpoint makes no exporter.
+	// The value is also echoed nowhere in the refusal, since it can carry a password.
 	_, made := fakeUsageExporter(t)
 	env := map[string]string{metricsVar: "10.0.0.1:4317", genericVar: "http://traces:4317"}
 	if steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{
@@ -389,5 +404,34 @@ func TestUsageExitStepsRunWhenStartupFailsAfterTheLedger(t *testing.T) {
 		func() (net.Listener, net.Listener, error) { listened = true; return nil, nil, nil })
 	if err == nil || listened || !slices.Equal(ran, []string{"probe"}) {
 		t.Fatalf("tracing failure: err %v, listened %v, steps run %v", err, listened, ran)
+	}
+}
+
+// A refusal names the variable and the reason, never the value, because an endpoint can carry credentials.
+// Mutation that turns this red: wrap url.Parse's error, or quote the value in the no-target refusal.
+func TestUsageOTLPMetricsEndpointRefusalHidesTheValue(t *testing.T) {
+	const secret = "s3cr3t-pw"
+	for _, v := range []string{
+		"https://user:" + secret + "@",          // parses, names no host
+		"https://user:" + secret + "@:4317",     // parses, port only
+		"https://user:" + secret + "@[::1",      // does not parse
+		"https://user:" + secret + "@host:port", // does not parse: the port is not a number
+	} {
+		_, err := usageMetricsEndpoint(func(k string) string {
+			if k == "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" {
+				return v
+			}
+			return ""
+		})
+		if err == nil {
+			t.Errorf("a value with no usable host was accepted")
+			continue
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "user:") {
+			t.Errorf("the refusal carries the endpoint's credentials: %v", err)
+		}
+		if !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") {
+			t.Errorf("the refusal does not name the variable: %v", err)
+		}
 	}
 }
