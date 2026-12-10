@@ -82,3 +82,35 @@ func TestUsageExitStepsShareTheExitDeadline(t *testing.T) {
 		t.Fatalf("exit ran %v, want %v", order, want)
 	}
 }
+
+// The spool is the ledger's queue, so it is refused without the ledger, refused with a bound that holds nothing, and
+// with the ledger it starts and exits leaving no segment behind.
+// Mutations that turn this red: drop spoolDir from the no-ledger check, or open the in-memory queue whatever the flag.
+func TestUsageSpoolFlags(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spool := filepath.Join(dir, "spool")
+	if _, err := startUsageLedger(context.Background(), &gateway.Server{},
+		usageFlags{spoolDir: spool, spoolMaxBytes: 1 << 20}); err == nil {
+		t.Fatal("a usage spool with no ledger was accepted")
+	}
+	if _, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{ledgerPath: filepath.Join(dir,
+		"a.db"), tokenFile: token, spoolDir: spool, spoolMaxBytes: 0}); err == nil {
+		t.Fatal("a usage spool bounded at 0 bytes was accepted")
+	}
+	steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{ledgerPath: filepath.Join(dir,
+		"b.db"), tokenFile: token, spoolDir: spool, spoolMaxBytes: 1 << 20, spoolFsyncInterval: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(spool); err != nil || len(entries) != 1 {
+		t.Fatalf("the spool holds %v (%v), want its one active segment", entries, err)
+	}
+	runExitSteps(context.Background(), steps...)
+	if entries, err := os.ReadDir(spool); err != nil || len(entries) != 0 {
+		t.Fatalf("a clean exit left %v (%v) in the spool", entries, err)
+	}
+}

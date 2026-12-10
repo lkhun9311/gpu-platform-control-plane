@@ -234,8 +234,9 @@ Until issue #571 a cut stream was missing from `requests_total` altogether and r
 ### Usage ledger
 
 `--usage-ledger-path` keeps one record per request of an identified tenant in a SQLite file (`internal/usage`, issue #718).
-It is best-effort per-tenant usage telemetry, not a billing record: a record can be lost to a full queue, a failed disk or a killed process, every such loss is counted rather than recovered, and the queue is not durable on purpose.
-`/usage` says so in its `notice` field.
+It is per-tenant usage metering, not a billing record, and a record can still be lost; `/usage` says so in its `notice` field.
+By default the queue in front of the writer is in memory: a record still queued when the process is killed is gone, and that loss is not counted anywhere, because the counter dies with the process.
+`--usage-spool-dir` replaces that queue with a durable local spool, below.
 
 A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomplete`, `refused`, `failed`), an accuracy, input and output tokens, content events, cost with the price source it came from, and start and end time.
 
@@ -246,12 +247,62 @@ A record holds tenant, model, status, outcome (`completed`, `cut_short`, `incomp
 - An error object from the engine, as one event of a stream or as the whole JSON body, makes the record `failed` even under a 200 and even when `[DONE]` follows; the engine's usage counts beside it are kept.
 - Cost is computed when the record is written, at the price in `--usage-prices-path` then, and stored with its `source`; a later price table does not change it. A record with no price has a null cost, which the report keeps apart from 0.
 - Each record has its own entry id, so a write retried after an ambiguous commit is stored once, and a client that reuses its `X-Request-Id` is recorded for each time it was served. The series count only records the ledger inserted, so a resubmitted record does not move them twice.
-- Records are written by one goroutine. A record the schema refuses is taken out of its batch and counted lost, and the rest is written at once. A record the queue cannot take, a batch that fails three times, a request still running when exit stops waiting, and a record still queued when the writer's close times out are each counted once in `gpuaas_gateway_usage_records_lost_total` and in `lostRecords` of the report. The count is per process and starts at 0 again after a restart.
+- Records are written by one goroutine.
+  A record the schema refuses is taken out of its batch and counted lost, and the rest is written at once.
+  With the in-memory queue, a record the queue cannot take, a batch that fails three times, a request still running when exit stops waiting, and a record still queued when the writer's close times out are each counted once in `gpuaas_gateway_usage_records_lost_total` and in `lostRecords` of the report.
+  The count is per process and starts at 0 again after a restart.
 - `GET /usage?from=&to=` (RFC 3339) on `:8081` answers per tenant, model and hour. `to` defaults to now and `from` to 24 hours before it, and a window over 31 days is refused. It demands `--usage-bearer-token-file`, or the metrics token when that is not set, and the gateway refuses to start with `--usage-ledger-path` and neither, because the report names every tenant. Each replica answers for its own file only.
 - Series: `gpuaas_gateway_usage_tokens_total{tenant,model,kind,accuracy}`, `gpuaas_gateway_usage_requests_total{tenant,model,outcome,accuracy}` and `gpuaas_gateway_usage_cost_usd_total{tenant,model}`; the model label is empty for a refused request.
 - `--usage-retention` (default 30 days, 0 keeps everything) deletes older records hourly. Measured on 200,000 records: 272 bytes each with their indexes, so a day at 8 req/s is about 190 MB and at 42 req/s about 1 GB, and 30 days at those rates about 5.6 GB and 30 GB. SQLite reuses deleted pages without shrinking the file, so the volume must hold the peak.
 - `config/gateway/usage-prices.json` prices `qwen2.5-3b-instruct` at the #733 cost basis: $0.1661 per 1M output tokens at 8 req/s over the 50 s pilot window on a g5.xlarge Spot instance, and input at 0 because that method charges the whole instance-hour to output tokens. It is a cost, not a list price.
 - The capture in `hack/usage-ledger-kind/20261202T143311Z/` predates schema version 2: its counts are the version 1 fields, with counted events summed into output tokens.
+
+#### Durable spool
+
+`--usage-spool-dir` (empty by default, needs `--usage-ledger-path`) keeps the writer's queue in append-only, CRC-checked segment files instead of memory (`internal/usage/spool.go`; design and loss table: `docs/superpowers/specs/2026-12-09-usage-spool-design.md`).
+The handler appends one frame with one `write(2)` and never waits for SQLite, let alone Postgres; the writer reads the frames back in order and deletes a segment once every record in it is settled.
+
+What it guarantees, with the spool on:
+
+- A record the spool took survives the process being killed: the next start finds it before the gateway listens, queues it ahead of every new record, and writes it to the ledger while serving.
+- A checkpoint of how far the writer has settled, rewritten after every batch, keeps a restart from replaying records already written, so retention that deleted their rows cannot bring them back.
+- Replay reuses the record's entry id, so a record that had already landed inserts nothing, the usage series do not move twice, and the export (`/usage/records`) gets no second row; the Control API's insert by entry id therefore sees nothing new either.
+- A replayed record has the same content as the original, to the nanosecond and the exact cost, so a copy that reached the Control API twice, as after a replaced SQLite file, is a duplicate there and not a conflict.
+- Records reach the ledger, and the export's `seq`, in the order they were submitted, across segments and across a restart.
+- A batch the store keeps refusing stays in the spool and is tried again, with a back-off capped at 5 s, rather than being counted lost after three attempts.
+- A segment that cannot be opened or read, as when file descriptors run out, is retried the same way, through a fresh handle; its records are not counted lost, and at exit they stay for the next start.
+- Records the writer had not written by the exit deadline stay in the spool for the next start; exit reports them as left in the spool, and they are not counted lost.
+  A record whose append was still running at the deadline is counted once its append ends: left in the spool if the frame reached the file, lost if not.
+  Every record is counted exactly once, as written, lost or left in the spool, however the deadline falls.
+- The request id and model are stored as the bytes the caller sent, as with the in-memory queue, even when they are not UTF-8.
+- Every frame carries a format byte; a spool holding frames of another format, such as one from an unreleased build of this branch, is refused at start with the segment named, rather than read as the wrong format, and the gateway does not start until the directory is moved aside.
+- A spool whose checkpoint covers every byte still on disk accepts records again: settled segments are deleted before the bound refuses anything.
+- A checkpoint that exists and cannot be read stops the start; one whose checksum does not match is logged and ignored, and the start replays every segment left rather than deleting any.
+
+What it does not guarantee:
+
+- A request still running at exit, or running when the process is killed, has no record yet; the first is counted lost, the second is counted nowhere.
+- A node or power loss takes what was written since the last fsync: `--usage-spool-fsync-interval` (default `1s`) bounds that; `0` fsyncs every record before its response ends.
+  With the interval, the request that fills a 4 MiB segment does not fsync either; the sealed segment and the directory are synced on the next pass, and a failed sync is retried on the pass after.
+  Closing the spool at exit runs one more pass at once, without waiting for the ledger writer.
+- The checkpoint is not fsynced, so after a node crash it can be older than what was settled, and the restart replays the records in between; any whose row retention deleted meanwhile would be inserted again.
+- The spool is as durable as its volume: on an `emptyDir` it survives a container restart and not a rescheduled Pod; a failed disk takes it with the SQLite file beside it.
+- A spool past `--usage-spool-max-bytes` (default 256 MiB) refuses the record, and the refusal is counted in `gpuaas_gateway_usage_records_lost_total`; nothing is dropped uncounted.
+  The bound counts the files on disk: a settled segment whose delete failed stays in it until a later pass deletes it, and a fully settled active segment is reclaimed before a record is refused.
+  A settled segment that cannot be deleted at start does not stop the start either; it is reported, kept in the bound without being read, and deleted later.
+  A settled segment that cannot be deleted does not hold back the deletion of the settled segments after it, so only its own bytes stay in the bound.
+- A frame torn by a crash is cut off at the next start and counted lost once per damaged segment, which is a lower bound; damage the writer meets while running, including a frame that runs past what was written or a file shorter than it, is counted as every record it hides; a segment found shorter is sealed before the loss is reported, so later records go to a new one and are not hidden by the same damage.
+  A record submitted in the instant between the read that finds the damage and the seal is still hidden by it, and is counted lost.
+  The frames counted lost are settled at once, so a damaged tail that fills `--usage-spool-max-bytes` does not refuse every later record, and the next start deletes the damaged segment without counting them again.
+  A segment shortened and then appended to before the writer met the damage is replayed at the next start, and what was cut off is counted torn: a record appended at the shortened end is taken back when it is whole and counted lost when it is not, never assumed settled.
+  The checkpoint carries the digest of every byte the writer read before its offset, so a record appended after a cut is taken back rather than skipped as settled, whether it ends exactly at the checkpoint's offset or lies before a record the writer read there.
+  If records slipped into a damaged segment before it was sealed and the process dies before the writer reaches them, the next start replays that segment and counts one torn record for it, which is a lower bound: it can count damage already counted once again and still miss records the damage hid.
+- The lost count is still per process, so a record the schema refused in the batch being written when the process died is counted again when the restart replays it.
+- One directory serves one gateway process; nothing stops a second process from opening the same one, so the manifests must give each Pod its own.
+
+Request-path cost, measured with `BenchmarkSubmit` and `BenchmarkSubmitParallel` in `internal/usage/spool_test.go` against a no-op store on a local NVMe ext4 disk (AMD Ryzen 9 9950X, three runs each, 2026-12-09): the in-memory queue takes about 90 to 145 ns per record, the spool with the 1 s fsync interval about 1.3 µs (1.4 µs per record with every CPU submitting, which serializes on the spool's one mutex), and the spool fsyncing every record about 5.2 ms.
+The in-memory queue refused 9 to 23% of records in one session's three runs and none in another's, because whether a single submitter outruns even a no-op writer and fills its 1,048,576 slots depends on scheduling; the spool refused none in either.
+These are one machine's numbers, not a cloud volume's: an EBS fsync is a network round trip, so measure there before choosing `0`.
 
 ## Deployment
 

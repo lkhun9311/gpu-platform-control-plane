@@ -96,6 +96,13 @@ const (
 	usageQueue = 16384
 	// usagePruneEvery is how often records past the retention are deleted.
 	usagePruneEvery = time.Hour
+	// defaultUsageSpoolMaxBytes bounds the spool's segments together.
+	// A typical record frame is 432 bytes, so this holds about 620,000 records, about 21 hours at 8 req/s with the
+	// writer stopped, and a volume sized for 30 days of ledger at that rate has room for it many times over.
+	defaultUsageSpoolMaxBytes = 256 << 20
+	// defaultUsageSpoolFsyncInterval is how much a node crash can take from the spool.
+	// It keeps the fsync off the request path; a process that dies keeps every frame regardless, through the page cache.
+	defaultUsageSpoolFsyncInterval = time.Second
 )
 
 // newAPIServer is the OpenAI-compatible API server with its read limits.
@@ -144,6 +151,12 @@ func main() {
 		usageBearerTokenFile string
 		// usageRetention is how long usage records are kept; 0 keeps them for as long as the volume lasts.
 		usageRetention time.Duration
+		// usageSpoolDir is empty by default, and an empty path keeps the queue in memory as before.
+		usageSpoolDir string
+		// usageSpoolMaxBytes bounds the spool; a record past it is counted lost.
+		usageSpoolMaxBytes int64
+		// usageSpoolFsyncInterval is how often the spool is fsynced; 0 fsyncs each record on the request path.
+		usageSpoolFsyncInterval time.Duration
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
 
@@ -230,6 +243,16 @@ func main() {
 			"the gateway refuses to start with --usage-ledger-path, because the report names every tenant.")
 	flag.DurationVar(&usageRetention, "usage-retention", 30*24*time.Hour,
 		"delete usage records that ended longer ago than this, checked hourly; 0 keeps every record")
+	flag.StringVar(&usageSpoolDir, "usage-spool-dir", "",
+		"keep the usage ledger's write queue in append-only files in this directory instead of memory, so records "+
+			"queued when the process dies are written by the next start. Needs --usage-ledger-path; put it on the same "+
+			"volume, and give each gateway process its own directory. Empty keeps the in-memory queue.")
+	flag.Int64Var(&usageSpoolMaxBytes, "usage-spool-max-bytes", defaultUsageSpoolMaxBytes,
+		"bound on the usage spool's files together; a record that does not fit is counted in "+
+			"gpuaas_gateway_usage_records_lost_total")
+	flag.DurationVar(&usageSpoolFsyncInterval, "usage-spool-fsync-interval", defaultUsageSpoolFsyncInterval,
+		"fsync the usage spool this often, which bounds what a node crash can take; a killed process loses nothing it "+
+			"spooled either way. 0 fsyncs every record before its response ends.")
 	flag.StringVar(&usagePricesPath, "usage-prices-path", "",
 		"JSON price table per model, per 1M input and output tokens, each with its source; used with "+
 			"--usage-ledger-path to report cost. Models it does not name are reported unpriced.")
@@ -417,7 +440,8 @@ func main() {
 		os.Exit(1)
 	}
 	usageExit, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
-		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention})
+		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention,
+		spoolDir: usageSpoolDir, spoolMaxBytes: usageSpoolMaxBytes, spoolFsyncInterval: usageSpoolFsyncInterval})
 	if err != nil {
 		log.Error(err, "usage ledger")
 		os.Exit(1)
@@ -674,6 +698,9 @@ func newAdmitter(mode gateway.AdmissionMode, f admitterFlags) (gateway.Admitter,
 type usageFlags struct {
 	ledgerPath, pricesPath, tokenFile string
 	retention                         time.Duration
+	spoolDir                          string
+	spoolMaxBytes                     int64
+	spoolFsyncInterval                time.Duration
 }
 
 // startUsageLedger turns the usage ledger on when its path is set, and returns the steps exit must run to close it.
@@ -681,8 +708,9 @@ type usageFlags struct {
 // operator asked for.
 func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]exitStep, error) {
 	if f.ledgerPath == "" {
-		if f.pricesPath != "" || f.tokenFile != "" {
-			return nil, fmt.Errorf("--usage-prices-path and --usage-bearer-token-file need --usage-ledger-path")
+		if f.pricesPath != "" || f.tokenFile != "" || f.spoolDir != "" {
+			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file and --usage-spool-dir need " +
+				"--usage-ledger-path")
 		}
 		return nil, nil
 	}
@@ -711,9 +739,32 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 		return nil, err
 	}
 	log := logr.FromContextOrDiscard(ctx)
-	rec := usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(), func(err error) {
-		log.Error(err, "usage ledger write failed")
-	})
+	// The spool reports failed fsyncs, reads and deletes here too; none of them loses a record by itself, and every
+	// record that is lost is counted in the lost-records series.
+	onError := func(err error) {
+		log.Error(err, "usage ledger or spool I/O failed")
+	}
+	var rec *usage.Recorder
+	if f.spoolDir == "" {
+		rec = usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(), onError)
+	} else {
+		// The spool is opened before the gateway listens, so what a previous process left is queued ahead of every new
+		// record.
+		sp, err := usage.OpenSpool(f.spoolDir, f.spoolMaxBytes, f.spoolFsyncInterval)
+		if err != nil {
+			_ = store.Close()
+			return nil, err
+		}
+		if sp.Recovered() > 0 || sp.Torn() > 0 {
+			log.Info("usage spool holds records a previous process left; writing them first, and those already in the "+
+				"ledger insert nothing", "records", sp.Recovered(), "tornTailsCountedLost", sp.Torn())
+		}
+		if err := sp.CheckpointProblem(); err != nil {
+			log.Error(err, "usage spool checkpoint not trusted; replaying every segment, which can insert rows retention "+
+				"already deleted")
+		}
+		rec = usage.NewSpooledRecorder(store, sp, gateway.ObserveUsageWritten(), onError)
+	}
 	ledger := &gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices}
 	s.RecordUsage(ledger)
 	if f.retention > 0 {
@@ -737,14 +788,16 @@ func usageExitSteps(ledger *gateway.UsageLedger) []exitStep {
 		{name: "close usage ledger", run: func(ctx context.Context) error {
 			if !ledger.Recorder.CloseContext(ctx) {
 				// The store is left open: the writer may still be inside a transaction on it.
-				return fmt.Errorf("the usage ledger writer did not finish before exit; %d records lost in this process",
-					ledger.Recorder.Lost())
+				return fmt.Errorf("the usage ledger writer did not finish before exit; %d records lost in this process, "+
+					"%d left in the spool for the next start", ledger.Recorder.Lost(), ledger.Recorder.Deferred())
 			}
 			if err := ledger.Store.Close(); err != nil {
 				return err
 			}
-			if lost := ledger.Recorder.Lost(); lost > 0 {
-				return fmt.Errorf("%d usage records were lost in this process", lost)
+			lost, deferred := ledger.Recorder.Lost(), ledger.Recorder.Deferred()
+			if lost > 0 || deferred > 0 {
+				return fmt.Errorf("%d usage records were lost in this process, and %d were left in the spool for the "+
+					"next start", lost, deferred)
 			}
 			return nil
 		}},
