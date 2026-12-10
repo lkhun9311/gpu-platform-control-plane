@@ -48,7 +48,7 @@ func TestUsageLedgerReconcilesAgainstTheGatewayCounters(t *testing.T) {
 	const tenant = "reconcile-contract"
 	before := scrapeRegistry(t)
 
-	rec := usage.NewRecorder(store, 16, ObserveUsageWritten(), nil)
+	rec := usage.NewRecorder(store, 16, ObserveUsageWritten(nil), nil)
 	now := time.Now()
 	priced := 0.25
 	for _, r := range []usage.Record{
