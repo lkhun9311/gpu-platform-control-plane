@@ -21,6 +21,7 @@ on:
       - internal/webhook/**
       - internal/tracing/**
       - internal/usage/**
+      - internal/gpumeter/**
       - config/**
       - Makefile
       - .dockerignore
