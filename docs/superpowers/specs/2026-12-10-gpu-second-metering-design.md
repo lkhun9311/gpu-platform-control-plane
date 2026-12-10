@@ -38,7 +38,7 @@ What listing can miss, and how each case is recorded rather than guessed:
 | Case | Recorded as |
 |---|---|
 | Pod reaches `Succeeded`/`Failed` and is seen | `observed` interval, exact |
-| Pod still running at query time | `open`, clipped at the query's end and reported as provisional |
+| Pod still running at query time | `open`, clipped at the query's end or the reader's now, whichever is earlier (amended, see below), and reported as provisional |
 | Pod seen running, then gone before a terminal state was seen | `unobserved_end`: the end is unknown; `last_seen` gives a lower bound, reported separately and never added to the exact total |
 | Pod created and deleted between two lists | not recorded; the design says so, and the poll interval bounds how long such a pod can have run |
 | Operator restarted | pods still present are re-read and upserted by UID, so nothing is counted twice; deletions during the gap become `unobserved_end` |
@@ -46,10 +46,13 @@ What listing can miss, and how each case is recorded rather than guessed:
 The store is SQLite through the same driver as the usage store, at the path given by `--gpu-meter-ledger-path`; the feature is off when the flag is empty.
 Without a persistent volume the ledger lives as long as the operator pod, which the deployment notes state.
 
+*Amended 2026-12-10, before any run, so that this registration matches the code:* the earliest start also reads `lastState.terminated.startedAt`, because a restart replaces `state`; a policy with an empty `spec.tenant` is unattributed with reason `empty_tenant`; a terminal pod with no `finishedAt` keeps its open row until its end can be read or it is gone; an `observed` row is frozen, so a later policy change cannot move it; and `last_seen` is taken before the list is requested, so it stays a lower bound.
+
 ## What a reader gets
 
 `platformctl gpu-usage --ledger PATH --from T --to T [--tenant X]` prints, per tenant, for the half-open period `[from, to)`:
 exact GPU-seconds from observed intervals, provisional GPU-seconds from open ones, the lower bound from `unobserved_end` intervals, and the count of each.
+*Amended 2026-12-10, before any run:* an open interval is clipped at `to` or now, whichever is earlier, with now read from the same injectable clock the tests fix, so a period that ends in the future never counts provisional time that has not happened.
 Overlap is clipped to the period, so an interval crossing a boundary is split between periods and the periods add up.
 The output is deterministic for the same rows.
 

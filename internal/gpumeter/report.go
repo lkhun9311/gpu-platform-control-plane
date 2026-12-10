@@ -44,7 +44,7 @@ type Usage struct {
 	// Exact is the observed intervals' GPU time inside the period.
 	Exact    GPUNanos
 	Observed int
-	// Provisional is the open intervals' GPU time, each clipped at the period's end.
+	// Provisional is the open intervals' GPU time, each clipped at the period's end or now, whichever is earlier.
 	Provisional GPUNanos
 	Open        int
 	// LowerBound is the unobserved_end intervals' GPU time up to when each was last seen.
@@ -93,8 +93,9 @@ func add(sum *GPUNanos, v GPUNanos) error {
 // side and their totals add up to the whole.
 // Only observed intervals enter Exact: an open interval's end is not known yet, and an unobserved_end interval's end
 // was never seen, so adding either would present a guess as a measurement.
+// An open interval runs to now at the latest, because time that has not happened yet was held by nobody.
 // The rows come back sorted by attribution, so the same rows always give the same output.
-func Summarize(ivs []Interval, from, to time.Time) ([]Usage, error) {
+func Summarize(ivs []Interval, from, to, now time.Time) ([]Usage, error) {
 	if !from.Before(to) {
 		return nil, fmt.Errorf("the period [%s, %s) is empty", from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano))
 	}
@@ -106,6 +107,9 @@ func Summarize(ivs []Interval, from, to time.Time) ([]Usage, error) {
 			end = iv.End
 		case StateOpen:
 			end = to
+			if now.Before(end) {
+				end = now
+			}
 		case StateUnobservedEnd:
 			end = iv.LastSeen
 		default:

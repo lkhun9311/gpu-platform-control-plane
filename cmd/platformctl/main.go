@@ -46,6 +46,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -55,7 +56,7 @@ import (
 
 func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "gpu-usage" {
-		if err := gpuUsage(os.Args[2:], os.Stdout); err != nil {
+		if err := gpuUsage(os.Args[2:], os.Stdout, clock.RealClock{}); err != nil {
 			fmt.Fprintf(os.Stderr, "platformctl: %v\n", err)
 			os.Exit(1)
 		}

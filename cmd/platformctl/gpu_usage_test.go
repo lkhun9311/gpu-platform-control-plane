@@ -24,12 +24,17 @@ import (
 	"testing"
 	"time"
 
+	clocktesting "k8s.io/utils/clock/testing"
+
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpumeter"
 )
 
 var meterT0 = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 
 func meterAt(sec int) time.Time { return meterT0.Add(time.Duration(sec) * time.Second) }
+
+// fixedNow is well after every period the tests ask about, so only the period bounds clip.
+var fixedNow = clocktesting.NewFakePassiveClock(meterAt(1000))
 
 // meterLedger writes one interval of each state across two tenants and two unattributed reasons.
 func meterLedger(t *testing.T) string {
@@ -69,7 +74,7 @@ func TestGPUUsagePrintsADeterministicTable(t *testing.T) {
 	path := meterLedger(t)
 	args := []string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", "2026-12-10T00:02:00Z"}
 	var out bytes.Buffer
-	if err := gpuUsage(args, &out); err != nil {
+	if err := gpuUsage(args, &out, fixedNow); err != nil {
 		t.Fatal(err)
 	}
 	// team-a: exact 2 x 90 = 180; provisional 1 x (120 - 60) = 60.
@@ -87,7 +92,7 @@ team-b                             0      1         0            0     120      
 	}
 	for range 3 {
 		var again bytes.Buffer
-		if err := gpuUsage(args, &again); err != nil {
+		if err := gpuUsage(args, &again, fixedNow); err != nil {
 			t.Fatal(err)
 		}
 		if again.String() != want {
@@ -96,7 +101,7 @@ team-b                             0      1         0            0     120      
 	}
 
 	var one bytes.Buffer
-	if err := gpuUsage(append(args, "-tenant", "team-b"), &one); err != nil {
+	if err := gpuUsage(append(args, "-tenant", "team-b"), &one, fixedNow); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(one.String(), "team-a") || !strings.Contains(one.String(), "team-b") {
@@ -104,10 +109,24 @@ team-b                             0      1         0            0     120      
 	}
 }
 
+// A period that ends in the future shows open time only up to now.
+func TestGPUUsageClipsProvisionalAtNow(t *testing.T) {
+	path := meterLedger(t)
+	var out bytes.Buffer
+	args := []string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", "2026-12-11T00:00:00Z", "-tenant", "team-a"}
+	if err := gpuUsage(args, &out, clocktesting.NewFakePassiveClock(meterAt(100))); err != nil {
+		t.Fatal(err)
+	}
+	// team-a's open pod started at 60s, so 1 x (100 - 60) = 40 and not the 86,340 the period's end would give.
+	if !strings.Contains(out.String(), "team-a  180    1         40           1") {
+		t.Fatalf("output\n%s\nwant team-a provisional 40", out.String())
+	}
+}
+
 func TestGPUUsageSaysSoWhenNothingOverlaps(t *testing.T) {
 	path := meterLedger(t)
 	var out bytes.Buffer
-	if err := gpuUsage([]string{"-ledger", path, "-from", "2026-12-09T00:00:00Z", "-to", "2026-12-10T00:00:00Z"}, &out); err != nil {
+	if err := gpuUsage([]string{"-ledger", path, "-from", "2026-12-09T00:00:00Z", "-to", "2026-12-10T00:00:00Z"}, &out, fixedNow); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "no GPU intervals") {
@@ -130,7 +149,7 @@ func TestGPUUsageRefusesWhatItCannotAnswer(t *testing.T) {
 			"-from", "2026-12-10T00:00:00Z", "-to", "2026-12-11T00:00:00Z"}, "unread ledger"},
 	} {
 		var out bytes.Buffer
-		err := gpuUsage(tc.args, &out)
+		err := gpuUsage(tc.args, &out, fixedNow)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one containing %q", name, err, tc.want)
 		}

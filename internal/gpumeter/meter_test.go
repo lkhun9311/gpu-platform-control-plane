@@ -159,8 +159,34 @@ func TestOpenIntervalIsProvisionalAndNotExact(t *testing.T) {
 	if u.Exact != 0 || u.Observed != 0 {
 		t.Fatalf("exact = %s over %d, want 0: a running pod's end is not known", u.Exact, u.Observed)
 	}
-	if u.Provisional != gs(2*200) || u.Open != 1 {
-		t.Fatalf("provisional = %s over %d, want 400 over 1: clipped at the period's end", u.Provisional, u.Open)
+	if u.Provisional != gs(2*50) || u.Open != 1 {
+		t.Fatalf("provisional = %s over %d, want 100 over 1: clipped at now, which is before the period's end", u.Provisional, u.Open)
+	}
+
+	// A period that ends before now is clipped at its own end.
+	if u := usageOf(t, r.usage(0, 120), teamA); u.Provisional != gs(2*20) {
+		t.Fatalf("[0, 120) provisional = %s, want 40", u.Provisional)
+	}
+}
+
+// Amended: a period whose end is in the future counts an open interval only up to now, and later reads grow with the
+// clock rather than starting at the period's end.
+func TestOpenIntervalStopsAtNowWhenThePeriodEndsInTheFuture(t *testing.T) {
+	r := newRig(t, policy("pa", "team-a", "ns-a"), gpuPod("ns-a", "p", "uid-1", 3, 100))
+	r.pollAt(110)
+	day := 86_400
+
+	r.clock.SetTime(at(130))
+	if u := usageOf(t, r.usage(0, day), teamA); u.Provisional != gs(3*30) {
+		t.Fatalf("provisional at 130s = %s, want 90: nothing after now was held", u.Provisional)
+	}
+	r.clock.SetTime(at(160))
+	if u := usageOf(t, r.usage(0, day), teamA); u.Provisional != gs(3*60) {
+		t.Fatalf("provisional at 160s = %s, want 180", u.Provisional)
+	}
+	// A period that starts before now holds only the time from its start to now.
+	if u := usageOf(t, r.usage(150, day), teamA); u.Provisional != gs(3*10) {
+		t.Fatalf("[150s, 1d) provisional = %s, want 30", u.Provisional)
 	}
 }
 
@@ -197,7 +223,8 @@ func TestReListAfterRestartDoesNotDouble(t *testing.T) {
 	live := gpuPod("ns-a", "live", "uid-2", 1, 20)
 	r := newRig(t, policy("pa", "team-a", "ns-a"), done, live)
 	r.pollAt(80)
-	before := usageOf(t, r.usage(0, 100), teamA)
+	// The period ends at the first poll, so the clock moving on does not change what it holds.
+	before := usageOf(t, r.usage(0, 80), teamA)
 
 	// A restarted operator opens the same file and lists the same pods.
 	if err := r.store.Close(); err != nil {
@@ -210,9 +237,9 @@ func TestReListAfterRestartDoesNotDouble(t *testing.T) {
 	if n := len(r.intervals()); n != 2 {
 		t.Fatalf("ledger rows = %d after re-listing, want 2", n)
 	}
-	after := usageOf(t, r.usage(0, 100), teamA)
-	if after != before || after.Exact != gs(2*60) || after.Provisional != gs(1*80) {
-		t.Fatalf("after restart %+v, before %+v; want exact 120 and provisional 80 both times", after, before)
+	after := usageOf(t, r.usage(0, 80), teamA)
+	if after != before || after.Exact != gs(2*60) || after.Provisional != gs(1*60) {
+		t.Fatalf("after restart %+v, before %+v; want exact 120 and provisional 60 both times", after, before)
 	}
 }
 

@@ -170,7 +170,7 @@ func (r *rig) intervals() []Interval {
 
 func (r *rig) usage(fromSec, toSec int) []Usage {
 	r.t.Helper()
-	us, err := Summarize(r.intervals(), at(fromSec), at(toSec))
+	us, err := Summarize(r.intervals(), at(fromSec), at(toSec), r.clock.Now())
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -186,10 +186,10 @@ func TestSummarizeRefusesOverflowAndAnEmptyPeriod(t *testing.T) {
 		{UID: "a", Attribution: teamA, GPUs: math.MaxInt64 / int64(time.Hour), State: StateObserved, Start: at(0), End: at(3600)},
 		{UID: "b", Attribution: teamA, GPUs: math.MaxInt64 / int64(time.Hour), State: StateObserved, Start: at(0), End: at(3600)},
 	}
-	if _, err := Summarize(huge, at(0), at(3600)); !errors.Is(err, ErrOverflow) {
+	if _, err := Summarize(huge, at(0), at(3600), at(3600)); !errors.Is(err, ErrOverflow) {
 		t.Fatalf("Summarize(huge) = %v, want ErrOverflow", err)
 	}
-	if _, err := Summarize(nil, at(10), at(10)); err == nil {
+	if _, err := Summarize(nil, at(10), at(10), at(10)); err == nil {
 		t.Fatal("an empty period was accepted")
 	}
 }

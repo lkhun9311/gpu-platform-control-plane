@@ -25,6 +25,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"k8s.io/utils/clock"
+
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpumeter"
 )
 
@@ -32,7 +34,9 @@ import (
 //
 // The three figures stay in separate columns because they are different kinds of evidence, and a single total would
 // present the provisional and the lower-bound time as if they had been measured.
-func gpuUsage(args []string, out io.Writer) error {
+//
+// clk supplies now, which bounds the provisional column, so that a test can fix it.
+func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	fs := flag.NewFlagSet("gpu-usage", flag.ContinueOnError)
 	path := fs.String("ledger", "", "path to an existing GPU meter ledger (required)")
 	fromS := fs.String("from", "", "start of the period, RFC 3339, inclusive (required)")
@@ -70,7 +74,7 @@ func gpuUsage(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	usage, err := gpumeter.Summarize(ivs, from, to)
+	usage, err := gpumeter.Summarize(ivs, from, to, clk.Now())
 	if err != nil {
 		return err
 	}
@@ -115,7 +119,7 @@ func gpuUsage(args []string, out io.Writer) error {
 // gpuUsageNotes travels with every table, because each column means something a bare number does not say.
 const gpuUsageNotes = `
 EXACT        observed intervals: first container start to last container finish, as the kubelet wrote them.
-PROVISIONAL  pods still running when last listed, clipped at the period's end; not a measurement.
+PROVISIONAL  pods still running when last listed, clipped at the period's end or now, whichever is earlier; not a measurement.
 LOWER_BOUND  pods gone before a terminal phase was seen, counted to the last list that saw them running.
 Every column leaves out the time before a pod's first container started, such as an image pull, so each undercounts.
 A pod created and deleted between two of the meter's lists is not recorded at all.
