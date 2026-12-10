@@ -289,3 +289,34 @@ run "network_policy_on_is_enforced_in_strict_mode" {
     error_message = "network_policy_enabled must turn on enforcement and strict mode in the VPC CNI add-on."
   }
 }
+
+# The tenant boundary session builds in standard mode and switches to strict only before its own suite.
+run "network_policy_standard_mode_sends_no_mode" {
+  command = plan
+
+  variables {
+    network_policy_enabled = true
+    network_policy_strict  = false
+  }
+
+  assert {
+    condition = (
+      jsondecode(local.vpc_cni_addon.configuration_values).enableNetworkPolicy == "true" &&
+      !contains(keys(jsondecode(local.vpc_cni_addon.configuration_values)), "env")
+    )
+    error_message = "network_policy_strict = false must enforce policies without naming an enforcing mode."
+  }
+}
+
+run "network_policy_strict_alone_changes_nothing" {
+  command = plan
+
+  variables {
+    network_policy_strict = false
+  }
+
+  assert {
+    condition     = !contains(keys(local.vpc_cni_addon), "configuration_values")
+    error_message = "network_policy_strict without network_policy_enabled gave the VPC CNI add-on configuration."
+  }
+}

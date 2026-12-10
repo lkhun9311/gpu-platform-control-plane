@@ -307,6 +307,17 @@ variable "network_policy_enabled" {
   default = false
 }
 
+variable "network_policy_strict" {
+  description = "With network_policy_enabled, run the agent in strict mode; false leaves the agent's own default, standard mode, where a Pod no policy selects stays open."
+  type        = bool
+  nullable    = false
+
+  # Strict, so network_policy_enabled alone plans what it planned before this variable existed.
+  # The tenant boundary session builds with false, so the GitOps baseline and the end-to-end harness, whose namespaces
+  # carry no policies, run as before, and re-applies true before its own suite (hack/eks-gitops-session.sh).
+  default = true
+}
+
 variable "gpu_capacity_type" {
   description = "Purchasing option of the gpu node group: ON_DEMAND, or SPOT for the GPU case session only."
   type        = string
