@@ -43,6 +43,8 @@ const usageCommandsHelp = `platformctl reads the gateway's usage ledger.
         [-after-seq N] [-through-seq N] [-tenant T] [-format text|json]
         compare one ledger with the gateway process's own usage counters, scraped from its metrics port.
         Exits 1 on FAIL.
+
+Both read every row of every input into memory, about 0.5 KB a row, so ten million rows need several GB.
 `
 
 // paths is a flag that may be given more than once.
@@ -75,7 +77,7 @@ func invoice(out io.Writer, args []string) error {
 	fromS := fs.String("from", "", "start of the period, inclusive, RFC 3339 (required)")
 	toS := fs.String("to", "", "end of the period, exclusive, RFC 3339 (required)")
 	format := fs.String("format", formatText, "text or json")
-	if err := fs.Parse(args); err != nil {
+	if err := parseAll(fs, args); err != nil {
 		return err
 	}
 	if *tenant == "" {
@@ -93,11 +95,11 @@ func invoice(out io.Writer, args []string) error {
 	if err := checkFormat(*format); err != nil {
 		return err
 	}
-	rows, err := readInputs(ledgers, exports)
+	in, err := readInputs(ledgers, exports)
 	if err != nil {
 		return err
 	}
-	inv, err := usageledger.BuildInvoice(rows, *tenant, from, to)
+	inv, err := usageledger.BuildInvoice(in, *tenant, from, to)
 	if err != nil {
 		return err
 	}
@@ -123,10 +125,11 @@ func reconcile(out io.Writer, args []string) error {
 	baselinePath := fs.String("metrics-baseline", "",
 		"an earlier scrape of the same process; the rows are compared with the increase since it")
 	afterSeq := fs.Int64("after-seq", 0, "compare only rows with a seq above this")
-	throughSeq := fs.Int64("through-seq", 0, "compare only rows with a seq up to this; 0 means no bound")
+	throughSeq := fs.Int64("through-seq", 0, "compare only rows with a seq up to this; absent means no bound, "+
+		"and equal to -after-seq compares no row, for an idle interval")
 	tenant := fs.String("tenant", "", "compare only this tenant's rows and series")
 	format := fs.String("format", formatText, "text or json")
-	if err := fs.Parse(args); err != nil {
+	if err := parseAll(fs, args); err != nil {
 		return err
 	}
 	// One process's counters describe one file, so a second input could only be compared against the wrong counters.
@@ -136,8 +139,15 @@ func reconcile(out io.Writer, args []string) error {
 	if *metricsPath == "" {
 		return errors.New("-metrics is required")
 	}
-	if *afterSeq < 0 || *throughSeq < 0 || (*throughSeq > 0 && *throughSeq <= *afterSeq) {
-		return errors.New("-after-seq and -through-seq must be non-negative, and -through-seq above -after-seq")
+	// An explicit -through-seq 0 is a bound like any other, so whether the flag was given is read from the flag set.
+	var bound *int64
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "through-seq" {
+			bound = throughSeq
+		}
+	})
+	if *afterSeq < 0 || (bound != nil && *bound < *afterSeq) {
+		return errors.New("-after-seq must be non-negative and -through-seq at least -after-seq")
 	}
 	if err := checkFormat(*format); err != nil {
 		return err
@@ -146,7 +156,7 @@ func reconcile(out io.Writer, args []string) error {
 	if err != nil {
 		return err
 	}
-	opt := usageledger.ReconcileOptions{AfterSeq: *afterSeq, ThroughSeq: *throughSeq, Tenant: *tenant}
+	opt := usageledger.ReconcileOptions{AfterSeq: *afterSeq, ThroughSeq: bound, Tenant: *tenant}
 	if *baselinePath != "" {
 		base, err := readScrape(*baselinePath)
 		if err != nil {
@@ -157,11 +167,11 @@ func reconcile(out io.Writer, args []string) error {
 		}
 		opt.BaselineCost = base.Cost
 	}
-	rows, err := readInputs(ledgers, exports)
+	in, err := readInputs(ledgers, exports)
 	if err != nil {
 		return err
 	}
-	rec, err := usageledger.Reconcile(rows, counters, opt)
+	rec, err := usageledger.Reconcile(in, counters, opt)
 	if err != nil {
 		return err
 	}
@@ -211,39 +221,50 @@ func readScrape(path string) (usageledger.CounterSnapshot, error) {
 	return snap, nil
 }
 
-// readInputs reads every ledger and export into one row set.
-func readInputs(ledgers, exports paths) ([]usageledger.LedgerRow, error) {
-	if len(ledgers)+len(exports) == 0 {
-		return nil, errors.New("give at least one -ledger or -export")
+// parseAll parses the flags and refuses anything left over.
+// The flag package stops at the first argument that is not a flag, so "-tenant a b -to x" would silently drop -to.
+func parseAll(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
-	var rows []usageledger.LedgerRow
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q; every input is a flag", fs.Arg(0))
+	}
+	return nil
+}
+
+// readInputs reads every ledger and export.
+// Every row is held in memory, because duplicates are looked for across all of them; the cost is stated in the help.
+func readInputs(ledgers, exports paths) (usageledger.Ledgers, error) {
+	var in usageledger.Ledgers
+	if len(ledgers)+len(exports) == 0 {
+		return in, errors.New("give at least one -ledger or -export")
+	}
 	for _, p := range ledgers {
-		// usageledger.Open creates a missing file, which would then answer every question with "nothing".
-		if _, err := os.Stat(p); err != nil {
-			return nil, fmt.Errorf("usage ledger %s: %w", p, err)
-		}
-		s, err := usageledger.Open(p)
+		// The ledger is opened read-only: the gateway's Open would initialise a file that is not yet a ledger and then
+		// report that it held no usage.
+		s, err := usageledger.OpenForRead(p)
 		if err != nil {
-			return nil, err
+			return in, err
 		}
 		r, err := usageledger.ReadStore(context.Background(), s, nil)
 		_ = s.Close()
 		if err != nil {
-			return nil, fmt.Errorf("read usage ledger %s: %w", p, err)
+			return in, fmt.Errorf("read usage ledger %s: %w", p, err)
 		}
-		rows = append(rows, r...)
+		in.Add(r)
 	}
 	for _, p := range exports {
 		f, err := os.Open(p)
 		if err != nil {
-			return nil, err
+			return in, err
 		}
 		r, err := usageledger.ReadExport(f)
 		_ = f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", p, err)
+			return in, fmt.Errorf("%s: %w", p, err)
 		}
-		rows = append(rows, r...)
+		in.Add(r)
 	}
-	return rows, nil
+	return in, nil
 }

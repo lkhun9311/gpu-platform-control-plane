@@ -23,9 +23,12 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // InvoiceNotice is what every invoice says about what it cannot cover.
@@ -93,9 +96,10 @@ var accuracyRank = map[string]int{AccuracyEngineFinal: 0, AccuracyEnginePartial:
 
 // BuildInvoice aggregates the rows of tenant that ended in [from, to).
 //
-// rows must be every row read, not only the tenant's: a duplicate is refused wherever it is, because a copy outside
+// in must be every row read, not only the tenant's: a duplicate is refused wherever it is, because a copy outside
 // the period or under another tenant is still a second account of the same request.
-func BuildInvoice(rows []LedgerRow, tenant string, from, to time.Time) (Invoice, error) {
+func BuildInvoice(in Ledgers, tenant string, from, to time.Time) (Invoice, error) {
+	rows := in.Rows
 	if tenant == "" {
 		return Invoice{}, errors.New("an invoice needs a tenant")
 	}
@@ -108,11 +112,14 @@ func BuildInvoice(rows []LedgerRow, tenant string, from, to time.Time) (Invoice,
 	}
 	inv := Invoice{Notice: InvoiceNotice, Tenant: tenant, From: from.UTC(), To: to.UTC(), Lines: []InvoiceLine{},
 		Ledgers: []string{}}
+	// The identities come from what was read, not from the rows, so a ledger read and found empty is still named.
 	ledgers := map[string]bool{}
+	for _, id := range in.IDs {
+		ledgers[id] = true
+	}
 	type key struct{ model, accuracy, source string }
 	lines := map[key]*InvoiceLine{}
 	for _, r := range rows {
-		ledgers[r.LedgerID] = true
 		if r.Tenant != tenant || r.Ended.Before(from) || !r.Ended.Before(to) {
 			continue
 		}
@@ -249,7 +256,7 @@ func (inv Invoice) JSON() ([]byte, error) {
 func (inv Invoice) Text() ([]byte, error) {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "tenant   %s\nperiod   [%s, %s) by request end\nledgers  %s\nnotice   %s\n\n",
-		inv.Tenant, inv.From.Format(time.RFC3339Nano), inv.To.Format(time.RFC3339Nano), orNoneList(inv.Ledgers),
+		cell(inv.Tenant), inv.From.Format(time.RFC3339Nano), inv.To.Format(time.RFC3339Nano), orNoneList(inv.Ledgers),
 		inv.Notice)
 	if len(inv.Lines) == 0 {
 		// Said out loud, because an empty table reads the same as a command that printed nothing.
@@ -264,7 +271,7 @@ func (inv Invoice) Text() ([]byte, error) {
 				cost = *l.CostUSD
 			}
 			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n",
-				orDash(l.Model), l.Accuracy, orDash(l.PriceSource), l.Requests, l.Completed, l.CutShort, l.Incomplete,
+				cell(l.Model), l.Accuracy, cell(l.PriceSource), l.Requests, l.Completed, l.CutShort, l.Incomplete,
 				l.Refused, l.Failed, l.InputTokens, l.OutputTokens, l.ContentEvents, cost)
 		}
 		if err := w.Flush(); err != nil {
@@ -283,9 +290,20 @@ func (inv Invoice) Text() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func orDash(s string) string {
+// cell renders a value that came from a caller or a file for the text table, which only the text form needs.
+// A tab or newline would move the value into another column or row, and a terminal escape would rewrite what the
+// reader sees, so such a value is printed quoted with Go escapes.
+// A value with a space, a quote or a comma, or one that reads "-", is quoted too, so a quoted cell and a plain one can
+// never be the same text, and "-" stays reserved for an empty value.
+// Grouping and the JSON form keep the original bytes.
+func cell(s string) string {
 	if s == "" {
 		return "-"
+	}
+	if s == "-" || strings.IndexFunc(s, func(r rune) bool {
+		return !unicode.IsGraphic(r) || r == ' ' || r == '"' || r == ',' || r == utf8.RuneError
+	}) >= 0 {
+		return strconv.QuoteToASCII(s)
 	}
 	return s
 }
@@ -294,5 +312,9 @@ func orNoneList(s []string) string {
 	if len(s) == 0 {
 		return "none"
 	}
-	return strings.Join(s, ", ")
+	out := make([]string, len(s))
+	for i, v := range s {
+		out[i] = cell(v)
+	}
+	return strings.Join(out, ", ")
 }

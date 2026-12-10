@@ -34,6 +34,8 @@ gpuaas_gateway_usage_tokens_total{accuracy="engine_final",kind="output",model="m
 gpuaas_gateway_usage_cost_usd_total{model="m1",tenant="acme"} 0.3
 # TYPE gpuaas_gateway_usage_records_lost_total counter
 gpuaas_gateway_usage_records_lost_total 0
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.7e+09
 `
 
 func recRecords() []ExportedRecord {
@@ -125,7 +127,7 @@ func TestReconcile(t *testing.T) {
 		name:   "rows past the selected seq are not compared",
 		recs:   append(recRecords(), invRec(9, "late")),
 		scrape: scrape,
-		opt:    ReconcileOptions{ThroughSeq: 3},
+		opt:    ReconcileOptions{ThroughSeq: new(int64(3))},
 		want:   []string{},
 	}, {
 		name:   "rows at or before AfterSeq are not compared",
@@ -189,7 +191,7 @@ func shiftSeq(recs []ExportedRecord, by int64) []ExportedRecord {
 
 func TestReconcileRefusesRowsFromTwoLedgers(t *testing.T) {
 	a := invRows(t, recRecords()...)
-	a[0].LedgerID = "L2"
+	a.Rows[0].LedgerID = "L2"
 	if _, err := Reconcile(a, mustParse(t, scrape), ReconcileOptions{}); err == nil {
 		t.Fatal("rows from two ledgers were compared against one process's counters")
 	}
@@ -206,6 +208,8 @@ func TestParseCountersRefusesWhatIsNotAGatewayScrape(t *testing.T) {
 		"an extra label": strings.Replace(scrape,
 			`{model="m1",tenant="acme"} 0.3`, `{model="m1",tenant="acme",zone="a"} 0.3`, 1),
 		"not a scrape": "this is not { a scrape",
+		"process start not a gauge": strings.Replace(scrape, "process_start_time_seconds gauge",
+			"process_start_time_seconds counter", 1),
 	}
 	for name, s := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -233,6 +237,27 @@ func TestSince(t *testing.T) {
 	lower := mustParse(t, strings.Replace(scrape, `tenant="acme"} 2`, `tenant="acme"} 1`, 1))
 	if _, err := lower.Since(before); !errors.Is(err, ErrCounterReset) {
 		t.Fatalf("a counter that went down was not refused as a reset: %v", err)
+	}
+
+	// A restarted process that climbed past every earlier value looks monotonic, so only the start time shows it.
+	// Mutation that turns this red: drop the process start comparison from Since.
+	restarted := mustParse(t, strings.NewReplacer("1.7e+09", "1.8e+09", `tenant="acme"} 2`, `tenant="acme"} 9`).
+		Replace(scrape))
+	if _, err := restarted.Since(before); !errors.Is(err, ErrCounterReset) {
+		t.Fatalf("a restart behind monotonic counters was not refused: %v", err)
+	}
+	// Mutation that turns this red: accept a scrape without the start time.
+	noStart := mustParse(t, strings.Replace(scrape,
+		"# TYPE process_start_time_seconds gauge\nprocess_start_time_seconds 1.7e+09\n", "", 1))
+	if _, err := noStart.Since(before); err == nil {
+		t.Fatal("a later scrape without a process start time was accepted")
+	}
+	if _, err := after.Since(noStart); err == nil {
+		t.Fatal("an earlier scrape without a process start time was accepted")
+	}
+	// Two scrapes that both lack it agree on a zero start time, so only the presence check refuses them.
+	if _, err := noStart.Since(noStart); err == nil {
+		t.Fatal("two scrapes without a process start time were compared")
 	}
 
 	// Mutation that turns this red: only check series present in both scrapes.

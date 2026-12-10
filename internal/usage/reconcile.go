@@ -40,6 +40,9 @@ const (
 	SeriesTokens   = "gpuaas_gateway_usage_tokens_total"
 	SeriesCost     = "gpuaas_gateway_usage_cost_usd_total"
 	SeriesLost     = "gpuaas_gateway_usage_records_lost_total"
+	// SeriesProcessStart is the process collector's start time, which the gateway binary registers on the registry
+	// its metrics port serves; a test in cmd/gateway pins that.
+	SeriesProcessStart = "process_start_time_seconds"
 )
 
 // CounterSnapshot is the gateway's usage counters as one scrape, or the increase between two, read them.
@@ -52,6 +55,9 @@ type CounterSnapshot struct {
 	// Cost is keyed by tenant, model.
 	Cost map[string]float64
 	Lost float64
+	// ProcessStart is the scraped process's start time, and HasProcessStart says the scrape carried it.
+	ProcessStart    float64
+	HasProcessStart bool
 }
 
 // joinKey encodes label values as a JSON array.
@@ -97,6 +103,12 @@ func ParseCounters(r io.Reader) (CounterSnapshot, error) {
 		return snap, err
 	}
 	snap.Lost = lostVals[joinKey()]
+	if f, ok := families[SeriesProcessStart]; ok {
+		if f.GetType() != dto.MetricType_GAUGE || len(f.GetMetric()) != 1 {
+			return snap, fmt.Errorf("%s is not one gauge", SeriesProcessStart)
+		}
+		snap.ProcessStart, snap.HasProcessStart = f.GetMetric()[0].GetGauge().GetValue(), true
+	}
 	for name, dst := range map[string]struct {
 		m      map[string]float64
 		labels []string
@@ -159,8 +171,19 @@ func readCounter(f *dto.MetricFamily, labels []string) (map[string]float64, erro
 var ErrCounterReset = errors.New("a counter went down between the two scrapes, so the gateway restarted")
 
 // Since is the increase from base to s.
+//
+// Both scrapes must carry the process start time and it must not have changed.
+// A restarted process can climb past every value the earlier one had before the second scrape, so a monotonic look
+// proves nothing, and only the start time says the two scrapes counted in the same process.
 func (s CounterSnapshot) Since(base CounterSnapshot) (CounterSnapshot, error) {
 	out := CounterSnapshot{Requests: map[string]float64{}, Tokens: map[string]float64{}, Cost: map[string]float64{}}
+	if !s.HasProcessStart || !base.HasProcessStart {
+		return out, fmt.Errorf("both scrapes must carry %s, so a restart between them can be seen", SeriesProcessStart)
+	}
+	if s.ProcessStart != base.ProcessStart {
+		return out, fmt.Errorf("%w: %s %v then %v", ErrCounterReset, SeriesProcessStart, base.ProcessStart,
+			s.ProcessStart)
+	}
 	if s.Lost < base.Lost {
 		return out, fmt.Errorf("%w: %s %v then %v", ErrCounterReset, SeriesLost, base.Lost, s.Lost)
 	}
@@ -186,10 +209,15 @@ func (s CounterSnapshot) Since(base CounterSnapshot) (CounterSnapshot, error) {
 	return out, nil
 }
 
+// findingDuplicate is the kind of a finding about an entry id rather than a series.
+const findingDuplicate = "duplicate_entry_id"
+
 // ReconcileOptions selects the rows and series compared.
 type ReconcileOptions struct {
-	// AfterSeq and ThroughSeq bound the rows by seq, the order they were written in; ThroughSeq 0 means no upper bound.
-	AfterSeq, ThroughSeq int64
+	// AfterSeq and ThroughSeq bound the rows by seq, the order they were written in, as (AfterSeq, ThroughSeq].
+	// A nil ThroughSeq means no upper bound, and one equal to AfterSeq selects no row, which an idle interval needs.
+	AfterSeq   int64
+	ThroughSeq *int64
 	// Tenant, when set, compares only that tenant's rows and series.
 	Tenant string
 	// BaselineCost is the cost series of the earlier scrape when Counters is an increase, for the rounding bound.
@@ -222,13 +250,19 @@ type Reconciliation struct {
 // Counts and tokens must be equal, cost must agree within the rounding of the two float sums, and the lost counter must
 // not have moved, because a lost record is missing from both sides alike and their agreement would hide it.
 // Nothing is netted: each label set that differs is its own finding.
-func Reconcile(rows []LedgerRow, counters CounterSnapshot, opt ReconcileOptions) (Reconciliation, error) {
+func Reconcile(in Ledgers, counters CounterSnapshot, opt ReconcileOptions) (Reconciliation, error) {
 	rec := Reconciliation{Findings: []Finding{}}
+	if opt.ThroughSeq != nil && *opt.ThroughSeq < opt.AfterSeq {
+		return rec, errors.New("ThroughSeq is below AfterSeq")
+	}
 	ids := map[string]bool{}
+	for _, id := range in.IDs {
+		ids[id] = true
+	}
 	var sel []LedgerRow
-	for _, r := range rows {
+	for _, r := range in.Rows {
 		ids[r.LedgerID] = true
-		if r.Seq <= opt.AfterSeq || (opt.ThroughSeq > 0 && r.Seq > opt.ThroughSeq) {
+		if r.Seq <= opt.AfterSeq || (opt.ThroughSeq != nil && r.Seq > *opt.ThroughSeq) {
 			continue
 		}
 		if opt.Tenant != "" && r.Tenant != opt.Tenant {
@@ -250,16 +284,18 @@ func Reconcile(rows []LedgerRow, counters CounterSnapshot, opt ReconcileOptions)
 		rec.LedgerID = id
 	}
 	rec.Rows = int64(len(sel))
-	dups := duplicateEntries(sel)
+	// Duplicates are looked for in the whole input, as the invoice does, because a second copy outside the selected
+	// seqs or under another tenant is still a second account of the same request.
+	dups := duplicateEntries(in.Rows)
 	dupIDs := make([]string, 0, len(dups))
 	for id := range dups {
 		dupIDs = append(dupIDs, id)
 	}
 	sort.Strings(dupIDs)
 	for _, id := range dupIDs {
-		rec.Findings = append(rec.Findings, Finding{Kind: "duplicate_entry_id", Key: id,
+		rec.Findings = append(rec.Findings, Finding{Kind: findingDuplicate, Key: id,
 			Ledger: strconv.Itoa(dups[id]), Counters: "1",
-			Detail: "the rows hold this entry more than once; the gateway counted it at most once"})
+			Detail: "the input holds this entry more than once; the gateway counted it at most once"})
 	}
 
 	// Rows are summed in seq order, the order the gateway wrote and counted them.
@@ -358,10 +394,15 @@ func (r Reconciliation) Text() []byte {
 	if !r.Pass {
 		verdict = "FAIL"
 	}
-	fmt.Fprintf(&buf, "%s  ledger %s, %d rows compared, %d findings\n", verdict, orDash(r.LedgerID), r.Rows,
+	fmt.Fprintf(&buf, "%s  ledger %s, %d rows compared, %d findings\n", verdict, cell(r.LedgerID), r.Rows,
 		len(r.Findings))
 	for _, f := range r.Findings {
-		fmt.Fprintf(&buf, "  %s %s: ledger %s, counters %s: %s\n", f.Kind, f.Key, f.Ledger, f.Counters, f.Detail)
+		// A series key is already JSON-quoted, and an entry id is not, so only the latter needs escaping for a terminal.
+		key := f.Key
+		if f.Kind == findingDuplicate {
+			key = cell(key)
+		}
+		fmt.Fprintf(&buf, "  %s %s: ledger %s, counters %s: %s\n", f.Kind, key, f.Ledger, f.Counters, f.Detail)
 	}
 	return buf.Bytes()
 }

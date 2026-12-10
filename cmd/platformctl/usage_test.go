@@ -69,10 +69,10 @@ gpuaas_gateway_usage_requests_total{accuracy="engine_final",model="m",outcome="c
 gpuaas_gateway_usage_tokens_total{accuracy="engine_final",kind="input",model="m",tenant="acme"} %[1]d
 gpuaas_gateway_usage_tokens_total{accuracy="engine_final",kind="output",model="m",tenant="acme"} %[2]d
 # TYPE gpuaas_gateway_usage_cost_usd_total counter
-gpuaas_gateway_usage_cost_usd_total{model="m",tenant="acme"} 1
+gpuaas_gateway_usage_cost_usd_total{model="m",tenant="acme"} %[3]v
 # TYPE gpuaas_gateway_usage_records_lost_total counter
 gpuaas_gateway_usage_records_lost_total 0
-`, completed, 2*completed)
+`, completed, 2*completed, 0.5*float64(completed))
 }
 
 func TestUsageInvoiceCommand(t *testing.T) {
@@ -140,5 +140,65 @@ func TestUsageReconcileRefusesTwoInputs(t *testing.T) {
 		"-metrics", writeFile(t, gatewayScrape(2))})
 	if err == nil {
 		t.Fatal("two inputs were compared against one process's counters")
+	}
+}
+
+// Mutation that turns this red: read -ledger with usageledger.Open, which initialises what it opens.
+func TestUsageCommandsRefuseAFileThatIsNotALedgerAndLeaveItAlone(t *testing.T) {
+	empty := writeFile(t, "")
+	before, err := os.ReadFile(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = invoice(&bytes.Buffer{}, []string{"-ledger", empty, "-tenant", "acme",
+		"-from", "2026-12-01T00:00:00Z", "-to", "2026-12-02T00:00:00Z"})
+	if err == nil {
+		t.Fatal("a zero-byte file was invoiced")
+	}
+	if err := reconcile(&bytes.Buffer{}, []string{"-ledger", empty, "-metrics", writeFile(t, gatewayScrape(0))}); err == nil {
+		t.Fatal("a zero-byte file was reconciled")
+	}
+	after, err := os.ReadFile(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("the refused file now holds %d bytes", len(after))
+	}
+}
+
+// Mutation that turns this red: parse with fs.Parse alone, which stops at the first positional argument.
+func TestUsageCommandsRefuseLeftoverArguments(t *testing.T) {
+	ledger := usageLedger(t)
+	err := invoice(&bytes.Buffer{}, []string{"-ledger", ledger, "-tenant", "acme", "stray",
+		"-from", "2026-12-01T00:00:00Z", "-to", "2026-12-02T00:00:00Z"})
+	if err == nil {
+		t.Fatal("invoice accepted a stray argument")
+	}
+	err = reconcile(&bytes.Buffer{}, []string{"-ledger", ledger, "-metrics", writeFile(t, gatewayScrape(2)), "stray"})
+	if err == nil {
+		t.Fatal("reconcile accepted a stray argument")
+	}
+}
+
+// An explicit -through-seq 0 selects no row, unlike an absent one, and an equal pair is an idle interval.
+// Mutation that turns this red: read -through-seq 0 as no bound.
+func TestUsageReconcileReadsAnExplicitZeroBound(t *testing.T) {
+	ledger := usageLedger(t)
+	var out bytes.Buffer
+	err := reconcile(&out, []string{"-ledger", ledger, "-metrics", writeFile(t, gatewayScrape(0)), "-through-seq", "0"})
+	if err != nil || !strings.Contains(out.String(), "0 rows compared") {
+		t.Fatalf("-through-seq 0 did not select an empty interval: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	err = reconcile(&out, []string{"-ledger", ledger, "-metrics", writeFile(t, gatewayScrape(0)),
+		"-after-seq", "2", "-through-seq", "2"})
+	if err != nil || !strings.Contains(out.String(), "0 rows compared") {
+		t.Fatalf("an idle interval was refused: %v\n%s", err, out.String())
+	}
+	err = reconcile(&bytes.Buffer{}, []string{"-ledger", ledger, "-metrics", writeFile(t, gatewayScrape(0)),
+		"-after-seq", "2", "-through-seq", "1"})
+	if err == nil {
+		t.Fatal("-through-seq below -after-seq was accepted")
 	}
 }

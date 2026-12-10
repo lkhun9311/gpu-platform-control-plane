@@ -14,6 +14,8 @@ import (
 )
 
 // scrapeRegistry renders the process registry as the metrics port serves it.
+// The process start time the baseline needs is on it because this test binary, like the gateway's, imports
+// controller-runtime's controller packages, which register the process collector.
 func scrapeRegistry(t *testing.T) usage.CounterSnapshot {
 	t.Helper()
 	families, err := metrics.Registry.Gather()
@@ -83,7 +85,7 @@ func TestUsageLedgerReconcilesAgainstTheGatewayCounters(t *testing.T) {
 	}
 
 	// The same comparison with one row taken out of the ledger's side must fail, or the pass above proves nothing.
-	short, err := usage.Reconcile(rows[1:], diff, usage.ReconcileOptions{Tenant: tenant, BaselineCost: before.Cost})
+	short, err := usage.Reconcile(usage.Ledgers{IDs: rows.IDs, Rows: rows.Rows[1:]}, diff, usage.ReconcileOptions{Tenant: tenant, BaselineCost: before.Cost})
 	if err != nil {
 		t.Fatal(err)
 	}

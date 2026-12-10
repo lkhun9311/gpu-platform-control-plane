@@ -71,15 +71,16 @@ func partial(r *ExportedRecord) {
 	r.Accuracy, r.Outcome, r.CutShort = AccuracyEnginePartial, OutcomeCutShort, "client_gone"
 }
 
-func invRows(t *testing.T, recs ...ExportedRecord) []LedgerRow {
+// invRows reads the records as one ledger, L1, would give them.
+func invRows(t *testing.T, recs ...ExportedRecord) Ledgers {
 	t.Helper()
-	out := make([]LedgerRow, 0, len(recs))
+	out := Ledgers{IDs: []string{"L1"}, Rows: make([]LedgerRow, 0, len(recs))}
 	for _, r := range recs {
 		row, err := newLedgerRow("L1", r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, row)
+		out.Rows = append(out.Rows, row)
 	}
 	return out
 }
@@ -223,10 +224,10 @@ func TestBuildInvoiceRefusesDuplicateEntries(t *testing.T) {
 }
 
 func TestBuildInvoiceRefusesBadArguments(t *testing.T) {
-	if _, err := BuildInvoice(nil, "", invFrom, invTo); err == nil {
+	if _, err := BuildInvoice(Ledgers{}, "", invFrom, invTo); err == nil {
 		t.Fatal("an invoice without a tenant was built")
 	}
-	if _, err := BuildInvoice(nil, "acme", invTo, invTo); err == nil {
+	if _, err := BuildInvoice(Ledgers{}, "acme", invTo, invTo); err == nil {
 		t.Fatal("an invoice over an empty period was built")
 	}
 }
@@ -290,9 +291,9 @@ func TestInvoiceIsByteIdenticalWhateverTheOrder(t *testing.T) {
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	for i := range 50 {
-		shuffled := append([]LedgerRow(nil), base...)
+		shuffled := append([]LedgerRow(nil), base.Rows...)
 		rng.Shuffle(len(shuffled), func(a, b int) { shuffled[a], shuffled[b] = shuffled[b], shuffled[a] })
-		got, err := BuildInvoice(shuffled, "acme", invFrom, invTo)
+		got, err := BuildInvoice(Ledgers{IDs: base.IDs, Rows: shuffled}, "acme", invFrom, invTo)
 		if err != nil {
 			t.Fatal(err)
 		}
