@@ -43,10 +43,13 @@ case "$tool $*" in
     minutes="${STUB_CRED_MINUTES:-900}" key=ASIASTUBCHECKED
     if [[ -n "${STUB_CRED_LATER_MINUTES:-}" && -e "$STUB_CALLS.cred" ]]; then minutes="$STUB_CRED_LATER_MINUTES" key=ASIASTUBREISSUED; fi
     : >"$STUB_CALLS.cred"
+    # STUB_CRED_SECONDS, when set, is the expiry in seconds from now, for a credential that passes a check by less than a minute.
+    life="+$minutes minutes"; [[ -z "${STUB_CRED_SECONDS:-}" ]] || life="+$STUB_CRED_SECONDS seconds"
     printf '{"Version": 1, "AccessKeyId": "%s", "SecretAccessKey": "stub-secret", "SessionToken": "stub-token", "Expiration": "%s"}\n' \
-      "$key" "$(date -u -d "+$minutes minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
+      "$key" "$(date -u -d "$life" +%Y-%m-%dT%H:%M:%SZ)" ;;
   # The session lease (hack/lib/session-lease.sh): an Active reaper, and a store kept in one file beside the call log.
-  "aws lambda get-function"*) echo Active ;;
+  # STUB_LEASE_SLEEP stands for the calls between the pin and the kill switch taking that many seconds.
+  "aws lambda get-function"*) sleep "${STUB_LEASE_SLEEP:-0}"; echo Active ;;
   "aws ssm get-parameter --region"*"--name /gpu-platform/session-reaper/last-ok"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
   # Before get-parameter, whose pattern it also matches: the account-wide listing of leases the arm refuses on.
   "aws ssm get-parameters-by-path"*)
@@ -707,6 +710,18 @@ else
   bad "$name: said: $(grep -m1 FATAL <<<"$out")"
 fi
 stop_watchdogs "$name"
+# The watchdog's TTL starts when it is armed, so a credential that outlived the need at the pin by less than the calls in
+# between must be refused when the watchdog is armed, before anything is created.
+# The credential here passes the pin with 20 seconds to spare, and the lease's calls then take 25.
+# Mutation that turns it red: drop the expiry check before the kill switch, and the watchdog is armed.
+name="release pinned arm late"
+out="$(pinned_session "$name" STUB_CRED_SECONDS=$(((252 + 40) * 60 + 20)) STUB_LEASE_SLEEP=25)"
+if [[ "$out" == *"FATAL: the pinned credential would not outlast the kill switch armed now"* ]] &&
+  ! grep -q 'TTL kill switch armed' "$work/$name/session.log" && [[ -z "$(find "$work" -maxdepth 1 -name "$name.tfenv.*")" ]]; then
+  ok "$name: a pinned credential that the calls before the kill switch leave too short is refused before it is armed"
+else
+  bad "$name: said: $(grep -m1 FATAL <<<"$out")"
+fi
 
 # --- Capacity Rebalance is off before the serving path buys a card ------------------------------------------------
 # gpu_up is run as the session defines it, read from the session at run time, with aws a function answering from rules,

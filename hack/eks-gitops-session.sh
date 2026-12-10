@@ -784,6 +784,14 @@ rm -f "$KILL_PIDFILE" && [[ ! -e "$KILL_PIDFILE" ]] || die "could not remove the
 # This session's pid goes with it, so a session still running at the TTL is stopped before the destroy, rather than left
 # holding the state lock the destroy needs.
 # Under systemd-run the watchdog gets a scope of its own, or the unit's stop would kill it with the session.
+# The pinned credential cannot refresh, and the watchdog's TTL starts here, not at the pin, so the pin's margin is spent
+# by every call between the two.
+# Its expiry is measured again against the watchdog's own deadline before the watchdog is armed.
+if [[ -n "$CREDENTIAL_PIN" ]]; then
+  why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
+    <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
+    die "the pinned credential would not outlast the kill switch armed now: $why"
+fi
 mapfile -t KILL_SCOPE < <(killswitch_scope "$(basename "$EXDIR")")
 "${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
   $((KILL_DESTROY_MINUTES * 60)) "${AWS_PROFILE:-}" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
