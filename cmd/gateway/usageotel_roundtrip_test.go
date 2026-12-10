@@ -170,7 +170,6 @@ func exportOnce(t *testing.T, endpoint, caFile string) error {
 func TestUsageOTLPRoundTripPlainText(t *testing.T) {
 	c, addr := startCollector(t, nil)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://127.0.0.1:1")
-	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "127.0.0.1:2")
 	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "false")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_INSECURE", "false")
 	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", filepath.Join(t.TempDir(), "absent.pem"))

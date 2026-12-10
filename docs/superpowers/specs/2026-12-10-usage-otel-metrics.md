@@ -15,6 +15,8 @@ The export interval is `OTEL_METRIC_EXPORT_INTERVAL` (SDK default 60 s), and the
 ### Usage metrics ignore `OTEL_EXPORTER_OTLP_*`
 
 No `OTEL_EXPORTER_OTLP_*` variable affects usage export: not the endpoint, TLS, certificate, headers, compression, timeout or temporality.
+One of them is refused outright: with `--usage-otlp-endpoint` set, a non-empty `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` stops startup.
+The exporter still reads it before the gateway's connection takes over, and the SDK prints a malformed value to stderr, credentials included; the gateway exports no other metrics, so the variable has no use here.
 The variables exist for the traces, and review kept finding ways the exporter's reading of them could send usage somewhere other than the checked address, or without the TLS the operator asked for: a malformed metrics endpoint skipped for the generic one, a scheme-less metrics endpoint inheriting the generic endpoint's plain text, an insecure variable overriding https, and a shared certificate making a plain-text endpoint use TLS.
 So the gateway builds the gRPC connection itself and hands it to the exporter with `WithGRPCConn`:
 

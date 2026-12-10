@@ -361,7 +361,6 @@ func TestUsageOTLPEndpointTakesOneForm(t *testing.T) {
 // connection open at exit.
 func TestUsageOTLPConnectionIgnoresTheOTLPEnvironment(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://elsewhere:4317")
-	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "elsewhere:4318")
 	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_INSECURE", "false")
 	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", filepath.Join(t.TempDir(), "absent.pem"))
@@ -484,5 +483,21 @@ func TestUsageOTLPEndpointRefusalHidesTheValue(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "--usage-otlp-endpoint") {
 		t.Fatalf("the constructor's failure is reported as %q, want the flag name and no secret", err)
+	}
+}
+
+// OTEL_EXPORTER_OTLP_METRICS_ENDPOINT has no use beside --usage-otlp-endpoint, and the SDK would print a malformed value
+// of it to stderr while building the exporter, so it is refused before any exporter is made, without echoing it.
+// Mutation that turns this red: drop the refusal, and the exporter is built with the variable set.
+func TestUsageOTLPRefusesTheMetricsEndpointVariable(t *testing.T) {
+	const secret = "s3cr3t-pw"
+	_, made := fakeUsageExporter(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "https://user:"+secret+"@[::1")
+	_, _, err := startUsageMetrics(context.Background(), "http://collector:4317", "")
+	if err == nil || !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") || strings.Contains(err.Error(), secret) {
+		t.Fatalf("startUsageMetrics = %v, want a refusal naming the variable and not its value", err)
+	}
+	if *made != 0 {
+		t.Fatalf("%d exporters made while the variable was set", *made)
 	}
 }

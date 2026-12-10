@@ -70,6 +70,14 @@ func startUsageMetrics(ctx context.Context, endpoint, caFile string) (*gateway.U
 		}
 		return nil, nil, nil
 	}
+	// The exporter still reads OTEL_EXPORTER_OTLP_METRICS_ENDPOINT before WithGRPCConn takes over, and on a parse error
+	// the SDK prints the raw value to stderr, credentials included.
+	// The gateway exports no other metrics, so that variable has no use here, and refusing it keeps its value out of the
+	// log; the generic OTEL_EXPORTER_OTLP_ENDPOINT is left alone, since the trace exporter already reads and logs it.
+	if strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")) != "" {
+		return nil, nil, errors.New("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is set, but usage metrics go only to " +
+			"--usage-otlp-endpoint; unset it")
+	}
 	ep, err := parseUsageEndpoint(endpoint)
 	if err != nil {
 		return nil, nil, err
