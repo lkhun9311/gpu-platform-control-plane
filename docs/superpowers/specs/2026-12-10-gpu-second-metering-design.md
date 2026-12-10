@@ -96,3 +96,14 @@ These rules replace the ones above where they differ.
 - **Operational.** The pod list is paged and applied only after a complete snapshot; the schema is created inside one write transaction taken before the existence check, so replicas opening a fresh file serialise; open rows have a partial index for the sweep; the ledger path is escaped in the SQLite URI; the report selects tenant and period in the query; a period bound outside the years 1677 to 2262 is refused; and an unwritable report fails on every path.
 
 Tests added for these: end without final-run evidence, first sighting with lost runs, policy change, resource binding, resource validation, paging, ledger kind, query selection, literal path, partial index, concurrent opens and overhead.
+
+## Amended 2026-12-10 after the second review, before any run
+
+- **Terminal status without any start.** A terminal pod whose status has lost every start, as `ContainerStatusUnknown` can, still closes a row the meter already holds as `end_unknown`, so it stops accruing at the last list that saw it running; a pod never seen with a start stays unrecorded.
+- **Counting shown runs.** A container has run `restartCount + 1` times, because the kubelet increments the count when it creates the next instance; only runs whose state carries a `startedAt` (the current state and `lastState.terminated`) are shown.
+  The first start is lost unless the shown runs reach that number; a container waiting with `restartCount` 0 and no last termination has never run.
+  If the kubelet counted at each death instead, this marks a waiting container lost when it is not, which keeps a complete interval out of EXACT rather than an incomplete one in.
+- **Policy flag.** `policy_changed` is set by a separate update for every observation, whatever state the row is in, and changes no tenant, state or time.
+- **Foreign databases.** Inside the same write transaction, a file with no `schema_migrations` but any other schema object is refused rather than given the meter's tables.
+- **Schema version 2.** The layout is version 2; the two earlier unreleased layouts were version 1, no version-1 ledger exists outside tests, and none is migrated, so such a file is refused by its version.
+- **Quota form.** `--gpu-meter-resource` must also be a qualified name in its quota form, `requests.<name>`.
