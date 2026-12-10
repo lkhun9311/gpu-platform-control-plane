@@ -10,6 +10,16 @@
 # itself, and the opt-out trades it for running to a real interruption.
 # A real Spot interruption still terminates the node with its two-minute notice; this stops only the proactive
 # replacement.
+#
+# The opt-out has a cost, and that cost is why only the release gate on Spot makes it.
+# AWS's page on managed node groups says: "In order to run the drain process correctly after receiving a Spot
+# interruption notification or a capacity rebalance notification, CapacityRebalance must be set to true".
+# The same page does not document editing the Auto Scaling group EKS owns, so a group changed here is in a state AWS
+# does not describe, and its drain on a real interruption may not be the one AWS says it runs.
+# The release gate accepts that only because its claim needs both cards to stay through every release, and attempt 2
+# lost both to replacement.
+# Every other Spot purchase keeps the setting EKS gave it, and a release gate that should not take the trade buys
+# On-Demand instead (RELEASE_CAPACITY=ON_DEMAND), where there is nothing to rebalance.
 
 # rebalance_off CLUSTER NODEGROUP OUT: turns Capacity Rebalance off on every Auto Scaling group of the node group, reads
 # each back, appends what was read to OUT, and prints one line saying what holds.

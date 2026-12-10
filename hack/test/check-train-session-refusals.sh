@@ -65,6 +65,16 @@ case "$tool $*" in
     while [[ $# -gt 0 && "$1" != --value ]]; do shift; done
     printf '%s' "$2" >"$STUB_CALLS.lease"
     echo '{"Version": 1}' ;;
+  # The On-Demand gates of STUDY=release RELEASE_CAPACITY=ON_DEMAND: one product at STUB_OD_PRICE an hour, a g5.xlarge of
+  # four vCPU, a quota of 128 and nothing running.
+  "aws pricing get-products"*)
+    STUB_OD_PRICE="${STUB_OD_PRICE:-1.2370000000}" python3 -c '
+import json, os
+p = {"terms": {"OnDemand": {"x": {"priceDimensions": {"y": {"unit": "Hrs", "pricePerUnit": {"USD": os.environ["STUB_OD_PRICE"]}}}}}}}
+print(json.dumps({"PriceList": [json.dumps(p)]}))' ;;
+  "aws ec2 describe-instance-types"*) echo 4 ;;
+  "aws service-quotas get-service-quota"*) echo 128.0 ;;
+  "aws ec2 describe-instances"*) echo "[]" ;;
   # STUB_GH_OK answers the nightly destroy check as passed (the workflow disabled, no run pending), so a case can reach
   # the account check, the kill switch and the cluster's init.
   "gh api repos/"*"/destroy.yml --jq .state"*) [[ -n "${STUB_GH_OK:-}" ]] && { echo disabled_manually; exit 0; }
@@ -303,6 +313,31 @@ session "release: two cards one minute short" "SERVE=yes needs TTL_MINUTES of at
   TRAIN= STUDY=release TTL_MINUTES=251 RELEASE_CARDS=2
 session "release: three cards" "STUDY=release: RELEASE_CARDS must be 1 or 2, not '3'" \
   TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=3
+# --- STUDY=release RELEASE_CAPACITY=ON_DEMAND, the amendment before attempt 3 --------------------------------------
+# On-Demand cards come from the `gpu` group for one card or two, sized for the count and bought On-Demand.
+# Mutation that turns these red: leave gpu_capacity_type=SPOT in the release's terraform variables.
+session "release: two on-demand cards" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=ON_DEMAND" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 RELEASE_CAPACITY=ON_DEMAND
+session "release: one on-demand card" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=1 -var=gpu_capacity_type=ON_DEMAND" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CAPACITY=ON_DEMAND
+# The price is the list price, read before anything is built, and recorded; no Spot price is read or written.
+# Mutation that turns it red: price the On-Demand release from the Spot price history.
+od="$work/release: two on-demand cards"
+if grep -q 'STUDY=release RELEASE_CAPACITY=ON_DEMAND: g5.xlarge On-Demand in ap-northeast-2 at \$1.2370000000 an hour, ceiling \$1.40; G and VT On-Demand vCPU in use 0 (none) plus 8 fits the quota of 128.0' "$od/session.log" &&
+  grep -qx 'before-build: g5.xlarge On-Demand in ap-northeast-2 at \$1.2370000000 an hour, ceiling \$1.40' "$od/on-demand-price.txt" &&
+  [[ ! -e "$od/spot-price.txt" ]] && ! grep -q 'describe-spot-price-history' "$od.calls"; then
+  ok "release: two on-demand cards are priced from the list price and the On-Demand quota before anything is built, and recorded"
+else
+  bad "release: two on-demand cards' price: log=[$(grep -m1 'RELEASE_CAPACITY=ON_DEMAND' "$od/session.log")] evidence=[$(cat "$od/on-demand-price.txt" 2>&1)]"
+fi
+# Mutation that turns it red: drop the On-Demand gates from before the build.
+session "release: an on-demand price above the ceiling" 'the g5.xlarge On-Demand price in ap-northeast-2 is $1.5000000000 an hour, above the ceiling of $1.40' \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 RELEASE_CAPACITY=ON_DEMAND STUB_OD_PRICE=1.5000000000
+# Mutation that turns these red: drop the RELEASE_CAPACITY checks.
+session "release: a capacity that is not one" "STUDY=release: RELEASE_CAPACITY must be SPOT or ON_DEMAND, not 'on-demand'" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CAPACITY=on-demand
+session "release capacity without the release study" "RELEASE_CAPACITY is read only with STUDY=release, not STUDY=holdcap" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CAPACITY=ON_DEMAND
 # Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
 session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
   TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
@@ -722,24 +757,30 @@ if [[ "$out" == *"FATAL: the pinned credential would not outlast the kill switch
 else
   bad "$name: said: $(grep -m1 FATAL <<<"$out")"
 fi
+# A watchdog armed when the check is missing would fire at its TTL and refuse every later case here, as one left by a
+# mutation run did.
+stop_watchdogs "$name"
 
-# --- Capacity Rebalance is off before the serving path buys a card ------------------------------------------------
+# --- Capacity Rebalance is off before the release gate buys Spot cards, and only then -------------------------------
 # gpu_up is run as the session defines it, read from the session at run time, with aws a function answering from rules,
-# from a directory whose hack/lib holds the real capacity-rebalance.sh and a stand-in deadline library.
-# STUB_REBALANCE is what the group reads back after the opt-out.
+# from a directory whose hack/lib holds the real capacity-rebalance.sh and train-session.sh and a stand-in deadline
+# library.
+# gpu_up_run REBALANCE STUDY CAPACITY NODEGROUP: REBALANCE is what the group reads back after the opt-out, and the On-Demand
+# list price is GPU_UP_OD_PRICE.
 d="$work/gpu-up"
 mkdir -p "$d/hack/lib" "$d/ex"
-cp hack/lib/capacity-rebalance.sh "$d/hack/lib/"
+cp hack/lib/capacity-rebalance.sh hack/lib/train-session.sh "$d/hack/lib/"
 cat >"$d/hack/lib/gpu-ttl.sh" <<'EOF'
 ttl_arm() { echo "ttl_arm $*" >>"$EXDIR/calls"; TTL_SCHEDULE_NAME=stub-ttl; }
 EOF
 gpu_up_run() {
   rm -f "$d/ex/"*
-  (cd "$d" && PATH="/usr/bin:/bin" STUB_REBALANCE="$1" bash -c 'EXDIR="$1"
-CLUSTER=stub NODEGROUP=gpu SERVE_CARDS=2 STUDY=release MAX_SPOT_PRICE=1.00 REGION=ap-northeast-2 SERVE_INSTANCE_TYPE=g5.xlarge
+  (cd "$d" && PATH="/usr/bin:/bin" STUB_REBALANCE="$1" GPU_UP_OD_PRICE="${GPU_UP_OD_PRICE:-1.2370000000}" bash -c 'EXDIR="$1"
+STUDY="$3" RELEASE_CAPACITY="$4" NODEGROUP="$5"
+CLUSTER=stub SERVE_CARDS=2 MAX_SPOT_PRICE=1.00 REGION=ap-northeast-2 SERVE_INSTANCE_TYPE=g5.xlarge RELEASE_OD_MAX_PRICE=1.40
 KILL_AT=$(($(date +%s) + 600 * 60)) SERVE_BUDGET=100 WAIT_GPU_NODE=0 TTL_ROLE_ARN=stub LEASE_KEY=stub
 GPU_TTL_FILE="$EXDIR/gpu-ttl" SCALED_UP="" GPU_ARMED=""
-log() { :; }; ok() { :; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
+log() { :; }; ok() { printf "%s\n" "$*" >>"$EXDIR/ok"; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
 kc() { return 1; }
 ready_names() { :; }
 lease_set_gpu() { echo "lease_set_gpu $*" >>"$EXDIR/calls"; }
@@ -747,19 +788,28 @@ ttl_role_from_state() { :; }
 aws() {
   echo "aws $*" >>"$EXDIR/calls"
   case "$*" in
-    "eks list-nodegroups"*) echo gpu ;;
+    "eks list-nodegroups"*) echo "$NODEGROUP" ;;
     "eks describe-nodegroup"*desiredSize*) echo 0 ;;
     "eks describe-nodegroup"*autoScalingGroups*) echo eks-gpu-stub-asg ;;
     "ec2 describe-spot-price-history"*) printf "ap-northeast-2a\t0.50\n" ;;
     "autoscaling describe-auto-scaling-groups"*) echo "$STUB_REBALANCE" ;;
+    "pricing get-products"*) python3 -c "
+import json, os
+p = {\"terms\": {\"OnDemand\": {\"x\": {\"priceDimensions\": {\"y\": {\"unit\": \"Hrs\", \"pricePerUnit\": {\"USD\": os.environ[\"GPU_UP_OD_PRICE\"]}}}}}}}
+print(json.dumps({\"PriceList\": [json.dumps(p)]}))" ;;
+    "ec2 describe-instance-types"*) echo 4 ;;
+    "service-quotas get-service-quota"*) echo 128.0 ;;
+    "ec2 describe-instances"*) echo "[]" ;;
     *) : ;;
   esac
 }
+. hack/lib/train-session.sh
+eval "$(awk "/^release_on_demand_gates\\(\\)/,/^}/" "$2")"
 eval "$(awk "/^gpu_up\\(\\)/,/^}/" "$2")"
-gpu_up; echo "rc=$?" >>"$EXDIR/calls"' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" >/dev/null 2>&1)
+gpu_up; echo "rc=$?" >>"$EXDIR/calls"' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" "$2" "$3" "$4" >/dev/null 2>&1)
 }
 # Mutation that turns it red: drop the read-back's refusal in rebalance_off, and the group is scaled up with it on.
-gpu_up_run True
+gpu_up_run True release SPOT gpu
 if grep -q 'reads back CapacityRebalance=True after it was turned off' "$d/ex/bad" 2>/dev/null &&
   ! grep -q 'update-nodegroup-config\|^ttl_arm\|^lease_set_gpu' "$d/ex/calls" && grep -qx 'rc=1' "$d/ex/calls" &&
   grep -qx 'eks-gpu-stub-asg CapacityRebalance=True' "$d/ex/capacity-rebalance.txt"; then
@@ -768,26 +818,53 @@ else
   bad "with CapacityRebalance=True read back: bad=[$(cat "$d/ex/bad" 2>&1)] calls=[$(grep -o 'update-nodegroup-config\|^ttl_arm\|rc=[0-9]*' "$d/ex/calls" | paste -sd' ')]"
 fi
 # Mutation that turns it red: move the opt-out after the scale-up, or drop it.
-gpu_up_run False
+gpu_up_run False release SPOT gpu
 off="$(grep -n -- 'autoscaling update-auto-scaling-group --auto-scaling-group-name eks-gpu-stub-asg --no-capacity-rebalance' "$d/ex/calls" | head -1 | cut -d: -f1)"
 read_at="$(grep -n -- 'autoscaling describe-auto-scaling-groups' "$d/ex/calls" | head -1 | cut -d: -f1)"
 up="$(grep -n -- 'eks update-nodegroup-config --cluster-name stub --nodegroup-name gpu' "$d/ex/calls" | head -1 | cut -d: -f1)"
 if [[ -n "$off" && -n "$read_at" && -n "$up" ]] && ((off < read_at && read_at < up)) &&
   grep -qx 'eks-gpu-stub-asg CapacityRebalance=False' "$d/ex/capacity-rebalance.txt" &&
   grep -qx 'after-scale-up eks-gpu-stub-asg CapacityRebalance=False' "$d/ex/capacity-rebalance.txt"; then
-  ok "Capacity Rebalance is turned off and read back (calls $off, $read_at) before the scale-up (call $up), and recorded before and after it"
+  ok "release on Spot: Capacity Rebalance is turned off and read back (calls $off, $read_at) before the scale-up (call $up), and recorded before and after it"
 else
-  bad "the opt-out's order: off=${off:-never} read=${read_at:-never} scale-up=${up:-never}; evidence: $(paste -sd';' "$d/ex/capacity-rebalance.txt" 2>&1)"
+  bad "release on Spot, the opt-out's order: off=${off:-never} read=${read_at:-never} scale-up=${up:-never}; evidence: $(paste -sd';' "$d/ex/capacity-rebalance.txt" 2>&1)"
 fi
-# The GPU case buys from prefix_run, whose gates need a cluster to run, so its order is read from the function's text.
-# Mutation that turns it red: drop the GPU case's opt-out, or move it after its scale-up.
-pr="$(awk '/^prefix_run\(\)/,/^}/' "$repo/hack/eks-gitops-session.sh")"
-off="$(grep -n 'rebalance_off "\$CLUSTER" "\$TRAIN_GROUP"' <<<"$pr" | head -1 | cut -d: -f1)"
-up="$(grep -n 'aws eks update-nodegroup-config --cluster-name "\$CLUSTER" --nodegroup-name "\$TRAIN_GROUP"' <<<"$pr" | head -1 | cut -d: -f1)"
-if [[ -n "$off" && -n "$up" ]] && ((off < up)); then
-  ok "the GPU case turns Capacity Rebalance off (line $off of prefix_run) before its scale-up (line $up)"
+# AWS documents Capacity Rebalance as what lets a managed node group drain a Spot node, so no other purchase touches it.
+# Mutation that turns these red: run the opt-out for every study again.
+for c in "holdcap||gpu_single" "||gpu_single" "release|ON_DEMAND|gpu"; do
+  IFS='|' read -r st cap ng <<<"$c"
+  gpu_up_run True "$st" "$cap" "$ng"
+  if ! grep -q 'autoscaling' "$d/ex/calls" && [[ ! -e "$d/ex/capacity-rebalance.txt" ]] &&
+    grep -q "eks update-nodegroup-config --cluster-name stub --nodegroup-name $ng" "$d/ex/calls"; then
+    ok "STUDY=${st:-none} ${cap:-}: no Auto Scaling group is touched, and the scale-up goes ahead"
+  else
+    bad "STUDY=${st:-none} ${cap:-}: autoscaling calls [$(grep -c autoscaling "$d/ex/calls")], bad=[$(cat "$d/ex/bad" 2>&1)]"
+  fi
+done
+# An On-Demand card is priced from the list price, and the evidence never shows a Spot price for it.
+# Mutation that turns it red: let the release on On-Demand read the Spot price as before.
+gpu_up_run True release ON_DEMAND gpu
+if grep -q '^purchase: g5.xlarge On-Demand in ap-northeast-2 at \$1.2370000000 an hour, ceiling \$1.40$' "$d/ex/on-demand-price.txt" 2>/dev/null &&
+  [[ ! -e "$d/ex/spot-price.txt" ]] && ! grep -q 'describe-spot-price-history' "$d/ex/calls" &&
+  grep -q "service-quotas get-service-quota --region ap-northeast-2 --service-code ec2 --quota-code L-DB2E81BA" "$d/ex/calls"; then
+  ok "release on On-Demand: priced from the list price with the On-Demand quota, recorded in on-demand-price.txt, no spot-price.txt"
 else
-  bad "the GPU case's opt-out: off=${off:-never} scale-up=${up:-never}"
+  bad "release on On-Demand: on-demand-price=[$(cat "$d/ex/on-demand-price.txt" 2>&1)] spot-price.txt=$([[ -e "$d/ex/spot-price.txt" ]] && echo present || echo absent) bad=[$(cat "$d/ex/bad" 2>&1)]"
+fi
+# A list price above the ceiling at the purchase buys nothing.
+GPU_UP_OD_PRICE=1.5000000000 gpu_up_run True release ON_DEMAND gpu
+if grep -q 'above the ceiling of \$1.40; nothing is bought' "$d/ex/bad" 2>/dev/null &&
+  ! grep -q 'update-nodegroup-config\|^ttl_arm' "$d/ex/calls"; then
+  ok "release on On-Demand: a list price above \$1.40 at the purchase refuses before any deadline or scale-up"
+else
+  bad "release on On-Demand above the ceiling: bad=[$(cat "$d/ex/bad" 2>&1)]"
+fi
+# The GPU case buys from prefix_run, which keeps the setting EKS gave its group.
+# Mutation that turns it red: put the GPU case's opt-out back.
+if ! awk '/^prefix_run\(\)/,/^}/' "$repo/hack/eks-gitops-session.sh" | grep -q 'rebalance_'; then
+  ok "the GPU case does not touch Capacity Rebalance"
+else
+  bad "prefix_run still calls a rebalance function"
 fi
 
 # Every call the session makes to the node gates passes the GPUs per node they require.

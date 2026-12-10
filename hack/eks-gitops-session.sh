@@ -201,6 +201,10 @@ esac
 # How many cards the serving path buys in $NODEGROUP; only the two-card release gate raises it.
 SERVE_CARDS=1
 RELEASE_CARDS="${RELEASE_CARDS:-}"
+# How the release gate's cards are bought, SPOT or ON_DEMAND; read only with STUDY=release, which defaults it to SPOT.
+RELEASE_CAPACITY="${RELEASE_CAPACITY:-}"
+# The On-Demand ceiling per card, an hour: g5.xlarge listed at $1.237 in ap-northeast-2 on 2026-12-10.
+RELEASE_OD_MAX_PRICE=1.40
 WAIT_GPU_NODE="${WAIT_GPU_NODE:-900}"
 WAIT_GPU_PLUGIN="${WAIT_GPU_PLUGIN:-600}"
 WAIT_GPU_GONE="${WAIT_GPU_GONE:-600}"
@@ -293,6 +297,17 @@ case "$STUDY" in
       *) die "STUDY=release: RELEASE_CARDS must be 1 or 2, not '$RELEASE_CARDS'" ;;
     esac
     export RELEASE_CARDS
+    # Spot is what the registration first chose; On-Demand is its amendment before attempt 3, which lost no card to the
+    # market (hack/eks-serve/release-study/README.md).
+    # gpu_single is Spot in the cluster root with no variable to change it, so On-Demand cards always come from the
+    # `gpu` group, which terraform then sizes for the card count and buys On-Demand.
+    RELEASE_CAPACITY="${RELEASE_CAPACITY:-SPOT}"
+    case "$RELEASE_CAPACITY" in
+      SPOT) ;;
+      ON_DEMAND) NODEGROUP=gpu ;;
+      *) die "STUDY=release: RELEASE_CAPACITY must be SPOT or ON_DEMAND, not '$RELEASE_CAPACITY'" ;;
+    esac
+    export RELEASE_CAPACITY
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
@@ -300,6 +315,33 @@ case "$STUDY" in
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
+# A purchase type the session would ignore must not read as an On-Demand run either.
+[[ "$STUDY" == release || -z "$RELEASE_CAPACITY" ]] ||
+  die "RELEASE_CAPACITY is read only with STUDY=release, not STUDY=${STUDY:-none}"
+
+# release_on_demand_gates WHEN: the On-Demand list price of the release card against its ceiling, and the On-Demand G and
+# VT quota's room for every card, each appended to the session's evidence under WHEN; prints one line, or why it refused.
+# The Spot price the serving path reads is not what an On-Demand card costs, so it is neither read nor written here.
+release_on_demand_gates() {
+  local when="$1" price quota vcpu
+  price="$(train_price_gate "$REGION" "$SERVE_INSTANCE_TYPE" "$RELEASE_OD_MAX_PRICE")" || {
+    printf '%s: refused: %s\n' "$when" "$price" >>"$EXDIR/on-demand-price.txt"
+    echo "$price"
+    return 1
+  }
+  printf '%s: %s\n' "$when" "$price" >>"$EXDIR/on-demand-price.txt"
+  vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
+    --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
+  [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || {
+    echo "could not read $SERVE_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"
+    return 1
+  }
+  quota="$(train_quota_gate "$REGION" $((vcpu * SERVE_CARDS)))" || {
+    echo "$quota"
+    return 1
+  }
+  echo "$price; $quota"
+}
 # Exported after the study chose its group, so the runbook's S2 compares the engine's node against the group bought.
 export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 if [[ "$SERVE" == yes ]]; then
@@ -317,6 +359,14 @@ if [[ "$SERVE" == yes ]]; then
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
     log "$why"
     CREDENTIAL_PIN=yes
+  fi
+  # An On-Demand card dearer than its ceiling, or one the quota has no room for, is refused before the cluster bills;
+  # gpu_up reads both again at the purchase.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    # shellcheck source=hack/lib/train-session.sh
+    . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
+    why="$(release_on_demand_gates before-build)" || die "STUDY=release RELEASE_CAPACITY=ON_DEMAND: $why"
+    log "STUDY=release RELEASE_CAPACITY=ON_DEMAND: $why"
   fi
 fi
 
@@ -373,8 +423,9 @@ fi
 # Two cards come from the `gpu` group, which must then be sized for two, of the priced type, and on Spot, as the price
 # gate assumed: the group's own default is On-Demand.
 if [[ "$STUDY" == release ]]; then
-  if [[ "$RELEASE_CARDS" == 2 ]]; then
-    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT"
+  # On-Demand takes the `gpu` group for one card too, since gpu_single has no purchase-type variable.
+  if [[ "$RELEASE_CARDS" == 2 || "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=$SERVE_CARDS -var=gpu_capacity_type=$RELEASE_CAPACITY"
   else
     TF_TRAIN_VARS="-var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
   fi
@@ -992,7 +1043,7 @@ release_step() {
   fi
   log "release gate: $1 ($runner)"
   if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 RELEASE_CARDS="$RELEASE_CARDS" \
-    REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
+    RELEASE_CAPACITY="$RELEASE_CAPACITY" REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
     ok "release gate $1: $(head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo "finished, no verdict yet")"
     return 0
   fi
@@ -1020,7 +1071,16 @@ gpu_up() {
 
   # The price is read at purchase, because the figures in the repository disagree with each other; a session
   # that cannot say what it paid does not buy.
-  if ! aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
+  # An On-Demand release card is priced from the list price into on-demand-price.txt, and no spot-price.txt is written,
+  # so the evidence never shows a Spot price for a card that was not bought on Spot.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    local od
+    od="$(release_on_demand_gates purchase)" || {
+      bad "$od; nothing is bought"
+      return 1
+    }
+    ok "$od"
+  elif ! aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
     --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output text >"$EXDIR/spot-price.txt" 2>&1 ||
     [[ ! -s "$EXDIR/spot-price.txt" ]]; then
@@ -1029,7 +1089,7 @@ gpu_up() {
   fi
   # A study holds the card for hours, so its price is a gate, not a record. Every zone is judged, because the
   # node group chooses the zone and this script does not.
-  if [[ -n "$STUDY" ]]; then
+  if [[ -n "$STUDY" && "$RELEASE_CAPACITY" != ON_DEMAND ]]; then
     local dear
     dear="$(awk -v max="$MAX_SPOT_PRICE" 'NF == 2 && $2 + 0 > max + 0 {printf "%s %s; ", $1, $2}' "$EXDIR/spot-price.txt")"
     if [[ -n "$dear" ]]; then
@@ -1048,19 +1108,19 @@ gpu_up() {
     bad "the watchdog fires in ${left_min} min, leaving the card ${gpu_min} min against the ${SERVE_BUDGET}s its steps may take; raise TTL_MINUTES"
     return 1
   fi
-  # The groups this path is set up to buy from are on Spot: gpu_single always, and gpu when the release gate asks for two.
-  # An engine replaced mid-cell by Capacity Rebalance is a fault the session would have injected on itself
-  # (hack/lib/capacity-rebalance.sh).
-  # On an On-Demand group named by hand the opt-out changes nothing, so it is not made conditional on the purchase type.
+  # Only the release gate on Spot opts out of Capacity Rebalance, for the reason and with the cost
+  # hack/lib/capacity-rebalance.sh states; every other purchase keeps the setting EKS gave its group.
   # It goes before the deadlines, so a refusal leaves nothing armed and buys nothing.
-  # shellcheck source=hack/lib/capacity-rebalance.sh
-  . hack/lib/capacity-rebalance.sh
-  local why
-  why="$(rebalance_off "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")" || {
-    bad "$why; no card is bought while the group may replace it on a rebalance recommendation"
-    return 1
-  }
-  ok "$why"
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+    # shellcheck source=hack/lib/capacity-rebalance.sh
+    . hack/lib/capacity-rebalance.sh
+    local why
+    why="$(rebalance_off "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")" || {
+      bad "$why; no card is bought while the group may replace it on a rebalance recommendation"
+      return 1
+    }
+    ok "$why"
+  fi
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
@@ -1093,9 +1153,11 @@ gpu_up() {
     return 1
   }
   # Recorded, not judged: the cards are bought by now, and a value that came back on is for the evidence to show.
-  log "$(rebalance_read "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")"
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+    log "$(rebalance_read "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")"
+  fi
 
-  # Accepted is not arrived: a Spot refusal leaves the request standing with no node.
+  # Accepted is not arrived: a Spot refusal, or On-Demand capacity the zone lacks, leaves the request standing with no node.
   # Ready nodes, not the names listed, since a replaced Spot node can linger NotReady.
   # Every card asked for, since a surge with one card has nowhere to start the new engine.
   local deadline=$((SECONDS + WAIT_GPU_NODE)) nodes="" node
@@ -1106,7 +1168,7 @@ gpu_up() {
     sleep 15
   done
   (($(grep -c . <<<"$nodes") == SERVE_CARDS)) ||
-    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (Spot capacity, or the bootstrap)"; return 1; }
+    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (capacity, or the bootstrap)"; return 1; }
   # The instances this session bought, by their own IDs, so the scale-down can follow each to terminated.
   # printf, not the pipeline's own output: jsonpath ends without a newline, and the next ID appended to the file
   # would be glued onto this one.
@@ -1648,17 +1710,6 @@ print(f"the collector requests {need}m: {report}")
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${PREFIX_GPU_BUDGET}s the study may take; raise TTL_MINUTES"
     return 1
   fi
-  # The GPU case buys its two cards on Spot, so it opts out of Capacity Rebalance as the serving path does
-  # (hack/lib/capacity-rebalance.sh); the routing study's group is On-Demand, where rebalancing never acts.
-  if [[ "$STUDY" == gpucase ]]; then
-    # shellcheck source=hack/lib/capacity-rebalance.sh
-    . hack/lib/capacity-rebalance.sh
-    why="$(rebalance_off "$CLUSTER" "$TRAIN_GROUP" "$EXDIR/capacity-rebalance.txt")" || {
-      bad "$why; no node is bought while the group may replace it on a rebalance recommendation"
-      return 1
-    }
-    ok "$why"
-  fi
   # The GPU case's cap is $25 in all, so its cards stop at their budget plus five minutes rather than at the watchdog.
   if [[ "$STUDY" == gpucase ]]; then
     gpu_min=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
@@ -1692,8 +1743,6 @@ print(f"the collector requests {need}m: {report}")
     bad "could not scale $TRAIN_GROUP up"
     return 1
   }
-  # Recorded, not judged, as on the serving path.
-  [[ "$STUDY" != gpucase ]] || log "$(rebalance_read "$CLUSTER" "$TRAIN_GROUP" "$EXDIR/capacity-rebalance.txt")"
   # One card per node, on either type the case allows; the gate requires the count, so a node advertising none is refused rather than qualified.
   ids="$(train_qualify_nodes "$CLUSTER" "$TRAIN_GROUP" "$PREFIX_NODES" $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN)) 1)" || {
     bad "P3: $ids"
