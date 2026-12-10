@@ -20,7 +20,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 )
 
 // OpenForRead opens an existing usage ledger without writing to it.
@@ -36,9 +38,11 @@ func OpenForRead(path string) (*Store, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("usage ledger %s is not a regular file", path)
 	}
-	// mode=ro and not immutable: immutable would skip the write-ahead log, and with it rows committed but not yet
-	// checkpointed into the main file.
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	dsn, err := readOnlyDSN(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open usage ledger %s read-only: %w", path, err)
 	}
@@ -49,6 +53,35 @@ func OpenForRead(path string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// readOnlyDSN builds the SQLite URI for path.
+//
+// The path is escaped as a URI path, because SQLite reads the name as a URI: an unescaped "?" would start the query
+// early and open another file, "#" would drop every option after it, mode=ro included, and "%" would be decoded.
+//
+// A file with no -wal beside it is opened immutable.
+// No writer has it open, since a connection in WAL mode keeps the -wal file while it is open, so nothing is waiting
+// uncheckpointed, and immutable is what keeps SQLite from creating -wal and -shm beside a closed WAL-mode file, which
+// it does even in mode=ro and which fails on a read-only mount.
+// A file with a -wal is read in plain mode=ro, so the rows in the log are seen; that needs a writable directory for
+// the -shm, as any reader of a live WAL database does.
+// A writer that opens the file after the check, while this read runs, is not supported: an immutable reader assumes
+// the file does not change, so copy or quiesce a ledger before reading it this way.
+func readOnlyDSN(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("usage ledger %s: %w", path, err)
+	}
+	q := url.Values{}
+	q.Set("mode", "ro")
+	q.Add("_pragma", "busy_timeout(5000)")
+	if _, err := os.Lstat(abs + "-wal"); errors.Is(err, os.ErrNotExist) {
+		q.Set("immutable", "1")
+	} else if err != nil {
+		return "", fmt.Errorf("usage ledger %s write-ahead log: %w", path, err)
+	}
+	return (&url.URL{Scheme: "file", Path: abs, RawQuery: q.Encode()}).String(), nil
 }
 
 // checkReadable refuses a file that is not a usage ledger at this binary's schema version, and reads its identity.

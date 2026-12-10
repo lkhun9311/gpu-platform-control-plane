@@ -45,11 +45,26 @@ func TestOpenForReadRefusesWhatIsNotALedgerAndLeavesItAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
+	// A closed WAL-mode file is the case where even a read-only open leaves -wal and -shm behind.
+	walMode := filepath.Join(dir, "wal.db")
+	db, err = sql.Open("sqlite", "file:"+walMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{`PRAGMA journal_mode=WAL`, `CREATE TABLE notes (body TEXT)`} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	if _, err := os.Stat(walMode + "-wal"); err == nil {
+		t.Fatal("the WAL-mode fixture was not closed cleanly")
+	}
 	text := filepath.Join(dir, "text.db")
 	if err := os.WriteFile(text, []byte("not a database\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{empty, other, text, dir} {
+	for _, path := range []string{empty, other, walMode, text, dir} {
 		before, _ := os.ReadFile(path)
 		if s, err := OpenForRead(path); err == nil {
 			_ = s.Close()

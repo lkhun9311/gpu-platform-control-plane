@@ -104,10 +104,15 @@ func ParseCounters(r io.Reader) (CounterSnapshot, error) {
 	}
 	snap.Lost = lostVals[joinKey()]
 	if f, ok := families[SeriesProcessStart]; ok {
-		if f.GetType() != dto.MetricType_GAUGE || len(f.GetMetric()) != 1 {
-			return snap, fmt.Errorf("%s is not one gauge", SeriesProcessStart)
+		// Two scrapes that agree on a value that is no time, such as +Inf, would otherwise read as one process.
+		if f.GetType() != dto.MetricType_GAUGE || len(f.GetMetric()) != 1 || len(f.GetMetric()[0].GetLabel()) != 0 {
+			return snap, fmt.Errorf("%s is not one unlabelled gauge", SeriesProcessStart)
 		}
-		snap.ProcessStart, snap.HasProcessStart = f.GetMetric()[0].GetGauge().GetValue(), true
+		v := f.GetMetric()[0].GetGauge().GetValue()
+		if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return snap, fmt.Errorf("%s is %v, which is not a start time", SeriesProcessStart, v)
+		}
+		snap.ProcessStart, snap.HasProcessStart = v, true
 	}
 	for name, dst := range map[string]struct {
 		m      map[string]float64
@@ -209,8 +214,23 @@ func (s CounterSnapshot) Since(base CounterSnapshot) (CounterSnapshot, error) {
 	return out, nil
 }
 
-// findingDuplicate is the kind of a finding about an entry id rather than a series.
-const findingDuplicate = "duplicate_entry_id"
+// The kinds of finding whose key is not a series' label values.
+const (
+	findingDuplicate = "duplicate_entry_id"
+	findingLost      = "lost_records"
+)
+
+// textKey renders a series key for the text report: its label values, each escaped as the invoice's cells are.
+func textKey(k string) string {
+	var v []string
+	if err := json.Unmarshal([]byte(k), &v); err != nil {
+		return cell(k)
+	}
+	for i := range v {
+		v[i] = cell(v[i])
+	}
+	return "{" + strings.Join(v, ", ") + "}"
+}
 
 // ReconcileOptions selects the rows and series compared.
 type ReconcileOptions struct {
@@ -334,7 +354,7 @@ func Reconcile(in Ledgers, counters CounterSnapshot, opt ReconcileOptions) (Reco
 		}
 	}
 	if counters.Lost != 0 {
-		rec.Findings = append(rec.Findings, Finding{Kind: "lost_records", Key: SeriesLost, Ledger: "0",
+		rec.Findings = append(rec.Findings, Finding{Kind: findingLost, Key: SeriesLost, Ledger: "0",
 			Counters: strconv.FormatFloat(counters.Lost, 'f', -1, 64),
 			Detail:   "the gateway could not write these records, so the ledger and the counters both lack them"})
 	}
@@ -397,10 +417,10 @@ func (r Reconciliation) Text() []byte {
 	fmt.Fprintf(&buf, "%s  ledger %s, %d rows compared, %d findings\n", verdict, cell(r.LedgerID), r.Rows,
 		len(r.Findings))
 	for _, f := range r.Findings {
-		// A series key is already JSON-quoted, and an entry id is not, so only the latter needs escaping for a terminal.
-		key := f.Key
-		if f.Kind == findingDuplicate {
-			key = cell(key)
+		// JSON quoting leaves format characters such as U+202E as they are, so every value is escaped for a terminal.
+		key := cell(f.Key)
+		if f.Kind != findingDuplicate && f.Kind != findingLost {
+			key = textKey(f.Key)
 		}
 		fmt.Fprintf(&buf, "  %s %s: ledger %s, counters %s: %s\n", f.Kind, key, f.Ledger, f.Counters, f.Detail)
 	}

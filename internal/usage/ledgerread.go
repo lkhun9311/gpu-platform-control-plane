@@ -152,14 +152,17 @@ func ReadExport(r io.Reader) (Ledgers, error) {
 	return out, nil
 }
 
+// pageFields are the JSON names of an export page's fields.
+var pageFields = jsonFieldNames(reflect.TypeFor[ExportPage]())
+
 // decodePage decodes one page after checking that every field is present.
 func decodePage(raw json.RawMessage) (ExportPage, error) {
 	var page ExportPage
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	fields, err := members(raw, pageFields)
+	if err != nil {
 		return page, err
 	}
-	if err := requireFields(fields, []string{"ledgerId", "maxSeq", "records"}, nil); err != nil {
+	if err := requireFields(fields, pageFields, nil); err != nil {
 		return page, err
 	}
 	var recs []json.RawMessage
@@ -167,8 +170,8 @@ func decodePage(raw json.RawMessage) (ExportPage, error) {
 		return page, fmt.Errorf("records: %w", err)
 	}
 	for i, rec := range recs {
-		var rf map[string]json.RawMessage
-		if err := json.Unmarshal(rec, &rf); err != nil {
+		rf, err := members(rec, recordFields)
+		if err != nil {
 			return page, fmt.Errorf("record %d: %w", i, err)
 		}
 		if err := requireFields(rf, recordFields, nullableRecordFields); err != nil {
@@ -184,6 +187,40 @@ func decodePage(raw json.RawMessage) (ExportPage, error) {
 		return page, errors.New("an empty ledgerId, so its rows cannot be told from another file's")
 	}
 	return page, nil
+}
+
+// members returns the members of a JSON object, refusing a name that is not one of names exactly, or one given twice.
+// The struct decode that follows matches names without regard to case and keeps the last of two, so a "Records": []
+// after a checked "records" would empty the page, and only names checked here may reach it.
+func members(raw json.RawMessage, names []string) (map[string]json.RawMessage, error) {
+	allowed := make(map[string]bool, len(names))
+	for _, n := range names {
+		allowed[n] = true
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := tok.(string)
+		if !allowed[name] {
+			return nil, fmt.Errorf("field %q is not one the export writes", name)
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("field %s appears twice", name)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
 }
 
 func requireFields(fields map[string]json.RawMessage, names []string, nullable map[string]bool) error {
@@ -234,12 +271,13 @@ func identityProblem(r ExportedRecord) string {
 	if r.EntryID == "" {
 		return "no entry id"
 	}
-	// The schema counts the tenant in characters and the request id and model in bytes.
-	if n := utf8.RuneCountInString(r.Tenant); n < 1 || n > MaxIDBytes {
-		return fmt.Sprintf("a tenant of %d characters, outside 1 to %d", n, MaxIDBytes)
+	// The schema counts the tenant in characters, as SQLite's length() does, which stops at the first NUL.
+	if n := sqliteTextLength(r.Tenant); n < 1 || n > MaxIDBytes {
+		return fmt.Sprintf("a tenant of %d characters as SQLite counts them, outside 1 to %d", n, MaxIDBytes)
 	}
-	if len(r.RequestID) > MaxIDBytes || len(r.Model) > MaxIDBytes {
-		return fmt.Sprintf("a request id or model longer than %d bytes", MaxIDBytes)
+	// The schema counts the request id and model in stored bytes, which the export may have widened.
+	if storedBytesAtLeast(r.RequestID) > MaxIDBytes || storedBytesAtLeast(r.Model) > MaxIDBytes {
+		return fmt.Sprintf("a request id or model that cannot have been %d bytes or fewer when stored", MaxIDBytes)
 	}
 	if r.Status < 100 || r.Status > 599 {
 		return fmt.Sprintf("status %d is not an HTTP status", r.Status)
@@ -291,6 +329,23 @@ func meteringProblem(r ExportedRecord) string {
 		return "a refused request that was served tokens or priced"
 	}
 	return ""
+}
+
+// sqliteTextLength is SQLite's length() of a TEXT value: its characters up to the first NUL.
+func sqliteTextLength(s string) int {
+	if i := strings.IndexByte(s, 0); i >= 0 {
+		s = s[:i]
+	}
+	return utf8.RuneCountInString(s)
+}
+
+// storedBytesAtLeast is the fewest bytes s can have had in the ledger.
+// The gateway stores a request id's bytes as they came, which need not be UTF-8, and the export's JSON encoder turns
+// each invalid byte into U+FFFD, three bytes.
+// So each U+FFFD in an exported value may stand for one stored byte, and only a value too long even then was too long
+// for the schema; a value read from the file itself holds its invalid bytes as they are and no U+FFFD for them.
+func storedBytesAtLeast(s string) int {
+	return len(s) - 2*strings.Count(s, string(utf8.RuneError))
 }
 
 // timeProblem parses the record's times and returns its end, or why they are refused.
