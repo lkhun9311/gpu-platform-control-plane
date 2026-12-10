@@ -347,3 +347,36 @@ About $0.6 in all.
 Fixed in f8afb35c: `run.sh prepare` now creates every release with a server-side dry run against the cluster before the session buys a card, so a CRD that does not know a field refuses the run while only the cluster is billing.
 The two-card kind rehearsal from that commit scored `pass` under `--expect rehearsal --cards 2` on 2026-12-09.
 The next attempt waits until `engine.rollout` is in the operator and CRD that `main` deploys.
+
+### Attempt 2, 2026-12-10: every candidate judged as registered, verdict incomplete
+
+Evidence: [`runs/20261210T053816Z-cards2-incomplete/`](runs/20261210T053816Z-cards2-incomplete/), with the account, the four instance ids, the four GPU node names (`node-a` to `node-d`), the VPC id and the home path replaced.
+It ran from `main` at `001e2d0f`, whose CRD and operator know `engine.rollout`.
+The server-side dry run accepted all four releases at 05:54:47Z, and the `gpu` group was scaled to two cards at 05:55:07Z.
+
+| Release | Judged | Restore |
+|---|---|---|
+| healthy | pass | pass |
+| ttft-regression | `ttft`, smoke TTFT about 2.69 s against about 1.13 s | pass |
+| never-ready | `never-ready` | pass |
+
+`check_release.py` scored the run `incomplete` (`release-study/verdict.txt`), for two reasons, and no PASS is claimed.
+
+- The GPU nodes at the end differ from those at the start.
+  The card in 2a was reclaimed by Spot at 06:18:45Z (`Server.SpotInstanceTermination`); its replacement had launched at 06:18:22Z.
+  The card in 2d was terminated at 06:39:03Z as `User initiated`, after a replacement had launched at 06:36:42Z, which is how the managed node group's Capacity Rebalance replaces a Spot node; that cause is inferred, not read from AWS.
+- 461 of the 2,645 probes taken during the releases failed with HTTP 502, all in one window from 06:38:32Z to 06:46:12Z inside the never-ready release (`release-study/probe.jsonl`).
+  The serving engine was on the 2d node just before that release (`ttft-regression/restore/evidence.json`, `engineNodes`), and serving came back when it started again on a new node.
+  Before the window, the never-ready engine had started beside the serving one and the serving one kept answering, as `Surge` should.
+
+The session's own destroy failed at 06:57:30Z: terraform could not refresh the SSO token, while the CLI's re-issued role credential that the pre-flight had measured was still valid.
+The cards had already been scaled to 0 at 06:49:19Z.
+The same destroys, run by hand on the exported credential, finished at 07:10:32Z with 97 resources destroyed, and no cluster, instance, NAT gateway, VPC, address, volume or load balancer of the session was left.
+
+Cost, estimated and not billed: four cards for 114.7 minutes in all at most $0.6234 an hour, about $1.19; the cluster from 05:38Z to 07:10:32Z, 1.54 h × $0.364, about $0.56; NAT not measured.
+About $1.75 in all.
+
+Fixed in d93dcf7c, before the next attempt:
+- The session exports the credential its pre-flight measured and removes the profile, so terraform and the kill switch run on that credential rather than refreshing an SSO token.
+- Before buying Spot cards, the session turns Capacity Rebalance off on the node group's Auto Scaling group and refuses to buy unless it reads back off.
+  A Spot interruption still takes a node, and would make the next attempt `incomplete` the same way.

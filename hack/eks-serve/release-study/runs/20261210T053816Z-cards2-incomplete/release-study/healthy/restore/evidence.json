@@ -1,0 +1,155 @@
+{
+  "applied": true,
+  "generation": 3,
+  "model": "qwen25-release",
+  "wait": {
+    "wantGeneration": 3,
+    "readError": false,
+    "observedGeneration": 3,
+    "phase": "Ready",
+    "renderedArgs": [
+      "Qwen/Qwen2.5-3B-Instruct",
+      "--dtype=half",
+      "--max-model-len=16384",
+      "--max-num-seqs=64",
+      "--gpu-memory-utilization=0.90",
+      "--no-enable-prefix-caching",
+      "--max-num-batched-tokens=512",
+      "--scheduling-policy=priority",
+      "--no-async-scheduling",
+      "--port=8000",
+      "--served-model-name=qwen25-release",
+      "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+    ],
+    "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "renderedStrategy": {
+      "rollingUpdate": {
+        "maxSurge": 1,
+        "maxUnavailable": 0
+      },
+      "type": "RollingUpdate"
+    },
+    "renderedNew": true,
+    "replicasConverged": true,
+    "infdStatus": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-10T06:16:53Z",
+          "message": "all replicas ready",
+          "observedGeneration": 3,
+          "reason": "MinimumReplicasAvailable",
+          "status": "True",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-10T06:17:25Z",
+          "message": "every serving Pod runs the rendered engine",
+          "observedGeneration": 3,
+          "reason": "RenderedEngineInForce",
+          "status": "True",
+          "type": "EngineInForce"
+        }
+      ],
+      "observedGeneration": 3,
+      "phase": "Ready",
+      "readyReplicas": 1
+    },
+    "deploymentStatus": {
+      "availableReplicas": 1,
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-10T06:04:54Z",
+          "lastUpdateTime": "2026-12-10T06:04:54Z",
+          "message": "Deployment has minimum availability.",
+          "reason": "MinimumReplicasAvailable",
+          "status": "True",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-10T05:57:14Z",
+          "lastUpdateTime": "2026-12-10T06:16:53Z",
+          "message": "ReplicaSet \"release-5ffd995cbc\" has successfully progressed.",
+          "reason": "NewReplicaSetAvailable",
+          "status": "True",
+          "type": "Progressing"
+        }
+      ],
+      "observedGeneration": 3,
+      "readyReplicas": 1,
+      "replicas": 1,
+      "terminatingReplicas": 0,
+      "updatedReplicas": 1
+    },
+    "ready": true,
+    "result": "ready",
+    "newPodRestarts": 0,
+    "newPodReadySeen": true,
+    "engineNodes": [
+      "node-b"
+    ]
+  },
+  "smoke": {
+    "pass": true,
+    "model": "qwen25-release",
+    "ttft_bound_ms": 1701.0,
+    "runId": "23dac76205784651b38fa6b3b9b67fc5",
+    "requested": 3,
+    "budget_s": 150.0,
+    "elapsed_s": 5.54,
+    "causes": [],
+    "requests": [
+      {
+        "status": 200,
+        "ttft_ms": 1132.7,
+        "chunks": 17,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      },
+      {
+        "status": 200,
+        "ttft_ms": 1133.4,
+        "chunks": 17,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      },
+      {
+        "status": 200,
+        "ttft_ms": 1131.2,
+        "chunks": 17,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      }
+    ],
+    "warmupRequested": 1,
+    "warmup": [
+      {
+        "status": 200,
+        "ttft_ms": 1141.8,
+        "chunks": 17,
+        "done": true,
+        "causes": [],
+        "reasons": [],
+        "models": [
+          "qwen25-release"
+        ]
+      }
+    ],
+    "maxTokens": 16,
+    "promptFile": "/scripts/prompt.txt",
+    "promptChars": 40000
+  },
+  "smokeExit": 0
+}
