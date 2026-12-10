@@ -1,0 +1,124 @@
+# Usage ledger: period invoices and a reconciliation check
+
+Date: 2026-12-10. Status: design written before the code; implemented in `internal/usage/invoice.go`, `internal/usage/reconcile.go` and `cmd/platformctl/usage.go`.
+
+The usage ledger already says what each request consumed (`internal/usage/store.go`), and `/usage` already aggregates it by hour.
+What it lacks for billing is a statement per tenant and period that a reader can check line by line, and a check that the ledger holds what the gateway counted as written.
+Both are read-only tools over a ledger file or its export; neither changes what the gateway records.
+
+## Inputs
+
+- **A ledger file** (`-ledger PATH`): the gateway's SQLite file, read page by page through `Store.After`, the same query the export serves.
+  The path must exist; a missing path is refused, because `usage.Open` would otherwise create an empty ledger and every answer would be "nothing".
+- **An export** (`-export PATH`): one or more `ExportPage` documents as `GET /usage/records` answers them, concatenated.
+  Decoding is strict: an unknown field is refused, because a renamed field would otherwise read as zero and bill nothing.
+
+Every row is checked against the rules the schema's `CHECK` constraints encode (valid outcome and accuracy, tokens only on engine records, a cost only on an engine record and only with a price source, a non-negative finite cost, `ended >= started`).
+A file the schema wrote cannot break them, but an export file can be edited, so a row that breaks one is refused with its entry id, not summed.
+
+## What an invoice line is
+
+An invoice covers one tenant and the records whose `EndedAt` is in `[from, to)`, the rule `Store.Hourly` already uses: a request belongs to the period in which its last token was served.
+A record ending exactly at `from` is in; one ending exactly at `to` is in the next period, so adjacent periods neither share nor lose a record.
+
+A line is the records with the same **(model, accuracy, price source)**.
+Grouping by accuracy and price source is what keeps a reader from mistaking one kind of number for another:
+
+| accuracy | price source | the line says |
+|---|---|---|
+| `engine_final` | set | engine-counted tokens and their cost: the billable part |
+| `engine_partial` | set | the engine's running count when the stream was cut, priced: a **lower bound** of what was served |
+| `engine_final` / `engine_partial` | empty | engine-counted tokens with **no price** (the model was not in the price table when the request was written) |
+| `estimated` | always empty | no tokens, only content events, which are not tokens; never priced |
+| `unknown` | always empty | nothing the meter could read, refused requests included; never priced |
+
+Each line carries the request count by outcome (completed, cut short, incomplete, refused, failed), the token sums, the content-event sum, and the cost.
+Two price sources for the same model and accuracy are two lines, never one blended figure: the price table changed in the period, and the reader needs to see which part was priced from which evidence.
+
+Cost is summed in integer nanodollars.
+Each record's `CostUSD` is rounded to the nearest 1e-9 USD once, and the sums are integers, so the total is the same whatever order the records arrive in, and is printed with exactly nine decimals.
+The rounding moves a line by at most 0.5e-9 USD per record; a sum that would overflow is refused.
+
+The invoice's totals give the priced cost and, beside it, the count of requests the cost does **not** cover: unpriced engine records, estimated records, unknown records.
+It also gives how many priced requests are partial, so the cost is known to be a lower bound when that count is not zero.
+Nothing is excluded silently: every record in the period is in exactly one line.
+
+What the invoice cannot cover, and says so in its notice:
+
+- records the gateway never wrote (`gpuaas_gateway_usage_records_lost_total`); the ledger does not know them;
+- records retention already pruned;
+- other gateway replicas, each of which keeps its own file; several inputs can be given, and the invoice lists the ledger ids it read.
+
+### Refusals
+
+- **A duplicate entry id** in the input refuses the invoice and names the ids.
+  A single SQLite file cannot hold one (the entry id is its primary key), so a duplicate means overlapping exports or a file edited by hand, and the reconciliation is the tool that explains it.
+- **A row that breaks a schema rule**, as above.
+- **`from` not before `to`**, or a missing tenant.
+
+An empty period is not a refusal: the invoice says zero records and has no lines.
+
+## Reconciliation rule
+
+The independent count is the gateway's own Prometheus counters, incremented by `ObserveUsageWritten` for every record the store inserted:
+
+- `gpuaas_gateway_usage_requests_total{tenant, model, outcome, accuracy}`
+- `gpuaas_gateway_usage_tokens_total{tenant, model, kind, accuracy}`
+- `gpuaas_gateway_usage_cost_usd_total{tenant, model}`
+- `gpuaas_gateway_usage_records_lost_total`
+
+They live in process memory and the rows live in the file, so they disagree when the file loses, duplicates or gains a row the process did not write.
+They are not independent of the meter: both are fed the same `Record`, so the check catches what happens between write and read, not a miscounted token.
+
+The ledger side is projected onto the counters' labels exactly as `ObserveUsageWritten` does: a refused record is counted under model `""`, tokens only when positive, cost only when positive.
+Then, per label set:
+
+- request counts must be **equal**;
+- token sums must be **equal** (both are integers, exact in a float64 counter up to 2^53);
+- cost must agree within the float rounding of the two sums, `(n + 2) * 2^-52 * (|ledger| + |counter after| + |counter before|)`, where n is the number of records summed.
+  The counter adds the same float64 costs in write order and the ledger re-adds them, so the only legitimate difference is rounding.
+  A missing or extra record cannot hide inside the bound, because it also changes the exact request count.
+- the lost counter's delta must be **zero**: a lost record is missing from both sides alike, so they agree and are both short.
+
+Any difference is a FAIL, listed with both values.
+Nothing is netted: a label set with one more on each of two outcomes is two findings, not zero.
+A duplicate entry id in the input is a FAIL of its own.
+The report says which side has more, never why, because the ledger cannot establish the cause.
+
+Which rows to compare: the counters cover what one process wrote since it started, so the rows must be the rows that process wrote.
+The selection is by seq (`-after-seq`, `-through-seq`), the order rows were written in, not by `EndedAt`, because a spooled record from before a restart is written, and counted, by the next process.
+With `-metrics-baseline` the comparison is against the counters' increase between two scrapes; a series that went down, or vanished, between them is a counter reset and is refused rather than compared.
+Rows from more than one ledger id are refused, because one process's counters describe one file.
+
+The check is only exact on a quiet gateway: a batch is committed before its counters move, so a scrape taken during traffic can see rows the counters have not caught up with.
+That reads as a FAIL, which is the right answer at that instant; repeat on a quiet gateway before calling it a defect.
+
+A scrape that lacks `gpuaas_gateway_usage_records_lost_total` is refused: every gateway registers that series, so its absence means the file is not a gateway scrape, and comparing against it would read as a ledger full of extra rows.
+
+## Exposure
+
+`platformctl usage invoice` and `platformctl usage reconcile`, beside `platformctl workload-runs`.
+platformctl already exists to read durable records from a shell, so it gains a second record type rather than the repository gaining a ninth binary.
+This repository has no Control API that serves usage (the Control API that reads the export lives elsewhere), so there is no endpoint.
+`reconcile` exits non-zero on FAIL so a script can gate on it.
+
+## What each test pins
+
+| test | failure it pins |
+|---|---|
+| empty period | an invoice with no lines still states zero records, not an error and not a blank |
+| boundary at `from` and `to` | a record at exactly `from` is in, at exactly `to` is out |
+| nil cost on an engine record | an unpriced line with tokens and no cost; the total says how many requests it leaves out |
+| estimated and unknown accuracy | their own lines, never priced, counted in the uncovered totals |
+| mixed price sources | two lines for one model and accuracy, never one summed figure |
+| partial accuracy | its own line, and the totals say the cost is a lower bound |
+| duplicate entry id | the invoice refuses; the reconciliation fails and names the id |
+| invalid row | a cost on an estimated record is refused, not summed |
+| determinism | the same records in any order give byte-identical text and JSON |
+| count mismatch | one row fewer in the ledger than the counters fails and names the label set |
+| netting | +1 on one outcome and -1 on another is two findings |
+| cost drift beyond rounding | fails; within rounding passes |
+| baseline reset | a counter lower in the later scrape is refused |
+| lost records | a non-zero lost delta fails although both sides agree |
+| not a gateway scrape | a scrape without the lost series is refused |
+| gateway contract | rows observed through `ObserveUsageWritten` and gathered from the real registry reconcile to PASS, so a renamed series or label fails a test |
