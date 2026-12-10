@@ -36,9 +36,15 @@ case "$tool $*" in
     echo "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found" >&2
     exit 254 ;;
   "aws sts get-caller-identity"*) echo "${STUB_ACCOUNT:-111111111111}" ;;
-  # The credential's expiry, minutes from now; STUB_CRED_MINUTES sets it, and the default outlives any session here.
+  # The credential and its expiry, minutes from now; STUB_CRED_MINUTES sets it, and the default outlives any session here.
+  # STUB_CRED_LATER_MINUTES, when set, is the expiry of every export after the first, as when the CLI re-issues the
+  # credential between two reads; the key ID then changes too, so what is exported can be told from what was checked.
   "aws configure export-credentials"*)
-    printf '{"Version": 1, "Expiration": "%s"}\n' "$(date -u -d "+${STUB_CRED_MINUTES:-900} minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
+    minutes="${STUB_CRED_MINUTES:-900}" key=ASIASTUBCHECKED
+    if [[ -n "${STUB_CRED_LATER_MINUTES:-}" && -e "$STUB_CALLS.cred" ]]; then minutes="$STUB_CRED_LATER_MINUTES" key=ASIASTUBREISSUED; fi
+    : >"$STUB_CALLS.cred"
+    printf '{"Version": 1, "AccessKeyId": "%s", "SecretAccessKey": "stub-secret", "SessionToken": "stub-token", "Expiration": "%s"}\n' \
+      "$key" "$(date -u -d "+$minutes minutes" +%Y-%m-%dT%H:%M:%SZ)" ;;
   # The session lease (hack/lib/session-lease.sh): an Active reaper, and a store kept in one file beside the call log.
   "aws lambda get-function"*) echo Active ;;
   "aws ssm get-parameter --region"*"--name /gpu-platform/session-reaper/last-ok"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
@@ -56,9 +62,18 @@ case "$tool $*" in
     while [[ $# -gt 0 && "$1" != --value ]]; do shift; done
     printf '%s' "$2" >"$STUB_CALLS.lease"
     echo '{"Version": 1}' ;;
+  # STUB_GH_OK answers the nightly destroy check as passed (the workflow disabled, no run pending), so a case can reach
+  # the account check, the kill switch and the cluster's init.
+  "gh api repos/"*"/destroy.yml --jq .state"*) [[ -n "${STUB_GH_OK:-}" ]] && { echo disabled_manually; exit 0; }
+    echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
+  "gh api --paginate "*) [[ -n "${STUB_GH_OK:-}" ]] && { echo 0; exit 0; }
+    echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "gh "*) echo "stub gh refuses, so a case that passes every refusal stops here" >&2; exit 1 ;;
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo "stub" ;;
-  "terraform "*) echo "terraform reached" >&2; exit 1 ;;
+  # The environment terraform was run in, one file per call, so a check can see the credential and profile it was handed.
+  "terraform "*)
+    [[ -n "${STUB_TF_ENV:-}" ]] && env >"$STUB_TF_ENV.$(wc -l <"$STUB_CALLS")"
+    echo "terraform reached" >&2; exit 1 ;;
   *) exit 0 ;;
 esac
 EOF
@@ -627,6 +642,137 @@ if [[ -n "$left" ]] || { [[ -n "$stray" ]] && ps -o stat= -g "$stray" | grep -qv
   bad "$name: a watchdog survived the test: ${left:-$(ps -o pid=,args= -g "$stray" | head -2)}"
 else
   ok "$name: the test stopped its watchdog"
+fi
+
+# --- The credential the gate checked is the one terraform and the kill switch run on ---------------------------------
+# On 2026-12-10 the release gate's credential check passed on a role credential the CLI held in its cache, and both
+# terraform destroys then failed at once: given the sso_session profile, terraform's SDK refreshed the SSO token itself
+# and never read what had been checked, and the kill switch runs the same terraform.
+# The session now exports the checked credential and drops the profile, so this case runs STUDY=release up to the
+# cluster's init and reads the environment the stub terraform and the armed watchdog were given.
+# Mutation that turns it red: remove the restart_credential_pin call, and terraform runs with AWS_PROFILE=stub and no key.
+# pinned_session NAME [VAR=VALUE...]: runs the two-card release gate with every refusal passed, up to the cluster's init;
+# prints what it said and leaves the watchdog's pid, if one was armed, in $work/NAME.watchdog.
+pinned_session() {
+  local name="$1"
+  shift
+  export STUB_CALLS="$work/$name.calls"
+  : >"$STUB_CALLS"
+  rm -f "$STUB_CALLS.cred"
+  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$STUB_CALLS" SESSION_CONFIRM=yes AWS_PROFILE=stub \
+    STUB_ACCOUNT=007635145730 STUB_GH_OK=1 STUB_TF_ENV="$work/$name.tfenv" EGRESS_CIDR=192.0.2.1/32 EXDIR="$work/$name" \
+    STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 "$@" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
+  pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned" | head -1 >"$work/$name.watchdog"
+}
+# stop_watchdogs NAME: stops every watchdog the case armed, which would otherwise fire at its TTL.
+stop_watchdogs() {
+  local p
+  for p in $(pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned"); do kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null; done
+  sleep 1
+  [[ -z "$(pgrep -f -- "KILL_PIDFILE=$work/[^/]*pinned")" ]] || bad "$1: a watchdog survived the test"
+}
+name="release pinned"
+out="$(pinned_session "$name")"
+tfenv="$(find "$work" -maxdepth 1 -name "$name.tfenv.*" | sort -V | head -1)"
+if [[ "$out" == *"FATAL: cluster init"* && -n "$tfenv" ]] && grep -qx 'AWS_ACCESS_KEY_ID=ASIASTUBCHECKED' "$tfenv" &&
+  grep -qx 'AWS_SECRET_ACCESS_KEY=stub-secret' "$tfenv" && grep -qx 'AWS_SESSION_TOKEN=stub-token' "$tfenv" &&
+  ! grep -q '^AWS_PROFILE=' "$tfenv"; then
+  ok "$name: terraform runs on the credential the gate checked, with no profile beside it"
+else
+  bad "$name: terraform's credential: $(grep -o '^AWS_[A-Z_]*=' "${tfenv:-/dev/null}" | paste -sd' ') profile=[$(grep '^AWS_PROFILE=' "${tfenv:-/dev/null}")], said: $(grep -m1 FATAL <<<"$out")"
+fi
+if grep -q "that credential is now the session's" "$work/$name/session.log" 2>/dev/null; then
+  ok "$name: the session log says the checked credential was pinned"
+else
+  bad "$name: the session log does not record the pin"
+fi
+# The watchdog inherits the session's environment when it is armed, and that is what its destroy runs with.
+wd="$(cat "$work/$name.watchdog" 2>/dev/null)"
+if [[ "$wd" =~ ^[0-9]+$ ]] && tr '\0' '\n' <"/proc/$wd/environ" | grep -qx 'AWS_ACCESS_KEY_ID=ASIASTUBCHECKED' &&
+  ! tr '\0' '\n' <"/proc/$wd/environ" | grep -q '^AWS_PROFILE=' && tr '\0' '\n' <"/proc/$wd/cmdline" | grep -q "^PROFILE=''$"; then
+  ok "$name: the watchdog was armed holding the checked credential and no profile"
+else
+  bad "$name: the watchdog ${wd:-was never armed}: $(tr '\0' '\n' <"/proc/${wd:-0}/environ" 2>&1 | grep -o '^AWS_[A-Z_]*=' | paste -sd' ')"
+fi
+stop_watchdogs "$name"
+# The credential is measured again when it is pinned, and a credential re-issued in between with too short a life is
+# refused rather than exported: what is exported is always what that second measure read.
+# Mutation that turns it red: export without measuring, and the re-issued key reaches terraform.
+name="release pinned reissued"
+out="$(pinned_session "$name" STUB_CRED_LATER_MINUTES=100)"
+if [[ "$out" == *"FATAL: the credential to pin: the credential expires in"* ]] &&
+  [[ -z "$(find "$work" -maxdepth 1 -name "$name.tfenv.*")" ]] && ! grep -q 'TTL kill switch armed' "$work/$name/session.log"; then
+  ok "$name: a credential re-issued with too short a life is refused at the pin, before the kill switch and terraform"
+else
+  bad "$name: said: $(grep -m1 FATAL <<<"$out")"
+fi
+stop_watchdogs "$name"
+
+# --- Capacity Rebalance is off before the serving path buys a card ------------------------------------------------
+# gpu_up is run as the session defines it, read from the session at run time, with aws a function answering from rules,
+# from a directory whose hack/lib holds the real capacity-rebalance.sh and a stand-in deadline library.
+# STUB_REBALANCE is what the group reads back after the opt-out.
+d="$work/gpu-up"
+mkdir -p "$d/hack/lib" "$d/ex"
+cp hack/lib/capacity-rebalance.sh "$d/hack/lib/"
+cat >"$d/hack/lib/gpu-ttl.sh" <<'EOF'
+ttl_arm() { echo "ttl_arm $*" >>"$EXDIR/calls"; TTL_SCHEDULE_NAME=stub-ttl; }
+EOF
+gpu_up_run() {
+  rm -f "$d/ex/"*
+  (cd "$d" && PATH="/usr/bin:/bin" STUB_REBALANCE="$1" bash -c 'EXDIR="$1"
+CLUSTER=stub NODEGROUP=gpu SERVE_CARDS=2 STUDY=release MAX_SPOT_PRICE=1.00 REGION=ap-northeast-2 SERVE_INSTANCE_TYPE=g5.xlarge
+KILL_AT=$(($(date +%s) + 600 * 60)) SERVE_BUDGET=100 WAIT_GPU_NODE=0 TTL_ROLE_ARN=stub LEASE_KEY=stub
+GPU_TTL_FILE="$EXDIR/gpu-ttl" SCALED_UP="" GPU_ARMED=""
+log() { :; }; ok() { :; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
+kc() { return 1; }
+ready_names() { :; }
+lease_set_gpu() { echo "lease_set_gpu $*" >>"$EXDIR/calls"; }
+ttl_role_from_state() { :; }
+aws() {
+  echo "aws $*" >>"$EXDIR/calls"
+  case "$*" in
+    "eks list-nodegroups"*) echo gpu ;;
+    "eks describe-nodegroup"*desiredSize*) echo 0 ;;
+    "eks describe-nodegroup"*autoScalingGroups*) echo eks-gpu-stub-asg ;;
+    "ec2 describe-spot-price-history"*) printf "ap-northeast-2a\t0.50\n" ;;
+    "autoscaling describe-auto-scaling-groups"*) echo "$STUB_REBALANCE" ;;
+    *) : ;;
+  esac
+}
+eval "$(awk "/^gpu_up\\(\\)/,/^}/" "$2")"
+gpu_up; echo "rc=$?" >>"$EXDIR/calls"' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" >/dev/null 2>&1)
+}
+# Mutation that turns it red: drop the read-back's refusal in rebalance_off, and the group is scaled up with it on.
+gpu_up_run True
+if grep -q 'reads back CapacityRebalance=True after it was turned off' "$d/ex/bad" 2>/dev/null &&
+  ! grep -q 'update-nodegroup-config\|^ttl_arm\|^lease_set_gpu' "$d/ex/calls" && grep -qx 'rc=1' "$d/ex/calls" &&
+  grep -qx 'eks-gpu-stub-asg CapacityRebalance=True' "$d/ex/capacity-rebalance.txt"; then
+  ok "a group that reads back CapacityRebalance=True refuses before any deadline or scale-up, and the evidence says so"
+else
+  bad "with CapacityRebalance=True read back: bad=[$(cat "$d/ex/bad" 2>&1)] calls=[$(grep -o 'update-nodegroup-config\|^ttl_arm\|rc=[0-9]*' "$d/ex/calls" | paste -sd' ')]"
+fi
+# Mutation that turns it red: move the opt-out after the scale-up, or drop it.
+gpu_up_run False
+off="$(grep -n -- 'autoscaling update-auto-scaling-group --auto-scaling-group-name eks-gpu-stub-asg --no-capacity-rebalance' "$d/ex/calls" | head -1 | cut -d: -f1)"
+read_at="$(grep -n -- 'autoscaling describe-auto-scaling-groups' "$d/ex/calls" | head -1 | cut -d: -f1)"
+up="$(grep -n -- 'eks update-nodegroup-config --cluster-name stub --nodegroup-name gpu' "$d/ex/calls" | head -1 | cut -d: -f1)"
+if [[ -n "$off" && -n "$read_at" && -n "$up" ]] && ((off < read_at && read_at < up)) &&
+  grep -qx 'eks-gpu-stub-asg CapacityRebalance=False' "$d/ex/capacity-rebalance.txt" &&
+  grep -qx 'after-scale-up eks-gpu-stub-asg CapacityRebalance=False' "$d/ex/capacity-rebalance.txt"; then
+  ok "Capacity Rebalance is turned off and read back (calls $off, $read_at) before the scale-up (call $up), and recorded before and after it"
+else
+  bad "the opt-out's order: off=${off:-never} read=${read_at:-never} scale-up=${up:-never}; evidence: $(paste -sd';' "$d/ex/capacity-rebalance.txt" 2>&1)"
+fi
+# The GPU case buys from prefix_run, whose gates need a cluster to run, so its order is read from the function's text.
+# Mutation that turns it red: drop the GPU case's opt-out, or move it after its scale-up.
+pr="$(awk '/^prefix_run\(\)/,/^}/' "$repo/hack/eks-gitops-session.sh")"
+off="$(grep -n 'rebalance_off "\$CLUSTER" "\$TRAIN_GROUP"' <<<"$pr" | head -1 | cut -d: -f1)"
+up="$(grep -n 'aws eks update-nodegroup-config --cluster-name "\$CLUSTER" --nodegroup-name "\$TRAIN_GROUP"' <<<"$pr" | head -1 | cut -d: -f1)"
+if [[ -n "$off" && -n "$up" ]] && ((off < up)); then
+  ok "the GPU case turns Capacity Rebalance off (line $off of prefix_run) before its scale-up (line $up)"
+else
+  bad "the GPU case's opt-out: off=${off:-never} scale-up=${up:-never}"
 fi
 
 # Every call the session makes to the node gates passes the GPUs per node they require.

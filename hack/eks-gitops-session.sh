@@ -212,6 +212,9 @@ SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 30
 # setup (docs/superpowers/specs/2026-10-15-holdcap-on-the-product-path-design.md); the deadline must cover them.
 STUDY="${STUDY:-}"
 MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
+# Set by every mode that checks its credential's expiry, so the account check below pins that credential into the
+# environment (restart_credential_pin) and terraform runs on the credential that was checked.
+CREDENTIAL_PIN=""
 case "$STUDY" in
   "") ;;
   # STUDY_ID picks the registered run; the repeat runs its six cells three times, so the deadline covers eighteen.
@@ -313,6 +316,7 @@ if [[ "$SERVE" == yes ]]; then
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
     log "$why"
+    CREDENTIAL_PIN=yes
   fi
 fi
 
@@ -491,6 +495,7 @@ case "$TRAIN" in
     # KILL_DESTROY_MINUTES, a bound the watchdog itself enforces.
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "$why"
     log "$why"
+    CREDENTIAL_PIN=yes
     why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
     log "$why"
     # Read before anything is built, and again at T4 and T5 before the nodes are bought: a cluster built for a session
@@ -537,6 +542,7 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     . hack/lib/restart-session.sh
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=gpucase: $why"
     log "$why"
+    CREDENTIAL_PIN=yes
     TRITON_CHECK_FILE="${TRITON_CHECK_FILE:-hack/prefix-route/2026-12-04-gpu-case/triton-frontend-runtime.txt}"
     # The pin is the one the paid phase runs, and the check script must test that same image.
     triton_pin="$(grep -o '^TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton.sh 2>/dev/null | head -1 || true)"
@@ -648,6 +654,7 @@ if [[ "$STUDY" == e2e ]]; then
   . hack/lib/restart-session.sh
   why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=e2e: $why"
   log "$why"
+  CREDENTIAL_PIN=yes
   command -v docker >/dev/null 2>&1 || die "STUDY=e2e needs docker to build the harness's images"
   dirty="$(git status --porcelain -- . ':!hack/e2e-kind/runs' 2>&1)" || die "STUDY=e2e could not read the tree: ${dirty:0:200}"
   [[ -z "$dirty" ]] || die "STUDY=e2e: the working tree has uncommitted changes, and the harness runs only a commit"
@@ -707,6 +714,14 @@ fi
 for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
   [[ -z "${!v:-}" ]] || die "$v is set in the environment, and environment credentials take precedence over AWS_PROFILE=$AWS_PROFILE; unset it"
 done
+# The checked credential becomes the environment's here, after the refusal above has shown the environment held none of
+# its own, and before the account is read, so the account checked is the pinned credential's.
+# Everything after this line, the kill switch's destroy included, runs on it; restart_credential_pin says why.
+# The expiry is measured again on the credential exported, since minutes may have passed since the first check.
+if [[ -n "$CREDENTIAL_PIN" ]]; then
+  restart_credential_pin $((TTL_MINUTES + KILL_DESTROY_MINUTES)) || die "the credential to pin: $RESTART_CREDENTIAL_WHY"
+  log "$RESTART_CREDENTIAL_WHY"
+fi
 LAB_ACCOUNT=007635145730
 caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1)" ||
   die "could not read the caller's account: $caller_account"
@@ -771,7 +786,7 @@ rm -f "$KILL_PIDFILE" && [[ ! -e "$KILL_PIDFILE" ]] || die "could not remove the
 # Under systemd-run the watchdog gets a scope of its own, or the unit's stop would kill it with the session.
 mapfile -t KILL_SCOPE < <(killswitch_scope "$(basename "$EXDIR")")
 "${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
-  $((KILL_DESTROY_MINUTES * 60)) "$AWS_PROFILE" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
+  $((KILL_DESTROY_MINUTES * 60)) "${AWS_PROFILE:-}" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
   "$(lease_name "$LEASE_KEY")")" >/dev/null 2>&1 &
 # The watchdog reports its own pid, because `$!` here is the setsid process and not the watchdog.
 #
@@ -1025,6 +1040,19 @@ gpu_up() {
     bad "the watchdog fires in ${left_min} min, leaving the card ${gpu_min} min against the ${SERVE_BUDGET}s its steps may take; raise TTL_MINUTES"
     return 1
   fi
+  # The groups this path is set up to buy from are on Spot: gpu_single always, and gpu when the release gate asks for two.
+  # An engine replaced mid-cell by Capacity Rebalance is a fault the session would have injected on itself
+  # (hack/lib/capacity-rebalance.sh).
+  # On an On-Demand group named by hand the opt-out changes nothing, so it is not made conditional on the purchase type.
+  # It goes before the deadlines, so a refusal leaves nothing armed and buys nothing.
+  # shellcheck source=hack/lib/capacity-rebalance.sh
+  . hack/lib/capacity-rebalance.sh
+  local why
+  why="$(rebalance_off "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")" || {
+    bad "$why; no card is bought while the group may replace it on a rebalance recommendation"
+    return 1
+  }
+  ok "$why"
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
@@ -1056,6 +1084,8 @@ gpu_up() {
     bad "could not scale $NODEGROUP up"
     return 1
   }
+  # Recorded, not judged: the cards are bought by now, and a value that came back on is for the evidence to show.
+  log "$(rebalance_read "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")"
 
   # Accepted is not arrived: a Spot refusal leaves the request standing with no node.
   # Ready nodes, not the names listed, since a replaced Spot node can linger NotReady.
@@ -1610,6 +1640,17 @@ print(f"the collector requests {need}m: {report}")
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${PREFIX_GPU_BUDGET}s the study may take; raise TTL_MINUTES"
     return 1
   fi
+  # The GPU case buys its two cards on Spot, so it opts out of Capacity Rebalance as the serving path does
+  # (hack/lib/capacity-rebalance.sh); the routing study's group is On-Demand, where rebalancing never acts.
+  if [[ "$STUDY" == gpucase ]]; then
+    # shellcheck source=hack/lib/capacity-rebalance.sh
+    . hack/lib/capacity-rebalance.sh
+    why="$(rebalance_off "$CLUSTER" "$TRAIN_GROUP" "$EXDIR/capacity-rebalance.txt")" || {
+      bad "$why; no node is bought while the group may replace it on a rebalance recommendation"
+      return 1
+    }
+    ok "$why"
+  fi
   # The GPU case's cap is $25 in all, so its cards stop at their budget plus five minutes rather than at the watchdog.
   if [[ "$STUDY" == gpucase ]]; then
     gpu_min=$(((PREFIX_GPU_BUDGET + 59) / 60 + 5))
@@ -1643,6 +1684,8 @@ print(f"the collector requests {need}m: {report}")
     bad "could not scale $TRAIN_GROUP up"
     return 1
   }
+  # Recorded, not judged, as on the serving path.
+  [[ "$STUDY" != gpucase ]] || log "$(rebalance_read "$CLUSTER" "$TRAIN_GROUP" "$EXDIR/capacity-rebalance.txt")"
   # One card per node, on either type the case allows; the gate requires the count, so a node advertising none is refused rather than qualified.
   ids="$(train_qualify_nodes "$CLUSTER" "$TRAIN_GROUP" "$PREFIX_NODES" $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN)) 1)" || {
     bad "P3: $ids"
