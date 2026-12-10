@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ var fixedNow = clocktesting.NewFakePassiveClock(meterAt(1000))
 func meterLedger(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gpu-meter.db")
-	s, err := gpumeter.Open(path)
+	s, err := gpumeter.Open(path, gpumeter.DefaultResource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +57,22 @@ func meterLedger(t *testing.T) string {
 			GPUs: 1, Start: meterAt(0), End: meterAt(1), Terminal: true},
 		{UID: "u6", Namespace: "ns-s", Name: "shared", Unattributed: gpumeter.ReasonMultiplePolicies,
 			GPUs: 3, Start: meterAt(5), End: meterAt(7), Terminal: true},
+		{UID: "u7", Namespace: "ns-a", Name: "restarted", Attribution: a, GPUs: 1, Start: meterAt(30), End: meterAt(50),
+			Terminal: true, StartIncomplete: true},
+		{UID: "u8", Namespace: "ns-b", Name: "lost-end", Attribution: b, GPUs: 2, Start: meterAt(0)},
 	}
-	all := map[string]bool{"u1": true, "u2": true, "u3": true, "u4": true, "u5": true, "u6": true}
+	all := map[string]bool{"u1": true, "u2": true, "u3": true, "u4": true, "u5": true, "u6": true, "u7": true, "u8": true}
 	ctx := context.Background()
 	if _, err := s.Apply(ctx, meterAt(50), obs, all); err != nil {
 		t.Fatal(err)
 	}
 	delete(all, "u4")
-	if _, err := s.Apply(ctx, meterAt(95), nil, all); err != nil {
+	// u2's namespace now resolves to team-b, and u8 is terminal with no final finish.
+	later := []gpumeter.Observation{
+		{UID: "u2", Namespace: "ns-a", Name: "live", Attribution: b, GPUs: 1, Start: meterAt(60)},
+		{UID: "u8", Namespace: "ns-b", Name: "lost-end", Attribution: b, GPUs: 2, Start: meterAt(0), Terminal: true},
+	}
+	if _, err := s.Apply(ctx, meterAt(95), later, all); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -77,15 +86,17 @@ func TestGPUUsagePrintsADeterministicTable(t *testing.T) {
 	if err := gpuUsage(args, &out, fixedNow); err != nil {
 		t.Fatal(err)
 	}
-	// team-a: exact 2 x 90 = 180; provisional 1 x (120 - 60) = 60.
-	// team-b: exact 0 over one zero-length interval; lower bound 4 x (50 - 20) = 120.
+	// team-a: exact 2 x 90 = 180; start incomplete 1 x (50 - 30) = 20; provisional 1 x (120 - 60) = 60, and u2 keeps
+	// team-a with its policy change flagged.
+	// team-b: exact 0 over one zero-length interval; estimate 4 x (50 - 20) = 120 gone plus 2 x (50 - 0) = 100 with
+	// an unknown end, counted to the list at 50 s that last saw it running.
 	// no_policy: 1 x 1; multiple_policies: 3 x 2.
-	want := `GPU-seconds in [2026-12-10T00:00:00Z, 2026-12-10T00:02:00Z)
-TENANT                             EXACT  OBSERVED  PROVISIONAL  OPEN  LOWER_BOUND  UNOBSERVED_END
-team-a                             180    1         60           1     0            0
-team-b                             0      1         0            0     120          1
-(unattributed: multiple_policies)  6      1         0            0     0            0
-(unattributed: no_policy)          1      1         0            0     0            0
+	want := `GPU-seconds of nvidia.com/gpu in [2026-12-10T00:00:00Z, 2026-12-10T00:02:00Z)
+TENANT                             EXACT  OBSERVED  START_INCOMPLETE  STARTS_LOST  PROVISIONAL  OPEN  ESTIMATE_LIST_TIME  UNOBSERVED_END  END_UNKNOWN  POLICY_CHANGED
+team-a                             180    1         20                1            60           1     0                   0               0            1
+team-b                             0      1         0                 0            0            0     220                 1               1            0
+(unattributed: multiple_policies)  6      1         0                 0            0            0     0                   0               0            0
+(unattributed: no_policy)          1      1         0                 0            0            0     0                   0               0            0
 ` + gpuUsageNotes
 	if got := out.String(); got != want {
 		t.Fatalf("output\n%s\nwant\n%s", got, want)
@@ -118,8 +129,27 @@ func TestGPUUsageClipsProvisionalAtNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// team-a's open pod started at 60s, so 1 x (100 - 60) = 40 and not the 86,340 the period's end would give.
-	if !strings.Contains(out.String(), "team-a  180    1         40           1") {
+	if !strings.Contains(out.String(), "team-a  180    1         20                1            40           1") {
 		t.Fatalf("output\n%s\nwant team-a provisional 40", out.String())
+	}
+}
+
+// failingWriter refuses every write, as a full disk would.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// A report that cannot be written fails, the empty one included, rather than exiting zero with nothing printed.
+func TestGPUUsageReturnsWriteErrorsOnEveryPath(t *testing.T) {
+	path := meterLedger(t)
+	for _, period := range [][2]string{
+		{"2026-12-10T00:00:00Z", "2026-12-10T00:02:00Z"},
+		{"2026-12-09T00:00:00Z", "2026-12-10T00:00:00Z"},
+	} {
+		err := gpuUsage([]string{"-ledger", path, "-from", period[0], "-to", period[1]}, failingWriter{}, fixedNow)
+		if err == nil || !strings.Contains(err.Error(), "no space left") {
+			t.Errorf("period %v: err = %v, want the write error", period, err)
+		}
 	}
 }
 
@@ -145,6 +175,8 @@ func TestGPUUsageRefusesWhatItCannotAnswer(t *testing.T) {
 		"bad time":       {[]string{"-ledger", path, "-from", "yesterday", "-to", "2026-12-11T00:00:00Z"}, "-from"},
 		"empty period": {[]string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", "2026-12-10T00:00:00Z"},
 			"is not before"},
+		"year 9999": {[]string{"-ledger", path, "-from", "2026-12-10T00:00:00Z", "-to", "9999-12-31T00:00:00Z"},
+			"outside the years 1677 to 2262"},
 		"absent ledger": {[]string{"-ledger", filepath.Join(t.TempDir(), "none.db"),
 			"-from", "2026-12-10T00:00:00Z", "-to", "2026-12-11T00:00:00Z"}, "unread ledger"},
 	} {

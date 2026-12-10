@@ -44,13 +44,14 @@ func (f failingPolicyReader) List(ctx context.Context, list client.ObjectList, o
 
 func TestStoreRoundTripsEveryStateThroughAReadOnlyOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "m.db")
-	s, err := Open(path)
+	s, err := Open(path, DefaultResource)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	obs := []Observation{
-		{UID: "u-obs", Namespace: "ns-a", Name: "a", Attribution: teamA, GPUs: 2, Start: at(10), End: at(70), Terminal: true},
+		{UID: "u-obs", Namespace: "ns-a", Name: "a", Attribution: teamA, GPUs: 2, Start: at(10), End: at(70), Terminal: true,
+			StartIncomplete: true},
 		{UID: "u-open", Namespace: "ns-a", Name: "b", Attribution: teamA, GPUs: 1, Start: at(20)},
 		{UID: "u-gone", Namespace: "ns-x", Name: "c", Unattributed: ReasonNoPolicy, GPUs: 4, Start: at(5)},
 	}
@@ -73,17 +74,17 @@ func TestStoreRoundTripsEveryStateThroughAReadOnlyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
-	got, err := r.Intervals(ctx, at(1000))
+	got, err := r.Intervals(ctx, at(0), at(1000), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Interval{
 		{UID: "u-gone", Namespace: "ns-x", Name: "c", Unattributed: ReasonNoPolicy, GPUs: 4,
-			State: StateUnobservedEnd, Start: at(5), LastSeen: at(80)},
+			State: StateUnobservedEnd, Start: at(5), LastSeenRunning: at(80)},
 		{UID: "u-obs", Namespace: "ns-a", Name: "a", Attribution: teamA, GPUs: 2, State: StateObserved,
-			Start: at(10), End: at(70), LastSeen: at(80)},
+			Start: at(10), End: at(70), StartIncomplete: true},
 		{UID: "u-open", Namespace: "ns-a", Name: "b", Attribution: teamA, GPUs: 1, State: StateOpen,
-			Start: at(20), LastSeen: at(80)},
+			Start: at(20), LastSeenRunning: at(80)},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("read back\n%+v\nwant\n%+v", got, want)
@@ -102,7 +103,7 @@ func TestOpenForReadRefusesAMissingLedgerAndAnotherSchema(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "m.db")
-	s, err := Open(path)
+	s, err := Open(path, DefaultResource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,28 +114,36 @@ func TestOpenForReadRefusesAMissingLedgerAndAnotherSchema(t *testing.T) {
 	if _, err := OpenForRead(path); err == nil || !strings.Contains(err.Error(), "schema version 99") {
 		t.Fatalf("OpenForRead(v99) = %v, want a version refusal", err)
 	}
-	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "schema version 99") {
+	if _, err := Open(path, DefaultResource); err == nil || !strings.Contains(err.Error(), "schema version 99") {
 		t.Fatalf("Open(v99) = %v, want a version refusal", err)
 	}
 }
 
 // The schema refuses a row that contradicts itself, so a bug upstream of the store cannot be summed later.
 func TestSchemaRefusesSelfContradictoryRows(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "m.db"))
+	s, err := Open(filepath.Join(t.TempDir(), "m.db"), DefaultResource)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	ins := `INSERT INTO gpu_intervals VALUES (?, 'ns', 'n', ?, ?, ?, ?, ?, ?, ?)`
+	ins := `INSERT INTO gpu_intervals VALUES (?, 'ns', 'n', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	// The control row is accepted, so each refusal below is the one rule its row breaks.
+	if _, err := s.db.Exec(ins, "ok", "t", "", 1, "open", 1, nil, 1, 0, 0); err != nil {
+		t.Fatalf("the control row was refused: %v", err)
+	}
 	for name, args := range map[string][]any{
-		"zero gpus":              {"u1", "t", "", 0, "open", 1, nil, 1},
-		"open with an end":       {"u2", "t", "", 1, "open", 1, 2, 1},
-		"observed without end":   {"u3", "t", "", 1, "observed", 1, nil, 1},
-		"end before start":       {"u4", "t", "", 1, "observed", 5, 4, 1},
-		"tenant and a reason":    {"u5", "t", "no_policy", 1, "open", 1, nil, 1},
-		"no tenant and a reason": {"u6", "", "", 1, "open", 1, nil, 1},
-		"unknown reason":         {"u7", "", "guess", 1, "open", 1, nil, 1},
-		"unknown state":          {"u8", "t", "", 1, "closed", 1, nil, 1},
+		"zero gpus":                {"u1", "t", "", 0, "open", 1, nil, 1, 0, 0},
+		"open with an end":         {"u2", "t", "", 1, "open", 1, 2, 1, 0, 0},
+		"observed without end":     {"u3", "t", "", 1, "observed", 1, nil, 1, 0, 0},
+		"end before start":         {"u4", "t", "", 1, "observed", 5, 4, 1, 0, 0},
+		"tenant and a reason":      {"u5", "t", "no_policy", 1, "open", 1, nil, 1, 0, 0},
+		"no tenant and a reason":   {"u6", "", "", 1, "open", 1, nil, 1, 0, 0},
+		"unknown reason":           {"u7", "", "guess", 1, "open", 1, nil, 1, 0, 0},
+		"unknown state":            {"u8", "t", "", 1, "closed", 1, nil, 1, 0, 0},
+		"open never seen running":  {"u9", "t", "", 1, "open", 1, nil, nil, 0, 0},
+		"end_unknown with an end":  {"u10", "t", "", 1, "end_unknown", 1, 2, nil, 0, 0},
+		"flag outside 0 and 1":     {"u11", "t", "", 1, "open", 1, nil, 1, 2, 0},
+		"policy flag outside 0, 1": {"u12", "t", "", 1, "open", 1, nil, 1, 0, 2},
 	} {
 		if _, err := s.db.Exec(ins, args...); err == nil {
 			t.Errorf("%s: the schema accepted it", name)
@@ -143,18 +152,19 @@ func TestSchemaRefusesSelfContradictoryRows(t *testing.T) {
 }
 
 // A listed pod that produced no observation is still present, so its open interval must not be closed as gone.
-func TestATerminalPodWithoutFinishKeepsItsOpenRow(t *testing.T) {
+func TestAListedPodWithoutAnObservationKeepsItsRow(t *testing.T) {
 	p := gpuPod("ns-a", "p", "uid-1", 1, 10)
 	r := newRig(t, policy("pa", "team-a", "ns-a"), p)
 	r.pollAt(20)
 	q := p.DeepCopy()
+	q.Status.ContainerStatuses[0].State = terminated(10, 5)
 	q.Status.Phase = corev1.PodFailed
 	r.update(q)
-	if res := r.pollAt(30); res.Gone != 0 || res.Skipped[SkipNoFinish] != 1 {
-		t.Fatalf("poll = %+v, want nothing gone and one skipped as %s", res, SkipNoFinish)
+	if res := r.pollAt(30); res.Gone != 0 || res.Skipped[SkipEndBeforeStart] != 1 {
+		t.Fatalf("poll = %+v, want nothing gone and one skipped as %s", res, SkipEndBeforeStart)
 	}
-	if ivs := r.intervals(); len(ivs) != 1 || ivs[0].State != StateOpen || !ivs[0].LastSeen.Equal(at(20)) {
-		t.Fatalf("ledger rows = %+v, want the row still open and last seen when it was last seen running", ivs)
+	if ivs := r.intervals(); len(ivs) != 1 || ivs[0].State != StateOpen {
+		t.Fatalf("ledger rows = %+v, want the row still open", ivs)
 	}
 }
 

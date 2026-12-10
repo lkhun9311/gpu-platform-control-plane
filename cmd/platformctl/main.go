@@ -102,7 +102,7 @@ func usage() {
 
   platformctl gpu-usage -ledger PATH -from RFC3339 -to RFC3339 [-tenant TENANT]
         print each tenant's GPU-seconds in [from, to) from the operator's GPU meter ledger,
-        with exact, provisional and lower-bound time kept in separate columns
+        with exact, provisional and list-time-estimated time kept in separate columns
 
 -ledger has no default on purpose: a default would create or read a database nobody named.
 `)

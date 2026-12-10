@@ -21,10 +21,13 @@ limitations under the License.
 package gpumeter
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	resourcehelper "k8s.io/component-helpers/resource"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -41,6 +44,9 @@ const (
 	StateObserved = "observed"
 	// StateUnobservedEnd is a pod seen holding GPUs that was gone before a terminal phase was seen.
 	StateUnobservedEnd = "unobserved_end"
+	// StateEndUnknown is a pod seen in a terminal phase whose regular containers do not all carry a finish time for
+	// their final run, so nothing the kubelet wrote says when it stopped holding its devices.
+	StateEndUnknown = "end_unknown"
 )
 
 // Reasons a pod's GPU time is not attributed to a tenant.
@@ -99,14 +105,35 @@ func (a Attributor) For(ns string) Attribution {
 // That rule adds sidecar init containers (restartPolicy Always) to the regular containers' sum, because they keep
 // running beside them, and to the init term of every init container after them, because they are already running
 // while it initialises.
-// Overhead and pod-level resources are left out: neither can carry an extended resource.
+// Pod overhead is kept, because a RuntimeClass may reserve the resource as overhead and the scheduler then counts it
+// against the node, so no other pod can have it while this one runs.
+// Pod-level resources are left out because they cannot carry an extended resource.
 func EffectiveGPURequest(pod *corev1.Pod, res corev1.ResourceName) int64 {
 	reqs := resourcehelper.PodRequests(pod, resourcehelper.PodResourcesOptions{
-		ExcludeOverhead:       true,
 		SkipPodLevelResources: true,
 	})
 	q := reqs[res]
 	return q.Value()
+}
+
+// ValidateResource refuses a resource name that is not an extended resource.
+//
+// A native resource such as cpu or memory would be read as a device count, and Quantity.Value rounds a fractional
+// CPU request up to a whole one, so a misconfiguration would print plausible GPU-seconds instead of failing.
+// The test is the one Kubernetes applies to extended resources: a qualified name outside the kubernetes.io domain,
+// not under the requests. prefix and not a hugepages size.
+func ValidateResource(res corev1.ResourceName) error {
+	name := string(res)
+	switch {
+	case !strings.Contains(name, "/") || strings.Contains(name, "kubernetes.io/"):
+		return fmt.Errorf("%q is a native resource, not an extended one such as %s", name, DefaultResource)
+	case strings.HasPrefix(name, "requests.") || strings.HasPrefix(name, corev1.ResourceHugePagesPrefix):
+		return fmt.Errorf("%q is not an extended resource name", name)
+	}
+	if errs := validation.IsQualifiedName(name); len(errs) > 0 {
+		return fmt.Errorf("%q is not a qualified resource name: %s", name, strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 // Skip says why a listed pod produced no observation.
@@ -120,9 +147,7 @@ const (
 	SkipNoGPU Skip = "no_gpu_request"
 	// SkipNotStarted is a pod none of whose containers has started, so it holds no time the design counts yet.
 	SkipNotStarted Skip = "not_started"
-	// SkipNoFinish is a terminal pod with no container finish time, so its end cannot be read.
-	SkipNoFinish Skip = "terminal_without_finish"
-	// SkipEndBeforeStart is a pod whose latest finish precedes its earliest start, which is impossible evidence.
+	// SkipEndBeforeStart is a pod whose final finish precedes its earliest start, which is impossible evidence.
 	SkipEndBeforeStart Skip = "end_before_start"
 )
 
@@ -135,30 +160,60 @@ type Observation struct {
 	GPUs int64
 	// Start is the earliest container start the pod's status still carries.
 	Start time.Time
-	// End is the latest container finish, set only when Terminal.
-	End      time.Time
+	// StartIncomplete is true when some container has restarted more often than the runs its status still shows, so
+	// a run before Start is known to have existed and its start is lost.
+	StartIncomplete bool
+	// Terminal is true when the pod phase is Succeeded or Failed.
 	Terminal bool
+	// End is the latest finish of the regular containers' final runs, set only when every one of them carries it.
+	// A zero End on a terminal observation means the end is unknown.
+	End time.Time
 }
 
-// statusTimes widens [start, end] by one container status.
-func statusTimes(cs *corev1.ContainerStatus, start, end *time.Time) {
+// earliestStart lowers start to the earliest start one container status carries.
+func earliestStart(cs *corev1.ContainerStatus, start *time.Time) {
 	// LastTerminationState is read beside State because a restart replaces State, and the previous run's start is
 	// then the only record left of when the container first held the devices.
 	for _, st := range []corev1.ContainerState{cs.LastTerminationState, cs.State} {
-		var s, f metav1.Time
+		var s metav1.Time
 		switch {
 		case st.Running != nil:
 			s = st.Running.StartedAt
 		case st.Terminated != nil:
-			s, f = st.Terminated.StartedAt, st.Terminated.FinishedAt
+			s = st.Terminated.StartedAt
 		}
 		if !s.IsZero() && (start.IsZero() || s.Time.Before(*start)) {
 			*start = s.Time
 		}
-		if !f.IsZero() && f.After(*end) {
-			*end = f.Time
+	}
+}
+
+// runsLost reports whether a container has had more runs than its status still shows.
+// The status keeps the current run and the one before it, so more than one restart, or a restart whose previous run
+// is not shown, means an earlier start is gone.
+func runsLost(cs *corev1.ContainerStatus) bool {
+	return cs.RestartCount > 1 || (cs.RestartCount >= 1 && cs.LastTerminationState.Terminated == nil)
+}
+
+// finalEnd is the latest finish of the regular containers' current runs, and false unless every regular container
+// has one.
+// An init container's finish and a previous run's finish are never read, because the pod can run long after either.
+func finalEnd(pod *corev1.Pod) (time.Time, bool) {
+	statuses := make(map[string]*corev1.ContainerStatus, len(pod.Status.ContainerStatuses))
+	for i := range pod.Status.ContainerStatuses {
+		statuses[pod.Status.ContainerStatuses[i].Name] = &pod.Status.ContainerStatuses[i]
+	}
+	var end time.Time
+	for _, c := range pod.Spec.Containers {
+		cs := statuses[c.Name]
+		if cs == nil || cs.State.Terminated == nil || cs.State.Terminated.FinishedAt.IsZero() {
+			return time.Time{}, false
+		}
+		if f := cs.State.Terminated.FinishedAt.Time; f.After(end) {
+			end = f
 		}
 	}
+	return end, len(pod.Spec.Containers) > 0
 }
 
 // Observe reads one pod's held interval from the timestamps the kubelet wrote.
@@ -167,33 +222,37 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 	if gpus <= 0 {
 		return Observation{}, SkipNoGPU
 	}
-	var start, end time.Time
-	for i := range pod.Status.InitContainerStatuses {
-		statusTimes(&pod.Status.InitContainerStatuses[i], &start, &end)
-	}
-	for i := range pod.Status.ContainerStatuses {
-		statusTimes(&pod.Status.ContainerStatuses[i], &start, &end)
+	var start time.Time
+	lost := false
+	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for i := range list {
+			earliestStart(&list[i], &start)
+			lost = lost || runsLost(&list[i])
+		}
 	}
 	if start.IsZero() {
 		return Observation{}, SkipNotStarted
 	}
 	o := Observation{
-		UID:         string(pod.UID),
-		Namespace:   pod.Namespace,
-		Name:        pod.Name,
-		Attribution: attr.For(pod.Namespace),
-		GPUs:        gpus,
-		Start:       start,
+		UID:             string(pod.UID),
+		Namespace:       pod.Namespace,
+		Name:            pod.Name,
+		Attribution:     attr.For(pod.Namespace),
+		GPUs:            gpus,
+		Start:           start,
+		StartIncomplete: lost,
 	}
 	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
 		return o, SkipNone
 	}
-	if end.IsZero() {
-		return Observation{}, SkipNoFinish
+	o.Terminal = true
+	end, ok := finalEnd(pod)
+	if !ok {
+		return o, SkipNone
 	}
 	if end.Before(start) {
 		return Observation{}, SkipEndBeforeStart
 	}
-	o.End, o.Terminal = end, true
+	o.End = end
 	return o, SkipNone
 }

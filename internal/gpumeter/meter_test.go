@@ -191,8 +191,8 @@ func TestOpenIntervalStopsAtNowWhenThePeriodEndsInTheFuture(t *testing.T) {
 }
 
 // 5. A pod that disappears while running becomes `unobserved_end`, absent from the exact total and present in the
-// lower bound.
-func TestPodGoneWhileRunningIsALowerBoundOnly(t *testing.T) {
+// list-time estimate (amended after review: list time is not a bound).
+func TestPodGoneWhileRunningIsAListTimeEstimateOnly(t *testing.T) {
 	p := gpuPod("ns-a", "p", "uid-1", 2, 100)
 	r := newRig(t, policy("pa", "team-a", "ns-a"), p)
 	r.pollAt(130)
@@ -205,15 +205,15 @@ func TestPodGoneWhileRunningIsALowerBoundOnly(t *testing.T) {
 	}
 
 	ivs := r.intervals()
-	if len(ivs) != 1 || ivs[0].State != StateUnobservedEnd || !ivs[0].LastSeen.Equal(at(145)) {
+	if len(ivs) != 1 || ivs[0].State != StateUnobservedEnd || !ivs[0].LastSeenRunning.Equal(at(145)) {
 		t.Fatalf("ledger rows = %+v, want one unobserved_end last seen at 145s", ivs)
 	}
 	u := usageOf(t, r.usage(0, 1000), teamA)
 	if u.Exact != 0 || u.Provisional != 0 {
 		t.Fatalf("exact = %s, provisional = %s; a pod whose end was never seen belongs in neither", u.Exact, u.Provisional)
 	}
-	if u.LowerBound != gs(2*45) || u.UnobservedEnd != 1 {
-		t.Fatalf("lower bound = %s over %d, want 90 over 1: start to the last list that saw it", u.LowerBound, u.UnobservedEnd)
+	if u.EstimateListTime != gs(2*45) || u.UnobservedEnd != 1 {
+		t.Fatalf("estimate = %s over %d, want 90 over 1: start to the last list that saw it running", u.EstimateListTime, u.UnobservedEnd)
 	}
 }
 

@@ -41,15 +41,25 @@ func (n GPUNanos) String() string {
 // Usage is one tenant's GPU time in one period, kept apart by how it was observed.
 type Usage struct {
 	Attribution
-	// Exact is the observed intervals' GPU time inside the period.
+	// Exact is the GPU time inside the period of the observed intervals whose first start is known.
 	Exact    GPUNanos
 	Observed int
+	// StartIncomplete is the observed intervals whose first start was lost before the meter first saw the pod.
+	// Their time runs from the earliest start still shown, so it undercounts by the lost runs.
+	StartIncomplete      GPUNanos
+	StartIncompleteCount int
 	// Provisional is the open intervals' GPU time, each clipped at the period's end or now, whichever is earlier.
 	Provisional GPUNanos
 	Open        int
-	// LowerBound is the unobserved_end intervals' GPU time up to when each was last seen.
-	LowerBound    GPUNanos
-	UnobservedEnd int
+	// EstimateListTime is the time of the unobserved_end and end_unknown intervals, from their start to the last list
+	// that saw them running.
+	// A list says the pod object existed, not that its containers ran, so this can overstate as well as understate.
+	EstimateListTime GPUNanos
+	UnobservedEnd    int
+	EndUnknown       int
+	// PolicyChanged counts the intervals whose namespace resolved to another tenant, or to none, after they were
+	// first recorded; their time stays with the first attribution.
+	PolicyChanged int
 }
 
 // ErrOverflow is a sum too large to hold, which is refused rather than wrapped into a plausible smaller figure.
@@ -91,8 +101,9 @@ func add(sum *GPUNanos, v GPUNanos) error {
 //
 // Each figure is clipped to the period, so an interval crossing a boundary is split between the periods on either
 // side and their totals add up to the whole.
-// Only observed intervals enter Exact: an open interval's end is not known yet, and an unobserved_end interval's end
-// was never seen, so adding either would present a guess as a measurement.
+// Only observed intervals with a known first start enter Exact.
+// Every other kind has an end or a start that no kubelet timestamp gives, so adding it would present a guess as a
+// measurement.
 // An open interval runs to now at the latest, because time that has not happened yet was held by nobody.
 // The rows come back sorted by attribution, so the same rows always give the same output.
 func Summarize(ivs []Interval, from, to, now time.Time) ([]Usage, error) {
@@ -110,13 +121,18 @@ func Summarize(ivs []Interval, from, to, now time.Time) ([]Usage, error) {
 			if now.Before(end) {
 				end = now
 			}
-		case StateUnobservedEnd:
-			end = iv.LastSeen
+		case StateUnobservedEnd, StateEndUnknown:
+			// An end_unknown pod never seen running has no list time after its start, and contributes none.
+			end = iv.LastSeenRunning
+			if end.IsZero() {
+				end = iv.Start
+			}
 		default:
 			return nil, fmt.Errorf("interval %s has state %q, which this binary does not know how to count", iv.UID, iv.State)
 		}
 		// A pod that started inside the period is listed even when its counted time is zero, so that a pod whose
-		// last sighting preceded its own start, by clock skew, is still visible in the counts.
+		// last sighting preceded its own start, by clock skew, or that was never seen running, is still counted.
+		// Store.Intervals selects by the same rule.
 		if !iv.Start.Before(to) || (!end.After(from) && iv.Start.Before(from)) {
 			continue
 		}
@@ -129,16 +145,25 @@ func Summarize(ivs []Interval, from, to, now time.Time) ([]Usage, error) {
 			u = &Usage{Attribution: iv.Attribution}
 			by[iv.Attribution] = u
 		}
-		switch iv.State {
-		case StateObserved:
+		if iv.PolicyChanged {
+			u.PolicyChanged++
+		}
+		switch {
+		case iv.State == StateObserved && iv.StartIncomplete:
+			err = add(&u.StartIncomplete, v)
+			u.StartIncompleteCount++
+		case iv.State == StateObserved:
 			err = add(&u.Exact, v)
 			u.Observed++
-		case StateOpen:
+		case iv.State == StateOpen:
 			err = add(&u.Provisional, v)
 			u.Open++
-		case StateUnobservedEnd:
-			err = add(&u.LowerBound, v)
+		case iv.State == StateUnobservedEnd:
+			err = add(&u.EstimateListTime, v)
 			u.UnobservedEnd++
+		default:
+			err = add(&u.EstimateListTime, v)
+			u.EndUnknown++
 		}
 		if err != nil {
 			return nil, fmt.Errorf("tenant %q: %w", iv.Tenant, err)

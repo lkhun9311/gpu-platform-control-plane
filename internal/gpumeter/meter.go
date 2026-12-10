@@ -36,12 +36,17 @@ import (
 type Meter struct {
 	// Reader must read the apiserver directly.
 	// A cached reader would start a cluster-wide pod informer, which needs the watch the role does not grant.
-	Reader   client.Reader
+	Reader client.Reader
+	// Store is the ledger, and the resource it was created for is the one metered.
 	Store    *Store
-	Resource corev1.ResourceName
 	Interval time.Duration
 	Clock    clock.PassiveClock
+	// PageSize bounds how many pods one list response carries; zero means DefaultPageSize.
+	PageSize int64
 }
+
+// DefaultPageSize keeps one page of full pod objects far below the operator's memory limit.
+const DefaultPageSize = 500
 
 // NeedLeaderElection keeps one replica writing, because two would race to close each other's intervals.
 func (m *Meter) NeedLeaderElection() bool { return true }
@@ -78,7 +83,8 @@ type PollResult struct {
 // Poll lists the policies and the pods once and records what they show.
 func (m *Meter) Poll(ctx context.Context) (PollResult, error) {
 	res := PollResult{Skipped: map[Skip]int{}}
-	// Taken before either list, so that every pod in the answer was alive at this moment or later.
+	// Taken before the first request, so it is no later than any page's answer.
+	// It is list time, not anything the kubelet wrote, which is why the time it ends is reported as an estimate.
 	listedAt := m.Clock.Now()
 
 	// Without the policies every pod would be recorded as unattributed, which is a wrong answer rather than a
@@ -89,21 +95,35 @@ func (m *Meter) Poll(ctx context.Context) (PollResult, error) {
 	}
 	attr := NewAttributor(policies.Items)
 
-	var pods corev1.PodList
-	if err := m.Reader.List(ctx, &pods); err != nil {
-		return res, fmt.Errorf("list pods: %w", err)
+	// Pages are read until the list is complete, and only UIDs and observations are kept between them.
+	// Nothing is applied from a list that fails part way, because the sweep would read every pod on the missing
+	// pages as gone.
+	pageSize := m.PageSize
+	if pageSize <= 0 {
+		pageSize = DefaultPageSize
 	}
-	listed := make(map[string]bool, len(pods.Items))
+	resource := m.Store.Resource()
+	listed := map[string]bool{}
 	var obs []Observation
-	for i := range pods.Items {
-		p := &pods.Items[i]
-		listed[string(p.UID)] = true
-		o, skip := Observe(p, m.Resource, attr)
-		if skip != SkipNone {
-			res.Skipped[skip]++
-			continue
+	cont := ""
+	for {
+		var pods corev1.PodList
+		if err := m.Reader.List(ctx, &pods, client.Limit(pageSize), client.Continue(cont)); err != nil {
+			return res, fmt.Errorf("list pods: %w", err)
 		}
-		obs = append(obs, o)
+		for i := range pods.Items {
+			p := &pods.Items[i]
+			listed[string(p.UID)] = true
+			o, skip := Observe(p, resource, attr)
+			if skip != SkipNone {
+				res.Skipped[skip]++
+				continue
+			}
+			obs = append(obs, o)
+		}
+		if cont = pods.Continue; cont == "" {
+			break
+		}
 	}
 	applied, err := m.Store.Apply(ctx, listedAt, obs, listed)
 	if err != nil {

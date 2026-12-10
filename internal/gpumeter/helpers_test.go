@@ -126,13 +126,13 @@ func newRig(t *testing.T, objs ...client.Object) *rig {
 // open (re)opens the ledger and builds a fresh meter over it, as a restarted operator would.
 func (r *rig) open() {
 	r.t.Helper()
-	s, err := Open(r.path)
+	s, err := Open(r.path, DefaultResource)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	r.t.Cleanup(func() { _ = s.Close() })
 	r.store = s
-	r.meter = &Meter{Reader: r.client, Store: s, Resource: DefaultResource, Interval: 15 * time.Second, Clock: r.clock}
+	r.meter = &Meter{Reader: r.client, Store: s, Interval: 15 * time.Second, Clock: r.clock}
 }
 
 func (r *rig) pollAt(sec int) PollResult {
@@ -161,7 +161,7 @@ func (r *rig) update(p *corev1.Pod) {
 
 func (r *rig) intervals() []Interval {
 	r.t.Helper()
-	ivs, err := r.store.Intervals(context.Background(), at(1_000_000))
+	ivs, err := r.store.Intervals(context.Background(), at(0), at(1_000_000), "")
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -170,7 +170,11 @@ func (r *rig) intervals() []Interval {
 
 func (r *rig) usage(fromSec, toSec int) []Usage {
 	r.t.Helper()
-	us, err := Summarize(r.intervals(), at(fromSec), at(toSec), r.clock.Now())
+	ivs, err := r.store.Intervals(context.Background(), at(fromSec), at(toSec), "")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	us, err := Summarize(ivs, at(fromSec), at(toSec), r.clock.Now())
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -32,10 +33,10 @@ import (
 
 // gpuUsage prints each tenant's GPU-seconds in [from, to) from the GPU meter's ledger.
 //
-// The three figures stay in separate columns because they are different kinds of evidence, and a single total would
-// present the provisional and the lower-bound time as if they had been measured.
+// The figures stay in separate columns because they are different kinds of evidence, and a single total would
+// present provisional and estimated time as if it had been measured.
 //
-// clk supplies now, which bounds the provisional column, so that a test can fix it.
+// clk supplies now, which caps the provisional column, so that a test can fix it.
 func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	fs := flag.NewFlagSet("gpu-usage", flag.ContinueOnError)
 	path := fs.String("ledger", "", "path to an existing GPU meter ledger (required)")
@@ -70,7 +71,9 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	ivs, err := store.Intervals(context.Background(), to)
+	// The tenant and the period are selected in the query, so other tenants' rows and old history are never loaded
+	// and cannot make this tenant's answer fail.
+	ivs, err := store.Intervals(context.Background(), from, to, *tenant)
 	if err != nil {
 		return err
 	}
@@ -78,49 +81,55 @@ func gpuUsage(args []string, out io.Writer, clk clock.PassiveClock) error {
 	if err != nil {
 		return err
 	}
-	if *tenant != "" {
-		kept := usage[:0]
-		for _, u := range usage {
-			if u.Tenant == *tenant {
-				kept = append(kept, u)
-			}
-		}
-		usage = kept
-	}
 
-	_, _ = fmt.Fprintf(out, "GPU-seconds in [%s, %s)\n", from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	// The report is built in memory and written once, so a failed write is returned on every path, the empty one
+	// included.
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "GPU-seconds of %s in [%s, %s)\n", store.Resource(),
+		from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
 	if len(usage) == 0 {
 		// Said out loud, because empty output reads the same as a command that did not run.
-		_, _ = fmt.Fprintf(out, "no GPU intervals in %s overlap this period", *path)
+		fmt.Fprintf(&b, "no GPU intervals in %s overlap this period", *path)
 		if *tenant != "" {
-			_, _ = fmt.Fprintf(out, " for tenant %s", *tenant)
+			fmt.Fprintf(&b, " for tenant %s", *tenant)
 		}
-		_, _ = fmt.Fprintln(out)
-		return nil
-	}
-	// tabwriter keeps the first write error and Flush returns it, so the per-row results are not lost by being dropped.
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "TENANT\tEXACT\tOBSERVED\tPROVISIONAL\tOPEN\tLOWER_BOUND\tUNOBSERVED_END")
-	for _, u := range usage {
-		name := u.Tenant
-		if u.Unattributed != "" {
-			name = "(unattributed: " + u.Unattributed + ")"
+		b.WriteString("\n")
+	} else {
+		w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(w, "TENANT\tEXACT\tOBSERVED\tSTART_INCOMPLETE\tSTARTS_LOST\tPROVISIONAL\tOPEN\t"+
+			"ESTIMATE_LIST_TIME\tUNOBSERVED_END\tEND_UNKNOWN\tPOLICY_CHANGED")
+		for _, u := range usage {
+			name := u.Tenant
+			if u.Unattributed != "" {
+				name = "(unattributed: " + u.Unattributed + ")"
+			}
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%d\t%s\t%d\t%s\t%d\t%d\t%d\n",
+				name, u.Exact, u.Observed, u.StartIncomplete, u.StartIncompleteCount, u.Provisional, u.Open,
+				u.EstimateListTime, u.UnobservedEnd, u.EndUnknown, u.PolicyChanged)
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%d\t%s\t%d\n",
-			name, u.Exact, u.Observed, u.Provisional, u.Open, u.LowerBound, u.UnobservedEnd)
+		// Writes to a bytes.Buffer cannot fail, so Flush is the only error the table can raise.
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		b.WriteString(gpuUsageNotes)
 	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	_, err = fmt.Fprint(out, gpuUsageNotes)
+	_, err = out.Write(b.Bytes())
 	return err
 }
 
 // gpuUsageNotes travels with every table, because each column means something a bare number does not say.
 const gpuUsageNotes = `
-EXACT        observed intervals: first container start to last container finish, as the kubelet wrote them.
-PROVISIONAL  pods still running when last listed, clipped at the period's end or now, whichever is earlier; not a measurement.
-LOWER_BOUND  pods gone before a terminal phase was seen, counted to the last list that saw them running.
-Every column leaves out the time before a pod's first container started, such as an image pull, so each undercounts.
-A pod created and deleted between two of the meter's lists is not recorded at all.
+EXACT               observed intervals whose first start is known: first container start to the last finish of the
+                    regular containers' final runs, all as the kubelet wrote them. OBSERVED counts them.
+START_INCOMPLETE    observed intervals whose earliest runs were lost from the pod status before the meter first saw
+                    the pod; counted from the earliest start still shown, so they undercount. STARTS_LOST counts them.
+PROVISIONAL         pods still running when last listed, clipped at the period's end or now, whichever is earlier;
+                    not a measurement. OPEN counts them.
+ESTIMATE_LIST_TIME  pods gone before a terminal phase was seen (UNOBSERVED_END), and terminal pods whose final finish
+                    was not written (END_UNKNOWN), counted to the last list that saw them running. A list shows that
+                    the pod object existed, not that it ran, so this can overstate as well as understate.
+POLICY_CHANGED      intervals whose namespace later resolved to another tenant or none; their time stays with the
+                    tenant they were first recorded under.
+EXACT, START_INCOMPLETE and PROVISIONAL leave out the time before a pod's first container started, such as an image
+pull. A pod created and deleted between two of the meter's lists is not recorded at all.
 `

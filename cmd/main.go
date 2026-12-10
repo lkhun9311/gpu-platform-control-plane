@@ -119,7 +119,8 @@ func main() {
 		"How often the GPU meter lists GPU pods. "+
 			"It bounds how long a pod created and deleted between two lists can have run unrecorded, not the precision of a recorded one.")
 	flag.StringVar(&gpuMeterResource, "gpu-meter-resource", string(gpumeter.DefaultResource),
-		"The extended resource the GPU meter counts.")
+		"The extended resource the GPU meter counts. "+
+			"A ledger is bound to the resource it was created with and refuses to open with another.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -345,12 +346,18 @@ func main() {
 	}
 	var gpuMeterStore *gpumeter.Store
 	if gpuMeterLedgerPath != "" {
-		if gpuMeterInterval <= 0 || gpuMeterResource == "" {
-			setupLog.Error(nil, "Refusing the GPU meter flags: the interval must be positive and the resource named",
-				"interval", gpuMeterInterval, "resource", gpuMeterResource)
+		if gpuMeterInterval <= 0 {
+			setupLog.Error(nil, "Refusing --gpu-meter-interval: it must be positive", "interval", gpuMeterInterval)
 			os.Exit(1)
 		}
-		gpuMeterStore, err = gpumeter.Open(gpuMeterLedgerPath)
+		if err := gpumeter.ValidateResource(corev1.ResourceName(gpuMeterResource)); err != nil {
+			setupLog.Error(err, "Refusing --gpu-meter-resource")
+			os.Exit(1)
+		}
+		// The schema is created inside one write transaction, so a second replica opening a fresh shared file waits
+		// for the first instead of failing.
+		// Only the schema is written before leadership; intervals are written by the elected replica alone.
+		gpuMeterStore, err = gpumeter.Open(gpuMeterLedgerPath, corev1.ResourceName(gpuMeterResource))
 		if err != nil {
 			setupLog.Error(err, "Failed to open the GPU meter ledger")
 			os.Exit(1)
@@ -359,7 +366,6 @@ func main() {
 		if err := mgr.Add(&gpumeter.Meter{
 			Reader:   mgr.GetAPIReader(),
 			Store:    gpuMeterStore,
-			Resource: corev1.ResourceName(gpuMeterResource),
 			Interval: gpuMeterInterval,
 			Clock:    clock.RealClock{},
 		}); err != nil {
