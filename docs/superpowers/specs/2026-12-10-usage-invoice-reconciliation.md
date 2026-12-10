@@ -11,14 +11,20 @@ Both are read-only tools over a ledger file or its export; neither changes what 
 - **A ledger file** (`-ledger PATH`): the gateway's SQLite file, opened read-only (`usage.OpenForRead`, SQLite `mode=ro`) and read page by page through `Store.After`, the same query the export serves.
   The gateway's `usage.Open` is not used, because it writes the schema into a file that lacks it and mints an identity in one that has none, so a zero-byte or unrelated file would become an empty ledger and every answer would be "nothing".
   The reader refuses a path that does not exist or is not a regular file, a file without the three ledger tables, a schema version other than this binary's, and a file without exactly one identity, and it leaves every refused file as it was.
-  `mode=ro` is chosen over `immutable`, because `immutable` skips the write-ahead log and with it rows committed but not yet checkpointed.
+  The SQLite URI is built from the escaped absolute path with the options set apart, because SQLite reads the name as a URI: an unescaped `?` would open another file, `#` would drop `mode=ro`, and `%` would be decoded.
+  A file with no `-wal` beside it is opened `immutable=1`: no writer has it open, since a WAL-mode connection keeps its `-wal` while open, so nothing is uncheckpointed, and `immutable` is what stops SQLite from creating `-wal` and `-shm` beside a closed WAL-mode ledger, which `mode=ro` alone does and which fails on a read-only mount.
+  A file with a `-wal` is read with plain `mode=ro`, so rows still in the log are seen; that needs a writable directory for the `-shm`, as any reader of a live WAL database does.
+  A writer that opens a closed file while it is being read is not supported, because an immutable reader assumes the file does not change: copy or quiesce a ledger before reading it.
 - **An export** (`-export PATH`): one or more `ExportPage` documents as `GET /usage/records` answers them, concatenated.
   Every field the export writes must be present, and only `costUSD` may be null.
   Decoding alone would read a missing or null count as zero and a page without `records` as an empty ledger; an explicit `0` or `[]` stays valid.
-  An unknown field is refused as well, because a renamed field is a missing one under another name, and a record whose seq is above its page's `maxSeq` is refused.
+  Every member name must be one the export writes, exactly and once, at page and at record level.
+  The struct decode matches names without regard to case and keeps the last of two, so a `"Records": []` after a checked `"records"` would otherwise empty the page, and a second `outputTokens` would replace the checked one.
+  A record whose seq is above its page's `maxSeq` is refused.
 
-Every row is checked against every rule the schema's `CHECK` constraints encode: seq at least 1, a non-empty entry id, a tenant of 1 to 256 characters, a request id and model of at most 256 bytes, a status from 100 to 599, a known outcome and accuracy, a cut-short cause exactly on a `cut_short` outcome, counts from 0 to `MaxTokens`, tokens only on engine records, content events only on estimated records, a cost only on an engine record and only with a price source, a non-negative finite cost, a refused request with neither, a start after the Unix epoch, an end the ledger's nanoseconds can hold, and `ended >= started`.
+Every row is checked against every rule the schema's `CHECK` constraints encode: seq at least 1, a non-empty entry id, a tenant of 1 to 256 characters counted as SQLite's `length()` counts them, up to the first NUL, a request id and model of at most 256 stored bytes, a status from 100 to 599, a known outcome and accuracy, a cut-short cause exactly on a `cut_short` outcome, counts from 0 to `MaxTokens`, tokens only on engine records, content events only on estimated records, a cost only on an engine record and only with a price source, a non-negative finite cost, a refused request with neither, a start after the Unix epoch, an end the ledger's nanoseconds can hold, and `ended >= started`.
 A file the schema wrote cannot break them, but an export file can be edited, so a row that breaks one is refused with its entry id, not summed.
+The byte bound is applied to what the value can have been when stored: the gateway keeps a request id's bytes as they came, and the export's JSON encoder turns each invalid byte into U+FFFD, three bytes, so each U+FFFD in an exported value is counted as one byte.
 
 Every row read is held in memory, because duplicates are looked for across all inputs.
 A row is a 248-byte struct plus about 180 bytes of strings, so about 0.5 KB, and ten million rows need several GB; this figure is computed from the struct, not profiled.
@@ -97,7 +103,7 @@ Which rows to compare: the counters cover what one process wrote since it starte
 The selection is by seq, `(-after-seq, -through-seq]`, the order rows were written in, not by `EndedAt`, because a spooled record from before a restart is written, and counted, by the next process.
 An absent `-through-seq` means no upper bound, and an explicit one, `0` included, is a bound; equal bounds select no row, which is how an idle interval checks that the counters did not move.
 With `-metrics-baseline` the comparison is against the counters' increase between two scrapes.
-Both scrapes must carry `process_start_time_seconds` with the same value, because a restarted process can climb past every earlier value before the second scrape and look monotonic.
+Both scrapes must carry `process_start_time_seconds`, as one unlabelled gauge with a finite positive value, and the same value in both, because a restarted process can climb past every earlier value before the second scrape and look monotonic.
 A different start time, or a series that went down or vanished, is a counter reset and is refused rather than compared.
 The gateway binary serves the start time through controller-runtime's process collector; a test in `cmd/gateway` pins that.
 Rows from more than one ledger id are refused, because one process's counters describe one file.
@@ -135,7 +141,7 @@ No Control API endpoint is added: the Control API's view is Postgres, and the co
 Adding the invoice split to `/api/v1/tenants/{tenant}/usage` is the natural next step on that side, and is left to a change in the Java service.
 `reconcile` exits non-zero on FAIL so a script can gate on it.
 Both commands refuse an argument that is not a flag, because the flag parser stops at the first one and would drop every flag after it.
-The text forms quote, with Go escapes, any caller-supplied value that holds a control character, a space, a quote or a comma, or that reads `-`, so a model name cannot add a column, a row or a terminal escape; the JSON forms and the grouping keep the original bytes.
+The text forms quote, with Go escapes, any caller-supplied value, in series keys as in invoice cells, that holds a control character, a space, a quote or a comma, or that reads `-`, so a model name cannot add a column, a row or a terminal escape; the JSON forms and the grouping keep the original bytes.
 A ledger read and found empty is still named in both reports, because its identity comes from the file, not from its rows.
 
 ## What each test pins
@@ -156,10 +162,16 @@ A ledger read and found empty is still named in both reports, because its identi
 | cost drift beyond rounding | fails; within rounding passes |
 | baseline reset | a counter lower in the later scrape, or a different process start time, is refused |
 | baseline without a start time | either scrape lacking `process_start_time_seconds` is refused |
-| not a ledger | a zero-byte, text or unrelated SQLite file, a directory, or another schema version is refused and left byte-identical |
+| not a ledger | a zero-byte, text, unrelated or unrelated WAL-mode SQLite file, a directory, or another schema version is refused and left byte-identical |
 | missing or null export field | a page with only `ledgerId`, a null `records`, a missing or null count, a missing `costUSD` are refused; `[]` and a null cost are not |
 | schema mirror | status, lengths, cut-short cause, seq and time range are refused like the schema refuses them |
-| control characters | a model with a tab, newline and escape is quoted in the table and unchanged in JSON |
+| control characters | a model with a tab, newline and escape is quoted in the table and unchanged in JSON; U+202E in a series key or entry id is escaped in the reconciliation text |
+| exported request id at the bound | a stored 256-byte id with invalid bytes, exported by the real handler, is read |
+| tenant and NUL | a leading NUL is refused; a stored prefix, NUL and long suffix the schema accepted is read |
+| URI characters in the path | `?`, `#` and `%` in the file name open that file, not a decoy, and create nothing |
+| closed and live WAL ledgers | a closed one is read with no sidecar created; a live one's rows in the log are seen |
+| member names | a second-case or repeated member at page or record level is refused |
+| process start shape | an infinite, NaN, zero, negative or labelled start time is refused |
 | empty ledger | its identity is listed by the invoice and the reconciliation |
 | duplicate outside the selection | the reconciliation fails on it |
 | idle interval | equal seq bounds pass with a zero increase and fail with any other; `-through-seq 0` is a bound |
