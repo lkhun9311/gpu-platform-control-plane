@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,6 +136,8 @@ func TestUsageOTLPMetricsRefusesSettingsThatCannotWork(t *testing.T) {
 // Mutations that turn this red: put the metrics flush ahead of the ledger close, hand the recorder a nil meter, or
 // drop the instance id.
 func TestUsageOTLPMetricsExportsWhatTheLedgerWrote(t *testing.T) {
+	// The resource reads the process environment, not the injected getenv, and an id set there would replace ours.
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	exp, made := fakeUsageExporter(t)
 	env := map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"}
 	s := &gateway.Server{}
@@ -280,4 +284,110 @@ func exportedHasOverflow(exp *captureExporter, name string) bool {
 		}
 	})
 	return found
+}
+
+// The endpoint checked is the one the exporter will use, chosen by the exporter's own precedence, and a value the
+// exporter would skip refuses the start instead of sending usage somewhere else.
+// Mutations that turn this red: check only that a variable is non-empty, fall back to the generic variable when the
+// metrics one does not parse, or skip the url.Parse error.
+func TestUsageOTLPMetricsEndpointIsTheOneTheExporterUses(t *testing.T) {
+	const metricsVar, genericVar = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"
+	for _, c := range []struct {
+		name             string
+		metrics, generic string
+		want             string
+	}{
+		{name: "generic host:port", generic: "collector:4317", want: "collector:4317"},
+		{name: "generic http url", generic: "http://collector:4317", want: "collector:4317"},
+		{name: "metrics wins over generic", metrics: "https://usage:4317", generic: "http://traces:4317",
+			want: "usage:4317"},
+		{name: "blank metrics is unset, as the exporter trims it", metrics: "  \t", generic: "traces:4317",
+			want: "traces:4317"},
+		{name: "scheme-less with slashes", generic: "//collector:4317", want: "collector:4317"},
+		{name: "grpc resolver target", metrics: "dns:///collector:4317", want: "dns:///collector:4317"},
+		{name: "padded value", metrics: "  collector:4317\n", want: "collector:4317"},
+		{name: "both blank", metrics: " ", generic: "\t"},
+		{name: "neither set"},
+		// url.Parse rejects an IP with a port and no scheme, and the exporter would then use the generic endpoint.
+		{name: "malformed metrics does not fall back", metrics: "10.0.0.1:4317", generic: "http://traces:4317"},
+		{name: "malformed generic", generic: "10.0.0.1:4317"},
+		{name: "control character", metrics: "http://collector:4317/\x7f"},
+		{name: "scheme without host", metrics: "http://", generic: "http://traces:4317"},
+		{name: "bare word", generic: "collector"},
+	} {
+		env := map[string]string{metricsVar: c.metrics, genericVar: c.generic}
+		got, err := usageMetricsEndpoint(func(k string) string { return env[k] })
+		switch {
+		case c.want == "" && err == nil:
+			t.Errorf("%s: accepted, target %q", c.name, got)
+		case c.want != "" && err != nil:
+			t.Errorf("%s: refused: %v", c.name, err)
+		case got != c.want:
+			t.Errorf("%s: target %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Through startup too: a refused endpoint makes no exporter.
+	_, made := fakeUsageExporter(t)
+	env := map[string]string{metricsVar: "10.0.0.1:4317", genericVar: "http://traces:4317"}
+	if steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{
+		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
+		getenv: func(k string) string { return env[k] }}); err == nil {
+		runExitSteps(context.Background(), steps...)
+		t.Fatal("a metrics endpoint the exporter would skip was accepted")
+	}
+	if *made != 0 {
+		t.Fatalf("%d exporters made for a refused endpoint", *made)
+	}
+}
+
+// A startup that fails after the ledger started still runs the ledger's exit steps, so rows already written are in a
+// final export.
+// A spooled recorder writes the previous process's records as soon as it starts, and a row written then and never
+// exported would be missing from OTLP for good, since the next start finds it present and counts nothing.
+// Mutation that turns this red: return the error from startListening without running the exit steps.
+func TestUsageExitStepsRunWhenStartupFailsAfterTheLedger(t *testing.T) {
+	exp, _ := fakeUsageExporter(t)
+	env := map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"}
+	s := &gateway.Server{}
+	steps, err := startUsageLedger(context.Background(), s, usageFlags{
+		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
+		getenv: func(k string) string { return env[k] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitThroughLedger(t, s, usage.Record{EntryID: "replayed", Tenant: "acme", Model: "llama", Status: 200,
+		Outcome: usage.OutcomeCompleted, Accuracy: usage.AccuracyEngineFinal, InputTokens: 9, OutputTokens: 1,
+		StartedAt: time.Now(), EndedAt: time.Now()})
+	tracingFlushed := false
+	_, _, _, err = startListening(context.Background(), steps,
+		func() (func(context.Context) error, error) {
+			return func(context.Context) error { tracingFlushed = true; return nil }, nil
+		},
+		func() (net.Listener, net.Listener, error) { return nil, nil, errors.New("address already in use") })
+	if err == nil {
+		t.Fatal("a failed listen was not reported")
+	}
+	if got := exportedSum(t, exp, gateway.UsageInputTokensMetric); got != 9 {
+		t.Fatalf("exported input tokens %d after a failed start, want 9", got)
+	}
+	if !tracingFlushed {
+		t.Fatal("the tracer set up before the failed listen was not flushed")
+	}
+
+	// A tracing failure comes before any listener, and the ledger's steps run then too, under a deadline.
+	var ran []string
+	probe := []exitStep{{name: "probe", run: func(ctx context.Context) error {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("the exit steps ran without exit's deadline")
+		}
+		ran = append(ran, "probe")
+		return nil
+	}}}
+	listened := false
+	_, _, _, err = startListening(context.Background(), probe,
+		func() (func(context.Context) error, error) { return nil, errors.New("bad sampler") },
+		func() (net.Listener, net.Listener, error) { listened = true; return nil, nil, nil })
+	if err == nil || listened || !slices.Equal(ran, []string{"probe"}) {
+		t.Fatalf("tracing failure: err %v, listened %v, steps run %v", err, listened, ran)
+	}
 }

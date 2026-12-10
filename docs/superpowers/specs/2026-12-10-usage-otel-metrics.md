@@ -16,6 +16,10 @@ The gateway refuses to start when the flag is set and any of these holds:
 
 - no `--usage-ledger-path`, because the counters are moved by ledger inserts and would never move;
 - neither endpoint variable is set, because the exporter would send to `localhost:4317`, where a pod has no collector;
+- the endpoint the exporter would use does not parse or names no host (`usageMetricsEndpoint`).
+  The exporter trims each variable, prefers `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` when it is non-blank, and logs and skips a value `url.Parse` rejects, such as `10.0.0.1:4317` without a scheme.
+  Skipping would send usage to the generic (trace) endpoint, or to `localhost:4317`, so the variable the exporter would choose is checked by the same precedence and a value it would skip refuses the start.
+  Accepted forms: `http(s)://host:port`, `//host:port`, `name:port`, and a gRPC resolver target such as `dns:///host:port`;
 - `OTEL_SDK_DISABLED=true` or `OTEL_METRICS_EXPORTER=none`, which contradict the flag.
 
 The flag is required even when an OTLP endpoint is already set for traces.
@@ -106,8 +110,13 @@ The contract, for one gateway process (one `service.instance.id`):
 
 Where the two can differ, the ledger is right:
 
-- A process killed without its exit steps (SIGKILL, OOM) loses whatever it counted since its last export, at most one export interval of rows; the rows are in the ledger.
+- A process killed without its exit steps (SIGKILL, OOM) loses whatever it counted since its last **successful** export; the rows are in the ledger.
+  While exports succeed that is at most one export interval of rows.
+  When the collector has been unreachable, it is everything since the collector was last reached, which has no bound but the outage: a gateway killed after a 30-minute collector outage loses 30 minutes of counts.
+  So a reconciliation window must not be sized from the export interval alone; it has to cover the longest collector outage a process can outlive, and the gap is read from `/usage/records`.
   With a clean exit the flush runs after the ledger closes, so the rows the close writes are in the last export (pinned by `TestUsageOTLPMetricsExportsWhatTheLedgerWrote`).
+- A startup that fails after the ledger started (tracing setup or a listener) runs the ledger's exit steps and the metrics flush before exiting (`startListening`, pinned by `TestUsageExitStepsRunWhenStartupFailsAfterTheLedger`).
+  A spooled recorder starts writing the previous process's records as soon as it is made, and a row written then and never exported would be missing from OTLP for good, because the next start finds it present and counts nothing.
 - An export that fails for longer than the exporter's retry window is caught up by the next one, because the values are cumulative; one that fails until the process exits is lost.
 - Retention deletes ledger rows; the counters are not moved by deletion.
 

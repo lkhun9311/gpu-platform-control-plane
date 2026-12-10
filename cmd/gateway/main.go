@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -479,21 +480,25 @@ func main() {
 	// On a gateway whose whole job is proxying long generations that is the failure mode most worth having.
 	// Off unless OTEL_EXPORTER_OTLP_ENDPOINT or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is set (issue #717).
 	// Installed before the server starts, so the first request already has a tracer to report to.
-	shutdownTracing, err := tracing.Setup(ctx, "gpuaas-gateway", os.Getenv)
+	var api, metrics *http.Server
+	shutdownTracing, apiLn, metricsLn, err := startListening(logr.NewContext(ctx, log), usageExit,
+		func() (func(context.Context) error, error) { return tracing.Setup(ctx, "gpuaas-gateway", os.Getenv) },
+		func() (net.Listener, net.Listener, error) {
+			api = newAPIServer(":8080", s.Handler(), apiReadHeaderTimeout, apiReadTimeout)
+			metrics = &http.Server{Addr: ":8081", Handler: s.MetricsHandler()}
+			apiLn, err := net.Listen("tcp", api.Addr)
+			if err != nil {
+				return nil, nil, fmt.Errorf("listen on %s: %w", api.Addr, err)
+			}
+			metricsLn, err := net.Listen("tcp", metrics.Addr)
+			if err != nil {
+				_ = apiLn.Close()
+				return nil, nil, fmt.Errorf("listen on %s: %w", metrics.Addr, err)
+			}
+			return apiLn, metricsLn, nil
+		})
 	if err != nil {
-		log.Error(err, "unable to set up tracing")
-		os.Exit(1)
-	}
-	api := newAPIServer(":8080", s.Handler(), apiReadHeaderTimeout, apiReadTimeout)
-	metrics := &http.Server{Addr: ":8081", Handler: s.MetricsHandler()}
-	apiLn, err := net.Listen("tcp", api.Addr)
-	if err != nil {
-		log.Error(err, "unable to listen", "addr", api.Addr)
-		os.Exit(1)
-	}
-	metricsLn, err := net.Listen("tcp", metrics.Addr)
-	if err != nil {
-		log.Error(err, "unable to listen", "addr", metrics.Addr)
+		log.Error(err, "gateway did not start")
 		os.Exit(1)
 	}
 	log.Info("serving", "addr", api.Addr)
@@ -509,6 +514,38 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("stopped serving")
+}
+
+// startListening sets up tracing and opens the listeners, the startup steps that can still fail after the usage
+// ledger has started.
+//
+// A failure here runs the ledger's exit steps, under exit's budget, before returning.
+// A spooled recorder starts writing what the previous process left as soon as it is made, so by now rows may be in
+// the ledger that only this process's meter has counted.
+// Exiting without the steps would lose that count from the OTLP export for good, because the next start finds those
+// entries already written and inserts, and counts, nothing.
+// Running the steps was chosen over starting the ledger after the listeners, because the metrics handler mounts
+// /usage only when it is built with the ledger already in place.
+func startListening(ctx context.Context, usageExit []exitStep,
+	setupTracing func() (func(context.Context) error, error),
+	listen func() (net.Listener, net.Listener, error)) (func(context.Context) error, net.Listener, net.Listener, error) {
+	abort := func(err error, steps ...exitStep) (func(context.Context) error, net.Listener, net.Listener, error) {
+		// A fresh context, because the failure may have come from ctx itself being done.
+		exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), logr.FromContextOrDiscard(ctx)),
+			exitBudget)
+		defer cancel()
+		runExitSteps(exitCtx, append(slices.Clone(usageExit), steps...)...)
+		return nil, nil, nil, err
+	}
+	shutdownTracing, err := setupTracing()
+	if err != nil {
+		return abort(fmt.Errorf("set up tracing: %w", err))
+	}
+	apiLn, metricsLn, err := listen()
+	if err != nil {
+		return abort(err, exitStep{name: "flush traces", run: shutdownTracing})
+	}
+	return shutdownTracing, apiLn, metricsLn, nil
 }
 
 // exitStep is one step of the exit sequence after the drain.

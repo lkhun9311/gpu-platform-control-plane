@@ -78,7 +78,9 @@ func collectUsage(t *testing.T, reader sdkmetric.Reader) map[usageKey]usageSums 
 // have the recorder report a skipped duplicate or a store-refused record as written.
 func TestUsageOTLPCountersReconcileWithTheLedger(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
-	meter, err := NewUsageMeter(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	// The limit is far above the series this test makes, and stated so the SDK's default cannot fold any of them.
+	meter, err := NewUsageMeter(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader),
+		sdkmetric.WithCardinalityLimit(1000)))
 	if err != nil {
 		t.Fatal(err)
 	}
