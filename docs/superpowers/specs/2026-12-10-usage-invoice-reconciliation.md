@@ -67,7 +67,7 @@ The independent count is the gateway's own Prometheus counters, incremented by `
 - `gpuaas_gateway_usage_cost_usd_total{tenant, model}`
 - `gpuaas_gateway_usage_records_lost_total`
 
-They live in process memory and the rows live in the file, so they disagree when the file loses, duplicates or gains a row the process did not write.
+They live in process memory and the rows live in the file, so they disagree when the file loses, duplicates or gains a row the process did not write (see the section on the Control API for what they cannot see).
 They are not independent of the meter: both are fed the same `Record`, so the check catches what happens between write and read, not a miscounted token.
 
 The ledger side is projected onto the counters' labels exactly as `ObserveUsageWritten` does: a refused record is counted under model `""`, tokens only when positive, cost only when positive.
@@ -95,11 +95,32 @@ That reads as a FAIL, which is the right answer at that instant; repeat on a qui
 
 A scrape that lacks `gpuaas_gateway_usage_records_lost_total` is refused: every gateway registers that series, so its absence means the file is not a gateway scrape, and comparing against it would read as a ledger full of extra rows.
 
+## How this relates to the Control API
+
+The Control API (`services/control-api`) already pulls every gateway's export into Postgres `usage_ledger` and serves two things over it.
+
+- `GET /api/v1/tenants/{tenant}/usage` gives one tenant's totals over `[from, to)` by `ended_at`: request count, input and output token sums, and one `SUM(cost_usd)`.
+  The invoice uses the same window rule, so for the same rows its total request count and token sums equal those totals.
+  Its priced cost can differ from `costUsd` by at most 0.5e-9 USD per priced record, from the per-record rounding above.
+  What the invoice adds is the split: that single cost sum blends price sources and partial lower bounds, and does not say how many requests it leaves unpriced.
+- `GET /api/v1/usage/reconciliation` compares Postgres against the gateway's own `/usage` report per tenant, and reports `lostRecords` and the copies whose content conflicted.
+  That is the gateway file against its copy.
+  This reconciliation is not a second copy of it: it compares the gateway file against the gateway process's own counters, a pair the Control API never reads.
+
+What the counter check can and cannot see, stated plainly because it is easy to over-read:
+
+- The counters move only for rows the store inserted (`Recorder.settle` calls `onWritten` with the inserted records).
+  A record lost before the store, by a full queue, a batch that failed every attempt or a drain that gave up, is missing from the file **and** from the request counters, so the two still agree.
+  The only trace of it is `usage_records_lost_total`, and the check fails on any increase of it rather than letting the agreement read as completeness.
+  A process killed with records in its memory queue leaves no trace in either, because the lost counter dies with it; no check here can find those.
+- What the comparison itself finds is a file that no longer matches what the process wrote: rows removed by retention or a replaced volume, rows that appeared without being counted (a spooled record written by a later process is counted by that process, not this one), and duplicate entry ids in an export.
+
 ## Exposure
 
 `platformctl usage invoice` and `platformctl usage reconcile`, beside `platformctl workload-runs`.
 platformctl already exists to read durable records from a shell, so it gains a second record type rather than the repository gaining a ninth binary.
-This repository has no Control API that serves usage (the Control API that reads the export lives elsewhere), so there is no endpoint.
+No Control API endpoint is added: the Control API's view is Postgres, and the counters this check needs are scraped from the gateway's metrics port, which the Control API does not read today.
+Adding the invoice split to `/api/v1/tenants/{tenant}/usage` is the natural next step on that side, and is left to a change in the Java service.
 `reconcile` exits non-zero on FAIL so a script can gate on it.
 
 ## What each test pins
