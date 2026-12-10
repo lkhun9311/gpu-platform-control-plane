@@ -1,0 +1,171 @@
+{
+  "applied": true,
+  "generation": 4,
+  "model": "qwen25-release",
+  "wait": {
+    "wantGeneration": 4,
+    "readError": false,
+    "observedGeneration": 4,
+    "phase": "Ready",
+    "renderedArgs": [
+      "Qwen/Qwen2.5-7B-Instruct",
+      "--dtype=half",
+      "--max-model-len=16384",
+      "--max-num-seqs=64",
+      "--gpu-memory-utilization=0.90",
+      "--no-enable-prefix-caching",
+      "--max-num-batched-tokens=512",
+      "--scheduling-policy=priority",
+      "--no-async-scheduling",
+      "--port=8000",
+      "--served-model-name=qwen25-release",
+      "--revision=a09a35458c702b33eeacc393d103063234e8bc28",
+      "--tokenizer-revision=a09a35458c702b33eeacc393d103063234e8bc28"
+    ],
+    "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "renderedStrategy": {
+      "rollingUpdate": {
+        "maxSurge": 1,
+        "maxUnavailable": 0
+      },
+      "type": "RollingUpdate"
+    },
+    "renderedNew": true,
+    "replicasConverged": true,
+    "infdStatus": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-09T17:37:05Z",
+          "message": "all replicas ready",
+          "observedGeneration": 4,
+          "reason": "MinimumReplicasAvailable",
+          "status": "True",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-09T17:38:05Z",
+          "message": "every serving Pod runs the rendered engine",
+          "observedGeneration": 4,
+          "reason": "RenderedEngineInForce",
+          "status": "True",
+          "type": "EngineInForce"
+        }
+      ],
+      "observedGeneration": 4,
+      "phase": "Ready",
+      "readyReplicas": 1
+    },
+    "deploymentStatus": {
+      "availableReplicas": 1,
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-09T17:33:55Z",
+          "lastUpdateTime": "2026-12-09T17:33:55Z",
+          "message": "Deployment has minimum availability.",
+          "reason": "MinimumReplicasAvailable",
+          "status": "True",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-09T17:33:44Z",
+          "lastUpdateTime": "2026-12-09T17:37:05Z",
+          "message": "ReplicaSet \"release-79498569c4\" has successfully progressed.",
+          "reason": "NewReplicaSetAvailable",
+          "status": "True",
+          "type": "Progressing"
+        }
+      ],
+      "observedGeneration": 4,
+      "readyReplicas": 1,
+      "replicas": 1,
+      "terminatingReplicas": 0,
+      "updatedReplicas": 1
+    },
+    "ready": true,
+    "result": "ready",
+    "newPodRestarts": 0,
+    "newPodReadySeen": true,
+    "engineNodes": [
+      "relgpu2-worker2"
+    ]
+  },
+  "smoke": {
+    "pass": false,
+    "model": "qwen25-release",
+    "ttft_bound_ms": 2044.0,
+    "runId": "2acb60fe31224ecb8ec875aac0022257",
+    "requested": 3,
+    "budget_s": 150.0,
+    "elapsed_s": 13.78,
+    "causes": [],
+    "requests": [
+      {
+        "status": 200,
+        "ttft_ms": 3122.5,
+        "chunks": 16,
+        "done": true,
+        "causes": [
+          "ttft"
+        ],
+        "reasons": [
+          "TTFT 3122.5 ms over the 2044.0 ms bound"
+        ],
+        "models": [
+          "qwen25-release"
+        ]
+      },
+      {
+        "status": 200,
+        "ttft_ms": 3123.3,
+        "chunks": 16,
+        "done": true,
+        "causes": [
+          "ttft"
+        ],
+        "reasons": [
+          "TTFT 3123.3 ms over the 2044.0 ms bound"
+        ],
+        "models": [
+          "qwen25-release"
+        ]
+      },
+      {
+        "status": 200,
+        "ttft_ms": 3122.5,
+        "chunks": 16,
+        "done": true,
+        "causes": [
+          "ttft"
+        ],
+        "reasons": [
+          "TTFT 3122.5 ms over the 2044.0 ms bound"
+        ],
+        "models": [
+          "qwen25-release"
+        ]
+      }
+    ],
+    "warmupRequested": 1,
+    "warmup": [
+      {
+        "status": 200,
+        "ttft_ms": 3124.5,
+        "chunks": 16,
+        "done": true,
+        "causes": [
+          "ttft"
+        ],
+        "reasons": [
+          "TTFT 3124.5 ms over the 2044.0 ms bound"
+        ],
+        "models": [
+          "qwen25-release"
+        ]
+      }
+    ],
+    "maxTokens": 16,
+    "promptFile": "/scripts/prompt.txt",
+    "promptChars": 40000
+  },
+  "smokeExit": 1
+}

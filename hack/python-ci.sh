@@ -22,6 +22,7 @@ SUITES=(
   hack/vllm-plugins
   hack/eks-serve/prefix-route-study
   hack/eks-serve/holdcap-study
+  hack/eks-serve/release-study
   hack/gie-epp
   hack/e2e-kind
   hack/eks-serve/gpu-case

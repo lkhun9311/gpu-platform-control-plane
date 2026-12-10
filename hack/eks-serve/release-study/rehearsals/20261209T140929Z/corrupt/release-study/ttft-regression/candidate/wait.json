@@ -1,0 +1,76 @@
+{
+  "wantGeneration": 4,
+  "readError": false,
+  "observedGeneration": 4,
+  "phase": "Ready",
+  "renderedArgs": [
+    "Qwen/Qwen2.5-7B-Instruct",
+    "--dtype=half",
+    "--max-model-len=16384",
+    "--max-num-seqs=64",
+    "--gpu-memory-utilization=0.90",
+    "--no-enable-prefix-caching",
+    "--max-num-batched-tokens=512",
+    "--scheduling-policy=priority",
+    "--no-async-scheduling",
+    "--port=8000",
+    "--served-model-name=qwen25-7b-release-v3",
+    "--revision=a09a35458c702b33eeacc393d103063234e8bc28",
+    "--tokenizer-revision=a09a35458c702b33eeacc393d103063234e8bc28"
+  ],
+  "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+  "renderedNew": true,
+  "replicasConverged": true,
+  "infdStatus": {
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-09T14:22:22Z",
+        "message": "all replicas ready",
+        "observedGeneration": 4,
+        "reason": "MinimumReplicasAvailable",
+        "status": "True",
+        "type": "Available"
+      },
+      {
+        "lastTransitionTime": "2026-12-09T14:22:22Z",
+        "message": "every serving Pod runs the rendered engine",
+        "observedGeneration": 4,
+        "reason": "RenderedEngineInForce",
+        "status": "True",
+        "type": "EngineInForce"
+      }
+    ],
+    "observedGeneration": 4,
+    "phase": "Ready",
+    "readyReplicas": 1
+  },
+  "deploymentStatus": {
+    "availableReplicas": 1,
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-09T14:22:22Z",
+        "lastUpdateTime": "2026-12-09T14:22:22Z",
+        "message": "Deployment has minimum availability.",
+        "reason": "MinimumReplicasAvailable",
+        "status": "True",
+        "type": "Available"
+      },
+      {
+        "lastTransitionTime": "2026-12-09T14:19:10Z",
+        "lastUpdateTime": "2026-12-09T14:22:22Z",
+        "message": "ReplicaSet \"release-57dbf596fd\" has successfully progressed.",
+        "reason": "NewReplicaSetAvailable",
+        "status": "True",
+        "type": "Progressing"
+      }
+    ],
+    "observedGeneration": 4,
+    "readyReplicas": 1,
+    "replicas": 1,
+    "terminatingReplicas": 0,
+    "updatedReplicas": 1
+  },
+  "ready": true,
+  "result": "ready",
+  "newPodRestarts": 0
+}

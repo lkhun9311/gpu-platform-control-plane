@@ -1,0 +1,15 @@
+# Read-only AWS call with the gpu-lab profile in ap-northeast-2 at 2026-12-09T13:47:09Z, output as printed.
+# aws ec2 describe-spot-price-history --instance-types g5.xlarge g5.2xlarge --product-descriptions Linux/UNIX --start-time 2026-12-09T13:47:09Z
+g5.xlarge	ap-northeast-2d	0.622300	2026-12-09T13:00:00+00:00
+g5.xlarge	ap-northeast-2a	0.608400	2026-12-09T12:00:00+00:00
+g5.2xlarge	ap-northeast-2a	0.686700	2026-12-09T12:00:00+00:00
+g5.2xlarge	ap-northeast-2c	0.711400	2026-12-09T10:00:00+00:00
+g5.xlarge	ap-northeast-2c	0.638900	2026-12-09T09:00:00+00:00
+g5.2xlarge	ap-northeast-2d	0.740700	2026-12-09T07:00:00+00:00
+# Public Hugging Face Hub API, read the same day without credentials.
+# GET /api/models/Qwen/Qwen2.5-7B-Instruct -> sha a09a35458c702b33eeacc393d103063234e8bc28; tree sums 15,231,271,888 bytes of .safetensors
+# GET /api/models/Qwen/Qwen2.5-3B-Instruct/tree/aa8e72537993ba99e69dfaafa59ed015b17504d1 -> 6,171,926,992 bytes of .safetensors
+# GET /api/models/Qwen/Qwen2.5-3B-Instruct/revision/aa8e72537993ba99e69dfaafa59ed015b17504d1 -> 200
+# GET /api/models/Qwen/Qwen2.5-3B-Instruct/revision/0000000000000000000000000000000000000000 -> 404
+# GET /api/models/Qwen/Qwen2.5-7B-Instruct/revision/a09a35458c702b33eeacc393d103063234e8bc28 -> 200
+# tokenizer.json, tokenizer_config.json, vocab.json and merges.txt: identical sha256 at the 3B and 7B revisions above

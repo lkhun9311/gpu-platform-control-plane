@@ -144,7 +144,7 @@ else
 fi
 out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" SESSION_CONFIRM=yes AWS_PROFILE=stub \
   EGRESS_CIDR=192.0.2.1/32 STUDY=nope EXDIR="$repo/ex/nope" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
-if grep -q "(holdcap, prefixroute, gpucase, e2e)" <<<"$out"; then
+if grep -q "(holdcap, prefixroute, gpucase, release, e2e)" <<<"$out"; then
   ok "an unknown study's refusal names e2e among the studies"
 else
   bad "an unknown study's refusal does not name e2e: $(grep -m1 FATAL <<<"$out")"
