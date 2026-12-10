@@ -34,14 +34,19 @@ import (
 )
 
 // schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
-const schemaVersion = 1
+//
+// Version 1 was the layout of two earlier unreleased builds of this package, one without the meter marker and one
+// with it.
+// Neither left this branch's tests, so no version-1 ledger exists in the field and none is migrated; the bump only
+// makes such a file refuse by version instead of failing later on a missing column.
+const schemaVersion = 2
 
 // ledgerKind marks a file as this meter's ledger.
 // internal/ledger and internal/usage also keep a schema_migrations table at a low version, so the version alone
 // cannot tell their files from this one.
 const ledgerKind = "gpu-second-meter"
 
-// schema is version 1.
+// schema is version 2.
 //
 // uid is the primary key so that a re-list, including one by a restarted operator, updates the pod's row rather
 // than adding a second one.
@@ -203,6 +208,17 @@ func tableExists(ctx context.Context, q queryer, name string) (bool, error) {
 
 // verify checks that q is this meter's ledger at this schema version, and returns the resource it meters.
 func (s *Store) verify(ctx context.Context, q queryer) (corev1.ResourceName, error) {
+	// The version is read first, so that a ledger of an earlier layout is refused by its version, which names the
+	// cause, before a missing table would make it look like some other database.
+	if ok, err := tableExists(ctx, q, "schema_migrations"); err == nil && ok {
+		var have int
+		if err := q.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&have); err == nil && have != schemaVersion {
+			return "", fmt.Errorf("%s is not a gpu meter ledger of this layout: it is at schema version %d and this binary "+
+				"reads version %d; it is either another ledger or a meter ledger of an unreleased earlier layout, and "+
+				"neither is migrated",
+				s.path, have, schemaVersion)
+		}
+	}
 	for _, table := range []string{"schema_migrations", "meter_meta", "gpu_intervals"} {
 		ok, err := tableExists(ctx, q, table)
 		if err != nil {
@@ -241,6 +257,17 @@ func (s *Store) initialise() error {
 	if err != nil {
 		return fmt.Errorf("read gpu meter ledger %s schema: %w", s.path, err)
 	}
+	if !exists {
+		// A database with no schema_migrations is not therefore empty.
+		// Anything else in it belongs to some other program, and the meter's tables must not be written beside it.
+		var objects int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`).Scan(&objects); err != nil {
+			return fmt.Errorf("read gpu meter ledger %s schema: %w", s.path, err)
+		}
+		if objects > 0 {
+			return fmt.Errorf("%s is not a gpu meter ledger: it holds %d schema objects of another program", s.path, objects)
+		}
+	}
 	if exists {
 		have, err := s.verify(ctx, tx)
 		if err != nil {
@@ -269,33 +296,46 @@ func (s *Store) initialise() error {
 
 // ApplyResult is what one list changed in the ledger.
 type ApplyResult struct {
-	// Upserted is how many observations were written, new or updated.
+	// Upserted is how many observations were offered to the ledger; a terminal one without a start changes a row
+	// only when the ledger already held it, and Closed counts those.
 	Upserted int
+	// Closed is how many held rows a terminal status without any start turned into end_unknown.
+	Closed int
 	// Gone is how many open intervals became unobserved_end because their pod was no longer listed.
 	Gone int
 }
 
-// The upserts never rewrite the tenant a row was first written under.
-// A later list that resolves another tenant, or none, only sets policy_changed, because moving the row would move
-// time already reported for earlier periods to a tenant that did not hold it then.
+// The upserts never rewrite the tenant a row was first written under; markPolicyChanged records a different later
+// resolution instead, because moving the row would move time already reported for earlier periods to a tenant that
+// did not hold it then.
 // start_incomplete is likewise fixed by the first list: a later list cannot recover a start the first one had lost,
 // and the MIN below keeps any start an earlier list did see.
-// An observed row is never touched again, because its end came from the kubelet once the pod was terminal.
-const policyChanged = `policy_changed = (policy_changed OR tenant <> excluded.tenant OR unattributed <> excluded.unattributed)`
+// An observed row's state and times are never touched again, because its end came from the kubelet once the pod was
+// terminal.
+//
+// markPolicyChanged runs for every observation, apart from the upserts and whatever state the row is in, so a pod
+// that stays listed after it ended still records a later change.
+const markPolicyChanged = `UPDATE gpu_intervals SET policy_changed = 1
+	WHERE uid = ? AND policy_changed = 0 AND (tenant <> ? OR unattributed <> ?)`
+
+// closeWithoutStart closes a row the meter already holds when a terminal status has lost every start.
+// It creates no row, because a pod never seen with a start has no time the meter can place.
+const closeWithoutStart = `UPDATE gpu_intervals SET state = 'end_unknown'
+	WHERE uid = ? AND state IN ('open', 'unobserved_end')`
 
 const insertColumns = `INSERT INTO gpu_intervals (uid, namespace, name, tenant, unattributed, gpus, state,
 		started_at_unix_nanos, ended_at_unix_nanos, last_seen_running_unix_nanos, start_incomplete, policy_changed)`
 
 const upsertOpen = insertColumns + `
 	VALUES (?, ?, ?, ?, ?, ?, 'open', ?, NULL, ?, ?, 0)
-	ON CONFLICT (uid) DO UPDATE SET ` + policyChanged + `, state = 'open',
+	ON CONFLICT (uid) DO UPDATE SET state = 'open',
 		started_at_unix_nanos = MIN(started_at_unix_nanos, excluded.started_at_unix_nanos),
 		last_seen_running_unix_nanos = MAX(last_seen_running_unix_nanos, excluded.last_seen_running_unix_nanos)
 	WHERE state IN ('open', 'unobserved_end')`
 
 const upsertObserved = insertColumns + `
 	VALUES (?, ?, ?, ?, ?, ?, 'observed', ?, ?, NULL, ?, 0)
-	ON CONFLICT (uid) DO UPDATE SET ` + policyChanged + `, state = 'observed',
+	ON CONFLICT (uid) DO UPDATE SET state = 'observed',
 		started_at_unix_nanos = MIN(started_at_unix_nanos, excluded.started_at_unix_nanos),
 		ended_at_unix_nanos = excluded.ended_at_unix_nanos
 	WHERE state <> 'observed'`
@@ -304,7 +344,7 @@ const upsertObserved = insertColumns + `
 // It stays open to a later observed upsert, in case the finish times are written after the phase.
 const upsertEndUnknown = insertColumns + `
 	VALUES (?, ?, ?, ?, ?, ?, 'end_unknown', ?, NULL, NULL, ?, 0)
-	ON CONFLICT (uid) DO UPDATE SET ` + policyChanged + `, state = 'end_unknown',
+	ON CONFLICT (uid) DO UPDATE SET state = 'end_unknown',
 		started_at_unix_nanos = MIN(started_at_unix_nanos, excluded.started_at_unix_nanos)
 	WHERE state IN ('open', 'unobserved_end')`
 
@@ -329,6 +369,13 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 			incomplete = 1
 		}
 		switch {
+		case o.Start.IsZero():
+			var r sql.Result
+			if r, err = tx.ExecContext(ctx, closeWithoutStart, o.UID); err == nil {
+				var n int64
+				n, err = r.RowsAffected()
+				res.Closed += int(n)
+			}
 		case !o.Terminal:
 			_, err = tx.ExecContext(ctx, upsertOpen, o.UID, o.Namespace, o.Name, o.Tenant, o.Unattributed, o.GPUs,
 				o.Start.UnixNano(), seen, incomplete)
@@ -341,6 +388,9 @@ func (s *Store) Apply(ctx context.Context, listedAt time.Time, obs []Observation
 		}
 		if err != nil {
 			return res, fmt.Errorf("record pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
+		}
+		if _, err := tx.ExecContext(ctx, markPolicyChanged, o.UID, o.Tenant, o.Unattributed); err != nil {
+			return res, fmt.Errorf("record policy change of pod %s/%s (%s): %w", o.Namespace, o.Name, o.UID, err)
 		}
 		res.Upserted++
 	}

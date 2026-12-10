@@ -133,6 +133,11 @@ func ValidateResource(res corev1.ResourceName) error {
 	if errs := validation.IsQualifiedName(name); len(errs) > 0 {
 		return fmt.Errorf("%q is not a qualified resource name: %s", name, strings.Join(errs, "; "))
 	}
+	// Quota names the resource as requests.<name>, and Kubernetes refuses an extended resource whose quota form is
+	// not a qualified name either, so pods could never request one that passed only the bare check.
+	if errs := validation.IsQualifiedName("requests." + name); len(errs) > 0 {
+		return fmt.Errorf("%q is too long for its quota form requests.%s: %s", name, name, strings.Join(errs, "; "))
+	}
 	return nil
 }
 
@@ -159,6 +164,7 @@ type Observation struct {
 	Attribution
 	GPUs int64
 	// Start is the earliest container start the pod's status still carries.
+	// It is zero only on a terminal observation whose status lost every start.
 	Start time.Time
 	// StartIncomplete is true when some container has restarted more often than the runs its status still shows, so
 	// a run before Start is known to have existed and its start is lost.
@@ -188,11 +194,31 @@ func earliestStart(cs *corev1.ContainerStatus, start *time.Time) {
 	}
 }
 
-// runsLost reports whether a container has had more runs than its status still shows.
-// The status keeps the current run and the one before it, so more than one restart, or a restart whose previous run
-// is not shown, means an earlier start is gone.
+// runsLost reports whether a container has had more runs than its status still shows with a start time.
+//
+// The kubelet increments restartCount when it creates the next instance of a container, so a container whose
+// instances have numbered n reports n-1, whether the latest instance is running, terminated or dead and waiting out
+// a back-off.
+// Every container that has run at all has therefore run restartCount+1 times, and only those runs whose status
+// carries a startedAt are visible: the current state and the last termination, at most two.
+// The one container known never to have run is one waiting with restartCount 0 and no last termination.
+// If the kubelet instead counted at each death, a waiting container would have run restartCount times and this test
+// would mark it lost when it is not, which keeps a complete interval out of EXACT rather than an incomplete one in.
 func runsLost(cs *corev1.ContainerStatus) bool {
-	return cs.RestartCount > 1 || (cs.RestartCount >= 1 && cs.LastTerminationState.Terminated == nil)
+	shown := 0
+	if cs.State.Running != nil && !cs.State.Running.StartedAt.IsZero() {
+		shown++
+	}
+	if cs.State.Terminated != nil && !cs.State.Terminated.StartedAt.IsZero() {
+		shown++
+	}
+	if t := cs.LastTerminationState.Terminated; t != nil && !t.StartedAt.IsZero() {
+		shown++
+	}
+	if cs.RestartCount == 0 && cs.State.Waiting != nil && cs.LastTerminationState.Terminated == nil {
+		return false
+	}
+	return shown < int(cs.RestartCount)+1
 }
 
 // finalEnd is the latest finish of the regular containers' current runs, and false unless every regular container
@@ -230,7 +256,8 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 			lost = lost || runsLost(&list[i])
 		}
 	}
-	if start.IsZero() {
+	terminal := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	if start.IsZero() && !terminal {
 		return Observation{}, SkipNotStarted
 	}
 	o := Observation{
@@ -242,10 +269,15 @@ func Observe(pod *corev1.Pod, res corev1.ResourceName, attr Attributor) (Observa
 		Start:           start,
 		StartIncomplete: lost,
 	}
-	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+	if !terminal {
 		return o, SkipNone
 	}
 	o.Terminal = true
+	// A terminal status that has lost every start, as ContainerStatusUnknown can, still says the pod stopped.
+	// It is passed on with a zero Start, so the store can close a row it already holds and create none.
+	if start.IsZero() {
+		return o, SkipNone
+	}
 	end, ok := finalEnd(pod)
 	if !ok {
 		return o, SkipNone
