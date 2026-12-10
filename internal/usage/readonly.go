@@ -31,18 +31,24 @@ import (
 // A reader that did either would turn a zero-byte or unrelated file into an empty ledger and report that it held no
 // usage, so this one opens the file read-only and refuses anything a gateway did not leave behind.
 func OpenForRead(path string) (*Store, error) {
-	fi, err := os.Stat(path)
+	// Symlinks are resolved first, so the file checked here is the file SQLite opens and finds its -wal and -journal
+	// beside.
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, fmt.Errorf("usage ledger %s: %w", path, err)
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("usage ledger %s: %w", path, err)
+	}
+	fi, err := os.Stat(abs)
 	if err != nil {
 		return nil, fmt.Errorf("usage ledger %s: %w", path, err)
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("usage ledger %s is not a regular file", path)
 	}
-	dsn, err := readOnlyDSN(path)
-	if err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", readOnlyDSN(abs))
 	if err != nil {
 		return nil, fmt.Errorf("open usage ledger %s read-only: %w", path, err)
 	}
@@ -55,33 +61,22 @@ func OpenForRead(path string) (*Store, error) {
 	return s, nil
 }
 
-// readOnlyDSN builds the SQLite URI for path.
+// readOnlyDSN builds the SQLite URI for an absolute path.
 //
 // The path is escaped as a URI path, because SQLite reads the name as a URI: an unescaped "?" would start the query
 // early and open another file, "#" would drop every option after it, mode=ro included, and "%" would be decoded.
 //
-// A file with no -wal beside it is opened immutable.
-// No writer has it open, since a connection in WAL mode keeps the -wal file while it is open, so nothing is waiting
-// uncheckpointed, and immutable is what keeps SQLite from creating -wal and -shm beside a closed WAL-mode file, which
-// it does even in mode=ro and which fails on a read-only mount.
-// A file with a -wal is read in plain mode=ro, so the rows in the log are seen; that needs a writable directory for
-// the -shm, as any reader of a live WAL database does.
-// A writer that opens the file after the check, while this read runs, is not supported: an immutable reader assumes
-// the file does not change, so copy or quiesce a ledger before reading it this way.
-func readOnlyDSN(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("usage ledger %s: %w", path, err)
-	}
+// The file is opened in plain mode=ro, never immutable, so SQLite reads the rows still in a -wal and refuses a file
+// whose hot -journal needs recovery, as it does for any reader.
+// An immutable open would skip both, and so omit committed rows or read uncommitted pages, which is worse than any
+// file it leaves behind.
+// The price is that SQLite may create -wal and -shm beside a WAL-mode ledger, and so needs a writable directory: point
+// the reader at a copy when that matters.
+func readOnlyDSN(abs string) string {
 	q := url.Values{}
 	q.Set("mode", "ro")
 	q.Add("_pragma", "busy_timeout(5000)")
-	if _, err := os.Lstat(abs + "-wal"); errors.Is(err, os.ErrNotExist) {
-		q.Set("immutable", "1")
-	} else if err != nil {
-		return "", fmt.Errorf("usage ledger %s write-ahead log: %w", path, err)
-	}
-	return (&url.URL{Scheme: "file", Path: abs, RawQuery: q.Encode()}).String(), nil
+	return (&url.URL{Scheme: "file", Path: abs, RawQuery: q.Encode()}).String()
 }
 
 // checkReadable refuses a file that is not a usage ledger at this binary's schema version, and reads its identity.

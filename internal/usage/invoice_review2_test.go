@@ -19,10 +19,10 @@ package usage
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -123,7 +123,12 @@ func TestOpenForReadOpensExactlyTheNamedFile(t *testing.T) {
 		return id
 	}
 	decoy := mk("led")
-	for _, name := range []string{"led?mode=rwc.db", "led#x.db", "led%3F.db"} {
+	names := []string{"led#x.db", "led%3F.db"}
+	// Windows forbids "?" in a file name, so that case exists only elsewhere.
+	if runtime.GOOS != "windows" {
+		names = append(names, "led?mode=rwc.db")
+	}
+	for _, name := range names {
 		want := mk(name)
 		if want == decoy {
 			t.Fatal("two ledgers share an identity")
@@ -138,15 +143,20 @@ func TestOpenForReadOpensExactlyTheNamedFile(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s opened ledger %s, want %s", name, got, want)
 		}
-		if after := dirEntries(t, dir); !slices.Equal(before, after) {
-			t.Fatalf("reading %s changed the directory from %v to %v", name, before, after)
+		// The only files a read-only open may add are the WAL sidecars of the file it was asked for.
+		for _, e := range dirEntries(t, dir) {
+			if !slices.Contains(before, e) && e != name+"-wal" && e != name+"-shm" {
+				t.Fatalf("reading %s created %s", name, e)
+			}
 		}
 	}
 }
 
-// A ledger the gateway closed is in WAL mode with no -wal beside it, and reading it must not create one.
-// Mutation that turns this red: never open immutable.
-func TestReadingAClosedWALLedgerLeavesNoSidecars(t *testing.T) {
+// A ledger the gateway closed is in WAL mode with no -wal beside it.
+// Reading it may create an empty -wal and a -shm, the documented price of never opening immutable, but must leave the
+// ledger's own bytes and every other file as they were.
+// Mutation that turns this red: open with mode=rw, which lets SQLite write the file.
+func TestReadingAClosedWALLedgerLeavesItsBytesAlone(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "usage.db")
 	w, err := Open(path)
@@ -157,15 +167,6 @@ func TestReadingAClosedWALLedgerLeavesNoSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = w.Close()
-	var mode string
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&immutable=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
 	before := dirEntries(t, dir)
 	main, _ := os.ReadFile(path)
 	if slices.Contains(before, "usage.db-wal") {
@@ -180,16 +181,22 @@ func TestReadingAClosedWALLedgerLeavesNoSidecars(t *testing.T) {
 	if err != nil || len(in.Rows) != 1 {
 		t.Fatalf("read %d rows, %v", len(in.Rows), err)
 	}
-	if after := dirEntries(t, dir); !slices.Equal(before, after) {
-		t.Fatalf("reading a closed %s-mode ledger changed the directory from %v to %v", mode, before, after)
+	for _, name := range dirEntries(t, dir) {
+		if !slices.Contains(before, name) && name != "usage.db-wal" && name != "usage.db-shm" {
+			t.Fatalf("reading created %s", name)
+		}
+	}
+	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() != 0 {
+		t.Fatalf("reading wrote %d bytes of log", fi.Size())
 	}
 	if again, _ := os.ReadFile(path); !bytes.Equal(main, again) {
 		t.Fatal("reading changed the ledger file")
 	}
 }
 
-// A ledger a writer still holds keeps rows in its -wal, and the reader must see them.
-// Mutation that turns this red: always open immutable, which reads the main file alone.
+// A ledger a writer still holds keeps rows in its -wal, and the reader must see them, also through a symlink, whose
+// directory holds no -wal.
+// Mutation that turns this red: open immutable, which reads the main file alone.
 func TestReadingALiveLedgerSeesTheRowsInItsLog(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "usage.db")
@@ -215,6 +222,22 @@ func TestReadingALiveLedgerSeesTheRowsInItsLog(t *testing.T) {
 	}
 	if len(in.Rows) != 2 {
 		t.Fatalf("read %d rows of a live ledger, want the 2 in its log", len(in.Rows))
+	}
+	link := filepath.Join(t.TempDir(), "link.db")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	rl, err := OpenForRead(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rl.Close() }()
+	viaLink, err := ReadStore(context.Background(), rl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viaLink.Rows) != 2 {
+		t.Fatalf("read %d rows of a live ledger through a symlink, want 2", len(viaLink.Rows))
 	}
 }
 
@@ -285,5 +308,62 @@ func TestParseCountersRefusesAProcessStartThatIsNoTime(t *testing.T) {
 				t.Fatalf("accepted %s", line)
 			}
 		})
+	}
+}
+
+// "link/.." names the parent of the link's target, which a lexical clean of the path would take for the link's own
+// directory, where a decoy ledger waits.
+// Mutation that turns this red: take filepath.Abs of the path as given instead of resolving symlinks first.
+func TestOpenForReadResolvesSymlinksBeforeCleaningThePath(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	if err := os.MkdirAll(filepath.Join(realDir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(path string) string {
+		w, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = w.Close() }()
+		return w.ID()
+	}
+	want := mk(filepath.Join(realDir, "x.db"))
+	decoy := mk(filepath.Join(base, "x.db"))
+	if err := os.Symlink(filepath.Join(realDir, "sub"), filepath.Join(base, "link")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	r, err := OpenForRead(filepath.Join(base, "link") + string(filepath.Separator) + ".." +
+		string(filepath.Separator) + "x.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if got := r.ID(); got != want {
+		t.Fatalf("opened ledger %s, want %s (the decoy is %s)", got, want, decoy)
+	}
+}
+
+// The gateway decodes the model from the request's JSON before it cuts it, so a stored model is valid UTF-8 and an
+// exported one is its exact bytes; only the request id may have been widened by the export.
+// Mutation that turns this red: apply the U+FFFD allowance to the model too.
+func TestOnlyAnExportedRequestIDGetsTheReplacementAllowance(t *testing.T) {
+	golden, err := os.ReadFile(exportGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fffd := strings.Repeat("\uFFFD", 100)
+	body := strings.Replace(string(golden), `"model": "m",`, `"model": "`+fffd+`",`, 1)
+	if body == string(golden) {
+		t.Fatal("the fixture edit did not apply")
+	}
+	if _, err := ReadExport(strings.NewReader(body)); err == nil {
+		t.Fatal("an exported model of 300 bytes was read as a stored one of 100")
+	}
+	// A request id read from the file itself is its stored bytes, so no allowance applies there either.
+	// Mutation that turns this red: treat every row as exported.
+	wide := invRec(1, "a", func(r *ExportedRecord) { r.RequestID = strings.Repeat("\uFFFD", 100) })
+	if _, err := newLedgerRow("L1", wide); err == nil {
+		t.Fatal("a 300-byte request id read from the file was accepted")
 	}
 }

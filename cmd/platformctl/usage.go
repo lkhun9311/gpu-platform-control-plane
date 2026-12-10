@@ -45,6 +45,8 @@ const usageCommandsHelp = `platformctl reads the gateway's usage ledger.
         Exits 1 on FAIL.
 
 Both read every row of every input into memory, about 0.5 KB a row, so ten million rows need several GB.
+-ledger opens the file read-only, but SQLite may leave an empty -wal and a -shm beside a WAL-mode ledger and needs a
+writable directory for them; point -ledger at a copy when the directory must not change or is read-only.
 `
 
 // paths is a flag that may be given more than once.

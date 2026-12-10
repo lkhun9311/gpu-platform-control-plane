@@ -135,7 +135,7 @@ func ReadExport(r io.Reader) (Ledgers, error) {
 				return Ledgers{}, fmt.Errorf("export page %d: entry %q has seq %d above the page's maxSeq %d",
 					pages, rec.EntryID, rec.Seq, page.MaxSeq)
 			}
-			row, err := newLedgerRow(page.LedgerID, rec)
+			row, err := checkRow(page.LedgerID, rec, true)
 			if err != nil {
 				return Ledgers{}, err
 			}
@@ -242,12 +242,18 @@ var (
 	maxLedgerTime = time.Unix(0, math.MaxInt64)
 )
 
-// newLedgerRow checks a record against every rule the schema's CHECK constraints encode.
+// newLedgerRow checks a record read from the ledger file itself against every rule the schema's CHECK constraints
+// encode.
 // A file the schema wrote cannot break them, but an export can be edited, and a row that breaks one is refused rather
 // than summed as though a gateway had reported it.
 func newLedgerRow(ledgerID string, r ExportedRecord) (LedgerRow, error) {
+	return checkRow(ledgerID, r, false)
+}
+
+// checkRow is newLedgerRow for a record read from the file, or from an export when exported is set.
+func checkRow(ledgerID string, r ExportedRecord, exported bool) (LedgerRow, error) {
 	row := LedgerRow{LedgerID: ledgerID, ExportedRecord: r}
-	why := identityProblem(r)
+	why := identityProblem(r, exported)
 	if why == "" {
 		why = meteringProblem(r)
 	}
@@ -263,7 +269,7 @@ func newLedgerRow(ledgerID string, r ExportedRecord) (LedgerRow, error) {
 }
 
 // identityProblem checks the fields that say which request a record is, and returns why it is refused, or "".
-func identityProblem(r ExportedRecord) string {
+func identityProblem(r ExportedRecord, exported bool) string {
 	// A seq is a rowid, which SQLite numbers from 1, and the reconciliation selects rows by it.
 	if r.Seq <= 0 {
 		return fmt.Sprintf("seq %d is not a row number", r.Seq)
@@ -275,8 +281,14 @@ func identityProblem(r ExportedRecord) string {
 	if n := sqliteTextLength(r.Tenant); n < 1 || n > MaxIDBytes {
 		return fmt.Sprintf("a tenant of %d characters as SQLite counts them, outside 1 to %d", n, MaxIDBytes)
 	}
-	// The schema counts the request id and model in stored bytes, which the export may have widened.
-	if storedBytesAtLeast(r.RequestID) > MaxIDBytes || storedBytesAtLeast(r.Model) > MaxIDBytes {
+	// The schema counts the request id and model in stored bytes.
+	// Only an exported request id may have been widened: the gateway stores its bytes as they came, while the model
+	// was decoded from the request's JSON before it was cut, so it was stored as valid UTF-8 and exports unchanged.
+	ridBytes := len(r.RequestID)
+	if exported {
+		ridBytes = storedBytesAtLeast(r.RequestID)
+	}
+	if ridBytes > MaxIDBytes || len(r.Model) > MaxIDBytes {
 		return fmt.Sprintf("a request id or model that cannot have been %d bytes or fewer when stored", MaxIDBytes)
 	}
 	if r.Status < 100 || r.Status > 599 {
@@ -342,8 +354,8 @@ func sqliteTextLength(s string) int {
 // storedBytesAtLeast is the fewest bytes s can have had in the ledger.
 // The gateway stores a request id's bytes as they came, which need not be UTF-8, and the export's JSON encoder turns
 // each invalid byte into U+FFFD, three bytes.
-// So each U+FFFD in an exported value may stand for one stored byte, and only a value too long even then was too long
-// for the schema; a value read from the file itself holds its invalid bytes as they are and no U+FFFD for them.
+// So each U+FFFD in an exported request id may stand for one stored byte, and only an id too long even then was too
+// long for the schema.
 func storedBytesAtLeast(s string) int {
 	return len(s) - 2*strings.Count(s, string(utf8.RuneError))
 }

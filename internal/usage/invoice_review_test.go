@@ -74,10 +74,17 @@ func TestOpenForReadRefusesWhatIsNotALedgerAndLeavesItAlone(t *testing.T) {
 		if !bytes.Equal(before, after) {
 			t.Fatalf("%s changed under a refused read", filepath.Base(path))
 		}
-		// SQLite would leave a journal beside a file it had written to.
+		// A rollback journal would mean SQLite wrote to the file.
+		// A read-only open of a WAL-mode file may create an empty -wal and a -shm beside it, which is the documented
+		// price of not opening immutable, so those are allowed for the WAL-mode fixture alone, and the -wal must be
+		// empty.
 		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-			if _, err := os.Stat(path + suffix); err == nil {
-				t.Fatalf("%s%s was created", filepath.Base(path), suffix)
+			fi, err := os.Stat(path + suffix)
+			if err != nil {
+				continue
+			}
+			if path != walMode || suffix == "-journal" || (suffix == "-wal" && fi.Size() != 0) {
+				t.Fatalf("%s%s was created with %d bytes", filepath.Base(path), suffix, fi.Size())
 			}
 		}
 	}
