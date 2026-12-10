@@ -157,6 +157,8 @@ func main() {
 		usageSpoolMaxBytes int64
 		// usageSpoolFsyncInterval is how often the spool is fsynced; 0 fsyncs each record on the request path.
 		usageSpoolFsyncInterval time.Duration
+		// usageOTLPMetrics is off by default, and off makes no exporter and no meter provider.
+		usageOTLPMetrics bool
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
 
@@ -253,6 +255,10 @@ func main() {
 	flag.DurationVar(&usageSpoolFsyncInterval, "usage-spool-fsync-interval", defaultUsageSpoolFsyncInterval,
 		"fsync the usage spool this often, which bounds what a node crash can take; a killed process loses nothing it "+
 			"spooled either way. 0 fsyncs every record before its response ends.")
+	flag.BoolVar(&usageOTLPMetrics, "usage-otlp-metrics", false,
+		"export the usage ledger's request and token counts as OpenTelemetry metrics over OTLP/gRPC, to the endpoint "+
+			"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT names. They count the rows the ledger "+
+			"inserted. Needs --usage-ledger-path and one of those variables.")
 	flag.StringVar(&usagePricesPath, "usage-prices-path", "",
 		"JSON price table per model, per 1M input and output tokens, each with its source; used with "+
 			"--usage-ledger-path to report cost. Models it does not name are reported unpriced.")
@@ -441,7 +447,8 @@ func main() {
 	}
 	usageExit, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
 		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention,
-		spoolDir: usageSpoolDir, spoolMaxBytes: usageSpoolMaxBytes, spoolFsyncInterval: usageSpoolFsyncInterval})
+		spoolDir: usageSpoolDir, spoolMaxBytes: usageSpoolMaxBytes, spoolFsyncInterval: usageSpoolFsyncInterval,
+		otlpMetrics: usageOTLPMetrics})
 	if err != nil {
 		log.Error(err, "usage ledger")
 		os.Exit(1)
@@ -701,6 +708,9 @@ type usageFlags struct {
 	spoolDir                          string
 	spoolMaxBytes                     int64
 	spoolFsyncInterval                time.Duration
+	otlpMetrics                       bool
+	// getenv reads the OTEL_* variables; nil reads the process environment.
+	getenv func(string) string
 }
 
 // startUsageLedger turns the usage ledger on when its path is set, and returns the steps exit must run to close it.
@@ -708,9 +718,9 @@ type usageFlags struct {
 // operator asked for.
 func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]exitStep, error) {
 	if f.ledgerPath == "" {
-		if f.pricesPath != "" || f.tokenFile != "" || f.spoolDir != "" {
-			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file and --usage-spool-dir need " +
-				"--usage-ledger-path")
+		if f.pricesPath != "" || f.tokenFile != "" || f.spoolDir != "" || f.otlpMetrics {
+			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file, --usage-spool-dir and " +
+				"--usage-otlp-metrics need --usage-ledger-path")
 		}
 		return nil, nil
 	}
@@ -734,8 +744,14 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 			return nil, err
 		}
 	}
+	// The meter is made before the recorder, so the records a spool replays at start are counted like any other.
+	meter, metricsExit, err := startUsageMetrics(ctx, f.otlpMetrics, getenvOr(f.getenv))
+	if err != nil {
+		return nil, err
+	}
 	store, err := usage.Open(f.ledgerPath)
 	if err != nil {
+		runExitSteps(ctx, metricsExit...)
 		return nil, err
 	}
 	log := logr.FromContextOrDiscard(ctx)
@@ -746,13 +762,14 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 	}
 	var rec *usage.Recorder
 	if f.spoolDir == "" {
-		rec = usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(), onError)
+		rec = usage.NewRecorder(store, usageQueue, gateway.ObserveUsageWritten(meter), onError)
 	} else {
 		// The spool is opened before the gateway listens, so what a previous process left is queued ahead of every new
 		// record.
 		sp, err := usage.OpenSpool(f.spoolDir, f.spoolMaxBytes, f.spoolFsyncInterval)
 		if err != nil {
 			_ = store.Close()
+			runExitSteps(ctx, metricsExit...)
 			return nil, err
 		}
 		if sp.Recovered() > 0 || sp.Torn() > 0 {
@@ -763,14 +780,16 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 			log.Error(err, "usage spool checkpoint not trusted; replaying every segment, which can insert rows retention "+
 				"already deleted")
 		}
-		rec = usage.NewSpooledRecorder(store, sp, gateway.ObserveUsageWritten(), onError)
+		rec = usage.NewSpooledRecorder(store, sp, gateway.ObserveUsageWritten(meter), onError)
 	}
 	ledger := &gateway.UsageLedger{Store: store, Recorder: rec, Prices: prices}
 	s.RecordUsage(ledger)
 	if f.retention > 0 {
 		go ledger.KeepFor(ctx, f.retention, usagePruneEvery)
 	}
-	return usageExitSteps(ledger), nil
+	// The metrics flush comes after the ledger closes, because the close writes the queue and each row it inserts
+	// moves the counters; flushed earlier, the last export would miss them.
+	return append(usageExitSteps(ledger), metricsExit...), nil
 }
 
 // usageExitSteps are the ledger's part of exit, in this order: the handlers still unwinding submit their records, the

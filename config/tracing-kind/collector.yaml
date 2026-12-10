@@ -1,6 +1,9 @@
 # The OpenTelemetry Collector, receiving OTLP over gRPC on 4317 and forwarding every span to Jaeger.
 #
 # The batch processor is the only one, because the point here is to see every span a request made, not to sample.
+#
+# The metrics pipeline takes the gateway's usage counters (--usage-otlp-metrics) on the same receiver and prints them
+# to the collector's log; a billing pipeline would replace the debug exporter with its own.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -19,12 +22,18 @@ data:
         endpoint: jaeger:4317
         tls:
           insecure: true
+      debug:
+        verbosity: detailed
     service:
       pipelines:
         traces:
           receivers: [otlp]
           processors: [batch]
           exporters: [otlp]
+        metrics:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [debug]
 ---
 apiVersion: apps/v1
 kind: Deployment

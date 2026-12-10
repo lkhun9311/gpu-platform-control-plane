@@ -1,0 +1,114 @@
+# Usage as OpenTelemetry metrics over OTLP
+
+Date: 2026-12-10.
+Status: implemented in `internal/gateway/usageotel.go` and `cmd/gateway/usageotel.go`.
+
+This is a feed of the usage ledger, not a second ledger.
+The SQLite ledger stays the record; the OTLP counters let a pipeline that takes usage as OTel metrics read the same counts without polling `/usage/records`.
+
+## Turning it on
+
+`--usage-otlp-metrics` (off by default) together with `--usage-ledger-path`.
+The endpoint, headers, TLS and timeout come from the same `OTEL_EXPORTER_OTLP_*` variables the trace exporter reads; `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` must be set.
+The export interval is `OTEL_METRIC_EXPORT_INTERVAL` (SDK default 60 s).
+
+The gateway refuses to start when the flag is set and any of these holds:
+
+- no `--usage-ledger-path`, because the counters are moved by ledger inserts and would never move;
+- neither endpoint variable is set, because the exporter would send to `localhost:4317`, where a pod has no collector;
+- `OTEL_SDK_DISABLED=true` or `OTEL_METRICS_EXPORTER=none`, which contradict the flag.
+
+The flag is required even when an OTLP endpoint is already set for traces.
+Setting `OTEL_EXPORTER_OTLP_ENDPOINT` for traces therefore does not start usage export.
+Off, the gateway makes no exporter and no meter provider (pinned by `TestUsageOTLPMetricsOffMakesNoExporter`).
+
+The meter provider is the gateway's own and is not installed as the global provider, so nothing else in the process starts exporting metrics because of this flag.
+
+## Instruments
+
+All three are monotonic `Int64Counter`s under the instrumentation scope `github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage`.
+
+| Name | Unit | Counts |
+|---|---|---|
+| `gpuaas.usage.requests` | `{request}` | ledger rows inserted |
+| `gpuaas.usage.input_tokens` | `{token}` | `input_tokens` of those rows |
+| `gpuaas.usage.output_tokens` | `{token}` | `output_tokens` of those rows |
+
+The names sit under `gpuaas.usage`, not `gpuaas.gateway.usage`.
+A collector converting to Prometheus would turn `gpuaas.gateway.usage.requests` into `gpuaas_gateway_usage_requests_total`, the name of the series `/metrics` already serves, and a backend receiving both would add them together.
+
+Token counters are moved only by a positive count, as the Prometheus series are.
+A refused or estimated record, or one whose response carried no usage, adds one request and no token data point.
+The ledger keeps tokens only for `engine_final` and `engine_partial` records (a schema CHECK), so an estimated record's `content_events` are not exported as tokens.
+Cost is not exported: the ledger row carries `cost_usd` and its `price_source`, and a pipeline that prices from tokens has no use for a second price.
+
+## Attributes
+
+Every data point carries exactly `tenant`, `model`, `outcome`, `accuracy` (pinned by `TestUsageOTLPCountersReconcileWithTheLedger`).
+The one exception is the overflow data point described below, which the SDK marks `otel.metric.overflow=true`.
+
+| Attribute | Values | Where it comes from |
+|---|---|---|
+| `tenant` | one per tenant in the api-keys Secret | resolved from the API key, never from the request body |
+| `model` | one per model an InferenceDeployment serves, or `""` | `""` for every `refused` record |
+| `outcome` | `completed`, `cut_short`, `incomplete`, `refused`, `failed` | `usage.Outcome*` |
+| `accuracy` | `engine_final`, `engine_partial`, `estimated`, `unknown` | `usage.Accuracy*` |
+
+The resource carries `service.name=gpuaas-gateway` and a random `service.instance.id` per process start.
+`OTEL_RESOURCE_ATTRIBUTES` overrides either, and `OTEL_SERVICE_NAME` the name.
+The instance id is what keeps the replicas' cumulative counts as separate series.
+
+## Cardinality
+
+The attribute values a caller chooses are kept out.
+A refused request's model is whatever its body named, so refused records are labelled with an empty model, as the Prometheus series already were.
+A record with any other outcome was handed to a backend, which happens only after `resolveBackend` found an InferenceDeployment for the model, so its model is one an operator deployed.
+The tenant is the value stored in the api-keys Secret, which the operator writes.
+`outcome` and `accuracy` are closed sets enforced by the ledger's CHECK constraints.
+
+So each instrument holds at most tenants × (deployed models + 1) × 5 × 4 series per process, every factor set by the operator.
+
+That can still be large for a big fleet, so the meter provider is built with a cardinality limit of 2,000 data points per instrument (`usageMetricCardinalityLimit`).
+The SDK default is also 2,000 today; it is set in code so an SDK upgrade cannot move it.
+Past the limit the SDK adds new series into one `otel.metric.overflow=true` data point: the totals stay whole and only the per-tenant split of the excess is lost (pinned by `TestUsageOTLPMetricsOverflowKeepsTheTotal`).
+A billing consumer should alert on any overflow data point, since a tenant's usage in it cannot be attributed.
+
+## Temporality: cumulative
+
+Cumulative is fixed in code with `WithTemporalitySelector`, applied after the environment, so `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta` does not change it (pinned by `TestUsageOTLPExporterIgnoresADeltaPreference`).
+
+Under delta, each export carries only what happened since the last one, and an export the collector never receives is usage gone for good.
+Under cumulative, the next successful export carries the whole count again, so a dropped export only delays the numbers.
+A restart starts a new series (new `service.instance.id`, new start time), which is the reset a cumulative consumer already handles.
+A consumer that wants deltas can derive them in the collector (the contrib `cumulativetodelta` processor), where the loss risk is the consumer's own choice.
+
+## Where the counters move, and the reconciliation contract
+
+The counters move in `gateway.ObserveUsageWritten`, the recorder's `onWritten` hook, which is also where the Prometheus usage series move.
+The recorder calls it once for each row its insert created (`Recorder.settle` with the `written` slice).
+
+Not at `usageTrace.finish`, where the handler submits the record, because a submitted record can still fail to become a row:
+
+- the queue is full (`Submit` counts it lost);
+- the store refuses it for a CHECK it violates (counted lost, never retried);
+- every attempt to write it fails on the in-memory queue (counted lost);
+- the ledger already holds its `entry_id`, as after a spool replay (inserted nothing, so not counted again).
+
+Counting at submit would report all four as billed usage; counting at the hook counts none of them.
+`TestUsageOTLPCountersReconcileWithTheLedger` writes a mix (completed, cut_short, failed, two refused, estimated, one record the store refuses and one duplicate entry) through a real store and checks each OTLP series against the rows the ledger holds.
+
+The contract, for one gateway process (one `service.instance.id`):
+
+1. The final cumulative value of `gpuaas.usage.requests` for an attribute set equals the number of ledger rows that process inserted with those values, the model read as `""` for refused rows.
+2. The same holds for the token counters against the sums of `input_tokens` and `output_tokens`.
+3. Summed over every process that wrote a ledger file, the counts equal the rows of that file, before retention deletes any.
+   A spool replay is counted by the process that inserts it, which is the process whose start time the row was written after.
+
+Where the two can differ, the ledger is right:
+
+- A process killed without its exit steps (SIGKILL, OOM) loses whatever it counted since its last export, at most one export interval of rows; the rows are in the ledger.
+  With a clean exit the flush runs after the ledger closes, so the rows the close writes are in the last export (pinned by `TestUsageOTLPMetricsExportsWhatTheLedgerWrote`).
+- An export that fails for longer than the exporter's retry window is caught up by the next one, because the values are cumulative; one that fails until the process exits is lost.
+- Retention deletes ledger rows; the counters are not moved by deletion.
+
+So the OTLP counts are never above the ledger's for the same process, and a consumer reconciling the two can treat any shortfall as missed exports and read the gap from `/usage/records`.
