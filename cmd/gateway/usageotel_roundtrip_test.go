@@ -127,6 +127,8 @@ func (c *fakeCollector) inputTokens() (int64, int) {
 // startCollector serves a fake collector on a localhost port, over TLS when tlsCert is set.
 func startCollector(t *testing.T, tlsCert *tls.Certificate) (*fakeCollector, string) {
 	t.Helper()
+	// The gateway refuses this variable beside --usage-otlp-endpoint, so one inherited from the shell must not decide the test.
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -54,6 +54,8 @@ func (e *captureExporter) Shutdown(context.Context) error   { return nil }
 // fakeUsageExporter swaps in a capturing exporter and counts how many the gateway asks for.
 func fakeUsageExporter(t *testing.T) (*captureExporter, *int) {
 	t.Helper()
+	// The gateway refuses this variable beside --usage-otlp-endpoint, so one inherited from the shell must not decide the test.
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	exp, made := &captureExporter{}, new(int)
 	prev := usageMetricExporter
 	usageMetricExporter = func(_ context.Context, conn *grpc.ClientConn) (sdkmetric.Exporter, error) {
