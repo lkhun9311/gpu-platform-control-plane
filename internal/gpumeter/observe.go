@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	resourcehelper "k8s.io/component-helpers/resource"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
 )
@@ -91,34 +92,21 @@ func (a Attributor) For(ns string) Attribution {
 	}
 }
 
-// containerGPUs is one container's request of the resource.
+// EffectiveGPURequest is the number of GPUs the scheduler reserves for the pod, and so the number the device plugin
+// allocates to it.
 //
-// The API server copies a limit into an absent request for extended resources, so a pod read from the cluster has
-// the request; the limit is read only for objects built without that defaulting.
-func containerGPUs(c *corev1.Container, res corev1.ResourceName) int64 {
-	if q, ok := c.Resources.Requests[res]; ok {
-		return q.Value()
-	}
-	if q, ok := c.Resources.Limits[res]; ok {
-		return q.Value()
-	}
-	return 0
-}
-
-// EffectiveGPURequest is the number of GPUs the scheduler reserves for the pod.
-//
-// Init containers run one at a time before the regular ones, so the pod needs the larger of the regular containers'
-// sum and the largest single init container, and the device plugin allocates that many.
+// It is the upstream helper the scheduler and the kubelet use, so the rule cannot drift from theirs.
+// That rule adds sidecar init containers (restartPolicy Always) to the regular containers' sum, because they keep
+// running beside them, and to the init term of every init container after them, because they are already running
+// while it initialises.
+// Overhead and pod-level resources are left out: neither can carry an extended resource.
 func EffectiveGPURequest(pod *corev1.Pod, res corev1.ResourceName) int64 {
-	var regular int64
-	for i := range pod.Spec.Containers {
-		regular += containerGPUs(&pod.Spec.Containers[i], res)
-	}
-	var init int64
-	for i := range pod.Spec.InitContainers {
-		init = max(init, containerGPUs(&pod.Spec.InitContainers[i], res))
-	}
-	return max(regular, init)
+	reqs := resourcehelper.PodRequests(pod, resourcehelper.PodResourcesOptions{
+		ExcludeOverhead:       true,
+		SkipPodLevelResources: true,
+	})
+	q := reqs[res]
+	return q.Value()
 }
 
 // Skip says why a listed pod produced no observation.

@@ -16,6 +16,9 @@ It produces GPU-seconds per tenant and period, with each figure labelled by how 
 - **The unit** is one GPU held by one pod for one second.
 - **A pod holds GPUs** when its effective request of the GPU resource is above zero.
   The effective request follows the Kubernetes rule: the larger of the sum over regular containers and the largest single init container.
+  *Amended 2026-12-10, before any run:* the rule above leaves out sidecars, and the Kubernetes rule does not.
+  The full rule is the one `k8s.io/component-helpers/resource.PodRequests` computes for the scheduler and the kubelet, and the meter calls it.
+  A sidecar init container (`restartPolicy: Always`) is added to the regular containers' sum, and every init container's term is its own request plus the sidecars declared before it; the effective request is the larger of the sum and the largest term.
   The resource name is configurable and defaults to `nvidia.com/gpu`.
 - **The held interval** runs from the earliest container start (`state.running.startedAt` or `state.terminated.startedAt`, init containers included) to the latest container `finishedAt` once the pod phase is `Succeeded` or `Failed`.
   Container restarts inside the pod stay inside one interval, because the devices stay allocated to the pod across them.

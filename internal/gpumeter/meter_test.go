@@ -53,6 +53,32 @@ func TestEffectiveRequestTakesALargerInitContainer(t *testing.T) {
 	}
 }
 
+// Amended rule 1: a sidecar init container (restartPolicy Always) runs beside the regular containers and beside
+// every init container after it, so it is added to both terms.
+func TestEffectiveRequestCountsGPUSidecars(t *testing.T) {
+	always := corev1.ContainerRestartPolicyAlways
+	sidecar := gpuContainer("sidecar", 1)
+	sidecar.RestartPolicy = &always
+
+	p := gpuPod("ns-a", "p", "uid-1", 1, 0)
+	p.Spec.InitContainers = []corev1.Container{sidecar}
+	if got := EffectiveGPURequest(p, DefaultResource); got != 2 {
+		t.Fatalf("effective request = %d, want 2: the sidecar holds its device beside the regular container", got)
+	}
+
+	// The init container after the sidecar initialises while the sidecar runs: 2 + 1 exceeds the regular 1 + 1.
+	p.Spec.InitContainers = []corev1.Container{sidecar, gpuContainer("warm", 2)}
+	if got := EffectiveGPURequest(p, DefaultResource); got != 3 {
+		t.Fatalf("effective request = %d, want 3", got)
+	}
+
+	// An init container before the sidecar does not run beside it.
+	p.Spec.InitContainers = []corev1.Container{gpuContainer("warm", 2), sidecar}
+	if got := EffectiveGPURequest(p, DefaultResource); got != 2 {
+		t.Fatalf("effective request = %d, want 2", got)
+	}
+}
+
 // 2. A pod with restarted containers yields one interval from the first start to the last finish.
 func TestRestartedContainersStayOneInterval(t *testing.T) {
 	t.Run("a restart seen across lists keeps the first start", func(t *testing.T) {
