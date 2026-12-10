@@ -12,9 +12,11 @@ Both are read-only tools over a ledger file or its export; neither changes what 
   The gateway's `usage.Open` is not used, because it writes the schema into a file that lacks it and mints an identity in one that has none, so a zero-byte or unrelated file would become an empty ledger and every answer would be "nothing".
   The reader refuses a path that does not exist or is not a regular file, a file without the three ledger tables, a schema version other than this binary's, and a file without exactly one identity, and it leaves every refused file as it was.
   The SQLite URI is built from the escaped absolute path with the options set apart, because SQLite reads the name as a URI: an unescaped `?` would open another file, `#` would drop `mode=ro`, and `%` would be decoded.
-  A file with no `-wal` beside it is opened `immutable=1`: no writer has it open, since a WAL-mode connection keeps its `-wal` while open, so nothing is uncheckpointed, and `immutable` is what stops SQLite from creating `-wal` and `-shm` beside a closed WAL-mode ledger, which `mode=ro` alone does and which fails on a read-only mount.
-  A file with a `-wal` is read with plain `mode=ro`, so rows still in the log are seen; that needs a writable directory for the `-shm`, as any reader of a live WAL database does.
-  A writer that opens a closed file while it is being read is not supported, because an immutable reader assumes the file does not change: copy or quiesce a ledger before reading it.
+  Symlinks are resolved before the path is made absolute, so the file checked is the file opened, and SQLite finds that file's own `-wal` and `-journal`.
+  The file is always opened in plain `mode=ro`, never `immutable=1`, so SQLite reads rows still in a `-wal` and refuses a file whose hot rollback `-journal` needs recovery, as it does for any reader.
+  An immutable open would skip both, and so could omit committed rows or read uncommitted pages; an earlier version chose it when no `-wal` sat beside the path, and a symlink or a hot journal defeated that test.
+  The known limit is the price: opening a cleanly closed WAL-mode ledger read-only leaves an empty `-wal` and a `-shm` beside it (observed with the pinned driver), so the directory must be writable; point `-ledger` at a copy when it must not change or is read-only.
+  The ledger file's own bytes are not changed.
 - **An export** (`-export PATH`): one or more `ExportPage` documents as `GET /usage/records` answers them, concatenated.
   Every field the export writes must be present, and only `costUSD` may be null.
   Decoding alone would read a missing or null count as zero and a page without `records` as an empty ledger; an explicit `0` or `[]` stays valid.
@@ -24,7 +26,8 @@ Both are read-only tools over a ledger file or its export; neither changes what 
 
 Every row is checked against every rule the schema's `CHECK` constraints encode: seq at least 1, a non-empty entry id, a tenant of 1 to 256 characters counted as SQLite's `length()` counts them, up to the first NUL, a request id and model of at most 256 stored bytes, a status from 100 to 599, a known outcome and accuracy, a cut-short cause exactly on a `cut_short` outcome, counts from 0 to `MaxTokens`, tokens only on engine records, content events only on estimated records, a cost only on an engine record and only with a price source, a non-negative finite cost, a refused request with neither, a start after the Unix epoch, an end the ledger's nanoseconds can hold, and `ended >= started`.
 A file the schema wrote cannot break them, but an export file can be edited, so a row that breaks one is refused with its entry id, not summed.
-The byte bound is applied to what the value can have been when stored: the gateway keeps a request id's bytes as they came, and the export's JSON encoder turns each invalid byte into U+FFFD, three bytes, so each U+FFFD in an exported value is counted as one byte.
+The byte bound of an exported request id is applied to what it can have been when stored: the gateway keeps a request id's bytes as they came, and the export's JSON encoder turns each invalid byte into U+FFFD, three bytes, so each U+FFFD in an exported request id is counted as one byte.
+The model gets no such allowance, because the gateway decodes it from the request's JSON before cutting it, so it is stored as valid UTF-8 and exported unchanged, and a row read from the file itself is its stored bytes for both.
 
 Every row read is held in memory, because duplicates are looked for across all inputs.
 A row is a 248-byte struct plus about 180 bytes of strings, so about 0.5 KB, and ten million rows need several GB; this figure is computed from the struct, not profiled.
@@ -168,8 +171,10 @@ A ledger read and found empty is still named in both reports, because its identi
 | control characters | a model with a tab, newline and escape is quoted in the table and unchanged in JSON; U+202E in a series key or entry id is escaped in the reconciliation text |
 | exported request id at the bound | a stored 256-byte id with invalid bytes, exported by the real handler, is read |
 | tenant and NUL | a leading NUL is refused; a stored prefix, NUL and long suffix the schema accepted is read |
-| URI characters in the path | `?`, `#` and `%` in the file name open that file, not a decoy, and create nothing |
-| closed and live WAL ledgers | a closed one is read with no sidecar created; a live one's rows in the log are seen |
+| URI characters in the path | `?` (not on Windows, which forbids it), `#` and `%` in the file name open that file, not a decoy, and create nothing but its WAL sidecars |
+| closed and live WAL ledgers | a closed one is read with its bytes unchanged and at most an empty `-wal` and a `-shm` added; a live one's rows in the log are seen, also through a symlink |
+| symlink before clean | `link/../x.db` opens the file the operating system resolves, not a decoy beside the link |
+| model allowance | an exported model of 100 U+FFFD is refused; the allowance is for exported request ids only, and not for rows read from the file |
 | member names | a second-case or repeated member at page or record level is refused |
 | process start shape | an infinite, NaN, zero, negative or labelled start time is refused |
 | empty ledger | its identity is listed by the invoice and the reconciliation |
