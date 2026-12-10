@@ -440,7 +440,7 @@ gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota created
 inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap created
 NAME                MODEL                      PHASE         READY   AGE
 qwen25-3b-holdcap   Qwen/Qwen2.5-3B-Instruct   Progressing           1s
-14:10:52  == run normal into /home/lkhun9311/workspace/temp/wt-release-gpu/hack/eks-serve/release-study/rehearsals/20261209T140929Z/normal
+14:10:52  == run normal into ~/workspace/temp/wt-release-gpu/hack/eks-serve/release-study/rehearsals/20261209T140929Z/normal
 2026-12-09T14:10:52.111Z  prepare on kind-relgpu; tooling at 38522e69027c8528da93fd8c8aa96bfe5135ebb0, dirty files 1
 2026-12-09T14:10:52.273Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
 2026-12-09T14:11:27.597Z  client Pod
@@ -482,7 +482,7 @@ service healthy: {"unservedFromApplyS":42.0}
 service ttft-regression: {"unservedFromApplyS":51.0}
 service never-ready: {"unservedFromApplyS":134.0}
 14:18:34  run normal exited 0: verdict: pass (--expect rehearsal)
-14:18:34  == run corrupt into /home/lkhun9311/workspace/temp/wt-release-gpu/hack/eks-serve/release-study/rehearsals/20261209T140929Z/corrupt
+14:18:34  == run corrupt into ~/workspace/temp/wt-release-gpu/hack/eks-serve/release-study/rehearsals/20261209T140929Z/corrupt
 inferencedeployment.platform.lkhun9311.github.io "release" deleted from serve-a namespace
 2026-12-09T14:19:09.859Z  prepare on kind-relgpu; tooling at 38522e69027c8528da93fd8c8aa96bfe5135ebb0, dirty files 1
 2026-12-09T14:19:10.939Z  client Pod
