@@ -8,13 +8,21 @@ Both are read-only tools over a ledger file or its export; neither changes what 
 
 ## Inputs
 
-- **A ledger file** (`-ledger PATH`): the gateway's SQLite file, read page by page through `Store.After`, the same query the export serves.
-  The path must exist; a missing path is refused, because `usage.Open` would otherwise create an empty ledger and every answer would be "nothing".
+- **A ledger file** (`-ledger PATH`): the gateway's SQLite file, opened read-only (`usage.OpenForRead`, SQLite `mode=ro`) and read page by page through `Store.After`, the same query the export serves.
+  The gateway's `usage.Open` is not used, because it writes the schema into a file that lacks it and mints an identity in one that has none, so a zero-byte or unrelated file would become an empty ledger and every answer would be "nothing".
+  The reader refuses a path that does not exist or is not a regular file, a file without the three ledger tables, a schema version other than this binary's, and a file without exactly one identity, and it leaves every refused file as it was.
+  `mode=ro` is chosen over `immutable`, because `immutable` skips the write-ahead log and with it rows committed but not yet checkpointed.
 - **An export** (`-export PATH`): one or more `ExportPage` documents as `GET /usage/records` answers them, concatenated.
-  Decoding is strict: an unknown field is refused, because a renamed field would otherwise read as zero and bill nothing.
+  Every field the export writes must be present, and only `costUSD` may be null.
+  Decoding alone would read a missing or null count as zero and a page without `records` as an empty ledger; an explicit `0` or `[]` stays valid.
+  An unknown field is refused as well, because a renamed field is a missing one under another name, and a record whose seq is above its page's `maxSeq` is refused.
 
-Every row is checked against the rules the schema's `CHECK` constraints encode (valid outcome and accuracy, tokens only on engine records, a cost only on an engine record and only with a price source, a non-negative finite cost, `ended >= started`).
+Every row is checked against every rule the schema's `CHECK` constraints encode: seq at least 1, a non-empty entry id, a tenant of 1 to 256 characters, a request id and model of at most 256 bytes, a status from 100 to 599, a known outcome and accuracy, a cut-short cause exactly on a `cut_short` outcome, counts from 0 to `MaxTokens`, tokens only on engine records, content events only on estimated records, a cost only on an engine record and only with a price source, a non-negative finite cost, a refused request with neither, a start after the Unix epoch, an end the ledger's nanoseconds can hold, and `ended >= started`.
 A file the schema wrote cannot break them, but an export file can be edited, so a row that breaks one is refused with its entry id, not summed.
+
+Every row read is held in memory, because duplicates are looked for across all inputs.
+A row is a 248-byte struct plus about 180 bytes of strings, so about 0.5 KB, and ten million rows need several GB; this figure is computed from the struct, not profiled.
+Streaming the aggregation is not done: the duplicate check would still need every entry id, so it would shrink the bound rather than remove it, and the CLI help states the limit instead.
 
 ## What an invoice line is
 
@@ -51,7 +59,7 @@ What the invoice cannot cover, and says so in its notice:
 
 ### Refusals
 
-- **A duplicate entry id** in the input refuses the invoice and names the ids.
+- **A duplicate entry id** anywhere in the input, inside the period or not, refuses the invoice and names the ids.
   A single SQLite file cannot hold one (the entry id is its primary key), so a duplicate means overlapping exports or a file edited by hand, and the reconciliation is the tool that explains it.
 - **A row that breaks a schema rule**, as above.
 - **`from` not before `to`**, or a missing tenant.
@@ -82,12 +90,16 @@ Then, per label set:
 
 Any difference is a FAIL, listed with both values.
 Nothing is netted: a label set with one more on each of two outcomes is two findings, not zero.
-A duplicate entry id in the input is a FAIL of its own.
+A duplicate entry id anywhere in the input is a FAIL of its own, looked for before the seq and tenant selection, so the reconciliation fails whatever the invoice refuses.
 The report says which side has more, never why, because the ledger cannot establish the cause.
 
 Which rows to compare: the counters cover what one process wrote since it started, so the rows must be the rows that process wrote.
-The selection is by seq (`-after-seq`, `-through-seq`), the order rows were written in, not by `EndedAt`, because a spooled record from before a restart is written, and counted, by the next process.
-With `-metrics-baseline` the comparison is against the counters' increase between two scrapes; a series that went down, or vanished, between them is a counter reset and is refused rather than compared.
+The selection is by seq, `(-after-seq, -through-seq]`, the order rows were written in, not by `EndedAt`, because a spooled record from before a restart is written, and counted, by the next process.
+An absent `-through-seq` means no upper bound, and an explicit one, `0` included, is a bound; equal bounds select no row, which is how an idle interval checks that the counters did not move.
+With `-metrics-baseline` the comparison is against the counters' increase between two scrapes.
+Both scrapes must carry `process_start_time_seconds` with the same value, because a restarted process can climb past every earlier value before the second scrape and look monotonic.
+A different start time, or a series that went down or vanished, is a counter reset and is refused rather than compared.
+The gateway binary serves the start time through controller-runtime's process collector; a test in `cmd/gateway` pins that.
 Rows from more than one ledger id are refused, because one process's counters describe one file.
 
 The check is only exact on a quiet gateway: a batch is committed before its counters move, so a scrape taken during traffic can see rows the counters have not caught up with.
@@ -122,6 +134,9 @@ platformctl already exists to read durable records from a shell, so it gains a s
 No Control API endpoint is added: the Control API's view is Postgres, and the counters this check needs are scraped from the gateway's metrics port, which the Control API does not read today.
 Adding the invoice split to `/api/v1/tenants/{tenant}/usage` is the natural next step on that side, and is left to a change in the Java service.
 `reconcile` exits non-zero on FAIL so a script can gate on it.
+Both commands refuse an argument that is not a flag, because the flag parser stops at the first one and would drop every flag after it.
+The text forms quote, with Go escapes, any caller-supplied value that holds a control character, a space, a quote or a comma, or that reads `-`, so a model name cannot add a column, a row or a terminal escape; the JSON forms and the grouping keep the original bytes.
+A ledger read and found empty is still named in both reports, because its identity comes from the file, not from its rows.
 
 ## What each test pins
 
@@ -139,7 +154,16 @@ Adding the invoice split to `/api/v1/tenants/{tenant}/usage` is the natural next
 | count mismatch | one row fewer in the ledger than the counters fails and names the label set |
 | netting | +1 on one outcome and -1 on another is two findings |
 | cost drift beyond rounding | fails; within rounding passes |
-| baseline reset | a counter lower in the later scrape is refused |
+| baseline reset | a counter lower in the later scrape, or a different process start time, is refused |
+| baseline without a start time | either scrape lacking `process_start_time_seconds` is refused |
+| not a ledger | a zero-byte, text or unrelated SQLite file, a directory, or another schema version is refused and left byte-identical |
+| missing or null export field | a page with only `ledgerId`, a null `records`, a missing or null count, a missing `costUSD` are refused; `[]` and a null cost are not |
+| schema mirror | status, lengths, cut-short cause, seq and time range are refused like the schema refuses them |
+| control characters | a model with a tab, newline and escape is quoted in the table and unchanged in JSON |
+| empty ledger | its identity is listed by the invoice and the reconciliation |
+| duplicate outside the selection | the reconciliation fails on it |
+| idle interval | equal seq bounds pass with a zero increase and fail with any other; `-through-seq 0` is a bound |
+| leftover argument | both commands refuse it |
 | lost records | a non-zero lost delta fails although both sides agree |
 | not a gateway scrape | a scrape without the lost series is refused |
 | gateway contract | rows observed through `ObserveUsageWritten` and gathered from the real registry reconcile to PASS, so a renamed series or label fails a test |
