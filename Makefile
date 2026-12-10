@@ -159,11 +159,11 @@ run: manifests generate fmt vet ## Run a controller from your host.
 
 .PHONY: build-gateway
 build-gateway: fmt vet ## Build gateway binary.
-	go build -o bin/gateway cmd/gateway/main.go
+	go build -o bin/gateway ./cmd/gateway
 
 .PHONY: run-gateway
 run-gateway: fmt vet ## Run the gateway from your host.
-	go run ./cmd/gateway/main.go
+	go run ./cmd/gateway
 
 .PHONY: docker-build-gateway
 docker-build-gateway: ## Build docker image with the gateway.
