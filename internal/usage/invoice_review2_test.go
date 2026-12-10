@@ -155,6 +155,8 @@ func TestOpenForReadOpensExactlyTheNamedFile(t *testing.T) {
 // A ledger the gateway closed is in WAL mode with no -wal beside it.
 // Reading it may create an empty -wal and a -shm, the documented price of never opening immutable, but must leave the
 // ledger's own bytes and every other file as they were.
+// The connection itself must refuse a write, since ReadStore only queries and a writable connection would leave the
+// bytes alone too.
 // Mutation that turns this red: open with mode=rw, which lets SQLite write the file.
 func TestReadingAClosedWALLedgerLeavesItsBytesAlone(t *testing.T) {
 	dir := t.TempDir()
@@ -177,9 +179,14 @@ func TestReadingAClosedWALLedgerLeavesItsBytesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	in, err := ReadStore(context.Background(), r, nil)
-	_ = r.Close()
 	if err != nil || len(in.Rows) != 1 {
+		_ = r.Close()
 		t.Fatalf("read %d rows, %v", len(in.Rows), err)
+	}
+	_, werr := r.db.Exec(`CREATE TABLE written_by_reader (a INTEGER)`)
+	_ = r.Close()
+	if werr == nil || !strings.Contains(strings.ToLower(werr.Error()), "readonly") {
+		t.Fatalf("a write through the reader's connection returned %v, want SQLite's read-only refusal", werr)
 	}
 	for _, name := range dirEntries(t, dir) {
 		if !slices.Contains(before, name) && name != "usage.db-wal" && name != "usage.db-shm" {
@@ -365,5 +372,43 @@ func TestOnlyAnExportedRequestIDGetsTheReplacementAllowance(t *testing.T) {
 	wide := invRec(1, "a", func(r *ExportedRecord) { r.RequestID = strings.Repeat("\uFFFD", 100) })
 	if _, err := newLedgerRow("L1", wide); err == nil {
 		t.Fatal("a 300-byte request id read from the file was accepted")
+	}
+}
+
+// A relative link read from a directory entered through a symlink resolves where the link lives, not against the
+// shell's logical working directory, beside which a decoy ledger waits.
+// Mutation that turns this red: resolve the relative path first and take filepath.Abs of the result.
+func TestOpenForReadResolvesARelativeLinkFromTheRealDirectory(t *testing.T) {
+	base := t.TempDir()
+	sub := filepath.Join(base, "real", "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(path string) string {
+		w, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = w.Close() }()
+		return w.ID()
+	}
+	want := mk(filepath.Join(base, "real", "usage.db"))
+	decoy := mk(filepath.Join(base, "usage.db"))
+	view := filepath.Join(base, "view")
+	if err := os.Symlink(sub, view); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("..", "usage.db"), filepath.Join(sub, "link.db")); err != nil {
+		t.Fatal(err)
+	}
+	// t.Chdir also sets PWD to the logical path, so os.Getwd reports the view and not the real directory.
+	t.Chdir(view)
+	r, err := OpenForRead("link.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if got := r.ID(); got != want {
+		t.Fatalf("opened ledger %s, want %s (the decoy is %s)", got, want, decoy)
 	}
 }

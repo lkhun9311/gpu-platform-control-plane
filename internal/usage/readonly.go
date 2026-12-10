@@ -31,13 +31,20 @@ import (
 // A reader that did either would turn a zero-byte or unrelated file into an empty ledger and report that it held no
 // usage, so this one opens the file read-only and refuses anything a gateway did not leave behind.
 func OpenForRead(path string) (*Store, error) {
-	// Symlinks are resolved first, so the file checked here is the file SQLite opens and finds its -wal and -journal
-	// beside.
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, fmt.Errorf("usage ledger %s: %w", path, err)
+	// Symlinks are resolved, so the file checked here is the file SQLite opens and finds its -wal and -journal beside.
+	// A relative path is made absolute before they are resolved, because EvalSymlinks can return a relative target, and
+	// joining that to the shell's logical working directory after a cd through a symlink names another file.
+	// The working directory is prefixed by concatenation, not filepath.Abs or Join, since both clean the path
+	// lexically and would collapse link/.. to the link's own directory before EvalSymlinks walks it.
+	abs := path
+	if !filepath.IsAbs(abs) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("usage ledger %s: %w", path, err)
+		}
+		abs = wd + string(filepath.Separator) + path
 	}
-	abs, err := filepath.Abs(resolved)
+	abs, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return nil, fmt.Errorf("usage ledger %s: %w", path, err)
 	}

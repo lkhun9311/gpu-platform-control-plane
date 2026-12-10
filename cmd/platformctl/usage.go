@@ -47,6 +47,9 @@ const usageCommandsHelp = `platformctl reads the gateway's usage ledger.
 Both read every row of every input into memory, about 0.5 KB a row, so ten million rows need several GB.
 -ledger opens the file read-only, but SQLite may leave an empty -wal and a -shm beside a WAL-mode ledger and needs a
 writable directory for them; point -ledger at a copy when the directory must not change or is read-only.
+Copy a live ledger with SQLite's backup (sqlite3 usage.db ".backup copy.db") or read the gateway's /usage/records
+export instead: a plain copy of the .db file alone omits committed rows still in its -wal, and is safe only for a
+ledger whose gateway has stopped.
 `
 
 // paths is a flag that may be given more than once.
