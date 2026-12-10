@@ -1862,14 +1862,51 @@ e2e_wait() {
   done
 }
 
+# e2e_clear_diagnostics: what a cascade that never finished leaves to explain it, read before the cluster is destroyed.
+# The status table alone cannot tell a root whose finalizer never ran from children stuck deleting their resources.
+# Argo CD records a refused deletion in the Application's conditions, and a stuck child shows as a deletionTimestamp
+# with its finalizer still set, so the Applications are kept whole along with the controller's own account.
+e2e_clear_diagnostics() {
+  kc -n argocd get applications -o yaml >"$E2E_DIR/clear-applications.yaml" 2>&1 || true
+  kc get namespaces -o wide >"$E2E_DIR/clear-namespaces.txt" 2>&1 || true
+  kc -n argocd get events --sort-by=.lastTimestamp >"$E2E_DIR/clear-argocd-events.txt" 2>&1 || true
+  # By label, because the controller's name carries the Helm release's prefix (argo-cd- on EKS).
+  kc -n argocd logs -l app.kubernetes.io/component=application-controller --since=15m --tail=-1 \
+    >"$E2E_DIR/clear-controller.log" 2>&1 || true
+}
+
 e2e_clear_gitops() {
   mkdir -p "$E2E_DIR"
-  kc -n argocd get applications -o name >"$E2E_DIR/applications-before.txt" 2>&1 || true
+  # The children are deleted from this list, so an error read into it would be deleted as a name.
+  kc -n argocd get applications -o name >"$E2E_DIR/applications-before.txt" 2>>"$E2E_DIR/clear.log" || return 1
   kc -n argocd delete application gpu-platform-root --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 ||
     return 1
-  # The root's finalizer deletes the children and each child's finalizer its resources; crds and kueue go at once.
+  # The root lists its own manifest, so its cascade finalizer never deletes a child.
+  # Argo CD's finalizeApplicationDeletion waits while any managed object carries a deletionTimestamp, and checks that
+  # before excluding the Application itself, so the deleting root waits on itself (v2.13.0 through master, read
+  # 2026-12-10); the first EKS e2e session timed out here with all 14 Applications listed.
+  # The finalizer is removed only once the deletion has begun, because self-heal skips a deleting Application but
+  # would restore the finalizer from root.yaml on a live one; other finalizers are kept.
+  local fins
+  fins="$(kc -n argocd get application gpu-platform-root -o json 2>>"$E2E_DIR/clear.log" |
+    jq -c '[.metadata.finalizers // [] | .[] | select(. != "resources-finalizer.argocd.argoproj.io")]')" || fins=""
+  if [[ -n "$fins" ]]; then
+    kc -n argocd patch application gpu-platform-root --type=merge \
+      -p "{\"metadata\":{\"finalizers\":$fins}}" >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  fi
+  e2e_wait 120 kc -n argocd get application gpu-platform-root --ignore-not-found -o name || {
+    e2e_clear_diagnostics
+    return 1
+  }
+  # Each child is deleted by name; its own finalizer deletes its resources, and crds and kueue carry none.
+  local app
+  while read -r app; do
+    [[ -z "$app" || "$app" == */gpu-platform-root ]] && continue
+    kc -n argocd delete "$app" --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  done <"$E2E_DIR/applications-before.txt"
   e2e_wait 600 kc -n argocd get applications -o name || {
     kc -n argocd get applications -o wide >>"$E2E_DIR/clear.log" 2>&1
+    e2e_clear_diagnostics
     return 1
   }
   clear_kueue_and_operator "$E2E_DIR/clear.log" || return 1
