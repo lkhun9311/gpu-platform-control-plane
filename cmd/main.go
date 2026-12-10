@@ -23,6 +23,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gpumeter"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.).
@@ -30,9 +31,11 @@ import (
 	// This ensures that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -106,6 +109,17 @@ func main() {
 			"or privileged; every other namespace keeps a per-Pod emptyDir, and the Deployment's engine-weight-cache annotation says why. "+
 			"Nothing bounds or removes the directories, and turning the flag on or off restarts every engine in an opted-in namespace. "+
 			"Empty keeps the emptyDir everywhere.")
+	var gpuMeterLedgerPath, gpuMeterResource string
+	var gpuMeterInterval time.Duration
+	flag.StringVar(&gpuMeterLedgerPath, "gpu-meter-ledger-path", "",
+		"Record the GPU-seconds each tenant's pods hold in a SQLite ledger at this path, read with platformctl gpu-usage. "+
+			"Empty turns metering off. "+
+			"The path must be writable; without a persistent volume under it the ledger lives only as long as the operator pod.")
+	flag.DurationVar(&gpuMeterInterval, "gpu-meter-interval", 15*time.Second,
+		"How often the GPU meter lists GPU pods. "+
+			"It bounds how long a pod created and deleted between two lists can have run unrecorded, not the precision of a recorded one.")
+	flag.StringVar(&gpuMeterResource, "gpu-meter-resource", string(gpumeter.DefaultResource),
+		"The extended resource the GPU meter counts.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -329,6 +343,30 @@ func main() {
 		setupLog.Info("No webhook certificate supplied; MLTrainingJob admission validation is NOT running, " +
 			"and neither is the GPU quota guard — a Pod can take a device without passing through a queue")
 	}
+	var gpuMeterStore *gpumeter.Store
+	if gpuMeterLedgerPath != "" {
+		if gpuMeterInterval <= 0 || gpuMeterResource == "" {
+			setupLog.Error(nil, "Refusing the GPU meter flags: the interval must be positive and the resource named",
+				"interval", gpuMeterInterval, "resource", gpuMeterResource)
+			os.Exit(1)
+		}
+		gpuMeterStore, err = gpumeter.Open(gpuMeterLedgerPath)
+		if err != nil {
+			setupLog.Error(err, "Failed to open the GPU meter ledger")
+			os.Exit(1)
+		}
+		// The API reader, because the role lists pods but cannot watch them, and a cached read would start an informer.
+		if err := mgr.Add(&gpumeter.Meter{
+			Reader:   mgr.GetAPIReader(),
+			Store:    gpuMeterStore,
+			Resource: corev1.ResourceName(gpuMeterResource),
+			Interval: gpuMeterInterval,
+			Clock:    clock.RealClock{},
+		}); err != nil {
+			setupLog.Error(err, "Failed to add the GPU meter")
+			os.Exit(1)
+		}
+	}
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -348,6 +386,11 @@ func main() {
 		setupLog.Error(err, "Failed to flush traces")
 	}
 	cancel()
+	if gpuMeterStore != nil {
+		if err := gpuMeterStore.Close(); err != nil {
+			setupLog.Error(err, "Failed to close the GPU meter ledger")
+		}
+	}
 	if runErr != nil {
 		setupLog.Error(runErr, "Failed to run manager")
 		os.Exit(1)
