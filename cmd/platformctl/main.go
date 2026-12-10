@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command platformctl reads and writes the operations ledger, and reads the GPU meter's ledger, from a shell.
+// Command platformctl reads and writes the operations ledger, and reads the GPU meter's and the gateway's usage
+// ledgers, from a shell.
 //
 // It exists because the ledger's whole claim is evidence that outlives the cluster that produced it, and a
 // record that needs Go written against it to be read is not evidence anyone can check.
@@ -62,18 +63,22 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) < 3 || os.Args[1] != "workload-runs" {
+	if len(os.Args) < 3 {
 		usage()
 		os.Exit(2)
 	}
 	var err error
-	switch os.Args[2] {
-	case "project":
+	switch os.Args[1] + " " + os.Args[2] {
+	case "workload-runs project":
 		err = project(os.Args[3:])
-	case "list":
+	case "workload-runs list":
 		err = list(os.Args[3:])
-	case "get":
+	case "workload-runs get":
 		err = get(os.Args[3:])
+	case "usage invoice":
+		err = invoice(os.Stdout, os.Args[3:])
+	case "usage reconcile":
+		err = reconcile(os.Stdout, os.Args[3:])
 	default:
 		usage()
 		os.Exit(2)
@@ -85,7 +90,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `platformctl reads and writes the operations ledger and reads the GPU meter's ledger.
+	fmt.Fprint(os.Stderr, `platformctl reads and writes the operations ledger and reads the GPU meter's and the gateway's usage ledgers.
 
   platformctl workload-runs project -ledger PATH [-namespace NS]
         read WorkloadRuns from the cluster in the current kubecontext and record them
@@ -105,7 +110,8 @@ func usage() {
         with exact, provisional and list-time-estimated time kept in separate columns
 
 -ledger has no default on purpose: a default would create or read a database nobody named.
-`)
+
+`+usageCommandsHelp)
 }
 
 // project reads the cluster and records what it finds.
