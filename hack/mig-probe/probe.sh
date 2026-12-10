@@ -8,9 +8,11 @@
 # MIG_MARKET is spot (the default) or on-demand.
 # On-Demand exists because the first approved run, 2026-12-09, found no Spot capacity for any candidate.
 #
-# Can MIG be enabled on an RTX PRO 6000 Blackwell Server Edition in a g7e.2xlarge or g7e.4xlarge, under the driver of
-# the EKS AL2023 NVIDIA AMI?
-# AWS documents MIG only for g7e.48xlarge, so the answer is a measurement, not a lookup.
+# Can MIG be enabled on the RTX PRO 6000 Blackwell Server Edition of a g7e.2xlarge, under the driver of the EKS AL2023
+# NVIDIA AMI?
+# A public report (NVIDIA/mig-parted#368) already describes MIG enabled on a g7e.4xlarge under an AL2023 NVIDIA AMI, so a
+# 4xlarge result here reproduces that report, and only a 2xlarge result answers something new.
+# That is why both markets try the 2xlarge first, and why the verdict names the type it was measured on.
 # hack/mig-probe/README.md is the registration, written before any run: the steps, the verdicts and the costs.
 #
 # The EC2 lifecycle is hack/lib/spot-run.sh's, and the On-Demand price and quota gates are hack/lib/train-session.sh's.
@@ -30,14 +32,16 @@ PROFILE_WANT=gpu-lab
 # The registered Spot ceiling: every candidate's live Spot price must be at or under it, and it is the launch's MaxPrice,
 # so the hourly charge can never exceed it even if the market moves after the gate.
 MAX_PRICE_FIXED=3.50
-# Ordered by preference: the cheaper 4xlarge zone first, and the 2xlarge only when no 4xlarge passes or has capacity.
-SPOT_CANDIDATES="g7e.4xlarge:ap-northeast-2b g7e.4xlarge:ap-northeast-2a g7e.2xlarge:ap-northeast-2b g7e.2xlarge:ap-northeast-2a"
-# A g7e.4xlarge has 16 vCPUs, and the G and VT Spot quota is counted in vCPUs.
+# Ordered by preference: the 2xlarge first, because it is the open question, each type in its cheaper zone first.
+# The 4xlarge is tried only when no 2xlarge passes the gate or has capacity.
+SPOT_CANDIDATES="g7e.2xlarge:ap-northeast-2b g7e.2xlarge:ap-northeast-2a g7e.4xlarge:ap-northeast-2b g7e.4xlarge:ap-northeast-2a"
+# The 4xlarge may still be launched, and it has 16 vCPUs; the G and VT Spot quota is counted in vCPUs.
 QUOTA_NEED=16
 # The registered On-Demand ceiling, against the list price the Pricing API gives for the region.
 # On-Demand has no MaxPrice, so the list price read at the gate is the hourly charge.
 ON_DEMAND_CEILING=5.00
-# Ordered by preference: the cheaper 2xlarge first, in 2a, where AWS's capacity answer of 2026-12-09 said it had some.
+# Ordered by preference: the 2xlarge first, because it is the open question, in 2a, where AWS's capacity answer of
+# 2026-12-09 said it had some.
 ON_DEMAND_CANDIDATES="g7e.2xlarge:ap-northeast-2a g7e.2xlarge:ap-northeast-2b g7e.4xlarge:ap-northeast-2a g7e.4xlarge:ap-northeast-2b"
 # Each type's default vCPU, which the On-Demand G and VT quota charges; read with describe-instance-types on 2026-12-09.
 declare -A TYPE_VCPU=([g7e.2xlarge]=8 [g7e.4xlarge]=16)
@@ -159,12 +163,13 @@ esac
 say "AMI $AMI: $ami_name"
 
 LAUNCHABLE=""
-# The Spot gate is left unindented inside this branch, so its lines are the ones the first approved run executed.
+# The Spot gate is left unindented inside this branch, so it stays the lines the first approved run executed.
+# The one change since is the type loop, which now walks the types in the order the candidates name them.
 if [ "$MARKET" = spot ]; then
 # The price gate, per type and zone, in the registered order; a candidate passes only when it is offered and at or
 # under the ceiling.
 : >"$OUT/spot-prices.txt"
-for type in g7e.4xlarge g7e.2xlarge; do
+for type in $(for c in $CANDIDATES; do echo "${c%%:*}"; done | awk '!seen[$0]++'); do
   offered=$(spot_zones_offering "$REGION" "$type" 2>&1) || fail "could not read where $type is offered: $offered"
   prices=$(aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$type" \
     --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -399,6 +404,8 @@ done
 rm -f "$OUT/launch-error.txt"
 [ -n "$IID" ] || fail "no candidate had capacity; nothing was launched"
 echo "$IID $type $zone" >"$OUT/instance.txt"
+# The verdict carries the type, because a 2xlarge and a 4xlarge answer different questions.
+MEASURED_TYPE="$type"
 say "launched $IID ($type in $zone)"
 
 # ---------------------------------------------------------------- the wait, and the end
@@ -460,5 +467,5 @@ else
   verdict=INCONCLUSIVE; detail="no verdict came back (${ended:-the wait ran out})"; source_of="this script"
 fi
 case "$verdict" in MIG_OK|MIG_REFUSED|INCONCLUSIVE) ;; *) detail="unrecognised verdict '$verdict': $detail"; verdict=INCONCLUSIVE ;; esac
-printf 'verdict=%s\ndetail=%s\nsource=%s\n' "$verdict" "$detail" "$source_of" | tee "$OUT/verdict.txt"
+printf 'verdict=%s\ninstance_type=%s\ndetail=%s\nsource=%s\n' "$verdict" "$MEASURED_TYPE" "$detail" "$source_of" | tee "$OUT/verdict.txt"
 say "the verdict is in $OUT/verdict.txt; the instance's steps are in $OUT/instance/evidence"

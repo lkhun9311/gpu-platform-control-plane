@@ -11,7 +11,8 @@
 #   ceiling everywhere, an AMI that is not the EKS NVIDIA one, a sweeper not running, credentials that expire too soon,
 #   an earlier probe still live, and an output directory that exists;
 # - the launch is the preferred candidate at the $3.50 MaxPrice, in a security group of its own, with the sweeper's
-#   deadline tag; 2a is tried only when it passes the gate, and only after a capacity answer or a price refusal in 2b;
+#   deadline tag; the 2xlarge comes before the 4xlarge in both markets, and the verdict names the type it was measured
+#   on; 2a is tried only when it passes the gate, and only after a capacity answer or a price refusal in 2b;
 # - the verdict comes from the uploaded evidence, or from the console when no upload came, or is INCONCLUSIVE;
 # - the teardown is confirmed by a direct describe-instances query, and an instance still running fails the probe;
 # - no file the probe keeps holds the account id or an IPv4 address, a refusal included, and no compressed archive is
@@ -242,11 +243,13 @@ session
 [ "$rc" = 0 ] && ok "a whole probe exited 0" || bad "a whole probe exited $rc: $(tail -4 "$STUB/session.out")"
 grep -qx 'verdict=MIG_OK' "$STUB/out/verdict.txt" && grep -qx 'source=the uploaded evidence' "$STUB/out/verdict.txt" &&
   ok "the verdict is read from the uploaded evidence" || bad "the verdict file: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
+grep -qx 'instance_type=g7e.2xlarge' "$STUB/out/verdict.txt" &&
+  ok "the verdict names the type it was measured on" || bad "the verdict file: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
 launch=$(grep '^ec2 run-instances' "$STUB/calls.log")
-[ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$launch" == *"--image-id ami-0e5a1b2c3d4e5f607 --instance-type g7e.4xlarge --subnet-id subnet-0b"* ]] &&
+[ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$launch" == *"--image-id ami-0e5a1b2c3d4e5f607 --instance-type g7e.2xlarge --subnet-id subnet-0b"* ]] &&
   [[ "$launch" == *'"MaxPrice":"3.50"'* ]] && [[ "$launch" == *"--instance-initiated-shutdown-behavior terminate"* ]] &&
-  [[ "$launch" == *"--security-group-ids sg-0probe"* ]] && [[ "$launch" == *"--client-token migprobe-"*"-g7e.4xlarge-ap-northeast-2b"* ]] &&
-  ok "one launch: g7e.4xlarge in 2b, MaxPrice 3.50, terminate on shutdown, its own group, a token" || bad "the launch was: ${launch:0:400}"
+  [[ "$launch" == *"--security-group-ids sg-0probe"* ]] && [[ "$launch" == *"--client-token migprobe-"*"-g7e.2xlarge-ap-northeast-2b"* ]] &&
+  ok "one launch: g7e.2xlarge in 2b, MaxPrice 3.50, terminate on shutdown, its own group, a token" || bad "the launch was: ${launch:0:400}"
 grep -q '^ec2 describe-subnets.*availability-zone,Values=ap-northeast-2b' "$STUB/calls.log" && ok "the subnet asked for is 2b's" || bad "the subnet query was not 2b's"
 tag=$(grep -o 'Key=study-deadline,Value=[0-9TZ:-]*' <<<"$launch" | sed 's/.*Value=//')
 got=$(date -u -d "$tag" +%s 2>/dev/null || echo 0)
@@ -299,17 +302,27 @@ session PATH="$STUB/sealfail:$work/bin:$PATH"
   ok "a seal that fails fails the run, even after a verified teardown" || bad "a failed seal: rc $rc, $(grep -c 'EVIDENCE NOT SEALED' <<<"$out") warning(s)"
 
 # --- the candidates ----------------------------------------------------------------------------------------------
-scene; put dear4 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t2.989200'; rule "ec2 describe-spot-price-history*g7e.4xlarge*" dear4
+# The default answers put the 2xlarge's 2a over the ceiling, so the zone cases give it a price under it.
+scene; put cheap2 $'ap-northeast-2b\t3.600000\nap-northeast-2a\t3.200000'; rule "ec2 describe-spot-price-history*g7e.2xlarge*" cheap2
 put subnet_a "subnet-0a"; rule "ec2 describe-subnets*ap-northeast-2a*" subnet_a; base_rules; evidence
 session
-[[ "$(grep '^ec2 run-instances' "$STUB/calls.log")" == *"--instance-type g7e.4xlarge --subnet-id subnet-0a"* ]] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] &&
-  ok "2b over the ceiling: the one launch is 2a's" || bad "with 2b over the ceiling the launches were: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-120 | paste -sd';')"
+[[ "$(grep '^ec2 run-instances' "$STUB/calls.log")" == *"--instance-type g7e.2xlarge --subnet-id subnet-0a"* ]] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] &&
+  ok "2b over the ceiling: the one launch is the 2xlarge in 2a" || bad "with 2b over the ceiling the launches were: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-120 | paste -sd';')"
 scene; put cap.err "An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: no capacity"
-rule "ec2 run-instances*g7e.4xlarge*migprobe-*-g7e.4xlarge-ap-northeast-2b*" "cap.err" 254
+put cheap2 $'ap-northeast-2b\t2.447500\nap-northeast-2a\t3.200000'; rule "ec2 describe-spot-price-history*g7e.2xlarge*" cheap2
+rule "ec2 run-instances*g7e.2xlarge*migprobe-*-g7e.2xlarge-ap-northeast-2b*" "cap.err" 254
 put subnet_a "subnet-0a"; rule "ec2 describe-subnets*ap-northeast-2a*" subnet_a; base_rules; evidence
 session
-[ "$rc" = 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 2 ] && grep -q 'i-0migprobe g7e.4xlarge ap-northeast-2a' "$STUB/out/instance.txt" &&
-  ok "no capacity in 2b: the second launch is 2a's" || bad "after a capacity answer: rc $rc, $(cat "$STUB/out/instance.txt" 2>/dev/null)"
+[ "$rc" = 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 2 ] && grep -q 'i-0migprobe g7e.2xlarge ap-northeast-2a' "$STUB/out/instance.txt" &&
+  ok "no capacity in 2b: the second launch is the 2xlarge in 2a" || bad "after a capacity answer: rc $rc, $(cat "$STUB/out/instance.txt" 2>/dev/null)"
+scene; put cap.err "An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: no capacity"
+put cheap2 $'ap-northeast-2b\t2.447500\nap-northeast-2a\t3.200000'; rule "ec2 describe-spot-price-history*g7e.2xlarge*" cheap2
+rule "ec2 run-instances*g7e.2xlarge*" "cap.err" 254; base_rules; evidence
+session
+launches=$(grep '^ec2 run-instances' "$STUB/calls.log" | grep -o 'client-token migprobe-[^ ]*' | sed 's/.*-g7e/g7e/' | paste -sd' ')
+[ "$rc" = 0 ] && [ "$launches" = "g7e.2xlarge-ap-northeast-2b g7e.2xlarge-ap-northeast-2a g7e.4xlarge-ap-northeast-2b" ] &&
+  grep -q 'i-0migprobe g7e.4xlarge ap-northeast-2b' "$STUB/out/instance.txt" && grep -qx 'instance_type=g7e.4xlarge' "$STUB/out/verdict.txt" &&
+  ok "no 2xlarge capacity in either zone: the 4xlarge in 2b, and the verdict says 4xlarge" || bad "with no 2xlarge capacity: rc $rc, launches '$launches', $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
 scene; put denied.err "An error occurred (UnauthorizedOperation) when calling the RunInstances operation"
 rule "ec2 run-instances*" "denied.err" 254; base_rules; evidence
 session
@@ -347,6 +360,7 @@ launch=$(grep '^ec2 run-instances' "$STUB/calls.log")
 [ "$rc" = 0 ] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] && [[ "$launch" == *"--instance-type g7e.2xlarge --subnet-id subnet-0b"* ]] &&
   [[ "$(grep -m1 '^ec2 describe-subnets' "$STUB/calls.log")" == *"availability-zone,Values=ap-northeast-2a"* ]] &&
   ok "On-Demand: one launch, g7e.2xlarge in 2a first" || bad "the On-Demand launch was: rc $rc, ${launch:0:200}"
+grep -qx 'instance_type=g7e.2xlarge' "$STUB/out/verdict.txt" && ok "On-Demand: the verdict names the 2xlarge" || bad "the On-Demand verdict: $(paste -sd';' "$STUB/out/verdict.txt" 2>/dev/null)"
 [[ "$launch" != *"--instance-market-options"* ]] && [[ "$launch" == *"Key=study-deadline,Value="* ]] && [[ "$launch" == *"--security-group-ids sg-0probe"* ]] &&
   ok "On-Demand: no market options, and the same deadline tag and group" || bad "the On-Demand launch carries: ${launch:0:600}"
 grep -q '^pricing get-products --region us-east-1 --service-code AmazonEC2 .*regionCode,Value=ap-northeast-2.*operatingSystem,Value=Linux.*tenancy,Value=Shared.*preInstalledSw,Value=NA.*capacitystatus,Value=Used' "$STUB/calls.log" &&
@@ -360,7 +374,8 @@ kept_clean "an On-Demand probe"
 scene; od_price g7e.2xlarge 5.0100000000; od_rules; put subnet_a "subnet-0a"; rule "ec2 describe-subnets*ap-northeast-2a*" subnet_a; base_rules; evidence
 session MIG_MARKET=on-demand
 [[ "$(grep '^ec2 run-instances' "$STUB/calls.log")" == *"--instance-type g7e.4xlarge --subnet-id subnet-0a"* ]] && [ "$(grep -c '^ec2 run-instances' "$STUB/calls.log")" = 1 ] &&
-  ok "On-Demand with the 2xlarge over the ceiling: the one launch is the 4xlarge in 2a" || bad "the launches were: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-120 | paste -sd';')"
+  grep -qx 'instance_type=g7e.4xlarge' "$STUB/out/verdict.txt" &&
+  ok "On-Demand with the 2xlarge over the ceiling: the one launch is the 4xlarge in 2a, and the verdict says so" || bad "the launches were: $(grep '^ec2 run-instances' "$STUB/calls.log" | cut -c1-120 | paste -sd';')"
 
 # --- the ways the end can go wrong -------------------------------------------------------------------------------
 # The console fixture ends its lines with CR LF, as a serial console does.

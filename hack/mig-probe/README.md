@@ -2,14 +2,33 @@
 
 Written 2026-12-09, before any run.
 Amended the same day with an On-Demand market, before any On-Demand run (see "Amendment" below).
-Amended 2026-12-10 after a review, before any instance had launched (see "Amendment, 2026-12-10" below).
+Amended 2026-12-10 after a review, before any instance had launched (see "Amendment, 2026-12-10: after the review" below).
+Amended 2026-12-10 again with prior evidence, before any instance had launched (see "Amendment, 2026-12-10 (prior evidence)" below).
 
 ## The question
 
-Can MIG be enabled on the single GPU of a g7e.2xlarge or g7e.4xlarge (NVIDIA RTX PRO 6000 Blackwell Server Edition, 96 GB) in ap-northeast-2, under the driver that ships in the EKS AL2023 NVIDIA AMI (580 branch)?
+Can MIG be enabled on the single GPU of a g7e.2xlarge (NVIDIA RTX PRO 6000 Blackwell Server Edition, 96 GB) in ap-northeast-2, under the driver that ships in the EKS AL2023 NVIDIA AMI (580 branch)?
 
-AWS's MIG table lists only g7e.48xlarge for this family.
-Whether the smaller sizes allow it is undocumented, so the answer is a measurement.
+The g7e.4xlarge carries the same GPU, and a public report already describes MIG enabled on it under an AL2023 NVIDIA AMI (see "Amendment, 2026-12-10 (prior evidence)").
+On a g7e.4xlarge this probe reproduces that report under this AMI and in this region; it does not ask a new question.
+
+AWS's EKS MIG page has a table of MIG-capable instance types (`device-management-nvidia-mig.html#mig-capable-instance-types`), and the only g7e size in it is g7e.48xlarge.
+The page says nothing about the smaller g7e sizes either way.
+Absence from that table is not a statement that they are unsupported, and the public report is about the g7e.4xlarge only, so for the 2xlarge the answer is a measurement.
+
+## What a result claims
+
+Every result names the instance type it was measured on: `instance.txt` and the `instance_type=` line of `verdict.txt`.
+
+- On a g7e.2xlarge, MIG_OK or MIG_REFUSED is the new finding: whether MIG can be enabled on that size under this AMI.
+- On a g7e.4xlarge, MIG_OK reproduces NVIDIA/mig-parted#368 here, under this AMI and in ap-northeast-2, and is not a new finding.
+  It says nothing about the 2xlarge.
+- On a g7e.4xlarge, MIG_REFUSED disagrees with that report, under a different AMI release than the one it names; it is reported as that disagreement, not as a refutation of the report.
+- INCONCLUSIVE, on either size, answers nothing.
+
+What no result here claims: isolation between workloads on different slices.
+The probe stops at enabling MIG, creating GPU instances, listing them, and one small CUDA allocation on each MIG device in turn.
+No two workloads run at once, nothing measures interference between slices, and no tenant boundary is tested.
 
 ## What runs
 
@@ -30,7 +49,7 @@ Only those lines are kept; the rest of the console (it carries addresses) is nev
 |---|---|
 | AMI | `/aws/service/eks/optimized-ami/1.35/amazon-linux-2023/x86_64/nvidia/recommended/image_id`, resolved at run time; its name must match `amazon-eks-node-al2023-x86_64-nvidia-1.35-v*`. On 2026-12-09 it was `amazon-eks-node-al2023-x86_64-nvidia-1.35-v20261204`. |
 | Market | `MIG_MARKET=spot` (the default) or `MIG_MARKET=on-demand`; any other value is refused. |
-| Spot candidates, in order | g7e.4xlarge in 2b, g7e.4xlarge in 2a, g7e.2xlarge in 2b, g7e.2xlarge in 2a |
+| Spot candidates, in order | g7e.2xlarge in 2b, g7e.2xlarge in 2a, g7e.4xlarge in 2b, g7e.4xlarge in 2a (the 2xlarge first since the prior-evidence amendment) |
 | Spot ceiling | $3.50/h. A candidate is tried only if it is offered in its zone and its live Spot price is at or under the ceiling. The ceiling is also the launch's MaxPrice. The G and VT Spot quota must be at least 16 vCPU. |
 | On-Demand candidates, in order | g7e.2xlarge in 2a, g7e.2xlarge in 2b, g7e.4xlarge in 2a, g7e.4xlarge in 2b |
 | On-Demand ceiling | $5.00/h against the list price from the Pricing API (us-east-1 endpoint; Seoul, Linux, Shared, NA, Used), read per type at the gate. A type is tried only if its price is at or under the ceiling and the G and VT On-Demand quota (L-DB2E81BA) has room for its default vCPU (8 or 16) beside every G and VT On-Demand instance running. On-Demand has no MaxPrice, so the list price is the charge. |
@@ -39,7 +58,7 @@ Only those lines are kept; the rest of the console (it carries addresses) is nev
 | Disk | The AMI's 20 GB root. `spot_launch` maps `/dev/sda1`, which on this AMI (root `/dev/xvda`) adds a second, unused 20 GB gp3 volume, deleted on termination. |
 
 Spot prices read on 2026-12-09 (read-only): g7e.4xlarge 2b $2.68, 2a $2.99; g7e.2xlarge 2b $2.45, 2a $3.72.
-At those prices the first three candidates pass the gate and g7e.2xlarge in 2a does not.
+At those prices g7e.2xlarge in 2b and both g7e.4xlarge candidates pass the gate, and g7e.2xlarge in 2a does not.
 On-Demand list prices read the same day (read-only): g7e.2xlarge $4.13, g7e.4xlarge $4.92; both under $5.00, with 0 of 128 On-Demand G and VT vCPU in use.
 
 ## The steps on the instance
@@ -99,7 +118,7 @@ What none of them covers: a reboot whose second boot never starts the unit loses
 
 | | |
 |---|---|
-| Expected | Boot and driver about 3–5 min, the steps about 2 min, one reboot if needed about 3 min, halt about 1 min: 10–15 min at about $2.68/h, **about $0.50–0.70**. |
+| Expected | Boot and driver about 3–5 min, the steps about 2 min, one reboot if needed about 3 min, halt about 1 min: 10–15 min at about $2.45/h (2xlarge in 2b) to $2.68/h (4xlarge in 2b), **about $0.40–0.70**. |
 | Laptop alive, instance stuck | The wait ends at 35 min and the trap terminates: at most about 37 min at the $3.50 MaxPrice, **at most about $2.20**. |
 | Laptop gone, instance stuck | The sweeper ends it by 45 min after the request: **at most about $2.65**. |
 | Besides | Two 20 GB gp3 volumes and a public IPv4 for under an hour, and a few kilobytes in S3: under $0.02. |
@@ -124,6 +143,31 @@ Everything else is unchanged: the AMI, the steps, the verdicts, the three ways t
 No instance had launched: all six runs of 2026-12-09 ended on capacity answers.
 Changed: a mode that cannot be read is INCONCLUSIVE, not MIG_REFUSED; boot 2 enables once more when the reboot dropped the pending enable, and that path ends in MIG_OK or INCONCLUSIVE only; the driver wait and the mode reads are bounded in time; `MaxSpotInstanceCountExceeded` stops the probe; one probe runs at a time across both markets; the run directory keeps no compressed archive and carries `SHA256SUMS`.
 Unchanged: the AMI, the candidates, the ceilings, the other steps and verdicts, and the three ways the instance ends.
+
+## Amendment, 2026-12-10 (prior evidence)
+
+Written before any instance had launched: the six runs of 2026-12-09 ended on capacity answers, and none has run since.
+
+A public report answers the question for the g7e.4xlarge: NVIDIA/mig-parted#368, "[Bug]: Mig-Manager restarts kubelet" (https://github.com/NVIDIA/mig-parted/issues/368), opened 2026-04-29 and closed 2026-08-28.
+Its environment table gives EKS 1.34, the AL2023 NVIDIA-accelerated EKS AMI `al2023@v20260409`, Karpenter, a `g7e.4xlarge` (NVIDIA RTX PRO 6000 Blackwell Server Edition), and an R580+ driver installed by the AMI.
+Its goal is four `1g.24gb` MIG partitions (the `all-1g.24gb` profile) for DRA scheduling.
+The bug it reports is the GPU Operator's mig-manager restarting kubelet while the node is still starting, which on the AL2023 cgroup v2 hierarchy left nodes permanently NotReady.
+Its workaround, which it says runs in production, disables mig-manager and applies the layout from cloud-init user data with `nvidia-mig-parted apply` and empty hooks, before kubelet starts.
+It reports an eight-pod CUDA workload across the four slices, four distinct MIG UUIDs, and stability across Karpenter node replacements over a multi-week test environment.
+The issue does not name a region.
+It was closed for inactivity after a maintainer asked for logs to check the root-cause analysis; the maintainer's questions are about the root cause of the NotReady nodes, not about whether MIG can be enabled on this instance.
+These are the reporter's statements, not measurements of ours.
+
+So, before any run:
+
+- A g7e.4xlarge result is a reproduction of #368 under this probe's AMI (EKS 1.35, resolved at run time; `v20261204` on 2026-12-09, not the report's `v20260409`) and in ap-northeast-2.
+- The g7e.2xlarge is the open unknown, and the question above is narrowed to it.
+- Both markets now try the g7e.2xlarge first, each zone fallback as before; the On-Demand order already did, and the Spot order is changed to g7e.2xlarge in 2b, g7e.2xlarge in 2a, g7e.4xlarge in 2b, g7e.4xlarge in 2a.
+  The Spot gate now walks the types in the candidates' order, so the order it passes on is the registered one.
+- `verdict.txt` gains an `instance_type=` line, so a result names the size it was measured on.
+- "What a result claims" is added, and it says that workload isolation across slices is not tested.
+
+Unchanged: the AMI, the ceilings, the Spot quota gate (16 vCPU, since a 4xlarge can still be launched), the steps on the instance, the verdicts and their conditions, the three ways the instance ends, and the evidence handling.
 
 ## Refusals before anything is bought
 
@@ -156,5 +200,6 @@ A replacement or a manifest that fails fails the run with `EVIDENCE NOT SEALED`,
 
 - `hack/test/check-mig-probe-instance.sh` runs `on-instance.sh` against a stub `nvidia-smi` through fifteen card behaviours, including a mode that cannot be read, a pending enable the reboot drops, and driver calls that hang.
 - `hack/test/check-mig-probe-session.sh` runs `probe.sh` against a stub `aws`: every refusal, the whole probe, the zone fallbacks, the console-only path and the failed teardowns.
+  The 2xlarge is launched first in both markets, a zone fallback stays within the 2xlarge, the 4xlarge is launched only when neither 2xlarge zone has capacity, and the verdict names the type.
   For On-Demand: an unknown market, a price over $5.00, too little quota, the whole probe (no market options, 2xlarge in 2a first) and the fallback to the 4xlarge when the 2xlarge is over the ceiling.
   Also: a second probe while one holds the lock, a copy outside git, a Spot quota refusal, a lost launch found or not found by reconciliation, a marker with no evidence, an output directory whose name holds shell characters, and a run with real-shaped ids staged through `hack/check-evidence-identifiers.sh`.
