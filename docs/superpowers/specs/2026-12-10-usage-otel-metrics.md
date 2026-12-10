@@ -8,45 +8,56 @@ The SQLite ledger stays the record; the OTLP counters let a pipeline that takes 
 
 ## Turning it on
 
-`--usage-otlp-metrics` (off by default) together with `--usage-ledger-path`.
-The collector address comes from `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or, when that is blank, `OTEL_EXPORTER_OTLP_ENDPOINT`, the precedence the exporter applies.
-Headers, certificates, compression and timeout come from the same `OTEL_EXPORTER_OTLP_*` variables the trace exporter reads.
-The export interval is `OTEL_METRIC_EXPORT_INTERVAL` (SDK default 60 s).
+`--usage-otlp-endpoint` together with `--usage-ledger-path`; setting the endpoint is what turns export on, and it is empty by default.
+`--usage-otlp-ca-file` optionally names a PEM file of the certificates an `https://` collector is verified against, in place of the system roots.
+The export interval is `OTEL_METRIC_EXPORT_INTERVAL` (SDK default 60 s), and the resource takes `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`; those only pace and label the export.
+
+### Usage metrics ignore `OTEL_EXPORTER_OTLP_*`
+
+No `OTEL_EXPORTER_OTLP_*` variable affects usage export: not the endpoint, TLS, certificate, headers, compression, timeout or temporality.
+The variables exist for the traces, and review kept finding ways the exporter's reading of them could send usage somewhere other than the checked address, or without the TLS the operator asked for: a malformed metrics endpoint skipped for the generic one, a scheme-less metrics endpoint inheriting the generic endpoint's plain text, an insecure variable overriding https, and a shared certificate making a plain-text endpoint use TLS.
+So the gateway builds the gRPC connection itself and hands it to the exporter with `WithGRPCConn`:
+
+- the target is `dns:///HOST:PORT`, so a host named `unix` or `passthrough` is still a DNS name;
+- the transport is plain text for `http://` and TLS 1.2 or later for `https://`, against the system roots or the CA file;
+- the proxy is off, so `HTTPS_PROXY` does not route it either.
+
+With a connection given, the exporter's `newClient` dials nothing and none of its endpoint, TLS or certificate settings reaches the wire, since they exist only as dial options of the connection it would have made (in the otlpmetricgrpc v1.47.0 module: newClient in client.go, NewGRPCConfig in internal/oconf/options.go).
+Headers and the export timeout are applied per call rather than through the connection, so they are set as options, which apply after the environment: no headers, and a 10 s timeout.
+The exporter does not close a connection it was given, so the exit step closes it after the flush.
+`TestUsageOTLPRoundTripPlainText` sends through the real exporter to an in-process OTLP metrics server while every `OTEL_EXPORTER_OTLP_*` variable points elsewhere, asks for TLS or adds a header, and the server receives the counts with no header; `TestUsageOTLPRoundTripTLS` does the same over TLS verified by the CA file, and is refused without it.
+
+This opt-in supports no authentication headers.
+A collector that needs a bearer token has to be reached through one that does not, such as a sidecar collector on the pod network.
+
+`OTEL_SDK_DISABLED` and `OTEL_METRICS_EXPORTER` are not read either: the flag is the only switch, and an operator who sets the endpoint has asked for export.
 
 ### The one accepted endpoint form
 
-`http://HOST:PORT`, `https://HOST:PORT` or `HOST:PORT`, where HOST is a DNS name of valid labels (letters, digits and inner hyphens, at most 63 bytes each, the last not all digits) or an IP address, an IPv6 one in brackets, and PORT is a decimal integer from 1 to 65535.
-`http://` sends without TLS; `https://` with TLS; `HOST:PORT` with TLS unless `OTEL_EXPORTER_OTLP_INSECURE` or `OTEL_EXPORTER_OTLP_METRICS_INSECURE` is true, as the exporter decides it.
-`https://` together with either insecure variable set to true is refused, because the exporter would let the variable win and send in plain text.
+`http://HOST:PORT` or `https://HOST:PORT`, where HOST is a DNS name of valid labels (letters, digits and inner hyphens, at most 63 bytes each, the last not all digits) or an IP address, an IPv6 one in brackets, and PORT is a decimal integer from 1 to 65535.
+The scheme is required, so TLS is always what the value says and never inferred.
 
-This is deliberately narrower than what the exporter accepts.
-The exporter, and grpc-go under it, read many more forms, and several of them export somewhere other than the value seems to say:
+This is deliberately narrower than what the exporter and grpc-go accept, and several of the forms they accept send somewhere other than the value seems to say:
 
-- a value `url.Parse` rejects (such as `10.0.0.1:4317` read as a URL) is logged and skipped, so usage goes to the generic (trace) endpoint, or to `localhost:4317`;
 - a host without a port gets port 443 from grpc-go's DNS resolver;
 - an empty host (`http://:4317`) means localhost;
 - `dns://collector:4317` names the DNS server and no endpoint, so startup succeeds and every export fails;
 - `passthrough:`, `unix:` and other resolver schemes each have their own reading.
 
-Mirroring that resolution was tried first and kept producing edge cases, and usage export is a new opt-in with no existing configurations to keep working.
-So it takes the one form whose destination can be read off the value, and refuses the rest before the gateway listens.
-The address it accepted is then handed to the exporter as an explicit endpoint option, which applies after the environment, so what is dialled is exactly what was checked.
-
-A refusal, and a failure to build the exporter, names the variable and the reason, never the value, which can carry credentials.
-The pinning tests are `TestUsageOTLPMetricsEndpointTakesOneForm` and `TestUsageOTLPMetricsEndpointRefusalHidesTheValue`.
+Usage export is a new opt-in with no existing configurations to keep working, so it takes the one form whose destination and TLS can be read off the value.
+A refusal, and a failure to build the exporter, names the flag and the reason, never the value, which can carry credentials.
 
 ### Refused settings
 
-The gateway refuses to start when the flag is set and any of these holds:
+The gateway refuses to start when any of these holds:
 
-- no `--usage-ledger-path`, because the counters are moved by ledger inserts and would never move;
-- neither endpoint variable is set, because the exporter would send to `localhost:4317`, where a pod has no collector;
-- the endpoint is not in the accepted form above;
-- `OTEL_SDK_DISABLED=true` or `OTEL_METRICS_EXPORTER=none`, which contradict the flag.
+- `--usage-otlp-endpoint` or `--usage-otlp-ca-file` without `--usage-ledger-path`, because the counters are moved by ledger inserts and would never move;
+- `--usage-otlp-ca-file` without `--usage-otlp-endpoint`, or with an `http://` one;
+- a CA file that cannot be read or holds no PEM certificate;
+- an endpoint not in the accepted form above.
 
-The flag is required even when an OTLP endpoint is already set for traces.
-Setting `OTEL_EXPORTER_OTLP_ENDPOINT` for traces therefore does not start usage export.
-Off, the gateway makes no exporter and no meter provider (pinned by `TestUsageOTLPMetricsOffMakesNoExporter`).
+Setting `OTEL_EXPORTER_OTLP_ENDPOINT` for traces does not start usage export.
+Without the endpoint the gateway makes no connection, exporter or meter provider (pinned by `TestUsageOTLPMetricsOffMakesNoExporter`).
 
 The meter provider is the gateway's own and is not installed as the global provider, so nothing else in the process starts exporting metrics because of this flag.
 
@@ -101,7 +112,7 @@ A billing consumer should alert on any overflow data point, since a tenant's usa
 
 ## Temporality: cumulative
 
-Cumulative is fixed in code with `WithTemporalitySelector`, applied after the environment, so `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta` does not change it (pinned by `TestUsageOTLPExporterIgnoresADeltaPreference`).
+Cumulative is fixed in code with `WithTemporalitySelector`, applied after the environment, so even `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta` does not change it (pinned by `TestUsageOTLPExporterIgnoresADeltaPreference`).
 
 Under delta, each export carries only what happened since the last one, and an export the collector never receives is usage gone for good.
 Under cumulative, the next successful export carries the whole count again, so a dropped export only delays the numbers.

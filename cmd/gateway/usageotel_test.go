@@ -16,6 +16,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/connectivity"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway"
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
@@ -25,6 +27,10 @@ import (
 type captureExporter struct {
 	mu  sync.Mutex
 	got []metricdata.ResourceMetrics
+	// conns are the connections the gateway handed the exporter.
+	conns []*grpc.ClientConn
+	// targets are their targets.
+	targets []string
 }
 
 func (e *captureExporter) Temporality(sdkmetric.InstrumentKind) metricdata.Temporality {
@@ -50,8 +56,9 @@ func fakeUsageExporter(t *testing.T) (*captureExporter, *int) {
 	t.Helper()
 	exp, made := &captureExporter{}, new(int)
 	prev := usageMetricExporter
-	usageMetricExporter = func(context.Context, usageEndpoint) (sdkmetric.Exporter, error) {
+	usageMetricExporter = func(_ context.Context, conn *grpc.ClientConn) (sdkmetric.Exporter, error) {
 		*made++
+		exp.conns, exp.targets = append(exp.conns, conn), append(exp.targets, conn.Target())
 		return exp, nil
 	}
 	t.Cleanup(func() { usageMetricExporter = prev })
@@ -75,21 +82,21 @@ func stepNames(steps []exitStep) []string {
 	return names
 }
 
-// Usage export is off unless asked for: without the flag no exporter is made and exit has nothing to flush, even with
-// an OTLP endpoint in the environment for traces.
-// Mutation that turns this red: start the meter provider whenever an endpoint is set, ignoring the flag.
+// Usage export is off unless --usage-otlp-endpoint is set: no exporter is made and exit has nothing to flush, even
+// with OTLP endpoints in the environment for traces.
+// Mutation that turns this red: take the endpoint from OTEL_EXPORTER_OTLP_ENDPOINT when the flag is empty.
 func TestUsageOTLPMetricsOffMakesNoExporter(t *testing.T) {
 	_, made := fakeUsageExporter(t)
-	env := map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"}
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "http://collector:4317")
 	steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{
-		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t),
-		getenv: func(k string) string { return env[k] }})
+		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer runExitSteps(context.Background(), steps...)
 	if *made != 0 {
-		t.Fatalf("%d exporters made with --usage-otlp-metrics off", *made)
+		t.Fatalf("%d exporters made with no --usage-otlp-endpoint", *made)
 	}
 	if slices.Contains(stepNames(steps), "flush usage metrics") {
 		t.Fatalf("exit flushes usage metrics that were never turned on: %v", stepNames(steps))
@@ -97,29 +104,29 @@ func TestUsageOTLPMetricsOffMakesNoExporter(t *testing.T) {
 }
 
 // Settings under which export cannot work are refused before the gateway listens, and none of them makes an exporter.
-// Mutations that turn this red: drop otlpMetrics from the no-ledger check, or drop the endpoint or disabled checks.
+// Mutations that turn this red: drop the endpoint from the no-ledger check, accept a CA file for http, or accept a CA
+// file that holds no certificate.
 func TestUsageOTLPMetricsRefusesSettingsThatCannotWork(t *testing.T) {
 	_, made := fakeUsageExporter(t)
 	token := usageToken(t)
-	endpoint := map[string]string{"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "collector:4317"}
+	dir := t.TempDir()
+	notPEM := filepath.Join(dir, "not.pem")
+	if err := os.WriteFile(notPEM, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ca := writeTestCA(t, dir)
+	ledger := func(name string) string { return filepath.Join(dir, name+".db") }
 	for name, f := range map[string]usageFlags{
-		"no ledger": {otlpMetrics: true, getenv: func(k string) string { return endpoint[k] }},
-		"no endpoint": {ledgerPath: filepath.Join(t.TempDir(), "a.db"), tokenFile: token, otlpMetrics: true,
-			getenv: func(string) string { return "" }},
-		"sdk disabled": {ledgerPath: filepath.Join(t.TempDir(), "b.db"), tokenFile: token, otlpMetrics: true,
-			getenv: func(k string) string {
-				if k == "OTEL_SDK_DISABLED" {
-					return "true"
-				}
-				return endpoint[k]
-			}},
-		"exporter none": {ledgerPath: filepath.Join(t.TempDir(), "c.db"), tokenFile: token, otlpMetrics: true,
-			getenv: func(k string) string {
-				if k == "OTEL_METRICS_EXPORTER" {
-					return "none"
-				}
-				return endpoint[k]
-			}},
+		"no ledger":           {otlpEndpoint: "http://collector:4317"},
+		"ca without ledger":   {otlpCAFile: ca},
+		"ca without endpoint": {ledgerPath: ledger("a"), tokenFile: token, otlpCAFile: ca},
+		"no scheme":           {ledgerPath: ledger("b"), tokenFile: token, otlpEndpoint: "collector:4317"},
+		"ca with http": {ledgerPath: ledger("c"), tokenFile: token, otlpEndpoint: "http://collector:4317",
+			otlpCAFile: ca},
+		"unreadable ca": {ledgerPath: ledger("d"), tokenFile: token, otlpEndpoint: "https://collector:4317",
+			otlpCAFile: filepath.Join(dir, "absent.pem")},
+		"ca not pem": {ledgerPath: ledger("e"), tokenFile: token, otlpEndpoint: "https://collector:4317",
+			otlpCAFile: notPEM},
 	} {
 		if steps, err := startUsageLedger(context.Background(), &gateway.Server{}, f); err == nil {
 			runExitSteps(context.Background(), steps...)
@@ -131,20 +138,19 @@ func TestUsageOTLPMetricsRefusesSettingsThatCannotWork(t *testing.T) {
 	}
 }
 
-// With the flag, one exporter is made, the ledger's inserts reach it, and its flush runs after the ledger closes so
+// With an endpoint, one exporter is made, the ledger's inserts reach it, and its flush runs after the ledger closes so
 // the rows the close writes are in the last export.
 // Each process is its own series through service.instance.id, so replicas' cumulative counts are never merged.
 // Mutations that turn this red: put the metrics flush ahead of the ledger close, hand the recorder a nil meter, or
 // drop the instance id.
 func TestUsageOTLPMetricsExportsWhatTheLedgerWrote(t *testing.T) {
-	// The resource reads the process environment, not the injected getenv, and an id set there would replace ours.
+	// The resource reads the process environment, and an id set there would replace ours.
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 	exp, made := fakeUsageExporter(t)
-	env := map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"}
 	s := &gateway.Server{}
 	steps, err := startUsageLedger(context.Background(), s, usageFlags{
-		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
-		getenv: func(k string) string { return env[k] }})
+		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t),
+		otlpEndpoint: "http://collector:4317"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,12 +183,7 @@ func TestUsageOTLPMetricsExportsWhatTheLedgerWrote(t *testing.T) {
 // Mutation that turns this red: build the provider with WithCardinalityLimit(0), which keeps every series.
 func TestUsageOTLPMetricsOverflowKeepsTheTotal(t *testing.T) {
 	exp, _ := fakeUsageExporter(t)
-	meter, steps, err := startUsageMetrics(context.Background(), true, func(k string) string {
-		if k == "OTEL_EXPORTER_OTLP_ENDPOINT" {
-			return "collector:4317"
-		}
-		return ""
-	})
+	meter, steps, err := startUsageMetrics(context.Background(), "http://collector:4317", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +210,12 @@ func TestUsageOTLPMetricsOverflowKeepsTheTotal(t *testing.T) {
 // Mutation that turns this red: build the exporter without WithTemporalitySelector.
 func TestUsageOTLPExporterIgnoresADeltaPreference(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta")
-	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
-	exp, err := usageMetricExporter(context.Background(), usageEndpoint{hostPort: "127.0.0.1:1", insecure: true})
+	conn, err := dialUsageCollector(usageEndpoint{hostPort: "127.0.0.1:1"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	exp, err := usageMetricExporter(context.Background(), conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,104 +292,110 @@ func exportedHasOverflow(exp *captureExporter, name string) bool {
 	return found
 }
 
-// Usage export takes one form of endpoint, http(s)://HOST:PORT or HOST:PORT, from the variable the exporter would
-// choose, and refuses every other form the exporter would accept.
-// Mutations that turn this red: skip the port range check, accept a host without a port, accept another scheme, or
+// Usage export takes its collector in one form, http://HOST:PORT or https://HOST:PORT, and refuses every other form
+// the exporter or grpc-go would accept.
+// Mutations that turn this red: accept a value with no scheme, skip the port range check, accept another scheme, or
 // skip the label check on a name.
-func TestUsageOTLPMetricsEndpointTakesOneForm(t *testing.T) {
-	const metricsVar, genericVar = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"
-	type want struct {
-		hostPort string
-		insecure bool
-	}
+func TestUsageOTLPEndpointTakesOneForm(t *testing.T) {
 	for _, c := range []struct {
-		name             string
-		metrics, generic string
-		want             want
+		value string
+		want  usageEndpoint
 	}{
-		{name: "host:port", generic: "collector:4317", want: want{hostPort: "collector:4317"}},
-		{name: "http is insecure", generic: "http://collector:4317", want: want{"collector:4317", true}},
-		{name: "https", generic: "https://collector.example.com:4317", want: want{hostPort: "collector.example.com:4317"}},
-		{name: "scheme is case-insensitive", generic: "HTTP://collector:4317", want: want{"collector:4317", true}},
-		{name: "metrics wins over generic", metrics: "https://usage:4317", generic: "http://traces:4317",
-			want: want{hostPort: "usage:4317"}},
-		{name: "blank metrics is unset, as the exporter trims it", metrics: "  \t", generic: "traces:4317",
-			want: want{hostPort: "traces:4317"}},
-		{name: "padded value", metrics: "  collector:4317\n", want: want{hostPort: "collector:4317"}},
-		{name: "ipv4", metrics: "http://10.0.0.1:4317", want: want{"10.0.0.1:4317", true}},
-		{name: "ipv6 in brackets", metrics: "https://[2001:db8::1]:4317", want: want{hostPort: "[2001:db8::1]:4317"}},
-		{name: "port 65535", metrics: "collector:65535", want: want{hostPort: "collector:65535"}},
+		{"http://collector:4317", usageEndpoint{hostPort: "collector:4317"}},
+		{"https://collector.example.com:4317", usageEndpoint{hostPort: "collector.example.com:4317", tls: true}},
+		{"HTTPS://collector:4317", usageEndpoint{hostPort: "collector:4317", tls: true}},
+		{"  http://collector:4317\n", usageEndpoint{hostPort: "collector:4317"}},
+		{"http://10.0.0.1:4317", usageEndpoint{hostPort: "10.0.0.1:4317"}},
+		{"https://[2001:db8::1]:4317", usageEndpoint{hostPort: "[2001:db8::1]:4317", tls: true}},
+		{"http://collector:65535", usageEndpoint{hostPort: "collector:65535"}},
+		// A host named like a grpc-go resolver is still a host, because it is dialled as dns:///HOST:PORT.
+		{"http://unix:4317", usageEndpoint{hostPort: "unix:4317"}},
+		{"http://passthrough:4317", usageEndpoint{hostPort: "passthrough:4317"}},
 
-		{name: "both blank", metrics: " ", generic: "\t"},
-		{name: "neither set"},
-		{name: "a bad metrics value does not fall back", metrics: "collector", generic: "http://traces:4317"},
-		{name: "ipv6 without a port", metrics: "https://[2001:db8::1]"},
-		{name: "host without a port", generic: "collector.example.com"},
-		{name: "https host without a port", metrics: "https://collector.example.com"},
-		{name: "port above 65535", metrics: "collector:65536"},
-		{name: "port 0", metrics: "collector:0"},
-		{name: "port with a sign", metrics: "collector:+4317"},
-		{name: "port with a leading zero", metrics: "collector:04317"},
-		{name: "port that is a name", metrics: "collector:otlp"},
-		{name: "empty port", metrics: "http://collector:"},
-		{name: "port only", metrics: "http://:4317"},
-		{name: "otlp scheme", metrics: "otlp:///"},
-		{name: "passthrough", metrics: "passthrough:///collector:4317"},
-		{name: "dns resolver target", metrics: "dns:///collector:4317"},
-		{name: "dns server authority", metrics: "dns://collector:4317"},
-		{name: "unix socket", metrics: "unix:///var/run/otel.sock"},
-		{name: "authority without scheme", metrics: "//collector:4317"},
-		{name: "path after the port", metrics: "http://collector:4317/v1/metrics"},
-		{name: "credentials", metrics: "https://user:pw@collector:4317"},
-		{name: "ipv6 unbracketed", metrics: "2001:db8::1:4317"},
-		{name: "ipv6 zone", metrics: "http://[fe80::1%25eth0]:4317"},
-		{name: "ipv4 in brackets", metrics: "http://[10.0.0.1]:4317"},
-		{name: "label starting with a hyphen", metrics: "-collector:4317"},
-		{name: "label ending with a hyphen", metrics: "collector-.example.com:4317"},
-		{name: "empty label", metrics: "collector..example.com:4317"},
-		{name: "trailing dot", metrics: "collector.example.com.:4317"},
-		{name: "underscore", metrics: "otel_collector:4317"},
-		{name: "label over 63 bytes", metrics: strings.Repeat("a", 64) + ".example.com:4317"},
-		{name: "all-digit last label", metrics: "10.0.0.999:4317"},
-		{name: "path that is no host", generic: "/var/run/collector"},
+		{value: ""},
+		{value: "collector:4317"},
+		{value: "10.0.0.1:4317"},
+		{value: "https://[2001:db8::1]"},
+		{value: "collector.example.com"},
+		{value: "https://collector.example.com"},
+		{value: "http://collector:65536"},
+		{value: "http://collector:0"},
+		{value: "http://collector:+4317"},
+		{value: "http://collector:04317"},
+		{value: "http://collector:otlp"},
+		{value: "http://collector:"},
+		{value: "http://:4317"},
+		{value: "otlp:///"},
+		{value: "passthrough:///collector:4317"},
+		{value: "dns:///collector:4317"},
+		{value: "dns://collector:4317"},
+		{value: "unix:///var/run/otel.sock"},
+		{value: "//collector:4317"},
+		{value: "http://collector:4317/v1/metrics"},
+		{value: "https://user:pw@collector:4317"},
+		{value: "http://[fe80::1%25eth0]:4317"},
+		{value: "http://[10.0.0.1]:4317"},
+		{value: "http://-collector:4317"},
+		{value: "http://collector-.example.com:4317"},
+		{value: "http://collector..example.com:4317"},
+		{value: "http://collector.example.com.:4317"},
+		{value: "http://otel_collector:4317"},
+		{value: "http://" + strings.Repeat("a", 64) + ".example.com:4317"},
+		{value: "http://10.0.0.999:4317"},
 	} {
-		env := map[string]string{metricsVar: c.metrics, genericVar: c.generic}
-		got, err := usageMetricsEndpoint(func(k string) string { return env[k] })
+		got, err := parseUsageEndpoint(c.value)
 		switch {
 		case c.want.hostPort == "" && err == nil:
-			t.Errorf("%s: accepted as %q", c.name, got.hostPort)
+			t.Errorf("%q: accepted as %+v", c.value, got)
 		case c.want.hostPort != "" && err != nil:
-			t.Errorf("%s: refused: %v", c.name, err)
-		case c.want.hostPort != "" && (got.hostPort != c.want.hostPort || got.insecure != c.want.insecure):
-			t.Errorf("%s: %q insecure %v, want %q insecure %v", c.name, got.hostPort, got.insecure, c.want.hostPort,
-				c.want.insecure)
+			t.Errorf("%q: refused: %v", c.value, err)
+		case got != c.want:
+			t.Errorf("%q: %+v, want %+v", c.value, got, c.want)
 		}
 	}
-	// An insecure variable would send an https endpoint in plain text, so the two together are refused.
-	env := map[string]string{metricsVar: "https://collector:4317", "OTEL_EXPORTER_OTLP_INSECURE": "true"}
-	if _, err := usageMetricsEndpoint(func(k string) string { return env[k] }); err == nil {
-		t.Error("https with OTEL_EXPORTER_OTLP_INSECURE=true was accepted")
-	}
+}
 
-	// Through startup, the exporter is given exactly the address that was checked, and a refused one makes none.
-	var gave []usageEndpoint
-	prev := usageMetricExporter
-	usageMetricExporter = func(_ context.Context, ep usageEndpoint) (sdkmetric.Exporter, error) {
-		gave = append(gave, ep)
-		return &captureExporter{}, nil
+// The connection's target and credentials come from the flags alone, whatever the OTEL_EXPORTER_OTLP_* environment
+// says, and a host named unix is dialled as a DNS name.
+// Mutations that turn this red: dial HOST:PORT without the dns:/// prefix, give https plain text, or leave the
+// connection open at exit.
+func TestUsageOTLPConnectionIgnoresTheOTLPEnvironment(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://elsewhere:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "elsewhere:4318")
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_INSECURE", "false")
+	t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", filepath.Join(t.TempDir(), "absent.pem"))
+	exp, _ := fakeUsageExporter(t)
+	for _, endpoint := range []string{"http://unix:4317", "https://collector:4317"} {
+		_, steps, err := startUsageMetrics(context.Background(), endpoint, "")
+		if err != nil {
+			t.Fatalf("%s: %v", endpoint, err)
+		}
+		runExitSteps(context.Background(), steps...)
 	}
-	t.Cleanup(func() { usageMetricExporter = prev })
-	for _, v := range []string{"collector", "http://[2001:db8::1]:4317"} {
-		env := map[string]string{metricsVar: v, genericVar: "http://traces:4317"}
-		steps, err := startUsageLedger(context.Background(), &gateway.Server{}, usageFlags{
-			ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
-			getenv: func(k string) string { return env[k] }})
-		if err == nil {
-			runExitSteps(context.Background(), steps...)
+	if want := []string{"dns:///unix:4317", "dns:///collector:4317"}; !slices.Equal(exp.targets, want) {
+		t.Fatalf("connections dialled %v, want %v", exp.targets, want)
+	}
+	// The exporter does not close a connection it was handed, so the exit step must.
+	for _, conn := range exp.conns {
+		if st := conn.GetState(); st != connectivity.Shutdown {
+			t.Errorf("connection to %s is %v after exit, want shut down", conn.Target(), st)
 		}
 	}
-	if len(gave) != 1 || gave[0] != (usageEndpoint{variable: metricsVar, hostPort: "[2001:db8::1]:4317", insecure: true}) {
-		t.Fatalf("exporters were given %+v, want only the checked [2001:db8::1]:4317 over plain text", gave)
+	for _, c := range []struct {
+		value, protocol string
+	}{{"http://collector:4317", "insecure"}, {"https://collector:4317", "tls"}} {
+		ep, err := parseUsageEndpoint(c.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		creds, err := usageTransport(ep, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := creds.Info().SecurityProtocol; got != c.protocol {
+			t.Errorf("%s: transport %q, want %q", c.value, got, c.protocol)
+		}
 	}
 }
 
@@ -395,11 +406,10 @@ func TestUsageOTLPMetricsEndpointTakesOneForm(t *testing.T) {
 // Mutation that turns this red: return the error from startListening without running the exit steps.
 func TestUsageExitStepsRunWhenStartupFailsAfterTheLedger(t *testing.T) {
 	exp, _ := fakeUsageExporter(t)
-	env := map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317"}
 	s := &gateway.Server{}
 	steps, err := startUsageLedger(context.Background(), s, usageFlags{
-		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t), otlpMetrics: true,
-		getenv: func(k string) string { return env[k] }})
+		ledgerPath: filepath.Join(t.TempDir(), "usage.db"), tokenFile: usageToken(t),
+		otlpEndpoint: "http://collector:4317"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,10 +450,10 @@ func TestUsageExitStepsRunWhenStartupFailsAfterTheLedger(t *testing.T) {
 	}
 }
 
-// A refusal names the variable and the reason, never the value, because an endpoint can carry credentials.
+// A refusal names the flag and the reason, never the value, because an endpoint can carry credentials.
 // The exporter constructor's own error is not passed on either, since it may quote what it was given.
 // Mutations that turn this red: quote the value in a refusal, or wrap the constructor's error.
-func TestUsageOTLPMetricsEndpointRefusalHidesTheValue(t *testing.T) {
+func TestUsageOTLPEndpointRefusalHidesTheValue(t *testing.T) {
 	const secret = "s3cr3t-pw"
 	for _, v := range []string{
 		"https://user:" + secret + "@",
@@ -453,39 +463,26 @@ func TestUsageOTLPMetricsEndpointRefusalHidesTheValue(t *testing.T) {
 		"otlp://user:" + secret + "@collector:4317",
 		"user:" + secret,
 	} {
-		_, err := usageMetricsEndpoint(func(k string) string {
-			if k == "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" {
-				return v
-			}
-			return ""
-		})
+		_, err := parseUsageEndpoint(v)
 		if err == nil {
 			t.Errorf("a value carrying credentials was accepted")
 			continue
 		}
-		if strings.Contains(err.Error(), secret) {
-			t.Errorf("the refusal carries the endpoint's credentials: %v", err)
-		}
-		if !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") {
-			t.Errorf("the refusal does not name the variable: %v", err)
+		if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "--usage-otlp-endpoint") {
+			t.Errorf("the refusal is %q, want the flag name and no secret", err)
 		}
 	}
 
 	prev := usageMetricExporter
-	usageMetricExporter = func(context.Context, usageEndpoint) (sdkmetric.Exporter, error) {
+	usageMetricExporter = func(context.Context, *grpc.ClientConn) (sdkmetric.Exporter, error) {
 		return nil, errors.New("exporter refused header Authorization=Bearer " + secret)
 	}
 	t.Cleanup(func() { usageMetricExporter = prev })
-	_, _, err := startUsageMetrics(context.Background(), true, func(k string) string {
-		if k == "OTEL_EXPORTER_OTLP_ENDPOINT" {
-			return "https://collector:4317"
-		}
-		return ""
-	})
+	_, _, err := startUsageMetrics(context.Background(), "https://collector:4317", "")
 	if err == nil {
 		t.Fatal("a failed exporter constructor was not reported")
 	}
-	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_ENDPOINT") {
-		t.Fatalf("the constructor's failure is reported as %q, want the variable name and no secret", err)
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "--usage-otlp-endpoint") {
+		t.Fatalf("the constructor's failure is reported as %q, want the flag name and no secret", err)
 	}
 }

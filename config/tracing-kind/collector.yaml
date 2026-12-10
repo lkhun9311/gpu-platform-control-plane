@@ -2,8 +2,8 @@
 #
 # The batch processor is the only one, because the point here is to see every span a request made, not to sample.
 #
-# The metrics pipeline takes the gateway's usage counters (--usage-otlp-metrics) on the same receiver and prints them
-# to the collector's log; a billing pipeline would replace the debug exporter with its own.
+# The metrics pipeline takes the gateway's usage counters (--usage-otlp-endpoint=http://otel-collector:4317) on the
+# same receiver and prints them to the collector's log; a billing pipeline would replace the debug exporter with its own.
 apiVersion: v1
 kind: ConfigMap
 metadata:

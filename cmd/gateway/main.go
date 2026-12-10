@@ -158,8 +158,10 @@ func main() {
 		usageSpoolMaxBytes int64
 		// usageSpoolFsyncInterval is how often the spool is fsynced; 0 fsyncs each record on the request path.
 		usageSpoolFsyncInterval time.Duration
-		// usageOTLPMetrics is off by default, and off makes no exporter and no meter provider.
-		usageOTLPMetrics bool
+		// usageOTLPEndpoint is empty by default, and empty makes no connection, exporter or meter provider.
+		usageOTLPEndpoint string
+		// usageOTLPCAFile is empty by default, and empty verifies an https collector against the system roots.
+		usageOTLPCAFile string
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
 
@@ -256,10 +258,13 @@ func main() {
 	flag.DurationVar(&usageSpoolFsyncInterval, "usage-spool-fsync-interval", defaultUsageSpoolFsyncInterval,
 		"fsync the usage spool this often, which bounds what a node crash can take; a killed process loses nothing it "+
 			"spooled either way. 0 fsyncs every record before its response ends.")
-	flag.BoolVar(&usageOTLPMetrics, "usage-otlp-metrics", false,
-		"export the usage ledger's request and token counts as OpenTelemetry metrics over OTLP/gRPC, to the endpoint "+
-			"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT names. They count the rows the ledger "+
-			"inserted. Needs --usage-ledger-path and one of those variables.")
+	flag.StringVar(&usageOTLPEndpoint, "usage-otlp-endpoint", "",
+		"export the usage ledger's request and token counts as OpenTelemetry metrics over OTLP/gRPC to this collector, "+
+			"given as http://HOST:PORT (plain text) or https://HOST:PORT (TLS). They count the rows the ledger inserted. "+
+			"Needs --usage-ledger-path. The OTEL_EXPORTER_OTLP_* variables do not apply to it. Empty, the default, "+
+			"exports nothing.")
+	flag.StringVar(&usageOTLPCAFile, "usage-otlp-ca-file", "",
+		"PEM file of the certificates an https --usage-otlp-endpoint is verified against, in place of the system roots")
 	flag.StringVar(&usagePricesPath, "usage-prices-path", "",
 		"JSON price table per model, per 1M input and output tokens, each with its source; used with "+
 			"--usage-ledger-path to report cost. Models it does not name are reported unpriced.")
@@ -449,7 +454,7 @@ func main() {
 	usageExit, err := startUsageLedger(logr.NewContext(ctx, log), s, usageFlags{ledgerPath: usageLedgerPath,
 		pricesPath: usagePricesPath, tokenFile: usageBearerTokenFile, retention: usageRetention,
 		spoolDir: usageSpoolDir, spoolMaxBytes: usageSpoolMaxBytes, spoolFsyncInterval: usageSpoolFsyncInterval,
-		otlpMetrics: usageOTLPMetrics})
+		otlpEndpoint: usageOTLPEndpoint, otlpCAFile: usageOTLPCAFile})
 	if err != nil {
 		log.Error(err, "usage ledger")
 		os.Exit(1)
@@ -745,9 +750,7 @@ type usageFlags struct {
 	spoolDir                          string
 	spoolMaxBytes                     int64
 	spoolFsyncInterval                time.Duration
-	otlpMetrics                       bool
-	// getenv reads the OTEL_* variables; nil reads the process environment.
-	getenv func(string) string
+	otlpEndpoint, otlpCAFile          string
 }
 
 // startUsageLedger turns the usage ledger on when its path is set, and returns the steps exit must run to close it.
@@ -755,9 +758,9 @@ type usageFlags struct {
 // operator asked for.
 func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]exitStep, error) {
 	if f.ledgerPath == "" {
-		if f.pricesPath != "" || f.tokenFile != "" || f.spoolDir != "" || f.otlpMetrics {
-			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file, --usage-spool-dir and " +
-				"--usage-otlp-metrics need --usage-ledger-path")
+		if f.pricesPath != "" || f.tokenFile != "" || f.spoolDir != "" || f.otlpEndpoint != "" || f.otlpCAFile != "" {
+			return nil, fmt.Errorf("--usage-prices-path, --usage-bearer-token-file, --usage-spool-dir, " +
+				"--usage-otlp-endpoint and --usage-otlp-ca-file need --usage-ledger-path")
 		}
 		return nil, nil
 	}
@@ -782,7 +785,7 @@ func startUsageLedger(ctx context.Context, s *gateway.Server, f usageFlags) ([]e
 		}
 	}
 	// The meter is made before the recorder, so the records a spool replays at start are counted like any other.
-	meter, metricsExit, err := startUsageMetrics(ctx, f.otlpMetrics, getenvOr(f.getenv))
+	meter, metricsExit, err := startUsageMetrics(ctx, f.otlpEndpoint, f.otlpCAFile)
 	if err != nil {
 		return nil, err
 	}

@@ -28,7 +28,7 @@ const (
 var UsageAttributeKeys = []attribute.Key{"tenant", "model", "outcome", "accuracy"}
 
 // UsageMeter exports the usage ledger's records as OpenTelemetry counters.
-// A nil UsageMeter exports nothing, which is what a gateway without --usage-otlp-metrics runs with.
+// A nil UsageMeter exports nothing, which is what a gateway without --usage-otlp-endpoint runs with.
 type UsageMeter struct {
 	requests, input, output metric.Int64Counter
 }
