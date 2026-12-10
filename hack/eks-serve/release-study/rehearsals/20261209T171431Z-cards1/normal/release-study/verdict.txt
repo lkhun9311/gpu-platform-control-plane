@@ -1,0 +1,14 @@
+verdict: pass (--expect rehearsal --cards 1)
+healthy: pass, restore pass
+ttft-regression: ttft, restore pass
+never-ready: never-ready, restore pass
+service v1: {"probes":23,"ok":11,"firstOkAfterS":12.0,"longestUnservedS":12.0,"spanS":22.0,"endsServed":true}
+service healthy/candidate: {"probes":53,"ok":11,"firstOkAfterS":42.0,"longestUnservedS":42.0,"spanS":52.0,"endsServed":true}
+service healthy/restore: {"probes":53,"ok":11,"firstOkAfterS":42.0,"longestUnservedS":42.0,"spanS":52.0,"endsServed":true}
+service ttft-regression/candidate: {"probes":66,"ok":15,"firstOkAfterS":51.0,"longestUnservedS":51.0,"spanS":65.0,"endsServed":true}
+service ttft-regression/restore: {"probes":53,"ok":12,"firstOkAfterS":41.0,"longestUnservedS":41.0,"spanS":52.0,"endsServed":true}
+service never-ready/candidate: {"probes":122,"ok":0,"firstOkAfterS":null,"longestUnservedS":121.0,"spanS":121.0,"endsServed":false}
+service never-ready/restore: {"probes":23,"ok":9,"firstOkAfterS":14.0,"longestUnservedS":14.0,"spanS":22.0,"endsServed":true}
+service healthy: {"unservedFromPhaseStartS":42.0,"answered":true}
+service ttft-regression: {"unservedFromPhaseStartS":51.0,"answered":true}
+service never-ready: {"unservedFromPhaseStartS":136.0,"answered":true}

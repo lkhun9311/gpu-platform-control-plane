@@ -1,0 +1,16 @@
+2026-12-09T22:28:18.224Z  prepare on gpu-platform; tooling at 25aa7254f4fa78fbfc36bbec9fed7bbeb9447136, 0 of its files modified
+2026-12-09T22:28:20.507Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+inferencedeployment.platform.lkhun9311.github.io "qwen25-3b-holdcap" deleted from serve-a namespace
+2026-12-09T22:28:21.379Z  raising serve-a's GPU quota to 2 for the surge
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota patched
+secret/gateway-api-keys patched
+2026-12-09T22:28:22.629Z  client Pod
+namespace/release-client created
+configmap/release-client created
+pod/client created
+pod/client condition met
+2026-12-09T22:28:35.268Z  prepared: gateway http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions, client Ready
+2026-12-09T22:36:39.157Z  run: wait 900 s, smoke 150 s, v1 ceiling 3000 ms, rehearsal 0, corrupt_lkg 0
+2026-12-09T22:36:40.442Z  == v1
+Error from server (BadRequest): error when creating "STDIN": InferenceDeployment in version "v1" cannot be handled as a InferenceDeployment: strict decoding error: unknown field "spec.engine.rollout"
+2026-12-09T22:36:42.344Z  STOP: create v1

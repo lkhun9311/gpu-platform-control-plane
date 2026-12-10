@@ -80,6 +80,9 @@ cp experiments/cpu-ddp/train.py "$repo/experiments/cpu-ddp/"
 # STUDY=holdcap reads its repetition count from the study's runner library.
 mkdir -p "$repo/hack/eks-serve/holdcap-study"
 cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
+# STUDY=release reads its budget from the release gate's library.
+mkdir -p "$repo/hack/eks-serve/release-study"
+cp hack/eks-serve/release-study/lib.sh "$repo/hack/eks-serve/release-study/"
 mkdir -p "$repo/experiments/multi-gpu-throughput"
 cp hack/lib/allreduce-arms.sh "$repo/hack/lib/"
 cp experiments/multi-gpu-throughput/allreduce_bench.py experiments/multi-gpu-throughput/ddp_step_bench.py "$repo/experiments/multi-gpu-throughput/"
@@ -241,6 +244,52 @@ session "holdcap: the default type" "-var=cpu_node_count=2 -var=gpu_single_node_
   TRAIN= STUDY=holdcap TTL_MINUTES=290
 session "holdcap: g5.2xlarge is taken" "-var=cpu_node_count=2 -var=gpu_single_node_instance_type=g5.2xlarge" \
   TRAIN= STUDY=holdcap TTL_MINUTES=290 SERVE_INSTANCE_TYPE=g5.2xlarge
+# --- STUDY=release, the release gate on the one gpu_single card ---------------------------------------------------
+# Its deadline is the node, the plugin, the gate's prepare and release_budget, and the scale-down, plus the hour every
+# SERVE session keeps: 252 minutes with the registered waits.
+# Mutation that turns it red: leave release's SERVE_BUDGET at SERVE's default, which needs only 180.
+session "release: one minute short of its budget" "SERVE=yes needs TTL_MINUTES of at least 252" \
+  TRAIN= STUDY=release TTL_MINUTES=251
+session "release: a type with more than one card" "SERVE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
+  TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.12xlarge
+# The card is held for hours, and the watchdog's destroy runs with this credential, so one that expires first refuses.
+# Mutation that turns it red: check the credential for holdcap only.
+session "release: a credential that expires before the session" "STUDY=release: the credential expires in" \
+  TRAIN= STUDY=release TTL_MINUTES=252 STUB_CRED_MINUTES=200
+# The priced type reaches terraform's gpu_single group, and the one CPU node is kept.
+# Mutation that turns it red: drop the release branch of the terraform variables.
+session "release: the default type" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.xlarge" \
+  TRAIN= STUDY=release TTL_MINUTES=252
+session "release: g5.2xlarge is taken" "terraform variables for every apply and destroy: -var=gpu_single_node_instance_type=g5.2xlarge" \
+  TRAIN= STUDY=release TTL_MINUTES=252 SERVE_INSTANCE_TYPE=g5.2xlarge
+session "release: with TRAIN" "TRAIN=ddp with SERVE or STUDY would buy GPUs in two groups" STUDY=release TTL_MINUTES=252
+# The price gate reads SERVE_INSTANCE_TYPE, so a group named by hand would be bought unpriced.
+# Mutation that turns it red: drop the NODEGROUP check from the release study.
+session "release: a node group named by hand" "NODEGROUP=gpu would scale a group the price gate did not price" \
+  TRAIN= STUDY=release TTL_MINUTES=252 NODEGROUP=gpu
+# A rehearsal's settings must never reach a paid run, where they would be caught only after the card was used.
+# Mutation that turns it red: drop the rehearsal-settings check from the release study.
+session "release: a rehearsal's wait" "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG" \
+  TRAIN= STUDY=release TTL_MINUTES=252 WAIT_S=120
+session "release: a rehearsal flag" "STUDY=release refuses REHEARSAL, WAIT_S and CORRUPT_LKG" \
+  TRAIN= STUDY=release TTL_MINUTES=252 REHEARSAL=1
+# --- STUDY=release RELEASE_CARDS=2, the two-card surge --------------------------------------------------------------
+# Two cards come from the `gpu` group, sized for two, of the priced type and on Spot, or terraform plans another group.
+# Mutation that turns it red: leave the two-card terraform variables at the one card's.
+session "release: two cards" "terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2
+session "release: two cards of g5.2xlarge" "-var=gpu_node_instance_type=g5.2xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=2 SERVE_INSTANCE_TYPE=g5.2xlarge
+session "release: two cards one minute short" "SERVE=yes needs TTL_MINUTES of at least 252" \
+  TRAIN= STUDY=release TTL_MINUTES=251 RELEASE_CARDS=2
+session "release: three cards" "STUDY=release: RELEASE_CARDS must be 1 or 2, not '3'" \
+  TRAIN= STUDY=release TTL_MINUTES=252 RELEASE_CARDS=3
+# Mutation that turns it red: drop the check that RELEASE_CARDS belongs to the release study.
+session "release cards without the release study" "RELEASE_CARDS is read only with STUDY=release, not STUDY=holdcap" \
+  TRAIN= STUDY=holdcap TTL_MINUTES=290 RELEASE_CARDS=2
+session "release: an unknown study" "STUDY=releases is not a study this session runs (holdcap, prefixroute, gpucase, release, e2e)" \
+  TRAIN= STUDY=releases TTL_MINUTES=252
+
 # Any cluster in the Region refuses the session before its lease or watchdog: they all share one terraform state.
 # Mutation that turns it red: check only a cluster of this session's name.
 session "another cluster in the Region" "an EKS cluster already exists in ap-northeast-2 (gpu-other)" \
@@ -279,7 +328,7 @@ fi
 # The watchdog leads its own session (setsid), so its process group is its pid and holds its sleep too.
 [[ -n "$stray" ]] && kill -- "-$stray"
 sleep 1
-# A zombie is not a survivor: it has exited and only waits to be reaped (codex review of a7d10208).
+# A zombie is not a survivor: it has exited and only waits to be reaped.
 if [[ -n "$stray" ]] && ps -o stat= -g "$stray" | grep -qv '^Z'; then
   bad "$name: a watchdog survived the test: $(ps -o pid=,args= -g "$stray" | head -2)"
 else
@@ -313,6 +362,38 @@ ttl_role_from_state' _ "$d" "$repo/hack/eks-gitops-session.sh" 2>"$d/stderr")"
     bad "the TTL role's read from state that $what: got '$got', session.log: $(head -c 200 "$d/session.log" 2>&1)"
   fi
 done
+
+# The release gate's run launches the runner prepare pinned in the evidence directory, never the checkout's, which could
+# have been changed while the card was held; prepare, before any card, runs the checkout's.
+# Mutation that turns it red: launch hack/eks-serve/release-study/run.sh for run as well.
+d="$work/release-step"
+for where in "$d/hack/eks-serve/release-study" "$d/ex/release-study/tooling/hack/eks-serve/release-study"; do
+  mkdir -p "$where"
+done
+# shellcheck disable=SC2016 # $1 is the stand-in runner's own argument, so it must not expand here.
+printf '#!/bin/sh\necho "checkout $1" >>"%s/ran"\n' "$d" >"$d/hack/eks-serve/release-study/run.sh"
+# shellcheck disable=SC2016 # as above.
+printf '#!/bin/sh\necho "pinned $1" >>"%s/ran"\n' "$d" >"$d/ex/release-study/tooling/hack/eks-serve/release-study/run.sh"
+release_step_ran() {
+  (cd "$d" && PATH="/usr/bin:/bin" bash -c 'EXDIR="$1"; CLUSTER=stub KILL_AT=1 GPU_DEADLINE=2 RELEASE_CARDS=1
+log() { :; }; ok() { :; }; bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
+eval "$(awk "/^release_step\\(\\)/,/^}/" "$2")"
+release_step prepare; release_step run' _ "$d/ex" "$repo/hack/eks-gitops-session.sh" >/dev/null 2>&1)
+  tr '\n' ',' <"$d/ran" 2>/dev/null
+}
+got="$(release_step_ran)"
+if [[ "$got" == "checkout prepare,pinned run," ]]; then
+  ok "release_step runs prepare from the checkout and run from the pinned copy"
+else
+  bad "release_step ran '$got', want prepare from the checkout and run from the pinned copy"
+fi
+rm -rf "$d/ex/release-study/tooling" "$d/ran"
+got="$(release_step_ran)"
+if [[ "$got" == "checkout prepare," ]] && grep -q "prepare pinned no runner" "$d/ex/bad"; then
+  ok "release_step refuses a run with no pinned runner instead of running the checkout's"
+else
+  bad "release_step with no pinned runner ran '$got', bad: $(cat "$d/ex/bad" 2>&1)"
+fi
 
 # A reused EXDIR holds the last session's ttl.pid, and the session read that pid before its new watchdog wrote its own,
 # so it would have disarmed the dead one and left the live one to destroy the cluster at its TTL (gpt-6-astra's defect

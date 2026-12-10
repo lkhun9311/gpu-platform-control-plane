@@ -9,12 +9,17 @@ Each failed request names its causes as fixed codes, so a checker never has to p
 status, transport, timeout, stream-error, no-chunks, wrong-model, no-done, no-ttft, ttft.
 Each request also lists the model names its chunks carried, in first-seen order.
 
+--prompt-file and --max-tokens let a real engine be smoked on a fixed long prompt with a bounded answer.
+--warmup sends that many requests first, recorded under "warmup" and never judged.
+A fresh engine's first request carries one-off start-up work, so a bound on it would judge the start, not the release.
+
 One monotonic budget (--budget-s) covers the whole run: connect, headers, body, error body, the 404 retry and its
 sleep.
 A timer interrupts whatever call is blocked when the budget or the request's own limit runs out, so a stream that
 sends bytes without a newline, or never ends, cannot hold the restore that runs after this.
 
 Usage: smoke.py --url URL --key KEY --model NAME --ttft-bound-ms N --requests N --budget-s N --raw FILE
+                [--prompt-file FILE] [--max-tokens N] [--warmup N]
 """
 
 import argparse
@@ -55,11 +60,15 @@ def disarm():
     signal.setitimer(signal.ITIMER_REAL, 0)
 
 
-def one(url, key, model, until, run_until, raw):
+def one(url, key, model, until, run_until, raw, prompt="hi", max_tokens=None):
     """Sends one streamed request and reads it until it ends or `until` passes."""
     u = urllib.parse.urlsplit(url)
     conn_cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-    body = json.dumps({"model": model, "messages": [{"role": "user", "content": "hi"}], "stream": True}).encode()
+    req = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": True}
+    # Without a cap a real engine answers a long prompt at length, and the answer's length is not what is judged.
+    if max_tokens is not None:
+        req["max_tokens"] = max_tokens
+    body = json.dumps(req).encode()
     t0 = time.monotonic()
     result = {"status": None, "ttft_ms": None, "models": [], "chunks": 0, "done": False, "error": None,
               "causes": []}
@@ -199,14 +208,18 @@ def run(a, raw):
     run_until = t0 + a.budget_s
     request_s = a.ttft_bound_ms / 1000 + 15
     settle_until = t0 + ROUTE_SETTLE_S
-    results, causes = [], []
+    results, warmup, causes = [], [], []
     while len(results) < a.requests:
         if time.monotonic() >= run_until:
             causes.append("timeout")
-            raw.write(f"\n--- timeout: run budget of {a.budget_s}s ran out before request {len(results) + 1}\n")
+            raw.write(f"\n--- timeout: run budget of {a.budget_s}s ran out before request {len(warmup) + len(results) + 1}\n")
             break
-        r = one(a.url, a.key, a.model, min(time.monotonic() + request_s, run_until), run_until, raw)
-        if r["status"] == 404 and not results and time.monotonic() < min(settle_until, run_until):
+        warming = len(warmup) < a.warmup
+        if warming:
+            raw.write(f"--- warmup {len(warmup) + 1}\n")
+        r = one(a.url, a.key, a.model, min(time.monotonic() + request_s, run_until), run_until, raw,
+                a.prompt, a.max_tokens)
+        if r["status"] == 404 and not results and not warmup and time.monotonic() < min(settle_until, run_until):
             try:
                 arm(run_until)
                 time.sleep(min(RETRY_SLEEP_S, max(run_until - time.monotonic(), 0)))
@@ -221,13 +234,20 @@ def run(a, raw):
             r["causes"].append("timeout")
             raw.write(f"\n--- timeout: run budget of {a.budget_s}s ran out while the route settled\n")
         judge(r, a.model, a.ttft_bound_ms)
-        results.append(r)
+        (warmup if warming else results).append(r)
     failed = [r for r in results if r["reasons"]] or len(results) < a.requests
-    return {"pass": not failed and not causes, "model": a.model, "ttft_bound_ms": a.ttft_bound_ms, "runId": a.run_id,
-            "requested": a.requests, "budget_s": a.budget_s, "elapsed_s": round(time.monotonic() - t0, 2),
-            "causes": sorted(set(causes)),
-            "requests": [dict({k: r[k] for k in ("status", "ttft_ms", "chunks", "done", "causes", "reasons")},
-                              models=list(dict.fromkeys(r["models"]))) for r in results]}
+
+    def row(r):
+        return dict({k: r[k] for k in ("status", "ttft_ms", "chunks", "done", "causes", "reasons")},
+                    models=list(dict.fromkeys(r["models"])))
+    out = {"pass": not failed and not causes, "model": a.model, "ttft_bound_ms": a.ttft_bound_ms, "runId": a.run_id,
+           "requested": a.requests, "budget_s": a.budget_s, "elapsed_s": round(time.monotonic() - t0, 2),
+           "causes": sorted(set(causes)), "requests": [row(r) for r in results]}
+    # Only a smoke that asked for these records them, so the stub pipeline's summaries keep their shape.
+    if a.warmup or a.prompt_file or a.max_tokens is not None:
+        out.update(warmupRequested=a.warmup, warmup=[row(r) for r in warmup], maxTokens=a.max_tokens,
+                   promptFile=a.prompt_file, promptChars=len(a.prompt))
+    return out
 
 
 def main():
@@ -241,11 +261,25 @@ def main():
     ap.add_argument("--raw", required=True)
     # Names this one smoke, so a checker can tell one run copied into several records from several runs.
     ap.add_argument("--run-id", default=uuid.uuid4().hex)
+    ap.add_argument("--prompt-file", help="the user message to send, read whole; default the two letters 'hi'")
+    ap.add_argument("--max-tokens", type=int, help="max_tokens for every request; default none sent")
+    ap.add_argument("--warmup", type=int, default=0, help="requests sent first and never judged")
     a = ap.parse_args()
-    if a.requests < 1 or a.budget_s <= 0:
+    if a.requests < 1 or a.budget_s <= 0 or a.warmup < 0 or (a.max_tokens is not None and a.max_tokens < 1):
         print(json.dumps({"pass": False, "causes": ["usage"],
-                          "reasons": ["--requests must be at least 1 and --budget-s above 0"]}))
+                          "reasons": ["--requests and --max-tokens must be at least 1, --warmup at least 0 and --budget-s above 0"]}))
         return 1
+    a.prompt = "hi"
+    if a.prompt_file:
+        try:
+            with open(a.prompt_file, encoding="utf-8") as f:
+                a.prompt = f.read()
+        except OSError as e:
+            print(json.dumps({"pass": False, "causes": ["usage"], "reasons": [f"cannot read --prompt-file: {e}"]}))
+            return 1
+        if not a.prompt:
+            print(json.dumps({"pass": False, "causes": ["usage"], "reasons": ["--prompt-file is empty"]}))
+            return 1
     signal.signal(signal.SIGALRM, on_alarm)
     with open(a.raw, "a", encoding="utf-8") as raw:
         verdict = run(a, raw)
