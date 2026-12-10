@@ -1,4 +1,4 @@
-# Routing 2×2 on two A10Gs: PendingPrefill moved the full TTFT p99 by less than the spread of repeated runs at either step budget; a 2048-token step lowered it under both policies
+# Routing 2×2 on two A10Gs: PendingPrefill moved the full TTFT p99 by less than the spread of repeated runs at either step budget; it was lower at a 2048-token step under both policies, with less KV cache
 
 ## What was asked
 
@@ -56,7 +56,7 @@ Every one of the 3,860 requests returned HTTP 200 with a terminated stream and 6
 - **Its p99 without compulsory misses was higher in all four pairs**, by 365.8, 82.2, 209.8 and 82.8 ms.
   This is a registered endpoint with no directional hypothesis, and the spread rule is not defined for it, so it is reported, not judged.
   19 of the 20 rows at or above that p99 in the `PendingPrefill` cells were prefix escapes, the boundary row in all four; how fast they would have been without the escape is not measured.
-- **A 2048-token step lowered the full p99 under both policies in both blocks**, each time by more than the spread and with different requests in the tail, from 2,349.2 to 2,610.1 ms at 512 to 1,855.4 to 1,995.2 ms at 2048.
+- **The full p99 was lower at a 2048-token step under both policies in both blocks**, each time by more than the spread and with different requests in the tail, from 2,349.2 to 2,610.1 ms at 512 to 1,855.4 to 1,995.2 ms at 2048.
   The median TTFT stayed between 79.9 and 82.3 ms, and goodput between 0.793 and 0.804 req/s, across all eight cells.
   The 2048 engines also had 4.38% less KV cache, so this run does not separate the larger step from the smaller cache.
 

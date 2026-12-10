@@ -102,7 +102,7 @@ Nothing here has served production traffic or run in a high-availability setup.
 | [Control API, gateway, operator and ledger, per request](2026-12-06-e2e-control-plane/README.md) (no chart) | kind, CPU stub |
 | [Prefix-aware routing on two A10Gs](2026-12-08-prefix-routing-gpu/README.md) | EKS + 2x A10G |
 | [Triton against vLLM: 1.8% less throughput, mostly after the first token](2026-12-09-triton-vs-vllm/README.md) (no chart) | EKS + 2x A10G |
-| [Routing 2×2: PendingPrefill within the spread of repeated runs; a 2048-token step lowered the tail](2026-12-09-routing-2x2/README.md) | EKS + 2x A10G |
+| [Routing 2×2: PendingPrefill within the spread of repeated runs; the tail was lower at a 2048-token step](2026-12-09-routing-2x2/README.md) | EKS + 2x A10G |
 | [HoldCap on EKS, October and four December sessions side by side](2026-12-09-holdcap-eks-repeat/README.md) (no chart) | EKS + A10G |
 
 The charts on those pages are drawn by [make_charts.py](make_charts.py) from the values in its comments; run `python3 results/make_charts.py` from the repository root to redraw them.
