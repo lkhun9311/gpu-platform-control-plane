@@ -215,6 +215,29 @@ def main():
             2400, [0, 500, 1000, 1500, 2000], "TTFT p99 (ms)",
             [("before", "LeastQueue"), (AFTER, "PrefixAffinity")], width=600)
 
+    # hack/prefix-route/2026-12-09-routing-2x2/eks-session-20261209T165534Z/prefix-route-study/verdict.txt:19-26,
+    # the cell table; each pair is PrefixAffinity, then PendingPrefill, at one block and budget.
+    # Bars at one budget stand 42 px apart, so their labels are whole milliseconds; the description keeps one place.
+    pairs = [("shared-942, 512", 2610.1, 2470.3, 0.8191, 0.7926), ("shared-942, 2048", 1972.2, 1865.7, 0.8191, 0.7822),
+             ("shared-945, 512", 2349.2, 2368.1, 0.8215, 0.7872), ("shared-945, 2048", 1995.2, 1855.4, 0.8215, 0.7924)]
+    columns("2026-12-09-routing-2x2/charts/ttft-p99.svg",
+            "Full TTFT p99, PrefixAffinity and PendingPrefill, at two step budgets",
+            "EKS, two A10G vLLM replicas, one run per cell. shared-942 at 512: 2,610.1 against 2,470.3 ms; at 2048: "
+            "1,972.2 against 1,865.7 ms. shared-945 at 512: 2,349.2 against 2,368.1 ms; at 2048: 1,995.2 against 1,855.4 ms.",
+            [(lbl, [(pa, "before", f"{pa:,.0f}"), (pp, AFTER, f"{pp:,.0f}")]) for lbl, pa, pp, _, _ in pairs],
+            3000, [0, 500, 1000, 1500, 2000, 2500, 3000], "TTFT p99 (ms)",
+            [("before", "PrefixAffinity"), (AFTER, "PendingPrefill")], width=760)
+
+    # Same lines, the H column.
+    # Bars at one budget stand 42 px apart, so their labels are rounded to fit; the description keeps four places.
+    columns("2026-12-09-routing-2x2/charts/hit-ratio.svg",
+            "Engine prefix-cache hit ratio, PrefixAffinity and PendingPrefill",
+            "Same run. shared-942 at 512: 0.8191 against 0.7926; at 2048: 0.8191 against 0.7822. "
+            "shared-945 at 512: 0.8215 against 0.7872; at 2048: 0.8215 against 0.7924.",
+            [(lbl, [(pa, "before", f"{pa:.3f}"), (pp, AFTER, f"{pp:.3f}")]) for lbl, _, _, pa, pp in pairs],
+            1.0, [0, 0.25, 0.5, 0.75, 1.0], "hit ratio",
+            [("before", "PrefixAffinity"), (AFTER, "PendingPrefill")], width=760, fmt=lambda v: f"{v:.2f}")
+
 
 def ratio_strip(blocks):
     # Axis 0 to 1; the limit is the registered 0.85.

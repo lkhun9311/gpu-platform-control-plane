@@ -1,0 +1,12 @@
+{
+ "cell": "shared-942-PendingPrefill-mbt2048",
+ "endedUnixNanos": 1796839494830906173,
+ "engineARestarts": "0",
+ "engineAUID": "1a6b5c3c-0740-435b-a31f-5d5e5b7c3d65",
+ "engineBRestarts": "0",
+ "engineBUID": "bb701e03-4194-41bb-9699-3e4a412b6020",
+ "gatewayRestarts": "0",
+ "gatewayUID": "2ca9f8f3-6f6a-4be1-82f4-fe26f138f987",
+ "outcome": "complete",
+ "startedUnixNanos": 1796838847791921908
+}
