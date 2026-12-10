@@ -1870,8 +1870,9 @@ e2e_clear_diagnostics() {
   kc -n argocd get applications -o yaml >"$E2E_DIR/clear-applications.yaml" 2>&1 || true
   kc get namespaces -o wide >"$E2E_DIR/clear-namespaces.txt" 2>&1 || true
   kc -n argocd get events --sort-by=.lastTimestamp >"$E2E_DIR/clear-argocd-events.txt" 2>&1 || true
-  kc -n argocd logs statefulset/argocd-application-controller --since=15m >"$E2E_DIR/clear-controller.log" 2>&1 ||
-    true
+  # By label, because the controller's name carries the Helm release's prefix (argo-cd- on EKS).
+  kc -n argocd logs -l app.kubernetes.io/component=application-controller --since=15m --tail=-1 \
+    >"$E2E_DIR/clear-controller.log" 2>&1 || true
 }
 
 e2e_clear_gitops() {
