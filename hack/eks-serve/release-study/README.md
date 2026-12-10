@@ -330,3 +330,20 @@ After the owner's approval, the launch is the one-card command with `RELEASE_CAR
 ```
 systemd-run --user --unit=release-gate-gpu2 -p KillMode=process --same-dir -E PATH="$PATH" -E HOME="$HOME" env AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=release RELEASE_CARDS=2 TTL_MINUTES=252 bash hack/eks-gitops-session.sh
 ```
+
+### Attempt 1, 2026-12-09: refused before any release, no verdict
+
+Evidence: [`runs/20261209T221139Z-cards2-refused/`](runs/20261209T221139Z-cards2-refused/), the session log and the runner's log, with the account, the instance ids and the home path replaced.
+The session began at 22:11:39Z, scaled the `gpu` group to two cards at 22:28:40Z and ran the gate at 22:36:39Z.
+The API server refused v1 at once: `strict decoding error: unknown field "spec.engine.rollout"` (`release-study/run.log`).
+`engine.rollout` is added by this branch (c6564890), while EKS deploys the CRD and the operator from `main` through Argo CD.
+The kind rehearsal installs this branch's CRD, so it could not see the difference.
+The gate stopped, the cards scaled to 0 at 22:36:42Z, and the destroy finished at 22:54:50Z with no resource of the session left.
+No release was made, so nothing here is a result, and the registration above is unchanged.
+
+Cost, estimated and not billed: the two cards from 22:28:40Z to at most the destroy's start at 22:43:32Z, 2 × 0.25 h × $0.6400, about $0.32; the cluster from 22:12Z to 22:54:50Z, 0.71 h × $0.364, about $0.26; NAT not measured.
+About $0.6 in all.
+
+Fixed in f8afb35c: `run.sh prepare` now creates every release with a server-side dry run against the cluster before the session buys a card, so a CRD that does not know a field refuses the run while only the cluster is billing.
+The two-card kind rehearsal from that commit scored `pass` under `--expect rehearsal --cards 2` on 2026-12-09.
+The next attempt waits until `engine.rollout` is in the operator and CRD that `main` deploys.
