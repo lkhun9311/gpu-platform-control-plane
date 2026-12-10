@@ -378,5 +378,29 @@ About $1.75 in all.
 
 Fixed in d93dcf7c, before the next attempt:
 - The session exports the credential its pre-flight measured and removes the profile, so terraform and the kill switch run on that credential rather than refreshing an SSO token.
-- Before buying Spot cards, the session turns Capacity Rebalance off on the node group's Auto Scaling group and refuses to buy unless it reads back off.
-  A Spot interruption still takes a node, and would make the next attempt `incomplete` the same way.
+- Before buying the release gate's Spot cards, and for no other purchase, the session turns Capacity Rebalance off on the node group's Auto Scaling group and refuses to buy unless it reads back off.
+  A Spot interruption still takes a node, and would make a Spot attempt `incomplete` the same way.
+  AWS documents Capacity Rebalance as what lets a managed node group drain a Spot node correctly, so the opt-out is narrowed to the release gate on Spot (`hack/lib/capacity-rebalance.sh`), and the next attempt does not use it: it buys On-Demand, under the amendment below.
+
+### Amendment before attempt 3, 2026-12-10
+
+Made before attempt 3 is launched, and before any of its cards are bought.
+
+- Attempt 3 buys On-Demand g5.xlarge cards (`RELEASE_CAPACITY=ON_DEMAND`), not Spot.
+  The claim above needs both cards to stay through every release, and attempt 2 lost both to replacement: one to a Spot reclamation, one to a replacement that matches Capacity Rebalance.
+  An On-Demand card is not reclaimed by the market and is not rebalanced.
+- With `RELEASE_CAPACITY=ON_DEMAND` the session sizes the `gpu` group with `-var=gpu_capacity_type=ON_DEMAND` in place of `SPOT`, and the cards' price gate reads the On-Demand list price from the Pricing API against a ceiling of $1.40 an hour per card, with the On-Demand G and VT quota's room for both cards, before the cluster is built and again at the purchase (`hack/eks-gitops-session.sh`, `release_on_demand_gates`).
+  The price it read goes to `on-demand-price.txt` in the session's evidence, and no `spot-price.txt` is written.
+  The score holds both cards to `ON_DEMAND` in the `gpu` group, from the capacity the summary records (`check_release.py`).
+- Cost, recomputed from g5.xlarge at $1.237 an hour On-Demand in ap-northeast-2 (read from the Pricing API on 2026-12-10), on the inputs and budget of the cost table above, which are unchanged (11,490 s of card budget):
+  cards about $2.97 (2 × 1.2 h × $1.237), cluster about $0.73, NAT about $3.87, **about $7.57 expected**.
+  Worst case on the same terms: cards 2 × 3.6 h × $1.237 = $8.91, or 2 × 4.03 h × $1.237 = $9.97 if bought at once; cluster $1.78; NAT $4.77; **about $15.46, or $16.52 with the cards bought at once: estimates, not caps.**
+  A session that gets only one card: the cluster's time, about $0.35, and that card for 0.42 h at $1.237, about $0.52.
+- The launch command:
+
+```
+systemd-run --user --unit=release-gate-gpu2 -p KillMode=process --same-dir -E PATH="$PATH" -E HOME="$HOME" env AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=release RELEASE_CARDS=2 RELEASE_CAPACITY=ON_DEMAND TTL_MINUTES=252 bash hack/eks-gitops-session.sh
+```
+
+For attempt 3, "both Spot" in the first paragraph of the claim and `SPOT` in its item 5 read "both On-Demand" and `ON_DEMAND`.
+Nothing else in the registration changes: the releases, the bound, the waits, the stop rules, the scorer's rules other than the purchase type, and the rest of what a PASS would and would not claim are as written above.
