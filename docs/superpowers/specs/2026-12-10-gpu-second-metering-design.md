@@ -107,3 +107,13 @@ Tests added for these: end without final-run evidence, first sighting with lost 
 - **Foreign databases.** Inside the same write transaction, a file with no `schema_migrations` but any other schema object is refused rather than given the meter's tables.
 - **Schema version 2.** The layout is version 2; the two earlier unreleased layouts were version 1, no version-1 ledger exists outside tests, and none is migrated, so such a file is refused by its version.
 - **Quota form.** `--gpu-meter-resource` must also be a qualified name in its quota form, `requests.<name>`.
+
+## Known undercounts left after the third review, 2026-12-10, before any run
+
+Each case below moves measured time out of EXACT into a labelled column, so the error is toward undercounting EXACT and never toward overstating it.
+They are kept as limits rather than fixed before the first kind run.
+
+- **A terminal status with finishes but no starts.** When every regular container's final run carries `finishedAt` and none carries `startedAt`, the finish is not used to close a row whose start the ledger already holds; the row is reported up to the last list that saw it running.
+- **A later run's missing start.** `start_incomplete` is set when fewer runs carry a start than `restartCount + 1`, even when only a later run lacks it and the first start is shown.
+- **An empty container state.** Kubernetes reads an empty `ContainerState` as waiting, while the never-run exception requires an explicit `waiting`, so such a pod on first sighting is marked `start_incomplete`.
+- **The foreign-database check** counts every row of `sqlite_master`, since a `LIKE 'sqlite_%'` filter also passed a foreign table such as `sqlitecache`.

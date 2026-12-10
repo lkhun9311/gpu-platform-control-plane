@@ -260,8 +260,11 @@ func (s *Store) initialise() error {
 	if !exists {
 		// A database with no schema_migrations is not therefore empty.
 		// Anything else in it belongs to some other program, and the meter's tables must not be written beside it.
+		// Every row counts, internal ones included.
+		// SQLite writes sqlite_* objects only on behalf of a schema someone created, so a fresh file has none.
+		// A LIKE 'sqlite_%' filter would also pass a foreign table such as sqlitecache, since _ matches any character.
 		var objects int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`).Scan(&objects); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master`).Scan(&objects); err != nil {
 			return fmt.Errorf("read gpu meter ledger %s schema: %w", s.path, err)
 		}
 		if objects > 0 {

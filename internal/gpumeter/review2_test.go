@@ -129,25 +129,30 @@ func TestAPolicyChangeIsRecordedOnRepeatedTerminalSightings(t *testing.T) {
 	}
 }
 
+// sqlitecache is a foreign name that a LIKE 'sqlite_%' filter would have taken for one of SQLite's own.
 func TestAForeignDatabaseIsRefusedAndLeftUntouched(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "other.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE accounts (id INTEGER PRIMARY KEY)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(path, DefaultResource); err == nil || !strings.Contains(err.Error(), "not a gpu meter ledger") {
-		t.Fatalf("Open(foreign) = %v, want a refusal", err)
-	}
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	if n != 1 {
-		t.Fatalf("the foreign database holds %d objects after the refusal, want its own 1", n)
+	for _, table := range []string{"accounts", "sqlitecache"} {
+		t.Run(table, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "other.db")
+			db, err := sql.Open("sqlite", "file:"+path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`CREATE TABLE ` + table + ` (id INTEGER PRIMARY KEY)`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Open(path, DefaultResource); err == nil || !strings.Contains(err.Error(), "not a gpu meter ledger") {
+				t.Fatalf("Open(foreign) = %v, want a refusal", err)
+			}
+			var n int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
+			if n != 1 {
+				t.Fatalf("the foreign database holds %d objects after the refusal, want its own 1", n)
+			}
+		})
 	}
 }
 
