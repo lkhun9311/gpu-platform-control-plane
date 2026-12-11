@@ -1,0 +1,597 @@
+#!/usr/bin/env bash
+# Runs the gateway HA study end to end on CPU stubs and scores it.
+#
+# Registration: docs/superpowers/specs/2026-12-12-gateway-ha-registration.md (study gateway-ha-2026-12-12).
+# Scorer: hack/gateway-ha/score.py, run on the evidence at the end.
+#
+# Two targets:
+#   TARGET=kind (default)  creates its own kind cluster (one control plane, two workers) under a private kubeconfig,
+#                          refuses a cluster of the same name it did not create, and deletes only what it created.
+#   TARGET=existing        runs on a cluster someone else made, CPU nodes only, through KUBE_CONTEXT; it installs
+#                          nothing cluster-wide but its own ClusterRole, binding and policies, refuses namespaces that
+#                          already exist, and removes what it created on the way out.
+#
+# Usage:
+#   hack/gateway-ha/rehearse-kind.sh <out-dir>
+#   TARGET=existing KUBE_CONTEXT=<ctx> GWHA_CONFIRM_CONTEXT=<ctx> IMAGE_PREFIX=<registry/path> \
+#     hack/gateway-ha/rehearse-kind.sh <out-dir>
+#
+# Environment:
+#   REPS        repetitions of every test (3, the registered number; fewer is a rehearsal the scorer calls inconclusive)
+#   KEEP        1 leaves the cluster (kind) or the study's objects (existing) in place
+#   KUBE_CONTEXT, GWHA_CONFIRM_CONTEXT   TARGET=existing only; both must name the same context, which must not be empty
+#   IMAGE_PREFIX                         TARGET=existing only; the gateway and stub images are built from this commit
+#                                        and pushed as <prefix>/gateway and <prefix>/benchharness, tagged gwha-<time>
+#
+# The default kube context is never used: kind runs on its own kubeconfig file, and existing on the named context.
+# Every failure exits non-zero and names its step, so a broken setup cannot pass for a run.
+set -uo pipefail
+# shellcheck source=hack/lib/kind-owned.sh
+. "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+# The output directory is taken relative to where the script was started, before it moves to the repository root.
+OUT=$(realpath -m -- "${1:?usage: rehearse-kind.sh <out-dir>}") || exit 2
+cd "$(dirname "$0")/../.." || exit 1
+
+TARGET=${TARGET:-kind}
+REPS=${REPS:-3}
+[[ "$REPS" =~ ^[1-9][0-9]*$ ]] || { echo "REPS must be a whole number above zero" >&2; exit 2; }
+case "$TARGET" in kind|existing) ;; *) echo "TARGET must be kind or existing, not '$TARGET'" >&2; exit 2 ;; esac
+if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
+  echo "$OUT is not empty; an earlier run's evidence would mix with this one's" >&2
+  exit 2
+fi
+mkdir -p "$OUT/runs" || exit 1
+OUT=$(cd "$OUT" && pwd)
+LOG=$OUT/log.txt
+: >"$LOG"
+
+STUDY=gateway-ha-2026-12-12
+CLUSTER=gwha
+NS=gateway-ha
+SNS=gateway-ha-serving
+OP_NS=gpu-platform-control-plane-system
+TAG=gwha
+REDIS_IMG=redis:7.4.7-alpine
+# The digest the unit tests pin; the run checks the image it uses has it, so the two cannot differ by a tag move.
+REDIS_DIGEST=sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+STEADY_PROFILE="stub://profile?tokens=8&ttft-ms=20&itl-ms=5"
+CAP_PROFILE="stub://profile?tokens=50&ttft-ms=20&itl-ms=20"
+RAMP_RATES=50,100,200,300,400,600,800,1000,1200,1500
+CAPS="tenant-cap=20,*=100000"
+LEASE_TTL_S=10
+GW_URL="http://gwha-gateway.$NS.svc:8080/v1/chat/completions"
+DIRECT_URL="http://stub.$SNS.svc:8090/v1/chat/completions"
+CAPSTUB="http://stubcap.$SNS.svc:8090"
+LABEL=gwha.lkhun9311.github.io/study=$STUDY
+TMPROOT=${TMPDIR:-/tmp}
+WORK=$(mktemp -d "$TMPROOT/gwha-XXXXXX") || exit 1
+
+log() { echo -e "$(date -u +%H:%M:%SZ) $*" | tee -a "$LOG"; }
+run() { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
+
+if [ "$TARGET" = kind ]; then
+  KCFG=$WORK/kubeconfig
+  KCTX=kind-$CLUSTER
+  k() { kubectl --kubeconfig "$KCFG" --context "$KCTX" "$@"; }
+else
+  KCTX=${KUBE_CONTEXT:-}
+  [ -n "$KCTX" ] || { echo "TARGET=existing needs KUBE_CONTEXT; the default context is never used" >&2; exit 2; }
+  [ "${GWHA_CONFIRM_CONTEXT:-}" = "$KCTX" ] || { echo "GWHA_CONFIRM_CONTEXT must repeat KUBE_CONTEXT ($KCTX)" >&2; exit 2; }
+  [ -n "${IMAGE_PREFIX:-}" ] || { echo "TARGET=existing needs IMAGE_PREFIX, where this commit's images are pushed" >&2; exit 2; }
+  k() { kubectl --context "$KCTX" "$@"; }
+fi
+
+CREATED_NS=""
+TORN=0
+# teardown runs once, from whichever of die, a signal, the normal end or the EXIT trap reaches it first.
+teardown() {
+  [ "$TORN" = 0 ] || return 0
+  TORN=1
+  if [ "${KEEP:-0}" = 1 ]; then
+    log "KEEP=1: leaving the $TARGET objects in place"
+  elif [ "$TARGET" = kind ]; then
+    ko_delete "$CLUSTER" "$KO_MARK" "$KCFG" >>"$LOG" 2>&1 || echo "teardown: kind delete refused or failed" >>"$LOG"
+  else
+    # Only what this run created: its namespaces, its cluster-scoped objects by their study label.
+    for ns in $CREATED_NS; do k delete namespace "$ns" --wait=false >>"$LOG" 2>&1 || true; done
+    k delete gpuquotapolicies,clusterrole,clusterrolebinding -l "$LABEL" --ignore-not-found >>"$LOG" 2>&1 || true
+  fi
+  rm -rf "$WORK"
+}
+die() { log "FAILED at: $*"; tail -25 "$LOG" >&2; teardown; exit 1; }
+trap 'teardown; exit 130' INT
+trap 'teardown; exit 143' TERM
+# An unbound variable under set -u exits without reaching die, and must not leave the cluster behind.
+trap teardown EXIT
+
+for tool in docker kubectl jq go python3 git; do
+  command -v "$tool" >/dev/null || die "missing tool $tool"
+done
+KUSTOMIZE=$(command -v kustomize || echo "$PWD/bin/kustomize")
+[ -x "$KUSTOMIZE" ] || { run make kustomize && KUSTOMIZE=$PWD/bin/kustomize; } || die "make kustomize"
+[ "$TARGET" = existing ] || command -v kind >/dev/null || die "missing tool kind"
+
+COMMIT=$(git rev-parse HEAD)
+DIRTY=$(git status --porcelain -- cmd internal experiments config hack/gateway-ha | wc -l)
+log "study $STUDY target $TARGET reps $REPS commit $COMMIT, uncommitted files under cmd internal experiments config hack/gateway-ha: $DIRTY"
+
+log "== build"
+CGO_ENABLED=0 go build -buildvcs=false -o "$WORK/loadgen" ./experiments/gateway-ha/loadgen || die "build loadgen"
+if [ "$TARGET" = kind ]; then
+  GATEWAY_IMAGE=gateway:$TAG
+  STUB_IMAGE=benchharness:$TAG
+  run make docker-build IMG=controller:$TAG || die "operator image"
+  run make docker-build-gateway GATEWAY_IMG="$GATEWAY_IMAGE" || die "gateway image"
+  run make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" || die "stub image"
+  run docker pull "$REDIS_IMG" || die "redis pull"
+  got=$(docker inspect --format '{{range .RepoDigests}}{{.}} {{end}}' "$REDIS_IMG")
+  grep -q "$REDIS_DIGEST" <<<"$got" || die "redis image digest is [$got], not $REDIS_DIGEST"
+  REDIS_REF=$REDIS_IMG
+  REDIS_PULL=Never
+else
+  # Built here rather than named by the caller, so the images that run are this commit's and carry the in-flight flags.
+  GATEWAY_IMAGE=$IMAGE_PREFIX/gateway:gwha-$(date -u +%Y%m%dT%H%M%SZ)
+  STUB_IMAGE=$IMAGE_PREFIX/benchharness:${GATEWAY_IMAGE##*:}
+  run make docker-build-gateway GATEWAY_IMG="$GATEWAY_IMAGE" || die "gateway image"
+  run make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" || die "stub image"
+  run docker push "$GATEWAY_IMAGE" || die "push gateway"
+  run docker push "$STUB_IMAGE" || die "push stub"
+  REDIS_REF=$REDIS_IMG@$REDIS_DIGEST
+  REDIS_PULL=IfNotPresent
+fi
+
+if [ "$TARGET" = kind ]; then
+  log "== cluster $CLUSTER"
+  cat >"$WORK/kind.yaml" <<EOF
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+EOF
+  # ko_create refuses a name that is taken, so a cluster this run did not create is never touched.
+  run ko_create "$CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" --config "$WORK/kind.yaml" || die "kind create (refused if $CLUSTER exists)"
+  for img in controller:$TAG "$GATEWAY_IMAGE" "$STUB_IMAGE"; do
+    run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
+  done
+  # The pulled Redis is a multi-platform index, and kind's import fails on platforms whose layers are not here.
+  run docker save --platform linux/amd64 -o "$WORK/redis.tar" "$REDIS_IMG" || die "save redis"
+  run kind load image-archive "$WORK/redis.tar" --name "$CLUSTER" || die "kind load redis archive"
+  log "== kueue, CRDs, operator"
+  # The operator's controllers watch Kueue kinds and do not start their caches without these CRDs.
+  run k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml || die "kueue"
+  run k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s || die "kueue Available"
+  "$KUSTOMIZE" build config/crd | k apply --server-side -f - >>"$LOG" 2>&1 || die "CRDs"
+  k create namespace "$OP_NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
+  # Kueue's webhook answers after its Deployment is Available, so the first apply is retried.
+  applied=0
+  for _ in $(seq 1 30); do
+    if "$KUSTOMIZE" build config/operator | k apply --server-side -f - >>"$LOG" 2>&1; then applied=1; break; fi
+    sleep 5
+  done
+  [ "$applied" = 1 ] || die "operator"
+  OPDEP=$(k -n "$OP_NS" get deploy -o name | grep controller-manager | head -1)
+  run k -n "$OP_NS" set image "$OPDEP" "*=controller:$TAG" || die "operator image set"
+  run k -n "$OP_NS" rollout status "$OPDEP" --timeout=180s || die "operator rollout"
+else
+  log "== existing cluster $KCTX"
+  k get crd inferencedeployments.platform.lkhun9311.github.io gpuquotapolicies.platform.lkhun9311.github.io >>"$LOG" 2>&1 \
+    || die "the cluster has no platform CRDs; install the operator first"
+  k -n "$OP_NS" get deploy -o name 2>>"$LOG" | grep -q controller-manager || die "no operator in $OP_NS"
+  # CPU nodes only: a node advertising GPUs means the run could be scheduled onto, and billed against, a card.
+  gpus=$(k get nodes -o json | jq '[.items[].status.allocatable["nvidia.com/gpu"] // "0" | tonumber] | add')
+  [ "$gpus" = 0 ] || die "the cluster advertises $gpus GPU(s); this study runs on CPU nodes only"
+fi
+
+log "== namespaces, Redis, client"
+for ns in "$NS" "$SNS"; do
+  k get namespace "$ns" >/dev/null 2>&1 && die "namespace $ns already exists and this run did not create it"
+  run k create namespace "$ns" || die "namespace $ns"
+  run k label namespace "$ns" "$LABEL" || die "label $ns"
+  CREATED_NS="$CREATED_NS $ns"
+done
+k -n "$NS" create secret generic gateway-api-keys \
+  --from-literal=key-load=tenant-load --from-literal=key-rl=tenant-rl --from-literal=key-cap=tenant-cap >>"$LOG" 2>&1 \
+  || die "api keys"
+cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "redis and client"
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway-redis, namespace: $NS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gwha-redis}}
+  template:
+    metadata: {labels: {app: gwha-redis}}
+    spec:
+      containers:
+        - name: redis
+          image: $REDIS_REF
+          imagePullPolicy: $REDIS_PULL
+          # No persistence, so a stopped Redis comes back empty, which test D measures.
+          # DEBUG is allowed from inside the Pod only, for test F's freeze.
+          args: ["--save", "", "--appendonly", "no", "--enable-debug-command", "local"]
+          ports: [{containerPort: 6379, name: redis}]
+          readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 1}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway-redis, namespace: $NS}
+spec:
+  selector: {app: gwha-redis}
+  ports: [{name: redis, port: 6379, targetPort: redis}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gwha-client, namespace: $NS}
+spec:
+  containers:
+    - name: client
+      # The pinned Redis image is reused for its shell and tar, so the client needs no image of its own.
+      image: $REDIS_REF
+      imagePullPolicy: $REDIS_PULL
+      command: ["sleep", "infinity"]
+      resources: {requests: {cpu: "1", memory: 512Mi}}
+EOF
+run k -n "$NS" rollout status deploy/gateway-redis --timeout=180s || die "redis rollout"
+run k -n "$NS" wait --for=condition=Ready pod/gwha-client --timeout=180s || die "client Ready"
+run k -n "$NS" cp "$WORK/loadgen" gwha-client:/tmp/loadgen || die "copy loadgen"
+run k -n "$NS" exec gwha-client -- sh -c 'chmod +x /tmp/loadgen && mkdir -p /tmp/runs' || die "loadgen executable"
+
+log "== tenants and stubs"
+cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "policies and stubs"
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: gwha-tenant-load, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+spec:
+  tenant: tenant-load
+  targetNamespace: $SNS
+  gpuClass: l40s
+  limits: {gpuCount: 4}
+  rateLimit: {requestsPerMinute: 2000000000, burst: 1000000}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: gwha-tenant-rl, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+spec:
+  tenant: tenant-rl
+  targetNamespace: $SNS
+  gpuClass: l40s
+  limits: {gpuCount: 4}
+  rateLimit: {requestsPerMinute: 600, burst: 10}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: gwha-tenant-cap, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+spec:
+  tenant: tenant-cap
+  targetNamespace: $SNS
+  gpuClass: l40s
+  limits: {gpuCount: 4}
+  rateLimit: {requestsPerMinute: 2000000000, burst: 1000000}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: stub, namespace: $SNS}
+spec:
+  model: {name: stub, storageUri: "$STEADY_PROFILE"}
+  image: $STUB_IMAGE
+  gpuCount: 0
+  replicas: 2
+  port: 8090
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: stubcap, namespace: $SNS}
+spec:
+  model: {name: stubcap, storageUri: "$CAP_PROFILE"}
+  image: $STUB_IMAGE
+  gpuCount: 0
+  replicas: 1
+  port: 8090
+EOF
+for d in stub stubcap; do
+  for _ in $(seq 1 60); do k -n "$SNS" get deploy "$d" >/dev/null 2>&1 && break; sleep 3; done
+  run k -n "$SNS" rollout status "deploy/$d" --timeout=240s || die "stub $d rollout"
+done
+
+# --- helpers -------------------------------------------------------------------------------------------------------
+
+cx() { k -n "$NS" exec gwha-client -- "$@"; }
+pod_now() { cx /tmp/loadgen -now 2>>"$LOG" | tr -d '\r'; }
+host_ms() { python3 -c 'import time; print(f"{time.time()*1000:.3f}")'; }
+# An empty stamp would write a line the scorer refuses, so it stops the run here instead, where the cause is known.
+event() {
+  [ -n "$3" ] && [ -n "$4" ] || die "event $2 of $1 has an empty stamp"
+  printf '{"event":"%s","before_ms":%s,"after_ms":%s}\n' "$2" "$3" "$4" >>"$OUT/runs/$1.events.jsonl"
+}
+redis() { k -n "$NS" exec deploy/gateway-redis -- redis-cli "$@"; }
+
+# start_load NAME URL KEY MODEL RATES STEP [extra flags] runs the loadgen detached in the client Pod.
+# Detached, so a dropped exec stream cannot kill a run that the scorer would then refuse as interrupted.
+start_load() {
+  local name=$1 url=$2 key=$3 model=$4 rates=$5 step=$6
+  shift 6
+  cx sh -c "nohup /tmp/loadgen -url '$url' ${key:+-key '$key'} -model '$model' -rates '$rates' -step '$step' \
+    -timeout 30s $* -out /tmp/runs/$name.jsonl >/tmp/runs/$name.log 2>&1 &" >>"$LOG" 2>&1 || die "start loadgen $name"
+}
+# wait_load NAME LIMIT_S waits for the run's metadata, which the loadgen writes last, then copies the run out.
+wait_load() {
+  local name=$1 limit=$2 waited=0
+  until cx test -s "/tmp/runs/$name.meta.json" 2>/dev/null; do
+    sleep 5
+    waited=$((waited + 5))
+    [ "$waited" -lt "$limit" ] || die "loadgen $name did not finish in ${limit}s"
+  done
+  for f in "$name.jsonl" "$name.meta.json" "$name.log"; do
+    run k -n "$NS" cp "gwha-client:/tmp/runs/$f" "$OUT/runs/$f" || die "copy $f"
+  done
+  cx rm -f "/tmp/runs/$name.jsonl" >/dev/null 2>&1 || true
+  log "  $name: $(cat "$OUT/runs/$name.log" | tail -1)"
+}
+
+gw_pods() { k -n "$NS" get pods -l app.kubernetes.io/component=gateway --field-selector=status.phase=Running -o name 2>>"$LOG"; }
+ready_endpoints() {
+  k -n "$NS" get endpointslices -l kubernetes.io/service-name=gwha-gateway \
+    -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}x{end}' 2>>"$LOG" | wc -c
+}
+wait_ready() {
+  local want=$1 n=0
+  for _ in $(seq 1 180); do
+    n=$(ready_endpoints)
+    [ "$n" = "$want" ] && [ "$(gw_pods | wc -l)" = "$want" ] && return 0
+    sleep 1
+  done
+  die "gateway has $n ready endpoints, wanted $want"
+}
+# smoke waits for one request through the gateway to complete, which also waits out a Redis hold.
+smoke() {
+  for _ in $(seq 1 40); do
+    if cx sh -c "wget -qO- --header 'Authorization: Bearer key-load' --header 'Content-Type: application/json' \
+      --post-data '{\"model\":\"stub\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}' '$GW_URL'" 2>>"$LOG" \
+      | grep -q '^data: \[DONE\]'; then
+      return 0
+    fi
+    sleep 3
+  done
+  die "smoke request never completed through the gateway"
+}
+
+CURRENT_ARM=""
+REPLICAS=0
+# apply_arm renders the arm's gateway, replaces whatever gateway runs, and returns once it serves.
+apply_arm() {
+  local arm=$1 base args dir="$WORK/render-$1"
+  case "$arm" in
+    asis) base=config/gateway; REPLICAS=1
+      args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
+    tobe) base=config/gateway-ha; REPLICAS=3
+      args="[\"--rate-limit-store=redis\",\"--rate-limit-redis-addr=gateway-redis:6379\",\"--rate-limit-redis-failure-policy=closed\",\"--tenant-max-inflight=$CAPS\",\"--tenant-inflight-lease-ttl=${LEASE_TTL_S}s\"]" ;;
+    control) base=config/gateway; REPLICAS=3
+      args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
+  esac
+  [ "$arm" = "$CURRENT_ARM" ] && return 0
+  mkdir -p "$dir"
+  cat >"$dir/kustomization.yaml" <<EOF
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: $NS
+namePrefix: gwha-
+labels:
+- pairs: {gwha.lkhun9311.github.io/study: $STUDY}
+resources:
+- $(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$PWD/$base" "$dir")
+patches:
+- target: {kind: Deployment, name: gateway}
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args
+      value: $args
+    - op: replace
+      path: /spec/replicas
+      value: $REPLICAS
+EOF
+  "$KUSTOMIZE" build "$dir" >"$dir/rendered.yaml" 2>>"$LOG" || die "render $arm"
+  # The base pins a registry digest this cluster may not pull; exactly one image line is replaced, or none is applied.
+  [ "$(grep -c '^ *image: ' "$dir/rendered.yaml")" = 1 ] || die "render $arm has other than one image line"
+  sed -i -E "s#^( *image: ).*#\1$GATEWAY_IMAGE#" "$dir/rendered.yaml"
+  cp "$dir/rendered.yaml" "$OUT/gateway-$arm.yaml"
+  # The previous arm goes first and entirely, so no request reaches a Pod of two arms at once.
+  k -n "$NS" delete deploy gwha-gateway --ignore-not-found --wait=true >>"$LOG" 2>&1 || die "delete previous gateway"
+  k -n "$NS" delete pdb gwha-gateway --ignore-not-found >>"$LOG" 2>&1 || true
+  for _ in $(seq 1 90); do [ -z "$(k -n "$NS" get pods -l app.kubernetes.io/component=gateway -o name 2>>"$LOG")" ] && break; sleep 1; done
+  k apply --server-side -f "$dir/rendered.yaml" >>"$LOG" 2>&1 || die "apply $arm"
+  run k -n "$NS" rollout status deploy/gwha-gateway --timeout=240s || die "rollout $arm"
+  wait_ready "$REPLICAS"
+  smoke
+  CURRENT_ARM=$arm
+  k -n "$NS" get pods -o wide >"$OUT/pods-$arm-$(date -u +%H%M%S).txt" 2>>"$LOG"
+  log "arm $arm: $REPLICAS replica(s) serving"
+}
+
+# sample_loop NAME samples every gateway Pod's CPU seconds and resident memory every 5 s until its stop file appears.
+sample_loop() {
+  local name=$1 stop=$WORK/stop-$1 f=$OUT/runs/$1.samples.tsv p m
+  printf 'unix_ms\tpod\tcpu_seconds\trss_bytes\n' >"$f"
+  while [ ! -e "$stop" ]; do
+    for p in $(gw_pods); do
+      m=$(k get --raw "/api/v1/namespaces/$NS/pods/${p#pod/}:8081/proxy/metrics" 2>>"$LOG") || continue
+      awk -v t="$(host_ms)" -v pod="${p#pod/}" '/^process_cpu_seconds_total /{c=$2} /^process_resident_memory_bytes /{r=$2}
+        END {if (c != "" && r != "") printf "%s\t%s\t%s\t%s\n", t, pod, c, r}' <<<"$m" >>"$f"
+    done
+    sleep 5
+  done
+}
+# clock_offset NAME records the client Pod's clock less this host's, which places host-stamped samples on the rows' clock.
+clock_offset() {
+  local h0 p h1
+  h0=$(host_ms); p=$(pod_now); h1=$(host_ms)
+  [ -n "$p" ] || die "could not read the client Pod's clock"
+  printf '%s\t%s\n' "$1" "$(python3 -c "print(f'{$p - ($h0 + $h1) / 2:.3f}')")" >>"$OUT/clock-offsets.tsv"
+}
+
+ramp() {
+  local arm=$1 rep=$2 name=ramp-$1-r$2 sampler=""
+  clock_offset "$name"
+  if [ "$arm" = direct ]; then
+    start_load "$name" "$DIRECT_URL" "" stub "$RAMP_RATES" 30s -stop-below-completed 0.5
+  else
+    start_load "$name" "$GW_URL" key-load stub "$RAMP_RATES" 30s -stop-below-completed 0.5
+    sample_loop "$name" &
+    sampler=$!
+  fi
+  wait_load "$name" 900
+  if [ -n "$sampler" ]; then touch "$WORK/stop-$name"; wait "$sampler"; fi
+}
+
+podkill() {
+  local arm=$1 rep=$2 name=podkill-$1-r$2 victim b a
+  start_load "$name" "$GW_URL" key-load stub 100 60s
+  sleep 20
+  victim=$(gw_pods | head -1)
+  b=$(pod_now); run k -n "$NS" delete "$victim" --grace-period=0 --force --wait=false; a=$(pod_now)
+  event "$name" kill "$b" "$a"
+  wait_load "$name" 180
+  wait_ready "$REPLICAS"
+  smoke
+}
+
+rolling() {
+  local arm=$1 rep=$2 name=rolling-$1-r$2 b a
+  start_load "$name" "$GW_URL" key-load stub 100 90s
+  sleep 15
+  b=$(pod_now); run k -n "$NS" rollout restart deploy/gwha-gateway || die "rollout restart"; a=$(pod_now)
+  event "$name" restart "$b" "$a"
+  b=$(pod_now); run k -n "$NS" rollout status deploy/gwha-gateway --timeout=200s || die "rollout status"; a=$(pod_now)
+  event "$name" rollout_complete "$b" "$a"
+  wait_load "$name" 240
+  wait_ready "$REPLICAS"
+  smoke
+}
+
+stub_reset() { cx wget -qO- --post-data= "$CAPSTUB/stats/reset" >/dev/null 2>>"$LOG" || die "stub stats reset"; }
+stub_stats() { cx wget -qO- "$CAPSTUB/stats" 2>>"$LOG"; }
+
+# limit_test TEST ARM REP KEY RATE STEP: a run against the cap stub whose served count and peak are the evidence.
+limit_test() {
+  local test=$1 arm=$2 rep=$3 key=$4 rate=$5 step=$6 name=$1-$2-r$3 before after
+  # The previous run's streams end before the reset, or its tail would count in this run's peak.
+  sleep 3
+  stub_reset
+  before=$(stub_stats) || die "stub stats"
+  start_load "$name" "$GW_URL" "$key" stubcap "$rate" "$step"
+  wait_load "$name" 240
+  sleep 3
+  after=$(stub_stats) || die "stub stats"
+  jq -n --argjson b "$before" --argjson a "$after" '{before: $b, after: $a}' >"$OUT/runs/$name.stub.json" || die "stub json $name"
+}
+
+# fresh_redis replaces the Redis Pod, so no container restart back-off carries over, and waits out the hold it causes.
+fresh_redis() {
+  run k -n "$NS" rollout restart deploy/gateway-redis || die "redis restart"
+  run k -n "$NS" rollout status deploy/gateway-redis --timeout=120s || die "redis rollout"
+  sleep $((LEASE_TTL_S + 3))
+  smoke
+}
+
+# redis_stop_and_back NAME stops Redis without saving, then stamps when it answers PING again.
+redis_stop_and_back() {
+  local name=$1 b a last
+  b=$(pod_now); redis SHUTDOWN NOSAVE >>"$LOG" 2>&1; a=$(pod_now)
+  event "$name" redis_stop "$b" "$a"
+  last=$a
+  for _ in $(seq 1 600); do
+    b=$(pod_now)
+    if redis PING 2>>"$LOG" | grep -q PONG; then
+      a=$(pod_now)
+      event "$name" redis_back "$last" "$a"
+      return 0
+    fi
+    last=$b
+    sleep 0.2
+  done
+  die "Redis did not answer PING again"
+}
+
+rediskill() {
+  local name=rediskill-tobe-r$1
+  fresh_redis
+  start_load "$name" "$GW_URL" key-load stub 100 90s
+  sleep 20
+  redis_stop_and_back "$name"
+  wait_load "$name" 240
+  smoke
+}
+
+capkill() {
+  local name=capkill-tobe-r$1 before after
+  fresh_redis
+  sleep 3
+  stub_reset
+  before=$(stub_stats) || die "stub stats"
+  start_load "$name" "$GW_URL" key-cap stubcap 40 90s
+  sleep 30
+  redis_stop_and_back "$name"
+  wait_load "$name" 240
+  sleep 3
+  after=$(stub_stats) || die "stub stats"
+  jq -n --argjson b "$before" --argjson a "$after" '{before: $b, after: $a}' >"$OUT/runs/$name.stub.json" || die "stub json $name"
+  smoke
+}
+
+redisfreeze() {
+  local name=redisfreeze-tobe-r$1 b a
+  fresh_redis
+  start_load "$name" "$GW_URL" key-load stub 100 60s
+  sleep 20
+  b=$(pod_now); redis DEBUG SLEEP 8 >>"$LOG" 2>&1; a=$(pod_now)
+  event "$name" freeze "$b" "$a"
+  wait_load "$name" 180
+  smoke
+}
+
+# --- the study -----------------------------------------------------------------------------------------------------
+
+: >"$OUT/clock-offsets.tsv"
+for rep in $(seq 1 "$REPS"); do
+  # The arm order alternates by repetition, so a drift over the run does not always favour the same arm.
+  if [ $((rep % 2)) = 1 ]; then order="asis tobe"; else order="tobe asis"; fi
+  for arm in $order; do
+    log "== rep $rep arm $arm"
+    apply_arm "$arm"
+    ramp "$arm" "$rep"
+    podkill "$arm" "$rep"
+    rolling "$arm" "$rep"
+    limit_test ratelimit "$arm" "$rep" key-rl 30 60s
+    limit_test cap "$arm" "$rep" key-cap 40 60s
+    if [ "$arm" = tobe ]; then
+      rediskill "$rep"
+      capkill "$rep"
+      redisfreeze "$rep"
+    fi
+  done
+  log "== rep $rep control and direct"
+  apply_arm control
+  limit_test ratelimit control "$rep" key-rl 30 60s
+  limit_test cap control "$rep" key-cap 40 60s
+  ramp direct "$rep"
+done
+
+log "== manifest and score"
+k get nodes -o wide >"$OUT/nodes.txt" 2>>"$LOG"
+python3 - "$OUT" "$STUDY" "$REPS" "$COMMIT" "$DIRTY" "$TARGET" "$GATEWAY_IMAGE" "$STUB_IMAGE" "$REDIS_REF" <<'EOF' || die "manifest"
+import json, sys
+out, study, reps, commit, dirty, target, gw, stub, redis = sys.argv[1:]
+offsets = {}
+for line in open(f"{out}/clock-offsets.tsv"):
+    name, off = line.split()
+    offsets[name] = float(off)
+json.dump({"study": study, "reps": int(reps), "commit": commit, "dirty_files": int(dirty), "target": target,
+           "images": {"gateway": gw, "stub": stub, "redis": redis}, "clock_offsets_ms": offsets},
+          open(f"{out}/manifest.json", "w"), indent=2)
+EOF
+python3 -I hack/gateway-ha/score.py "$OUT" | tee "$OUT/score.txt" >>"$LOG"
+status=${PIPESTATUS[0]}
+log "scorer exit $status (0: every registered number computed; 1: something refused or inconclusive)"
+teardown
+exit "$status"

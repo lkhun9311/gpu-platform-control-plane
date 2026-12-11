@@ -68,6 +68,11 @@
 #                     root that may change only the vpc-cni add-on, then hack/tenant-boundary/run.sh and attacks.sh with
 #                     TB_PLATFORM=eks (hack/tenant-boundary/2026-12-09-eks/README.md); TTL_MINUTES of at least
 #                     (E2E_BUDGET + BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 5700) / 60
+#   GATEWAY_HA        with STUDY=e2e, set to `yes` to run the gateway HA study (hack/gateway-ha/rehearse-kind.sh with
+#                     TARGET=existing, registration docs/superpowers/specs/2026-12-12-gateway-ha-registration.md) after
+#                     the harness, on CPU stubs, buying nothing but a second CPU worker of the default type; never with
+#                     TENANT_BOUNDARY; TTL_MINUTES of at least (E2E_BUDGET + GATEWAY_HA_BUDGET + 3600) / 60
+#   GATEWAY_HA_BUDGET with GATEWAY_HA, the seconds the study may take, its image builds and pushes included (default 9000)
 #   BOUNDARY_LAB_BUDGET    with TENANT_BOUNDARY, the seconds run.sh may take (default 1200)
 #   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
 #   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
@@ -747,6 +752,42 @@ esac
 OTEL_TOTAL=0
 [[ "$OTEL_LOAD" != yes ]] || OTEL_TOTAL=$((OTEL_BUDGET + OTEL_WAITS))
 
+# --- GATEWAY_HA=yes: what must hold before anything is built -------------------------------------------------
+#
+# The study runs after the end-to-end harness, on the operator and CRDs the harness leaves installed, so it is an
+# addition to STUDY=e2e and refused alone.
+GATEWAY_HA="${GATEWAY_HA:-}"
+GATEWAY_HA_BUDGET="${GATEWAY_HA_BUDGET:-9000}"
+GATEWAY_HA_DIR="$EXDIR/gateway-ha"
+# The runner's grace between TERM and KILL, and the namespaces' deletion after it, so the TTL covers both.
+GATEWAY_HA_WAITS=600
+GATEWAY_HA_TOTAL=0
+case "$GATEWAY_HA" in
+  "") ;;
+  yes)
+    [[ "$STUDY" == e2e ]] || die "GATEWAY_HA=yes runs after the end-to-end harness, so it needs STUDY=e2e"
+    # Both would set the worker group, and the boundary's strict network mode would change what the study measures.
+    [[ "$TENANT_BOUNDARY" != yes ]] || die "GATEWAY_HA=yes does not combine with TENANT_BOUNDARY=yes; run them in separate sessions"
+    # The OTel run clears whatever the harness left installed and brings its own load, so it would cut into the study.
+    [[ "$OTEL_LOAD" != yes ]] || die "GATEWAY_HA=yes does not combine with OTEL_LOAD=yes; run them in separate sessions"
+    [[ "$GATEWAY_HA_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "GATEWAY_HA_BUDGET must be a whole number of seconds; it is '$GATEWAY_HA_BUDGET'"
+    for t in jq make docker go python3; do
+      command -v "$t" >/dev/null 2>&1 || die "GATEWAY_HA=yes needs $t"
+    done
+    # The runner refuses a non-empty output directory, so an occupied one is refused here, before the cluster bills.
+    if [[ -e "$GATEWAY_HA_DIR" ]] && [[ -n "$(ls -A "$GATEWAY_HA_DIR" 2>&1)" ]]; then
+      die "GATEWAY_HA=yes needs an empty $GATEWAY_HA_DIR; it holds an earlier run's records"
+    fi
+    # Three gateway replicas, two stubs, Redis and a client that requests a whole CPU do not fit beside the product on
+    # one t3.large, and a second node of the default type also gives the hostname spread two domains.
+    # The watchdog's destroy plans with the same values.
+    TF_TRAIN_VARS="-var=cpu_node_count=2"
+    log "GATEWAY_HA=yes: terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+    GATEWAY_HA_TOTAL=$((GATEWAY_HA_BUDGET + GATEWAY_HA_WAITS))
+    ;;
+  *) die "GATEWAY_HA must be yes or unset; it is '$GATEWAY_HA'" ;;
+esac
+
 # --- STUDY=e2e: what must hold before anything is built ----------------------------------------------------
 #
 # The harness pushes its four images to <registry>/gpu-platform-e2e/{controller,gateway,benchharness,control-api}
@@ -761,9 +802,9 @@ if [[ "$STUDY" == e2e ]]; then
   # About 25 minutes for the cluster, Argo CD and the baseline, then at most 15 for clearing it and 10 for releasing the
   # Postgres volume (e2e_clear_gitops and e2e_release_volumes).
   # TENANT_BOUNDARY=yes adds its suite and waits (BOUNDARY_TOTAL), so its refusal names the whole session's need.
-  # OTEL_LOAD=yes adds its run and waits (OTEL_TOTAL) the same way.
-  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000)); then
-    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+  # OTEL_LOAD=yes adds its run and waits (OTEL_TOTAL) the same way, and GATEWAY_HA=yes its study (GATEWAY_HA_TOTAL).
+  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + GATEWAY_HA_TOTAL + 3000)); then
+    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + GATEWAY_HA_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
   fi
   # shellcheck source=hack/lib/restart-session.sh
   . hack/lib/restart-session.sh
@@ -2206,6 +2247,40 @@ e2e_run() {
   return 0
 }
 
+# --- GATEWAY_HA=yes: the gateway HA study on this cluster's CPU workers ---------------------------------------
+#
+# docs/superpowers/specs/2026-12-12-gateway-ha-registration.md registers what it may claim and when it is void.
+# The runner creates its own two namespaces and labelled policies and removes them; it refuses namespaces that exist.
+gateway_ha_run() {
+  local registry rc=0 status
+  mkdir -p "$GATEWAY_HA_DIR"
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  # The password goes from the CLI to docker on a pipe and is written nowhere in the record.
+  aws ecr get-login-password --region "$REGION" 2>>"$EXDIR/gateway-ha-login.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$EXDIR/gateway-ha-login.log" 2>&1 ||
+    { bad "gateway-ha: docker could not log in to $registry"; return 1; }
+  log "gateway-ha: study, at most ${GATEWAY_HA_BUDGET}s"
+  # KEEP is the runner's rehearsal switch, so it does not reach a scored session from the caller's environment.
+  env -u KEEP -u REPS TARGET=existing KUBE_CONTEXT="$CLUSTER" GWHA_CONFIRM_CONTEXT="$CLUSTER" \
+    IMAGE_PREFIX="$registry/gpu-platform-e2e" \
+    timeout --signal=TERM --kill-after=120 "$GATEWAY_HA_BUDGET" bash hack/gateway-ha/rehearse-kind.sh "$GATEWAY_HA_DIR" \
+    >"$EXDIR/gateway-ha.console" 2>&1 || rc=$?
+  # The scorer exits 0 only when every registered number was computed; a FAIL among them is still a 0.
+  status="$(jq -r '[.refusals | length, .inconclusive | length] | @tsv' "$GATEWAY_HA_DIR/score.json" 2>/dev/null)"
+  if ((rc == 0)); then
+    ok "gateway-ha: every registered number computed; see $GATEWAY_HA_DIR/score.txt"
+  else
+    bad "gateway-ha: the runner exited $rc (refusals and inconclusive: ${status:-no score.json}); see $GATEWAY_HA_DIR/log.txt"
+  fi
+  # A runner cut at its budget may not have reached its own cleanup, so its labelled objects are deleted here too.
+  kc delete namespace gateway-ha gateway-ha-serving --ignore-not-found --wait=false >>"$EXDIR/gateway-ha-login.log" 2>&1 || true
+  kc delete gpuquotapolicies,clusterrole,clusterrolebinding -l gwha.lkhun9311.github.io/study=gateway-ha-2026-12-12 \
+    --ignore-not-found >>"$EXDIR/gateway-ha-login.log" 2>&1 || true
+  e2e_wait 300 kc get namespace -l gwha.lkhun9311.github.io/study=gateway-ha-2026-12-12 -o name ||
+    log "gateway-ha: its namespaces are still deleting"
+  return "$rc"
+}
+
 # --- TENANT_BOUNDARY=yes: the tenant boundary suite on this cluster, in strict mode --------------------------
 #
 # hack/tenant-boundary/2026-12-09-eks/README.md registers what this run may claim and when it is void.
@@ -2493,6 +2568,12 @@ if [[ "$STUDY" == e2e ]]; then
       boundary_run || true
     elif [[ "$TENANT_BOUNDARY" == yes ]]; then
       bad "boundary: not run, because the handoff from the GitOps install to the harness did not complete"
+    fi
+    # The study installs nothing cluster-wide that the harness left, so it needs only that the handoff completed.
+    if [[ "$GATEWAY_HA" == yes ]] && ((e2e_handoff == 0)); then
+      gateway_ha_run || true
+    elif [[ "$GATEWAY_HA" == yes ]]; then
+      bad "gateway-ha: not run, because the handoff from the GitOps install to the harness did not complete"
     fi
     # The OTel run comes last, whatever the harness and the suite scored, because it clears and installs its own copies.
     # It needs the same handoff, since Argo CD would otherwise reconcile back what it clears.
