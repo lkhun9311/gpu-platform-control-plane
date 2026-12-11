@@ -359,7 +359,7 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-41 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+42 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
 Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
 credentials required.
 
@@ -369,7 +369,7 @@ credentials required.
 | Restart resumes from the cursor, server-side | the client sends no `after` on restart | red: restart, deadline and stale-release tests, each failing the reader's check that a resumed row is after the position (the server sent the window again) |
 | Rerun is idempotent | plain INSERT instead of the upsert | red: rerun test (duplicate key) and mismatch-then-fix test |
 | MISMATCH fails the job, invoice not final | `reconcile` always answers RECONCILED | red: mismatch test and the unit test |
-| Stream deadline fails the step, job restartable | stream opened without a deadline | red: the test's own 60 s timeout |
+| Stream deadline fails the step, job restartable | stream opened without a deadline | red: the test's own 60s timeout |
 | Money exact where doubles drift | line amount computed through a double | red after a strengthened test: the first version of the test stayed green, because a double round-trips exactly at realistic token counts; an 18-significant-digit line now pins it |
 | Invoice sum exact | sum taken in `float8` in SQL | red only with the strengthened test, for the same reason |
 | Spot price change inside an interval | price changes ignored | red |
@@ -382,6 +382,7 @@ credentials required.
 | An explicit window replaces yesterday | `--from` ignored for yesterday | red: 2 plan tests; a first break that did not compile tested nothing and was replaced |
 | Only a terminated instance gets an end | the script's state check removed | red: a running instance got `observed-after` |
 | Billing refuses an open interval | the parser's open check removed | red |
+| Training cleanup records instance time | `train_down`'s `record_instance_time` call removed | red: the cleanup-path test |
 | Contract: renumbered or removed field | `UsageRecord.ended_at` 11→12; `TenantUsage.cost_usd` removed; `StreamUsageRecordsRequest.after` 3→4 | red, each |
 | An incomplete ledger leaves the invoice open | the `ingested_through` check skipped | red: the completeness test, whose first run finalized, so its later launch was refused as complete |
 | A runner that died after finalizing | `openInvoice` throws on a final invoice again | red: the restart ended FAILED |
