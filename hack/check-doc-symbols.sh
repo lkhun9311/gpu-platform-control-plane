@@ -90,7 +90,10 @@ for d in docs:
 blob = []
 # Python is in the corpus because the evaluators are: a page that names step_boundary.check_registered_seed was
 # reported as citing an absent name while the function was committed.
-for f in tracked('*.go', '*.yaml', '*.yml', '*.tf', '*.sh', '*.json', 'Makefile', '*.mod', '*.py'):
+# The control API and billing services are Java, Kotlin, protobuf and SQL, so a design page naming their classes,
+# RPCs and tables was reported as citing absent names while every one was committed.
+for f in tracked('*.go', '*.yaml', '*.yml', '*.tf', '*.sh', '*.json', 'Makefile', '*.mod', '*.py',
+                 '*.java', '*.kt', '*.kts', '*.proto', '*.sql'):
     try:
         blob.append(open(f, encoding='utf-8', errors='ignore').read())
     except OSError:
