@@ -61,7 +61,7 @@ Not used, and nothing here claims to be Argo Rollouts.
 
 ## The pieces
 
-- `config/model-release/models/<name>/<revision>.json`: the model reference.
+- `config/model-release/models/stub-chat/r1.json` (one file per model and revision): the model reference.
   `name` is the served model name, `revision` the version, `storageUri` what the engine is started with, and
   `files` lists each artifact file under `artifactRoot` with its sha256 and size.
   `manifestSha256` is the sha256 of `files` serialised as sorted-key compact JSON, sorted by path, so one digest
