@@ -1,0 +1,93 @@
+package io.github.lkhun9311.gpuaas.controlapi.grpc
+
+import io.github.lkhun9311.gpuaas.controlapi.key.grpc.KeyGrpcService
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
+import io.github.lkhun9311.gpuaas.controlapi.security.Access
+import io.github.lkhun9311.gpuaas.controlapi.usage.grpc.UsageGrpcService
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
+import io.grpc.BindableService
+import io.grpc.Server
+import io.grpc.ServerBuilder
+import io.grpc.ServerInterceptors
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import java.util.concurrent.TimeUnit
+import org.slf4j.LoggerFactory
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.context.SmartLifecycle
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.crypto.password.PasswordEncoder
+
+/**
+ * The services and the interceptor every gRPC server here carries, production's and the tests' alike.
+ * Building both from this one place is what lets an in-process test speak for the real port.
+ */
+class GrpcServices(
+    val services: List<BindableService>,
+    val auth: BasicAuthInterceptor,
+) {
+    fun <T : ServerBuilder<T>> bindTo(builder: ServerBuilder<T>): ServerBuilder<T> {
+        services.forEach { builder.addService(ServerInterceptors.intercept(it, auth)) }
+        return builder
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+class GrpcServerConfig {
+
+    @Bean
+    fun grpcServices(
+        resolving: ResolveKeyUseCase,
+        usage: TenantUsageQuery,
+        access: Access,
+        users: UserDetailsService,
+        encoder: PasswordEncoder,
+        props: GrpcProperties,
+    ): GrpcServices {
+        // Not a bean, because an AuthenticationProvider bean would change how Spring Security builds the REST port's
+        // authentication manager.
+        val provider = DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) }
+        return GrpcServices(
+            listOf(KeyGrpcService(resolving, props), UsageGrpcService(usage, access, props)),
+            BasicAuthInterceptor(provider),
+        )
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "control-api.grpc", name = ["enabled"], havingValue = "true", matchIfMissing = true)
+    fun grpcServer(services: GrpcServices, props: GrpcProperties): GrpcServerLifecycle =
+        GrpcServerLifecycle(services, props)
+}
+
+/** Runs the gRPC port for as long as the Spring context runs, beside the REST port and not instead of it. */
+class GrpcServerLifecycle(private val services: GrpcServices, private val props: GrpcProperties) : SmartLifecycle {
+
+    private val log = LoggerFactory.getLogger(GrpcServerLifecycle::class.java)
+
+    @Volatile
+    private var server: Server? = null
+
+    /** The bound port, which differs from the configured one when that was 0. */
+    val port: Int
+        get() = server?.port ?: -1
+
+    override fun start() {
+        val s = services.bindTo(NettyServerBuilder.forPort(props.port)).build().start()
+        server = s
+        log.info("gRPC listening on port {}", s.port)
+    }
+
+    /** Lets calls in flight finish for as long as a unary call may take, then cuts what is left. */
+    override fun stop() {
+        val s = server ?: return
+        s.shutdown()
+        if (!s.awaitTermination(props.maxCallDuration.toMillis(), TimeUnit.MILLISECONDS)) {
+            s.shutdownNow()
+        }
+        server = null
+    }
+
+    override fun isRunning(): Boolean = server != null
+}

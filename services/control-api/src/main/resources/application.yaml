@@ -55,3 +55,8 @@ control-api:
   usage:
     pull-interval: ${CONTROL_API_USAGE_PULL_INTERVAL:5s}
     page-size: 1000
+  # The gRPC port serves the same accounts and the same domain as REST; see docs/superpowers/specs/2026-12-11-control-api-grpc-design.md.
+  grpc:
+    enabled: ${CONTROL_API_GRPC_ENABLED:true}
+    port: ${CONTROL_API_GRPC_PORT:9090}
+    max-call-duration: ${CONTROL_API_GRPC_MAX_CALL_DURATION:10s}

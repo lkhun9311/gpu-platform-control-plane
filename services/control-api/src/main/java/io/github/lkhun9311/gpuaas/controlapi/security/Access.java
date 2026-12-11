@@ -24,10 +24,12 @@ public class Access {
     }
 
     public boolean canRead(Authentication auth, String tenant) {
-        if (!(caller(auth) instanceof Caller c)) {
-            return false;
-        }
-        return c.role() == Role.ADMIN || tenant != null && tenant.equals(c.tenant());
+        return caller(auth) instanceof Caller c && mayRead(c, tenant);
+    }
+
+    /** The read rule on a caller already resolved, for a use case that decides visibility itself. */
+    public static boolean mayRead(Caller c, String tenant) {
+        return c != null && (c.role() == Role.ADMIN || tenant != null && tenant.equals(c.tenant()));
     }
 
     public boolean canManageKeys(Authentication auth, String tenant) {

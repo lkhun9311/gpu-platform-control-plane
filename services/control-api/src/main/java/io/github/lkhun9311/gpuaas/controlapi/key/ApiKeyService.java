@@ -1,9 +1,12 @@
 package io.github.lkhun9311.gpuaas.controlapi.key;
 
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ApiKeyByHash;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.IssueKeyUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.ListKeysUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.key.port.RevokeKeyUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
 import java.sql.Array;
@@ -26,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
  * The key use cases, behind the ports both front ends call.
  * The SQL stays here, beside the rules it enforces, because there is one store and the tests run it for real.
  */
-public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKeysUseCase {
+public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKeysUseCase, ResolveKeyUseCase {
 
     /**
      * The scopes a key may carry.
@@ -53,11 +56,13 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
     private final JdbcClient jdbc;
     private final TenantService tenants;
     private final AuditLog audit;
+    private final ApiKeyByHash byHash;
 
-    public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit) {
+    public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit, ApiKeyByHash byHash) {
         this.jdbc = jdbc;
         this.tenants = tenants;
         this.audit = audit;
+        this.byHash = byHash;
     }
 
     @Override
@@ -125,6 +130,22 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
                 .query(ROW)
                 .optional()
                 .orElseThrow(() -> new KeyNotFoundException("no key " + id + " in tenant " + tenant));
+    }
+
+    /**
+     * Visibility is decided before revocation, so another tenant's revoked key is as absent as an unknown one.
+     * Only the SHA-256 is compared, as the gateway's Secret does, so the database never sees the secret.
+     */
+    @Override
+    public ApiKey resolve(Caller caller, String secret) {
+        ApiKey key = secret == null || secret.isEmpty() ? null : byHash.find(KeyMaterial.hash(secret)).orElse(null);
+        if (key == null || !Access.mayRead(caller, key.tenantId())) {
+            throw new KeyNotFoundException("no such key");
+        }
+        if (!"active".equals(key.status())) {
+            throw new KeyRevokedException("key " + key.id() + " is " + key.status());
+        }
+        return key;
     }
 
     private long bumpSnapshotVersion() {

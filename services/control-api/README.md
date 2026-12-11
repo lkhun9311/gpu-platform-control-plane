@@ -97,11 +97,32 @@ does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
 
 - `key/port`, `usage/port`: the use cases the front ends call, implemented by `ApiKeyService` and `UsageService`.
 - `key/web`, `usage/web`: the REST controllers, which hold routing and authorisation only.
+- `key/grpc`, `usage/grpc`: the Kotlin gRPC services over the same ports; `grpc/` holds the server, auth and error
+  mapping they share.
+- `key/persistence`, `usage/persistence`: the JDBC adapters of the two reads the gRPC work added; the older SQL is
+  still in the services.
 - Services throw domain exceptions (`error/`, and per feature) with no HTTP type; `web/ErrorHandling` maps them.
 - `ArchitectureTest` states the target layering for every feature and freezes today's violations of it in
   `src/test/resources/archunit_store`.
   Only those pass; a new one fails the build, and a fixed one leaves the store on the next run.
   The store's violation count is the migration's progress measure.
+
+## gRPC
+
+A second, read-only front end in Kotlin on port 9090 (`CONTROL_API_GRPC_PORT`, off with `CONTROL_API_GRPC_ENABLED=false`),
+for control-path callers on the model-serving side; the schema is `src/main/proto/gpuaas/controlapi/v1/control_api.proto`.
+
+- `KeyService.ResolveKey`: whose key a secret is.
+  It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
+- `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`.
+- `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
+
+Calls carry the REST accounts as `authorization: Basic ...` metadata and get the same permissions.
+Domain refusals map to `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION` (a revoked key) and `PERMISSION_DENIED`;
+a call with no deadline is capped at `CONTROL_API_GRPC_MAX_CALL_DURATION` (10s by default, a setting, not a
+measurement).
+Both ports are plaintext, as the rehearsal runs them.
+The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
 
 ## Tests
 
@@ -109,10 +130,10 @@ does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-64 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+79 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below).
+layering rules below), `KeyGrpcTest` (8), `UsageGrpcTest` (7).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results

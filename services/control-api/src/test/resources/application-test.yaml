@@ -11,3 +11,6 @@ control-api:
   usage:
     pull-interval: 1h
     page-size: 1000
+  grpc:
+    # A free port, so that test contexts never collide on one; the gRPC tests use an in-process server instead.
+    port: 0

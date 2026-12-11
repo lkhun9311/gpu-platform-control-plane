@@ -5,6 +5,7 @@ import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.PullUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReconcileUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,9 +26,11 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     private final UsagePuller puller;
     private final GatewayUsageClient gateway;
     private final ControlApiProperties props;
+    private final UsageRecordReader reader;
 
     public UsageService(TenantService tenants, UsageLedger ledger, UsagePuller puller, GatewayUsageClient gateway,
-            ControlApiProperties props) {
+            ControlApiProperties props, UsageRecordReader reader) {
+        this.reader = reader;
         this.tenants = tenants;
         this.ledger = ledger;
         this.puller = puller;
@@ -40,6 +43,12 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
         tenants.require(tenant);
         UsageWindow w = UsageWindow.of(from, to);
         return new TenantUsage(tenant, w.from(), w.to(), ledger.totals(tenant, w.from(), w.to()));
+    }
+
+    @Override
+    public List<UsageRecord> records(String tenant, UsageWindow window, UsageRecord after, int limit) {
+        tenants.require(tenant);
+        return reader.records(tenant, window.from(), window.to(), after, limit);
     }
 
     @Override

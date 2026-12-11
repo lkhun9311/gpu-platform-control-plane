@@ -61,6 +61,8 @@ class ArchitectureTest {
     void grpcServicesLiveInAGrpcPackage() {
         check(classes().that().areAssignableTo("io.grpc.BindableService").and().areNotInterfaces()
                 .and().resideOutsideOfPackage("io.grpc..")
+                // The generated base classes live where protoc puts them; the rule is about the ones written by hand.
+                .and().resideOutsideOfPackage(ROOT + ".grpc.v1..")
                 .should().resideInAPackage(ROOT + ".*.grpc")
                 .allowEmptyShould(true)
                 .as("a gRPC service lives in its feature's grpc package"));
