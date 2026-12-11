@@ -1,0 +1,439 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Command loadgen offers an open-loop arrival-rate ramp to a chat completions endpoint and writes one JSON line per
+// scheduled request.
+//
+// It exists for the gateway HA study (docs/superpowers/specs/2026-12-12-gateway-ha-registration.md).
+// experiments/gateway-replica-limit/loadgen sends one fixed rate and writes TSV through internal/bench's sender, which
+// reports neither the response header time, the gateway's error code nor whether a connection was reused.
+// The study's numbers need all three, so this sender is its own, and it keeps that sender's success rule: only a 200
+// whose stream ended with data: [DONE] and carried no error object is completed.
+//
+// Open loop: each request is sent at its scheduled instant whatever earlier requests are doing, so a slow gateway
+// cannot lower the offered rate.
+// The lag between schedule and send is recorded, because a client that cannot keep up silently turns open loop into
+// closed loop, and the scorer refuses a step whose lag says that happened.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The outcomes are a closed vocabulary, so the scorer partitions rows without reading error text.
+const (
+	outcomeCompleted  = "completed"
+	outcomeStreamCut  = "stream_cut"
+	outcomeLimited    = "http_429"
+	outcome5xx        = "http_5xx"
+	outcomeHTTPOther  = "http_other"
+	outcomeTimeout    = "timeout"
+	outcomeTransport  = "transport"
+	outcomeCancelled  = "cancelled"
+	outcomeNotStarted = "unsent"
+)
+
+// Row is one scheduled request.
+// Every time is in milliseconds; the *_unix_ms stamps are wall clock so drill events can be placed against them, and
+// the durations come from Go's monotonic clock.
+type Row struct {
+	Step      int     `json:"step"`
+	Rate      float64 `json:"rate"`
+	Seq       int     `json:"seq"`
+	SchedUnix float64 `json:"sched_unix_ms"`
+	SentUnix  float64 `json:"sent_unix_ms"`
+	// LagMs is send minus schedule; a large lag means the client, not the gateway, set the pace.
+	LagMs float64 `json:"lag_ms"`
+	// TTFBMs is when the response headers arrived, -1 when none did.
+	TTFBMs float64 `json:"ttfb_ms"`
+	// TTFTMs is when the first content frame arrived, -1 when none did.
+	TTFTMs float64 `json:"ttft_ms"`
+	// LatencyMs is send to the end of the response, -1 for an unsent row.
+	LatencyMs float64 `json:"latency_ms"`
+	Status    int     `json:"status"`
+	Outcome   string  `json:"outcome"`
+	// Code is the gateway's machine-readable error code for a refusal, or the in-band error code of a cut stream.
+	Code      string `json:"code,omitempty"`
+	Done      bool   `json:"done"`
+	Reused    bool   `json:"conn_reused"`
+	RequestID string `json:"request_id,omitempty"`
+	Err       string `json:"err,omitempty"`
+}
+
+// Meta is written beside the rows, so the scorer knows what was scheduled even for steps that never ran.
+type Meta struct {
+	URL         string    `json:"url"`
+	Model       string    `json:"model"`
+	Rates       []float64 `json:"rates"`
+	StepSeconds float64   `json:"step_s"`
+	StartUnixMs float64   `json:"start_unix_ms"`
+	// StepsRun is how many steps were dispatched; fewer than len(Rates) when the collapse rule stopped the ramp.
+	StepsRun     int     `json:"steps_run"`
+	StoppedWhy   string  `json:"stopped_why,omitempty"`
+	MaxTokens    int     `json:"max_tokens"`
+	TimeoutS     float64 `json:"timeout_s"`
+	Interrupted  bool    `json:"interrupted"`
+	RowsWritten  int     `json:"rows_written"`
+	RowsExpected int     `json:"rows_expected"`
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func parseRates(s string) ([]float64, error) {
+	var out []float64
+	for _, f := range strings.Split(s, ",") {
+		r, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+		if err != nil || r <= 0 {
+			return nil, fmt.Errorf("rate %q is not a positive number", f)
+		}
+		out = append(out, r)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no rate given")
+	}
+	return out, nil
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	// -now prints this Pod's wall clock in milliseconds and exits.
+	// The runner stamps each drill event with it, so events and rows are read off one clock.
+	if len(args) == 1 && args[0] == "-now" {
+		_, _ = fmt.Fprintf(stdout, "%.3f\n", unixMs(time.Now()))
+		return 0
+	}
+	fs := flag.NewFlagSet("loadgen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	url := fs.String("url", "", "chat completions URL")
+	key := fs.String("key", "", "API key sent as a bearer token; empty sends none, for a backend reached directly")
+	model := fs.String("model", "", "model name in the request body")
+	rates := fs.String("rates", "", "comma-separated arrival rates in requests per second, one step each")
+	step := fs.Duration("step", 30*time.Second, "how long each step sends for")
+	timeout := fs.Duration("timeout", 30*time.Second, "deadline for one request, stream included")
+	maxTokens := fs.Int("max-tokens", 16, "max_tokens in the request body")
+	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
+	collapse := fs.Float64("stop-below-completed", 0,
+		"stop the ramp after a step whose completed fraction is below this; 0 never stops early")
+	out := fs.String("out", "", "JSONL file of rows; the metadata goes to the same path with .meta.json")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	rs, err := parseRates(*rates)
+	if *url == "" || *model == "" || *out == "" || err != nil || *step <= 0 || *timeout <= 0 {
+		_, _ = fmt.Fprintln(stderr, "loadgen: -url, -model, -out, -rates (positive numbers), a positive -step and -timeout are required", err)
+		return 2
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	f, err := os.Create(*out)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "loadgen:", err)
+		return 1
+	}
+	w := bufio.NewWriterSize(f, 1<<20)
+	rows := make(chan Row, 4096)
+	var written int
+	var writeErr error
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		enc := json.NewEncoder(w)
+		for r := range rows {
+			if writeErr != nil {
+				continue
+			}
+			if err := enc.Encode(r); err != nil {
+				writeErr = err
+				continue
+			}
+			written++
+		}
+	}()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:               nil,
+			DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			MaxIdleConns:        *maxIdle,
+			MaxIdleConnsPerHost: *maxIdle,
+			// No cap on open connections: a cap makes a send wait for a free one, which is closed loop.
+			MaxConnsPerHost:    0,
+			IdleConnTimeout:    90 * time.Second,
+			DisableCompression: true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	body, _ := json.Marshal(map[string]any{
+		"model": *model, "stream": true, "max_tokens": *maxTokens,
+		"messages": []map[string]string{{"role": "user", "content": "hello"}},
+	})
+
+	meta := Meta{URL: *url, Model: *model, Rates: rs, StepSeconds: step.Seconds(), MaxTokens: *maxTokens, TimeoutS: timeout.Seconds()}
+	start := time.Now()
+	meta.StartUnixMs = unixMs(start)
+	var wg sync.WaitGroup
+	stepStart := start
+	for si, rate := range rs {
+		n := int(rate * step.Seconds())
+		meta.RowsExpected += n
+		interval := time.Duration(float64(time.Second) / rate)
+		var mu sync.Mutex
+		completed, finished := 0, 0
+		var stepWG sync.WaitGroup
+		for i := range n {
+			at := stepStart.Add(time.Duration(i) * interval)
+			if d := time.Until(at); d > 0 {
+				t := time.NewTimer(d)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+				case <-t.C:
+				}
+			}
+			if ctx.Err() != nil {
+				rows <- Row{Step: si, Rate: rate, Seq: i, SchedUnix: unixMs(at), SentUnix: -1, LagMs: -1, TTFBMs: -1, TTFTMs: -1, LatencyMs: -1, Outcome: outcomeNotStarted}
+				continue
+			}
+			wg.Add(1)
+			stepWG.Add(1)
+			go func(si, i int, at time.Time) {
+				defer wg.Done()
+				defer stepWG.Done()
+				r := send(ctx, client, *url, *key, body, *timeout)
+				r.Step, r.Rate, r.Seq = si, rate, i
+				r.SchedUnix = unixMs(at)
+				r.LagMs = ms(r.sentAt.Sub(at))
+				rows <- r.Row
+				mu.Lock()
+				finished++
+				if r.Outcome == outcomeCompleted {
+					completed++
+				}
+				mu.Unlock()
+			}(si, i, at)
+		}
+		meta.StepsRun = si + 1
+		stepStart = stepStart.Add(time.Duration(n) * interval)
+		if ctx.Err() != nil {
+			break
+		}
+		// The collapse rule needs the step's answers, so the next step waits for them; its schedule starts after.
+		if *collapse > 0 && si < len(rs)-1 {
+			stepWG.Wait()
+			stepStart = time.Now()
+			mu.Lock()
+			frac := float64(completed) / float64(max(finished, 1))
+			mu.Unlock()
+			if frac < *collapse {
+				meta.StoppedWhy = fmt.Sprintf("step %d at %g/s completed %.4f of its requests, below %g", si, rate, frac, *collapse)
+				break
+			}
+		}
+	}
+	wg.Wait()
+	close(rows)
+	<-writerDone
+	meta.Interrupted = ctx.Err() != nil
+	meta.RowsWritten = written
+	if err := errors.Join(writeErr, w.Flush(), f.Close()); err != nil {
+		_, _ = fmt.Fprintln(stderr, "loadgen: writing rows:", err)
+		return 1
+	}
+	mb, _ := json.MarshalIndent(meta, "", "  ")
+	if err := os.WriteFile(strings.TrimSuffix(*out, ".jsonl")+".meta.json", append(mb, '\n'), 0o644); err != nil {
+		_, _ = fmt.Fprintln(stderr, "loadgen: writing meta:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "steps_run=%d rows=%d stopped=%q interrupted=%t\n", meta.StepsRun, written, meta.StoppedWhy, meta.Interrupted)
+	if meta.Interrupted {
+		return 130
+	}
+	return 0
+}
+
+type sent struct {
+	Row
+	sentAt time.Time
+}
+
+// send makes one request and classifies it.
+// The result is named so the deferred stamp of the latency and the reuse lands in what is returned.
+func send(ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration) (r sent) {
+	r = sent{Row: Row{TTFBMs: -1, TTFTMs: -1}}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var reused bool
+	trace := &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused = i.Reused }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(reqCtx, trace), http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		r.sentAt = time.Now()
+		r.SentUnix, r.Outcome, r.Err, r.LatencyMs = unixMs(r.sentAt), outcomeTransport, err.Error(), 0
+		return r
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	r.sentAt = time.Now()
+	r.SentUnix = unixMs(r.sentAt)
+	resp, err := client.Do(req)
+	defer func() {
+		r.LatencyMs = ms(time.Since(r.sentAt))
+		r.Reused = reused
+	}()
+	if err != nil {
+		r.Outcome, r.Err = errOutcome(ctx, reqCtx, err), short(err.Error())
+		return r
+	}
+	defer func() { _ = resp.Body.Close() }()
+	r.TTFBMs = ms(time.Since(r.sentAt))
+	r.Status = resp.StatusCode
+	r.RequestID = resp.Header.Get("X-Request-Id")
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		r.Code = errorCode(b)
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			r.Outcome = outcomeLimited
+		case resp.StatusCode >= 500:
+			r.Outcome = outcome5xx
+		default:
+			r.Outcome = outcomeHTTPOther
+		}
+		return r
+	}
+	done, streamErr, code, readErr := readStream(resp.Body, func() {
+		if r.TTFTMs < 0 {
+			r.TTFTMs = ms(time.Since(r.sentAt))
+		}
+	})
+	r.Done = done
+	r.Code = code
+	switch {
+	case readErr != nil && reqCtx.Err() != nil:
+		r.Outcome, r.Err = errOutcome(ctx, reqCtx, readErr), short(readErr.Error())
+	case done && streamErr == "" && readErr == nil:
+		r.Outcome = outcomeCompleted
+	default:
+		r.Outcome = outcomeStreamCut
+		r.Err = short(strings.TrimSpace(streamErr + " " + errText(readErr)))
+	}
+	return r
+}
+
+// readStream reads an SSE body to its end, calling first on the first frame that carries content.
+// It reports whether data: [DONE] arrived, the in-band error text and code if any, and the read error.
+func readStream(body io.Reader, first func()) (done bool, streamErr, code string, err error) {
+	br := bufio.NewReaderSize(body, 16*1024)
+	for {
+		line, rerr := br.ReadBytes('\n')
+		if bytes.HasPrefix(line, []byte("data:")) {
+			payload := bytes.TrimSpace(line[len("data:"):])
+			if string(payload) == "[DONE]" {
+				done = true
+			} else {
+				var ev struct {
+					Error *struct {
+						Code    any    `json:"code"`
+						Message string `json:"message"`
+					} `json:"error"`
+					Choices []struct {
+						Delta struct {
+							Content string `json:"content"`
+						} `json:"delta"`
+					} `json:"choices"`
+				}
+				if json.Unmarshal(payload, &ev) == nil {
+					if ev.Error != nil {
+						streamErr = ev.Error.Message
+						code = fmt.Sprint(ev.Error.Code)
+					}
+					if len(ev.Choices) > 0 && ev.Choices[0].Delta.Content != "" {
+						first()
+					}
+				}
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				return done, streamErr, code, nil
+			}
+			return done, streamErr, code, rerr
+		}
+	}
+}
+
+// errorCode is the gateway's {"error":{"code":...}} code, empty when the body is not that shape.
+func errorCode(b []byte) string {
+	var e struct {
+		Error struct {
+			Code any `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(b, &e) != nil || e.Error.Code == nil {
+		return ""
+	}
+	return fmt.Sprint(e.Error.Code)
+}
+
+// errOutcome tells a request the loadgen abandoned from one whose own deadline passed and from a transport failure.
+func errOutcome(run, req context.Context, err error) string {
+	switch {
+	case run.Err() != nil:
+		return outcomeCancelled
+	case req.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+		return outcomeTimeout
+	}
+	return outcomeTransport
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func short(s string) string {
+	if len(s) > 200 {
+		return s[:200]
+	}
+	return s
+}
+
+func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+func unixMs(t time.Time) float64 { return float64(t.UnixMicro()) / 1000 }
