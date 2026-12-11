@@ -29,7 +29,9 @@ import org.springframework.context.annotation.Primary
 /**
  * The control API's UsageService as billing sees it, served in-process from rows a test sets.
  * It answers as the real one does: rows of [from, to) ordered by (ended_at, entry_id), totals over the same rows.
- * Faults are injected per call: an error after N rows, a stall after N rows, and a skew of the reported totals.
+ * A stream given `after` sends only the rows after that position in the same order, as the real one does.
+ * Faults are injected per call: an error after N rows, a stall after N rows, a skew of the reported totals, and a
+ * completeness mark that has not reached the window's end.
  */
 class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     private val rows = ConcurrentHashMap<String, List<UsageRecord>>()
@@ -39,6 +41,9 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     @Volatile var stallAfter: Int? = null
 
     @Volatile var inputTokensSkew: Long = 0
+
+    /** What GetTenantUsage reports as ingested_through; null leaves it unset, as a control API that cannot say would. */
+    @Volatile var ingestedThrough: Instant? = CAUGHT_UP
 
     val streamsOpened = AtomicInteger()
     val rowsSent = AtomicInteger()
@@ -51,6 +56,7 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
         failAfter = null
         stallAfter = null
         inputTokensSkew = 0
+        ingestedThrough = CAUGHT_UP
         streamsOpened.set(0)
         rowsSent.set(0)
     }
@@ -66,7 +72,13 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     override fun streamUsageRecords(request: StreamUsageRecordsRequest, out: StreamObserver<UsageRecord>) {
         streamsOpened.incrementAndGet()
         val call = out as ServerCallStreamObserver<UsageRecord>
-        for ((i, r) in inWindow(request.tenantId, request.window.from, request.window.to).withIndex()) {
+        var rows = inWindow(request.tenantId, request.window.from, request.window.to)
+        if (request.hasAfter()) {
+            val at = request.after.endedAt.instant()
+            val id = request.after.entryId
+            rows = rows.filter { it.endedAt.instant().isAfter(at) || it.endedAt.instant() == at && it.entryId > id }
+        }
+        for ((i, r) in rows.withIndex()) {
             if (failAfter == i) {
                 out.onError(Status.UNAVAILABLE.withDescription("injected failure after $i rows").asRuntimeException())
                 return
@@ -94,6 +106,7 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
                 .setRequests(rs.size.toLong())
                 .setInputTokens(rs.sumOf { it.inputTokens } + inputTokensSkew)
                 .setOutputTokens(rs.sumOf { it.outputTokens })
+                .apply { this@FakeControlApi.ingestedThrough?.let { setIngestedThrough(ts(it)) } }
                 .build(),
         )
         out.onCompleted()
@@ -102,6 +115,9 @@ class FakeControlApi : UsageServiceGrpc.UsageServiceImplBase() {
     companion object {
         const val USER = "billing"
         const val PASSWORD = "billing-pw"
+
+        /** Far past any test window, so a test that is not about completeness always finds the ledger complete. */
+        val CAUGHT_UP: Instant = Instant.parse("9999-01-01T00:00:00Z")
 
         fun Timestamp.instant(): Instant = Instant.ofEpochSecond(seconds, nanos.toLong())
 

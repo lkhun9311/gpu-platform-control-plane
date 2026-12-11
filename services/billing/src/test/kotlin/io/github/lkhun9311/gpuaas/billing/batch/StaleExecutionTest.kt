@@ -67,4 +67,60 @@ class StaleExecutionTest : PostgresTest() {
         assertThat(store.entryIds(InvoiceKey("stale", from, to))).isEqualTo(rs.map { it.entryId }.sorted())
         assertThat(store.find(params.key)!!.final).isTrue()
     }
+
+    /**
+     * A runner that died after the invoice's finalization committed, but before Batch recorded COMPLETED, leaves a
+     * final invoice under a STARTED execution.
+     * Once released, the restart finds the invoice final at the same price version and ends COMPLETED, reading no row
+     * and touching no line, rather than failing on the final invoice for ever.
+     */
+    @Test
+    fun `a runner that died after finalizing leaves a job that completes on its restart without touching the invoice`() {
+        seedPrices()
+        fake.reset()
+        val (from, to) = day(17)
+        fake.set("died-final", rows(from, 120))
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val params = RateParams(InvoiceKey("died-final", from, to), 1)
+        val done = rateLauncher.launch(params)
+        assertThat(done.status).isEqualTo(BatchStatus.COMPLETED)
+        val before = store.find(params.key)!!
+        val lines = store.entryIds(params.key)
+        jdbc.sql("UPDATE batch_job_execution SET status = 'STARTED', exit_code = 'UNKNOWN', end_time = NULL, create_time = ? WHERE job_execution_id = ?")
+            .params(LocalDateTime.now().minusHours(2), done.id).update()
+        jdbc.sql("UPDATE batch_step_execution SET status = 'STARTED', exit_code = 'EXECUTING', end_time = NULL WHERE job_execution_id = ? AND step_name = 'reconcileInvoice'")
+            .param(done.id).update()
+        fake.reset()
+
+        val e = rateLauncher.launch(params)
+
+        assertThat(e.status).isEqualTo(BatchStatus.COMPLETED)
+        assertThat(e.stepExecutions.map { it.stepName }).containsExactly("openInvoice")
+        assertThat(fake.streamsOpened.get()).isZero()
+        assertThat(store.find(params.key)).isEqualTo(before)
+        assertThat(store.entryIds(params.key)).isEqualTo(lines)
+        val released = jdbc.sql("SELECT status FROM batch_job_execution WHERE job_execution_id = ?").param(done.id).query(String::class.java).single()
+        assertThat(released).isEqualTo("FAILED")
+    }
+
+    /** A final invoice at another price version is still refused, not taken as done. */
+    @Test
+    fun `a final invoice at another price version is refused rather than taken as done`() {
+        seedPrices()
+        fake.reset()
+        val (from, to) = day(18)
+        fake.set("other-version", rows(from, 10))
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        assertThat(rateLauncher.launch(RateParams(InvoiceKey("other-version", from, to), 1)).status).isEqualTo(BatchStatus.COMPLETED)
+        if (jdbc.sql("SELECT count(*) FROM token_price_versions WHERE version = 2").query(Long::class.java).single() == 0L) {
+            jdbc.sql("INSERT INTO token_price_versions (version, description) VALUES (2, 'second test prices')").update()
+            jdbc.sql("INSERT INTO token_prices VALUES (2, ?, 1, 1)").param(QWEN).update()
+        }
+
+        val e = rateLauncher.launch(RateParams(InvoiceKey("other-version", from, to), 2))
+
+        assertThat(e.status).isEqualTo(BatchStatus.FAILED)
+        assertThat(e.stepExecutions.map { it.stepName }).containsExactly("openInvoice")
+        assertThat(e.stepExecutions.single().failureExceptions.single()).isInstanceOf(InvoiceNotOpenException::class.java)
+    }
 }

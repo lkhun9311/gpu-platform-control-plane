@@ -97,13 +97,16 @@ CREATE TABLE invoice_lines (
 );
 
 -- Every reconciliation attempt, matched or not, with both sides' totals, so a MISMATCH can be read back later.
+-- INCOMPLETE is an attempt that did not compare at all, because the control API could not vouch that its ledger held
+-- the whole window; its reason says what the control API reported.
 CREATE TABLE invoice_reconciliations (
     id                    BIGSERIAL PRIMARY KEY,
     tenant_id             TEXT NOT NULL,
     window_from           TIMESTAMPTZ NOT NULL,
     window_to             TIMESTAMPTZ NOT NULL,
     checked_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
-    outcome               TEXT NOT NULL CHECK (outcome IN ('RECONCILED', 'MISMATCH')),
+    outcome               TEXT NOT NULL CHECK (outcome IN ('RECONCILED', 'MISMATCH', 'INCOMPLETE')),
+    reason                TEXT CHECK ((outcome = 'INCOMPLETE') = (reason IS NOT NULL)),
     billed_requests       BIGINT NOT NULL,
     billed_input_tokens   BIGINT NOT NULL,
     billed_output_tokens  BIGINT NOT NULL,
@@ -150,19 +153,24 @@ CREATE TRIGGER invoices_final_is_final BEFORE UPDATE OR DELETE ON invoices
     FOR EACH ROW EXECUTE FUNCTION refuse_final_invoice_change();
 
 -- Nor are the lines of one.
+-- An UPDATE is checked against both the invoice the line leaves and the one it joins, and a line may not change
+-- invoices at all: checking only the new parent would let a line be moved out of a final invoice into an open one.
 CREATE FUNCTION refuse_line_of_final_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     r invoice_lines%ROWTYPE;
 BEGIN
-    IF TG_OP = 'DELETE' THEN
-        r := OLD;
-    ELSE
-        r := NEW;
+    IF TG_OP = 'UPDATE' AND (NEW.tenant_id, NEW.window_from, NEW.window_to)
+            IS DISTINCT FROM (OLD.tenant_id, OLD.window_from, OLD.window_to) THEN
+        RAISE EXCEPTION 'a line of invoice %/%/% cannot move to another invoice', OLD.tenant_id, OLD.window_from,
+            OLD.window_to;
     END IF;
-    IF EXISTS (SELECT 1 FROM invoices i WHERE i.tenant_id = r.tenant_id AND i.window_from = r.window_from
-            AND i.window_to = r.window_to AND i.final) THEN
-        RAISE EXCEPTION 'invoice %/%/% is final; its lines cannot change', r.tenant_id, r.window_from, r.window_to;
-    END IF;
+    FOREACH r IN ARRAY CASE TG_OP WHEN 'INSERT' THEN ARRAY[NEW] WHEN 'DELETE' THEN ARRAY[OLD] ELSE ARRAY[OLD, NEW] END
+    LOOP
+        IF EXISTS (SELECT 1 FROM invoices i WHERE i.tenant_id = r.tenant_id AND i.window_from = r.window_from
+                AND i.window_to = r.window_to AND i.final) THEN
+            RAISE EXCEPTION 'invoice %/%/% is final; its lines cannot change', r.tenant_id, r.window_from, r.window_to;
+        END IF;
+    END LOOP;
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;

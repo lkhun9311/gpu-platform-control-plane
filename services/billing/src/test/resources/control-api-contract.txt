@@ -1,6 +1,7 @@
 # The control API's gRPC contract as billing was written against it (services/control-api/src/main/proto/gpuaas/controlapi/v1/control_api.proto).
 # ProtoContractTest requires every line below to still hold; new lines in the .proto are additions and pass.
 # Edit this file only for a deliberate, coordinated breaking change, and change billing in the same commit.
+# A field billing starts to read is added here when billing starts to read it, so its removal fails from then on.
 field ResolveKeyRequest.secret = 1 string
 field ResolvedKey.key_id = 1 string
 field ResolvedKey.tenant_id = 2 string
@@ -18,8 +19,12 @@ field TenantUsage.requests = 4 int64
 field TenantUsage.input_tokens = 5 int64
 field TenantUsage.output_tokens = 6 int64
 field TenantUsage.cost_usd = 7 optional string
+field TenantUsage.ingested_through = 8 google.protobuf.Timestamp
 field StreamUsageRecordsRequest.tenant_id = 1 string
 field StreamUsageRecordsRequest.window = 2 gpuaas.controlapi.v1.Window
+field StreamUsageRecordsRequest.after = 3 gpuaas.controlapi.v1.StreamPosition
+field StreamPosition.ended_at = 1 google.protobuf.Timestamp
+field StreamPosition.entry_id = 2 string
 field UsageRecord.entry_id = 1 string
 field UsageRecord.source = 2 string
 field UsageRecord.request_id = 3 string

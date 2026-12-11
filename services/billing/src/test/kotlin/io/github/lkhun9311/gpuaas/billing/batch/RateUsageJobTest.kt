@@ -1,6 +1,7 @@
 package io.github.lkhun9311.gpuaas.billing.batch
 
 import io.github.lkhun9311.gpuaas.billing.PostgresTest
+import io.github.lkhun9311.gpuaas.billing.batch.FakeControlApi.Companion.instant
 import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
 import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
@@ -123,16 +124,19 @@ class RateUsageJobTest : PostgresTest() {
         assertThat(step(first, "rateUsage").status).isEqualTo(BatchStatus.FAILED)
         assertThat(store.entryIds(key)).hasSize(100)
         val ctx = step(first, "rateUsage").executionContext
-        assertThat(ctx.getString(UsageRowReader.CURSOR_IDS).split("\n")).containsExactly("e-00095", "e-00096", "e-00097", "e-00098", "e-00099")
+        assertThat(ctx.getString(UsageRowReader.CURSOR_AT)).isEqualTo(rs[99].endedAt.instant().toString())
+        assertThat(ctx.getString(UsageRowReader.CURSOR_ENTRY)).isEqualTo("e-00099")
 
         fake.reset()
         val second = run(key)
 
         assertThat(second.status).isEqualTo(BatchStatus.COMPLETED)
         val rated = step(second, "rateUsage")
-        // The restart read the whole stream again and passed on only the 150 rows the first attempt had not committed;
-        // the write count is the reader's work, not the upsert's, so a cursor that skipped too few would show here.
-        assertThat(fake.rowsSent.get()).isEqualTo(250)
+        // The restart asked the server for the rows after its cursor, so the server sent only the 150 the first attempt
+        // had not committed; the write count is the reader's work, not the upsert's, so a cursor that sent too many
+        // would show here too.
+        assertThat(fake.streamsOpened.get()).isEqualTo(1)
+        assertThat(fake.rowsSent.get()).isEqualTo(150)
         assertThat(rated.readCount).isEqualTo(150)
         assertThat(rated.writeCount).isEqualTo(150)
         assertThat(store.entryIds(key)).isEqualTo(rs.map { it.entryId }.sorted())
@@ -223,6 +227,70 @@ class RateUsageJobTest : PostgresTest() {
         val second = run(key)
         assertThat(second.status).isEqualTo(BatchStatus.COMPLETED)
         assertThat(store.entryIds(key)).isEqualTo(rs.map { it.entryId }.sorted())
+    }
+
+    /**
+     * Matching totals are not enough when both sides read the same incomplete ledger: until the control API vouches
+     * for the whole window, the invoice stays OPEN with the reason recorded, and the job ends FAILED, which a later
+     * launch with the same parameters restarts.
+     */
+    @Test
+    fun `an invoice is not finalized until the control API's ledger is complete through the window's end`() {
+        val (key, rs) = scenario("incomplete", 7)
+
+        fake.ingestedThrough = key.to.minusSeconds(3600)
+        val behind = run(key)
+        fake.ingestedThrough = null
+        val unknown = run(key)
+
+        for (e in listOf(behind, unknown)) {
+            assertThat(e.status).isEqualTo(BatchStatus.FAILED)
+            assertThat(step(e, "reconcileInvoice").failureExceptions.single()).isInstanceOf(LedgerIncompleteException::class.java)
+        }
+        val open = store.find(key)!!
+        assertThat(open.status).isEqualTo(ReconcileStatus.OPEN)
+        assertThat(open.final).isFalse()
+        assertThat(open.totalUsd).isNull()
+        val recorded = jdbc.sql("SELECT outcome, reason FROM invoice_reconciliations WHERE tenant_id = 'incomplete' ORDER BY id")
+            .query { r, _ -> r.getString(1) to r.getString(2) }.list()
+        assertThat(recorded.map { it.first }).containsExactly("INCOMPLETE", "INCOMPLETE")
+        assertThat(recorded[0].second).contains("complete only through")
+        assertThat(recorded[1].second).contains("no ingested-through time")
+
+        // Caught up exactly to the window's end is enough, because the window is [from, to).
+        fake.ingestedThrough = key.to
+        assertThat(run(key).status).isEqualTo(BatchStatus.COMPLETED)
+        val done = store.find(key)!!
+        assertThat(done.final).isTrue()
+        assertThat(store.entryIds(key)).isEqualTo(rs.map { it.entryId }.sorted())
+    }
+
+    /**
+     * A line cannot leave its invoice: not out of a final one into an open one, which a check of the new parent alone
+     * would allow, and not between two open ones either.
+     */
+    @Test
+    fun `a line cannot be moved out of a final invoice or between invoices`() {
+        val (final, rs) = scenario("moving", 8)
+        assertThat(run(final).status).isEqualTo(BatchStatus.COMPLETED)
+        val (from, to) = day(9)
+        val open = InvoiceKey("moving", from, to)
+        store.open(open, 1)
+        val (from2, to2) = day(10)
+        val open2 = InvoiceKey("moving", from2, to2)
+        store.open(open2, 1)
+        val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
+        store.upsertLines(open, listOf(rater.rate(MeteredRow("m-0", QWEN, 10, 20, from.plusSeconds(1), "completed"))))
+
+        fun move(entry: String, src: InvoiceKey, dst: InvoiceKey, endedAt: Instant) = jdbc.sql(
+            "UPDATE invoice_lines SET window_from = ?, window_to = ?, ended_at = ? WHERE tenant_id = 'moving' AND window_from = ? AND entry_id = ?",
+        ).params(dst.from.atOffset(ZoneOffset.UTC), dst.to.atOffset(ZoneOffset.UTC), dst.from.plusSeconds(1).atOffset(ZoneOffset.UTC),
+            src.from.atOffset(ZoneOffset.UTC), entry).update()
+
+        assertThatThrownBy { move(rs[0].entryId, final, open, from) }.hasMessageContaining("cannot move")
+        assertThatThrownBy { move("m-0", open, open2, from2) }.hasMessageContaining("cannot move")
+        assertThat(store.entryIds(final)).hasSize(250)
+        assertThat(store.entryIds(open)).containsExactly("m-0")
     }
 
     @Test

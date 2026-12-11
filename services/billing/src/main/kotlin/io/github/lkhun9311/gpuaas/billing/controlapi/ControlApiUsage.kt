@@ -6,6 +6,7 @@ import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.GetTenantUsageRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamPosition
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamUsageRecordsRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpc
@@ -34,6 +35,16 @@ class ControlApiChannelConfig {
     fun controlApiChannel(props: BillingProperties): ManagedChannel =
         ManagedChannelBuilder.forTarget(props.controlApi.target).usePlaintext().build()
 }
+
+/** A row's place in the stream's order, as the control API's StreamPosition carries it. */
+data class RowPosition(val endedAt: Instant, val entryId: String)
+
+/**
+ * The ledger's totals for a window and the control API's completeness mark.
+ *
+ * @param ingestedThrough rows that ended before this are all in the ledger; null when the control API cannot say
+ */
+data class MeteredTotals(val totals: UsageTotals, val ingestedThrough: Instant?)
 
 /** An open StreamUsageRecords call; closing it cancels the call, so an abandoned read stops the server's paging. */
 class RowStream internal constructor(private val context: Context.CancellableContext, private val rows: Iterator<UsageRecord>) :
@@ -64,27 +75,39 @@ class ControlApiUsage(channel: ManagedChannel, private val props: BillingPropert
         ),
     )
 
-    /** The ledger's own totals for the window, the figure an invoice must reconcile to. */
-    fun totals(key: InvoiceKey): UsageTotals {
+    /**
+     * The ledger's own totals for the window, the figure an invoice must reconcile to, with how far the ledger is
+     * complete.
+     */
+    fun totals(key: InvoiceKey): MeteredTotals {
         val u = UsageServiceGrpc.newBlockingStub(authed)
             .withDeadlineAfter(props.controlApi.callDeadline.toMillis(), TimeUnit.MILLISECONDS)
             .getTenantUsage(GetTenantUsageRequest.newBuilder().setTenantId(key.tenant).setWindow(window(key)).build())
         check(u.tenantId == key.tenant) { "asked for ${key.tenant}, answered for ${u.tenantId}" }
         // The control API defaults an unset bound; both are set here, so a differing echo means another window was read.
         check(u.from.toInstant() == key.from && u.to.toInstant() == key.to) { "the control API totalled another window than $key" }
-        return UsageTotals(u.requests, u.inputTokens, u.outputTokens)
+        return MeteredTotals(
+            UsageTotals(u.requests, u.inputTokens, u.outputTokens),
+            if (u.hasIngestedThrough()) u.ingestedThrough.toInstant() else null,
+        )
     }
 
     /**
      * Opens the window's rows, in the server's (ended_at, entry_id) order.
      * The deadline covers the whole stream, so a stalled server fails the read instead of holding the step forever.
+     *
+     * @param after the last row already kept, so the server sends only the rows after it; null for the whole window
      */
-    fun open(key: InvoiceKey): RowStream {
+    fun open(key: InvoiceKey, after: RowPosition? = null): RowStream {
+        val request = StreamUsageRecordsRequest.newBuilder().setTenantId(key.tenant).setWindow(window(key))
+        after?.let {
+            request.setAfter(StreamPosition.newBuilder().setEndedAt(it.endedAt.toTimestamp()).setEntryId(it.entryId))
+        }
         val ctx = Context.current().withCancellation()
         val rows = ctx.call {
             UsageServiceGrpc.newBlockingStub(authed)
                 .withDeadlineAfter(props.controlApi.streamDeadline.toMillis(), TimeUnit.MILLISECONDS)
-                .streamUsageRecords(StreamUsageRecordsRequest.newBuilder().setTenantId(key.tenant).setWindow(window(key)).build())
+                .streamUsageRecords(request.build())
         }
         return RowStream(ctx, rows)
     }

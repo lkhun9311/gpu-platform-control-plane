@@ -17,6 +17,7 @@ import io.github.lkhun9311.gpuaas.billing.rating.reconcile
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import org.springframework.batch.core.ExitStatus
 import org.springframework.batch.core.Job
 import org.springframework.batch.core.JobParameters
 import org.springframework.batch.core.JobParametersBuilder
@@ -75,14 +76,20 @@ class InvoiceNotOpenException(message: String) : RuntimeException(message)
 
 class NoFxRateException(message: String) : RuntimeException(message)
 
+/** The control API could not vouch that its ledger held the whole window, so the invoice stays open. */
+class LedgerIncompleteException(message: String) : RuntimeException(message)
+
 /**
  * rateUsageJob: open the invoice, rate the window's rows into lines, reconcile the lines with the ledger's totals.
  *
  * What a run with the same parameters does, which the JobRepository in billing's database decides:
  * - after COMPLETED, the launch is refused (JobInstanceAlreadyCompleteException) and nothing is read or written;
  * - after FAILED in the rate step, it restarts that step from the cursor of its last committed chunk;
- * - after FAILED in the reconcile step (a MISMATCH, or no exchange rate), it re-rates the whole window, because a late row
- *   is the likeliest cause of a mismatch and only a fresh read can add it; the upsert makes the re-rating write each line once.
+ * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, or no exchange rate), it re-rates the whole
+ *   window, because a late row is the likeliest cause and only a fresh read can add it; the upsert makes the re-rating
+ *   write each line once;
+ * - after a runner died between finalizing the invoice and recording COMPLETED, the released execution's restart finds
+ *   the invoice final at the same price version and ends COMPLETED without touching it.
  */
 @Configuration
 class RateUsageJobConfig(
@@ -114,13 +121,17 @@ class RateUsageJobConfig(
         JobBuilder(JOB, jobs)
             .validator(rateParamsValidator)
             .start(openInvoice)
-            .next(rateUsage)
+            .on(ALREADY_FINAL).end()
+            // Named, because the catch-all below would otherwise carry a refused invoice on into rating.
+            .from(openInvoice).on(ExitStatus.FAILED.exitCode).fail()
+            .from(openInvoice).on("*").to(rateUsage)
             .next(reconcileInvoice)
+            .end()
             .build()
 
     @Bean
     fun openInvoice(store: InvoiceStore, prices: TokenPriceSource): Step = StepBuilder("openInvoice", jobs)
-        .tasklet({ _, chunk ->
+        .tasklet({ contribution, chunk ->
             val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
             // Refused here, before any row is read, rather than discovered at the first unpriced row.
             check(prices.prices(p.priceVersion).isNotEmpty()) { "price table version ${p.priceVersion} lists no model" }
@@ -129,7 +140,9 @@ class RateUsageJobConfig(
                 throw InvoiceNotOpenException("invoice ${p.key} is rated with price version ${inv.priceVersion}, not ${p.priceVersion}")
             }
             if (inv.final) {
-                throw InvoiceNotOpenException("invoice ${p.key} is final")
+                // Final at this price version means an earlier attempt finished the work and died before Batch recorded
+                // it; the job ends COMPLETED and the invoice, which the database would refuse to change anyway, is left.
+                contribution.exitStatus = ExitStatus(ALREADY_FINAL)
             }
             RepeatStatus.FINISHED
         }, tx)
@@ -176,7 +189,21 @@ class RateUsageJobConfig(
         .tasklet({ _, chunk ->
             val key = RateParams.of(chunk.stepContext.stepExecution.jobParameters).key
             val billed = store.billedTotals(key)
-            val metered = usage.totals(key)
+            val answer = usage.totals(key)
+            val metered = answer.totals
+            val incomplete = when (val through = answer.ingestedThrough) {
+                null -> "the control API reports no ingested-through time, so its ledger may lack rows of any age"
+                else -> if (through.isBefore(key.to)) "the control API's ledger is complete only through $through, before the window's end ${key.to}" else null
+            }
+            if (incomplete != null) {
+                // Recorded on its own, as a MISMATCH is, and the invoice stays OPEN: the job fails without a terminal
+                // state, so a later launch with the same parameters re-rates the window once the ledger has caught up.
+                TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.recordIncomplete(key, billed, metered, incomplete)
+                    store.setStatus(key, ReconcileStatus.OPEN)
+                }
+                throw LedgerIncompleteException("invoice $key left open: $incomplete")
+            }
             val outcome = reconcile(billed, metered)
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a
             // MISMATCH must survive it.
@@ -201,6 +228,7 @@ class RateUsageJobConfig(
 
     companion object {
         const val JOB = "rateUsageJob"
+        const val ALREADY_FINAL = "ALREADY_FINAL"
         val MAX_WINDOW: Duration = Duration.ofDays(31)
     }
 }

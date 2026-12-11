@@ -170,6 +170,22 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         ).update()
     }
 
+    /**
+     * Records an attempt that did not compare, because the ledger could not be shown to hold the whole window.
+     * Both sides' totals are kept beside the reason, so a later reader sees what the comparison would have found.
+     */
+    fun recordIncomplete(key: InvoiceKey, billed: UsageTotals, metered: UsageTotals, reason: String) {
+        jdbc.sql(
+            """
+            INSERT INTO invoice_reconciliations (tenant_id, window_from, window_to, outcome, reason, billed_requests,
+                billed_input_tokens, billed_output_tokens, metered_requests, metered_input_tokens, metered_output_tokens)
+            VALUES (?, ?, ?, 'INCOMPLETE', ?, ?, ?, ?, ?, ?, ?)""",
+        ).params(
+            key.tenant, utc(key.from), utc(key.to), reason, billed.requests, billed.inputTokens, billed.outputTokens,
+            metered.requests, metered.inputTokens, metered.outputTokens,
+        ).update()
+    }
+
     fun setStatus(key: InvoiceKey, status: ReconcileStatus) {
         jdbc.sql("UPDATE invoices SET status = ? WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
             .params(status.name, key.tenant, utc(key.from), utc(key.to)).update()
