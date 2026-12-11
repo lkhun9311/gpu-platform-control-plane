@@ -1,6 +1,9 @@
 package io.github.lkhun9311.gpuaas.controlapi.key;
 
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.IssueKeyUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ListKeysUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.RevokeKeyUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
 import java.sql.Array;
@@ -19,7 +22,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class ApiKeyService {
+/**
+ * The key use cases, behind the ports both front ends call.
+ * The SQL stays here, beside the rules it enforces, because there is one store and the tests run it for real.
+ */
+public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKeysUseCase {
 
     /**
      * The scopes a key may carry.
@@ -27,25 +34,6 @@ public class ApiKeyService {
      * gateway accepts without a change to the snapshot query as well.
      */
     public static final Set<String> SCOPES = Set.of("inference");
-
-    /** A key as listings show it; the secret is never in it. */
-    public record ApiKey(
-            UUID id,
-            String tenantId,
-            String keyPrefix,
-            List<String> scopes,
-            int version,
-            String status,
-            OffsetDateTime createdAt,
-            String createdBy,
-            OffsetDateTime revokedAt,
-            String revokedBy) {}
-
-    /** The answer to an issue: the only time the secret leaves this service. */
-    public record IssuedKey(ApiKey key, String secret, long snapshotVersion) {}
-
-    /** The answer to a revoke, with the key-set version the gateway must reach for the revoke to be in force. */
-    public record RevokedKey(ApiKey key, long snapshotVersion) {}
 
     private static final RowMapper<ApiKey> ROW = (rs, i) -> new ApiKey(
             rs.getObject("id", UUID.class),
@@ -72,6 +60,7 @@ public class ApiKeyService {
         this.audit = audit;
     }
 
+    @Override
     @Transactional
     public IssuedKey issue(Caller actor, String tenant, List<String> requested) {
         tenants.require(tenant);
@@ -103,6 +92,7 @@ public class ApiKeyService {
      * Revoking a key that is already revoked answers its current state without a second audit entry, so a client
      * retrying a revoke whose answer it lost is not told it failed.
      */
+    @Override
     @Transactional
     public RevokedKey revoke(Caller actor, String tenant, UUID id) {
         int changed = jdbc.sql("""
@@ -119,6 +109,7 @@ public class ApiKeyService {
         return new RevokedKey(require(tenant, id), version);
     }
 
+    @Override
     public List<ApiKey> list(String tenant) {
         tenants.require(tenant);
         return jdbc.sql("SELECT " + COLUMNS + " FROM api_keys WHERE tenant_id = ? ORDER BY created_at, id")
