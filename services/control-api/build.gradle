@@ -41,6 +41,8 @@ dependencies {
     testImplementation 'org.testcontainers:postgresql'
     testImplementation 'io.fabric8:kubernetes-server-mock:7.3.1'
     testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
+    // ArchitectureTest freezes the hexagonal migration's remaining violations; see its class comment.
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.4.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

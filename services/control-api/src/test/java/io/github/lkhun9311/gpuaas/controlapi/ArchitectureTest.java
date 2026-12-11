@@ -1,0 +1,92 @@
+package io.github.lkhun9311.gpuaas.controlapi;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.library.freeze.FreezingArchRule;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The target layering of the hexagonal migration, for every feature at once.
+ *
+ * <p>Each rule is frozen: the violations recorded in {@code src/test/resources/archunit_store} pass, any other fails,
+ * and a fixed one drops out of the store on the next run.
+ * The store's size is the migration's progress measure (docs/superpowers/specs/2026-12-11-control-api-grpc-design.md).
+ *
+ * <p>Mutation that turns this red: import {@code org.springframework.http.HttpStatus} into {@code UsageWindow}.
+ */
+class ArchitectureTest {
+
+    private static final String ROOT = "io.github.lkhun9311.gpuaas.controlapi";
+
+    /** A feature's own package and its ports: what must not know how it is reached or stored. */
+    private static final String[] CORE = {
+        ROOT + ".[key|usage|tenant|audit]", ROOT + ".[key|usage|tenant|audit].port", ROOT + ".error"
+    };
+
+    private static JavaClasses classes;
+
+    @BeforeAll
+    static void load() {
+        classes = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPackages(ROOT);
+    }
+
+    @Test
+    void coreDependsOnNoTransportOrJdbcType() {
+        check(noClasses().that().resideInAnyPackage(CORE)
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "org.springframework.web..", "org.springframework.http..", "jakarta.servlet..",
+                        "io.grpc..", "com.google.protobuf..",
+                        "org.springframework.jdbc..", "java.sql..",
+                        ROOT + ".web..", ROOT + ".grpc..", ROOT + ".*.web..", ROOT + ".*.grpc..")
+                .as("core (a feature's package and its port) depends on no web, gRPC or JDBC type and no adapter"));
+    }
+
+    @Test
+    void restControllersLiveInAWebPackage() {
+        check(classes().that().areAnnotatedWith(RestController.class)
+                .should().resideInAPackage(ROOT + ".*.web")
+                .as("a REST controller lives in its feature's web package"));
+    }
+
+    @Test
+    void grpcServicesLiveInAGrpcPackage() {
+        check(classes().that().areAssignableTo("io.grpc.BindableService").and().areNotInterfaces()
+                .and().resideOutsideOfPackage("io.grpc..")
+                .should().resideInAPackage(ROOT + ".*.grpc")
+                .allowEmptyShould(true)
+                .as("a gRPC service lives in its feature's grpc package"));
+    }
+
+    @Test
+    void portsDependOnlyOnCore() {
+        check(classes().that().resideInAPackage(ROOT + ".*.port")
+                .should().onlyDependOnClassesThat().resideInAnyPackage(
+                        "java..", ROOT + ".[key|usage|tenant|audit]", ROOT + ".*.port", ROOT + ".error",
+                        ROOT + ".security", ROOT + ".config")
+                .as("a port depends only on core types"));
+    }
+
+    @Test
+    void theTwoInboundAdaptersDoNotKnowEachOther() {
+        check(noClasses().that().resideInAPackage(ROOT + ".*.web")
+                .should().dependOnClassesThat().resideInAnyPackage(ROOT + ".*.grpc", ROOT + ".grpc")
+                .as("a REST adapter does not depend on a gRPC adapter"));
+        check(noClasses().that().resideInAnyPackage(ROOT + ".*.grpc", ROOT + ".grpc")
+                .should().dependOnClassesThat().resideInAPackage(ROOT + ".*.web")
+                .allowEmptyShould(true)
+                .as("a gRPC adapter does not depend on a REST adapter"));
+    }
+
+    private static void check(ArchRule rule) {
+        FreezingArchRule.freeze(rule).check(classes);
+    }
+}

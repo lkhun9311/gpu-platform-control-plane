@@ -90,15 +90,29 @@ The gateway never calls this API, so the link runs one way only.
 `hack/control-api-tracing-kind-20261207T073825Z/` holds both traces, their trees and the image digests.
 That run is kind with no GPU and no inference backend, so its durations say nothing about EKS.
 
+## Structure
+
+The key and usage features are being moved to ports and adapters in stages; the plan and the reasons it stops where it
+does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
+
+- `key/port`, `usage/port`: the use cases the front ends call, implemented by `ApiKeyService` and `UsageService`.
+- `key/web`, `usage/web`: the REST controllers, which hold routing and authorisation only.
+- Services throw domain exceptions (`error/`, and per feature) with no HTTP type; `web/ErrorHandling` maps them.
+- `ArchitectureTest` states the target layering for every feature and freezes today's violations of it in
+  `src/test/resources/archunit_store`.
+  Only those pass; a new one fails the build, and a fixed one leaves the store on the next run.
+  The store's violation count is the migration's progress measure.
+
 ## Tests
 
 ```
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-59 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+64 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden).
+`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+layering rules below).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results
