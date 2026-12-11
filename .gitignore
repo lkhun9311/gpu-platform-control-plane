@@ -38,6 +38,7 @@ docs/superpowers/*
 !/hack/chaos-fr002-serving-pod-killed.md
 # A paid session's record is evidence a reader must be able to check, so it is published with its files.
 !/hack/holdcap-conformance/runs/*/README.md
+!/hack/tenant-boundary/*/runs/*/README.md
 # A probe's registration is written before its run and is what the run is judged against.
 !/hack/mig-probe/README.md
 # How to run the end-to-end check, on kind or an existing cluster; the results page links it.
