@@ -1,0 +1,21 @@
+apiVersion: "platform.lkhun9311.github.io/v1"
+kind: "InferenceDeployment"
+metadata:
+  name: "stub-chat-canary"
+  namespace: "serving"
+  labels:
+    "model-release.platform.lkhun9311.github.io/role": "canary"
+  annotations:
+    "model-release.platform.lkhun9311.github.io/revision": "r3"
+    "model-release.platform.lkhun9311.github.io/manifest-sha256": "27a4fb9f0f9a5368269884b9f1f8d55d93ee5d9803593c81bac69505ea38a88f"
+    "model-release.platform.lkhun9311.github.io/ref": "config/model-release/models/stub-chat/r3.json"
+spec:
+  model:
+    name: "stub-chat"
+    storageUri: "stub://profile/stub-chat/r3?tokens=4&ttft-ms=2500&itl-ms=2"
+  image: "benchharness:model-release"
+  gpuCount: 0
+  replicas: 1
+  port: 8090
+  routing:
+    policy: "RoundRobin"

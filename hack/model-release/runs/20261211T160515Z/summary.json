@@ -1,0 +1,102 @@
+{
+  "mode": "rehearse",
+  "commit": "5843a583811a407aef65d60b3723838b4d7f77f8",
+  "result": "pass",
+  "scenarios": [
+    {
+      "scenario": "promote",
+      "result": "pass",
+      "verdict": "promote",
+      "driver": {
+        "action": "promote",
+        "actionReason": "verdict promote, recheck matched",
+        "expected": "promote",
+        "stableUntouched": null,
+        "guard": {
+          "actionEnd": 1797005315.412064,
+          "actionStart": 1797005248.7243247,
+          "covered": true,
+          "failedIds": [],
+          "failures": 0,
+          "otherRoutedFailures": 0,
+          "rows": 1328,
+          "stableFailures": 0,
+          "stableOkAtOrAfterEnd": 90,
+          "stableOkAtOrBeforeStart": 27,
+          "stableRows": 998,
+          "unroutedFailures": 0
+        },
+        "guardExit": "0",
+        "rollout": {
+          "argsAfter": [
+            "--model",
+            "stub-chat",
+            "--model-path",
+            "stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"
+          ],
+          "argsBefore": [
+            "--model",
+            "stub-chat",
+            "--model-path",
+            "stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"
+          ],
+          "beforeTemplateHashes": [
+            "55d46c7447"
+          ],
+          "converged": true,
+          "drainSeconds": 30,
+          "drained": true,
+          "generationAdvanced": true,
+          "generationAfter": 2,
+          "generationBefore": 1,
+          "graceSeconds": 60,
+          "newReadyTemplateHashes": [
+            "5c74479b88"
+          ],
+          "rendersCandidate": true,
+          "rolled": true,
+          "templateChanged": true
+        },
+        "recheck": "ok: recomputed verdict promote matches the record",
+        "refSources": {
+          "stable": "config/model-release/models/stub-chat/r1.json",
+          "candidate": "config/model-release/models/stub-chat/r2.json"
+        },
+        "passed": true
+      }
+    },
+    {
+      "scenario": "rollback",
+      "result": "pass",
+      "verdict": "rollback",
+      "driver": {
+        "action": "remove-canary",
+        "actionReason": "verdict rollback",
+        "expected": "rollback",
+        "stableUntouched": true,
+        "guard": {
+          "actionEnd": 1797005438.1404612,
+          "actionStart": 1797005405.3977556,
+          "covered": true,
+          "failedIds": [],
+          "failures": 0,
+          "otherRoutedFailures": 0,
+          "rows": 636,
+          "stableFailures": 0,
+          "stableOkAtOrAfterEnd": 88,
+          "stableOkAtOrBeforeStart": 3,
+          "stableRows": 632,
+          "unroutedFailures": 0
+        },
+        "guardExit": "0",
+        "rollout": null,
+        "recheck": "ok: recomputed verdict rollback matches the record",
+        "refSources": {
+          "stable": "config/model-release/models/stub-chat/r2.json",
+          "candidate": "config/model-release/models/stub-chat/r3.json"
+        },
+        "passed": true
+      }
+    }
+  ]
+}

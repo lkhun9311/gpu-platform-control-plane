@@ -1,0 +1,1 @@
+{"actionEnd": 1797003530.3579054, "actionStart": 1797003530.2324748, "covered": true, "failedIds": ["rollback-g000004", "rollback-g000006"], "failures": 2, "otherRoutedFailures": 2, "rows": 95, "stableFailures": 0, "stableOkAtOrAfterEnd": 88, "stableOkAtOrBeforeStart": 3, "stableRows": 91, "unroutedFailures": 0}

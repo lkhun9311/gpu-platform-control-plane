@@ -1,0 +1,111 @@
+{
+  "arms": {
+    "canary": {
+      "backend": "serving/stub-chat-canary",
+      "errorCodes": {},
+      "errorRate": 0.0,
+      "errors": 0,
+      "rows": 120,
+      "ttftP50Ms": 2500.973,
+      "ttftP99Ms": 2502.627,
+      "ttftSamples": 120
+    },
+    "stable": {
+      "backend": "serving/stub-chat",
+      "errorCodes": {},
+      "errorRate": 0.0,
+      "errors": 0,
+      "rows": 120,
+      "ttftP50Ms": 5.369,
+      "ttftP99Ms": 6.055,
+      "ttftSamples": 120
+    }
+  },
+  "decidedAt": 1797005402.3002448,
+  "inputs": {
+    "after": {
+      "path": "metrics-after.json",
+      "sha256": "5ad9e200abed592663814449903a261067c2a42a0920d6210ab3dea09c2e7cb9"
+    },
+    "before": {
+      "path": "metrics-before.json",
+      "sha256": "d6018841b6a3550cc8faaecc3f4349d2a7ca9b9e1f7aff3afa9627c6abc8aa5e"
+    },
+    "canaryBackend": "serving/stub-chat-canary",
+    "refs": {
+      "canary": {
+        "manifestSha256": "27a4fb9f0f9a5368269884b9f1f8d55d93ee5d9803593c81bac69505ea38a88f",
+        "name": "stub-chat",
+        "path": "config/model-release/models/stub-chat/r3.json",
+        "revision": "r3",
+        "sha256": "0d3a4af544a7d70f63bf4877edafa89b5e63a73f58cd71836c65f0a69666f6dd",
+        "storageUri": "stub://profile/stub-chat/r3?tokens=4&ttft-ms=2500&itl-ms=2"
+      },
+      "stable": {
+        "manifestSha256": "0ad2392eedecf2b6264e72f7ff7917745198a61151f45c71a95e1b03867e3795",
+        "name": "stub-chat",
+        "path": "config/model-release/models/stub-chat/r2.json",
+        "revision": "r2",
+        "sha256": "739cdfbaddaa2b87800c1cea1a4c58c19c8b938f75f9c12824d9af7942e45628",
+        "storageUri": "stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"
+      }
+    },
+    "rows": {
+      "path": "rows.jsonl",
+      "sha256": "c52d3604d21664fdf94a32af1bbdb9b37d496ffdc22adf5669834b7adffdee3f"
+    },
+    "stableBackend": "serving/stub-chat",
+    "window": {
+      "path": "window.json",
+      "sha256": "91d7aa5276fb121bebb3e3ad0501dc76ceb7cee08d56a9809836768b31162672"
+    }
+  },
+  "metrics": {
+    "after": {
+      "at": 1797005402.260236,
+      "fallbacksTotal": null,
+      "present": true,
+      "requestsTotal": 1813.0,
+      "sha256": "f44ea9110d3d4c3c86857ab7bfba0ef6d16ad8a9ea87233ddee20c4171ebc1f5",
+      "upstreamErrorsTotal": null
+    },
+    "before": {
+      "at": 1797005326.513589,
+      "fallbacksTotal": null,
+      "present": true,
+      "requestsTotal": 1573.0,
+      "sha256": "4403d75bbee57592d93b2711dbc543a08a092b98bbd8e7788dbcd38065bb9d08",
+      "upstreamErrorsTotal": null
+    },
+    "delta": {
+      "fallbacksTotal": 0.0,
+      "requestsTotal": 240.0,
+      "upstreamErrorsTotal": 0.0
+    }
+  },
+  "model": "stub-chat",
+  "reasons": [
+    {
+      "code": "canary-ttft-regression",
+      "detail": "canary p99 2502.627 ms, stable p99 6.055 ms; bound 57.6 ms relative, 1000.0 ms absolute"
+    }
+  ],
+  "rowCount": 240,
+  "schema": "model-release-record/v1",
+  "tenant": "tenant-a",
+  "thresholds": {
+    "maxErrorRate": 0.01,
+    "maxStalenessS": 300.0,
+    "minSamplesPerArm": 100,
+    "ttftRatio": 1.25,
+    "ttftSlackMs": 50.0,
+    "ttftSloMs": 1000.0
+  },
+  "verdict": "rollback",
+  "window": {
+    "concurrency": 4,
+    "end": 1797005402.1754813,
+    "requests": 240,
+    "start": 1797005326.5543525
+  }
+}

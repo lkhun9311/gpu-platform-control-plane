@@ -1,0 +1,21 @@
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata:
+  annotations:
+    model-release.platform.lkhun9311.github.io/manifest-sha256: 482d6b3692aff303a8c4ce570f271af00d697801821deb839fddba95bcc3be64
+    model-release.platform.lkhun9311.github.io/ref: config/model-release/models/stub-chat/r1.json
+    model-release.platform.lkhun9311.github.io/revision: r1
+  labels:
+    model-release.platform.lkhun9311.github.io/role: stable
+  name: stub-chat
+  namespace: serving
+spec:
+  gpuCount: 0
+  image: benchharness:model-release
+  model:
+    name: stub-chat
+    storageUri: stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2
+  port: 8090
+  replicas: 1
+  routing:
+    policy: RoundRobin

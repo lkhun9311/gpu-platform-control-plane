@@ -1,0 +1,417 @@
++ python3 -I hack/model-release/release.py verify-ref <tmp>/run/refs/promote-stable.json <tmp>/run/refs/promote-candidate.json
+ok <tmp>/run/refs/promote-stable.json: stub-chat@r1 482d6b3692aff303a8c4ce570f271af00d697801821deb839fddba95bcc3be64
+ok <tmp>/run/refs/promote-candidate.json: stub-chat@r2 0ad2392eedecf2b6264e72f7ff7917745198a61151f45c71a95e1b03867e3795
++ python3 -I hack/model-release/release.py verify-ref <tmp>/run/refs/rollback-stable.json <tmp>/run/refs/rollback-candidate.json
+ok <tmp>/run/refs/rollback-stable.json: stub-chat@r2 0ad2392eedecf2b6264e72f7ff7917745198a61151f45c71a95e1b03867e3795
+ok <tmp>/run/refs/rollback-candidate.json: stub-chat@r3 27a4fb9f0f9a5368269884b9f1f8d55d93ee5d9803593c81bac69505ea38a88f
+commit 5843a583811a407aef65d60b3723838b4d7f77f8, dirty files: 0, mode rehearse
+== build
++ make docker-build IMG=controller:model-release
+docker build -t controller:model-release .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.61kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 ...
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.4s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 DONE 1.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#5 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 77.71kB done
+#7 DONE 0.0s
+
+#8 [builder 3/7] COPY go.mod go.mod
+#8 CACHED
+
+#9 [builder 4/7] COPY go.sum go.sum
+#9 CACHED
+
+#10 [builder 2/7] WORKDIR /workspace
+#10 CACHED
+
+#11 [builder 5/7] RUN go mod download
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 DONE 0.1s
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
+#13 DONE 15.6s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/manager .
+#14 DONE 0.1s
+
+#15 exporting to image
+#15 exporting layers
+#15 exporting layers 1.6s done
+#15 exporting manifest sha256:d1578e01e18173729438dc75bf5aad232eeb235a59cc57f7f5e09163677b4281 0.0s done
+#15 exporting config sha256:f37433598708d0e1c41a220ad4d37032d82e120c76c68626d332abe69ed8bfa8 0.0s done
+#15 exporting attestation manifest sha256:5a75f2a883fcdf0f774046b16f6b4e37522b30c8c205fab811d55427ef960f38 0.1s done
+#15 exporting manifest list sha256:19d1c956f644cb3ef5be57e2d7ae01c86e2eca7fba6e01be9d3507ec6cce55b2
+#15 exporting manifest list sha256:19d1c956f644cb3ef5be57e2d7ae01c86e2eca7fba6e01be9d3507ec6cce55b2 0.0s done
+#15 naming to docker.io/library/controller:model-release done
+#15 unpacking to docker.io/library/controller:model-release
+#15 unpacking to docker.io/library/controller:model-release 0.2s done
+#15 DONE 2.0s
++ make docker-build-gateway GATEWAY_IMG=gateway:model-release
+docker build -t gateway:model-release -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#6 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#6 DONE 0.0s
+
+#7 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#7 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 13.81kB done
+#5 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 4/7] COPY go.sum go.sum
+#10 CACHED
+
+#11 [builder 5/7] RUN go mod download
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
+#13 DONE 14.5s
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:dd14ccab10f0a6f2af1db6c441460a5708e9a8ef7c2432ee80fa5dc3e33a80f9 done
+#15 exporting config sha256:c0673528d07d2496562dac04ce0ce85c07c951b2e9cf349ba3d97ffd30cb3d89 done
+#15 exporting attestation manifest sha256:58f594f66b2fab9a9fdc9de6394f3fb7e8c5379e11517654d9cd3f3dd96742ae
+#15 exporting attestation manifest sha256:58f594f66b2fab9a9fdc9de6394f3fb7e8c5379e11517654d9cd3f3dd96742ae 0.1s done
+#15 exporting manifest list sha256:e0a001aa1136538965342c50d42061ce66249ce4c805d1c36c66a6006c71f5b2 0.0s done
+#15 naming to docker.io/library/gateway:model-release
+#15 naming to docker.io/library/gateway:model-release done
+#15 unpacking to docker.io/library/gateway:model-release done
+#15 DONE 0.2s
++ make docker-build-benchharness BENCHHARNESS_IMG=benchharness:model-release
+docker build -t benchharness:model-release -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#3 DONE 0.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.1s done
+#6 DONE 0.1s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#7 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.1s done
+#7 DONE 0.1s
+
+#5 [internal] load build context
+#5 transferring context: 13.81kB done
+#5 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 4/7] COPY go.sum go.sum
+#10 CACHED
+
+#11 [builder 5/7] RUN go mod download
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#13 DONE 15.2s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 DONE 0.1s
+
+#15 exporting to image
+#15 exporting layers
+#15 exporting layers 1.4s done
+#15 exporting manifest sha256:abd9ba104cff2f7e3273b57e658d0facd834155c88b49b43c4c58078ca55c3e1 0.0s done
+#15 exporting config sha256:1bf85f2fb2cfcb6b93d67048040000b60874b16d22730507c34d710c991600fd 0.0s done
+#15 exporting attestation manifest sha256:213a3c1824106133f8071f3260c5ad8dc8867992bb388a771124f56219a966db
+#15 exporting attestation manifest sha256:213a3c1824106133f8071f3260c5ad8dc8867992bb388a771124f56219a966db 0.1s done
+#15 exporting manifest list sha256:9cd7722bc23db0d6ad90760d90a02f31c126b53d787391389ebeb80abb8e5ecd 0.0s done
+#15 naming to docker.io/library/benchharness:model-release
+#15 naming to docker.io/library/benchharness:model-release done
+#15 unpacking to docker.io/library/benchharness:model-release
+#15 unpacking to docker.io/library/benchharness:model-release 0.2s done
+#15 DONE 1.8s
+== cluster model-release-160515-2741705
++ kind create cluster --name model-release-160515-2741705 --config <tmp>/tmp.X95HjLSQz3/kind.yaml --kubeconfig <tmp>/run/kubeconfig.yKhOso --retain
+Creating cluster "model-release-160515-2741705" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-model-release-160515-2741705"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-model-release-160515-2741705 --kubeconfig <tmp>/run/kubeconfig.yKhOso
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
++ kind load docker-image controller:model-release --name model-release-160515-2741705
+Image: "controller:model-release" with ID "sha256:19d1c956f644cb3ef5be57e2d7ae01c86e2eca7fba6e01be9d3507ec6cce55b2" not yet present on node "model-release-160515-2741705-control-plane", loading...
++ kind load docker-image gateway:model-release --name model-release-160515-2741705
+Image: "gateway:model-release" with ID "sha256:e0a001aa1136538965342c50d42061ce66249ce4c805d1c36c66a6006c71f5b2" not yet present on node "model-release-160515-2741705-control-plane", loading...
++ kind load docker-image benchharness:model-release --name model-release-160515-2741705
+Image: "benchharness:model-release" with ID "sha256:9cd7722bc23db0d6ad90760d90a02f31c126b53d787391389ebeb80abb8e5ecd" not yet present on node "model-release-160515-2741705-control-plane", loading...
+== kueue, CRDs, operator, gateway
++ k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
++ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s
+deployment.apps/kueue-controller-manager condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:model-release
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
++ k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=180s
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+serviceaccount/gateway serverside-applied
+role.rbac.authorization.k8s.io/gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding serverside-applied
+service/gateway serverside-applied
+deployment.apps/gateway serverside-applied
+secret/gateway-api-keys created
+deployment.apps/gateway replaced
++ k -n gpu-platform-control-plane-system rollout status deploy/gateway --timeout=180s
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway" successfully rolled out
+== tenant
+namespace/serving created
+gpuquotapolicy.platform.lkhun9311.github.io/tenant-a-quota created
+service/gateway-model-release created
+service/gateway-model-release-metrics created
+== stable from config/model-release/serving/stable.yaml
++ python3 -I hack/model-release/release.py settle --url http://127.0.0.1:31096/v1/chat/completions --key key-a --model stub-chat --run-id initial --backends serving/stub-chat --max-s 60
+{"want": ["serving/stub-chat"], "seen": ["serving/stub-chat"]}
+== release promote: stub-chat@r2 over stub-chat@r1, expect promote
++ python3 -I hack/model-release/release.py settle --url http://127.0.0.1:31096/v1/chat/completions --key key-a --model stub-chat --run-id promote-settle --backends serving/stub-chat,serving/stub-chat-canary --max-s 60
+{"want": ["serving/stub-chat", "serving/stub-chat-canary"], "seen": ["serving/stub-chat", "serving/stub-chat-canary"]}
++ python3 -I hack/model-release/release.py scrape --url http://127.0.0.1:31097/metrics --out <tmp>/run/promote/metrics-before.json
++ python3 -I hack/model-release/release.py load --url http://127.0.0.1:31096/v1/chat/completions --diag-base http://127.0.0.1:31096 --key key-a --model stub-chat --run-id promote --requests 240 --concurrency 4 --rows <tmp>/run/promote/rows.jsonl --window <tmp>/run/promote/window.json
+{"rows": 240, "statuses": ["200"]}
++ python3 -I hack/model-release/release.py scrape --url http://127.0.0.1:31097/metrics --out <tmp>/run/promote/metrics-after.json
++ python3 -I hack/model-release/release.py decide --rows <tmp>/run/promote/rows.jsonl --window <tmp>/run/promote/window.json --before <tmp>/run/promote/metrics-before.json --after <tmp>/run/promote/metrics-after.json --stable-ref <tmp>/run/refs/promote-stable.json --canary-ref <tmp>/run/refs/promote-candidate.json --stable-ref-source config/model-release/models/stub-chat/r1.json --canary-ref-source config/model-release/models/stub-chat/r2.json --stable-backend serving/stub-chat --canary-backend serving/stub-chat-canary --tenant tenant-a --out <tmp>/run/promote/record.json
+{"verdict": "promote", "reasons": []}
+  verdict promote: [], arms {"canary":{"rows":120,"errors":0,"ttftP99Ms":5.833},"stable":{"rows":120,"errors":0,"ttftP99Ms":6.176}}
+  action promote: verdict promote, recheck matched
++ k -n serving delete inferencedeployment stub-chat-canary --wait=true
+inferencedeployment.platform.lkhun9311.github.io "stub-chat-canary" deleted from serving namespace
+{"rows": 1328, "stoppedByDeadline": false}
+  action promote, guard {"rows":1328,"stableRows":998,"stableFailures":0,"failures":0}, stable untouched null, passed true
+== release rollback: stub-chat@r3 over stub-chat@r2, expect rollback
++ python3 -I hack/model-release/release.py settle --url http://127.0.0.1:31096/v1/chat/completions --key key-a --model stub-chat --run-id rollback-settle --backends serving/stub-chat,serving/stub-chat-canary --max-s 60
+{"want": ["serving/stub-chat", "serving/stub-chat-canary"], "seen": ["serving/stub-chat", "serving/stub-chat-canary"]}
++ python3 -I hack/model-release/release.py scrape --url http://127.0.0.1:31097/metrics --out <tmp>/run/rollback/metrics-before.json
++ python3 -I hack/model-release/release.py load --url http://127.0.0.1:31096/v1/chat/completions --diag-base http://127.0.0.1:31096 --key key-a --model stub-chat --run-id rollback --requests 240 --concurrency 4 --rows <tmp>/run/rollback/rows.jsonl --window <tmp>/run/rollback/window.json
+{"rows": 240, "statuses": ["200"]}
++ python3 -I hack/model-release/release.py scrape --url http://127.0.0.1:31097/metrics --out <tmp>/run/rollback/metrics-after.json
++ python3 -I hack/model-release/release.py decide --rows <tmp>/run/rollback/rows.jsonl --window <tmp>/run/rollback/window.json --before <tmp>/run/rollback/metrics-before.json --after <tmp>/run/rollback/metrics-after.json --stable-ref <tmp>/run/refs/rollback-stable.json --canary-ref <tmp>/run/refs/rollback-candidate.json --stable-ref-source config/model-release/models/stub-chat/r2.json --canary-ref-source config/model-release/models/stub-chat/r3.json --stable-backend serving/stub-chat --canary-backend serving/stub-chat-canary --tenant tenant-a --out <tmp>/run/rollback/record.json
+{"verdict": "rollback", "reasons": ["canary-ttft-regression"]}
+  verdict rollback: ["canary-ttft-regression"], arms {"canary":{"rows":120,"errors":0,"ttftP99Ms":2502.627},"stable":{"rows":120,"errors":0,"ttftP99Ms":6.055}}
+  action remove-canary: verdict rollback
++ k -n serving delete inferencedeployment stub-chat-canary --ignore-not-found --wait=true
+inferencedeployment.platform.lkhun9311.github.io "stub-chat-canary" deleted from serving namespace
+{"rows": 636, "stoppedByDeadline": false}
+  action remove-canary, guard {"rows":636,"stableRows":632,"stableFailures":0,"failures":0}, stable untouched true, passed true
+== summary
+{"mode":"rehearse","commit":"5843a583811a407aef65d60b3723838b4d7f77f8","result":"pass","scenarios":[{"scenario":"promote","result":"pass","verdict":"promote","driver":{"action":"promote","actionReason":"verdict promote, recheck matched","expected":"promote","stableUntouched":null,"guard":{"actionEnd":1797005315.412064,"actionStart":1797005248.7243247,"covered":true,"failedIds":[],"failures":0,"otherRoutedFailures":0,"rows":1328,"stableFailures":0,"stableOkAtOrAfterEnd":90,"stableOkAtOrBeforeStart":27,"stableRows":998,"unroutedFailures":0},"guardExit":"0","rollout":{"argsAfter":["--model","stub-chat","--model-path","stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"],"argsBefore":["--model","stub-chat","--model-path","stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"],"beforeTemplateHashes":["55d46c7447"],"converged":true,"drainSeconds":30,"drained":true,"generationAdvanced":true,"generationAfter":2,"generationBefore":1,"graceSeconds":60,"newReadyTemplateHashes":["5c74479b88"],"rendersCandidate":true,"rolled":true,"templateChanged":true},"recheck":"ok: recomputed verdict promote matches the record","refSources":{"stable":"config/model-release/models/stub-chat/r1.json","candidate":"config/model-release/models/stub-chat/r2.json"},"passed":true}},{"scenario":"rollback","result":"pass","verdict":"rollback","driver":{"action":"remove-canary","actionReason":"verdict rollback","expected":"rollback","stableUntouched":true,"guard":{"actionEnd":1797005438.1404612,"actionStart":1797005405.3977556,"covered":true,"failedIds":[],"failures":0,"otherRoutedFailures":0,"rows":636,"stableFailures":0,"stableOkAtOrAfterEnd":88,"stableOkAtOrBeforeStart":3,"stableRows":632,"unroutedFailures":0},"guardExit":"0","rollout":null,"recheck":"ok: recomputed verdict rollback matches the record","refSources":{"stable":"config/model-release/models/stub-chat/r2.json","candidate":"config/model-release/models/stub-chat/r3.json"},"passed":true}}]}
+6a3bfe852d4649cb6dd2f6bd235f0ee6de630cfcb3714f8df282faf07bf17cb7

@@ -1,0 +1,1 @@
+{"generation":1,"spec":{"gpuCount":0,"image":"benchharness:model-release","model":{"name":"stub-chat","storageUri":"stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"},"port":8090,"replicas":1,"routing":{"policy":"RoundRobin"}}}

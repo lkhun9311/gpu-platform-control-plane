@@ -1,0 +1,1070 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "stub-chat-55d46c7447-sxvn6",
+                "namespace": "serving",
+                "resourceVersion": "1026",
+                "uid": "0a1ae2ce-4ab1-4ed0-af50-22ca14160923"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Successfully assigned serving/stub-chat-55d46c7447-sxvn6 to model-release-160515-2741705-control-plane",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat-55d46c7447-sxvn6.18f03ebe47597ac6",
+                "namespace": "serving",
+                "resourceVersion": "1035",
+                "uid": "c552c2bc-ec2f-45be-ae34-92d1f60c764d"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "",
+            "source": {
+                "component": "default-scheduler"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-55d46c7447-sxvn6",
+                "namespace": "serving",
+                "resourceVersion": "1031",
+                "uid": "0a1ae2ce-4ab1-4ed0-af50-22ca14160923"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Container image \"benchharness:model-release\" already present on machine and can be accessed by the pod",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat-55d46c7447-sxvn6.18f03ebe5f747d1c",
+                "namespace": "serving",
+                "resourceVersion": "1040",
+                "uid": "f9117117-7427-4738-a57e-5559c9c46d56"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-55d46c7447-sxvn6",
+                "namespace": "serving",
+                "resourceVersion": "1031",
+                "uid": "0a1ae2ce-4ab1-4ed0-af50-22ca14160923"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat-55d46c7447-sxvn6.18f03ebe618828b5",
+                "namespace": "serving",
+                "resourceVersion": "1043",
+                "uid": "af76ce5d-d524-461c-aab1-8ba32093cf27"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-55d46c7447-sxvn6",
+                "namespace": "serving",
+                "resourceVersion": "1031",
+                "uid": "0a1ae2ce-4ab1-4ed0-af50-22ca14160923"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat-55d46c7447-sxvn6.18f03ebe63fef58b",
+                "namespace": "serving",
+                "resourceVersion": "1044",
+                "uid": "26d89b2b-6df1-46a2-90cb-86c4ed590eb1"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-55d46c7447-sxvn6",
+                "namespace": "serving",
+                "resourceVersion": "1031",
+                "uid": "0a1ae2ce-4ab1-4ed0-af50-22ca14160923"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Readiness probe failed: Get \"http://10.244.0.9:8090/health\": dial tcp 10.244.0.9:8090: connect: connection refused",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat-55d46c7447-sxvn6.18f03ebe640ebe86",
+                "namespace": "serving",
+                "resourceVersion": "1045",
+                "uid": "130b61a4-8212-4ca6-b6b1-10b8a85745f9"
+            },
+            "reason": "Unhealthy",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:30Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-55d46c7447-sxvn6",
+                "namespace": "serving",
+                "resourceVersion": "1031",
+                "uid": "0a1ae2ce-4ab1-4ed0-af50-22ca14160923"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:30Z",
+            "message": "Stopping container server",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:30Z",
+                "name": "stub-chat-55d46c7447-sxvn6.18f03ec10717b4a0",
+                "namespace": "serving",
+                "resourceVersion": "1154",
+                "uid": "15a96785-1bef-427f-bb2d-89b8da86c0f1"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "stub-chat-55d46c7447",
+                "namespace": "serving",
+                "resourceVersion": "1022",
+                "uid": "450bc104-3e19-4d1a-a02b-85ed6f130934"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Created pod: stub-chat-55d46c7447-sxvn6",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat-55d46c7447.18f03ebe46a8dced",
+                "namespace": "serving",
+                "resourceVersion": "1030",
+                "uid": "ef5b8be4-e418-4950-90a1-4e4f68150e31"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:30Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "stub-chat-55d46c7447",
+                "namespace": "serving",
+                "resourceVersion": "1146",
+                "uid": "450bc104-3e19-4d1a-a02b-85ed6f130934"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:30Z",
+            "message": "Deleted pod: stub-chat-55d46c7447-sxvn6",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:30Z",
+                "name": "stub-chat-55d46c7447.18f03ec10704dad8",
+                "namespace": "serving",
+                "resourceVersion": "1151",
+                "uid": "60601409-28f7-4613-b1e0-dcb4dbd5a1a6"
+            },
+            "reason": "SuccessfulDelete",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "stub-chat-5c74479b88-svw84",
+                "namespace": "serving",
+                "resourceVersion": "1119",
+                "uid": "b1019242-2741-45f2-8561-e689fc11e5b7"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Successfully assigned serving/stub-chat-5c74479b88-svw84 to model-release-160515-2741705-control-plane",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat-5c74479b88-svw84.18f03ec0d19d6f94",
+                "namespace": "serving",
+                "resourceVersion": "1124",
+                "uid": "465b93cc-c0a8-4fc5-ad47-f96099fbf60c"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "",
+            "source": {
+                "component": "default-scheduler"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-5c74479b88-svw84",
+                "namespace": "serving",
+                "resourceVersion": "1121",
+                "uid": "b1019242-2741-45f2-8561-e689fc11e5b7"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Container image \"benchharness:model-release\" already present on machine and can be accessed by the pod",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat-5c74479b88-svw84.18f03ec0eaf1426b",
+                "namespace": "serving",
+                "resourceVersion": "1133",
+                "uid": "22a9e6d9-c977-4ad9-9bd6-488193c6d5ac"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-5c74479b88-svw84",
+                "namespace": "serving",
+                "resourceVersion": "1121",
+                "uid": "b1019242-2741-45f2-8561-e689fc11e5b7"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat-5c74479b88-svw84.18f03ec0ecf79e5b",
+                "namespace": "serving",
+                "resourceVersion": "1135",
+                "uid": "76af9bd3-58d0-4e52-85ba-f47e8bba3d5d"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-5c74479b88-svw84",
+                "namespace": "serving",
+                "resourceVersion": "1121",
+                "uid": "b1019242-2741-45f2-8561-e689fc11e5b7"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat-5c74479b88-svw84.18f03ec0efcb1802",
+                "namespace": "serving",
+                "resourceVersion": "1136",
+                "uid": "48633157-f4d0-4598-86b6-ea4553b673b4"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-5c74479b88-svw84",
+                "namespace": "serving",
+                "resourceVersion": "1121",
+                "uid": "b1019242-2741-45f2-8561-e689fc11e5b7"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Readiness probe failed: Get \"http://10.244.0.11:8090/health\": dial tcp 10.244.0.11:8090: connect: connection refused",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat-5c74479b88-svw84.18f03ec0efe21f34",
+                "namespace": "serving",
+                "resourceVersion": "1137",
+                "uid": "34a154a6-c71e-4ad7-aa60-39cd25e85392"
+            },
+            "reason": "Unhealthy",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "stub-chat-5c74479b88",
+                "namespace": "serving",
+                "resourceVersion": "1115",
+                "uid": "650cae74-b8da-4492-82dc-a2532d062638"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Created pod: stub-chat-5c74479b88-svw84",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat-5c74479b88.18f03ec0d0e40671",
+                "namespace": "serving",
+                "resourceVersion": "1120",
+                "uid": "fb8672a2-8f35-4de0-ac64-59b25e33d591"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:40Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "stub-chat-canary-55d6894bb4-rdx97",
+                "namespace": "serving",
+                "resourceVersion": "1360",
+                "uid": "501b0336-41c2-427c-a2b5-107da9224735"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:40Z",
+            "message": "Successfully assigned serving/stub-chat-canary-55d6894bb4-rdx97 to model-release-160515-2741705-control-plane",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:40Z",
+                "name": "stub-chat-canary-55d6894bb4-rdx97.18f03ed17edcbebf",
+                "namespace": "serving",
+                "resourceVersion": "1365",
+                "uid": "777407de-c5ff-46e7-8abf-4135ef7e0915"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "",
+            "source": {
+                "component": "default-scheduler"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:41Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-55d6894bb4-rdx97",
+                "namespace": "serving",
+                "resourceVersion": "1362",
+                "uid": "501b0336-41c2-427c-a2b5-107da9224735"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:41Z",
+            "message": "Container image \"benchharness:model-release\" already present on machine and can be accessed by the pod",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:41Z",
+                "name": "stub-chat-canary-55d6894bb4-rdx97.18f03ed197623480",
+                "namespace": "serving",
+                "resourceVersion": "1371",
+                "uid": "f2f26307-0704-49e0-bc27-232f522a7ba8"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:41Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-55d6894bb4-rdx97",
+                "namespace": "serving",
+                "resourceVersion": "1362",
+                "uid": "501b0336-41c2-427c-a2b5-107da9224735"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:41Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:41Z",
+                "name": "stub-chat-canary-55d6894bb4-rdx97.18f03ed19940e00c",
+                "namespace": "serving",
+                "resourceVersion": "1373",
+                "uid": "1842e991-7689-4b57-8f35-8f3f26451acf"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:41Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-55d6894bb4-rdx97",
+                "namespace": "serving",
+                "resourceVersion": "1362",
+                "uid": "501b0336-41c2-427c-a2b5-107da9224735"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:41Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:41Z",
+                "name": "stub-chat-canary-55d6894bb4-rdx97.18f03ed19babea23",
+                "namespace": "serving",
+                "resourceVersion": "1375",
+                "uid": "fa875fc3-b4b6-475a-9b01-05fc13b21005"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:41Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-55d6894bb4-rdx97",
+                "namespace": "serving",
+                "resourceVersion": "1362",
+                "uid": "501b0336-41c2-427c-a2b5-107da9224735"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:41Z",
+            "message": "Readiness probe failed: Get \"http://10.244.0.12:8090/health\": dial tcp 10.244.0.12:8090: connect: connection refused",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:41Z",
+                "name": "stub-chat-canary-55d6894bb4-rdx97.18f03ed19bc156e8",
+                "namespace": "serving",
+                "resourceVersion": "1376",
+                "uid": "e9139445-dca9-4afa-a3db-835c9d49560d"
+            },
+            "reason": "Unhealthy",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:10:05Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-55d6894bb4-rdx97",
+                "namespace": "serving",
+                "resourceVersion": "1362",
+                "uid": "501b0336-41c2-427c-a2b5-107da9224735"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:10:05Z",
+            "message": "Stopping container server",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:10:05Z",
+                "name": "stub-chat-canary-55d6894bb4-rdx97.18f03ee5371d92e7",
+                "namespace": "serving",
+                "resourceVersion": "1594",
+                "uid": "80194589-24f5-46a0-835b-69264e4f16d9"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:40Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "stub-chat-canary-55d6894bb4",
+                "namespace": "serving",
+                "resourceVersion": "1353",
+                "uid": "9236ee2b-9dc5-45dd-81a6-0d4eaa50c2e8"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:40Z",
+            "message": "Created pod: stub-chat-canary-55d6894bb4-rdx97",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:40Z",
+                "name": "stub-chat-canary-55d6894bb4.18f03ed17e299b82",
+                "namespace": "serving",
+                "resourceVersion": "1361",
+                "uid": "35eb09e3-6164-4863-b6c0-7c049e6249f5"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:21Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "stub-chat-canary-85c585c957-p7tlp",
+                "namespace": "serving",
+                "resourceVersion": "1070",
+                "uid": "3f4d32b2-78ef-4967-afe4-9603c7b74725"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:21Z",
+            "message": "Successfully assigned serving/stub-chat-canary-85c585c957-p7tlp to model-release-160515-2741705-control-plane",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:21Z",
+                "name": "stub-chat-canary-85c585c957-p7tlp.18f03ebf0a676384",
+                "namespace": "serving",
+                "resourceVersion": "1078",
+                "uid": "39d480a9-fed2-43a7-bf79-930f40e22ba1"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "",
+            "source": {
+                "component": "default-scheduler"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:21Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-85c585c957-p7tlp",
+                "namespace": "serving",
+                "resourceVersion": "1075",
+                "uid": "3f4d32b2-78ef-4967-afe4-9603c7b74725"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:21Z",
+            "message": "Container image \"benchharness:model-release\" already present on machine and can be accessed by the pod",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:21Z",
+                "name": "stub-chat-canary-85c585c957-p7tlp.18f03ebf2373766b",
+                "namespace": "serving",
+                "resourceVersion": "1083",
+                "uid": "bc7fd188-0e15-4e08-857f-dea79c73f7a3"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:22Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-85c585c957-p7tlp",
+                "namespace": "serving",
+                "resourceVersion": "1075",
+                "uid": "3f4d32b2-78ef-4967-afe4-9603c7b74725"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:22Z",
+            "message": "Container created",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:22Z",
+                "name": "stub-chat-canary-85c585c957-p7tlp.18f03ebf25c4d42a",
+                "namespace": "serving",
+                "resourceVersion": "1085",
+                "uid": "5141c642-4294-428e-8c6e-494575b32b29"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:22Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-85c585c957-p7tlp",
+                "namespace": "serving",
+                "resourceVersion": "1075",
+                "uid": "3f4d32b2-78ef-4967-afe4-9603c7b74725"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:22Z",
+            "message": "Container started",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:22Z",
+                "name": "stub-chat-canary-85c585c957-p7tlp.18f03ebf28c1973c",
+                "namespace": "serving",
+                "resourceVersion": "1086",
+                "uid": "6b1712ef-852e-4c5a-9d9f-d8b6ea2f7940"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 2,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:22Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-85c585c957-p7tlp",
+                "namespace": "serving",
+                "resourceVersion": "1075",
+                "uid": "3f4d32b2-78ef-4967-afe4-9603c7b74725"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:33Z",
+            "message": "Readiness probe failed: Get \"http://10.244.0.10:8090/health\": dial tcp 10.244.0.10:8090: connect: connection refused",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:22Z",
+                "name": "stub-chat-canary-85c585c957-p7tlp.18f03ebf28d19998",
+                "namespace": "serving",
+                "resourceVersion": "1328",
+                "uid": "87b79ed5-4313-4257-9f8f-50cfa7df9e1c"
+            },
+            "reason": "Unhealthy",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:02Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{server}",
+                "kind": "Pod",
+                "name": "stub-chat-canary-85c585c957-p7tlp",
+                "namespace": "serving",
+                "resourceVersion": "1075",
+                "uid": "3f4d32b2-78ef-4967-afe4-9603c7b74725"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:02Z",
+            "message": "Stopping container server",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:02Z",
+                "name": "stub-chat-canary-85c585c957-p7tlp.18f03ec8a977c347",
+                "namespace": "serving",
+                "resourceVersion": "1254",
+                "uid": "75a29864-79d3-4daf-bb6b-edd19ccbaada"
+            },
+            "reason": "Killing",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "model-release-160515-2741705-control-plane",
+            "source": {
+                "component": "kubelet",
+                "host": "model-release-160515-2741705-control-plane"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:21Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "stub-chat-canary-85c585c957",
+                "namespace": "serving",
+                "resourceVersion": "1065",
+                "uid": "ca7bd906-b76e-45e1-ad43-c5146e0ef9b0"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:21Z",
+            "message": "Created pod: stub-chat-canary-85c585c957-p7tlp",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:21Z",
+                "name": "stub-chat-canary-85c585c957.18f03ebf09c69dec",
+                "namespace": "serving",
+                "resourceVersion": "1074",
+                "uid": "e6ce0f98-a0cc-49b0-a2da-46164d7fc74b"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:21Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "stub-chat-canary",
+                "namespace": "serving",
+                "resourceVersion": "1064",
+                "uid": "ffe8e437-7ab3-4310-a972-dfa1f9cbccfd"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:21Z",
+            "message": "Scaled up replica set stub-chat-canary-85c585c957 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:21Z",
+                "name": "stub-chat-canary.18f03ebf090495de",
+                "namespace": "serving",
+                "resourceVersion": "1067",
+                "uid": "033b6c9e-4bb2-46ea-b7dc-f0689472303a"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:08:40Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "stub-chat-canary",
+                "namespace": "serving",
+                "resourceVersion": "1351",
+                "uid": "5d12bbd7-7b4d-4266-af1f-39a7f304bc73"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:08:40Z",
+            "message": "Scaled up replica set stub-chat-canary-55d6894bb4 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:08:40Z",
+                "name": "stub-chat-canary.18f03ed17d6429fa",
+                "namespace": "serving",
+                "resourceVersion": "1355",
+                "uid": "13fb93f8-8d27-44c7-a930-53b6bfce4028"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:18Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "stub-chat",
+                "namespace": "serving",
+                "resourceVersion": "1021",
+                "uid": "7d6e255c-b6d6-4898-a047-70beb0957a61"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:18Z",
+            "message": "Scaled up replica set stub-chat-55d46c7447 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:18Z",
+                "name": "stub-chat.18f03ebe45ecb680",
+                "namespace": "serving",
+                "resourceVersion": "1027",
+                "uid": "d0c0cb9a-ef7d-4c8d-9a68-ac99ba86b093"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:29Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "stub-chat",
+                "namespace": "serving",
+                "resourceVersion": "1114",
+                "uid": "7d6e255c-b6d6-4898-a047-70beb0957a61"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:29Z",
+            "message": "Scaled up replica set stub-chat-5c74479b88 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:29Z",
+                "name": "stub-chat.18f03ec0d0482076",
+                "namespace": "serving",
+                "resourceVersion": "1117",
+                "uid": "efa99c33-40ad-440c-afca-d502f3d68a70"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-11T16:07:30Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "stub-chat",
+                "namespace": "serving",
+                "resourceVersion": "1126",
+                "uid": "7d6e255c-b6d6-4898-a047-70beb0957a61"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-11T16:07:30Z",
+            "message": "Scaled down replica set stub-chat-55d46c7447 from 1 to 0",
+            "metadata": {
+                "creationTimestamp": "2026-12-11T16:07:30Z",
+                "name": "stub-chat.18f03ec1064ead0d",
+                "namespace": "serving",
+                "resourceVersion": "1147",
+                "uid": "2f733544-c8b8-463f-b70d-bd60500a6b47"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}
