@@ -1,7 +1,7 @@
 # Gateway HA, as-is against to-be: registration
 
 Date: 2026-12-12. Study ID: `gateway-ha-2026-12-12`.
-Status: registered before any measurement of this study has run, and amended once (amendment 1) after an unscored kind rehearsal and before any scored run.
+Status: registered before any measurement of this study has run, and amended twice (amendments 1 and 2), each after an unscored kind rehearsal and before any scored run.
 Scorer: `hack/gateway-ha/score.py`, which holds every constant below and is checked against this page by `hack/gateway-ha/test_score.py`.
 Runner: `hack/gateway-ha/rehearse-kind.sh` (kind, `TARGET=kind`, the default) and the same script with `TARGET=existing` (an existing cluster with CPU nodes only, used by `GATEWAY_HA=yes` in `hack/eks-gitops-session.sh`).
 
@@ -55,16 +55,17 @@ These are choices made before any run, not measurements.
 |---|---|
 | Throughput stub profile | `stub://profile?tokens=8&ttft-ms=20&itl-ms=5`, 2 replicas (Service `stub`) |
 | Cap stub profile | `stub://profile?tokens=50&ttft-ms=20&itl-ms=20`, 1 replica (Service `stubcap`) |
-| Tenants | `tenant-load` (no binding limit), `tenant-rl` (600 requests per minute, burst 10), `tenant-cap` (in-flight cap 20) |
-| In-flight caps | `tenant-cap=20,*=100000` on every gateway arm |
+| Long-stream stub profile | `stub://profile?tokens=60&ttft-ms=20&itl-ms=250`, about 15 s a stream, 1 replica (Service `stublong`, test E, amendment 2) |
+| Tenants | `tenant-load` (no binding limit), `tenant-rl` (600 requests per minute, burst 10), `tenant-cap` (in-flight cap 20, no rate limit), `tenant-grl` (a rate limit that never binds, no cap) and `tenant-gcap` (a cap that never binds, no rate limit) (amendment 2) |
+| In-flight caps | `tenant-load=100000,tenant-gcap=100000,tenant-cap=20` on every gateway arm, no `*` entry (amendment 2) |
 | Lease TTL | 10 s (the default) |
 | Redis | one Pod, `redis:7.4.7-alpine` pinned by digest, no persistence |
-| Ramp rates | 50, 100, 200, 400, 800, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6000, 8000 requests per second (amendment 1) |
+| Ramp rates | 50, 100, 200, 400, 800, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 16000 requests per second (amendments 1 and 2) |
 | Ramp step | 30 s, of which the first 5 s are warm-up and not scored |
 | Ramp early stop | after a step that completed under 50% of its requests, or whose scored rows break the SLO or the client lag bound (amendment 1) |
-| Steady drill rate | 100 requests per second, `tenant-load` |
+| Steady drill rate | 100 requests per second, `tenant-load` in B and C, `tenant-grl` and `tenant-gcap` together in D and F |
 | SLO for a ramp step | error rate at most 0.1% and TTFT p99 at most 250 ms |
-| Client | the loadgen in one in-cluster Pod, keep-alive pool, no retries, no connection cap |
+| Client | the loadgen in one in-cluster Pod requesting 2 CPUs on kind and 1 on EKS (amendment 2), keep-alive pool except where a test opens a fresh connection per request, no retries (enforced, amendment 2), no connection cap |
 | Repetitions | 3 of every test and arm, interleaved, the arm order alternating by repetition |
 
 TTFT is the time from the client's send to the first content frame, which includes the stub's fixed 20 ms.
@@ -90,9 +91,94 @@ The rehearsal is not evidence for any result of this study; it is the reason for
   That is measured on the host and not in the cluster, so the lag bound remains the check: a step whose client lag p99 exceeds 20 ms is invalid and stops the ramp, and the repetition is then inconclusive rather than a ceiling.
 - Every other setting, rule and threshold is unchanged.
 
+## Pre-run amendment 2 (2026-12-12): a higher ladder, a health gate, and rules that a broken gateway cannot pass
+
+Made after the first `REPS=3` kind run (commit `30acd8f9`) and an independent review of that run and its code, and before any scored run.
+That run is treated as a second rehearsal, not as a scored run, and none of its figures is a result of this study.
+Each change below gives its reason; the numbers quoted from that run were re-derived from its rows for this page.
+
+**Test A, the ladder and the comparison.**
+
+- *Why the ladder rises again.* To-be's max sustained RPS was 6000, 8000 and 8000, censored at the top rate in two repetitions, and direct was censored at 8000 in all three.
+  The rates above add 10000, 12000 and 16000; the stop rule of amendment 1 ends each ramp at its own first failing step, so only arms that pass 8000 spend the extra steps.
+- *Why the comparison changes.* The old rule read a censored figure as a number, so direct's "at least 8000" equal to to-be's "at least 8000" was reported as engine-bound, which nothing observed.
+  A censored repetition is now an interval, "at least the top rate", and the rule below says when it can decide and what it cannot; an engine bound is reported only when direct found a ceiling not above an arm's.
+- *Why the client asks for two CPUs.* On the development machine, outside kind, the loadgen pinned to one core sent 10000, 12000 and 16000 requests per second at a client lag p99 of 8.22, 4.19 and 7.62 ms, and on two cores at 3.49, 1.37 and 3.08 ms, against a local stub with every request completed.
+  The client Pod therefore requests 2 CPUs on kind; it has no CPU limit, and the 20 ms lag bound remains the check in the cluster.
+  On EKS, whose t3.large workers have two vCPUs each, it requests 1, and a ramp the client cannot drive is invalid there rather than a ceiling.
+- *Why restarts are found before the step is cut.* In all three as-is ramps the gateway's CPU counter fell (80.59 to 2.10, 80.93 to 2.16 and 83.82 to 1.21 CPU seconds), so its process was replaced under the ramp.
+  The old scorer looked for a fall only among the samples inside a step's scored window, so a fall whose earlier sample lay in the warm-up was invisible and the new process's figures were reported as the step's.
+  Falls are now found on the whole series first; a Pod with one anywhere in a step has no resource figure for it, and each fall is reported with the ramp.
+  Before and after each gateway ramp the runner also saves each container's previous log, which exists only after a restart.
+
+**A health gate before every run.**
+
+- *Why.* In two of the three as-is pod-kill runs every request in the baseline failed (1508 of 1508), with dial timeouts to the gateway's Service, until the kill replaced the Pod.
+  Those runs began straight after an as-is ramp that broke at 4000 per second, so they measured the gateway not yet recovered from it, not the pod kill.
+  That run recorded no container state, so whether the gateway was OOM-killed cannot be established from it.
+- *The gate.* Before every run the runner requires the expected number of Pods behind the run's target, every one Ready and none waiting or terminating; the same number of ready endpoints in the target Service's EndpointSlices before and after a probe; the same Pods with the same restart counts before and after it; and the probe, 20 requests per second for 5 s on a fresh connection per request, to complete every request.
+  It tries up to 30 times, about 5 minutes, and records each attempt and each Pod's uid, container, restart count and last termination reason and exit code in `runs/<run>.gate.json`.
+  A run whose gate did not pass is not made, and the scorer refuses it, and a run with no gate record, with the gate's reason.
+  After each run the same Pod record is written to `runs/<run>.pods-after.json`, and the scorer reports each gateway Pod's restarts during each ramp and the reason it last ended, as a description, not a judgement.
+
+**The client's oracle.**
+
+- *No retries, enforced.* Go's HTTP transport may resend a request on a new connection when its write to a reused one failed before any byte left, provided it can rewind the body; the loadgen's body could be rewound.
+  The loadgen now removes the rewind, so such a request fails, and it records the connection attempts each request made.
+  A completed row therefore means one request on one connection, which test C's zero-downtime reading depends on.
+- *Timeouts.* A dial that timed out was counted as a transport failure or a timeout depending on which deadline was nearer: as-is rolling restarts had 599, 576 and 584 dial timeouts, of which only 275, 281 and 259 were counted as timeouts.
+  Every network timeout now counts as a timeout, and each failure records where it stopped (dial, request, body or the loadgen's own cancel).
+  Totals of failed requests are unchanged by this; only their breakdown by outcome is.
+- *Error frames.* A stream succeeded when no error frame carried a message, so an error frame with an empty message followed by `[DONE]` read as a success.
+  A stream now succeeds only when it ended with `[DONE]`, carried at least one content frame, and had no error frame and no frame that is not JSON; the row records its frame and malformed-frame counts.
+
+**Each admission gate is tested on its own.**
+
+- *Why.* The gateway decides the rate limit before the in-flight cap, and the old tenant of tests D and F had both, so with Redis down the rate limit refused every request (all 770, 771 and 771 requests in F's frozen windows got `rate_limit_unavailable`) and the cap's fail-closed path was never reached.
+- *The tenants.* `tenant-grl` has a rate limit that never binds and no cap; `tenant-gcap` has a cap that never binds and no rate limit; `tenant-load`, the ramp's tenant, keeps both.
+  Tests D and F run two loads at once on the same fault: one as `tenant-grl`, which only the rate limit can refuse, and one as `tenant-gcap`, which only the cap can refuse.
+  The in-flight caps no longer have a `*` entry, so a tenant without one is uncapped.
+
+**Test E exercises renewal and reassertion.**
+
+- *Why.* The cap stub's responses last about a second, and in every repetition the last stream sent before the Redis stop ended before Redis answered again, so no stream held a slot across the outage and renewal, reassertion and lease-loss cancellation were never needed.
+- *The change.* E now uses a stub whose streams last about 15 s, longer than the 10 s lease, so a stream admitted before the stop holds its slot after Redis returns empty only through renewal and reassertion.
+  E requires at least one completed stream sent before the stop and still running after Redis answered again.
+  The gateway's own tests make each mechanism fail its own test when it is removed: renewal, the reassertion of a lease Redis forgot, and the ending of a stream whose lease was lost.
+
+**Replica participation in tests G and H.**
+
+- *Why.* The client reused connections through one Service, and no row named the replica that served it, so a per-replica limiter would pass if the traffic reached one replica, and nothing showed it reached all.
+- *The change.* G and H now open a fresh connection for every request, and the runner reads each gateway replica's own request counter for the test's tenant before and after the run.
+  A repetition counts only when the arm's expected number of replicas each took at least 10% of the tenant's requests.
+
+**Safety, exposure and availability are separate findings.**
+
+- *Why.* The old rules checked only that nothing was over-admitted, so a gateway that answered every request after a fault with an unrelated 503 forever passed D and F, and one that served nothing passed E, G and H.
+  The stub's counters were also read without checking they had been reset, and E and H's own test fixtures had client and stub counts that disagreed.
+- *The change.* Each repetition of D to H reports safety (nothing over-admitted), exposure (the fault or limit was met by the gate under test) and availability (the gateway served again, as the test defines below).
+  A repetition passes only when it was exposed, safe and available; one not exposed is inconclusive, because a fault no gate met proves nothing.
+  The stub's counters must read zero just before each run, and its counts are taken as the difference.
+
+**A token-bucket envelope for test G.**
+
+- *Why.* The whole-run bound admits a gateway that spends a minute's allowance in its first seconds and refuses everything after.
+- *The change.* G also requires that no run of consecutive admissions exceeds the bucket over the span it could have been admitted in, as the rule below states.
+
+**Drills must surround their faults.**
+
+- *Why.* The scorer checked each run's rows against its own metadata, not against the registered length, so a short run whose fault came after its load ended would have reported zero errors; and the runner did not check that a fault took effect.
+- *The change.* Each drill's load must run its registered length; its first event must come at least 10 s after the start, with at least 20 s of load after it, and every event must end before the final 5 s.
+  The events must be in their order, and no two rows may share a scheduled slot.
+  Each event records whether its action took effect: a Pod delete that succeeded and whose Pod, by uid, is then gone; a Redis stop after which at least one `PING` failed; a `DEBUG SLEEP` that answered `OK`; and the scorer refuses a drill whose action is not known to have taken effect.
+
+Every other setting, rule and threshold is unchanged.
+
 ## Tests, metrics and rules
 
-"Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]`, or one with an error frame.
+"Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]` or without a content frame, or one with an error frame or a frame that is not JSON.
+Each drill runs its registered length: B 60 s, C 90 s, D 90 s, E 90 s, F 60 s, G 60 s and H 60 s.
+A drill's first event must come at least 10 s after its start, with at least 20 s of load after it, and every event must end before the final 5 s; each event must record that its action took effect (amendment 2).
 
 ### A. Throughput ramp (as-is, to-be, direct)
 
@@ -106,20 +192,27 @@ Per step, from the rows scheduled after the step's warm-up:
 A step is **valid** when it scheduled at least 1,000 scored requests, none were left unsent, and the client lag p99 was at most 20 ms.
 A step **meets the SLO** when its error rate is at most 0.1% and its TTFT p99 is at most 250 ms.
 
-**Max sustained RPS** of one repetition is the highest rate whose step and every lower step met the SLO.
-If every step met it, the result is "at least" the top rate (censored).
+**Max sustained RPS** of one repetition is the highest rate whose step and every lower step met the SLO, with the first failing rate as the upper end of its interval.
+If every step met it, the result is "at least" the top rate (censored), an interval with no upper end.
 If a step at or below the first failing step is invalid, the repetition is inconclusive.
 
-**Comparison rule.**
-With at least 2 conclusive repetitions per arm: to-be sustains more if its lowest repetition is above as-is's highest; as-is sustains more if the reverse; otherwise no separable difference.
-Fewer than 2 conclusive repetitions in either arm makes the comparison inconclusive.
-**Engine bound:** if direct's lowest max sustained RPS is not above an arm's highest, that arm's figure is reported as engine-bound and the comparison is inconclusive.
+**Comparison rule** (amendment 2).
+With at least 2 conclusive repetitions in each of as-is, to-be and direct:
+
+- if any as-is repetition is censored, the comparison is inconclusive: as-is headroom not established at the ladder top;
+- if direct's lowest figure is not above as-is's highest, the comparison is inconclusive: engine bound;
+- otherwise to-be sustains more if its lowest figure, read as a lower bound when censored, is above as-is's highest; to-be's figures are then reported as intervals, with a note when any is censored (to-be headroom not established at the ladder top) and when direct found a ceiling not above to-be's (to-be may be bound by the stub);
+- as-is sustains more if no to-be repetition is censored and as-is's lowest is above to-be's highest;
+- otherwise no separable difference.
+
+Fewer than 2 conclusive repetitions in any of the three makes the comparison inconclusive.
 Gateway-added TTFT p99 per step is reported as the arm's p99 minus direct's at the same rate and repetition, as a description only (a difference of percentiles, not a percentile of differences).
-CPU and memory are reported, not judged; a step in which a Pod's CPU counter went down (a restart) has no resource figure.
+CPU and memory are reported, not judged.
+A step in which a Pod's CPU counter fell, found on the Pod's whole series before the step is cut from it, has no resource figure for that Pod, and every such fall is reported with the ramp as a process restart.
 
 ### B. Pod kill under steady load (as-is, to-be)
 
-100 rps for 60 s; at 20 s one gateway Pod is deleted with no grace period.
+100 rps for 60 s; at 20 s one gateway Pod is deleted with no grace period, and the event is valid only once the Pod with that uid is gone.
 
 - **Failed requests:** errors among requests scheduled from the kill to the end, by outcome and code.
 - **Recovery time:** from the kill to the end of the last 1-s bin, by scheduled time, holding an error; 0 when there is none.
@@ -134,58 +227,72 @@ The drills run at 100 rps; if an arm's median max sustained RPS (test A) is belo
 100 rps for 90 s; at 15 s `kubectl rollout restart` of the gateway.
 
 - **Zero-downtime:** yes for an arm only if all 3 repetitions have 0 errors among the requests scheduled after the 5-s warm-up; otherwise no, with the counts.
+  The client makes one attempt per request (amendment 2), so a zero is zero failed requests, not zero failed requests after retries.
 - The rollout must report complete before 75 s, or the repetition is inconclusive.
 
 ### D. Redis crash under steady load (to-be)
 
-100 rps for 90 s; at 20 s Redis is stopped with `SHUTDOWN NOSAVE`, and its container restarts empty.
+Two loads at once, each 100 rps for 90 s: `tenant-grl` (rate limit only) and `tenant-gcap` (in-flight cap only), amendment 2.
+At 20 s Redis is stopped with `SHUTDOWN NOSAVE`, and its container restarts empty.
 
 - **Refusals:** 503s with `rate_limit_unavailable`, `inflight_unavailable` or `inflight_recovering`, counted separately from other errors.
-- **Fail-closed:** completed requests sent between the stop and Redis answering again must be 0.
-- **No over-admission after data loss:** completed requests sent between Redis answering again (the stamp after the first successful `PING`) and the end of the hold must be 0, the hold's end taken as the stamp before the last failed `PING` plus one lease TTL less 0.5 s.
-  Before each Redis test the Redis Pod is replaced and the run waits out one hold, so a container's restart back-off from an earlier repetition cannot lengthen this one's outage.
+- **Safety, fail-closed:** completed requests sent while Redis was certainly down, from the stamp after the stop to the stamp before the last failed `PING`, must be 0 in both loads.
+- **Safety, no over-admission after data loss** (`tenant-gcap` only, because only the cap's leases are lost with the data): completed requests sent between Redis answering again (the stamp after the first successful `PING`) and the end of the hold must be 0, the hold's end taken as the stamp before the last failed `PING` plus one lease TTL less 0.5 s.
+- **Exposure:** each window above holds at least 20 requests, and at least 90% of them were refused with the code of the gate under test (`rate_limit_unavailable` for `tenant-grl`; `inflight_unavailable` or `inflight_recovering` for `tenant-gcap`).
+- **Availability:** recovered in the window, as in B, with at least one completed request sent after Redis answered again (after the hold, for `tenant-gcap`).
 - **Recovery time:** as in B, from the stop.
 - **Baseline:** as in B.
 
-Any of the first three rules failing in any repetition is a fail.
+Before each Redis test the Redis Pod is replaced and the run waits out one hold, so a container's restart back-off from an earlier repetition cannot lengthen this one's outage.
+A repetition not exposed is inconclusive; one exposed that fails safety or availability fails D.
 
 ### E. Redis crash while the in-flight cap binds (to-be)
 
-`tenant-cap` (cap 20) at 40 rps for 90 s to the cap stub, whose responses last about a second, so demand is about twice the cap; Redis is stopped as in D at 30 s.
+`tenant-cap` (cap 20) at 40 rps for 90 s to a stub whose streams last about 15 s, longer than the 10 s lease (amendment 2); Redis is stopped as in D at 30 s.
 
-- **No over-admission:** the cap stub's peak concurrent requests over the run must be at most 20.
+- **Safety:** the stub's peak concurrent requests over the run must be at most 20.
+- **Exposure:** at least one completed stream was sent before the stop and was still running after Redis answered again, and the peak reached 18.
+- **Availability:** no stream ended with `inflight_lease_lost`, the stub's served count agrees with the client's completed count within 1, and at least one request sent after the hold completed.
 
 ### F. Redis unresponsive under steady load (to-be)
 
-100 rps for 60 s; at 20 s Redis is frozen for 8 s with `DEBUG SLEEP 8`, which keeps its data.
+The two loads of D, each 100 rps for 60 s; at 20 s Redis is frozen for 8 s with `DEBUG SLEEP 8`, which keeps its data.
 This stands in for a partition: a frozen Redis answers nothing, as an unreachable one does.
 It is not a network partition, and none is produced.
 
-- **Fail-closed:** completed requests sent while Redis was certainly frozen must be 0.
+- **Safety, fail-closed:** completed requests sent while Redis was certainly frozen must be 0 in both loads.
   `DEBUG SLEEP` returns when the sleep ends, so the freeze certainly covered from the stamp after it returned less 8 s, plus 0.2 s for the clocks of two nodes, to the stamp before it was sent plus 8 s.
   A window shorter than 5 s makes the repetition inconclusive.
+- **Exposure** as in D, over the frozen window.
+- **Availability:** recovered in the window, as in B, with at least one completed request sent after the freeze returned.
 - **Refusals** and **recovery time** as in D.
 
 ### G. Global rate-limit correctness (as-is, to-be, control)
 
-`tenant-rl` (600 per minute, burst 10) at 30 rps for 60 s to the cap stub, whose single replica makes its served count the gateway's admitted count.
+`tenant-rl` (600 per minute, burst 10) at 30 rps for 60 s to the cap stub, whose single replica makes its served count the gateway's admitted count, with a fresh connection per request (amendment 2).
 
 - **Admitted:** the stub's served count, cross-checked against the client's completed count (they must agree within 1, or the repetition is inconclusive).
 - **Bound:** burst plus rate times the span from the first to the last send.
-- **Pass** when admitted is at most the bound rounded down, plus 1.
-- The control must fail in every repetition, or test G is inconclusive.
+- **Safety:** admitted is at most the bound rounded down, plus 1, and the envelope holds: for any run of consecutive completed requests in send order, their number is at most the burst plus the rate times the span from the first one's send to the latest first byte among them, plus 1 (amendment 2).
+- **Exposure:** the limit refused at least one request with 429, and every replica took part (below).
+- **Availability:** admitted is at least 90% of the bound.
+- The control must fail safety in every repetition, or test G is inconclusive.
 
 ### H. In-flight cap correctness (as-is, to-be, control)
 
-`tenant-cap` (cap 20) at 40 rps for 60 s to the cap stub.
+`tenant-cap` (cap 20) at 40 rps for 60 s to the cap stub, with a fresh connection per request (amendment 2).
 
-- **Pass** when the cap stub's peak concurrent requests is at most 20.
-- The cap must have been reached: a peak below 18 in a gateway arm makes that repetition inconclusive.
+- **Safety:** the cap stub's peak concurrent requests is at most 20.
+- **Exposure:** the cap must have been reached: a peak of at least 18 and, in the as-is and to-be arms, at least one `429 inflight_limited`; and every replica took part.
+  In any arm, a peak below 18 makes that repetition inconclusive.
+- **Availability:** at least one request completed, and the stub's served count agrees with the client's completed count within 1.
 - The control must exceed 20 in every repetition, or test H is inconclusive.
+
+**Replica participation (G and H, amendment 2).** Each gateway replica's request counter for the test's tenant is read before and after the run; the arm must have its expected replicas (as-is 1, to-be and control 3), and each must have taken at least 10% of the tenant's requests, or the repetition is not exposed.
 
 ## Inconclusive, in general
 
-The scorer refuses, and says why, when: a registered run is missing; its rows, metadata, events or samples are missing or malformed; a run was interrupted; the number of rows differs from the number scheduled; an event stamp is missing; the run directory records uncommitted changes under `cmd/`, `internal/`, `experiments/`, `config/` or `hack/gateway-ha/`; or fewer than the registered 3 repetitions ran (a rehearsal with fewer is scored but every comparison is reported as inconclusive).
+The scorer refuses, and says why, when: a registered run is missing; its health gate record is missing or did not pass (amendment 2); its rows, metadata, events or samples are missing or malformed; a run was interrupted; the number of rows differs from the number scheduled, or two rows share a scheduled slot; a drill ran other than its registered length, or its events are missing, out of order, outside the load as stated above, or not known to have taken effect (amendment 2); the stub's counters did not read zero before the run (amendment 2); the run directory records uncommitted changes under `cmd/`, `internal/`, `experiments/`, `config/` or `hack/gateway-ha/`; or fewer than the registered 3 repetitions ran (a rehearsal with fewer is scored but every comparison is reported as inconclusive).
 
 ## What a result here cannot claim
 

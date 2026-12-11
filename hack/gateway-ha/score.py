@@ -22,7 +22,7 @@ import sys
 
 STUDY = "gateway-ha-2026-12-12"
 REPS = 3
-RAMP_RATES = (50, 100, 200, 400, 800, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6000, 8000)
+RAMP_RATES = (50, 100, 200, 400, 800, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 16000)
 STEP_S = 30
 WARMUP_S = 5
 MIN_STEP_N = 1000
@@ -49,17 +49,39 @@ RL_AGREE = 1
 RL_OFFERED = 30
 CAP_OFFERED = 40
 # The rate each test offers, which its runs' metadata must show.
-OFFERED = {"podkill": DRILL_RATE, "rolling": DRILL_RATE, "rediskill": DRILL_RATE, "redisfreeze": DRILL_RATE,
-           "ratelimit": RL_OFFERED, "cap": CAP_OFFERED, "capkill": CAP_OFFERED}
+OFFERED = {"podkill": DRILL_RATE, "rolling": DRILL_RATE, "rediskill": DRILL_RATE, "rediskillcap": DRILL_RATE,
+           "redisfreeze": DRILL_RATE, "redisfreezecap": DRILL_RATE, "ratelimit": RL_OFFERED, "cap": CAP_OFFERED,
+           "capkill": CAP_OFFERED}
+# The length each test's load runs, which its runs' metadata must show, so a short run cannot leave a fault unexposed.
+DURATION_S = {"podkill": 60, "rolling": 90, "rediskill": 90, "rediskillcap": 90, "capkill": 90, "redisfreeze": 60,
+              "redisfreezecap": 60, "ratelimit": 60, "cap": 60}
+# The load that must still run after a drill's first event, and the requests a fault window must hold.
+MIN_EXPOSURE_S = 20
+MIN_FAULT_ROWS = 20
+# The share of a fault window's requests the gate under test must refuse with its own code.
+FAULT_REFUSED_SHARE = 0.9
 REFUSAL_CODES = ("rate_limit_unavailable", "inflight_unavailable", "inflight_recovering")
+# The codes by which each Redis drill's gate refuses: tenant-grl meets only the rate limit, tenant-gcap only the cap.
+GATE_CODES = {"rediskill": ("rate_limit_unavailable",), "redisfreeze": ("rate_limit_unavailable",),
+              "rediskillcap": ("inflight_unavailable", "inflight_recovering"),
+              "redisfreezecap": ("inflight_unavailable", "inflight_recovering")}
+LEASE_LOST_CODE = "inflight_lease_lost"
+# G's admitted count must reach this share of its bound, or the limiter refused what it should have served.
+RL_ADMIT_MIN = 0.9
+# The tenant each correctness test sends as, and the replicas each arm runs, for replica participation.
+TENANT = {"ratelimit": "tenant-rl", "cap": "tenant-cap"}
+REPLICAS = {"asis": 1, "tobe": 3, "control": 3}
+MIN_REPLICA_SHARE = 0.1
 
 TESTS = {
     "ramp": ("asis", "tobe", "direct"),
     "podkill": ("asis", "tobe"),
     "rolling": ("asis", "tobe"),
     "rediskill": ("tobe",),
+    "rediskillcap": ("tobe",),
     "capkill": ("tobe",),
     "redisfreeze": ("tobe",),
+    "redisfreezecap": ("tobe",),
     "ratelimit": ("asis", "tobe", "control"),
     "cap": ("asis", "tobe", "control"),
 }
@@ -68,8 +90,10 @@ EVENTS = {
     "podkill": ("kill",),
     "rolling": ("restart", "rollout_complete"),
     "rediskill": ("redis_stop", "redis_back"),
+    "rediskillcap": ("redis_stop", "redis_back"),
     "capkill": ("redis_stop", "redis_back"),
     "redisfreeze": ("freeze",),
+    "redisfreezecap": ("freeze",),
 }
 STUB_TESTS = ("ratelimit", "cap", "capkill")
 SAMPLE_TESTS = {"ramp": ("asis", "tobe")}
@@ -117,13 +141,29 @@ ROW_KEYS = ("step", "rate", "seq", "sched_unix_ms", "sent_unix_ms", "lag_ms", "t
             "status", "outcome")
 
 
+def load_gate(d: str, name: str) -> dict:
+    """The health gate the runner passed before the run, refused when it is missing or did not pass."""
+    path = os.path.join(d, "runs", name + ".gate.json")
+    if not os.path.isfile(path):
+        raise Refused(f"{name}: no health gate record, so the arm may have been unhealthy when the run began")
+    gate = read_json(path)
+    if gate.get("ok") is not True:
+        raise Refused(f"{name}: the arm failed its health gate before the run "
+                      f"({len(gate.get('attempts', []))} attempt(s)), so the run was not made")
+    return gate
+
+
 def load_run(d: str, name: str) -> tuple[list[dict], dict]:
     """Rows and metadata of one loadgen run, refused unless every scheduled row is there and the run was not cut."""
+    # A run begun on an arm still failing from the run before measures that failure, not the scenario.
+    load_gate(d, name)
     rows = read_jsonl(os.path.join(d, "runs", name + ".jsonl"))
     meta = read_json(os.path.join(d, "runs", name + ".meta.json"))
     test = name.split("-")[0]
     if test in OFFERED and meta.get("rates") != [OFFERED[test]]:
         raise Refused(f"{name}: offered {meta.get('rates')}/s, not the registered {OFFERED[test]}/s")
+    if test in DURATION_S and meta.get("step_s") != DURATION_S[test]:
+        raise Refused(f"{name}: ran {meta.get('step_s')} s, not the registered {DURATION_S[test]} s")
     for r in rows:
         missing = [k for k in ROW_KEYS if k not in r]
         if missing:
@@ -143,20 +183,42 @@ def load_run(d: str, name: str) -> tuple[list[dict], dict]:
             raise Refused(f"{name}: step {k} holds {per_step.get(k, 0)} rows, its schedule {want}")
     if sum(per_step.values()) != len(rows) or set(per_step) - set(range(meta.get("steps_run", 0))):
         raise Refused(f"{name}: rows name steps the metadata says did not run")
+    if len({(r["step"], r["seq"]) for r in rows}) != len(rows):
+        raise Refused(f"{name}: two rows share a scheduled slot")
     return rows, meta
 
 
-def load_events(d: str, name: str, test: str) -> dict:
+def load_events(d: str, name: str, test: str, meta: dict) -> dict:
+    """The drill's events, refused unless each took effect, they come in order, and the load surrounds them."""
     ev = {}
     for e in read_jsonl(os.path.join(d, "runs", name + ".events.jsonl")):
         if not isinstance(e.get("before_ms"), (int, float)) or not isinstance(e.get("after_ms"), (int, float)):
             raise Refused(f"{name}: event {e.get('event')} lacks its before and after stamps")
         if e["after_ms"] < e["before_ms"]:
             raise Refused(f"{name}: event {e.get('event')} ends before it begins")
+        # A command that failed, or a stop no later check confirmed, is a drill that may not have happened.
+        if e.get("ok") is not True:
+            raise Refused(f"{name}: the {e.get('event')} action is not known to have taken effect "
+                          f"({e.get('detail', 'no ok field')})")
         ev[e.get("event")] = e
     for want in EVENTS[test]:
         if want not in ev:
             raise Refused(f"{name}: no {want} event")
+    order = [ev[w] for w in EVENTS[test]]
+    if any(b["before_ms"] < a["before_ms"] for a, b in zip(order, order[1:])):
+        raise Refused(f"{name}: the events are out of their order {EVENTS[test]}")
+    start = meta["start_unix_ms"]
+    end = start + meta["step_s"] * 1000
+    t0 = order[0]["before_ms"]
+    if t0 - start < MIN_BASELINE_S * 1000:
+        raise Refused(f"{name}: the event came {(t0 - start) / 1000:.1f} s after the start, "
+                      f"under {MIN_BASELINE_S} s of baseline")
+    if end - t0 < MIN_EXPOSURE_S * 1000:
+        raise Refused(f"{name}: the load ran {(end - t0) / 1000:.1f} s after the event, under {MIN_EXPOSURE_S} s")
+    last = max(e["after_ms"] for e in order)
+    if last > end - TAIL_S * 1000:
+        raise Refused(f"{name}: an event ended {(end - last) / 1000:.1f} s before the load did, "
+                      f"inside the final {TAIL_S} s")
     return ev
 
 
@@ -176,8 +238,30 @@ def step_windows(rows: list[dict]) -> dict[int, tuple[float, float]]:
     return {k: (v[0], v[1]) for k, v in w.items()}
 
 
-def resources(samples: list[tuple[float, str, float, float]], lo: float, hi: float) -> dict:
-    """Per Pod, CPU cores between the first and last sample inside [lo, hi] and the last resident memory."""
+def process_restarts(samples: list[tuple[float, str, float, float]]) -> list[dict]:
+    """Each fall of a Pod's CPU counter, which only a new process makes, as the two samples it lies between.
+
+    Found on the whole series before any window is cut from it, because a fall whose earlier sample is in the
+    warm-up would otherwise vanish with that sample and leave a new process's figures looking ordinary.
+    """
+    by_pod: dict[str, list[tuple[float, float]]] = {}
+    for t, pod, cpu, _rss in samples:
+        by_pod.setdefault(pod, []).append((t, cpu))
+    out = []
+    for pod, s in sorted(by_pod.items()):
+        s.sort()
+        for a, b in zip(s, s[1:]):
+            if b[1] < a[1]:
+                out.append({"pod": pod, "after_ms": a[0], "before_ms": b[0], "cpu_from": a[1], "cpu_to": b[1]})
+    return out
+
+
+def resources(samples: list[tuple[float, str, float, float]], lo: float, hi: float, restarts: list[dict],
+              step_lo: float) -> dict:
+    """Per Pod, CPU cores between the first and last sample inside [lo, hi] and the last resident memory.
+
+    A Pod whose process changed at any time in its step, from step_lo with the warm-up, has no figure for the step.
+    """
     by_pod: dict[str, list[tuple[float, float, float]]] = {}
     for t, pod, cpu, rss in samples:
         if lo <= t <= hi:
@@ -185,11 +269,13 @@ def resources(samples: list[tuple[float, str, float, float]], lo: float, hi: flo
     out = {}
     for pod, s in sorted(by_pod.items()):
         s.sort()
+        hit = [x for x in restarts if x["pod"] == pod and x["before_ms"] > step_lo and x["after_ms"] < hi]
+        if hit:
+            out[pod] = {"cpu_cores": None, "rss_mib": None,
+                        "note": f"a restart between {hit[0]['after_ms']:.0f} and {hit[0]['before_ms']:.0f} ms"}
+            continue
         if len(s) < 2:
             out[pod] = {"cpu_cores": None, "rss_mib": round(s[-1][2] / 2**20, 1), "note": "one sample"}
-            continue
-        if any(b[1] < a[1] for a, b in zip(s, s[1:])):
-            out[pod] = {"cpu_cores": None, "rss_mib": None, "note": "CPU counter went down: a restart"}
             continue
         dt = (s[-1][0] - s[0][0]) / 1000
         out[pod] = {"cpu_cores": round((s[-1][1] - s[0][1]) / dt, 3), "rss_mib": round(s[-1][2] / 2**20, 1)}
@@ -224,6 +310,7 @@ def score_steps(rows: list[dict], meta: dict, samples) -> list[dict]:
     if meta.get("step_s") != STEP_S:
         raise Refused(f"ramp step {meta.get('step_s')} s is not the registered {STEP_S} s")
     windows = step_windows(rows)
+    restarts = process_restarts(samples) if samples is not None else []
     steps = []
     for k in range(meta["steps_run"]):
         lo, hi = windows.get(k, (None, None))
@@ -260,7 +347,7 @@ def score_steps(rows: list[dict], meta: dict, samples) -> list[dict]:
         st["meets_slo"] = (n > 0 and len(errors) / n <= SLO_ERROR_RATE and st["ttft_p99_ms"] is not None
                            and st["ttft_p99_ms"] <= SLO_TTFT_P99_MS)
         if samples is not None:
-            st["pods"] = resources(samples, lo + WARMUP_S * 1000, hi)
+            st["pods"] = resources(samples, lo + WARMUP_S * 1000, hi, restarts, lo)
         steps.append(st)
     return steps
 
@@ -272,11 +359,48 @@ def max_sustained(steps: list[dict], all_run: bool) -> dict:
         if not st["valid"]:
             return {"value": None, "inconclusive": f"step at {st['rate']}/s is invalid: {'; '.join(st['invalid_why'])}"}
         if not st["meets_slo"]:
-            return {"value": best, "censored": False, "first_failing": st["rate"]}
+            return {"value": best, "censored": False, "first_failing": st["rate"], "interval": [best, st["rate"]]}
         best = st["rate"]
     if not all_run:
         return {"value": None, "inconclusive": "the ramp stopped with every run step meeting the SLO"}
-    return {"value": best, "censored": True}
+    # Every rung met the SLO, so the arm's capacity is at least the top rung and its upper end is unknown.
+    return {"value": best, "censored": True, "interval": [best, None]}
+
+
+def compare_ramp(ms: dict[str, list[dict]]) -> dict:
+    """A's verdict from each arm's conclusive repetitions, a censored one read as a lower bound only.
+
+    To-be is better when every as-is repetition found its ceiling, the lowest to-be lower bound is above the highest
+    as-is ceiling, and the lowest direct lower bound is too, so the as-is ceiling is the gateway's and not the stub's.
+    """
+    a, b, dr = ms.get("asis", []), ms.get("tobe", []), ms.get("direct", [])
+    for arm, v in (("asis", a), ("tobe", b), ("direct", dr)):
+        if len(v) < MIN_CONCLUSIVE_REPS:
+            return {"verdict": "inconclusive", "why": f"max sustained RPS: {len(v)} conclusive {arm} repetitions, "
+                                                      f"under {MIN_CONCLUSIVE_REPS}"}
+    av, bv, dv = [x["value"] for x in a], [x["value"] for x in b], [x["value"] for x in dr]
+    if any(x["censored"] for x in a):
+        return {"verdict": "inconclusive", "why": f"as-is headroom not established at the ladder top: as-is {sorted(av)}"}
+    if min(dv) <= max(av):
+        return {"verdict": "inconclusive", "why": f"engine bound: direct {sorted(dv)} is not above as-is {sorted(av)}"}
+    to_be = [x["interval"] for x in b]
+    if min(bv) > max(av):
+        notes = []
+        if any(x["censored"] for x in b):
+            notes.append(f"to-be headroom not established at the ladder top in {sum(x['censored'] for x in b)} "
+                         f"repetition(s)")
+        if not all(x["censored"] for x in dr) and min(dv) <= max(bv):
+            notes.append(f"to-be may be bound by the stub: direct {sorted(dv)}")
+        return {"verdict": "tobe better", "why": f"max sustained RPS: lowest to-be {min(bv)} > highest as-is {max(av)}, "
+                                                f"and lowest direct {min(dv)} > it",
+                "tobe_intervals": to_be, "notes": notes}
+    if not any(x["censored"] for x in b) and min(av) > max(bv):
+        if min(dv) <= max(av):
+            return {"verdict": "inconclusive", "why": f"engine bound: direct {sorted(dv)}"}
+        return {"verdict": "asis better", "why": f"max sustained RPS: lowest as-is {min(av)} > highest to-be {max(bv)}",
+                "tobe_intervals": to_be}
+    return {"verdict": "no separable difference", "why": f"max sustained RPS: as-is {sorted(av)}, to-be intervals "
+                                                         f"{to_be}", "tobe_intervals": to_be}
 
 
 def compare(lo_arm: str, hi_arm: str, vals: dict[str, list[float]], more_is_better: bool, what: str) -> dict:
@@ -301,6 +425,7 @@ def score_ramp(d: str, manifest: dict, reps: int, out: dict) -> dict:
     res: dict = {"reps": {}, "max_sustained": {}}
     vals: dict[str, list[float]] = {}
     censored: dict[str, list[bool]] = {}
+    conclusive: dict[str, list[dict]] = {}
     for arm in TESTS["ramp"]:
         for rep in range(1, reps + 1):
             name = f"ramp-{arm}-r{rep}"
@@ -316,20 +441,19 @@ def score_ramp(d: str, manifest: dict, reps: int, out: dict) -> dict:
                 out["refusals"].append(f"{name}: {e}")
                 continue
             res["reps"][name] = {"steps": steps, "max_sustained": ms, "stopped_why": meta.get("stopped_why", "")}
+            if arm in SAMPLE_TESTS["ramp"]:
+                res["reps"][name]["gateway_restarts"] = restarts_during(d, name)
+                # A process that restarted under the ramp is a finding about the arm, reported beside its figures.
+                res["reps"][name]["process_restarts"] = process_restarts(samples)
             if ms.get("value") is not None:
                 vals.setdefault(arm, []).append(ms["value"])
                 censored.setdefault(arm, []).append(bool(ms.get("censored")))
+                conclusive.setdefault(arm, []).append(ms)
             else:
                 out["inconclusive"].append(f"{name}: {ms.get('inconclusive', 'no step met the SLO')}")
     for arm, v in vals.items():
         res["max_sustained"][arm] = {"per_rep": v, "median": statistics.median(v), "censored": censored[arm]}
-    cmp = compare("asis", "tobe", vals, True, "max sustained RPS")
-    direct = vals.get("direct", [])
-    for arm in ("asis", "tobe"):
-        if vals.get(arm) and (len(direct) < MIN_CONCLUSIVE_REPS or min(direct) <= max(vals[arm])):
-            cmp = {"verdict": "inconclusive", "why": f"engine bound: direct {sorted(direct)} is not above {arm} "
-                                                      f"{sorted(vals[arm])}"}
-            break
+    cmp = compare_ramp(conclusive)
     res["comparison"] = cmp
     if cmp["verdict"] == "inconclusive":
         out["inconclusive"].append("A: " + cmp["why"])
@@ -347,6 +471,28 @@ def score_ramp(d: str, manifest: dict, reps: int, out: dict) -> dict:
                         round(s["ttft_p99_ms"] - dmap[s["rate"]], 3))
     res["gateway_added_ttft_p99_ms"] = added
     return res
+
+
+def restarts_during(d: str, name: str) -> dict:
+    """Container restarts of each gateway Pod between the health gate and the end of the run, with the last reason.
+
+    Reported, not judged: a gateway that was OOM-killed under the ramp is a finding about the arm.
+    """
+    before = load_gate(d, name).get("pods")
+    after = read_json(os.path.join(d, "runs", name + ".pods-after.json")).get("pods")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise Refused(f"{name}: the gate or the after record names no Pods")
+    out = {}
+    for pod, a in after.items():
+        b = before.get(pod)
+        if b is None:
+            out[pod] = {"new_pod": True, "restarts": a.get("restarts"), "last_reason": a.get("last_reason")}
+        else:
+            out[pod] = {"restarts": a.get("restarts", 0) - b.get("restarts", 0), "last_reason": a.get("last_reason")}
+    for pod in before:
+        if pod not in after:
+            out[pod] = {"gone": True}
+    return out
 
 
 def clock_offset(manifest: dict, name: str) -> float:
@@ -392,15 +538,26 @@ def refusals(rows: list[dict]) -> dict:
     return c
 
 
+def fault_window(rows: list[dict], lo: float, hi: float, codes: tuple[str, ...]) -> dict:
+    """The requests sent inside a fault window, and how many the gate under test refused with its own code."""
+    win = [r for r in rows if lo <= r["sent_unix_ms"] <= hi and r["outcome"] != "unsent"]
+    refused = sum(1 for r in win if r["status"] == 503 and r.get("code") in codes)
+    return {"n": len(win), "refused_by_gate": refused,
+            "completed": sum(1 for r in win if r["outcome"] == "completed")}
+
+
+def exposed(windows: list[dict]) -> bool:
+    """A fault window was exercised when it held enough requests and the gate under test answered nearly all."""
+    return all(w["n"] >= MIN_FAULT_ROWS and w["refused_by_gate"] >= FAULT_REFUSED_SHARE * w["n"] for w in windows)
+
+
 def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
     name = f"{test}-{arm}-r{rep}"
     rows, meta = load_run(d, name)
-    ev = load_events(d, name, test)
+    ev = load_events(d, name, test, meta)
     start = meta["start_unix_ms"]
     end = start + meta["step_s"] * 1000
     t0 = ev[EVENTS[test][0]]["before_ms"]
-    if t0 - start < MIN_BASELINE_S * 1000:
-        raise Refused(f"{name}: the event came {(t0 - start) / 1000:.1f} s after the start, under {MIN_BASELINE_S} s of baseline")
     res = baseline_and_recovery(rows, start, t0, end)
     if res["baseline_errors"]:
         res["inconclusive"] = f"{res['baseline_errors']} errors before the event"
@@ -411,15 +568,29 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
         res["n_after_warmup"] = sum(1 for r in rows if r["sched_unix_ms"] >= start + DRILL_WARMUP_S * 1000)
         if done_at > ROLLOUT_DEADLINE_S:
             res["inconclusive"] = f"rollout completed at {done_at:.1f} s, after {ROLLOUT_DEADLINE_S} s"
-    if test == "rediskill":
+    if test in ("rediskill", "rediskillcap"):
         stop, back = ev["redis_stop"], ev["redis_back"]
         res["refusals"] = refusals(rows)
-        res["completed_while_down"] = window_completions(rows, stop["after_ms"], back["after_ms"])
-        hold_end = back["before_ms"] + (LEASE_TTL_S - HOLD_SLACK_S) * 1000
-        res["completed_in_hold"] = window_completions(rows, back["after_ms"], hold_end)
+        # Redis is certainly down from the stop's return until the last PING that failed, which began after
+        # redis_back's before-stamp; a request sent later may have met a Redis already back.
+        down = fault_window(rows, stop["after_ms"], back["before_ms"], GATE_CODES[test])
+        res["down"] = down
+        res["completed_while_down"] = down["completed"]
+        windows = [down]
         res["outage_s"] = round((back["after_ms"] - stop["before_ms"]) / 1000, 3)
-        res["pass"] = res["completed_while_down"] == 0 and res["completed_in_hold"] == 0
-    if test == "redisfreeze":
+        safe = down["completed"] == 0
+        if test == "rediskillcap":
+            # Only the cap holds after Redis returns empty, because only its leases were lost with the data.
+            hold_end = back["before_ms"] + (LEASE_TTL_S - HOLD_SLACK_S) * 1000
+            hold = fault_window(rows, back["after_ms"], hold_end, GATE_CODES[test])
+            res["hold"] = hold
+            res["completed_in_hold"] = hold["completed"]
+            windows.append(hold)
+            safe = safe and hold["completed"] == 0
+        after_fault = hold_end if test == "rediskillcap" else back["after_ms"]
+        res.update(verdicts(safe, exposed(windows), res["recovered_in_window"]
+                            and window_completions(rows, after_fault, end) > 0))
+    if test in ("redisfreeze", "redisfreezecap"):
         fz = ev["freeze"]
         lo = fz["after_ms"] - FREEZE_S * 1000 + FREEZE_CLOCK_GRACE_S * 1000
         hi = fz["before_ms"] + FREEZE_S * 1000
@@ -427,27 +598,106 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
         res["frozen_window_s"] = round((hi - lo) / 1000, 3)
         if hi - lo < MIN_FREEZE_WINDOW_S * 1000:
             res["inconclusive"] = f"the certainly-frozen window is {(hi - lo) / 1000:.2f} s, under {MIN_FREEZE_WINDOW_S} s"
-        res["completed_while_frozen"] = window_completions(rows, lo, hi)
-        res["pass"] = res["completed_while_frozen"] == 0
+        frozen = fault_window(rows, lo, hi, GATE_CODES[test])
+        res["frozen"] = frozen
+        res["completed_while_frozen"] = frozen["completed"]
+        res.update(verdicts(frozen["completed"] == 0, exposed([frozen]),
+                            res["recovered_in_window"] and window_completions(rows, fz["after_ms"], end) > 0))
     return res
 
 
+def verdicts(safety: bool, exposure: bool, availability: bool, why: str = "") -> dict:
+    """Three separate findings; a repetition passes only when it was exposed, safe and available.
+
+    An unexposed repetition is inconclusive rather than passed, because a fault the gate never met proves nothing.
+    """
+    out = {"safety": safety, "exposure": exposure, "availability": availability, "pass": safety and availability}
+    if not exposure:
+        out["inconclusive"] = "the fault was not exercised" + (f": {why}" if why else "")
+    return out
+
+
 def stub_stats(d: str, name: str) -> dict:
+    """The stub's counts for the run alone: its counters must read zero just before, so nothing earlier is in them."""
     s = read_json(os.path.join(d, "runs", name + ".stub.json"))
-    after = s.get("after")
-    if not isinstance(after, dict) or not isinstance(after.get("requestsServed"), int) \
-            or not isinstance(after.get("peakInFlight"), int):
-        raise Refused(f"{name}.stub.json has no after.requestsServed and after.peakInFlight")
-    return after
+    before, after = s.get("before"), s.get("after")
+    for label, x in (("before", before), ("after", after)):
+        if not isinstance(x, dict) or not isinstance(x.get("requestsServed"), int) \
+                or not isinstance(x.get("peakInFlight"), int):
+            raise Refused(f"{name}.stub.json has no {label}.requestsServed and {label}.peakInFlight")
+    if before["requestsServed"] != 0 or before["peakInFlight"] != 0:
+        raise Refused(f"{name}: the stub's counters read {before} before the run, so the reset did not take")
+    return {"requestsServed": after["requestsServed"] - before["requestsServed"], "peakInFlight": after["peakInFlight"]}
+
+
+def participation(d: str, name: str, arm: str, tenant: str) -> dict:
+    """Each gateway replica's share of the run's requests, from its own request counter before and after.
+
+    A limit kept per replica passes when one replica takes all the traffic, so a pass counts only when every replica
+    the arm runs took part.
+    """
+    m = read_json(os.path.join(d, "runs", name + ".gw-metrics.json"))
+    before, after = m.get("before"), m.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise Refused(f"{name}.gw-metrics.json has no before and after")
+    needle = f'tenant="{tenant}"'
+
+    def total(series: dict) -> float:
+        return sum(v for k, v in series.items() if k.startswith("gpuaas_gateway_requests_total{") and needle in k)
+
+    per = {pod: total(after[pod]) - total(before.get(pod, {})) for pod in after}
+    n = sum(per.values())
+    ok = len(per) == REPLICAS[arm] and n > 0 and all(v >= MIN_REPLICA_SHARE * n for v in per.values())
+    return {"per_pod": per, "ok": ok}
+
+
+def admission_envelope(rows: list[dict]) -> dict:
+    """The largest excess of completed requests over the token bucket in any interval, and where it lies.
+
+    A request was admitted somewhere between its send and its first byte, so the requests sent from the i-th
+    completion to the j-th were all admitted between the i-th send and the latest first byte among them.
+    A bucket of RL_BURST tokens filled at RL_RPM per minute admits at most RL_BURST plus the fill over that span; one
+    more is allowed for a token that fills while the span's ends are rounded.
+    """
+    done = sorted((r["sent_unix_ms"], r["sent_unix_ms"] + max(r["ttfb_ms"], 0)) for r in rows
+                  if r["outcome"] == "completed")
+    rate = RL_RPM / 60 / 1000
+    worst = {"excess": 0.0, "from_ms": None, "count": 0}
+    for i in range(len(done)):
+        hi = -math.inf
+        for j in range(i, len(done)):
+            hi = max(hi, done[j][1])
+            excess = (j - i + 1) - (RL_BURST + rate * (hi - done[i][0]) + 1)
+            if excess > worst["excess"]:
+                worst = {"excess": round(excess, 3), "from_ms": done[i][0], "count": j - i + 1}
+        if worst["excess"] > 0:
+            # One interval over the bucket already fails the run; the rest would only cost time.
+            break
+    return worst
 
 
 def score_capkill(d: str, rep: int) -> dict:
     name = f"capkill-tobe-r{rep}"
-    rows, _meta = load_run(d, name)
-    load_events(d, name, "capkill")
-    peak = stub_stats(d, name)["peakInFlight"]
-    return {"peak_in_flight": peak, "cap": CAP, "pass": peak <= CAP, "refusals": refusals(rows),
-            "completed": sum(1 for r in rows if r["outcome"] == "completed")}
+    rows, meta = load_run(d, name)
+    ev = load_events(d, name, "capkill", meta)
+    st = stub_stats(d, name)
+    peak, served = st["peakInFlight"], st["requestsServed"]
+    stop, back = ev["redis_stop"], ev["redis_back"]
+    end = meta["start_unix_ms"] + meta["step_s"] * 1000
+    completed = [r for r in rows if r["outcome"] == "completed"]
+    # A stream admitted before the stop and still running after Redis answered again held its slot only through
+    # renewal and reassertion, which is what this test exists to exercise.
+    spanning = sum(1 for r in completed
+                   if r["sent_unix_ms"] < stop["before_ms"] and r["sent_unix_ms"] + r["latency_ms"] > back["after_ms"])
+    lost = sum(1 for r in rows if r.get("code") == LEASE_LOST_CODE)
+    hold_end = back["before_ms"] + (LEASE_TTL_S - HOLD_SLACK_S) * 1000
+    res = {"peak_in_flight": peak, "cap": CAP, "refusals": refusals(rows), "completed": len(completed),
+           "stub_served": served, "spanning_streams": spanning, "lease_lost_cuts": lost}
+    res.update(verdicts(peak <= CAP, spanning >= 1 and peak >= CAP_REACHED_MIN,
+                        lost == 0 and abs(served - len(completed)) <= RL_AGREE
+                        and window_completions(rows, hold_end, end) > 0,
+                        f"{spanning} stream(s) spanned the outage and the peak was {peak}"))
+    return res
 
 
 def score_ratelimit(d: str, arm: str, rep: int) -> dict:
@@ -460,8 +710,16 @@ def score_ratelimit(d: str, arm: str, rep: int) -> dict:
     span = (max(sent) - min(sent)) / 1000
     bound = RL_BURST + RL_RPM / 60 * span
     completed = sum(1 for r in rows if r["outcome"] == "completed")
-    res = {"admitted": served, "client_completed": completed, "bound": round(bound, 3),
-           "pass": served <= math.floor(bound) + 1, "ratio": round(served / bound, 3)}
+    limited = sum(1 for r in rows if r["status"] == 429)
+    env = admission_envelope(rows)
+    part = participation(d, name, arm, TENANT["ratelimit"])
+    res = {"admitted": served, "client_completed": completed, "bound": round(bound, 3), "ratio": round(served / bound, 3),
+           "refused_429": limited, "envelope": env, "replicas": part}
+    # The control's limit is per replica, so it need not refuse at all; its over-admission is what the test must see.
+    res.update(verdicts(served <= math.floor(bound) + 1 and env["excess"] <= 0,
+                        (limited > 0 or arm == "control") and part["ok"],
+                        served >= RL_ADMIT_MIN * bound,
+                        f"{limited} refused by the limit, replicas {part['per_pod']}"))
     if abs(served - completed) > RL_AGREE:
         res["inconclusive"] = f"the stub served {served} and the client completed {completed}"
     return res
@@ -469,11 +727,18 @@ def score_ratelimit(d: str, arm: str, rep: int) -> dict:
 
 def score_cap(d: str, arm: str, rep: int) -> dict:
     name = f"cap-{arm}-r{rep}"
-    load_run(d, name)
-    peak = stub_stats(d, name)["peakInFlight"]
-    res = {"peak_in_flight": peak, "cap": CAP, "pass": peak <= CAP}
-    if arm != "control" and peak < CAP_REACHED_MIN:
-        res["inconclusive"] = f"peak {peak} never reached {CAP_REACHED_MIN}, so the cap was not exercised"
+    rows, _meta = load_run(d, name)
+    st = stub_stats(d, name)
+    peak, served = st["peakInFlight"], st["requestsServed"]
+    completed = sum(1 for r in rows if r["outcome"] == "completed")
+    limited = sum(1 for r in rows if r["status"] == 429 and r.get("code") == "inflight_limited")
+    part = participation(d, name, arm, TENANT["cap"])
+    res = {"peak_in_flight": peak, "cap": CAP, "completed": completed, "stub_served": served, "refused_429": limited,
+           "replicas": part}
+    # The control's limit is per replica, so its own refusals and peak are what the test must see over the cap.
+    reached = peak >= CAP_REACHED_MIN and (limited > 0 or arm == "control")
+    res.update(verdicts(peak <= CAP, reached and part["ok"], completed > 0 and abs(served - completed) <= RL_AGREE,
+                        f"peak {peak}, {limited} refused by the cap, replicas {part['per_pod']}"))
     return res
 
 
@@ -515,9 +780,12 @@ def score(d: str) -> dict:
                     out["inconclusive"].append(f"{name}: {res[name]['inconclusive']}")
         return res
 
-    for test, key in (("podkill", "B_podkill"), ("rolling", "C_rolling"), ("rediskill", "D_rediskill"),
-                      ("redisfreeze", "F_redisfreeze")):
-        res = drills(test, lambda arm, rep, test=test: score_drill(d, test, arm, rep))
+    for tests, key in ((("podkill",), "B_podkill"), (("rolling",), "C_rolling"),
+                       (("rediskill", "rediskillcap"), "D_rediskill"), (("redisfreeze", "redisfreezecap"), "F_redisfreeze")):
+        res = {}
+        for test in tests:
+            res.update(drills(test, lambda arm, rep, test=test: score_drill(d, test, arm, rep)))
+        test = tests[0]
         for arm in TESTS[test]:
             m = medians.get(arm)
             if m is None or m < DRILL_MIN_MAX_SUSTAINED:
@@ -531,6 +799,9 @@ def score(d: str) -> dict:
     def ok(test_key: str, arm: str) -> list[dict]:
         reps_ = out["tests"][test_key]["reps"]
         return [v for k, v in reps_.items() if k.split("-")[1] == arm and "refused" not in v and "inconclusive" not in v]
+
+    def runs(test_key: str) -> int:
+        return len({k.split("-")[0] for k in out["tests"][test_key]["reps"]})
 
     # B: failed requests and recovery time, lower is better.
     b = {}
@@ -552,7 +823,9 @@ def score(d: str) -> dict:
     # D, E, F: a fail in any repetition fails the rule.
     for key, arm in (("D_rediskill", "tobe"), ("E_capkill", "tobe"), ("F_redisfreeze", "tobe")):
         good = ok(key, arm)
-        verdict = "inconclusive" if len(good) < REPS else ("pass" if all(v["pass"] for v in good) else "fail")
+        # D and F run two tests each, one per admission gate, and every repetition of both must be conclusive.
+        verdict = "inconclusive" if len(good) < REPS * runs(key) else (
+            "pass" if all(v["pass"] for v in good) else "fail")
         out["tests"][key]["verdict"] = verdict
     # G and H: each arm passes or fails; the control must fail every repetition or the test is blind.
     for key in ("G_ratelimit", "H_cap"):
@@ -562,8 +835,9 @@ def score(d: str) -> dict:
             verdict[arm] = "inconclusive" if len(good) < REPS else ("pass" if all(v["pass"] for v in good) else "fail")
         # The control fails only when every repetition does: one it passes is one the test could not see.
         good = ok(key, "control")
+        # The control is judged on safety alone: it must over-admit, while still serving, in every repetition.
         verdict["control"] = "inconclusive" if len(good) < REPS else (
-            "fail" if not any(v["pass"] for v in good) else "passed in a repetition")
+            "fail" if not any(v["safety"] for v in good) else "passed in a repetition")
         if verdict["control"] != "fail":
             out["inconclusive"].append(f"{key}: the control's verdict is {verdict['control']}, not fail, so the test "
                                        f"is not shown able to see over-admission")
@@ -583,7 +857,10 @@ def render(res: dict) -> str:
     for name, r in a["reps"].items():
         if "steps" not in r:
             continue
-        lines.append(f"  {name}")
+        lines.append(f"  {name}  gateway restarts during the run: {json.dumps(r.get('gateway_restarts', {}), sort_keys=True)}")
+        for x in r.get("process_restarts", []):
+            lines.append(f"    process restart: {x['pod']} between {x['after_ms']:.0f} and {x['before_ms']:.0f} ms "
+                         f"(CPU counter {x['cpu_from']} -> {x['cpu_to']} s)")
         for s in r["steps"]:
             pods = s.get("pods", {})
             cpu = " ".join(f"{p[-5:]}:{v['cpu_cores']}c/{v['rss_mib']}Mi" for p, v in pods.items())

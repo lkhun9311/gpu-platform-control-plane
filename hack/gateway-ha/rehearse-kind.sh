@@ -28,6 +28,8 @@
 set -uo pipefail
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/gateway-ha/lib.sh
+. "$(dirname "$0")/lib.sh" || exit 2
 # The output directory is taken relative to where the script was started, before it moves to the repository root.
 OUT=$(realpath -m -- "${1:?usage: rehearse-kind.sh <out-dir>}") || exit 2
 cd "$(dirname "$0")/../.." || exit 1
@@ -54,17 +56,30 @@ TAG=gwha
 REDIS_IMG=redis:7.4.7-alpine
 # The digest the unit tests pin; the run checks the image it uses has it, so the two cannot differ by a tag move.
 REDIS_DIGEST=sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+# The client Pod's CPU request; an EKS t3.large has two vCPUs in all, so there it asks for one.
+if [ "$TARGET" = kind ]; then CLIENT_CPU=2; else CLIENT_CPU=1; fi
+# The health gate before every run: a probe at GATE_RATE for GATE_STEP must complete every request, up to GATE_TRIES times.
+GATE_RATE=20
+GATE_STEP=5s
+GATE_TRIES=30
+GATE_SETTLE_S=4
 STEADY_PROFILE="stub://profile?tokens=8&ttft-ms=20&itl-ms=5"
 CAP_PROFILE="stub://profile?tokens=50&ttft-ms=20&itl-ms=20"
-RAMP_RATES=50,100,200,400,800,1200,1600,2000,2500,3000,4000,5000,6000,8000
+# Streams of about 15 s, longer than the 10 s lease, so test E's streams outlive a Redis restart and need renewal and
+# reassertion to keep their slots.
+LONG_PROFILE="stub://profile?tokens=60&ttft-ms=20&itl-ms=250"
+RAMP_RATES=50,100,200,400,800,1200,1600,2000,2500,3000,4000,5000,6000,8000,10000,12000,16000
 # A ramp stops after the first step that breaks the SLO or the lag bound, read as the scorer reads it, because no step
 # above that one can change max sustained RPS.
 RAMP_STOP="-stop-below-completed 0.5 -stop-error-rate 0.001 -stop-ttft-p99-ms 250 -stop-lag-p99-ms 20 -warmup 5s"
-CAPS="tenant-cap=20,*=100000"
+# Each fault is aimed at one admission gate, so the other cannot answer for it: tenant-grl has only a rate limit and
+# tenant-gcap only an in-flight cap, while tenant-load, the ramp's tenant, passes through both.
+CAPS="tenant-load=100000,tenant-gcap=100000,tenant-cap=20"
 LEASE_TTL_S=10
 GW_URL="http://gwha-gateway.$NS.svc:8080/v1/chat/completions"
 DIRECT_URL="http://stub.$SNS.svc:8090/v1/chat/completions"
 CAPSTUB="http://stubcap.$SNS.svc:8090"
+LONGSTUB="http://stublong.$SNS.svc:8090"
 LABEL=gwha.lkhun9311.github.io/study=$STUDY
 TMPROOT=${TMPDIR:-/tmp}
 WORK=$(mktemp -d "$TMPROOT/gwha-XXXXXX") || exit 1
@@ -195,7 +210,8 @@ for ns in "$NS" "$SNS"; do
   CREATED_NS="$CREATED_NS $ns"
 done
 k -n "$NS" create secret generic gateway-api-keys \
-  --from-literal=key-load=tenant-load --from-literal=key-rl=tenant-rl --from-literal=key-cap=tenant-cap >>"$LOG" 2>&1 \
+  --from-literal=key-load=tenant-load --from-literal=key-rl=tenant-rl --from-literal=key-cap=tenant-cap \
+  --from-literal=key-grl=tenant-grl --from-literal=key-gcap=tenant-gcap >>"$LOG" 2>&1 \
   || die "api keys"
 cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "redis and client"
 apiVersion: apps/v1
@@ -234,7 +250,8 @@ spec:
       image: $REDIS_REF
       imagePullPolicy: $REDIS_PULL
       command: ["sleep", "infinity"]
-      resources: {requests: {cpu: "1", memory: 512Mi}}
+      # Two cores, because above 8000 requests per second one core raised the loadgen's lag p99 to several ms.
+      resources: {requests: {cpu: "$CLIENT_CPU", memory: 512Mi}}
 EOF
 run k -n "$NS" rollout status deploy/gateway-redis --timeout=180s || die "redis rollout"
 run k -n "$NS" wait --for=condition=Ready pod/gwha-client --timeout=180s || die "client Ready"
@@ -271,7 +288,25 @@ spec:
   targetNamespace: $SNS
   gpuClass: l40s
   limits: {gpuCount: 4}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: gwha-tenant-grl, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+spec:
+  tenant: tenant-grl
+  targetNamespace: $SNS
+  gpuClass: l40s
+  limits: {gpuCount: 4}
   rateLimit: {requestsPerMinute: 2000000000, burst: 1000000}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: gwha-tenant-gcap, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+spec:
+  tenant: tenant-gcap
+  targetNamespace: $SNS
+  gpuClass: l40s
+  limits: {gpuCount: 4}
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: InferenceDeployment
@@ -292,8 +327,18 @@ spec:
   gpuCount: 0
   replicas: 1
   port: 8090
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: stublong, namespace: $SNS}
+spec:
+  model: {name: stublong, storageUri: "$LONG_PROFILE"}
+  image: $STUB_IMAGE
+  gpuCount: 0
+  replicas: 1
+  port: 8090
 EOF
-for d in stub stubcap; do
+for d in stub stubcap stublong; do
   for _ in $(seq 1 60); do k -n "$SNS" get deploy "$d" >/dev/null 2>&1 && break; sleep 3; done
   run k -n "$SNS" rollout status "deploy/$d" --timeout=240s || die "stub $d rollout"
 done
@@ -303,10 +348,13 @@ done
 cx() { k -n "$NS" exec gwha-client -- "$@"; }
 pod_now() { cx /tmp/loadgen -now 2>>"$LOG" | tr -d '\r'; }
 host_ms() { python3 -c 'import time; print(f"{time.time()*1000:.3f}")'; }
+# event NAME EVENT BEFORE AFTER OK [DETAIL] records one drill action, and whether the action itself is known to have
+# taken effect, which the scorer requires.
 # An empty stamp would write a line the scorer refuses, so it stops the run here instead, where the cause is known.
 event() {
   [ -n "$3" ] && [ -n "$4" ] || die "event $2 of $1 has an empty stamp"
-  printf '{"event":"%s","before_ms":%s,"after_ms":%s}\n' "$2" "$3" "$4" >>"$OUT/runs/$1.events.jsonl"
+  jq -nc --arg e "$2" --argjson b "$3" --argjson a "$4" --argjson ok "$5" --arg d "${6:-}" \
+    '{event: $e, before_ms: $b, after_ms: $a, ok: $ok, detail: $d}' >>"$OUT/runs/$1.events.jsonl" || die "event $2 of $1"
 }
 redis() { k -n "$NS" exec deploy/gateway-redis -- redis-cli "$@"; }
 
@@ -439,12 +487,15 @@ ramp() {
   if [ "$arm" = direct ]; then
     start_load "$name" "$DIRECT_URL" "" stub "$RAMP_RATES" 30s "$RAMP_STOP"
   else
+    previous_logs "$name" before
     start_load "$name" "$GW_URL" key-load stub "$RAMP_RATES" 30s "$RAMP_STOP"
     sample_loop "$name" &
     sampler=$!
   fi
-  wait_load "$name" 1500
+  wait_load "$name" 1800
   if [ -n "$sampler" ]; then touch "$WORK/stop-$name"; wait "$sampler"; fi
+  # A gateway restarted under the ramp left its last words in the previous container's log.
+  [ "$arm" = direct ] || previous_logs "$name" after
 }
 
 podkill() {
@@ -452,8 +503,16 @@ podkill() {
   start_load "$name" "$GW_URL" key-load stub 100 60s
   sleep 20
   victim=$(gw_pods | head -1)
-  b=$(pod_now); run k -n "$NS" delete "$victim" --grace-period=0 --force --wait=false; a=$(pod_now)
-  event "$name" kill "$b" "$a"
+  local uid ok=false gone=false
+  uid=$(k -n "$NS" get "$victim" -o jsonpath='{.metadata.uid}' 2>>"$LOG")
+  b=$(pod_now); run k -n "$NS" delete "$victim" --grace-period=0 --force --wait=false && ok=true; a=$(pod_now)
+  # The delete's acknowledgement is not the stop, so the event is valid only once the Pod with that uid is gone.
+  for _ in $(seq 1 60); do
+    [ "$(k -n "$NS" get "$victim" -o jsonpath='{.metadata.uid}' 2>/dev/null)" = "$uid" ] || { gone=true; break; }
+    sleep 0.5
+  done
+  [ "$gone" = true ] || ok=false
+  event "$name" kill "$b" "$a" "$ok" "victim ${victim#pod/} uid $uid gone=$gone"
   wait_load "$name" 180
   wait_ready "$REPLICAS"
   smoke
@@ -464,29 +523,49 @@ rolling() {
   start_load "$name" "$GW_URL" key-load stub 100 90s
   sleep 15
   b=$(pod_now); run k -n "$NS" rollout restart deploy/gwha-gateway || die "rollout restart"; a=$(pod_now)
-  event "$name" restart "$b" "$a"
+  event "$name" restart "$b" "$a" true
   b=$(pod_now); run k -n "$NS" rollout status deploy/gwha-gateway --timeout=200s || die "rollout status"; a=$(pod_now)
-  event "$name" rollout_complete "$b" "$a"
+  event "$name" rollout_complete "$b" "$a" true
   wait_load "$name" 240
   wait_ready "$REPLICAS"
   smoke
 }
 
-stub_reset() { cx wget -qO- --post-data= "$CAPSTUB/stats/reset" >/dev/null 2>>"$LOG" || die "stub stats reset"; }
-stub_stats() { cx wget -qO- "$CAPSTUB/stats" 2>>"$LOG"; }
+# stub_reset STUB and stub_stats STUB act on one stub's counters, so each test's served count and peak are its own.
+stub_reset() { cx wget -qO- --post-data= "$1/stats/reset" >/dev/null 2>>"$LOG" || die "stub stats reset $1"; }
+stub_stats() { cx wget -qO- "$1/stats" 2>>"$LOG"; }
+
+# gw_metrics prints each gateway Pod's per-tenant request and in-flight counters as {pod: {series: value}}.
+# Taken before and after a correctness test, they show which replicas the test's requests reached.
+gw_metrics() {
+  local p m series out="{}"
+  for p in $(gw_pods); do
+    m=$(k get --raw "/api/v1/namespaces/$NS/pods/${p#pod/}:8081/proxy/metrics" 2>>"$LOG") || continue
+    series=$(grep -E '^gpuaas_gateway_(requests_total|inflight_decisions_total|rate_limited_total)\{' <<<"$m" |
+      jq -Rn '[inputs | capture("^(?<k>[^ ]+) (?<v>[^ ]+)$") | {key: .k, value: (.v | tonumber)}] | from_entries')
+    out=$(jq -c --arg pod "${p#pod/}" --argjson s "${series:-"{}"}" '.[$pod] = $s' <<<"$out")
+  done
+  echo "$out"
+}
 
 # limit_test TEST ARM REP KEY RATE STEP: a run against the cap stub whose served count and peak are the evidence.
+# A fresh connection per request lets the Service spread the requests over every replica, and each replica's counters
+# before and after show that it did.
 limit_test() {
-  local test=$1 arm=$2 rep=$3 key=$4 rate=$5 step=$6 name=$1-$2-r$3 before after
+  local test=$1 arm=$2 rep=$3 key=$4 rate=$5 step=$6 name=$1-$2-r$3 before after mb ma
   # The previous run's streams end before the reset, or its tail would count in this run's peak.
   sleep 3
-  stub_reset
-  before=$(stub_stats) || die "stub stats"
-  start_load "$name" "$GW_URL" "$key" stubcap "$rate" "$step"
+  stub_reset "$CAPSTUB"
+  before=$(stub_stats "$CAPSTUB") || die "stub stats"
+  mb=$(gw_metrics)
+  start_load "$name" "$GW_URL" "$key" stubcap "$rate" "$step" -fresh-conns
   wait_load "$name" 240
   sleep 3
-  after=$(stub_stats) || die "stub stats"
+  after=$(stub_stats "$CAPSTUB") || die "stub stats"
+  ma=$(gw_metrics)
   jq -n --argjson b "$before" --argjson a "$after" '{before: $b, after: $a}' >"$OUT/runs/$name.stub.json" || die "stub json $name"
+  jq -n --argjson b "$mb" --argjson a "$ma" '{before: $b, after: $a}' >"$OUT/runs/$name.gw-metrics.json" ||
+    die "gateway metrics $name"
 }
 
 # fresh_redis replaces the Redis Pod, so no container restart back-off carries over, and waits out the hold it causes.
@@ -497,59 +576,84 @@ fresh_redis() {
   smoke
 }
 
-# redis_stop_and_back NAME stops Redis without saving, then stamps when it answers PING again.
+# redis_stop_and_back NAME... stops Redis without saving, then stamps when it answers PING again, for every run named.
+# The stop is known to have happened only if at least one PING after it failed, so that count is the event's proof.
 redis_stop_and_back() {
-  local name=$1 b a last
-  b=$(pod_now); redis SHUTDOWN NOSAVE >>"$LOG" 2>&1; a=$(pod_now)
-  event "$name" redis_stop "$b" "$a"
-  last=$a
+  local b a sb sa last failed=0 n stopped
+  sb=$(pod_now); redis SHUTDOWN NOSAVE >>"$LOG" 2>&1; sa=$(pod_now)
+  last=$sa
   for _ in $(seq 1 600); do
     b=$(pod_now)
     if redis PING 2>>"$LOG" | grep -q PONG; then
       a=$(pod_now)
-      event "$name" redis_back "$last" "$a"
+      stopped=false
+      [ "$failed" -gt 0 ] && stopped=true
+      for n in "$@"; do
+        event "$n" redis_stop "$sb" "$sa" "$stopped" "failed pings $failed"
+        event "$n" redis_back "$last" "$a" true
+      done
       return 0
     fi
+    failed=$((failed + 1))
     last=$b
     sleep 0.2
   done
   die "Redis did not answer PING again"
 }
 
+# gate_both NAME OTHER runs one health gate and records it for both runs, which start together on the same arm.
+gate_both() {
+  health_gate "$1" gw || return 1
+  cp "$OUT/runs/$1.gate.json" "$OUT/runs/$2.gate.json" || die "gate copy $2"
+}
+
+# rediskill REP runs test D on both gates at once: tenant-grl meets only the rate limit, tenant-gcap only the in-flight
+# cap, so a fail-open in either cannot hide behind the other's refusal.
 rediskill() {
-  local name=rediskill-tobe-r$1
+  local name=rediskill-tobe-r$1 cap=rediskillcap-tobe-r$1
   fresh_redis
-  start_load "$name" "$GW_URL" key-load stub 100 90s
+  gate_both "$name" "$cap" || { log "  $name, $cap: skipped, the arm failed its health gate"; return 0; }
+  start_load "$name" "$GW_URL" key-grl stub 100 90s
+  start_load "$cap" "$GW_URL" key-gcap stub 100 90s
   sleep 20
-  redis_stop_and_back "$name"
+  redis_stop_and_back "$name" "$cap"
   wait_load "$name" 240
+  wait_load "$cap" 240
   smoke
 }
 
+# capkill REP runs test E with streams longer than the lease, so the slots held across the Redis restart are kept only
+# by renewal and reassertion, and a lease that lapsed would let the cap be exceeded.
 capkill() {
   local name=capkill-tobe-r$1 before after
   fresh_redis
+  health_gate "$name" gw || { log "  $name: skipped, the arm failed its health gate (runs/$name.gate.json)"; return 0; }
   sleep 3
-  stub_reset
-  before=$(stub_stats) || die "stub stats"
-  start_load "$name" "$GW_URL" key-cap stubcap 40 90s
+  stub_reset "$LONGSTUB"
+  before=$(stub_stats "$LONGSTUB") || die "stub stats"
+  start_load "$name" "$GW_URL" key-cap stublong 40 90s -fresh-conns
   sleep 30
   redis_stop_and_back "$name"
-  wait_load "$name" 240
+  wait_load "$name" 300
   sleep 3
-  after=$(stub_stats) || die "stub stats"
+  after=$(stub_stats "$LONGSTUB") || die "stub stats"
   jq -n --argjson b "$before" --argjson a "$after" '{before: $b, after: $a}' >"$OUT/runs/$name.stub.json" || die "stub json $name"
   smoke
 }
 
+# redisfreeze REP runs test F on both gates at once, as rediskill does.
 redisfreeze() {
-  local name=redisfreeze-tobe-r$1 b a
+  local name=redisfreeze-tobe-r$1 cap=redisfreezecap-tobe-r$1 b a out="" ok=false
   fresh_redis
-  start_load "$name" "$GW_URL" key-load stub 100 60s
+  gate_both "$name" "$cap" || { log "  $name, $cap: skipped, the arm failed its health gate"; return 0; }
+  start_load "$name" "$GW_URL" key-grl stub 100 60s
+  start_load "$cap" "$GW_URL" key-gcap stub 100 60s
   sleep 20
-  b=$(pod_now); redis DEBUG SLEEP 8 >>"$LOG" 2>&1; a=$(pod_now)
-  event "$name" freeze "$b" "$a"
+  b=$(pod_now); out=$(redis DEBUG SLEEP 8 2>>"$LOG") && grep -q OK <<<"$out" && ok=true; a=$(pod_now)
+  event "$name" freeze "$b" "$a" "$ok" "$out"
+  event "$cap" freeze "$b" "$a" "$ok" "$out"
   wait_load "$name" 180
+  wait_load "$cap" 180
   smoke
 }
 
@@ -562,12 +666,13 @@ for rep in $(seq 1 "$REPS"); do
   for arm in $order; do
     log "== rep $rep arm $arm"
     apply_arm "$arm"
-    ramp "$arm" "$rep"
-    podkill "$arm" "$rep"
-    rolling "$arm" "$rep"
-    limit_test ratelimit "$arm" "$rep" key-rl 30 60s
-    limit_test cap "$arm" "$rep" key-cap 40 60s
+    gated "ramp-$arm-r$rep" gw ramp "$arm" "$rep"
+    gated "podkill-$arm-r$rep" gw podkill "$arm" "$rep"
+    gated "rolling-$arm-r$rep" gw rolling "$arm" "$rep"
+    gated "ratelimit-$arm-r$rep" gw limit_test ratelimit "$arm" "$rep" key-rl 30 60s
+    gated "cap-$arm-r$rep" gw limit_test cap "$arm" "$rep" key-cap 40 60s
     if [ "$arm" = tobe ]; then
+      # Each of these replaces Redis and waits out its hold first, so the gate runs after that inside the scenario.
       rediskill "$rep"
       capkill "$rep"
       redisfreeze "$rep"
@@ -575,9 +680,9 @@ for rep in $(seq 1 "$REPS"); do
   done
   log "== rep $rep control and direct"
   apply_arm control
-  limit_test ratelimit control "$rep" key-rl 30 60s
-  limit_test cap control "$rep" key-cap 40 60s
-  ramp direct "$rep"
+  gated "ratelimit-control-r$rep" gw limit_test ratelimit control "$rep" key-rl 30 60s
+  gated "cap-control-r$rep" gw limit_test cap control "$rep" key-cap 40 60s
+  gated "ramp-direct-r$rep" direct ramp direct "$rep"
 done
 
 log "== manifest and score"
