@@ -219,8 +219,8 @@ about another tenant's keys.
 ## Deadlines
 
 A first version bounded only the coroutine: `withTimeout` around `runInterruptible(Dispatchers.IO)`.
-A bare codex review found that this does not reach the database, and it was right: an interrupt does not stop a
-PostgreSQL socket read, so a stalled query kept its pooled connection after the caller had been answered.
+This did not reach the database: an interrupt does not stop a PostgreSQL socket read, so a stalled query kept its
+pooled connection after the caller had been answered.
 The deadline now reaches Postgres:
 
 - The budget of a call is the shorter of the server cap (`control-api.grpc.max-call-duration`, default 10s, a setting)
