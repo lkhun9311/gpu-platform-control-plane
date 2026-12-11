@@ -48,6 +48,7 @@ declare -A ENVS=([hack/kserve-backend-kind.sh]=CLUSTER=kserve-backend [hack/engi
 # Any other script that does is a new copy of the pattern, and this check fails until it is run above or listed here.
 EXEMPT=(
   hack/serving-release.sh                # its own ownership mark, checked by check-serving-release-cluster.sh
+  hack/model-release/rehearse-kind.sh    # the same ownership mark, checked by check-model-release-cluster.sh
   hack/aibrix-lane2.sh hack/llmd-kv-lab.sh  # down deletes only a cluster carrying the owner ConfigMap up made
   hack/drill/setup.sh hack/slo-autoscaling.sh  # delete only in a teardown or down subcommand a person runs
   hack/fragmentation-cluster.sh          # up is run above; down is a subcommand a person runs
