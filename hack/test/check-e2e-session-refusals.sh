@@ -3,6 +3,8 @@
 # Runs hack/eks-gitops-session.sh with STUDY=e2e against stub tools, to show what the mode refuses before anything is
 # built: a combination with SERVE or KEEP_UP, a TTL short of its waits, a credential that expires first, a dirty tree,
 # and missing ECR repositories; and that with all of them in place it goes on to the nightly destroy check.
+# OTEL_LOAD=yes is checked the same way: alone, malformed, with a TTL short of its added waits, and over an occupied
+# record directory.
 #
 #   bash hack/test/check-e2e-session-refusals.sh
 #
@@ -40,7 +42,7 @@ case "$(basename "$0") $*" in
 esac
 EOF
 chmod +x "$work/bin/stub"
-for t in aws terraform kubectl helm gh docker; do ln -s stub "$work/bin/$t"; done
+for t in aws terraform kubectl helm gh docker kustomize; do ln -s stub "$work/bin/$t"; done
 # git is the real one: the mode reads the tree's state from it.
 ln -s "$(command -v git)" "$work/bin/git"
 
@@ -50,7 +52,7 @@ make_repo() {
   mkdir -p "$repo/hack/lib" "$repo/hack/eks-serve/holdcap-study"
   cp hack/eks-gitops-session.sh "$repo/hack/"
   cp hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
-    hack/lib/train-session.sh hack/lib/gpu-ttl.sh "$repo/hack/lib/"
+    hack/lib/train-session.sh hack/lib/gpu-ttl.sh hack/lib/boundary-gates.sh "$repo/hack/lib/"
   cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
   printf 'ex/\n' >"$repo/.gitignore"
   git -C "$repo" init -q && git -C "$repo" add -A &&
@@ -142,6 +144,50 @@ if grep -q "could not read the nightly destroy workflow's state" <<<"$out" && ! 
 else
   bad "with every check met the session stopped elsewhere: $(grep -m1 FATAL <<<"$out")"
 fi
+# OTEL_LOAD=yes adds its 1,800 s budget and 1,900 s of waits to the 2,100 s harness and 3,000 s of waits: 147 minutes.
+out="$(session 146 OTEL_LOAD=yes STUB_ECR="$ALL")"
+if grep -q "STUDY=e2e needs TTL_MINUTES of at least 147" <<<"$out"; then
+  ok "OTEL_LOAD=yes raises the TTL STUDY=e2e needs to 147 minutes"
+else
+  bad "OTEL_LOAD=yes did not raise the TTL needed to 147: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 147 OTEL_LOAD=yes STUB_ECR="$ALL")"
+if grep -q "could not read the nightly destroy workflow's state" <<<"$out" && ! grep -qE "FATAL: (STUDY=e2e|OTEL)" <<<"$out"; then
+  ok "with OTEL_LOAD=yes and 147 minutes the mode goes on to the nightly destroy check"
+else
+  bad "with OTEL_LOAD=yes and 147 minutes the session stopped elsewhere: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 200 OTEL_LOAD=maybe)"
+if grep -q "OTEL_LOAD must be yes or unset" <<<"$out"; then
+  ok "OTEL_LOAD=maybe is refused"
+else
+  bad "OTEL_LOAD=maybe was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 200 OTEL_LOAD=yes OTEL_BUDGET=soon)"
+if grep -q "OTEL_BUDGET must be a whole number" <<<"$out"; then
+  ok "an OTEL_BUDGET that is not a number is refused"
+else
+  bad "OTEL_BUDGET=soon was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+occupied="$repo/ex/occupied"
+mkdir -p "$occupied/otel" && echo old >"$occupied/otel/verdict.json"
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES=900 SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  EGRESS_CIDR=192.0.2.1/32 STUDY=e2e TTL_MINUTES=200 EXDIR="$occupied" OTEL_LOAD=yes \
+  timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
+if grep -q "OTEL_LOAD=yes needs an empty .*/otel" <<<"$out"; then
+  ok "an otel record directory holding an earlier run's files is refused"
+else
+  bad "an occupied otel record directory was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES=900 SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  EGRESS_CIDR=192.0.2.1/32 TTL_MINUTES=200 EXDIR="$repo/ex/alone" OTEL_LOAD=yes \
+  timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
+if grep -q "OTEL_LOAD=yes runs with the end-to-end harness's images, so it needs STUDY=e2e" <<<"$out"; then
+  ok "OTEL_LOAD=yes without STUDY=e2e is refused"
+else
+  bad "OTEL_LOAD=yes without STUDY=e2e was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+
 out="$(env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" SESSION_CONFIRM=yes AWS_PROFILE=stub \
   EGRESS_CIDR=192.0.2.1/32 STUDY=nope EXDIR="$repo/ex/nope" timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1)"
 if grep -q "(holdcap, prefixroute, gpucase, release, e2e)" <<<"$out"; then
