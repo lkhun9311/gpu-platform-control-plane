@@ -1,7 +1,7 @@
 # Model release pipeline: versioned reference, canary beside stable, metric gate, promote or roll back
 
 Date: 2026-12-11.
-Status: design; implemented in `hack/model-release/` and `config/model-release/`, rehearsal not yet run.
+Status: implemented in `hack/model-release/` and `config/model-release/`; unit-tested; the kind rehearsal has not been run.
 
 ## Intent
 
@@ -72,7 +72,8 @@ Not used, and nothing here claims to be Argo Rollouts.
   would sync.
   Its annotations carry the revision, the manifest digest and the reference path.
   No Application is added to `config/argocd`, because that app-of-apps deploys to the EKS cluster.
-- `hack/model-release/release.py`: `verify-ref`, `render`, `load`, `scrape`, `decide`, `recheck`.
+- `hack/model-release/release.py`: `verify-ref`, `make-ref`, `render`, `settle`, `scrape`, `load`, `decide`,
+  `recheck`, `guard`, `guard-check`.
 - `hack/model-release/rehearse-kind.sh`: one promote and one roll-back end to end on kind, or one candidate.
 - `.github/workflows/model-release.yml`: unit tests on pull requests; the kind release on `workflow_dispatch`,
   which uploads a promotion patch instead of pushing it.
@@ -82,8 +83,12 @@ Not used, and nothing here claims to be Argo Rollouts.
 1. `verify-ref` on the stable and candidate references; a digest that does not match refuses the release.
 2. Render the canary (`<stable name>-canary`, same served model name, the candidate's `storageUri`, `RoundRobin`)
    and apply it; wait until it is Ready at its own generation, as `serving-release.sh` waits.
-3. Scrape the gateway's `/metrics` (`before`), send the window's traffic through the gateway, scrape again
-   (`after`), then read each request's diagnostics entry by the `X-Request-Id` the client set.
+3. Send single requests until the gateway has routed one to each arm (`settle`), because its cache learns of the
+   canary after the canary is Ready.
+   Then scrape the gateway's `/metrics` (`before`), send the window's traffic, read each request's diagnostics entry
+   by the `X-Request-Id` the client set, and scrape again (`after`).
+   The entries are read before the second scrape because the gateway adds an entry only after it has counted the
+   request, so every counted request of the window is in the second scrape.
 4. `decide` writes the release record.
 5. Promote: render `stable.yaml` for the candidate, apply it (the kind stand-in for an Argo sync), wait Ready at its
    new generation, then delete the canary.
@@ -132,23 +137,69 @@ TTFT is the entry's `firstContentMs`, the gateway's own handler-entry-to-first-c
 
 **Promote** otherwise.
 
+The driver adds three refusals of its own, outside the gate, because each means the window never measured a split:
+`model-name-differs` (the two references serve different model names, so no route is shared),
+`canary-not-ready` (the canary did not become Ready at its generation within `WAIT_S`), and `split-not-seen` (the
+gateway did not route a request to each arm within 60 s of the canary being Ready).
+`release.py recheck` recomputes `model-name-differs` too; the other two have no window to recompute.
+
 The default thresholds are settings, not measurements: `minSamplesPerArm` 100, `maxErrorRate` 0.01, `ttftRatio`
 1.25, `ttftSlackMs` 50, `ttftSloMs` 1000 (the bound `serving-release` already uses), `maxStalenessS` 300.
 The slack exists because a CPU stub's first content arrives in a few milliseconds, where a ratio alone would turn
 scheduling noise into a regression; whether 50 ms is the right slack for a GPU engine is unknown.
 They are written into every record, so a record judged under other thresholds says so.
 
+## Running it
+
+Unit tests, no cluster: `python3 -I -B -m unittest discover -s hack/model-release -t hack/model-release -p 'test_*.py'`,
+which `hack/python-ci.sh` also runs.
+Cluster ownership with stubbed kind, docker, make and kubectl: `bash hack/test/check-model-release-cluster.sh`.
+
+The kind rehearsal, run by the owner, one at a time:
+
+```
+OUT=<run dir> hack/model-release/rehearse-kind.sh                     # promote r2, then roll back r3
+MODE=release CANDIDATE=config/model-release/models/stub-chat/r2.json OUT=<run dir> hack/model-release/rehearse-kind.sh
+```
+
+It builds the operator, gateway and stub images, creates a kind cluster named `model-release-<time>-<pid>` with the
+gateway on host ports 31096 (chat) and 31097 (metrics), and removes that cluster's node by container ID afterwards
+unless `KEEP=1`.
+It refuses a `CLUSTER` that already exists, and every other ownership rule is `hack/serving-release.sh`'s.
+The gateway is started with `--diagnostics-requests=20000`; the tenant's rate limit is 12000 a minute with a burst
+of 600, so a 429 is not what the window measures.
+
+What a passing rehearsal leaves under `OUT`:
+
+| file | what it holds |
+|---|---|
+| `summary.json` | `result` pass, and per scenario the verdict and the driver's checks |
+| `promote/release-record.json` | verdict `promote`, both arms' rows, errors and p99, the scrapes' readings, the thresholds, the input files' sha256, and `driver` (action, guard summary, recheck line) |
+| `promote/promotion.patch` | the change to `config/model-release/serving/stable.yaml` that a commit would make |
+| `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
+| `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
+| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action; `stableFailures` must be 0 |
+| `log.txt` | every command and its output |
+
+The exit status is 0 when both scenarios pass, 1 when either does not, and 2 on a setup failure.
+
 ## What this does not claim
 
-- No GPU, no vLLM, no real weights. The engines are the benchharness CPU stub; the TTFT the gate compares is a
-  configured delay, and no latency from a rehearsal says anything about a GPU engine.
-- Not Argo CD in the loop. The promotion is a manifest change and a patch; in kind the new manifest is applied with
-  `kubectl`, which stands in for the sync. No commit is pushed by the pipeline.
-- Not Argo Rollouts, not a weighted canary. The split is RoundRobin, one request in two, so a bad canary sees half
-  the traffic for the window.
-- Not zero downtime in general. The rehearsal checks that the stable backend failed no request while the canary was
-  removed or the stable object was updated, over the guard load it sent, in one kind cluster.
-- An erroring candidate is covered by the gate's unit tests only: the stub has no error-injection profile, so the
-  kind rehearsal exercises promote and the TTFT roll-back.
-- One gateway replica. The ring and `/metrics` are per process, so with more replicas each would have to be read.
-- No numbers are reported here. The rehearsal has not been run when this is written.
+- No GPU, no vLLM, no real weights.
+  The engines are the benchharness CPU stub, the TTFT the gate compares is a configured delay, and no latency from a
+  rehearsal says anything about a GPU engine.
+- Not Argo CD in the loop.
+  The promotion is a manifest change and a patch; in kind the new manifest is applied with `kubectl`, which stands in
+  for the sync.
+  No commit is pushed by the pipeline.
+- Not Argo Rollouts, not a weighted canary.
+  The split is RoundRobin, one request in two, so a bad canary sees half the traffic for the window.
+- Not zero downtime in general.
+  The rehearsal checks that the stable backend failed no request while the canary was removed or the stable object
+  was updated, over the guard load it sent, in one kind cluster.
+- An erroring candidate is covered by the gate's unit tests only.
+  The stub has no error-injection profile, so the kind rehearsal exercises promote and the TTFT roll-back.
+- One gateway replica.
+  The ring and `/metrics` are per process, so with more replicas each would have to be read.
+- No numbers are reported here.
+  The rehearsal had not been run when this was written.
