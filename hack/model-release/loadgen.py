@@ -115,8 +115,32 @@ def window(url, key, model, run_id, requests, concurrency, timeout_s, base, out_
     return rows
 
 
-def guard(url, key, model, run_id, concurrency, timeout_s, stop_file, max_s, out_rows):
-    """Keeps traffic on the model until stop_file exists or max_s passes, for the zero-failure check of an action."""
+def settle(url, key, model, backends, run_id, timeout_s, max_s):
+    """Sends single requests until every named backend has answered one, or max_s passes; returns the backends seen.
+
+    The gateway learns of a new InferenceDeployment from its cache, so a canary that is Ready may not be routed to
+    yet, and a window opened before then would measure the stable arm alone.
+    These requests are sent before the window's first scrape, so they are not part of what the gate reads.
+    """
+    deadline = time.monotonic() + max_s
+    seen = set()
+    seq = 0
+    while time.monotonic() < deadline and not set(backends) <= seen:
+        r = one(url, key, model, f"{run_id}-s{seq:04d}", seq, timeout_s)
+        seq += 1
+        if r["status"] == 200 and r["done"] and r["backendHeader"]:
+            seen.add(r["backendHeader"])
+        else:
+            time.sleep(0.5)
+    return seen
+
+
+def guard(url, key, model, run_id, concurrency, timeout_s, stop_file, max_s, out_rows, pause_s=0.0):
+    """Keeps traffic on the model until stop_file exists or max_s passes, for the zero-failure check of an action.
+
+    pause_s spaces each worker's requests, so the guard stays under the tenant's rate limit and a 429 cannot stand
+    in for a failure of the release.
+    """
     deadline = time.monotonic() + max_s
     rows = []
     lock = threading.Lock()
@@ -129,6 +153,8 @@ def guard(url, key, model, run_id, concurrency, timeout_s, stop_file, max_s, out
             r = one(url, key, model, f"{run_id}-g{seq:06d}", seq, timeout_s)
             with lock:
                 rows.append(r)
+            if pause_s:
+                time.sleep(pause_s)
 
     threads = [threading.Thread(target=worker) for _ in range(concurrency)]
     for th in threads:

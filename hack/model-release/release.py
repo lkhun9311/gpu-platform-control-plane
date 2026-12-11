@@ -9,6 +9,7 @@
                     --concurrency C --rows FILE --window FILE
     release.py guard --url CHAT_URL --key KEY --model M --run-id ID --concurrency C --stop-file F --max-s S
                      --rows FILE
+    release.py settle --url CHAT_URL --key KEY --model M --run-id ID --backends NS/A,NS/B [--max-s S]
     release.py guard-check --rows FILE --stable-backend NS/NAME
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
                       --stable-backend NS/NAME --canary-backend NS/NAME --tenant T --out RECORD
@@ -16,7 +17,7 @@
 
 decide exits 0 whenever it wrote a record, whatever the verdict; the verdict is the record's, so a caller reads it
 rather than an exit code that a crash could also produce.
-Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, guard-check, recheck).
+Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, settle, guard-check, recheck).
 """
 
 import argparse
@@ -123,9 +124,16 @@ def cmd_load(a):
     return 0
 
 
+def cmd_settle(a):
+    want = [b for b in a.backends.split(",") if b]
+    seen = loadgen.settle(a.url, a.key, a.model, want, a.run_id, a.timeout_s, a.max_s)
+    print(json.dumps({"want": want, "seen": sorted(seen)}))
+    return 0 if set(want) <= seen else 1
+
+
 def cmd_guard(a):
     rows, timed_out = loadgen.guard(a.url, a.key, a.model, a.run_id, a.concurrency, a.timeout_s, a.stop_file,
-                                    a.max_s, a.rows)
+                                    a.max_s, a.rows, a.pause_s)
     print(json.dumps({"rows": len(rows), "stoppedByDeadline": timed_out}))
     return 0
 
@@ -271,7 +279,15 @@ def main(argv=None):
     s.add_argument("--concurrency", type=int, default=2)
     s.add_argument("--max-s", type=float, required=True)
     s.add_argument("--timeout-s", type=float, default=30.0)
+    s.add_argument("--pause-s", type=float, default=0.1)
     s.set_defaults(fn=cmd_guard)
+
+    s = sub.add_parser("settle")
+    for flag in ("--url", "--key", "--model", "--run-id", "--backends"):
+        s.add_argument(flag, required=True)
+    s.add_argument("--max-s", type=float, default=60.0)
+    s.add_argument("--timeout-s", type=float, default=30.0)
+    s.set_defaults(fn=cmd_settle)
 
     s = sub.add_parser("guard-check")
     s.add_argument("--rows", required=True)

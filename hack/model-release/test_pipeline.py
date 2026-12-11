@@ -327,6 +327,16 @@ class Guard(unittest.TestCase):
         rows[0]["status"] = 500
         self.assertEqual(release.guard_summary(rows, s)["stableFailures"], 1)
 
+    def test_settle_waits_for_every_named_backend(self):
+        gw = FakeGateway({"serving/a": (0.0, 200), "serving/b": (0.0, 200)})
+        self.addCleanup(gw.close)
+        url = gw.url + "/v1/chat/completions"
+        self.assertEqual(loadgen.settle(url, "k", "m", ["serving/a", "serving/b"], "s", 5.0, 10.0),
+                         {"serving/a", "serving/b"})
+        # A backend the gateway never routes to is not seen, so the window is not opened on one arm.
+        seen = loadgen.settle(url, "k", "m", ["serving/a", "serving/missing"], "s2", 5.0, 1.0)
+        self.assertNotIn("serving/missing", seen)
+
     def test_guard_stops_on_its_file(self):
         gw = FakeGateway({"serving/stub-chat": (0.0, 200)})
         self.addCleanup(gw.close)
