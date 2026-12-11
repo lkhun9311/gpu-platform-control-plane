@@ -148,6 +148,9 @@ class KeyGrpcTest : PostgresTest() {
         assertThat(resolved.scopesList).containsExactlyElementsOf(rest["scopes"].map { it.asText() })
         assertThat(resolved.version).isEqualTo(rest["version"].asInt())
         assertThat(resolved.keyPrefix).isEqualTo(rest["keyPrefix"].asText())
+        // Both answers now come from one row mapping, so their agreement alone would pass a column mapped wrongly in
+        // both; the prefix is checked against the secret itself.
+        assertThat(resolved.keyPrefix).isEqualTo(secret.substring(0, 10))
         assertThat(rest["status"].asText()).isEqualTo("active")
     }
 
