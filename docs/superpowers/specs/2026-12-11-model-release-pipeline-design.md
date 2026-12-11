@@ -192,7 +192,8 @@ What a passing rehearsal leaves under `OUT`:
 | `promote/promotion.patch` | the change to `config/model-release/serving/stable.yaml` that a commit would make |
 | `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
 | `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
-| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action, which ends only once the replaced Pods are gone; `stableFailures` must be 0, `covered` true, and `maxStableGapMs` at most `maxStableGapSettingMs` |
+| `*/guard-rows.jsonl`, `*/guard.json`, `*/guard-metrics-*.json` | the guard load during the action, which ends only once the replaced Pods are gone, and the gateway scrapes around it; `stableFailures` must be 0, `covered` true, `maxStableGapMs` at most `maxStableGapSettingMs`, and `attribution` exact |
+| `*/baseline.json` | whether the live stable was the scenario's stable reference before anything was deployed |
 | `promote/rollout.json` | `rollout-check`'s facts; `rolled` and `drained` must be true |
 | `*/gateway.log`, `*/events.json` | the gateway's log and the serving namespace's events, kept to explain a failed request afterwards |
 | `refs/` | the frozen copies of every reference the run read, and under `refs/artifacts/` of the files they list, which each decision verifies again |
@@ -291,6 +292,50 @@ files total 702 bytes: copying them costs less than hashing them again, and it r
 a use rather than narrowing it.
 A reference whose `artifactRoot` is not a relative path inside the repository is refused when it is read.
 
+### A fallback answers under the first backend's name
+
+The guard attributes a row to the backend in its `X-Routing-Backend` header, which names the backend the gateway chose
+first.
+A request whose connection to that backend fails falls back to the other one under the same header, so during a
+rollout a canary answer could be counted as a stable success.
+The gateway gives no per-request sign of a fallback: no response header, nothing in the diagnostics entry, and its
+`upstream request failed` log line, written for every failed attempt, carries the backend's host but no request id.
+It does count them, in `gpuaas_gateway_backend_fallbacks_total`.
+So the rehearsal now scrapes the gateway right before and right after the guard, and `guard-check` passes only when
+the scrapes bracket every guard row, the request counter shows no restart, and no fallback happened between them
+(`attribution` exact).
+A guard with a fallback is refused as a whole, because its rows cannot say which of them fell back.
+
+The archived runs had no scrapes around their guards, so they were re-checked from what they kept:
+
+- The promote guard ran between promote's `metrics-after.json` and rollback's `metrics-before.json`, which bracket
+  its rows.
+  In the failing run, 20261211T153526Z, `backend_fallbacks_total` went from absent to 1 across that interval, so one
+  request was answered by a backend other than its header names, and the 40 stable successes may include it.
+  In the passing run, 20261211T160515Z, and in the run at b0422bb8 that was not archived, the counter stayed absent,
+  so no request in those promote guards fell back.
+- No scrape follows a roll-back guard, so those were re-checked from `gateway.log`, which in both passing runs starts
+  before the first scenario's load.
+  It has no `upstream request failed` line, and a fallback needs a failed attempt, which writes one.
+  So no request in those roll-back guards fell back either.
+
+The 0-failure results of the passing runs therefore stand with exact attribution.
+
+### A failed step could still pass, or leave the canary serving
+
+- A failed `action` after a successful recheck cleared the decision without failing the scenario, so a promote
+  verdict could still pass.
+  It now fails the scenario, and the action that ran must also be the one the expected verdict calls for.
+- A failed load or decide returned before the canary was removed, so with `KEEP=1` an unjudged canary kept serving.
+  Both now write a refused record (`load-failed`, `decide-failed`) and go on to the canary's removal.
+- The roll-back scenario assumed r2 was serving because the promote scenario was meant to put it there.
+  Each scenario now reads the live stable first and compares its storage URI, revision and manifest digest with the
+  scenario's stable reference.
+  On a mismatch nothing is deployed, and the record is refused with `baseline-differs` and names the live baseline.
+  The release record keeps the comparison under `driver.baseline`.
+
+`release_one` is tested by running it with every cluster call stubbed, for each of these paths.
+
 ## What this does not claim
 
 - No GPU, no vLLM, no real weights.
@@ -323,5 +368,8 @@ A reference whose `artifactRoot` is not a relative path inside the repository is
 - The gap setting is tied to this guard and these arms.
   A scenario whose healthy arm answers more slowly than 2.5 s, or a guard with other workers or pause, needs the
   setting derived again.
+- Attribution is per guard, not per row.
+  One fallback fails the whole guard; a gateway that named the serving backend on each response would let the guard
+  attribute rows one by one.
 - Copying artifacts suits files under a kilobyte.
   Real weights would need the storage URI to name immutable, content-addressed objects rather than a copy per run.
