@@ -1948,8 +1948,9 @@ clear_kueue_and_operator() {
     done <<<"$objs"
     kc delete "$o" --ignore-not-found --wait=false >>"$log" 2>&1 || return 1
   done
+  # A cluster already cleared has no Kueue CRDs, and kubectl get with no resource fails, so the wait is skipped.
   # shellcheck disable=SC2086 # one argument per CRD name is intended.
-  e2e_wait 300 kc get --ignore-not-found -o name $crds || {
+  [[ -z "$crds" ]] || e2e_wait 300 kc get --ignore-not-found -o name $crds || {
     log "clear: Kueue CRDs were still present 300 s after their deletion"
     return 1
   }
