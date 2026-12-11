@@ -1,6 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.grpc
 
-import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.DomainCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
@@ -22,6 +22,8 @@ import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger
+import com.google.protobuf.Timestamp
+import com.google.protobuf.util.Timestamps
 import io.grpc.Status
 import java.math.BigDecimal
 import java.time.OffsetDateTime
@@ -57,7 +59,7 @@ class UsageGrpcTest : PostgresTest() {
     @Autowired lateinit var tx: TransactionTemplate
     @Autowired lateinit var access: Access
     @Autowired lateinit var usage: TenantUsageQuery
-    @Autowired lateinit var props: GrpcProperties
+    @Autowired lateinit var calls: DomainCalls
 
     private lateinit var server: InProcessGrpc
     private lateinit var stub: UsageServiceCoroutineStub
@@ -118,8 +120,8 @@ class UsageGrpcTest : PostgresTest() {
         assertThat(g.inputTokens).isEqualTo(totals["inputTokens"].asLong())
         assertThat(g.outputTokens).isEqualTo(totals["outputTokens"].asLong())
         assertThat(BigDecimal(g.costUsd)).isEqualByComparingTo(totals["costUsd"].decimalValue())
-        assertThat(g.from.toOffsetDateTime()).isEqualTo(OffsetDateTime.parse(rest["from"].asText()))
-        assertThat(g.to.toOffsetDateTime()).isEqualTo(OffsetDateTime.parse(rest["to"].asText()))
+        assertThat(g.from.toOffsetDateTime("test")).isEqualTo(OffsetDateTime.parse(rest["from"].asText()))
+        assertThat(g.to.toOffsetDateTime("test")).isEqualTo(OffsetDateTime.parse(rest["to"].asText()))
     }
 
     /** No priced row leaves the cost unset, as REST answers null, rather than claiming a cost of zero. */
@@ -146,7 +148,7 @@ class UsageGrpcTest : PostgresTest() {
     @Test
     fun theStreamYieldsEveryRowOnceAcrossPages() {
         val rows = append(11, priced = true)
-        val small = UsageGrpcService(usage, access, props, pageSize = 2)
+        val small = UsageGrpcService(usage, access, calls, pageSize = 2)
         InProcessGrpc(GrpcServices(listOf(small), grpc.auth)).use { s ->
             val got = runBlocking {
                 UsageServiceCoroutineStub(s.channel).streamUsageRecords(
@@ -161,7 +163,7 @@ class UsageGrpcTest : PostgresTest() {
                 ).toList()
             }
             assertThat(got.map { it.entryId }).containsExactlyInAnyOrderElementsOf(rows.map { it.entryId() })
-            val keys = got.map { it.endedAt.toOffsetDateTime() to it.entryId }
+            val keys = got.map { it.endedAt.toOffsetDateTime("test") to it.entryId }
             assertThat(keys).isEqualTo(keys.sortedWith(compareBy({ it.first }, { it.second })))
             assertThat(got.sumOf { it.inputTokens }).isEqualTo(rows.sumOf { it.inputTokens() })
         }
@@ -203,6 +205,44 @@ class UsageGrpcTest : PostgresTest() {
                 .with(httpBasic("root", "root-pw")),
         ).andReturn().response.status
         assertThat(rest).isEqualTo(400)
+    }
+
+    /** Nanos of a whole second or more are refused, not carried into the seconds as if the caller meant them. */
+    @Test
+    fun anOutOfRangeNanosIsInvalidArgument() {
+        val bad = Timestamp.newBuilder().setSeconds(T0.toEpochSecond()).setNanos(1_000_000_000).build()
+        val req = getTenantUsageRequest {
+            tenantId = tenant
+            window = window {
+                from = T0.minusHours(1).toTimestamp()
+                to = bad
+            }
+        }
+        val status = statusOf { runBlocking { stub.getTenantUsage(req, basic("root")) } }
+        assertCode(status, Status.Code.INVALID_ARGUMENT)
+        assertThat(status.description).contains("window.to")
+    }
+
+    /**
+     * A second past 9999-12-31 is refused on both RPCs, rather than read as a year Java can hold.
+     * The window's start is left unset, so the 31-day rule cannot be what refuses it.
+     */
+    @Test
+    fun anOutOfRangeSecondIsInvalidArgument() {
+        val bad = Timestamp.newBuilder().setSeconds(Timestamps.MAX_VALUE.seconds + 1).build()
+        val req = getTenantUsageRequest {
+            tenantId = tenant
+            window = window { to = bad }
+        }
+        assertCode(statusOf { runBlocking { stub.getTenantUsage(req, basic("root")) } }, Status.Code.INVALID_ARGUMENT)
+        val stream = streamUsageRecordsRequest {
+            tenantId = tenant
+            window = window { to = bad }
+        }
+        assertCode(
+            statusOf { runBlocking { stub.streamUsageRecords(stream, basic("root")).toList() } },
+            Status.Code.INVALID_ARGUMENT,
+        )
     }
 
     @Test

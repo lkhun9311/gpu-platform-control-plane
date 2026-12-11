@@ -1,6 +1,8 @@
 package io.github.lkhun9311.gpuaas.controlapi.key.grpc
 
+import com.zaxxer.hikari.HikariDataSource
 import io.github.lkhun9311.gpuaas.controlapi.grpc.AUTHORIZATION
+import io.github.lkhun9311.gpuaas.controlapi.grpc.DomainCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerLifecycle
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
@@ -23,6 +25,7 @@ import io.grpc.Status
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import javax.sql.DataSource
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -31,18 +34,20 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * KeyService.ResolveKey over an in-process server, against the suite's Postgres.
  *
  * Mutations that turn this red: drop the Access.mayRead check from ApiKeyService.resolve, map NotFoundException
- * to anything but NOT_FOUND in toStatus, or run the domain call with withContext(Dispatchers.IO) in place of
- * runInterruptible.
+ * to anything but NOT_FOUND in toStatus, run the domain call with withContext(Dispatchers.IO) in place of
+ * runInterruptible, or drop the statement_timeout DomainCalls sets.
  */
 @AutoConfigureMockMvc
 class KeyGrpcTest : PostgresTest() {
@@ -54,6 +59,50 @@ class KeyGrpcTest : PostgresTest() {
     @Autowired lateinit var tx: TransactionTemplate
     @Autowired lateinit var props: GrpcProperties
     @Autowired lateinit var lifecycle: GrpcServerLifecycle
+    @Autowired lateinit var txManager: PlatformTransactionManager
+    @Autowired lateinit var jdbcClient: JdbcClient
+    @Autowired lateinit var dataSource: DataSource
+    @Autowired lateinit var resolving: ResolveKeyUseCase
+
+    private fun calls(cap: Duration) =
+        DomainCalls(TransactionTemplate(txManager).apply { isReadOnly = true }, jdbcClient, cap)
+
+    private fun activeConnections() = dataSource.unwrap(HikariDataSource::class.java).hikariPoolMXBean.activeConnections
+
+    /**
+     * Holds an ACCESS EXCLUSIVE lock on api_keys from a pooled connection of its own, so the resolve query really
+     * stalls in Postgres, then releases it.
+     */
+    private fun <T> withApiKeysLocked(body: (java.sql.Connection) -> T): T {
+        val lock = dataSource.connection
+        try {
+            lock.autoCommit = false
+            lock.createStatement().use { it.execute("LOCK TABLE api_keys IN ACCESS EXCLUSIVE MODE") }
+            return body(lock)
+        } finally {
+            lock.rollback()
+            lock.close()
+        }
+    }
+
+    /** Backends still running the resolve query, seen from the lock holder's connection. */
+    private fun stalledResolves(lock: java.sql.Connection): Int = lock.createStatement().use { st ->
+        st.executeQuery(
+            "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND pid <> pg_backend_pid() " +
+                "AND query LIKE '%FROM api_keys WHERE key_hash%'",
+        ).use { rs ->
+            rs.next()
+            rs.getInt(1)
+        }
+    }
+
+    private fun awaitConnectionsBackTo(baseline: Int): Int {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (activeConnections() > baseline && System.nanoTime() < until) {
+            Thread.sleep(20)
+        }
+        return activeConnections()
+    }
 
     private lateinit var server: InProcessGrpc
     private lateinit var stub: KeyServiceCoroutineStub
@@ -144,7 +193,7 @@ class KeyGrpcTest : PostgresTest() {
     fun aClientDeadlineEndsTheCallAndInterruptsTheWorker() {
         val (_, secret) = issue("alice", "team-a")
         val slow = SlowKeys()
-        InProcessGrpc(GrpcServices(listOf(KeyGrpcService(slow, props)), grpc.auth)).use { s ->
+        InProcessGrpc(GrpcServices(listOf(KeyGrpcService(slow, calls(props.maxCallDuration))), grpc.auth)).use { s ->
             val status = statusOf {
                 runBlocking {
                     KeyServiceCoroutineStub(s.channel).withDeadlineAfter(200, TimeUnit.MILLISECONDS)
@@ -161,8 +210,7 @@ class KeyGrpcTest : PostgresTest() {
     fun theServerCapsACallThatSetNoDeadline() {
         val (_, secret) = issue("alice", "team-a")
         val slow = SlowKeys()
-        val capped = props.copy(maxCallDuration = Duration.ofMillis(200))
-        InProcessGrpc(GrpcServices(listOf(KeyGrpcService(slow, capped)), grpc.auth)).use { s ->
+        InProcessGrpc(GrpcServices(listOf(KeyGrpcService(slow, calls(Duration.ofMillis(200)))), grpc.auth)).use { s ->
             val status = statusOf {
                 runBlocking {
                     KeyServiceCoroutineStub(s.channel)
@@ -171,6 +219,53 @@ class KeyGrpcTest : PostgresTest() {
             }
             assertCode(status, Status.Code.DEADLINE_EXCEEDED)
             assertThat(slow.interrupted.await(5, TimeUnit.SECONDS)).describedAs("worker interrupted").isTrue()
+        }
+    }
+
+    /**
+     * A query stalled in Postgres is cancelled there at the server cap, the caller hears DEADLINE_EXCEEDED close to the
+     * cap, and the connection goes back to the pool rather than waiting on the lock.
+     */
+    @Test
+    fun aStalledQueryIsCancelledInTheDatabaseAtTheServerCap() {
+        val (_, secret) = issue("alice", "team-a")
+        val cap = Duration.ofMillis(300)
+        InProcessGrpc(GrpcServices(listOf(KeyGrpcService(resolving, calls(cap))), grpc.auth)).use { s ->
+            withApiKeysLocked { lock ->
+                val baseline = activeConnections()
+                val started = System.nanoTime()
+                val status = statusOf {
+                    runBlocking {
+                        KeyServiceCoroutineStub(s.channel)
+                            .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                    }
+                }
+                val elapsed = Duration.ofNanos(System.nanoTime() - started)
+                assertCode(status, Status.Code.DEADLINE_EXCEEDED)
+                // The database's cancel, not the coroutine's grace timer, ended the call.
+                assertThat(status.description).contains("cancelled the database statement")
+                assertThat(elapsed).isLessThan(cap.plus(DomainCalls.GRACE))
+                assertThat(awaitConnectionsBackTo(baseline)).describedAs("active connections").isEqualTo(baseline)
+                assertThat(stalledResolves(lock)).describedAs("resolve queries still running").isZero()
+            }
+        }
+    }
+
+    /** A client deadline shorter than the cap bounds the statement too, not only the client's wait. */
+    @Test
+    fun aClientDeadlineBoundsAStalledQueryInTheDatabase() {
+        val (_, secret) = issue("alice", "team-a")
+        withApiKeysLocked { lock ->
+            val baseline = activeConnections()
+            val status = statusOf {
+                runBlocking {
+                    stub.withDeadlineAfter(300, TimeUnit.MILLISECONDS)
+                        .resolveKey(resolveKeyRequest { this.secret = secret }, basic("alice"))
+                }
+            }
+            assertCode(status, Status.Code.DEADLINE_EXCEEDED)
+            assertThat(awaitConnectionsBackTo(baseline)).describedAs("active connections").isEqualTo(baseline)
+            assertThat(stalledResolves(lock)).describedAs("resolve queries still running").isZero()
         }
     }
 

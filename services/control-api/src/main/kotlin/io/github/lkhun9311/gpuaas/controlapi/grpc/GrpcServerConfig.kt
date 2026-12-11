@@ -16,9 +16,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.SmartLifecycle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * The services and the interceptor every gRPC server here carries, production's and the tests' alike.
@@ -38,19 +41,23 @@ class GrpcServices(
 class GrpcServerConfig {
 
     @Bean
+    fun domainCalls(tx: PlatformTransactionManager, jdbc: JdbcClient, props: GrpcProperties): DomainCalls =
+        DomainCalls(TransactionTemplate(tx).apply { isReadOnly = true }, jdbc, props.maxCallDuration)
+
+    @Bean
     fun grpcServices(
         resolving: ResolveKeyUseCase,
         usage: TenantUsageQuery,
         access: Access,
         users: UserDetailsService,
         encoder: PasswordEncoder,
-        props: GrpcProperties,
+        calls: DomainCalls,
     ): GrpcServices {
         // Not a bean, because an AuthenticationProvider bean would change how Spring Security builds the REST port's
         // authentication manager.
         val provider = DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) }
         return GrpcServices(
-            listOf(KeyGrpcService(resolving, props), UsageGrpcService(usage, access, props)),
+            listOf(KeyGrpcService(resolving, calls), UsageGrpcService(usage, access, calls)),
             BasicAuthInterceptor(provider),
         )
     }

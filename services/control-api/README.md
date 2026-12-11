@@ -130,10 +130,10 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-79 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+83 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (8), `UsageGrpcTest` (7).
+layering rules below), `KeyGrpcTest` (10), `UsageGrpcTest` (9).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results

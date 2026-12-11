@@ -9,6 +9,10 @@ spring:
       # A database outage must fail a request quickly rather than hold it; the gateway never waits on this service.
       connection-timeout: 3000
       initialization-fail-timeout: -1
+      data-source-properties:
+        # A backstop for a socket that never answers: pgjdbc drops the connection after this many seconds of silence.
+        # The gRPC port bounds its statements by the call's deadline first; this is a setting, not a measurement.
+        socketTimeout: 60
   flyway:
     locations: classpath:db/migration
   jackson:

@@ -1,8 +1,7 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.grpc
 
 import io.github.lkhun9311.gpuaas.controlapi.grpc.CALLER
-import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
-import io.github.lkhun9311.gpuaas.controlapi.grpc.domain
+import io.github.lkhun9311.gpuaas.controlapi.grpc.DomainCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.GetTenantUsageRequest
@@ -30,7 +29,7 @@ import org.springframework.security.core.Authentication
 class UsageGrpcService(
     private val usage: TenantUsageQuery,
     private val access: Access,
-    private val props: GrpcProperties,
+    private val calls: DomainCalls,
     private val pageSize: Int = 500,
 ) : UsageServiceGrpcKt.UsageServiceCoroutineImplBase() {
 
@@ -38,9 +37,10 @@ class UsageGrpcService(
         val tenant = request.tenantId
         // The same check REST makes with @PreAuthorize, and before the tenant is looked up, as there.
         requireRead(CALLER.get(), tenant)
-        val u = domain(props.maxCallDuration) {
-            usage.usage(tenant, request.window.fromOrNull(), request.window.toOrNull())
-        }
+        // Converted before the database is touched, so a malformed time costs no transaction.
+        val start = request.window.fromOrNull()
+        val end = request.window.toOrNull()
+        val u = calls.run { usage.usage(tenant, start, end) }
         return tenantUsage {
             tenantId = u.tenant()
             from = u.from().toTimestamp()
@@ -66,12 +66,12 @@ class UsageGrpcService(
     private fun records(caller: Authentication?, request: StreamUsageRecordsRequest): Flow<UsageRecord> = flow {
         val tenant = request.tenantId
         requireRead(caller, tenant)
-        val w = domain(props.maxCallDuration) {
-            UsageWindow.of(request.window.fromOrNull(), request.window.toOrNull())
-        }
+        val start = request.window.fromOrNull()
+        val end = request.window.toOrNull()
+        val w = calls.run { UsageWindow.of(start, end) }
         var after: LedgerRow? = null
         while (true) {
-            val page = domain(props.maxCallDuration) { usage.records(tenant, w, after, pageSize) }
+            val page = calls.run { usage.records(tenant, w, after, pageSize) }
             for (r in page) {
                 emit(r.toProto())
             }
@@ -89,9 +89,9 @@ class UsageGrpcService(
     }
 }
 
-private fun Window.fromOrNull() = if (hasFrom()) from.toOffsetDateTime() else null
+private fun Window.fromOrNull() = if (hasFrom()) from.toOffsetDateTime("window.from") else null
 
-private fun Window.toOrNull() = if (hasTo()) to.toOffsetDateTime() else null
+private fun Window.toOrNull() = if (hasTo()) to.toOffsetDateTime("window.to") else null
 
 private fun LedgerRow.toProto(): UsageRecord {
     val r = this
