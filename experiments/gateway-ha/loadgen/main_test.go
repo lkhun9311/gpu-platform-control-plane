@@ -333,3 +333,25 @@ func TestTheStreamOracleRefusesEveryBrokenShape(t *testing.T) {
 		t.Errorf("a clean stream was not complete: %+v, %v", st, err)
 	}
 }
+
+// With -fresh-conns every request dials its own connection, so a Service can spread them over every replica.
+// Mutation that turns this red: ignore the flag and keep connections alive.
+func TestFreshConnsDialsPerRequest(t *testing.T) {
+	srv := sseServer(0, nil)
+	defer srv.Close()
+	var dials atomic.Int32
+	d := &net.Dialer{}
+	client := newClient(4, true, func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return d.DialContext(ctx, network, addr)
+	})
+	body := []byte(`{"model":"m","stream":true}`)
+	for range 3 {
+		if r := send(context.Background(), client, srv.URL, "", body, 5*time.Second); r.Outcome != outcomeCompleted || r.Reused {
+			t.Fatalf("request %+v", r.Row)
+		}
+	}
+	if dials.Load() != 3 {
+		t.Fatalf("%d dials for 3 requests", dials.Load())
+	}
+}
