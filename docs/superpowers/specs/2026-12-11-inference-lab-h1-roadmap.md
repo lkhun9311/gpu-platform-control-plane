@@ -1,49 +1,56 @@
 # Inference lab roadmap, 2027 H1
 
-Decided on 2026-12-11 after three independent reviews of a proposed 2027 H1 plan, and revised the same day against the current upstream state.
+Decided on 2026-12-11 after three independent reviews of a proposed 2027 H1 plan, then revised after three independent reviews of this roadmap itself.
 This repository becomes the lab where upstream inference defects are reproduced and measured before and after a fix.
 It does not grow new platform features in H1.
 It supersedes the ordering in `2026-10-31-inference-portfolio-roadmap.md`.
 
 ## What changes
 
-The proposal listed eight platform themes.
-Four are kept, because each asks a question no upstream test already answers and can be shown on hardware this lab can afford.
+The proposal listed eight platform themes; four are kept, each narrowed to a question upstream tests do not already answer.
 Deferred: SLO autoscaling, cost optimisation, engine-level admission control, new tenant-isolation features, billing expansion and GPU fragmentation reruns.
 Existing tenant admission, boundary tests and metering are maintained, not extended.
 
 ## Upstream state checked on 2026-12-11
 
-- llm-d-router `docs/operations.md` now states the standalone fail-open contract: a request whose `ext_proc` stream fails after Envoy sent it the body fails with `500`, and Envoy fails open with the full body only once its health checks mark every EPP host unhealthy.
-  The B0 finding of October (the body dropped on fail-open, measured on v1.0.0 on kind) is therefore described as fixed; item 1 checks that contract instead of re-reporting the defect.
-- llm-d-router #2854 (merged 2026-10-05) clears a restarted engine's indexed blocks when its KV-event sequence moves backwards without a replay endpoint.
-- dynamo issue 20589: Dynamo's KV indexer listener never requests a replay when it starts late, so a worker serving only cached prompts stays invisible to KV-aware selection; a fix is offered upstream and awaits a maintainer answer.
+- llm-d-router #3843 (merged 2026-11-01, in v1.1.0) fixed the request body lost when standalone Envoy fails open: it set the ext_proc panic threshold to 0 and moved Envoy from 1.33.2 to 1.40.2.
+  Its e2e, #3842 (merged 11-06), scales the EPP to zero and waits for 200 through the fallback; it does not kill the EPP during an upload or assert the detection window.
+  `docs/operations.md` now states the contract: `500` until the health checks mark every EPP host unhealthy, then fail-open with the full body.
+  The October B0 measurement saw the same loss on v1.0.0; it was not a discovery ahead of upstream's own e2e.
+- llm-d-router KV events: #2854 (merged 10-05) clears a restarted engine's blocks on a backwards sequence without replay; #4982 (merged 12-08) deprecates `replaySocketPort` and stops requesting replays; #4981 (open) replaces replay with snapshots; #4942 (open) handles a forward gap without replay.
+  Replay is therefore measurable only on releases up to v1.1.0.
+- dynamo issue 20589 (filed by another user on 12-10): the KV indexer listener never requests a replay when it starts late, so a worker serving only cached prompts stays invisible.
+  A fix was proposed by this lab's owner on 12-11 and awaits a maintainer answer.
+  Dynamo also recovers worker state by query and snapshot (#19452 merged 12-04; #19221 open).
+- vLLM CI runs `tests/v1/kv_connector/unit` on GPU in the `v1-kv-connectors` step (`.buildkite/test_areas/misc.yaml`), so the #69271 and #72220 regression tests already run upstream.
+  That step's `source_file_dependencies` include `!vllm/distributed/kv_transfer/`.
+- Dynamo runs a nightly KV-transfer migration test (`tests/fault_tolerance/migration/test_vllm.py`), and llm-d's `test/e2e/disruption_test.go` covers decode kills; the simulator models remote prefill as a delay and transfers nothing.
 
-## The four items
+## The four items, in order
 
-| # | Question no upstream test answers | First deliverable | Done when | Cost |
-|---|---|---|---|---|
-| 1 | Does the documented standalone fail-open contract hold on the current chart: 500 before the health checks fail, full body after, never a bodyless request? | A kind harness that kills the EPP at fixed points of a body upload and classifies every request as 500, full body or bodyless | Run against the current chart, and against v1.0.0 where it must show the October loss, so the harness is known to see it | free (kind) |
-| 2 | After a worker restarts, how long does each KV-aware router keep routing to cache it no longer has, with and without replay? | A simulator trace run through the llm-d EPP and the Dynamo KV router (mocker engine), each with a restart mid-trace, recording per request the router's predicted hit and the worker's real one | Both routers have rows for replay on and off, and the stale window is a measured number per configuration | free (CPU) |
-| 3 | What does a request lose when a prefill or decode worker dies during KV transfer, as opposed to the gateway failures of item 1? | A P/D failure harness on llm-d-inference-sim that kills prefill or decode at fixed transfer points and records each request's outcome and recovery time | Every failure point has an outcome on the simulator, then one two-node A10G run confirms the same table on real engines | about USD 2–3 of Spot |
-| 4 | Do the vllm #69271 (HF3FS saves of preempted requests) and #72220 (sliding-window block ids after an offload cache reset) fixes survive later vLLM releases, where upstream tests run only at merge time? | A pinned GPU check that runs each scenario on the fixed commit and with the fix reverted, then on each new vLLM release tag | Reverting either fix turns its check red, and the check is green on the latest release | about USD 1 a release on one A10G |
+| # | Question | Done when | Cost |
+|---|---|---|---|
+| 1 | While the EPP health checks have not yet failed, is every request answered `500` or delivered with its full body, never forwarded without it? | Per kill point during an upload, the HTTP outcome and the backend body hash are recorded separately; 0 bodyless of N on v1.1.0 and on main, and at least 1 on v1.0.0 with Envoy 1.33.2, the positive control. Chart, Envoy, EPP and values pinned per arm; the window read from rendered values | free (kind) |
+| 2 | After a worker restart (stale cache kept) or a late router start (real cache missed), how many requests does each router send on a wrong cache view before it converges? | Two rows per router: worker restart and late router start. Each row records the release and recovery mode it ran (llm-d: live-only and forward gap on main, replay on v1.1.0; Dynamo: with and without the 20589 fix). Misrouted requests are counted as predicted hit with a real miss, or the reverse. A row that never converges reads "not converged within T". No cross-router ranking, since each router runs on its own mock engine | free (CPU) |
+| 3a | What does the P/D sidecar return to the client when prefill or decode dies, at each observable step? | An outcome per failure point on llm-d-inference-sim, labelled "sidecar outcomes" because nothing is transferred; prior coverage listed (llm-d #3364, #4095, #3777, #4826 and the disruption e2e; Dynamo's nightly migration test) | free |
+| 3b | Does a real engine agree? | Prefill and decode as two processes on one A10G, with a mismatch rule registered before the run; two nodes only for rows that need a network | one Spot session, re-quoted at registration |
+| 4 | Does vLLM's CI skip the KV-connector GPU step for a PR that touches only `vllm/distributed/kv_transfer/`? | The generator's handling of `!` read and shown on one PR; an upstream CI PR if the step is skipped | free |
 
-Order: 2 first (it ties dynamo 20589 and llm-d #2854 into one measured question and needs no GPU), then 1, 3 and 4.
+Item 1 comes first because it is narrow, free and has a known positive control.
+Item 2 ties dynamo 20589 and llm-d's replay deprecation into one measured question.
+The dynamo 20589 follow-up with maintainers continues independently and is not blocked on item 2.
 
 ## Evidence rules
 
-- Correctness is shown on CPU first (simulators, kind, envtest); a paid run only confirms it.
-- A simulator result says nothing about latency or throughput, and the records say so.
-- Distributed evidence is named by its topology: two single-A10G nodes over TCP, or one g5.12xlarge (four A10Gs over PCIe).
-  Neither is evidence about RDMA, NVLink or large-scale serving, and no record claims it.
-- Every paid run is registered, rehearsed on kind, Spot first, and needs the owner's approval; On-Demand only after a decision with the owner.
-- A harness is trusted only after it has been shown to see the failure it looks for (item 1 on v1.0.0, item 4 with the fix reverted).
+- CPU validates modelled invariants; hardware validates hardware-dependent behaviour; a simulator result says nothing about latency, throughput or transfer.
+- Every harness is trusted only after it has been shown to see the failure it looks for (item 1 on v1.0.0, item 2 with a forced stale view, item 3 with a known-bad sidecar build).
+- Every record carries exact SHAs and image digests, executable commands, seeds, raw rows, repetitions and the cases it does not cover.
+- Distributed evidence is named by its topology, and no record claims RDMA, NVLink or large-scale serving.
+- Every paid run is registered, rehearsed on kind, Spot first, priced at registration as nodes × billed hours × rate plus overhead and a retry reserve, and needs the owner's approval; On-Demand only after a decision with the owner.
+- No EKS cluster is left running between sessions: an idle control plane alone costs about USD 73 a month.
 
-## GPU budget per month
+## Review record
 
-| Line | Use |
-|---|---|
-| Single-GPU validation | Item 4 and engine-PR confirmation on g5.2xlarge |
-| Distributed fund, accrued | The two-node run of item 3 in Q1, one g5.12xlarge run in Q2 |
-| Lab sessions | EKS sessions and their non-GPU overhead |
-| Reserve | On-Demand when Spot has no capacity, decided with the owner |
+The three roadmap reviews (codex, a fresh Claude, the main session) are kept with the strategy decision in the owner's notes.
+All three cut the original item 4 (re-running the #69271 and #72220 tests per release), because upstream CI already runs them.
+The review claim that dynamo 20589 was filed by the lab owner was checked and is wrong: it was filed by another user.
