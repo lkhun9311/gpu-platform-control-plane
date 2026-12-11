@@ -38,7 +38,11 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
      */
     public static final Set<String> SCOPES = Set.of("inference");
 
-    private static final RowMapper<ApiKey> ROW = (rs, i) -> new ApiKey(
+    /**
+     * The one mapping of an api_keys row, used by the key adapter too.
+     * It stays here, where the older key SQL is, until stage 2 moves that SQL into the adapter and this with it.
+     */
+    public static final RowMapper<ApiKey> ROW = (rs, i) -> new ApiKey(
             rs.getObject("id", UUID.class),
             rs.getString("tenant_id"),
             rs.getString("key_prefix"),
@@ -50,7 +54,8 @@ public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKey
             rs.getObject("revoked_at", OffsetDateTime.class),
             rs.getString("revoked_by"));
 
-    private static final String COLUMNS =
+    /** The columns {@link #ROW} reads. */
+    public static final String COLUMNS =
             "id, tenant_id, key_prefix, scopes, version, status, created_at, created_by, revoked_at, revoked_by";
 
     private final JdbcClient jdbc;
