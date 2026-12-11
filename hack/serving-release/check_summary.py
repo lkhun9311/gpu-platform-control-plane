@@ -101,6 +101,9 @@ def classify(ev, model, bound):
     if (w.get("result") != "ready" or w.get("ready") is not True or w.get("phase") != "Ready"
             or not wait_observed(ev, w) or w.get("replicasConverged") is not True):
         return "other"
+    # A replaced Pod still draining answers with the old model, so a ready wait must have seen none left.
+    if w.get("otherPods") != []:
+        return "other"
 
     def whole(r):
         return (r.get("status") == 200 and r.get("done") is True and is_int(r.get("chunks")) and r["chunks"] > 0

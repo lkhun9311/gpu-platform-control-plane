@@ -39,7 +39,7 @@ def smoke(model, requests, extra_causes=()):
 
 def ready_wait(gen):
     return {"result": "ready", "ready": True, "readError": False, "phase": "Ready", "wantGeneration": gen,
-            "observedGeneration": gen, "renderedNew": True, "replicasConverged": True}
+            "observedGeneration": gen, "renderedNew": True, "replicasConverged": True, "otherPods": []}
 
 
 def evidence(model, wait, sm, exit_code):
@@ -93,6 +93,13 @@ def verdict(s, expect, candidate_model=None, candidate_uri=None):
 class NormalSelfTest(unittest.TestCase):
     def test_all_three_for_their_reasons_passes(self):
         self.assertEqual(verdict(summary(normal_rows()), "self-test"), "pass")
+
+    def test_a_ready_wait_with_a_replaced_pod_left_fails(self):
+        # A replaced Pod still draining answers with the old model, so a wait that saw one left proves nothing.
+        for left in (["infd-old"], None):
+            rows = normal_rows()
+            rows[0]["run"]["wait"]["otherPods"] = left
+            self.assertEqual(verdict(summary(rows), "self-test"), "fail")
 
     def test_empty_candidates_fails(self):
         self.assertNotEqual(verdict(summary([]), "self-test"), "pass")

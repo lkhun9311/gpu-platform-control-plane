@@ -319,6 +319,18 @@ await_release() {
         | select($c.ready == false and ($c.state.running != null or ($c.restartCount // 0) > 0))]
         | length > 0' --arg m "$model" --arg u "$uri" -n 2>>"$LOG") || seen=false
     fi
+    # The Deployment's replica counts leave out a terminating Pod, and a replaced Pod drains for 30s before it exits.
+    # Until it is gone it still answers on the gateway's open connections with the old model, so it must be gone first.
+    if [ "$(jq -r .ready <<<"$facts")" = true ]; then
+      pods=$(k -n "$SERVING_NS" get pods -o json \
+        -l "$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$LOG")" \
+        2>>"$LOG") || pods=
+      facts=$(jq -c --argjson p "${pods:-null}" --arg m "$model" --arg u "$uri" '
+        .otherPods = (if $p == null then null else [$p.items[]
+          | select(.metadata.deletionTimestamp != null or .spec.containers[0].args != ["--model", $m, "--model-path", $u])
+          | .metadata.name] end)
+        | .ready = (.otherPods == [])' <<<"$facts" 2>>"$LOG") || facts='{"readError": true, "ready": false}'
+    fi
     if [ "$(jq -r .ready <<<"$facts")" = true ]; then
       jq '. + {result: "ready"}' <<<"$facts" >"$out"
       return 0
