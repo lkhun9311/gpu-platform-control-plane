@@ -517,24 +517,30 @@ touch /work/out/done
 SH
 # The files go in as a base64 argument, not through `exec -i` stdin.
 # On EKS on 2026-12-11 the stdin push exited 0 and the Pod sent no request at all, so stdin was not trusted again.
-# The cause was not established, so each file is also checked by checksum before any request is sent.
-push_to_client() {
-  local src="$1" dst="$2" want got
+# The cause was not established, so each file is also checked by checksum before it is used.
+# The first argument is the exec target, a Pod name or deploy/<name>, because the probe Pod receives files the same way.
+push_to_pod() {
+  local pod="$1" src="$2" dst="$3" want got
   local chunk
   want="$(sha256sum "$src" | cut -d' ' -f1)"
-  k -n tracing exec loadclient -- sh -c 'mkdir -p "$(dirname "$1")" && : >"$1.b64"' _ "$dst" || die "push $dst"
+  k -n tracing exec "$pod" -- sh -c 'mkdir -p "$(dirname "$1")" && : >"$1.b64"' _ "$dst" || die "push $dst to $pod"
   # Exec arguments travel in the request URL, so the file goes in 6000-character pieces to stay far below URL limits.
   while IFS= read -r chunk; do
-    k -n tracing exec loadclient -- sh -c 'printf %s "$1" >>"$2.b64"' _ "$chunk" "$dst" || die "push $dst"
+    k -n tracing exec "$pod" -- sh -c 'printf %s "$1" >>"$2.b64"' _ "$chunk" "$dst" || die "push $dst to $pod"
   done < <(base64 -w0 "$src" | fold -w 6000; echo)
-  k -n tracing exec loadclient -- sh -c 'base64 -d <"$1.b64" >"$1" && rm "$1.b64"' _ "$dst" || die "decode $dst"
-  got="$(k -n tracing exec loadclient -- sha256sum "$dst" | cut -d' ' -f1)" || die "read back $dst"
-  [[ "$got" == "$want" ]] || die "$dst in the client Pod has sha256 '$got', not the pushed file's $want"
+  k -n tracing exec "$pod" -- sh -c 'base64 -d <"$1.b64" >"$1" && rm "$1.b64"' _ "$dst" || die "decode $dst in $pod"
+  got="$(k -n tracing exec "$pod" -- sha256sum "$dst" | cut -d' ' -f1)" || die "read back $dst from $pod"
+  [[ "$got" == "$want" ]] || die "$dst in $pod has sha256 '$got', not the pushed file's $want"
 }
-push_to_client "$OUT/plan.tsv" /work/plan.tsv
-push_to_client "$WORK/run.sh" /work/run.sh
-n_in_pod="$(k -n tracing exec loadclient -- sh -c 'wc -l </work/plan.tsv')" || die "count the plan in the Pod"
-[[ "$n_in_pod" -eq "$N" ]] || die "the client Pod holds $n_in_pod planned requests, not $N"
+# A matching checksum of an empty source would pass, so the caller also states how many lines the file must hold.
+lines_in_pod() {
+  local pod="$1" dst="$2" want="$3" n
+  n="$(k -n tracing exec "$pod" -- sh -c 'wc -l <"$1"' _ "$dst")" || die "count the lines of $dst in $pod"
+  [[ "$n" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ && "$n" -eq "$want" ]] || die "$pod holds '$n' lines in $dst, not $want"
+}
+push_to_pod loadclient "$OUT/plan.tsv" /work/plan.tsv
+push_to_pod loadclient "$WORK/run.sh" /work/run.sh
+lines_in_pod loadclient /work/plan.tsv "$N"
 log "the client Pod holds all $N planned requests and the client script, both checked by sha256"
 
 log "== load: $N requests at concurrency $C from the client Pod"
@@ -615,7 +621,10 @@ wait_for "a usage export after the ledger settled" $(( EXPORT_INTERVAL_MS * 4 / 
 log "== fetching every trace from Jaeger"
 mkdir -p "$OUT/jaeger"
 cut -f2 "$OUT/plan.tsv" >"$WORK/ids"
-k -n tracing exec -i deploy/probe -- sh -c 'mkdir -p /jq && cat >/jq/ids' <"$WORK/ids" || die "push the trace ids"
+# The ids go in the way the plan does: on EKS the same stdin push left this list empty, and the fetcher then reported
+# nothing missing.
+push_to_pod deploy/probe "$WORK/ids" /jq/ids
+lines_in_pod deploy/probe /jq/ids "$N"
 # A round fetches every id still missing; a 404 leaves no file, so a trace is never recorded as found from an error.
 cat >"$WORK/fetch.sh" <<'SH'
 #!/bin/sh
@@ -627,7 +636,7 @@ while read -r id; do
 done <ids
 echo "$missing"
 SH
-k -n tracing exec -i deploy/probe -- sh -c 'cat >/jq/fetch.sh' <"$WORK/fetch.sh" || die "push the fetcher"
+push_to_pod deploy/probe "$WORK/fetch.sh" /jq/fetch.sh
 end=$(( $(date +%s) + JAEGER_WAIT ))
 missing=unknown
 while :; do
