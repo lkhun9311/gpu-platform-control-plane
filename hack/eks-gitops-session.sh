@@ -1929,9 +1929,31 @@ clear_kueue_and_operator() {
     >>"$log" 2>&1 || return 1
   e2e_wait 300 kc get namespace kueue-system gpu-platform-control-plane-system --ignore-not-found -o name || return 1
   list="$(kc get crd -o name 2>>"$log")" || return 1
-  for o in $(grep -E '\.kueue\.x-k8s\.io$' <<<"$list" || true); do
-    kc delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
+  local crds kind objs ns name
+  crds="$(grep -E '\.kueue\.x-k8s\.io$' <<<"$list" || true)"
+  # Kueue is gone by now, so nothing will release its finalizers, such as resource-in-use on a ResourceFlavor.
+  # A CRD deletion waits for every object of its kind, and kubectl delete waits on that with no bound of its own.
+  # A run on 2026-12-10 sat at that wait for 4 h 16 min until the TTL kill switch destroyed the cluster.
+  # So the finalizers are stripped here, and the CRDs are deleted without waiting and then waited on with a bound.
+  for o in $crds; do
+    kind="${o#customresourcedefinition.apiextensions.k8s.io/}"
+    objs="$(kc get "$kind" -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name \
+      2>>"$log")" || return 1
+    while read -r ns name; do
+      [[ -n "$name" ]] || continue
+      # custom-columns prints <none> for a cluster-scoped object's namespace.
+      [[ "$ns" == "<none>" ]] && ns=""
+      kc patch "$kind" "$name" ${ns:+-n "$ns"} --type=merge -p '{"metadata":{"finalizers":null}}' \
+        >>"$log" 2>&1 || return 1
+    done <<<"$objs"
+    kc delete "$o" --ignore-not-found --wait=false >>"$log" 2>&1 || return 1
   done
+  # A cluster already cleared has no Kueue CRDs, and kubectl get with no resource fails, so the wait is skipped.
+  # shellcheck disable=SC2086 # one argument per CRD name is intended.
+  [[ -z "$crds" ]] || e2e_wait 300 kc get --ignore-not-found -o name $crds || {
+    log "clear: Kueue CRDs were still present 300 s after their deletion"
+    return 1
+  }
   # Whatever the operator-webhook Application left behind would still call a Service that is gone.
   list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$log")" ||
     return 1
