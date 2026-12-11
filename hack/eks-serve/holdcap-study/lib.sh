@@ -51,7 +51,7 @@ arm_mode() {
 
 # arm_trace prints the trace an arm replays in block i (1 to 3).
 # A dedicated arm replays only its own tenant's rows of the block's trace, at their original offsets, which is what that
-# tenant would send to a card of its own; derive_traces.py makes them and checks them against saved/SHA256SUMS.
+# tenant would send to a card of its own; derive_traces.py makes them and checks them against saved/derived-traces.sha256.
 arm_trace() {
   case "$1" in
     DedicatedPremium) echo "trace-premium-$2.jsonl" ;;

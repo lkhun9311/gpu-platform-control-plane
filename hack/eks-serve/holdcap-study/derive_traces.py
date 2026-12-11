@@ -7,7 +7,7 @@ Each block's trace is split by tenant: trace-premium-<i>.jsonl holds the premium
 trace-contender-<i>.jsonl the contender's, each line byte for byte as it is in trace-off-<i>.jsonl.
 A line is copied, never re-serialised, so the index, offset and frozen token count the replay checks are the ones the
 shared arm replays.
-The outputs are checked against saved/SHA256SUMS, which the registration froze; the exit status is 0 only when the
+The outputs are checked against saved/derived-traces.sha256, which the registration froze; the exit status is 0 only when the
 full traces match diagnostic/SHA256SUMS and every derived trace matches its frozen sum.
 """
 
@@ -19,7 +19,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FROZEN_SUMS = os.path.join(HERE, "saved", "SHA256SUMS")
+FROZEN_SUMS = os.path.join(HERE, "saved", "derived-traces.sha256")
 BLOCKS = (1, 2, 3)
 SPLITS = (("premium", "premium-1"), ("contender", "standard-noisy"))
 
@@ -70,7 +70,7 @@ def derive(diagnostic: str, out: str, frozen: dict[str, str]) -> list[str]:
             with open(os.path.join(out, derived), "wb") as handle:
                 handle.write(data)
             if hashlib.sha256(data).hexdigest() != frozen.get(derived):
-                problems.append(f"{derived} does not match the registered sum in saved/SHA256SUMS")
+                problems.append(f"{derived} does not match the registered sum in saved/derived-traces.sha256")
     return problems
 
 

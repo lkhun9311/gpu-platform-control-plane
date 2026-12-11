@@ -345,7 +345,7 @@ class FrozenTracesTest(unittest.TestCase):
         sums = derive_traces.read_sums(derive_traces.FROZEN_SUMS)
         sums["trace-contender-2.jsonl"] = "0" * 64
         problems = derive_traces.derive(score.DEFAULT_TRACES, self.tmp, sums)
-        self.assertEqual(problems, ["trace-contender-2.jsonl does not match the registered sum in saved/SHA256SUMS"])
+        self.assertEqual(problems, ["trace-contender-2.jsonl does not match the registered sum in saved/derived-traces.sha256"])
 
     def test_a_changed_full_trace_is_refused(self):
         diag = os.path.join(self.tmp, "diag")

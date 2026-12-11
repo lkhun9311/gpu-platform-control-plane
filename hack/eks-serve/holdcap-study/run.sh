@@ -264,7 +264,7 @@ done
 TRACES=("$HERE"/diagnostic/trace-off-{1,2,3}.jsonl)
 if [[ "$STUDY_ID" == "$SAVED_STUDY_ID" ]]; then
   python3 "$HERE/derive_traces.py" "$HERE/diagnostic" "$OUT/traces" >>"$OUT/run.log" 2>&1 ||
-    stop "the dedicated arms' traces do not derive to the sums in saved/SHA256SUMS"
+    stop "the dedicated arms' traces do not derive to the sums in saved/derived-traces.sha256"
   TRACES+=("$OUT"/traces/trace-{premium,contender}-{1,2,3}.jsonl)
 fi
 for seed in "${SEEDS[@]}"; do log "block $seed order: $(order "$seed" | tr '\n' ' ')"; done

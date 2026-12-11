@@ -50,11 +50,11 @@ The runner checks dispatch lateness in every cell (below), which is where a satu
 
 ## Load
 
-The three frozen traces of the lab diagnostic, unchanged: `hack/eks-serve/holdcap-study/diagnostic/trace-off-{1,2,3}.jsonl` (blocks 851, 852, 853), checked against `diagnostic/SHA256SUMS` before anything runs.
+The three frozen traces of the lab diagnostic, unchanged: `hack/eks-serve/holdcap-study/diagnostic/trace-off-1.jsonl`, `trace-off-2.jsonl` and `trace-off-3.jsonl` (blocks 851, 852, 853), checked against `diagnostic/SHA256SUMS` before anything runs.
 Each block lasts about 420 s; the premium tenant sends 3,833, 3,911 and 3,917 requests (200-character prompts, 68 input tokens, exactly 64 output tokens) and the contender 186, 232 and 185 (40,000 characters, 7,695 input tokens, exactly 16 output tokens).
 
 The dedicated traces are derived, not generated: `derive_traces.py` copies each line of a block's trace whose tenant is the arm's, byte for byte and in order, so every index, offset and frozen token count is the one the shared arm replays.
-Their checksums are frozen here and in `hack/eks-serve/holdcap-study/saved/SHA256SUMS`; the runner derives them again and stops if any differs, and the scorer derives them again from the frozen full traces before it reads a row.
+Their checksums are frozen here and in `hack/eks-serve/holdcap-study/saved/derived-traces.sha256`; the runner derives them again and stops if any differs, and the scorer derives them again from the frozen full traces before it reads a row.
 
 | Derived trace | Rows | sha256 |
 |---|---:|---|
@@ -235,7 +235,7 @@ Run from a clean checkout of the commit to be recorded; the runner records the c
 
 - `hack/eks-serve/holdcap-study/lib.sh`: the study's arms, order, modes, traces, cell budget, scorer, price and TTL ceilings.
 - `hack/eks-serve/holdcap-study/run.sh` and `rehearse-kind.sh`: the nine cells, on EKS and on kind.
-- `hack/eks-serve/holdcap-study/derive_traces.py` and `saved/SHA256SUMS`: the dedicated traces and their frozen sums.
+- `hack/eks-serve/holdcap-study/derive_traces.py` and `saved/derived-traces.sha256`: the dedicated traces and their frozen sums.
 - `hack/eks-serve/holdcap-study/score_saved.py`, tested by `test_score_saved.py`: every rule of this page.
 - `hack/eks-gitops-session.sh`: the session's budget and the price, type and TTL refusals, tested by `hack/test/check-holdcap-session-budget.sh`.
 - `internal/bench/study.go`: the study ID the harness stamps and the sender it fixes.
