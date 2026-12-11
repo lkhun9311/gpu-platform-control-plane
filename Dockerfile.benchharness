@@ -7,7 +7,7 @@
 # The controller and gateway images build different binaries, so reusing either would ship the wrong entrypoint.
 # Both bases are pinned by digest: a tag lets two builds of one commit differ (issue 323).
 # Dependabot raises the digests (.github/dependabot.yml), so the pin is moved on purpose, never by drift.
-FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS builder
+FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
