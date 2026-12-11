@@ -515,8 +515,27 @@ done
 wait
 touch /work/out/done
 SH
-k -n tracing exec -i loadclient -- sh -c 'mkdir -p /work && cat >/work/plan.tsv' <"$OUT/plan.tsv" || die "push the plan"
-k -n tracing exec -i loadclient -- sh -c 'cat >/work/run.sh' <"$WORK/run.sh" || die "push the client"
+# The files go in as a base64 argument, not through `exec -i` stdin.
+# On EKS on 2026-12-11 the stdin push exited 0 and the Pod sent no request at all, so stdin was not trusted again.
+# The cause was not established, so each file is also checked by checksum before any request is sent.
+push_to_client() {
+  local src="$1" dst="$2" want got
+  local chunk
+  want="$(sha256sum "$src" | cut -d' ' -f1)"
+  k -n tracing exec loadclient -- sh -c 'mkdir -p "$(dirname "$1")" && : >"$1.b64"' _ "$dst" || die "push $dst"
+  # Exec arguments travel in the request URL, so the file goes in 6000-character pieces to stay far below URL limits.
+  while IFS= read -r chunk; do
+    k -n tracing exec loadclient -- sh -c 'printf %s "$1" >>"$2.b64"' _ "$chunk" "$dst" || die "push $dst"
+  done < <(base64 -w0 "$src" | fold -w 6000; echo)
+  k -n tracing exec loadclient -- sh -c 'base64 -d <"$1.b64" >"$1" && rm "$1.b64"' _ "$dst" || die "decode $dst"
+  got="$(k -n tracing exec loadclient -- sha256sum "$dst" | cut -d' ' -f1)" || die "read back $dst"
+  [[ "$got" == "$want" ]] || die "$dst in the client Pod has sha256 '$got', not the pushed file's $want"
+}
+push_to_client "$OUT/plan.tsv" /work/plan.tsv
+push_to_client "$WORK/run.sh" /work/run.sh
+n_in_pod="$(k -n tracing exec loadclient -- sh -c 'wc -l </work/plan.tsv')" || die "count the plan in the Pod"
+[[ "$n_in_pod" -eq "$N" ]] || die "the client Pod holds $n_in_pod planned requests, not $N"
+log "the client Pod holds all $N planned requests and the client script, both checked by sha256"
 
 log "== load: $N requests at concurrency $C from the client Pod"
 LOAD_START=$(now)
