@@ -1,0 +1,5 @@
+harness_record=20261211T125813Z
+image_tag=e2e-20261211T125813Z
+image_commit=152a98e9a06f52289dba3759e4d684bb8fc1e7c0
+vpc_cni_mode=standard
+netpol_allow_all=no

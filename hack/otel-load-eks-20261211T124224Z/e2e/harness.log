@@ -1,0 +1,52 @@
+
+===== preflight (12:58:13) =====
+MemAvailable 39417928 kB
+
+===== build (12:58:15) =====
+
+===== cluster (12:58:16) =====
+
+===== install (12:58:19) =====
+
+===== tenant-and-key (13:00:21) =====
+
+===== serve (13:00:22) =====
+{"accepted": true, "polls": 1, "ms": 45.4}
+{"sent": 60, "notCompleted": 0}
+
+===== pull-and-reconcile (13:00:33) =====
+
+===== revoke-main-key (13:00:37) =====
+{"revokeStatus": 200, "beforeStatus": 404, "firstUnauthorizedMs": 242.31127835810184}
+stream with the revoked key: 401
+
+===== propagation (13:00:38) =====
+{"summary": true, "rounds": 100, "failedRounds": 0, "revokeToRefusedMs": {"n": 100, "p50": 70.5, "p90": 99.7, "p99": 130.1, "max": 142.5}, "issueToAcceptedMs": {"n": 100, "p50": 8.8, "p90": 18.8, "p99": 29.4, "max": 32.9}}
+
+===== engine-kill (13:00:53) =====
+{"accepted": true, "polls": 1, "ms": 25.5}
+{"killFired": true, "killExit": 0, "done": false, "contentEvents": 42}
+
+===== recovery (13:00:56) =====
+{"sent": 1, "notCompleted": 0}
+
+===== final-pull (13:01:19) =====
+reconciliation: {"matched":true,"gatewayLostRecords":0,"conflicts":0}
+
+===== replay (13:01:22) =====
+replay: {"pages":1,"inserted":0,"duplicates":165,"conflicts":0,"resets":0}
+
+===== collect (13:01:23) =====
+{"records": 165, "maxSeq": 165}
+
+===== evidence-scan (13:01:28) =====
+evidence scan: {"gitleaksExit": 0, "scannedFiles": 28, "keyOrHashHits": 0}
+PASS steps: 15 steps, each exited 0
+PASS evidence: gitleaks clean, and no key or full key hash in 28 files
+PASS issue: hash in the Secret and in Postgres, plaintext 0 times in 1084 Secret bytes and 138772 database bytes
+PASS serve: 60 of 60 streams 200 with [DONE] and engine usage
+PASS ledger: 65 authenticated requests, 65 gateway rows, 65 Postgres rows, one each, same entry ids; stub served 60; 22 refused probes left no row; replay inserted 0 of 165
+PASS revoke: main key 401 after 242.3ms then 20 of 20 401; 100 rounds p50 70.5ms p99 130.1ms max 142.5ms
+PASS engine-kill: kill after 20 events; client got 42 events, no [DONE]; ledger cut_short (upstream_aborted), 42 events, accuracy estimated; replacement engine served 1
+PASS
+record: hack/e2e-kind/runs/20261211T125813Z (score exit 0)
