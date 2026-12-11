@@ -68,19 +68,26 @@ Not used, and nothing here claims to be Argo Rollouts.
   names the whole set.
   The lab's artifacts are small placeholder files; no weights are stored, and the stub engine reads only
   `storageUri`.
+  Each revision's `storageUri` names the revision in its path (`stub://profile/stub-chat/r2?...`), which the stub
+  ignores, so two revisions with one latency profile still render different container arguments.
+  Without that, a promotion changed only annotations, the controller does not copy those into the Pod template, and
+  the stable Deployment never rolled.
 - `config/model-release/serving/stable.yaml`: the stable `InferenceDeployment`, the file an Argo CD Application
   would sync.
   Its annotations carry the revision, the manifest digest and the reference path.
   No Application is added to `config/argocd`, because that app-of-apps deploys to the EKS cluster.
 - `hack/model-release/release.py`: `verify-ref`, `make-ref`, `render`, `settle`, `scrape`, `load`, `decide`,
-  `recheck`, `guard`, `guard-check`.
+  `recheck`, `action`, `guard`, `guard-check`, `rollout-check`.
 - `hack/model-release/rehearse-kind.sh`: one promote and one roll-back end to end on kind, or one candidate.
 - `.github/workflows/model-release.yml`: unit tests on pull requests; the kind release on `workflow_dispatch`,
   which uploads a promotion patch instead of pushing it.
 
 ## The flow
 
-1. `verify-ref` on the stable and candidate references; a digest that does not match refuses the release.
+1. Copy the stable and candidate references, and the serving manifest, into the run once, and `verify-ref` the
+   copies; a digest that does not match refuses the release.
+   Every later step reads only the copies, so a file edited during the build cannot be served unverified.
+   The record names each reference by its repository path and by the sha256 of the copy that was used.
 2. Render the canary (`<stable name>-canary`, same served model name, the candidate's `storageUri`, `RoundRobin`)
    and apply it; wait until it is Ready at its own generation, as `serving-release.sh` waits.
 3. Send single requests until the gateway has routed one to each arm (`settle`), because its cache learns of the
@@ -89,13 +96,20 @@ Not used, and nothing here claims to be Argo Rollouts.
    by the `X-Request-Id` the client set, and scrape again (`after`).
    The entries are read before the second scrape because the gateway adds an entry only after it has counted the
    request, so every counted request of the window is in the second scrape.
-4. `decide` writes the release record.
+4. `decide` writes the release record, and `action` turns it into what happens next: `promote` only for a promote
+   record that `recheck` reproduces from its input files, and `remove-canary` for everything else, a failed or
+   crashed recheck included.
 5. Promote: render `stable.yaml` for the candidate, apply it (the kind stand-in for an Argo sync), wait Ready at its
-   new generation, then delete the canary.
+   new generation, and check with `rollout-check` that the stable Deployment's generation advanced, its Pod template
+   now renders the candidate, and Pods of a template hash that did not exist before are Ready; then delete the
+   canary.
    The promotion is also written as a patch against the committed `stable.yaml`.
    Roll back or refuse: delete the canary; the stable object is not written.
 6. During step 5 a guard load runs through the gateway; every request routed to the stable backend must succeed,
    and the rehearsal fails if one did not.
+   The guard must also have run the whole time: it fails if its own deadline ran out before the action ended, and
+   `guard-check` requires a successful stable request sent no later than the action's start and one sent no earlier
+   than its end, which for a promotion is after `rollout-check` and the canary's removal.
    For a roll-back, the stable object's generation and spec must be identical before the canary and after the
    removal.
 
@@ -178,7 +192,9 @@ What a passing rehearsal leaves under `OUT`:
 | `promote/promotion.patch` | the change to `config/model-release/serving/stable.yaml` that a commit would make |
 | `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
 | `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
-| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action; `stableFailures` must be 0 |
+| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action; `stableFailures` must be 0 and `covered` true |
+| `promote/rollout.json` | `rollout-check`'s facts; `rolled` must be true |
+| `refs/` | the frozen copies of every reference the run read |
 | `log.txt` | every command and its output |
 
 The exit status is 0 when both scenarios pass, 1 when either does not, and 2 on a setup failure.
