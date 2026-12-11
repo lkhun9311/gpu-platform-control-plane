@@ -8,12 +8,18 @@ on:
       - .github/workflows/billing.yml
       - services/billing/**
       - services/control-api/src/main/proto/**
+      # StaleAfterDeadlineTest reads the CronJob manifest, and SessionRecordingTest runs the session script's function.
+      - services/control-api/deploy/billing-kind.yaml
+      - hack/eks-gitops-session.sh
       - hack/check-control-api-test-count.py
   pull_request:
     paths:
       - .github/workflows/billing.yml
       - services/billing/**
       - services/control-api/src/main/proto/**
+      # StaleAfterDeadlineTest reads the CronJob manifest, and SessionRecordingTest runs the session script's function.
+      - services/control-api/deploy/billing-kind.yaml
+      - hack/eks-gitops-session.sh
       - hack/check-control-api-test-count.py
 
 permissions: {}
