@@ -1,0 +1,2 @@
+label	instance_type	availability_zone	lifecycle	launch_time	end_time	end_source
+gpu-1	g5.xlarge	ap-northeast-2d	spot	2026-12-07T05:55:43+00:00	2026-12-07T07:20:15+00:00	observed

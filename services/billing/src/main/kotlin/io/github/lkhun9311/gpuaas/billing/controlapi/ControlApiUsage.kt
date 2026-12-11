@@ -1,0 +1,109 @@
+package io.github.lkhun9311.gpuaas.billing.controlapi
+
+import com.google.protobuf.Timestamp
+import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
+import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
+import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
+import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.GetTenantUsageRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamUsageRecordsRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageServiceGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Window
+import io.grpc.Channel
+import io.grpc.ClientInterceptors
+import io.grpc.Context
+import io.grpc.ManagedChannel
+import io.grpc.ManagedChannelBuilder
+import io.grpc.Metadata
+import io.grpc.stub.MetadataUtils
+import java.time.Instant
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.stereotype.Component
+
+@Configuration
+class ControlApiChannelConfig {
+    /**
+     * Plaintext, as the control API's gRPC port is; TLS is the deployment's job for both ends.
+     * The channel connects lazily, so a context that never rates never dials.
+     */
+    @Bean(destroyMethod = "shutdownNow")
+    fun controlApiChannel(props: BillingProperties): ManagedChannel =
+        ManagedChannelBuilder.forTarget(props.controlApi.target).usePlaintext().build()
+}
+
+/** An open StreamUsageRecords call; closing it cancels the call, so an abandoned read stops the server's paging. */
+class RowStream internal constructor(private val context: Context.CancellableContext, private val rows: Iterator<UsageRecord>) :
+    Iterator<MeteredRow>, AutoCloseable {
+    override fun hasNext(): Boolean = rows.hasNext()
+
+    override fun next(): MeteredRow = rows.next().toRow()
+
+    override fun close() {
+        context.cancel(null)
+    }
+}
+
+/**
+ * Billing's only view of the control API: its usage over gRPC, with Basic credentials and a deadline on every call.
+ * It never opens the control API's database.
+ */
+@Component
+class ControlApiUsage(channel: ManagedChannel, private val props: BillingProperties) {
+
+    private val authed: Channel = ClientInterceptors.intercept(
+        channel,
+        MetadataUtils.newAttachHeadersInterceptor(
+            Metadata().apply {
+                val token = Base64.getEncoder().encodeToString("${props.controlApi.user}:${props.controlApi.password}".toByteArray())
+                put(AUTHORIZATION, "Basic $token")
+            },
+        ),
+    )
+
+    /** The ledger's own totals for the window, the figure an invoice must reconcile to. */
+    fun totals(key: InvoiceKey): UsageTotals {
+        val u = UsageServiceGrpc.newBlockingStub(authed)
+            .withDeadlineAfter(props.controlApi.callDeadline.toMillis(), TimeUnit.MILLISECONDS)
+            .getTenantUsage(GetTenantUsageRequest.newBuilder().setTenantId(key.tenant).setWindow(window(key)).build())
+        check(u.tenantId == key.tenant) { "asked for ${key.tenant}, answered for ${u.tenantId}" }
+        // The control API defaults an unset bound; both are set here, so a differing echo means another window was read.
+        check(u.from.toInstant() == key.from && u.to.toInstant() == key.to) { "the control API totalled another window than $key" }
+        return UsageTotals(u.requests, u.inputTokens, u.outputTokens)
+    }
+
+    /**
+     * Opens the window's rows, in the server's (ended_at, entry_id) order.
+     * The deadline covers the whole stream, so a stalled server fails the read instead of holding the step forever.
+     */
+    fun open(key: InvoiceKey): RowStream {
+        val ctx = Context.current().withCancellation()
+        val rows = ctx.call {
+            UsageServiceGrpc.newBlockingStub(authed)
+                .withDeadlineAfter(props.controlApi.streamDeadline.toMillis(), TimeUnit.MILLISECONDS)
+                .streamUsageRecords(StreamUsageRecordsRequest.newBuilder().setTenantId(key.tenant).setWindow(window(key)).build())
+        }
+        return RowStream(ctx, rows)
+    }
+
+    private fun window(key: InvoiceKey) = Window.newBuilder().setFrom(key.from.toTimestamp()).setTo(key.to.toTimestamp()).build()
+
+    companion object {
+        val AUTHORIZATION: Metadata.Key<String> = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)
+    }
+}
+
+private fun Instant.toTimestamp(): Timestamp = Timestamp.newBuilder().setSeconds(epochSecond).setNanos(nano).build()
+
+private fun Timestamp.toInstant(): Instant = Instant.ofEpochSecond(seconds, nanos.toLong())
+
+private fun UsageRecord.toRow() = MeteredRow(
+    entryId = entryId,
+    model = model,
+    inputTokens = inputTokens,
+    outputTokens = outputTokens,
+    endedAt = endedAt.toInstant(),
+)

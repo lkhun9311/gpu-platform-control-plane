@@ -1,0 +1,87 @@
+package io.github.lkhun9311.gpuaas.billing.web
+
+import io.github.lkhun9311.gpuaas.billing.fx.FxRates
+import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
+import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
+import java.time.Instant
+import java.time.format.DateTimeParseException
+import org.springframework.http.HttpStatus
+import org.springframework.security.core.Authentication
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ResponseStatusException
+
+/** Money is a decimal string in every response, because a JSON number is a double to most clients. */
+data class InvoiceView(
+    val tenant: String,
+    val windowFrom: String,
+    val windowTo: String,
+    val priceVersion: Long,
+    val status: String,
+    val final: Boolean,
+    val requests: Long?,
+    val inputTokens: Long?,
+    val outputTokens: Long?,
+    val amountUsdExact: String?,
+    val totalUsd: String?,
+    val totalKrw: String?,
+    val fx: FxView?,
+    val vatIncluded: Boolean = false,
+    val byModel: List<ModelView>,
+)
+
+data class FxView(val rateDate: String, val version: Int, val krwPerUsd: String, val source: String, val sourceDate: String)
+
+data class ModelView(val model: String, val lines: Long, val inputTokens: Long, val outputTokens: Long, val amountUsdExact: String)
+
+/** Read-only: invoices are written by rateUsageJob alone. */
+@RestController
+class InvoiceController(private val store: InvoiceStore, private val fx: FxRates, private val access: Access) {
+
+    /**
+     * @param window the ISO-8601 interval `<from>/<to>`, both instants, as the job was run with
+     */
+    @GetMapping("/invoices/{tenant}")
+    fun invoice(@PathVariable tenant: String, @RequestParam window: String, auth: Authentication?): InvoiceView {
+        if (!access.canRead(auth, tenant)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        }
+        val key = parse(tenant, window)
+        val inv = store.find(key) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no invoice for $tenant over $window")
+        val rate = inv.fxRateId?.let(fx::byId)
+        return InvoiceView(
+            tenant = tenant,
+            windowFrom = key.from.toString(),
+            windowTo = key.to.toString(),
+            priceVersion = inv.priceVersion,
+            status = inv.status.name,
+            final = inv.final,
+            requests = inv.totals?.requests,
+            inputTokens = inv.totals?.inputTokens,
+            outputTokens = inv.totals?.outputTokens,
+            amountUsdExact = inv.amountUsdExact?.toPlainString(),
+            totalUsd = inv.totalUsd?.toPlainString(),
+            totalKrw = inv.totalKrw?.toPlainString(),
+            fx = rate?.let { FxView(it.rateDate.toString(), it.version, it.krwPerUsd.toPlainString(), it.source, it.sourceDate.toString()) },
+            byModel = store.subtotals(key).map {
+                ModelView(it.model, it.lines, it.inputTokens, it.outputTokens, it.usd.toPlainString())
+            },
+        )
+    }
+
+    private fun parse(tenant: String, window: String): InvoiceKey {
+        val parts = window.split('/')
+        if (parts.size != 2) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "window is <from>/<to>")
+        }
+        return try {
+            InvoiceKey(tenant, Instant.parse(parts[0]), Instant.parse(parts[1]))
+        } catch (e: DateTimeParseException) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "window bounds are ISO-8601 instants")
+        } catch (e: IllegalArgumentException) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, e.message)
+        }
+    }
+}
