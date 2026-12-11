@@ -1,0 +1,33 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::               (v3.5.16)
+
+2026-12-11T13:00:05.842Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.ControlApiApplication          : Starting ControlApiApplication v0.1.0 using Java 21.0.13.1 with PID 1 (/app/control-api.jar started by control-api in /)
+2026-12-11T13:00:05.853Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.ControlApiApplication          : No active profile set, falling back to 1 default profile: "default"
+2026-12-11T13:00:10.517Z  INFO 1 --- [control-api] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8080 (http)
+2026-12-11T13:00:10.545Z  INFO 1 --- [control-api] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-11T13:00:10.545Z  INFO 1 --- [control-api] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/10.1.55]
+2026-12-11T13:00:10.631Z  INFO 1 --- [control-api] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring embedded WebApplicationContext
+2026-12-11T13:00:10.635Z  INFO 1 --- [control-api] [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 4642 ms
+2026-12-11T13:00:11.516Z  INFO 1 --- [control-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-11T13:00:11.538Z  INFO 1 --- [control-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-11T13:00:12.700Z  INFO 1 --- [control-api] [           main] org.flywaydb.core.FlywayExecutor         : Database: jdbc:postgresql://postgres:5432/control_api (PostgreSQL 16.16)
+2026-12-11T13:00:12.795Z  INFO 1 --- [control-api] [           main] o.f.c.i.s.JdbcTableSchemaHistory         : Schema history table "public"."flyway_schema_history" does not exist yet
+2026-12-11T13:00:12.800Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbValidate     : Successfully validated 1 migration (execution time 00:00.031s)
+2026-12-11T13:00:12.845Z  INFO 1 --- [control-api] [           main] o.f.c.i.s.JdbcTableSchemaHistory         : Creating Schema History table "public"."flyway_schema_history" ...
+2026-12-11T13:00:12.955Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Current version of schema "public": << Empty Schema >>
+2026-12-11T13:00:12.991Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Migrating schema "public" to version "1 - control api"
+2026-12-11T13:00:13.253Z  INFO 1 --- [control-api] [           main] o.f.core.internal.command.DbMigrate      : Successfully applied 1 migration to schema "public", now at version v1 (execution time 00:00.205s)
+2026-12-11T13:00:15.090Z  INFO 1 --- [control-api] [           main] r$InitializeUserDetailsManagerConfigurer : Global AuthenticationManager configured with UserDetailsService bean with name users
+2026-12-11T13:00:16.002Z  INFO 1 --- [control-api] [           main] o.s.b.a.e.web.EndpointLinksResolver      : Exposing 1 endpoint beneath base path '/actuator'
+2026-12-11T13:00:17.235Z  INFO 1 --- [control-api] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8080 (http) with context path '/'
+2026-12-11T13:00:17.281Z  INFO 1 --- [control-api] [           main] i.g.l.g.c.ControlApiApplication          : Started ControlApiApplication in 12.857 seconds (process running for 14.106)
+2026-12-11T13:00:19.191Z  INFO 1 --- [control-api] [nio-8080-exec-2] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-12-11T13:00:19.192Z  INFO 1 --- [control-api] [nio-8080-exec-2] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-12-11T13:00:19.195Z  INFO 1 --- [control-api] [nio-8080-exec-2] o.s.web.servlet.DispatcherServlet        : Completed initialization in 3 ms

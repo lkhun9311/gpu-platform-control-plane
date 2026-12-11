@@ -1,0 +1,105 @@
+{
+ "checks": {
+  "client": {
+   "answered_200_with_usage": 0,
+   "planned": 300,
+   "statuses": {
+    "None": 300
+   },
+   "wget_exits": {
+    "None": 300
+   }
+  },
+  "client_vs_ledger": {
+   "client": {},
+   "key": "tenant|model: [requests, input_tokens, output_tokens]",
+   "ledger": {}
+  },
+  "collector": {
+   "failure_series_above_zero": {},
+   "required_absent": [],
+   "series": {
+    "otelcol_exporter_queue_batch_send_size_bucket": 111.0,
+    "otelcol_exporter_queue_batch_send_size_count": 5.0,
+    "otelcol_exporter_queue_batch_send_size_sum": 88.0,
+    "otelcol_exporter_queue_capacity": 1000.0,
+    "otelcol_exporter_queue_size": 0.0,
+    "otelcol_exporter_send_failed_metric_points": 0.0,
+    "otelcol_exporter_send_failed_spans": 0.0,
+    "otelcol_exporter_sent_metric_points": 72.0,
+    "otelcol_exporter_sent_spans": 88.0,
+    "otelcol_process_cpu_seconds": 0.22,
+    "otelcol_process_memory_rss_bytes": 85880832.0,
+    "otelcol_process_runtime_heap_alloc_bytes": 10816536.0,
+    "otelcol_process_runtime_total_alloc_bytes": 15487504.0,
+    "otelcol_process_runtime_total_sys_memory_bytes": 22632712.0,
+    "otelcol_process_uptime_seconds": 96.982738286,
+    "otelcol_processor_batch_batch_send_size_bucket": 249.0,
+    "otelcol_processor_batch_batch_send_size_count": 11.0,
+    "otelcol_processor_batch_batch_send_size_sum": 124.0,
+    "otelcol_processor_batch_metadata_cardinality": 2.0,
+    "otelcol_processor_batch_timeout_trigger_send": 11.0,
+    "otelcol_receiver_accepted_metric_points": 36.0,
+    "otelcol_receiver_accepted_spans": 88.0,
+    "otelcol_receiver_failed_metric_points": 0.0,
+    "otelcol_receiver_failed_spans": 0.0,
+    "otelcol_receiver_refused_metric_points": 0.0,
+    "otelcol_receiver_refused_spans": 0.0
+   }
+  },
+  "gateway": {
+   "export_error_log_line_count": 0,
+   "export_error_log_lines": [],
+   "restarts": "0",
+   "usage_records_lost_total": 0.0
+  },
+  "jaeger": {
+   "found": 0,
+   "missing": 300,
+   "span_counts": {
+    "None": 300
+   }
+  },
+  "ledger": {
+   "load_ids_with_more_than_one_row": 0,
+   "load_ids_without_a_row": 300,
+   "load_rows": 0,
+   "other_rows": 2,
+   "rows_read": 2,
+   "settled_max_seq": "2"
+  },
+  "otlp_vs_ledger": {
+   "gateway_instances": [
+    "00a8e99353a0131fc0c85d7b39b71736"
+   ],
+   "key": "metric|tenant|model|outcome|accuracy",
+   "latest_export_unix_ns": 1796992094986636490,
+   "ledger": {
+    "gpuaas.usage.input_tokens|otel-a|model-otel-a|completed|engine_final": 1,
+    "gpuaas.usage.input_tokens|otel-b|model-otel-b|completed|engine_final": 1,
+    "gpuaas.usage.output_tokens|otel-a|model-otel-a|completed|engine_final": 16,
+    "gpuaas.usage.output_tokens|otel-b|model-otel-b|completed|engine_final": 16,
+    "gpuaas.usage.requests|otel-a|model-otel-a|completed|engine_final": 1,
+    "gpuaas.usage.requests|otel-b|model-otel-b|completed|engine_final": 1
+   },
+   "ledger_settled_unix_ns": 1796992092360577333,
+   "otlp": {
+    "gpuaas.usage.input_tokens|otel-a|model-otel-a|completed|engine_final": 1,
+    "gpuaas.usage.input_tokens|otel-b|model-otel-b|completed|engine_final": 1,
+    "gpuaas.usage.output_tokens|otel-a|model-otel-a|completed|engine_final": 16,
+    "gpuaas.usage.output_tokens|otel-b|model-otel-b|completed|engine_final": 16,
+    "gpuaas.usage.requests|otel-a|model-otel-a|completed|engine_final": 1,
+    "gpuaas.usage.requests|otel-b|model-otel-b|completed|engine_final": 1
+   },
+   "overflow": false,
+   "temporalities": [
+    "2"
+   ]
+  }
+ },
+ "reasons": [
+  "0 of 300 requests were answered 200 with a usage chunk and [DONE]",
+  "300 of 300 trace ids were not found in Jaeger"
+ ],
+ "verdict": "FAIL"
+}

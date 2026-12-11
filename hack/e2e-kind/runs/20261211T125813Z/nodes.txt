@@ -1,0 +1,2 @@
+NAME                                             STATUS   ROLES    AGE    VERSION                INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                        KERNEL-VERSION                     CONTAINER-RUNTIME
+node-a   Ready    <none>   5m2s   v1.35.11-eks-ea69a9e   10.0.77.179   <none>        Amazon Linux 2023.12.20261209   6.12.120-145.218.amzn2023.x86_64   containerd://2.3.7+unknown

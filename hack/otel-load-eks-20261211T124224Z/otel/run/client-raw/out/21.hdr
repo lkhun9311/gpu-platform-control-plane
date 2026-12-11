@@ -1,0 +1,13 @@
+Connecting to gateway.gpu-platform-control-plane-system.svc:8080 (172.20.201.122:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Date: Fri, 11 Dec 2026 13:04:09 GMT
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: otel-load-6866901d-21
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/out/21.body'
+21.body              100% |********************************|  1232  0:00:00 ETA
+'/work/out/21.body' saved

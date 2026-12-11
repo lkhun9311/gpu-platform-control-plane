@@ -1,0 +1,25 @@
+{
+ "request": {
+  "requestId": "e2e-20261211T125813Z-kill",
+  "model": "stub-slow",
+  "httpStatus": 200,
+  "done": false,
+  "contentEvents": 42,
+  "usage": null,
+  "finishReason": null,
+  "errorEvents": [
+   "{\"code\": \"upstream_aborted\", \"message\": \"the model server stopped before the response was complete\"}"
+  ],
+  "transportError": null,
+  "sendUnixNanos": 1796994054330741478,
+  "endUnixNanos": 1796994056248077399
+ },
+ "kill": {
+  "command": "kubectl --context gpu-platform -n e2e-ns delete pod -l app.kubernetes.io/instance=e2e-slow --wait=false",
+  "afterEvents": 20,
+  "firedAtEvent": 20,
+  "firedUnixNanos": 1796994054799798773,
+  "exit": 0,
+  "output": "pod \"e2e-slow-674964f69-wx65l\" deleted from e2e-ns namespace\n"
+ }
+}

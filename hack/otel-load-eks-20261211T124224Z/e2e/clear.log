@@ -1,0 +1,45 @@
+application.argoproj.io "gpu-platform-root" deleted from argocd namespace
+application.argoproj.io/gpu-platform-root patched
+application.argoproj.io "cert-manager" deleted from argocd namespace
+application.argoproj.io "gpu-platform-crds" deleted from argocd namespace
+application.argoproj.io "gpu-platform-device-plugin" deleted from argocd namespace
+application.argoproj.io "gpu-platform-gateway" deleted from argocd namespace
+application.argoproj.io "gpu-platform-kueue" deleted from argocd namespace
+application.argoproj.io "gpu-platform-nvidia-device-plugin" deleted from argocd namespace
+application.argoproj.io "gpu-platform-observability" deleted from argocd namespace
+application.argoproj.io "gpu-platform-operator" deleted from argocd namespace
+application.argoproj.io "gpu-platform-policy" deleted from argocd namespace
+application.argoproj.io "gpu-platform-samples" deleted from argocd namespace
+application.argoproj.io "gpu-platform-serving" deleted from argocd namespace
+application.argoproj.io "gpu-platform-storage" deleted from argocd namespace
+application.argoproj.io "gpu-platform-training" deleted from argocd namespace
+validatingwebhookconfiguration.admissionregistration.k8s.io "kueue-validating-webhook-configuration" deleted
+mutatingwebhookconfiguration.admissionregistration.k8s.io "kueue-mutating-webhook-configuration" deleted
+apiservice.apiregistration.k8s.io "v1beta1.kueue.x-k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1beta1.visibility.kueue.x-k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1beta2.kueue.x-k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1beta2.visibility.kueue.x-k8s.io" deleted
+namespace "kueue-system" deleted
+customresourcedefinition.apiextensions.k8s.io "admissionchecks.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "clusterqueues.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "cohorts.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "localqueues.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "multikueueclusters.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "multikueueconfigs.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "provisioningrequestconfigs.kueue.x-k8s.io" deleted
+resourceflavor.kueue.x-k8s.io/gpu patched
+customresourcedefinition.apiextensions.k8s.io "resourceflavors.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "topologies.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "workloadpriorityclasses.kueue.x-k8s.io" deleted
+customresourcedefinition.apiextensions.k8s.io "workloads.kueue.x-k8s.io" deleted
+storageclass.storage.k8s.io/e2e-gp3 created
+
+WARNING! Your credentials are stored unencrypted in '<home>/.docker/config.json'.
+Configure a credential helper to remove this warning. See
+https://docs.docker.com/go/credential-store/
+
+Login Succeeded
+namespace "control-api" deleted
+namespace "e2e-ns" deleted
+namespace "probe-ns" deleted
+storageclass.storage.k8s.io "e2e-gp3" deleted

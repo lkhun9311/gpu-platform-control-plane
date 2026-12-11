@@ -1,0 +1,26 @@
+2026-12-11T12:26:45.607Z == collector overlay, validated before any cluster exists
+2026-12-11T12:26:45.994Z == context gpu-platform, server v1.35.9-eks-91f89a9, images by reference at <account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e:e2e-20261211T122230Z
+2026-12-11T12:26:47.246Z == collector, Jaeger, the probe and the load client
+2026-12-11T12:26:56.623Z == kueue, operator and gateway, tracing and usage export on
+2026-12-11T12:27:51.499Z == tenants and stub engines
+Error from server (NotFound): deployments.apps "model-otel-a" not found
+2026-12-11T12:28:00.467Z == where every Pod of the run landed
+2026-12-11T12:28:03.643Z == the plan: 300 requests, each with its own trace id
+2026-12-11T12:28:04.659Z == load: 300 requests at concurrency 16 from the client Pod
+2026-12-11T12:28:05.123Z load from 2026-12-11T12:28:04.661Z to 2026-12-11T12:28:05.121Z
+2026-12-11T12:28:06.384Z == waiting for the ledger to settle
+2026-12-11T12:28:12.363Z ledger max seq 2
+2026-12-11T12:28:13.814Z == waiting for a usage export taken after the ledger settled
+2026-12-11T12:28:17.857Z == fetching every trace from Jaeger
+2026-12-11T12:28:19.266Z traces still missing from Jaeger: 0
+2026-12-11T12:28:30.710Z == the collector's and the gateway's own failure signals
+2026-12-11T12:28:33.177Z == verdict
+verdict: FAIL
+  - 0 of 300 requests were answered 200 with a usage chunk and [DONE]
+  - 300 of 300 trace ids were not found in Jaeger
+client: 0/300 answered; jaeger: 0/300 found, span counts {'None': 300}
+client vs ledger: equal
+otlp vs ledger: equal (gateway instances 1)
+collector failure series above zero: none; absent: none
+2026-12-11T12:28:33.195Z raw files and verdict.json in <repo>/ex/eks-session-20261211T120545Z/otel/run
+2026-12-11T12:28:33.197Z deleting what this run labelled otel-load.lkhun9311.github.io/run=88c1a95e on gpu-platform

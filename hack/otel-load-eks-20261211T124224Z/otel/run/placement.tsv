@@ -1,0 +1,10 @@
+namespace	pod	node	instance_type	nodegroup	gpu_taint	image_ids
+tracing	jaeger-97b899b8-tw2z8	node-a	t3.large	cpu	false	docker.io/jaegertracing/all-in-one@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac
+tracing	loadclient	node-a	t3.large	cpu	false	docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+tracing	otel-collector-559875cdf8-9mtnq	node-a	t3.large	cpu	false	docker.io/otel/opentelemetry-collector@sha256:6852803128c97a37fd2bafb989a04a10e3af920737d8eee998eefdfcebc698be,docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+tracing	probe-dc9b7584d-242x6	node-a	t3.large	cpu	false	docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+kueue-system	kueue-controller-manager-5759644bd8-rqq2p	node-a	t3.large	cpu	false	registry.k8s.io/kueue/kueue@sha256:f0a6e65d300269ef525a07fdde8ce73df551856d881d1f0aadcf440dc6ea0b5a
+gpu-platform-control-plane-system	gateway-6455b7685f-tqpvj	node-a	t3.large	cpu	false	<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway@sha256:6ec677b9c2edacc1c62e6e3bba277b8a78164b7740c38483e5f154d2cb35bbec
+gpu-platform-control-plane-system	gpu-platform-control-plane-controller-manager-c667bbbf5-pxptk	node-a	t3.large	cpu	false	<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller@sha256:8d5bcb47b0e455931a584f1fcaa6fd0d1f06d51f3a2b1b6666e0e3db5849331f
+serving-otel-a	model-otel-a-9fb575684-64tjj	node-a	t3.large	cpu	false	<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness@sha256:0df29d06c36eff753f230711c1d9f9fb4cb053b9ecc15bd1086e1809735735f7
+serving-otel-b	model-otel-b-b857b5fb-2s6ph	node-a	t3.large	cpu	false	<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness@sha256:0df29d06c36eff753f230711c1d9f9fb4cb053b9ecc15bd1086e1809735735f7

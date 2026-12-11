@@ -39,6 +39,8 @@ docs/superpowers/*
 # A paid session's record is evidence a reader must be able to check, so it is published with its files.
 !/hack/holdcap-conformance/runs/*/README.md
 !/hack/tenant-boundary/*/runs/*/README.md
+# The OTel load check's EKS sessions say what was redacted and what was left out beside their files.
+!/hack/otel-load-eks-*/README.md
 # A probe's registration is written before its run and is what the run is judged against.
 !/hack/mig-probe/README.md
 # How to run the end-to-end check, on kind or an existing cluster; the results page links it.
@@ -121,6 +123,8 @@ terraform.rc
 .idea/
 *.iml
 out/
+# The OTel load client's raw responses are what its verdict is scored from, so the EKS archives keep them.
+!/hack/otel-load-eks-*/otel/run/client-raw/out/
 
 # VSCode
 .vscode/

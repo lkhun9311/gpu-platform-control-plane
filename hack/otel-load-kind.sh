@@ -14,6 +14,20 @@
 # client, the last OTLP counters equal the ledger, and nothing reports an export failure.
 # A measurement that could not be taken is a FAIL reason, never a zero.
 # The cluster is deleted at the end unless KEEP=1.
+#
+#   TARGET=existing KUBE_CONTEXT=ctx CONFIRM_CONTEXT=ctx IMAGE_PREFIX=registry/path IMAGE_TAG=tag \
+#     IMAGE_COMMIT=sha [NETPOL_ALLOW_ALL=yes] bash hack/otel-load-kind.sh
+#                                                   the same run on a cluster someone else made, such as an EKS session's
+#
+# TARGET=existing creates no cluster and builds no image.
+# It pulls controller, gateway and benchharness from IMAGE_PREFIX at IMAGE_TAG, which must have been built from
+# IMAGE_COMMIT, and that must be HEAD, because nothing here can read the commit back out of an image.
+# It refuses a context whose kueue-system, operator, tracing or tenant namespaces already exist, because it installs
+# Kueue, the CRDs, the operator and the gateway itself and a copy another run left would conflict with them.
+# At the end it deletes only what it labelled as its own: the tracing and tenant namespaces and the two policies,
+# plus the two Secrets it made; Kueue, the CRDs, the operator and the gateway stay, as hack/e2e-kind/run.sh leaves them.
+# NETPOL_ALLOW_ALL=yes puts an allow-all NetworkPolicy in every namespace the run uses before any Pod starts there,
+# for a VPC CNI in strict mode, which denies every Pod that no policy selects.
 # Functions reached only through trap and wait_for look unused to shellcheck.
 # shellcheck disable=SC2329
 set -uo pipefail
@@ -22,6 +36,7 @@ set -uo pipefail
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
+TARGET=${TARGET:-kind}
 CLUSTER=${CLUSTER:-otelload}
 CTX=kind-$CLUSTER
 KEEP=${KEEP:-0}
@@ -37,7 +52,7 @@ TAG=tracing
 OP_IMG=controller:$TAG
 GW_IMG=gateway:$TAG
 STUB_IMG=benchharness:$TAG
-OUT=${OUT:-hack/otel-load-kind-$(date -u +%Y%m%dT%H%M%SZ)}
+OUT=${OUT:-hack/otel-load-$TARGET-$(date -u +%Y%m%dT%H%M%SZ)}
 SYS=gpu-platform-control-plane-system
 OTLP=http://otel-collector.tracing.svc:4317
 USAGE_TOKEN=otel-load-usage-token
@@ -46,8 +61,35 @@ TENANTS="otel-a otel-b"
 RUN_ID=$(python3 -c 'import secrets; print(secrets.token_hex(4))')
 LOAD_TIMEOUT=${LOAD_TIMEOUT:-900}
 JAEGER_WAIT=${JAEGER_WAIT:-120}
+# The label on everything TARGET=existing deletes at the end, so a namespace of the same name another run made is
+# never deleted by this one.
+OWN_LABEL=otel-load.lkhun9311.github.io/run
+NETPOL_ALLOW_ALL=${NETPOL_ALLOW_ALL:-no}
+TOOLS="kind kubectl docker python3"
 
-for tool in kind kubectl docker python3; do
+case "$TARGET" in
+  kind) ;;
+  existing)
+    [ -n "${KUBE_CONTEXT:-}" ] || { echo "ABORT: TARGET=existing needs KUBE_CONTEXT" >&2; exit 1; }
+    # The confirmation is a second spelling of the name, so a context left in the environment cannot be run on by
+    # accident.
+    [ "${CONFIRM_CONTEXT:-}" = "$KUBE_CONTEXT" ] ||
+      { echo "ABORT: set CONFIRM_CONTEXT=$KUBE_CONTEXT to run on that cluster" >&2; exit 1; }
+    for v in IMAGE_PREFIX IMAGE_TAG IMAGE_COMMIT; do
+      [ -n "${!v:-}" ] || { echo "ABORT: TARGET=existing needs $v; it pulls its images by reference" >&2; exit 1; }
+    done
+    case "$NETPOL_ALLOW_ALL" in yes | no) ;; *) echo "ABORT: NETPOL_ALLOW_ALL must be yes or no" >&2; exit 1 ;; esac
+    CTX=$KUBE_CONTEXT
+    OP_IMG=$IMAGE_PREFIX/controller:$IMAGE_TAG
+    GW_IMG=$IMAGE_PREFIX/gateway:$IMAGE_TAG
+    STUB_IMG=$IMAGE_PREFIX/benchharness:$IMAGE_TAG
+    # docker stays, because the collector's config is still validated by its own image before anything is applied.
+    TOOLS="kubectl docker python3"
+    ;;
+  *) echo "ABORT: TARGET must be kind or existing, not '$TARGET'" >&2; exit 1 ;;
+esac
+
+for tool in $TOOLS; do
   command -v "$tool" >/dev/null || { echo "ABORT: $tool not found" >&2; exit 1; }
 done
 python3 -c 'import yaml' 2>/dev/null || { echo "ABORT: python3 has no yaml module" >&2; exit 1; }
@@ -56,7 +98,7 @@ case "$N$C" in *[!0-9]*) echo "ABORT: N and C must be positive integers" >&2; ex
 [ "$N" -ge 1 ] && [ "$C" -ge 1 ] || { echo "ABORT: N and C must be positive integers" >&2; exit 1; }
 # The list is read whole before grep, because under pipefail grep -q's early exit can SIGPIPE kind and turn a match
 # into a failed pipeline, which would read an existing cluster as absent.
-if grep -qxF -- "$CLUSTER" <<<"$(kind get clusters)"; then
+if [ "$TARGET" = kind ] && grep -qxF -- "$CLUSTER" <<<"$(kind get clusters)"; then
   echo "ABORT: a kind cluster named $CLUSTER exists; this run creates its own and will not reuse one" >&2
   exit 1
 fi
@@ -69,14 +111,35 @@ log() { echo "$(now) $*" | tee -a "$LOG"; }
 die() { log "ABORT: $*"; exit 1; }
 k() { kubectl --context "$CTX" "$@"; }
 CREATED=0
+# Set once TARGET=existing has made its first object, so a run refused before that deletes nothing.
+OWNED=0
 cleanup() {
   rm -rf "$WORK"
   if [ "$CREATED" = 1 ] && [ "$KEEP" != 1 ]; then
     log "deleting kind cluster $CLUSTER"
     ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "kind delete failed; delete $CLUSTER by hand"
   fi
+  if [ "$OWNED" = 1 ] && [ "$KEEP" != 1 ]; then
+    log "deleting what this run labelled $OWN_LABEL=$RUN_ID on $CTX"
+    # The policies go first and are waited on, because the operator still runs and releases their finalizers, and
+    # their namespaces' ResourceQuotas go with them.
+    k delete gpuquotapolicies -l "$OWN_LABEL=$RUN_ID" --ignore-not-found --wait=true --timeout=120s >>"$LOG" 2>&1 ||
+      log "the policies labelled $OWN_LABEL=$RUN_ID were not deleted within 120s"
+    k delete namespace -l "$OWN_LABEL=$RUN_ID" --wait=false >>"$LOG" 2>&1 ||
+      log "the namespaces labelled $OWN_LABEL=$RUN_ID were not deleted"
+    # The operator's namespace was refused if it existed, so these two Secrets are this run's.
+    k -n "$SYS" delete secret gateway-api-keys usage-token --ignore-not-found >>"$LOG" 2>&1 ||
+      log "the gateway's key and usage token Secrets were not deleted"
+  fi
 }
 trap cleanup EXIT
+# A caller's timeout ends this run with TERM, and only an exit through the trap deletes what it made on a cluster
+# that outlives it.
+# The kind path keeps its own behaviour, since its cluster goes with it either way.
+if [ "$TARGET" = existing ]; then
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+fi
 
 setimage() {
   python3 -c '
@@ -130,6 +193,55 @@ for d in docs:
 print(yaml.safe_dump_all(docs))' "$WORK/collector-config.yaml" "$WORK/collector-image"
 }
 
+# TARGET=existing only: the collector and Jaeger kept off every node of the GPU groups.
+# The GPU taint already keeps an untolerating Pod off them, so a toleration added to either manifest later is refused
+# here rather than left to place them on a paid node; the affinity says the same by label, which holds even on a GPU
+# node someone has untainted.
+# The labels are the three the GPU groups carry in infra/aws/cluster/eks.tf, and the CPU group carries none of them.
+placement_overlay() {
+  python3 -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+seen = set()
+for d in docs:
+    name = d["metadata"]["name"]
+    if d["kind"] == "Deployment" and name in ("otel-collector", "jaeger"):
+        spec = d["spec"]["template"]["spec"]
+        if spec.get("tolerations"):
+            sys.exit("%s carries tolerations %r, and this run keeps it off the GPU nodes" % (name, spec["tolerations"]))
+        if spec.get("affinity") or spec.get("nodeSelector"):
+            sys.exit("%s already sets its own placement, which this overlay would silently replace" % name)
+        spec["affinity"] = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+            {"matchExpressions": [{"key": k, "operator": "DoesNotExist"} for k in (
+                "platform.lkhun9311.github.io/gpu", "platform.lkhun9311.github.io/train",
+                "platform.lkhun9311.github.io/gpu-sharing")]}]}}}
+        seen.add(name)
+if seen != {"otel-collector", "jaeger"}:
+    sys.exit("the tracing manifests no longer hold both the otel-collector and jaeger Deployments: %r" % sorted(seen))
+print(yaml.safe_dump_all(docs))'
+}
+
+# own_ns NAME: TARGET=existing creates NAME labelled as this run's, so the cleanup deletes it and nothing else.
+own_ns() {
+  k create namespace "$1" >>"$LOG" 2>&1 && OWNED=1 && k label namespace "$1" "$OWN_LABEL=$RUN_ID" >>"$LOG" 2>&1 &&
+    enrol_ns "$1"
+}
+# enrol_ns NAME: with NETPOL_ALLOW_ALL=yes, the allow-all policy strict mode needs, before any Pod starts in NAME.
+# The policy exists before the Pods, so no Pod's first connections depend on how soon the agent applies a later one.
+enrol_ns() {
+  [ "$NETPOL_ALLOW_ALL" = yes ] || return 0
+  k apply -f - >>"$LOG" 2>&1 <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: otel-load-allow-all, namespace: $1}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: [{}]
+  egress: [{}]
+EOF
+}
+
 {
   echo "commit=$(git rev-parse HEAD)"
   echo "dirty_tracked_files=$(git status --porcelain --untracked-files=no -- cmd internal config hack/otel-load-kind.sh | wc -l)"
@@ -138,6 +250,46 @@ print(yaml.safe_dump_all(docs))' "$WORK/collector-config.yaml" "$WORK/collector-
   echo "stub=$STUB_URI"
   echo "tenants=$TENANTS"
 } >"$OUT/provenance.txt"
+
+if [ "$TARGET" = existing ]; then
+  # The kind path records this count; a run on a cluster that bills is refused instead, because its evidence would be
+  # of no commit.
+  dirty=$(git status --porcelain --untracked-files=no -- cmd internal config hack/otel-load-kind.sh) ||
+    die "could not read the tree's state"
+  [ -z "$dirty" ] || die "uncommitted changes under cmd/, internal/, config/ or this script; TARGET=existing runs only a commit"
+  [ "$IMAGE_COMMIT" = "$(git rev-parse HEAD)" ] ||
+    die "IMAGE_COMMIT=$IMAGE_COMMIT is not HEAD $(git rev-parse HEAD), so the images are not of the commit this run records"
+  server=$(k version -o json 2>>"$LOG" | python3 -c 'import json, sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])' 2>>"$LOG") ||
+    die "the API server of $CTX did not answer"
+  for ns in tracing kueue-system "$SYS" $(for t in $TENANTS; do echo "serving-$t"; done); do
+    found=$(k get namespace "$ns" --ignore-not-found -o name 2>>"$LOG") || die "could not read namespace $ns on $CTX"
+    [ -z "$found" ] || die "namespace $ns already exists on $CTX; this run installs its own and conflicts with another's"
+  done
+  # A cluster-scoped policy outlives its tenant's namespace, so a name left by another run is refused by name too.
+  if k get crd gpuquotapolicies.platform.lkhun9311.github.io >/dev/null 2>&1; then
+    for t in $TENANTS; do
+      found=$(k get gpuquotapolicy "$t-quota" --ignore-not-found -o name 2>>"$LOG") || die "could not read policy $t-quota"
+      [ -z "$found" ] || die "GPUQuotaPolicy $t-quota already exists on $CTX"
+    done
+  fi
+  nodes=$(k get nodes -o json 2>>"$LOG" | python3 -c '
+import json, sys
+for n in json.load(sys.stdin)["items"]:
+    l = n["metadata"].get("labels", {})
+    taints = ",".join("%s=%s:%s" % (t["key"], t.get("value", ""), t["effect"]) for t in n["spec"].get("taints", []))
+    print("node=%s instance_type=%s nodegroup=%s taints=%s" % (n["metadata"]["name"],
+          l.get("node.kubernetes.io/instance-type", "none"), l.get("eks.amazonaws.com/nodegroup", "none"), taints or "none"))
+' 2>>"$LOG") || die "could not read the nodes of $CTX"
+  {
+    echo "target=existing"
+    echo "context=$CTX"
+    echo "server_version=$server"
+    echo "images=$OP_IMG $GW_IMG $STUB_IMG"
+    echo "image_commit=$IMAGE_COMMIT"
+    echo "netpol_allow_all=$NETPOL_ALLOW_ALL"
+    echo "$nodes"
+  } >>"$OUT/provenance.txt"
+fi
 cat "$OUT/provenance.txt" >>"$LOG"
 
 log "== collector overlay, validated before any cluster exists"
@@ -147,19 +299,33 @@ cp "$WORK/collector-config.yaml" "$OUT/collector-config.yaml"
 docker run --rm -v "$WORK/collector-config.yaml:/conf/config.yaml:ro" "$(cat "$WORK/collector-image")" \
   validate --config=/conf/config.yaml >>"$LOG" 2>&1 || die "the collector refused the overlaid config"
 
-log "== images"
-docker build -q -t "$OP_IMG" . >>"$LOG" 2>&1 || die "build $OP_IMG"
-docker build -q -t "$GW_IMG" -f Dockerfile.gateway . >>"$LOG" 2>&1 || die "build $GW_IMG"
-docker build -q -t "$STUB_IMG" -f Dockerfile.benchharness . >>"$LOG" 2>&1 || die "build $STUB_IMG"
+if [ "$TARGET" = kind ]; then
+  log "== images"
+  docker build -q -t "$OP_IMG" . >>"$LOG" 2>&1 || die "build $OP_IMG"
+  docker build -q -t "$GW_IMG" -f Dockerfile.gateway . >>"$LOG" 2>&1 || die "build $GW_IMG"
+  docker build -q -t "$STUB_IMG" -f Dockerfile.benchharness . >>"$LOG" 2>&1 || die "build $STUB_IMG"
 
-log "== cluster $CLUSTER"
-ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
-CREATED=1
-# Only the images built here are side-loaded; the collector, Jaeger and busybox are pulled by the node, because kind
-# refuses to import a multi-platform public image whose other platforms' layers the local Docker never fetched.
-for img in "$OP_IMG" "$GW_IMG" "$STUB_IMG"; do
-  kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"
-done
+  log "== cluster $CLUSTER"
+  ko_create "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || die "kind create"
+  CREATED=1
+  # Only the images built here are side-loaded; the collector, Jaeger and busybox are pulled by the node, because kind
+  # refuses to import a multi-platform public image whose other platforms' layers the local Docker never fetched.
+  for img in "$OP_IMG" "$GW_IMG" "$STUB_IMG"; do
+    kind load docker-image "$img" --name "$CLUSTER" >>"$LOG" 2>&1 || die "kind load $img"
+  done
+else
+  log "== context $CTX, server $server, images by reference at $IMAGE_PREFIX:$IMAGE_TAG"
+  placement_overlay <"$WORK/tracing.yaml" >"$WORK/tracing-placed.yaml" 2>>"$LOG" || die "placement overlay"
+  mv "$WORK/tracing-placed.yaml" "$WORK/tracing.yaml" || die "placement overlay"
+  # tracing is made here, labelled, and the stack's own Namespace object then finds it in place.
+  own_ns tracing || die "namespace tracing"
+  # Kueue's and the operator's namespaces stay after the run, like the installs in them, so they are not labelled.
+  if [ "$NETPOL_ALLOW_ALL" = yes ]; then
+    for ns in kueue-system "$SYS"; do
+      k create namespace "$ns" >>"$LOG" 2>&1 && enrol_ns "$ns" || die "namespace $ns with its allow-all policy"
+    done
+  fi
+fi
 
 log "== collector, Jaeger, the probe and the load client"
 k apply -f "$WORK/tracing.yaml" >>"$LOG" 2>&1 || die "tracing stack"
@@ -227,7 +393,11 @@ k -n "$SYS" rollout status deploy/gateway --timeout=300s >>"$LOG" 2>&1 || die "g
 
 log "== tenants and stub engines"
 for t in $TENANTS; do
-  k create namespace "serving-$t" >>"$LOG" 2>&1 || die "namespace serving-$t"
+  if [ "$TARGET" = kind ]; then
+    k create namespace "serving-$t" >>"$LOG" 2>&1 || die "namespace serving-$t"
+  else
+    own_ns "serving-$t" || die "namespace serving-$t"
+  fi
   k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and backend for $t"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
@@ -251,12 +421,49 @@ spec:
   replicas: 1
   port: 8090
 EOF
+  if [ "$TARGET" = existing ]; then
+    k label gpuquotapolicy "$t-quota" "$OWN_LABEL=$RUN_ID" >>"$LOG" 2>&1 || die "label policy $t-quota"
+  fi
 done
 for t in $TENANTS; do
   wait_for "the backend Deployment of $t" 120 k -n "serving-$t" get deploy "model-$t" >/dev/null ||
     die "the operator made no Deployment for $t"
   k -n "serving-$t" rollout status "deploy/model-$t" --timeout=300s >>"$LOG" 2>&1 || die "backend rollout for $t"
 done
+
+if [ "$TARGET" = existing ]; then
+  log "== where every Pod of the run landed"
+  # Each Pod with its node's instance type and node group, and the digest the node pulled, so the record says which
+  # machines and which image bytes produced the numbers.
+  namespaces="tracing kueue-system $SYS $(for t in $TENANTS; do echo "serving-$t"; done)"
+  # Each read that fails ends the group, so a namespace that could not be listed is not recorded as holding no Pod.
+  { k get nodes -o json || exit 1; for ns in $namespaces; do k -n "$ns" get pods -o json || exit 1; done; } 2>>"$LOG" | python3 -c '
+import json, sys
+docs, dec, text, i = [], json.JSONDecoder(), sys.stdin.read(), 0
+while i < len(text):
+    if text[i].isspace():
+        i += 1
+        continue
+    d, i = dec.raw_decode(text, i)
+    docs.append(d)
+nodes = {n["metadata"]["name"]: n for n in docs[0]["items"]}
+print("namespace\tpod\tnode\tinstance_type\tnodegroup\tgpu_taint\timage_ids")
+bad = []
+for doc in docs[1:]:
+    for p in doc["items"]:
+        node = nodes.get(p["spec"].get("nodeName", ""), {"metadata": {"labels": {}}, "spec": {}})
+        l = node["metadata"].get("labels", {})
+        gpu = any(t["key"] == "nvidia.com/gpu" for t in node["spec"].get("taints", []))
+        ids = ",".join(s.get("imageID", "") for s in p.get("status", {}).get("containerStatuses", []))
+        print("\t".join([p["metadata"]["namespace"], p["metadata"]["name"], p["spec"].get("nodeName", "none"),
+                         l.get("node.kubernetes.io/instance-type", "none"), l.get("eks.amazonaws.com/nodegroup", "none"),
+                         str(gpu).lower(), ids or "none"]))
+        if gpu and p["metadata"]["namespace"] == "tracing":
+            bad.append(p["metadata"]["name"])
+if bad:
+    sys.exit("tracing Pods on a GPU-tainted node: %s" % " ".join(bad))
+' >"$OUT/placement.tsv" 2>>"$LOG" || die "the placement record could not be written, or a tracing Pod is on a GPU node"
+fi
 
 # A smoke request per tenant waits out the gateway's informer; its id says smoke, so the comparison with the client
 # leaves it out, while the comparison of the ledger with OTLP keeps it, since both count every row.
@@ -308,8 +515,33 @@ done
 wait
 touch /work/out/done
 SH
-k -n tracing exec -i loadclient -- sh -c 'mkdir -p /work && cat >/work/plan.tsv' <"$OUT/plan.tsv" || die "push the plan"
-k -n tracing exec -i loadclient -- sh -c 'cat >/work/run.sh' <"$WORK/run.sh" || die "push the client"
+# The files go in as a base64 argument, not through `exec -i` stdin.
+# On EKS on 2026-12-11 the stdin push exited 0 and the Pod sent no request at all, so stdin was not trusted again.
+# The cause was not established, so each file is also checked by checksum before it is used.
+# The first argument is the exec target, a Pod name or deploy/<name>, because the probe Pod receives files the same way.
+push_to_pod() {
+  local pod="$1" src="$2" dst="$3" want got
+  local chunk
+  want="$(sha256sum "$src" | cut -d' ' -f1)"
+  k -n tracing exec "$pod" -- sh -c 'mkdir -p "$(dirname "$1")" && : >"$1.b64"' _ "$dst" || die "push $dst to $pod"
+  # Exec arguments travel in the request URL, so the file goes in 6000-character pieces to stay far below URL limits.
+  while IFS= read -r chunk; do
+    k -n tracing exec "$pod" -- sh -c 'printf %s "$1" >>"$2.b64"' _ "$chunk" "$dst" || die "push $dst to $pod"
+  done < <(base64 -w0 "$src" | fold -w 6000; echo)
+  k -n tracing exec "$pod" -- sh -c 'base64 -d <"$1.b64" >"$1" && rm "$1.b64"' _ "$dst" || die "decode $dst in $pod"
+  got="$(k -n tracing exec "$pod" -- sha256sum "$dst" | cut -d' ' -f1)" || die "read back $dst from $pod"
+  [[ "$got" == "$want" ]] || die "$dst in $pod has sha256 '$got', not the pushed file's $want"
+}
+# A matching checksum of an empty source would pass, so the caller also states how many lines the file must hold.
+lines_in_pod() {
+  local pod="$1" dst="$2" want="$3" n
+  n="$(k -n tracing exec "$pod" -- sh -c 'wc -l <"$1"' _ "$dst")" || die "count the lines of $dst in $pod"
+  [[ "$n" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ && "$n" -eq "$want" ]] || die "$pod holds '$n' lines in $dst, not $want"
+}
+push_to_pod loadclient "$OUT/plan.tsv" /work/plan.tsv
+push_to_pod loadclient "$WORK/run.sh" /work/run.sh
+lines_in_pod loadclient /work/plan.tsv "$N"
+log "the client Pod holds all $N planned requests and the client script, both checked by sha256"
 
 log "== load: $N requests at concurrency $C from the client Pod"
 LOAD_START=$(now)
@@ -389,7 +621,10 @@ wait_for "a usage export after the ledger settled" $(( EXPORT_INTERVAL_MS * 4 / 
 log "== fetching every trace from Jaeger"
 mkdir -p "$OUT/jaeger"
 cut -f2 "$OUT/plan.tsv" >"$WORK/ids"
-k -n tracing exec -i deploy/probe -- sh -c 'mkdir -p /jq && cat >/jq/ids' <"$WORK/ids" || die "push the trace ids"
+# The ids go in the way the plan does: on EKS the same stdin push left this list empty, and the fetcher then reported
+# nothing missing.
+push_to_pod deploy/probe "$WORK/ids" /jq/ids
+lines_in_pod deploy/probe /jq/ids "$N"
 # A round fetches every id still missing; a 404 leaves no file, so a trace is never recorded as found from an error.
 cat >"$WORK/fetch.sh" <<'SH'
 #!/bin/sh
@@ -401,7 +636,7 @@ while read -r id; do
 done <ids
 echo "$missing"
 SH
-k -n tracing exec -i deploy/probe -- sh -c 'cat >/jq/fetch.sh' <"$WORK/fetch.sh" || die "push the fetcher"
+push_to_pod deploy/probe "$WORK/fetch.sh" /jq/fetch.sh
 end=$(( $(date +%s) + JAEGER_WAIT ))
 missing=unknown
 while :; do
