@@ -450,8 +450,10 @@ release_one() {
   # judging a canary against a stable its record does not name.
   k -n "$SERVING_NS" get inferencedeployment "$BASE" -o json >"$dir/stable-live.json" 2>>"$LOG" \
     || echo null >"$dir/stable-live.json"
-  "${REL[@]}" baseline-check --ref "$sref" --live "$dir/stable-live.json" >"$dir/baseline.json" 2>>"$LOG" \
-    || baseline_ok=false
+  # The Deployment and its Pods are read too, so a spec that names the reference while old Pods still serve is refused.
+  workload_json "$BASE" "$dir/baseline"
+  "${REL[@]}" baseline-check --ref "$sref" --live "$dir/stable-live.json" --deployment "$dir/baseline-deployment.json" \
+    --pods "$dir/baseline-pods.json" >"$dir/baseline.json" 2>>"$LOG" || baseline_ok=false
   [ -s "$dir/baseline.json" ] || echo null >"$dir/baseline.json"
 
   GUARD_EXIT=
@@ -460,10 +462,11 @@ release_one() {
     --image "$STUB_IMG" --out "$dir/canary.yaml" 2>>"$LOG" || { log "  render canary failed"; return; }
   if [ "$baseline_ok" != true ]; then
     # Nothing is deployed against a baseline that is not the expected one; the record names what does serve.
-    log "  the live stable is not $(jq -r '.name + "@" + .revision' "$sref"): $(jq -c '.live // null' "$dir/baseline.json")"
+    log "  the live stable is not a converged $(jq -r '.name + "@" + .revision' "$sref"): $(jq -c '{reason, live, convergence}' "$dir/baseline.json" 2>/dev/null)"
     ok=false
     jq -n --slurpfile b "$dir/baseline.json" '{schema: "model-release-record/v1", verdict: "refused",
-      reasons: [{code: "baseline-differs", detail: "the live stable is not the scenario'"'"'s stable reference"}],
+      reasons: [{code: ($b[0].reason // "baseline-differs"),
+                 detail: "the live stable is not the scenario'"'"'s stable reference, serving and converged"}],
       baseline: $b[0]}' >"$dir/record.json"
   elif ! gen=$(apply_infd "$dir/canary.yaml") || ! await_ready "$BASE-canary" "$gen" "$(jq -r .storageUri "$cref")" "$dir/canary-wait.json"; then
     # A canary that never served was not judged, so the record says refused and the canary is removed.

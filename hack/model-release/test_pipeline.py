@@ -534,27 +534,62 @@ class GuardAttribution(unittest.TestCase):
         self.assertEqual(promote("20261211T160515Z")["attribution"], "exact")
 
 
-def live_idf(ref):
+def live_idf(ref, observed=True, phase="Ready"):
     """The live stable InferenceDeployment as the cluster returns it, rendered from ref."""
-    return {"metadata": {"annotations": {render.ANN + "revision": ref["revision"],
-                                         render.ANN + "manifest-sha256": ref["manifestSha256"]}},
-            "spec": {"model": {"name": ref["name"], "storageUri": ref["storageUri"]}}}
+    return {"metadata": {"generation": 2, "annotations": {render.ANN + "revision": ref["revision"],
+                                                          render.ANN + "manifest-sha256": ref["manifestSha256"]}},
+            "spec": {"model": {"name": ref["name"], "storageUri": ref["storageUri"]}},
+            "status": {"observedGeneration": 2 if observed else 1, "phase": phase}}
+
+
+def live_workload(ref, pod_refs=None, ready=1):
+    """Its Deployment, rendering ref, and Pods each running one of pod_refs (default ref), all ready."""
+    args = lambda r: ["--model", r["name"], "--model-path", r["storageUri"]]  # noqa: E731
+    pod_refs = pod_refs if pod_refs is not None else [ref]
+    dep = {"metadata": {"generation": 3}, "spec": {"replicas": 1, "template": {"spec": {"containers": [
+        {"args": args(ref)}]}}}, "status": {"observedGeneration": 3, "replicas": 1, "updatedReplicas": 1,
+                                             "readyReplicas": ready}}
+    pods = {"items": [{"metadata": {"name": f"p{i}"}, "spec": {"containers": [{"args": args(r)}]},
+                       "status": {"containerStatuses": [{"ready": True}]}} for i, r in enumerate(pod_refs)]}
+    return dep, pods
 
 
 class Baseline(unittest.TestCase):
-    def test_the_expected_stable_matches(self):
-        r2 = modelref.load(os.path.join(REFS, "r2.json"))
-        self.assertTrue(release.baseline_facts(r2, live_idf(r2))["matches"])
+    def setUp(self):
+        self.r1, self.r2 = (modelref.load(os.path.join(REFS, f"r{i}.json")) for i in (1, 2))
 
-    def test_a_stable_left_at_r1_by_a_failed_promotion_does_not(self):
-        r1, r2 = (modelref.load(os.path.join(REFS, f"r{i}.json")) for i in (1, 2))
-        f = release.baseline_facts(r2, live_idf(r1))
-        self.assertFalse(f["matches"])
-        self.assertEqual(f["live"]["revision"], "r1")
+    def facts(self, live, workload):
+        return release.baseline_facts(self.r2, live, *workload)
 
-    def test_a_missing_stable_does_not(self):
-        r2 = modelref.load(os.path.join(REFS, "r2.json"))
-        self.assertFalse(release.baseline_facts(r2, None)["matches"])
+    def test_a_converged_expected_stable_is_accepted(self):
+        f = self.facts(live_idf(self.r2), live_workload(self.r2))
+        self.assertTrue(f["accepted"], f)
+
+    def test_a_stable_left_at_r1_by_a_failed_promotion_differs(self):
+        f = self.facts(live_idf(self.r1), live_workload(self.r1))
+        self.assertEqual((f["accepted"], f["reason"], f["live"]["revision"]), (False, "baseline-differs", "r1"))
+
+    def test_a_missing_stable_is_refused(self):
+        self.assertFalse(release.baseline_facts(self.r2, None, None, None)["accepted"])
+
+    def test_a_spec_at_r2_whose_status_has_not_caught_up_is_not_converged(self):
+        # A promotion whose wait timed out: the spec says r2, the controller has not observed it or is not Ready.
+        for live in (live_idf(self.r2, observed=False), live_idf(self.r2, phase="Progressing")):
+            f = self.facts(live, live_workload(self.r2))
+            self.assertEqual((f["accepted"], f["reason"]), (False, "baseline-not-converged"), f)
+
+    def test_a_spec_at_r2_with_r1_pods_still_serving_is_not_converged(self):
+        for workload in (live_workload(self.r2, pod_refs=[self.r1]),
+                         live_workload(self.r2, pod_refs=[self.r2, self.r1]),
+                         live_workload(self.r2, ready=0),
+                         (live_workload(self.r1)[0], live_workload(self.r2)[1])):
+            f = self.facts(live_idf(self.r2), workload)
+            self.assertEqual((f["accepted"], f["reason"]), (False, "baseline-not-converged"), f)
+
+    def test_a_terminating_pod_of_the_reference_does_not_count(self):
+        dep, pods = live_workload(self.r2)
+        pods["items"][0]["metadata"]["deletionTimestamp"] = "2026-12-12T00:00:00Z"
+        self.assertEqual(self.facts(live_idf(self.r2), (dep, pods))["reason"], "baseline-not-converged")
 
 
 class GuardGap(unittest.TestCase):
@@ -801,7 +836,12 @@ identity() { echo '{"generation":1}'; }
 start_guard() { :; }
 stop_guard() { echo '{}' >"$1/guard.json"; GUARD_EXIT=0; }
 diagnose() { :; }
-workload_json() { echo null >"$2-deployment.json"; echo '{"items":[]}' >"$2-pods.json"; }
+workload_json() {
+  case $2 in
+    */baseline) cp "$D/dep.json" "$2-deployment.json"; cp "$D/pods.json" "$2-pods.json" ;;
+    *) echo null >"$2-deployment.json"; echo '{"items":[]}' >"$2-pods.json" ;;
+  esac
+}
 sleep() { :; }
 out_of() { while [ $# -gt 0 ]; do [ "$1" = --out ] && { echo "$2"; return; }; shift; done; }
 fakerel() {
@@ -835,11 +875,15 @@ class ReleaseOneBehaviour(unittest.TestCase):
             return text[start:text.index("\n}\n", start) + 3]
         cls.functions = fn("expected_action") + fn("release_one")
 
-    def run_one(self, sref="r1", live="r1", expect="promote", **env):
+    def run_one(self, sref="r1", live="r1", expect="promote", pod_revs=None, **env):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         ref = modelref.load(os.path.join(REFS, f"{live}.json"))
         release.write_json(os.path.join(d, "live.json"), live_idf(ref))
+        dep, pods = live_workload(ref, pod_refs=[modelref.load(os.path.join(REFS, f"{p}.json")) for p in pod_revs]
+                                  if pod_revs else None)
+        release.write_json(os.path.join(d, "dep.json"), dep)
+        release.write_json(os.path.join(d, "pods.json"), pods)
         script = os.path.join(d, "h.sh")
         with open(script, "w") as f:
             f.write(HARNESS + self.functions + 'release_one promote "$SREF" "$CREF" "$EXPECT" s c\n'
@@ -899,6 +943,14 @@ class ReleaseOneBehaviour(unittest.TestCase):
         self.assertNotIn("rel decide", calls)
         self.assertEqual([r["code"] for r in record["reasons"]], ["baseline-differs"])
         self.assertEqual(record["baseline"]["live"]["revision"], "r1")
+
+
+    def test_a_baseline_whose_old_pods_still_serve_is_not_judged(self):
+        # A promotion to r2 that timed out: the spec says r2, the only Pod is still r1.
+        result, calls, record = self.run_one(sref="r2", live="r2", expect="rollback", pod_revs=["r1"])
+        self.assertEqual(result, "fail")
+        self.assertNotIn("rel decide", calls)
+        self.assertEqual([r["code"] for r in record["reasons"]], ["baseline-not-converged"])
 
 
 class RehearsalWiring(unittest.TestCase):

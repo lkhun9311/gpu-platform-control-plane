@@ -193,7 +193,7 @@ What a passing rehearsal leaves under `OUT`:
 | `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
 | `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
 | `*/guard-rows.jsonl`, `*/guard.json`, `*/guard-metrics-*.json` | the guard load during the action, which ends only once the replaced Pods are gone, and the gateway scrapes around it; `stableFailures` must be 0, `covered` true, `maxStableGapMs` at most `maxStableGapSettingMs`, and `attribution` exact |
-| `*/baseline.json` | whether the live stable was the scenario's stable reference before anything was deployed |
+| `*/baseline.json`, `*/baseline-*.json` | whether the live stable was the scenario's stable reference, converged, before anything was deployed, and the Deployment and Pods it was read from |
 | `promote/rollout.json` | `rollout-check`'s facts; `rolled` and `drained` must be true |
 | `*/gateway.log`, `*/events.json` | the gateway's log and the serving namespace's events, kept to explain a failed request afterwards |
 | `refs/` | the frozen copies of every reference the run read, and under `refs/artifacts/` of the files they list, which each decision verifies again |
@@ -332,6 +332,12 @@ The 0-failure results of the passing runs therefore stand with exact attribution
   Each scenario now reads the live stable first and compares its storage URI, revision and manifest digest with the
   scenario's stable reference.
   On a mismatch nothing is deployed, and the record is refused with `baseline-differs` and names the live baseline.
+- A matching spec was not enough: a promotion whose wait timed out has already written the new revision into the
+  spec while Pods of the old one may be the only ones serving.
+  The baseline is now accepted only once the object has observed its spec and is Ready, its Deployment renders the
+  reference and is converged (the test `await_ready` makes), and every Pod runs the reference and is ready, with no
+  Pod of another revision and none terminating.
+  Otherwise the record is refused with `baseline-not-converged`.
   The release record keeps the comparison under `driver.baseline`.
 
 `release_one` is tested by running it with every cluster call stubbed, for each of these paths.

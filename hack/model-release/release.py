@@ -13,7 +13,7 @@
     release.py settle --url CHAT_URL --key KEY --model M --run-id ID --backends NS/A,NS/B [--max-s S]
     release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T
                            --metrics-before F --metrics-after F --tenant T --model M [--max-stable-gap-ms MS]
-    release.py baseline-check --ref REF --live IDF_JSON
+    release.py baseline-check --ref REF --live IDF_JSON --deployment DEP_JSON --pods PODS_JSON
     release.py action --record RECORD --rows F --window F --before F --after F
     release.py rollout-check --dep-before F --dep-after F --pods-before F --pods-after F --model M --uri URI
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
@@ -295,24 +295,54 @@ def cmd_guard_check(a):
                  and s["attribution"] == "exact") else 1
 
 
-def baseline_facts(ref, live):
-    """Whether the stable object serving now is the reference a scenario was written against.
+def baseline_facts(ref, live, dep=None, pods=None):
+    """Whether the stable object serving now is the reference a scenario was written against, and has converged on it.
 
     A scenario after a failed promotion would otherwise judge a canary against a stable that is not the one it names,
     and its record would name a baseline that never ran.
+    Matching the spec is not enough: a promotion whose wait timed out has already written the new revision into the
+    spec while Pods of the old one may still be the only ones serving.
+    So the object must have observed its spec and be Ready, its Deployment must render the reference and be converged,
+    and every Pod must run the reference and be ready, with no Pod of another revision left, terminating or not.
     """
     spec = (live or {}).get("spec") or {}
-    ann = ((live or {}).get("metadata") or {}).get("annotations") or {}
+    meta = (live or {}).get("metadata") or {}
+    ann = meta.get("annotations") or {}
+    status = (live or {}).get("status") or {}
     got = {"storageUri": (spec.get("model") or {}).get("storageUri"), "revision": ann.get(render.ANN + "revision"),
            "manifestSha256": ann.get(render.ANN + "manifest-sha256")}
     want = {"storageUri": ref["storageUri"], "revision": ref["revision"], "manifestSha256": ref["manifestSha256"]}
-    return {"live": got, "expected": want, "matches": got == want}
+    want_args = ["--model", ref["name"], "--model-path", ref["storageUri"]]
+    items = (pods or {}).get("items") or []
+
+    def pod_serves_ref(p):
+        statuses = (p.get("status") or {}).get("containerStatuses") or []
+        return (_template_args({"spec": {"template": p}}) == want_args and bool(statuses)
+                and all(c.get("ready") for c in statuses) and not (p.get("metadata") or {}).get("deletionTimestamp"))
+
+    generation = meta.get("generation")
+    facts = {
+        "observed": generation is not None and (status.get("observedGeneration") or 0) >= generation,
+        "phaseReady": status.get("phase") == "Ready",
+        "rendersReference": _template_args(dep) == want_args,
+        "deploymentConverged": deployment_converged(dep),
+        "podsServingReference": sum(1 for p in items if pod_serves_ref(p)),
+        "otherPods": sum(1 for p in items if not pod_serves_ref(p)),
+    }
+    replicas = ((dep or {}).get("spec") or {}).get("replicas") or 0
+    converged = (facts["observed"] and facts["phaseReady"] and facts["rendersReference"]
+                 and facts["deploymentConverged"] and replicas > 0 and facts["podsServingReference"] == replicas
+                 and facts["otherPods"] == 0)
+    matches = got == want
+    reason = None if matches and converged else ("baseline-differs" if not matches else "baseline-not-converged")
+    return {"live": got, "expected": want, "matches": matches, "converged": converged, "convergence": facts,
+            "accepted": reason is None, "reason": reason}
 
 
 def cmd_baseline_check(a):
-    f = baseline_facts(modelref.load(a.ref), read_json(a.live))
+    f = baseline_facts(modelref.load(a.ref), read_json(a.live), read_json(a.deployment), read_json(a.pods))
     print(json.dumps(f, sort_keys=True))
-    return 0 if f["matches"] else 1
+    return 0 if f["accepted"] else 1
 
 
 def _inputs(a):
@@ -425,6 +455,26 @@ def cmd_action(a):
     return 0
 
 
+def _template_args(d):
+    try:
+        return d["spec"]["template"]["spec"]["containers"][0].get("args")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
+def deployment_converged(dep):
+    """The Deployment controller has observed the current spec and every replica is updated and ready.
+
+    The same test await_ready makes in rehearse-kind.sh before it reports a stable or a canary Ready.
+    """
+    st = (dep or {}).get("status") or {}
+    replicas = ((dep or {}).get("spec") or {}).get("replicas") or 0
+    generation = ((dep or {}).get("metadata") or {}).get("generation")
+    return bool(replicas > 0 and generation is not None and st.get("observedGeneration") == generation
+                and st.get("updatedReplicas") == replicas and st.get("readyReplicas") == replicas
+                and st.get("replicas") == replicas)
+
+
 def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
     """Whether a promotion rolled the stable Deployment: a new generation, a new rendering of the candidate, and Ready
     Pods of a template hash that did not exist before.
@@ -432,11 +482,7 @@ def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
     An annotation-only change leaves the Pod template as it was, so the Deployment would report Ready with the old
     Pods and a guard over it would say nothing about a rolling update.
     """
-    def args(d):
-        try:
-            return d["spec"]["template"]["spec"]["containers"][0].get("args")
-        except (KeyError, IndexError, TypeError):
-            return None
+    args = _template_args
 
     want = ["--model", model, "--model-path", uri]
 
@@ -452,9 +498,6 @@ def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
                 out.add(template_hash(p))
         return out
 
-    st = (dep_after or {}).get("status") or {}
-    spec = (dep_after or {}).get("spec") or {}
-    replicas = spec.get("replicas") or 0
     before_hashes = {template_hash(p) for p in (pods_before or {}).get("items", []) if template_hash(p)}
     new_ready = new_ready_hashes(pods_after) - before_hashes
     f = {
@@ -467,9 +510,7 @@ def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
                                and f["generationAfter"] > f["generationBefore"])
     f["templateChanged"] = f["argsBefore"] != f["argsAfter"]
     f["rendersCandidate"] = f["argsAfter"] == want
-    f["converged"] = (replicas > 0 and st.get("observedGeneration") == f["generationAfter"]
-                      and st.get("updatedReplicas") == replicas and st.get("readyReplicas") == replicas
-                      and st.get("replicas") == replicas)
+    f["converged"] = deployment_converged(dep_after)
     f["rolled"] = (f["generationAdvanced"] and f["templateChanged"] and f["rendersCandidate"] and f["converged"]
                    and bool(new_ready))
     f.update(drain_facts(dep_after))
@@ -573,6 +614,8 @@ def main(argv=None):
     s = sub.add_parser("baseline-check")
     s.add_argument("--ref", required=True, help="the stable reference the scenario expects")
     s.add_argument("--live", required=True, help="the live stable InferenceDeployment as JSON")
+    s.add_argument("--deployment", required=True, help="its Deployment as JSON")
+    s.add_argument("--pods", required=True, help="its Pods as a JSON list")
     s.set_defaults(fn=cmd_baseline_check)
 
     s = sub.add_parser("rollout-check")
