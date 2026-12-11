@@ -1,6 +1,6 @@
 # Inference lab roadmap, 2027 H1
 
-Decided on 2026-12-11 after three independent reviews of a proposed 2027 H1 plan, then revised after three independent reviews of this roadmap itself.
+Decided on 2026-12-11 and checked against the upstream state of that day.
 This repository becomes the lab where upstream inference defects are reproduced and measured before and after a fix.
 It does not grow new platform features in H1.
 It supersedes the ordering in `2026-10-31-inference-portfolio-roadmap.md`.
@@ -17,10 +17,10 @@ Existing tenant admission, boundary tests and metering are maintained, not exten
   Its e2e, #3842 (merged 11-06), scales the EPP to zero and waits for 200 through the fallback; it does not kill the EPP during an upload or assert the detection window.
   `docs/operations.md` now states the contract: `500` until the health checks mark every EPP host unhealthy, then fail-open with the full body.
   The October B0 measurement saw the same loss on v1.0.0; it was not a discovery ahead of upstream's own e2e.
-- llm-d-router KV events: #2854 (merged 10-05) clears a restarted engine's blocks on a backwards sequence without replay; #4982 (merged 12-08) deprecates `replaySocketPort` and stops requesting replays; #4981 (open) replaces replay with snapshots; #4942 (open) handles a forward gap without replay.
+- llm-d-router KV events: #2854 (merged 10-05) clears a restarted engine's blocks on a backwards sequence without replay; #4982 (merged 12-08) deprecates `replaySocketPort` and stops requesting replays; #4981 is an open issue that plans to replace replay with snapshots; #4942 (open) handles a forward gap without replay.
   Replay is therefore measurable only on releases up to v1.1.0.
-- dynamo issue 20589 (filed by another user on 12-10): the KV indexer listener never requests a replay when it starts late, so a worker serving only cached prompts stays invisible.
-  A fix was proposed by this lab's owner on 12-11 and awaits a maintainer answer.
+- dynamo issue 20589 (filed by another user on 12-10): a KV indexer listener that starts late sends no replay request at startup and requests one only after its first live batch, so a worker serving only cached prompts stays invisible until then.
+  A startup replay was offered on 12-11 and awaits a maintainer answer.
   Dynamo also recovers worker state by query and snapshot (#19452 merged 12-04; #19221 open).
 - vLLM CI runs `tests/v1/kv_connector/unit` on GPU in the `v1-kv-connectors` step (`.buildkite/test_areas/misc.yaml`), so the #69271 and #72220 regression tests already run upstream.
   That step's `source_file_dependencies` include `!vllm/distributed/kv_transfer/`.
@@ -48,9 +48,3 @@ The dynamo 20589 follow-up with maintainers continues independently and is not b
 - Distributed evidence is named by its topology, and no record claims RDMA, NVLink or large-scale serving.
 - Every paid run is registered, rehearsed on kind, Spot first, priced at registration as nodes × billed hours × rate plus overhead and a retry reserve, and needs the owner's approval; On-Demand only after a decision with the owner.
 - No EKS cluster is left running between sessions: an idle control plane alone costs about USD 73 a month.
-
-## Review record
-
-The three roadmap reviews (codex, a fresh Claude, the main session) are kept with the strategy decision in the owner's notes.
-All three cut the original item 4 (re-running the #69271 and #72220 tests per release), because upstream CI already runs them.
-The review claim that dynamo 20589 was filed by the lab owner was checked and is wrong: it was filed by another user.
