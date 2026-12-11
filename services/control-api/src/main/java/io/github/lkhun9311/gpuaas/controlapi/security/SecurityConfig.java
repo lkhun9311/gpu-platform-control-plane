@@ -49,18 +49,21 @@ public class SecurityConfig {
     }
 
     /**
-     * Refuses at startup an account list that would let a non-admin act on no tenant, or on every one.
+     * Refuses at startup an account list that would let a tenant-bound role act on no tenant, or on every one.
+     * An admin and a usage-reader act across tenants, so a tenant named for either is refused rather than ignored.
      */
     @Bean
     UserDetailsService users(ControlApiProperties props) {
         Map<String, Caller> byName = new HashMap<>();
         for (ControlApiProperties.User u : props.users()) {
             boolean bound = u.tenant() != null && !u.tenant().isBlank();
-            if (u.role() != Role.ADMIN && !bound) {
+            boolean acrossTenants = u.role() == Role.ADMIN || u.role() == Role.USAGE_READER;
+            if (!acrossTenants && !bound) {
                 throw new IllegalStateException("user " + u.name() + " is " + u.role() + " and names no tenant");
             }
-            if (u.role() == Role.ADMIN && bound) {
-                throw new IllegalStateException("user " + u.name() + " is an admin and names a tenant; admins act on all");
+            if (acrossTenants && bound) {
+                throw new IllegalStateException(
+                        "user " + u.name() + " is " + u.role() + " and names a tenant; that role reads every tenant");
             }
             if (byName.put(u.name(), new Caller(u.name(), u.password(), u.role(), bound ? u.tenant() : null)) != null) {
                 throw new IllegalStateException("user " + u.name() + " is listed twice");

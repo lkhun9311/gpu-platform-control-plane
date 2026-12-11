@@ -9,6 +9,10 @@ spring:
       # A database outage must fail a request quickly rather than hold it; the gateway never waits on this service.
       connection-timeout: 3000
       initialization-fail-timeout: -1
+      data-source-properties:
+        # A backstop for a socket that never answers: pgjdbc drops the connection after this many seconds of silence.
+        # The gRPC port bounds its statements by the call's deadline first; this is a setting, not a measurement.
+        socketTimeout: 60
   flyway:
     locations: classpath:db/migration
   jackson:
@@ -55,3 +59,10 @@ control-api:
   usage:
     pull-interval: ${CONTROL_API_USAGE_PULL_INTERVAL:5s}
     page-size: 1000
+  # The gRPC port serves the same accounts and the same domain as REST; see docs/superpowers/specs/2026-12-11-control-api-grpc-design.md.
+  grpc:
+    enabled: ${CONTROL_API_GRPC_ENABLED:true}
+    port: ${CONTROL_API_GRPC_PORT:9090}
+    # Both bounds are settings, not measurements: one unary call or one stream page, and one whole stream.
+    max-call-duration: ${CONTROL_API_GRPC_MAX_CALL_DURATION:10s}
+    max-stream-duration: ${CONTROL_API_GRPC_MAX_STREAM_DURATION:5m}

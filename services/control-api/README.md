@@ -57,11 +57,16 @@ The gateway never calls the API, so the API being down only delays its copy.
 
 ## Roles
 
-| | admin | tenant-admin | viewer |
-|---|---|---|---|
-| Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no |
-| Issue and revoke keys | any tenant | own tenant | no |
-| Read keys (never the secret or hash), usage | any tenant | own tenant | own tenant |
+| | admin | tenant-admin | viewer | usage-reader |
+|---|---|---|---|---|
+| Create tenants, read the audit log, key-snapshot status, reconcile, pull | yes | no | no | no |
+| Issue and revoke keys | any tenant | own tenant | no | no |
+| Read keys (never the secret or hash), tenant detail | any tenant | own tenant | own tenant | no |
+| Read usage totals and records (REST and gRPC) | any tenant | own tenant | own tenant | any tenant |
+
+The usage-reader (`USAGE_READER`) is the account billing reads as: it rates every tenant, and an admin account would
+also let it issue and revoke keys and create tenants.
+Like an admin it names no tenant; an account list that gives it one is refused at startup.
 
 A 401 carries no `WWW-Authenticate: Basic` challenge, so a browser never caches the credential and a forged
 cross-site POST has nothing to ride on; that is why CSRF tokens are off on this stateless API.
@@ -90,15 +95,56 @@ The gateway never calls this API, so the link runs one way only.
 `hack/control-api-tracing-kind-20261207T073825Z/` holds both traces, their trees and the image digests.
 That run is kind with no GPU and no inference backend, so its durations say nothing about EKS.
 
+## Structure
+
+The key and usage features are being moved to ports and adapters in stages; the plan and the reasons it stops where it
+does are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
+
+- `key/port`, `usage/port`: the use cases the front ends call, implemented by `ApiKeyService` and `UsageService`.
+- `key/web`, `usage/web`: the REST controllers, which hold routing and authorisation only.
+- `key/grpc`, `usage/grpc`: the Kotlin gRPC services over the same ports; `grpc/` holds the server, auth and error
+  mapping they share.
+- `key/persistence`, `usage/persistence`: the JDBC adapters of the reads the gRPC work added and of the ingest
+  completeness mark; the older SQL is still in the services, and the key adapter reads with `ApiKeyService`'s row
+  mapping rather than a copy.
+- Services throw domain exceptions (`error/`, and per feature) with no HTTP type; `web/ErrorHandling` maps them.
+- `ArchitectureTest` states the target layering for every feature and freezes today's violations of it in
+  `src/test/resources/archunit_store`.
+  Only those pass; a new one fails the build, and a fixed one leaves the store on the next run.
+  The store's violation count is the migration's progress measure.
+
+## gRPC
+
+A second, read-only front end in Kotlin on port 9090 (`CONTROL_API_GRPC_PORT`, off with `CONTROL_API_GRPC_ENABLED=false`),
+for control-path callers on the model-serving side; the schema is `src/main/proto/gpuaas/controlapi/v1/control_api.proto`.
+
+- `KeyService.ResolveKey`: whose key a secret is.
+  It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
+- `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`, plus `ingested_through`: the
+  earliest time at which each configured gateway ledger was last read to its end, unset while any has never been.
+  A caller that must not undercount, such as billing, waits until it passes the window's end.
+- `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
+  `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
+  does not read the window again.
+
+Calls carry the REST accounts as `authorization: Basic ...` metadata and get the same permissions.
+Domain refusals map to `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION` (a revoked key) and `PERMISSION_DENIED`;
+a call with no deadline is capped at `CONTROL_API_GRPC_MAX_CALL_DURATION` (10s by default, a setting, not a
+measurement), and a whole stream, each page still under that cap, at `CONTROL_API_GRPC_MAX_STREAM_DURATION` (5m by
+default, also a setting); at the stream cap the rows already sent arrive, then `DEADLINE_EXCEEDED`.
+Both ports are plaintext, as the rehearsal runs them.
+The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`.
+
 ## Tests
 
 ```
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-59 tests: `PermissionTest` (25), `UsageLedgerTest` (9), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+104 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
-`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden).
+`RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results
@@ -112,7 +158,7 @@ The rehearsal fails on any false criterion, so its exit 0 is the verdict; the fi
 | Duplicate and reordered events: double counting | **0** | Testcontainers: 2000 distinct rows plus 1000 duplicates, shuffled (seed 718) and appended in uneven batches; 2000 inserted, 1000 duplicates, per-tenant totals equal the distinct rows' sums. Pages served reversed with every row twice: 1500 inserted, 1500 duplicates. kind: cursor reset to 0 and the whole gateway ledger read again: 759 duplicates, **0 inserted**, rows and token sums unchanged (759 / 336897 / 84352) |
 | Restart: totals match | **match** | kind: after the API and Postgres were both killed and brought back, reconciliation against the gateway's `/usage` matched for both tenants (`load` 659 requests, 336897 input, 84352 output tokens; `probe` 100). The output tokens equal the stub's own `usageCompletionTokens` (84352) and its served requests (659). A further API restart left the `load` totals identical. Testcontainers: a pull that dies after two committed pages resumes from the committed cursor in a fresh puller (1150 then +250, totals 1400 rows) |
 | Key revoke propagation to the gateway | **p99 29.0ms** (p50 19.4, p90 24.7, max 32.2; n=100) | kind, `hack/control-api-kind/propagation.py`: the clock starts before the revoke request is sent and stops at the first 401 from the gateway for that key, polled every ~2ms. It covers the API's commit, its Secret write, the watch event and the gateway's informer. Issue to first acceptance: p99 1.1ms, because the issue call answers after its Secret write |
-| Permission tests | **20 refusals, 0 side effects** | `PermissionTest`: tenant-admin refused tenant creation, other tenants' keys, usage and detail, audit, key-snapshot and reconciliation; viewer refused every write including its own tenant's keys; another tenant's admin refused team-a's keys. Each refused call leaves the `api_keys`, `audit_log` and `tenants` row counts unchanged. A key id from another tenant through one's own path is a 404 and the key stays active |
+| Permission tests | **30 refusals, 0 side effects** | `PermissionTest`: tenant-admin refused tenant creation, other tenants' keys, usage and detail, audit, key-snapshot and reconciliation; viewer refused every write including its own tenant's keys; another tenant's admin refused team-a's keys; usage-reader refused every write and every read but usage. Each refused call leaves the `api_keys`, `audit_log` and `tenants` row counts unchanged. A key id from another tenant through one's own path is a 404 and the key stays active |
 | Control API killed during streamed load: failed inference requests | **0 of 658** | kind: capacityrun streamed 8 req/s for 90s (658 scheduled, 658 written, all 200 and completed with a terminated stream). At 20s the API was scaled to 0 and its Pod force-deleted; at 35s Postgres was scaled to 0; both stayed down to the end of the load (health answered nothing, no Pods in the namespace). The key was issued through the API before the kill and served throughout from the Secret |
 
 Mutations that turned the suite red (each restored afterwards): tenant check dropped from `canManageKeys`; the

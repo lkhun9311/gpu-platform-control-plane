@@ -1,0 +1,111 @@
+// The control API's gRPC interface for model-serving-side callers.
+// It is a second front end over the same domain services as the REST API, and it only reads.
+// Every call carries the REST accounts' credentials as `authorization: Basic <base64 user:password>` metadata.
+syntax = "proto3";
+
+package gpuaas.controlapi.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_multiple_files = true;
+option java_package = "io.github.lkhun9311.gpuaas.controlapi.grpc.v1";
+
+// Answers whose key a secret is.
+// It reads Postgres, so it belongs on the control path, never on the per-request inference path.
+service KeyService {
+  // Resolves an API key secret to its tenant.
+  // An unknown key, or a key of a tenant the caller may not read, is NOT_FOUND.
+  // A revoked key is FAILED_PRECONDITION, so a caller that ignores the status cannot accept it.
+  rpc ResolveKey(ResolveKeyRequest) returns (ResolvedKey);
+}
+
+message ResolveKeyRequest {
+  // The key as issued (gpk_...); only its SHA-256 is compared.
+  string secret = 1;
+}
+
+message ResolvedKey {
+  string key_id = 1;
+  string tenant_id = 2;
+  repeated string scopes = 3;
+  // Counts the key's own state changes, as the REST listing's version does.
+  int32 version = 4;
+  // The display prefix the REST listing shows, never enough to use the key.
+  string key_prefix = 5;
+}
+
+// Reads the append-only usage ledger the control API copies from the gateways.
+service UsageService {
+  // Totals of one tenant's rows that ended in [from, to), the same answer as GET /api/v1/tenants/{t}/usage.
+  rpc GetTenantUsage(GetTenantUsageRequest) returns (TenantUsage);
+
+  // One tenant's rows that ended in [from, to), ordered by end time then entry id.
+  // The whole stream is capped by a server setting as well as by the caller's deadline; at the cap it ends
+  // DEADLINE_EXCEEDED after the rows already sent, and the caller resumes with `after`.
+  rpc StreamUsageRecords(StreamUsageRecordsRequest) returns (stream UsageRecord);
+}
+
+// An unset `to` is now and an unset `from` is a day before `to`, as in the REST API.
+// A window longer than 31 days is INVALID_ARGUMENT.
+message Window {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+}
+
+message GetTenantUsageRequest {
+  string tenant_id = 1;
+  Window window = 2;
+}
+
+message TenantUsage {
+  string tenant_id = 1;
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  int64 requests = 4;
+  int64 input_tokens = 5;
+  int64 output_tokens = 6;
+  // A decimal string, because the ledger stores NUMERIC(20, 12) and a double would round it.
+  // Unset when no row in the window carries a price.
+  optional string cost_usd = 7;
+  // Every row that ended before this time is in the ledger, as far as the control API's copy of the gateways can say:
+  // the earliest time at which each configured gateway ledger was last read to its end.
+  // Unset when no gateway is configured or one has never been read to its end; a copy that stops succeeding stops
+  // moving it.
+  // A total over a window ending after it may still grow, so a caller that must not undercount waits until it passes
+  // the window's end.
+  // Rows a gateway had not yet written to its own ledger when it was read are not covered.
+  google.protobuf.Timestamp ingested_through = 8;
+}
+
+message StreamUsageRecordsRequest {
+  string tenant_id = 1;
+  Window window = 2;
+  // Unset starts at the window's start.
+  // Set, only rows after this position in the stream's own order are sent, so a reader that kept the last row it
+  // committed resumes without reading the window again.
+  // The comparison is the server's, so the caller never has to reproduce Postgres's ordering of entry ids.
+  StreamPosition after = 3;
+}
+
+// A place in StreamUsageRecords' (ended_at, entry_id) order: the ended_at and entry_id of the last row read.
+message StreamPosition {
+  // Required when the position is set.
+  google.protobuf.Timestamp ended_at = 1;
+  // An empty id sorts before every id, so it positions before every row that ended at ended_at.
+  string entry_id = 2;
+}
+
+message UsageRecord {
+  string entry_id = 1;
+  string source = 2;
+  string request_id = 3;
+  string model = 4;
+  int32 status = 5;
+  string outcome = 6;
+  int64 input_tokens = 7;
+  int64 output_tokens = 8;
+  // Unset when the gateway knew no price for the row.
+  optional string cost_usd = 9;
+  google.protobuf.Timestamp started_at = 10;
+  google.protobuf.Timestamp ended_at = 11;
+}

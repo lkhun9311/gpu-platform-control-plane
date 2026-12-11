@@ -1,5 +1,10 @@
 plugins {
     id 'java'
+    // Kotlin sits beside Java in this one module, so the gRPC adapter calls the Java domain services directly.
+    id 'org.jetbrains.kotlin.jvm' version '2.4.20'
+    // Spring needs open classes for configuration proxies, and Kotlin classes are final unless this opens them.
+    id 'org.jetbrains.kotlin.plugin.spring' version '2.4.20'
+    id 'com.google.protobuf' version '0.10.1'
     id 'org.springframework.boot' version '3.5.16'
     id 'io.spring.dependency-management' version '1.1.7'
 }
@@ -17,6 +22,50 @@ repositories {
     mavenCentral()
 }
 
+// protoc, grpc-java and grpc-kotlin are pinned together, because generated code must match the runtime it links to.
+ext {
+    protobufVersion = '4.37.0'
+    grpcVersion = '1.86.0'
+    grpcKotlinVersion = '1.5.0'
+    coroutinesVersion = '1.10.2'
+}
+// Spring Boot's dependency management would otherwise pull coroutines back to its own 1.8 line, under the version
+// grpc-kotlin-stub was built against.
+ext['kotlin-coroutines.version'] = coroutinesVersion
+
+kotlin {
+    jvmToolchain(21)
+    compilerOptions {
+        // Nullability annotations in the Java code are enforced, so a Java null cannot cross into Kotlin unchecked.
+        freeCompilerArgs.add('-Xjsr305=strict')
+    }
+}
+
+protobuf {
+    protoc {
+        artifact = "com.google.protobuf:protoc:${protobufVersion}"
+    }
+    plugins {
+        grpc {
+            artifact = "io.grpc:protoc-gen-grpc-java:${grpcVersion}"
+        }
+        grpckt {
+            artifact = "io.grpc:protoc-gen-grpc-kotlin:${grpcKotlinVersion}:jdk8@jar"
+        }
+    }
+    generateProtoTasks {
+        all().each { task ->
+            task.plugins {
+                grpc {}
+                grpckt {}
+            }
+            task.builtins {
+                kotlin {}
+            }
+        }
+    }
+}
+
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-security'
@@ -32,6 +81,15 @@ dependencies {
     implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
     // Spring Boot 3.5 observes no JDBC on its own; this wraps the DataSource so each query is a span under the request.
     implementation 'net.ttddyy.observation:datasource-micrometer-spring-boot:1.5.1'
+    implementation "io.grpc:grpc-netty-shaded:${grpcVersion}"
+    implementation "io.grpc:grpc-protobuf:${grpcVersion}"
+    implementation "io.grpc:grpc-stub:${grpcVersion}"
+    implementation "io.grpc:grpc-kotlin-stub:${grpcKotlinVersion}"
+    implementation "com.google.protobuf:protobuf-java:${protobufVersion}"
+    implementation "com.google.protobuf:protobuf-kotlin:${protobufVersion}"
+    implementation "com.google.protobuf:protobuf-java-util:${protobufVersion}"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:${coroutinesVersion}"
+    implementation 'org.jetbrains.kotlin:kotlin-reflect'
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -41,6 +99,10 @@ dependencies {
     testImplementation 'org.testcontainers:postgresql'
     testImplementation 'io.fabric8:kubernetes-server-mock:7.3.1'
     testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
+    // ArchitectureTest freezes the hexagonal migration's remaining violations; see its class comment.
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.4.1'
+    testImplementation "io.grpc:grpc-inprocess:${grpcVersion}"
+    testImplementation "io.grpc:grpc-testing:${grpcVersion}"
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

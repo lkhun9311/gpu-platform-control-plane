@@ -1,0 +1,8 @@
+#
+#Sat Dec 12 00:08:02 KST 2026
+a\ REST\ adapter\ does\ not\ depend\ on\ a\ gRPC\ adapter=5cf4120f-4bde-4a0d-8f21-304de5bba038
+a\ REST\ controller\ lives\ in\ its\ feature's\ web\ package=d001846e-3ec3-434e-9e9a-a0463f2cbed7
+a\ gRPC\ adapter\ does\ not\ depend\ on\ a\ REST\ adapter=fd195805-447b-4fdd-85f6-a634ef0e4d3c
+a\ gRPC\ service\ lives\ in\ its\ feature's\ grpc\ package=ffec05ed-b1f5-4706-a466-6d4a3e48f5c4
+a\ port\ depends\ only\ on\ core\ types=121266a1-79fd-4221-9dba-c41fb0bfe797
+core\ (a\ feature's\ package\ and\ its\ port)\ depends\ on\ no\ web,\ gRPC\ or\ JDBC\ type\ and\ no\ adapter=7f52ea6f-a4b2-4697-bec2-d041631683cf
