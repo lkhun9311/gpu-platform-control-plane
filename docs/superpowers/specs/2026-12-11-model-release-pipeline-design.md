@@ -1,0 +1,154 @@
+# Model release pipeline: versioned reference, canary beside stable, metric gate, promote or roll back
+
+Date: 2026-12-11.
+Status: design; implemented in `hack/model-release/` and `config/model-release/`, rehearsal not yet run.
+
+## Intent
+
+A model version should reach serving the way code does: as a reviewed, versioned reference, tried on a share of
+real traffic beside the version it replaces, and kept or removed by a rule a reader can re-run.
+`hack/serving-release.md` says what the existing pipeline is not: "GitOps rollback" and "zero downtime".
+This design closes the part of that gap that can be closed on CPU stubs:
+
+1. a model version is a file in the repository, naming its weights by a sha256 manifest;
+2. a canary `InferenceDeployment` for the new version runs beside the stable one, and the gateway splits traffic
+   between them;
+3. a gate reads what the gateway exports over a bounded window and decides promote, roll back, or refuse;
+4. a promotion is a change to the one manifest an Argo CD Application would sync, and a rollback removes the canary
+   and leaves the stable object untouched;
+5. every decision is a JSON record holding the inputs it was computed from, and `release.py recheck` recomputes it.
+
+## What exists and is reused
+
+| piece | where | how it is used |
+|---|---|---|
+| `InferenceDeployment` and its controller | `api/v1`, `internal/controller` | stable and canary are two objects; no CRD change |
+| Several deployments serving one model | `internal/gateway/router.go` `backendsFor` | stable and canary serve the same `spec.model.name`, so both are candidates for it |
+| `spec.routing.policy: RoundRobin` | `internal/gateway/routing.go` | both name it, so requests alternate between the two |
+| `X-Routing-Backend` | `internal/gateway/routing.go` | names `namespace/name` of the backend each request was routed to |
+| Diagnostics ring, `--diagnostics-requests` | `internal/gateway/diagnostics.go` | per request: status, backend, gateway first-content time, cut-short |
+| Gateway `/metrics` on :8081 | `internal/gateway/metrics.go` | `requests_total` and `backend_fallbacks_total` for the tenant and model, before and after the window |
+| CPU stub engine, `stub://profile?...` | `cmd/benchharness` | the stable and canary engines; a profile with `ttft-ms=2500` is the regressed version |
+| Throwaway kind cluster with ownership by mount | `hack/serving-release.sh` | copied into `hack/model-release/rehearse-kind.sh` |
+| Ready-at-generation wait and the gateway smoke | `hack/serving-release.sh`, `hack/serving-release/smoke.py` | the same wait facts; the smoke is not reused because its alarm timer is single-threaded |
+
+Nothing in the gateway or the controller changes.
+
+## Approaches considered
+
+**A. Two InferenceDeployments under one model name, RoundRobin, gate on the diagnostics ring (chosen).**
+The split is what the gateway already does when every deployment serving a model names the same policy.
+The ring attributes each request to the backend it was routed to and carries the gateway's own first-content time,
+so the two arms can be compared from data the platform produced rather than from the client alone.
+The cost: the split is fixed at one request in two, not a small weighted share, and the ring's backend is the one
+routing chose, which a fallback can make wrong (see the gate's fallback rule).
+
+**B. A weight field on `spec.routing` (for example 10% canary).**
+Closer to a production canary, and it would keep a bad version's blast radius small.
+It needs a CRD change, regenerated manifests and a new routing policy with its own tests, all for a split ratio the
+gate does not need to demonstrate promote and roll back.
+Not chosen now; it is the first thing to add if the share matters.
+
+**C. A distinct model name for the canary, reached only by a canary tenant or header.**
+Supported today with no routing at all, but no ordinary request ever reaches the canary, so the gate would judge
+synthetic traffic only.
+Not chosen.
+
+**D. Argo Rollouts with an AnalysisTemplate.**
+The usual tool for this, but it drives a Deployment or ReplicaSet, and here the controller renders the Deployment
+from the `InferenceDeployment`, so a Rollout would fight the controller for it.
+Not used, and nothing here claims to be Argo Rollouts.
+
+## The pieces
+
+- `config/model-release/models/<name>/<revision>.json`: the model reference.
+  `name` is the served model name, `revision` the version, `storageUri` what the engine is started with, and
+  `files` lists each artifact file under `artifactRoot` with its sha256 and size.
+  `manifestSha256` is the sha256 of `files` serialised as sorted-key compact JSON, sorted by path, so one digest
+  names the whole set.
+  The lab's artifacts are small placeholder files; no weights are stored, and the stub engine reads only
+  `storageUri`.
+- `config/model-release/serving/stable.yaml`: the stable `InferenceDeployment`, the file an Argo CD Application
+  would sync.
+  Its annotations carry the revision, the manifest digest and the reference path.
+  No Application is added to `config/argocd`, because that app-of-apps deploys to the EKS cluster.
+- `hack/model-release/release.py`: `verify-ref`, `render`, `load`, `scrape`, `decide`, `recheck`.
+- `hack/model-release/rehearse-kind.sh`: one promote and one roll-back end to end on kind, or one candidate.
+- `.github/workflows/model-release.yml`: unit tests on pull requests; the kind release on `workflow_dispatch`,
+  which uploads a promotion patch instead of pushing it.
+
+## The flow
+
+1. `verify-ref` on the stable and candidate references; a digest that does not match refuses the release.
+2. Render the canary (`<stable name>-canary`, same served model name, the candidate's `storageUri`, `RoundRobin`)
+   and apply it; wait until it is Ready at its own generation, as `serving-release.sh` waits.
+3. Scrape the gateway's `/metrics` (`before`), send the window's traffic through the gateway, scrape again
+   (`after`), then read each request's diagnostics entry by the `X-Request-Id` the client set.
+4. `decide` writes the release record.
+5. Promote: render `stable.yaml` for the candidate, apply it (the kind stand-in for an Argo sync), wait Ready at its
+   new generation, then delete the canary.
+   The promotion is also written as a patch against the committed `stable.yaml`.
+   Roll back or refuse: delete the canary; the stable object is not written.
+6. During step 5 a guard load runs through the gateway; every request routed to the stable backend must succeed,
+   and the rehearsal fails if one did not.
+   For a roll-back, the stable object's generation and spec must be identical before the canary and after the
+   removal.
+
+## The gate rule
+
+The gate (`hack/model-release/gate.py`) is a pure function of the rows, the window, the two scrapes, the two
+backend names, the decision time and the thresholds; all of them are in the record.
+
+A row is one request: the client's status, whether the stream ended with `[DONE]`, the routed backend from the
+response header, and the gateway's diagnostics entry for its request id.
+A row is an error when the gateway's status is not 200, the stream did not end with `[DONE]`, the entry has no
+first-content time, or the entry says the stream was cut short.
+TTFT is the entry's `firstContentMs`, the gateway's own handler-entry-to-first-content time; p99 is nearest-rank.
+
+**Refuse** (no promotion; the pipeline removes the canary) when any of these holds:
+
+| code | condition |
+|---|---|
+| `window-invalid` | the window's end is not after its start, or ends after the decision |
+| `stale` | the decision is more than `maxStalenessS` after the window ended |
+| `row-outside-window` | a row was sent before the window opened or ended after it closed |
+| `metrics-missing` | a scrape is absent, empty, or holds no `gpuaas_gateway_` sample |
+| `metrics-not-bracketing` | the `before` scrape is later than the window's start, the `after` scrape earlier than its end, or `after` more than `maxStalenessS` past the end |
+| `counter-reset` | a counter is lower after than before, so the gateway restarted inside the window |
+| `request-count-mismatch` | the gateway's `requests_total` for the tenant and model moved by a different number than there are rows, so other traffic was mixed in or rows were lost |
+| `fallback-in-window` | `backend_fallbacks_total` moved: a request routed to one backend was answered by another, so the ring's attribution is wrong for it |
+| `diagnostics-missing` | a row has no diagnostics entry |
+| `status-disagrees` | the client's status and the gateway's differ |
+| `unattributed` | a row's backend is neither the stable nor the canary name, or the header and the entry name different backends |
+| `insufficient-samples` | either arm has fewer than `minSamplesPerArm` rows |
+| `stable-errors` | the stable arm had an error, so the baseline itself is broken and the canary cannot be judged against it |
+
+**Roll back** when none of those holds and either:
+
+| code | condition |
+|---|---|
+| `canary-error-rate` | canary errors divided by canary rows is greater than `maxErrorRate` |
+| `canary-ttft-regression` | canary TTFT p99 is greater than stable p99 times `ttftRatio` plus `ttftSlackMs`, or greater than `ttftSloMs` |
+
+**Promote** otherwise.
+
+The default thresholds are settings, not measurements: `minSamplesPerArm` 100, `maxErrorRate` 0.01, `ttftRatio`
+1.25, `ttftSlackMs` 50, `ttftSloMs` 1000 (the bound `serving-release` already uses), `maxStalenessS` 300.
+The slack exists because a CPU stub's first content arrives in a few milliseconds, where a ratio alone would turn
+scheduling noise into a regression; whether 50 ms is the right slack for a GPU engine is unknown.
+They are written into every record, so a record judged under other thresholds says so.
+
+## What this does not claim
+
+- No GPU, no vLLM, no real weights. The engines are the benchharness CPU stub; the TTFT the gate compares is a
+  configured delay, and no latency from a rehearsal says anything about a GPU engine.
+- Not Argo CD in the loop. The promotion is a manifest change and a patch; in kind the new manifest is applied with
+  `kubectl`, which stands in for the sync. No commit is pushed by the pipeline.
+- Not Argo Rollouts, not a weighted canary. The split is RoundRobin, one request in two, so a bad canary sees half
+  the traffic for the window.
+- Not zero downtime in general. The rehearsal checks that the stable backend failed no request while the canary was
+  removed or the stable object was updated, over the guard load it sent, in one kind cluster.
+- An erroring candidate is covered by the gate's unit tests only: the stub has no error-injection profile, so the
+  kind rehearsal exercises promote and the TTFT roll-back.
+- One gateway replica. The ring and `/metrics` are per process, so with more replicas each would have to be read.
+- No numbers are reported here. The rehearsal has not been run when this is written.
