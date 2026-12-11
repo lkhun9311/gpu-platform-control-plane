@@ -111,10 +111,16 @@ def make(name, revision, storage_uri, artifact_root, repo_root):
             "artifactRoot": artifact_root, "files": files, "manifestSha256": manifest_digest(files)}
 
 
-def identity(ref, ref_path=None):
-    """What a record or an annotation needs to name a reference without copying its file list."""
+def identity(ref, ref_path=None, ref_sha256=None):
+    """What a record or an annotation needs to name a reference without copying its file list.
+
+    ref_sha256 is the digest of the reference file itself, so a record names the exact bytes the run acted on even
+    when the file at ref_path has changed since.
+    """
     out = {"name": ref["name"], "revision": ref["revision"], "storageUri": ref["storageUri"],
            "manifestSha256": ref["manifestSha256"]}
     if ref_path is not None:
         out["path"] = ref_path
+    if ref_sha256 is not None:
+        out["sha256"] = ref_sha256
     return out

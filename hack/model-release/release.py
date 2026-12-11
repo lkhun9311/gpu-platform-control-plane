@@ -10,14 +10,18 @@
     release.py guard --url CHAT_URL --key KEY --model M --run-id ID --concurrency C --stop-file F --max-s S
                      --rows FILE
     release.py settle --url CHAT_URL --key KEY --model M --run-id ID --backends NS/A,NS/B [--max-s S]
-    release.py guard-check --rows FILE --stable-backend NS/NAME
+    release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T
+    release.py action --record RECORD --rows F --window F --before F --after F
+    release.py rollout-check --dep-before F --dep-after F --pods-before F --pods-after F --model M --uri URI
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
                       --stable-backend NS/NAME --canary-backend NS/NAME --tenant T --out RECORD
     release.py recheck --record RECORD --rows F --window F --before F --after F
 
 decide exits 0 whenever it wrote a record, whatever the verdict; the verdict is the record's, so a caller reads it
 rather than an exit code that a crash could also produce.
-Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, settle, guard-check, recheck).
+action prints promote only for a promote record that rechecks, and remove-canary for everything else.
+Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, settle, guard, guard-check, recheck,
+rollout-check).
 """
 
 import argparse
@@ -91,7 +95,8 @@ def cmd_make_ref(a):
 
 def cmd_render(a):
     ref = modelref.load(a.ref)
-    obj = render.render(ref, a.role, a.base, a.namespace, a.image, rel(a.ref))
+    # A snapshot is rendered under the repository path it was taken from, so the annotation names the reviewed file.
+    obj = render.render(ref, a.role, a.base, a.namespace, a.image, a.ref_source or rel(a.ref))
     header = [f"{a.role} arm for {ref['name']}@{ref['revision']}, rendered by hack/model-release/release.py render.",
               "Edit the model reference, not this file."] if a.role == "stable" else None
     text = render.document(obj, header)
@@ -135,17 +140,29 @@ def cmd_guard(a):
     rows, timed_out = loadgen.guard(a.url, a.key, a.model, a.run_id, a.concurrency, a.timeout_s, a.stop_file,
                                     a.max_s, a.rows, a.pause_s)
     print(json.dumps({"rows": len(rows), "stoppedByDeadline": timed_out}))
-    return 0
+    # A guard that ran out of time stopped sending before the action ended, so it cannot vouch for the end.
+    return 1 if timed_out else 0
 
 
-def guard_summary(rows, stable_backend):
-    """Counts the guard's failures by where the gateway routed them; only the stable backend's must be zero."""
+def guard_summary(rows, stable_backend, action_start=None, action_end=None):
+    """Counts the guard's failures by where the gateway routed them; only the stable backend's must be zero.
+
+    covered says the stable backend answered a request sent at or before the action started and one sent at or after
+    it ended, so the rows span the action rather than some earlier stretch of the run.
+    """
     out = {"rows": len(rows), "failures": 0, "stableRows": 0, "stableFailures": 0, "otherRoutedFailures": 0,
-           "unroutedFailures": 0, "failedIds": []}
+           "unroutedFailures": 0, "failedIds": [], "actionStart": action_start, "actionEnd": action_end,
+           "stableOkAtOrBeforeStart": 0, "stableOkAtOrAfterEnd": 0}
     for r in rows:
         failed = r.get("status") != 200 or not r.get("done") or r.get("error") is not None
         if r.get("backendHeader") == stable_backend:
             out["stableRows"] += 1
+            sent = r.get("sent")
+            if not failed and isinstance(sent, (int, float)):
+                if action_start is not None and sent <= action_start:
+                    out["stableOkAtOrBeforeStart"] += 1
+                if action_end is not None and sent >= action_end:
+                    out["stableOkAtOrAfterEnd"] += 1
         if not failed:
             continue
         out["failures"] += 1
@@ -157,14 +174,17 @@ def guard_summary(rows, stable_backend):
         else:
             out["unroutedFailures"] += 1
     out["failedIds"] = out["failedIds"][:20]
+    out["covered"] = out["stableOkAtOrBeforeStart"] > 0 and out["stableOkAtOrAfterEnd"] > 0
     return out
 
 
 def cmd_guard_check(a):
-    s = guard_summary(loadgen.read_rows(a.rows), a.stable_backend)
+    if not a.action_end > a.action_start:
+        raise ValueError(f"the action must end after it starts, got {a.action_start} and {a.action_end}")
+    s = guard_summary(loadgen.read_rows(a.rows), a.stable_backend, a.action_start, a.action_end)
     print(json.dumps(s, sort_keys=True))
-    # A guard that never reached the stable backend checked nothing about it.
-    return 0 if s["stableRows"] > 0 and s["stableFailures"] == 0 else 1
+    # Stable rows from before the action alone would pass a guard that stopped sending once the action began.
+    return 0 if s["covered"] and s["stableFailures"] == 0 else 1
 
 
 def _inputs(a):
@@ -195,16 +215,18 @@ def cmd_decide(a):
         "rows": _file_ref(a.rows), "window": _file_ref(a.window), "before": _file_ref(a.before),
         "after": _file_ref(a.after),
         "stableBackend": a.stable_backend, "canaryBackend": a.canary_backend,
-        "refs": {"stable": modelref.identity(stable_ref, rel(a.stable_ref)),
-                 "canary": modelref.identity(canary_ref, rel(a.canary_ref))},
+        "refs": {"stable": modelref.identity(stable_ref, a.stable_ref_source or rel(a.stable_ref),
+                                             sha256_path(a.stable_ref)),
+                 "canary": modelref.identity(canary_ref, a.canary_ref_source or rel(a.canary_ref),
+                                             sha256_path(a.canary_ref))},
     }
     write_json(a.out, record)
     print(json.dumps({"verdict": record["verdict"], "reasons": [r["code"] for r in record["reasons"]]}))
     return 0
 
 
-def cmd_recheck(a):
-    record = read_json(a.record)
+def recheck_problems(record, a):
+    """The ways the record disagrees with its input files or with a fresh run of the gate; empty when it holds."""
     inputs = record.get("inputs") or {}
     problems = []
     for key in ("rows", "window", "before", "after"):
@@ -230,11 +252,100 @@ def cmd_recheck(a):
         if record.get(k) != fresh.get(k):
             problems.append(f"{k}: the record has {json.dumps(record.get(k))[:200]}, recomputed "
                             f"{json.dumps(fresh.get(k))[:200]}")
+    return problems
+
+
+def cmd_recheck(a):
+    record = read_json(a.record)
+    problems = recheck_problems(record, a)
     for p in problems:
         print(f"FAIL {p}")
     if not problems:
-        print(f"ok: recomputed verdict {fresh['verdict']} matches the record")
+        print(f"ok: recomputed verdict {record.get('verdict')} matches the record")
     return 1 if problems else 0
+
+
+def decide_action(record, a):
+    """promote only for a promote record that rechecks; anything else, a failed or crashed recheck included, removes
+    the canary and leaves the stable object alone."""
+    if record.get("verdict") != "promote":
+        return "remove-canary", f"verdict {record.get('verdict')}"
+    try:
+        problems = recheck_problems(record, a)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return "remove-canary", f"recheck could not run: {e}"
+    if problems:
+        return "remove-canary", "recheck failed: " + "; ".join(problems)[:500]
+    return "promote", "verdict promote, recheck matched"
+
+
+def cmd_action(a):
+    try:
+        record = read_json(a.record)
+    except (OSError, ValueError) as e:
+        record, reason = {}, f"record unreadable: {e}"
+        action = "remove-canary"
+    else:
+        action, reason = decide_action(record, a)
+    print(json.dumps({"action": action, "reason": reason}))
+    return 0
+
+
+def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
+    """Whether a promotion rolled the stable Deployment: a new generation, a new rendering of the candidate, and Ready
+    Pods of a template hash that did not exist before.
+
+    An annotation-only change leaves the Pod template as it was, so the Deployment would report Ready with the old
+    Pods and a guard over it would say nothing about a rolling update.
+    """
+    def args(d):
+        try:
+            return d["spec"]["template"]["spec"]["containers"][0].get("args")
+        except (KeyError, IndexError, TypeError):
+            return None
+
+    want = ["--model", model, "--model-path", uri]
+
+    def template_hash(p):
+        return ((p.get("metadata") or {}).get("labels") or {}).get("pod-template-hash")
+
+    def new_ready_hashes(pods):
+        out = set()
+        for p in (pods or {}).get("items", []):
+            statuses = (p.get("status") or {}).get("containerStatuses") or []
+            ready = bool(statuses) and all(c.get("ready") for c in statuses)
+            if ready and template_hash(p) and args({"spec": {"template": p}}) == want:
+                out.add(template_hash(p))
+        return out
+
+    st = (dep_after or {}).get("status") or {}
+    spec = (dep_after or {}).get("spec") or {}
+    replicas = spec.get("replicas") or 0
+    before_hashes = {template_hash(p) for p in (pods_before or {}).get("items", []) if template_hash(p)}
+    new_ready = new_ready_hashes(pods_after) - before_hashes
+    f = {
+        "generationBefore": ((dep_before or {}).get("metadata") or {}).get("generation"),
+        "generationAfter": ((dep_after or {}).get("metadata") or {}).get("generation"),
+        "argsBefore": args(dep_before), "argsAfter": args(dep_after),
+        "beforeTemplateHashes": sorted(before_hashes), "newReadyTemplateHashes": sorted(new_ready),
+    }
+    f["generationAdvanced"] = (isinstance(f["generationBefore"], int) and isinstance(f["generationAfter"], int)
+                               and f["generationAfter"] > f["generationBefore"])
+    f["templateChanged"] = f["argsBefore"] != f["argsAfter"]
+    f["rendersCandidate"] = f["argsAfter"] == want
+    f["converged"] = (replicas > 0 and st.get("observedGeneration") == f["generationAfter"]
+                      and st.get("updatedReplicas") == replicas and st.get("readyReplicas") == replicas
+                      and st.get("replicas") == replicas)
+    f["rolled"] = (f["generationAdvanced"] and f["templateChanged"] and f["rendersCandidate"] and f["converged"]
+                   and bool(new_ready))
+    return f
+
+
+def cmd_rollout_check(a):
+    f = rollout_facts(read_json(a.dep_before), read_json(a.dep_after), read_json(a.pods_before),
+                      read_json(a.pods_after), a.model, a.uri)
+    print(json.dumps(f, sort_keys=True))
+    return 0 if f["rolled"] else 1
 
 
 def main(argv=None):
@@ -256,6 +367,7 @@ def main(argv=None):
     s.add_argument("--base", required=True)
     s.add_argument("--namespace", required=True)
     s.add_argument("--image", required=True)
+    s.add_argument("--ref-source", help="repository path a snapshot --ref was copied from")
     s.add_argument("--out")
     s.set_defaults(fn=cmd_render)
 
@@ -292,9 +404,16 @@ def main(argv=None):
     s = sub.add_parser("guard-check")
     s.add_argument("--rows", required=True)
     s.add_argument("--stable-backend", required=True)
+    s.add_argument("--action-start", type=float, required=True, help="wall-clock time the action began")
+    s.add_argument("--action-end", type=float, required=True, help="wall-clock time the action was seen complete")
     s.set_defaults(fn=cmd_guard_check)
 
-    for name, fn in (("decide", cmd_decide), ("recheck", cmd_recheck)):
+    s = sub.add_parser("rollout-check")
+    for flag in ("--dep-before", "--dep-after", "--pods-before", "--pods-after", "--model", "--uri"):
+        s.add_argument(flag, required=True)
+    s.set_defaults(fn=cmd_rollout_check)
+
+    for name, fn in (("decide", cmd_decide), ("recheck", cmd_recheck), ("action", cmd_action)):
         s = sub.add_parser(name)
         for flag in ("--rows", "--window", "--before", "--after"):
             s.add_argument(flag, required=True)
@@ -303,6 +422,8 @@ def main(argv=None):
                 s.add_argument(flag, required=True)
             s.add_argument("--thresholds", help="JSON object of threshold overrides")
             s.add_argument("--now", type=float, help="decision time, for tests; default the wall clock")
+            s.add_argument("--stable-ref-source", help="repository path a snapshot --stable-ref was copied from")
+            s.add_argument("--canary-ref-source", help="repository path a snapshot --canary-ref was copied from")
         else:
             s.add_argument("--record", required=True)
         s.set_defaults(fn=fn)

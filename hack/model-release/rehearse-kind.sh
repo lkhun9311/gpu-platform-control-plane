@@ -134,11 +134,23 @@ case "$MODE" in
     SCENARIOS=("release|$COMMITTED_REF|$CANDIDATE|promote") ;;
   *) die "MODE=$MODE is neither rehearse nor release" ;;
 esac
+# Every reference is copied once, here, and only the copy is read from now on: verified, rendered, recorded.
+# The build takes minutes, so a file in the working tree could change between the check and the use; the copy
+# cannot, and the record names the repository path it came from and the copy's sha256.
 # A reference that does not match its files is refused before a cluster exists, so nothing unverified is served.
+mkdir -p "$OUT/refs"
+FROZEN=()
 for s in "${SCENARIOS[@]}"; do
-  IFS='|' read -r _ sref cref _ <<<"$s"
-  run "${REL[@]}" verify-ref "$sref" "$cref" || die "verify-ref $sref $cref"
+  IFS='|' read -r name sref cref expect <<<"$s"
+  cp "$sref" "$OUT/refs/$name-stable.json" && cp "$cref" "$OUT/refs/$name-candidate.json" || die "snapshot $sref $cref"
+  run "${REL[@]}" verify-ref "$OUT/refs/$name-stable.json" "$OUT/refs/$name-candidate.json" \
+    || die "verify-ref $sref $cref (snapshots in $OUT/refs)"
+  FROZEN+=("$name|$OUT/refs/$name-stable.json|$OUT/refs/$name-candidate.json|$expect|$sref|$cref")
 done
+SCENARIOS=("${FROZEN[@]}")
+cp "$COMMITTED_REF" "$OUT/refs/committed.json" || die "snapshot $COMMITTED_REF"
+# The stable manifest is frozen with its references, so the first sync and the promotion patch read the same file.
+mkdir -p "$WORK/serving" && cp config/model-release/serving/* "$WORK/serving/" || die "snapshot config/model-release/serving"
 
 export PATH="$PWD/bin:$PATH"
 command -v kustomize >/dev/null || make kustomize >>"$LOG" 2>&1 || die "make kustomize"
@@ -331,12 +343,12 @@ identity() {
 
 log "== stable from $STABLE_MANIFEST"
 # Applying the kustomization directory stands in for the Argo CD sync of it.
-kustomize build config/model-release/serving >"$WORK/stable.yaml" || die "kustomize build config/model-release/serving"
+kustomize build "$WORK/serving" >"$WORK/stable.yaml" || die "kustomize build of the frozen config/model-release/serving"
 grep -q "image: $STUB_IMG\$" "$WORK/stable.yaml" || die "$STABLE_MANIFEST does not run $STUB_IMG, the image this run loads"
 mkdir -p "$OUT/initial"
 cp "$WORK/stable.yaml" "$OUT/initial/stable.yaml"
 gen=$(apply_infd "$WORK/stable.yaml") || die "apply the committed stable"
-await_ready "$BASE" "$gen" "$(jq -r .storageUri "$COMMITTED_REF")" "$OUT/initial/wait.json" || die "the committed stable never became Ready"
+await_ready "$BASE" "$gen" "$(jq -r .storageUri "$OUT/refs/committed.json")" "$OUT/initial/wait.json" || die "the committed stable never became Ready"
 run "${REL[@]}" settle --url "$URL" --key "$KEY" --model "$BASE" --run-id initial \
   --backends "$SERVING_NS/$BASE" --max-s 60 || die "the gateway never routed to the stable backend"
 
@@ -352,22 +364,42 @@ start_guard() {
     --stop-file "$dir/guard.stop" --max-s "$GUARD_MAX_S" --rows "$dir/guard-rows.jsonl" >>"$LOG" 2>&1 &
   GUARD_PID=$!
 }
+# stop_guard fails when the guard exited non-zero, which it does when its deadline ran out before the stop file,
+# or when the stable backend did not answer a request sent by the action's start and one sent after its end.
 stop_guard() {
-  local dir=$1
+  local dir=$1 started=$2 ended=$3 status
   # The guard keeps sending for a few seconds after the action, so requests that resolved the route just before the
-  # change are also in its rows.
+  # change are also in its rows, and some are sent after the action's end.
   sleep 5
   touch "$dir/guard.stop"
-  wait "$GUARD_PID" 2>/dev/null
+  wait "$GUARD_PID"
+  status=$?
   GUARD_PID=
-  "${REL[@]}" guard-check --rows "$dir/guard-rows.jsonl" --stable-backend "$STABLE_BACKEND" >"$dir/guard.json" 2>>"$LOG"
+  GUARD_EXIT=$status
+  "${REL[@]}" guard-check --rows "$dir/guard-rows.jsonl" --stable-backend "$STABLE_BACKEND" \
+    --action-start "$started" --action-end "$ended" >"$dir/guard.json" 2>>"$LOG" || return 1
+  [ "$status" = 0 ] || { log "  the guard exited $status, so it stopped sending before the action ended"; return 1; }
+}
+
+# workload_json saves a Deployment and its Pods, which rollout-check compares across a promotion.
+workload_json() {
+  local name=$1 prefix=$2 dep sel
+  dep=$(k -n "$SERVING_NS" get deploy "$name" -o json 2>>"$LOG") || dep=null
+  echo "$dep" >"$prefix-deployment.json"
+  sel=$(jq -r '.spec.selector.matchLabels // {} | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$dep" 2>>"$LOG")
+  if [ -n "$sel" ]; then
+    k -n "$SERVING_NS" get pods -l "$sel" -o json >"$prefix-pods.json" 2>>"$LOG" || echo '{"items": []}' >"$prefix-pods.json"
+  else
+    echo '{"items": []}' >"$prefix-pods.json"
+  fi
 }
 
 # release_one runs one candidate against the stable now in the cluster; it writes the scenario's release record
 # and sets SCENARIO_RESULT to pass or fail.
 # It runs in this shell, not a subshell, so the teardown trap still knows the guard it may have started.
 release_one() {
-  local name=$1 sref=$2 cref=$3 expect=$4 dir verdict gen ok=true before after_id action
+  local name=$1 sref=$2 cref=$3 expect=$4 ssrc=$5 csrc=$6 dir verdict gen ok=true before after_id action reason
+  local started ended decision
   dir=$OUT/$name
   SCENARIO_RESULT=fail
   rm -rf "$dir"
@@ -377,8 +409,10 @@ release_one() {
   before=$(identity) || before=
   echo "$before" >"$dir/stable-before.json"
 
-  "${REL[@]}" render --ref "$cref" --role canary --base "$BASE" --namespace "$SERVING_NS" --image "$STUB_IMG" \
-    --out "$dir/canary.yaml" 2>>"$LOG" || { log "  render canary failed"; return; }
+  GUARD_EXIT=
+  echo null >"$dir/rollout.json"
+  "${REL[@]}" render --ref "$cref" --ref-source "$csrc" --role canary --base "$BASE" --namespace "$SERVING_NS" \
+    --image "$STUB_IMG" --out "$dir/canary.yaml" 2>>"$LOG" || { log "  render canary failed"; return; }
   if ! gen=$(apply_infd "$dir/canary.yaml") || ! await_ready "$BASE-canary" "$gen" "$(jq -r .storageUri "$cref")" "$dir/canary-wait.json"; then
     # A canary that never served was not judged, so the record says refused and the canary is removed.
     log "  canary never became Ready"
@@ -399,25 +433,46 @@ release_one() {
     run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/metrics-after.json"
     run "${REL[@]}" decide --rows "$dir/rows.jsonl" --window "$dir/window.json" \
       --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" --stable-ref "$sref" --canary-ref "$cref" \
-      --stable-backend "$STABLE_BACKEND" --canary-backend "$CANARY_BACKEND" --tenant "$TENANT" --out "$dir/record.json" \
+      --stable-ref-source "$ssrc" --canary-ref-source "$csrc" --stable-backend "$STABLE_BACKEND" --canary-backend "$CANARY_BACKEND" --tenant "$TENANT" --out "$dir/record.json" \
       || { log "  decide failed"; return; }
-    # The record must recompute from the files it names before anything acts on it.
+    # The record must recompute from the files it names before anything acts on it; recheck.txt says how it did.
     "${REL[@]}" recheck --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
       --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" >"$dir/recheck.txt" 2>&1 || ok=false
+    # The action is release.py's, which promotes only a promote record that rechecks; the verdict alone never does.
+    decision=$("${REL[@]}" action --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
+      --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" 2>>"$LOG") || decision=
   fi
   verdict=$(jq -r .verdict "$dir/record.json")
+  action=$(jq -r '.action // empty' <<<"${decision:-null}" 2>/dev/null)
+  reason=$(jq -r '.reason // empty' <<<"${decision:-null}" 2>/dev/null)
+  # Anything but an explicit promote, a missing or unreadable decision included, removes the canary.
+  if [ "$action" != promote ]; then
+    action=remove-canary
+    reason=${reason:-"no promote decision (verdict $verdict)"}
+  fi
   log "  verdict $verdict: $(jq -c '[.reasons[]?.code]' "$dir/record.json"), arms $(jq -c '.arms // {} | map_values({rows, errors, ttftP99Ms})' "$dir/record.json")"
 
+  log "  action $action: $reason"
+
   start_guard "$dir"
-  if [ "$verdict" = promote ]; then
-    action=promote
+  # The guard sends before the action starts, so its rows can show the stable backend answering at the start.
+  sleep 3
+  started=$(date +%s.%N)
+  if [ "$action" = promote ]; then
     # The promotion is the stable manifest rendered from the candidate; in kind it is applied as Argo would sync it.
-    "${REL[@]}" render --ref "$cref" --role stable --base "$BASE" --namespace "$SERVING_NS" \
+    "${REL[@]}" render --ref "$cref" --ref-source "$csrc" --role stable --base "$BASE" --namespace "$SERVING_NS" \
       --image "$STUB_IMG" --out "$dir/gitops/stable.yaml" 2>>"$LOG" || ok=false
-    diff -u --label "a/$STABLE_MANIFEST" --label "b/$STABLE_MANIFEST" "$STABLE_MANIFEST" "$dir/gitops/stable.yaml" \
+    diff -u --label "a/$STABLE_MANIFEST" --label "b/$STABLE_MANIFEST" "$WORK/serving/stable.yaml" "$dir/gitops/stable.yaml" \
       >"$dir/promotion.patch"
+    workload_json "$BASE" "$dir/stable-before"
     if gen=$(apply_infd "$dir/gitops/stable.yaml") \
         && await_ready "$BASE" "$gen" "$(jq -r .storageUri "$cref")" "$dir/stable-wait.json"; then
+      # A promotion that changed no Pod template rolled nothing, and the guard over it would test no rolling update.
+      workload_json "$BASE" "$dir/stable-after"
+      "${REL[@]}" rollout-check --dep-before "$dir/stable-before-deployment.json" \
+        --dep-after "$dir/stable-after-deployment.json" --pods-before "$dir/stable-before-pods.json" \
+        --pods-after "$dir/stable-after-pods.json" --model "$BASE" --uri "$(jq -r .storageUri "$cref")" \
+        >"$dir/rollout.json" 2>>"$LOG" || { log "  the stable Deployment did not roll to new Ready Pods"; ok=false; }
       # The canary goes only once the stable serves the new version, so neither arm is ever missing.
       run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --wait=true || ok=false
       await_gone "$BASE-canary" || ok=false
@@ -426,11 +481,11 @@ release_one() {
       ok=false
     fi
   else
-    action=remove-canary
     run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --ignore-not-found --wait=true || ok=false
     await_gone "$BASE-canary" || ok=false
   fi
-  stop_guard "$dir" || ok=false
+  ended=$(date +%s.%N)
+  stop_guard "$dir" "$started" "$ended" || ok=false
   after_id=$(identity) || after_id=
   echo "$after_id" >"$dir/stable-after.json"
 
@@ -440,10 +495,15 @@ release_one() {
   fi
   [ "$verdict" = "$expect" ] || ok=false
   [ "$(k -n "$SERVING_NS" get inferencedeployment "$BASE-canary" -o name 2>/dev/null)" = "" ] || ok=false
-  jq --arg action "$action" --argjson untouched "$untouched" --arg expect "$expect" --argjson ok "$ok" \
-     --slurpfile guard "$dir/guard.json" --arg recheck "$(tail -1 "$dir/recheck.txt" 2>/dev/null)" \
-     '. + {driver: {action: $action, expected: $expect, stableUntouched: $untouched, guard: ($guard[0] // null),
-                    recheck: $recheck, passed: $ok}}' "$dir/record.json" >"$dir/release-record.json" \
+  [ -s "$dir/guard.json" ] || echo null >"$dir/guard.json"
+  jq --arg action "$action" --arg reason "$reason" --argjson untouched "$untouched" --arg expect "$expect" \
+     --argjson ok "$ok" --slurpfile guard "$dir/guard.json" --slurpfile rollout "$dir/rollout.json" \
+     --arg recheck "$(tail -1 "$dir/recheck.txt" 2>/dev/null)" --arg guardExit "${GUARD_EXIT:-}" \
+     --arg ssrc "$ssrc" --arg csrc "$csrc" \
+     '. + {driver: {action: $action, actionReason: $reason, expected: $expect, stableUntouched: $untouched,
+                    guard: ($guard[0] // null), guardExit: $guardExit, rollout: ($rollout[0] // null),
+                    recheck: $recheck, refSources: {stable: $ssrc, candidate: $csrc}, passed: $ok}}' \
+     "$dir/record.json" >"$dir/release-record.json" \
     || { log "  could not write the release record"; return; }
   log "  action $action, guard $(jq -c '{rows, stableRows, stableFailures, failures}' "$dir/guard.json" 2>/dev/null), stable untouched $untouched, passed $ok"
   [ "$ok" = true ] && SCENARIO_RESULT=pass
@@ -452,8 +512,8 @@ release_one() {
 results=()
 overall=0
 for s in "${SCENARIOS[@]}"; do
-  IFS='|' read -r name sref cref expect <<<"$s"
-  release_one "$name" "$sref" "$cref" "$expect"
+  IFS='|' read -r name sref cref expect ssrc csrc <<<"$s"
+  release_one "$name" "$sref" "$cref" "$expect" "$ssrc" "$csrc"
   r=$SCENARIO_RESULT
   results+=("$(jq -cn --arg n "$name" --arg r "$r" --slurpfile rec "$OUT/$name/release-record.json" \
     '{scenario: $n, result: $r, verdict: ($rec[0].verdict // null), driver: ($rec[0].driver // null)}' 2>/dev/null \

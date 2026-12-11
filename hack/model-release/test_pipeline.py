@@ -213,7 +213,7 @@ class FakeGateway:
         self.server.server_close()
 
 
-class EndToEnd(unittest.TestCase):
+class ReleaseHarness(unittest.TestCase):
     """load, scrape, decide and recheck through release.py, against the stand-in; no cluster is involved."""
 
     STABLE, CANARY = "serving/stub-chat", "serving/stub-chat-canary"
@@ -246,6 +246,8 @@ class EndToEnd(unittest.TestCase):
         return release.main(["recheck", "--record", p("record.json"), "--rows", p("rows.jsonl"),
                              "--window", p("window.json"), "--before", p("before.json"), "--after", p("after.json")])
 
+
+class EndToEnd(ReleaseHarness):
     def test_a_good_canary_is_promoted_and_the_record_rechecks(self):
         rec, p = self.run_release(0.0, 200)
         self.assertEqual(rec["verdict"], "promote", rec["reasons"])
@@ -353,3 +355,232 @@ class Guard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActionGate(ReleaseHarness):
+    """release.py action is the only path to a promotion: a promote record must also recheck against its files."""
+
+    def action(self, p, record=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = release.main(["action", "--record", record or p("record.json"), "--rows", p("rows.jsonl"),
+                               "--window", p("window.json"), "--before", p("before.json"), "--after", p("after.json")])
+        self.assertEqual(rc, 0)
+        return json.loads(out.getvalue().strip().splitlines()[-1])
+
+    def test_a_promote_record_that_rechecks_promotes(self):
+        rec, p = self.run_release(0.0, 200)
+        self.assertEqual(rec["verdict"], "promote", rec["reasons"])
+        self.assertEqual(self.action(p)["action"], "promote")
+
+    def test_a_promote_record_whose_inputs_changed_removes_the_canary(self):
+        _, p = self.run_release(0.0, 200)
+        rows = loadgen.read_rows(p("rows.jsonl"))
+        # A value no fast stand-in request can have, so the edit always changes the file.
+        rows[0]["clientTtftMs"] = (rows[0]["clientTtftMs"] or 0) + 100000.0
+        loadgen._write_rows(p("rows.jsonl"), rows)
+        got = self.action(p)
+        self.assertEqual(got["action"], "remove-canary")
+        self.assertIn("recheck failed", got["reason"])
+
+    def test_a_promote_record_with_a_missing_input_removes_the_canary(self):
+        _, p = self.run_release(0.0, 200)
+        os.remove(p("after.json"))
+        self.assertEqual(self.action(p)["action"], "remove-canary")
+
+    def test_an_edited_verdict_does_not_promote(self):
+        rec, p = self.run_release(0.2, 200)
+        self.assertEqual(rec["verdict"], "rollback")
+        rec["verdict"] = "promote"
+        release.write_json(p("record.json"), rec)
+        self.assertEqual(self.action(p)["action"], "remove-canary")
+
+    def test_a_rollback_or_unreadable_record_removes_the_canary(self):
+        _, p = self.run_release(0.2, 200)
+        self.assertEqual(self.action(p)["action"], "remove-canary")
+        with open(p("broken.json"), "w") as f:
+            f.write("{")
+        self.assertEqual(self.action(p, p("broken.json"))["action"], "remove-canary")
+
+
+class GuardCoverage(unittest.TestCase):
+    S = "serving/stub-chat"
+
+    def rows(self, sends, status=200, backend=None):
+        return [{"id": f"g{i}", "seq": i, "sent": t, "ended": t + 0.01, "status": status, "done": status == 200,
+                 "error": None, "backendHeader": backend or self.S} for i, t in enumerate(sends)]
+
+    def test_rows_spanning_the_action_cover_it(self):
+        out = release.guard_summary(self.rows([9.0, 10.5, 12.0, 21.0]), self.S, 10.0, 20.0)
+        self.assertTrue(out["covered"])
+
+    def test_rows_only_from_before_the_action_do_not(self):
+        out = release.guard_summary(self.rows([1.0, 2.0, 9.9]), self.S, 10.0, 20.0)
+        self.assertFalse(out["covered"])
+        self.assertEqual(out["stableOkAtOrAfterEnd"], 0)
+
+    def test_rows_only_after_the_action_started_do_not(self):
+        self.assertFalse(release.guard_summary(self.rows([10.1, 25.0]), self.S, 10.0, 20.0)["covered"])
+
+    def test_failed_or_canary_rows_do_not_cover(self):
+        rows = self.rows([9.0]) + self.rows([21.0], status=502)
+        self.assertFalse(release.guard_summary(rows, self.S, 10.0, 20.0)["covered"])
+        rows = self.rows([9.0]) + self.rows([21.0], backend="serving/stub-chat-canary")
+        self.assertFalse(release.guard_summary(rows, self.S, 10.0, 20.0)["covered"])
+
+    def test_guard_check_exit_follows_coverage_and_failures(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "rows.jsonl")
+
+        def check(rows):
+            loadgen._write_rows(path, rows)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return release.main(["guard-check", "--rows", path, "--stable-backend", self.S,
+                                     "--action-start", "10", "--action-end", "20"])
+        self.assertEqual(check(self.rows([9.0, 21.0])), 0)
+        self.assertEqual(check(self.rows([1.0, 2.0])), 1)
+        self.assertEqual(check(self.rows([9.0, 21.0]) + self.rows([15.0], status=503)), 1)
+
+    def test_a_guard_whose_deadline_ran_out_fails(self):
+        gw = FakeGateway({self.S: (0.0, 200)})
+        self.addCleanup(gw.close)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        args = ["guard", "--url", gw.url + "/v1/chat/completions", "--key", "k", "--model", "stub-chat",
+                "--run-id", "g", "--stop-file", os.path.join(d, "stop"), "--rows", os.path.join(d, "rows.jsonl"),
+                "--max-s", "0.3"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(release.main(args), 1)
+            open(os.path.join(d, "stop"), "w").close()
+            self.assertEqual(release.main(args), 0)
+
+
+def deployment(generation, uri, observed=None, ready=1):
+    return {"metadata": {"generation": generation},
+            "spec": {"replicas": 1, "template": {"spec": {"containers": [
+                {"args": ["--model", "stub-chat", "--model-path", uri]}]}}},
+            "status": {"observedGeneration": generation if observed is None else observed, "replicas": 1,
+                       "updatedReplicas": 1, "readyReplicas": ready}}
+
+
+def pods(*specs):
+    return {"items": [{"metadata": {"labels": {"pod-template-hash": h}},
+                       "spec": {"containers": [{"args": ["--model", "stub-chat", "--model-path", uri]}]},
+                       "status": {"containerStatuses": [{"ready": ready}]}} for h, uri, ready in specs]}
+
+
+class Rollout(unittest.TestCase):
+    OLD, NEW = "stub://profile/stub-chat/r1?tokens=4", "stub://profile/stub-chat/r2?tokens=4"
+
+    def facts(self, dep_after, pods_after, dep_before=None, pods_before=None, uri=None):
+        return release.rollout_facts(dep_before or deployment(1, self.OLD), dep_after,
+                                     pods_before or pods(("aaa", self.OLD, True)), pods_after, "stub-chat",
+                                     uri or self.NEW)
+
+    def test_a_new_template_with_ready_pods_rolled(self):
+        f = self.facts(deployment(2, self.NEW), pods(("aaa", self.OLD, False), ("bbb", self.NEW, True)))
+        self.assertTrue(f["rolled"], f)
+
+    def test_an_annotation_only_promotion_did_not_roll(self):
+        # The case the rehearsal had: same URI, so the Deployment kept its generation, its template and its Pods.
+        f = self.facts(deployment(1, self.OLD), pods(("aaa", self.OLD, True)), uri=self.OLD)
+        self.assertFalse(f["rolled"])
+        self.assertFalse(f["generationAdvanced"])
+        self.assertFalse(f["templateChanged"])
+
+    def test_a_template_change_that_keeps_the_old_arguments_did_not_promote(self):
+        # Same URI as before, with the Pod template changed for some other reason: new Pods, but not a new version.
+        f = self.facts(deployment(2, self.OLD), pods(("ccc", self.OLD, True)), uri=self.OLD)
+        self.assertTrue(f["generationAdvanced"])
+        self.assertEqual(f["newReadyTemplateHashes"], ["ccc"])
+        self.assertFalse(f["rolled"])
+
+    def test_new_pods_not_ready_did_not_roll(self):
+        f = self.facts(deployment(2, self.NEW, ready=0), pods(("aaa", self.OLD, True), ("bbb", self.NEW, False)))
+        self.assertFalse(f["rolled"])
+
+    def test_ready_pods_of_an_old_template_hash_do_not_count(self):
+        f = self.facts(deployment(2, self.NEW), pods(("aaa", self.NEW, True)))
+        self.assertEqual(f["newReadyTemplateHashes"], [])
+        self.assertFalse(f["rolled"])
+
+    def test_an_unobserved_generation_did_not_roll(self):
+        f = self.facts(deployment(2, self.NEW, observed=1), pods(("bbb", self.NEW, True)))
+        self.assertFalse(f["rolled"])
+
+
+class FrozenReferences(ReleaseHarness):
+    def test_committed_revisions_render_different_pod_arguments(self):
+        uris = [modelref.load(os.path.join(REFS, f"r{i}.json"))["storageUri"] for i in (1, 2, 3)]
+        self.assertEqual(len(set(uris)), 3, uris)
+
+    def test_a_snapshot_is_rendered_and_recorded_under_its_source(self):
+        snap = os.path.join(self.dir, "snap.json")
+        shutil.copy(os.path.join(REFS, "r2.json"), snap)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            release.main(["render", "--ref", snap, "--ref-source", "config/model-release/models/stub-chat/r2.json",
+                          "--role", "canary", "--base", "stub-chat", "--namespace", "serving", "--image", "i"])
+        ann = parse_subset(out.getvalue())["metadata"]["annotations"]
+        self.assertEqual(ann[render.ANN + "ref"], "config/model-release/models/stub-chat/r2.json")
+
+    def test_the_record_names_the_source_path_and_the_snapshot_bytes(self):
+        snap = os.path.join(self.dir, "snap.json")
+        shutil.copy(os.path.join(REFS, "r2.json"), snap)
+        rec, p = self.run_release(0.0, 200, canary_ref=snap)
+        canary = rec["inputs"]["refs"]["canary"]
+        self.assertEqual(canary["sha256"], release.sha256_path(snap))
+        self.assertTrue(canary["path"].endswith("snap.json"))
+        # With a source given, the path is the source and the digest is still the snapshot's.
+        args = ["decide", "--rows", p("rows.jsonl"), "--window", p("window.json"), "--before", p("before.json"),
+                "--after", p("after.json"), "--stable-ref", os.path.join(REFS, "r1.json"), "--canary-ref", snap,
+                "--canary-ref-source", "config/model-release/models/stub-chat/r2.json",
+                "--stable-backend", self.STABLE, "--canary-backend", self.CANARY, "--tenant", "tenant-a",
+                "--out", p("record2.json"), "--thresholds", json.dumps({"minSamplesPerArm": 20, "ttftSloMs": 150})]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(release.main(args), 0)
+        with open(p("record2.json")) as f:
+            canary = json.load(f)["inputs"]["refs"]["canary"]
+        self.assertEqual(canary["path"], "config/model-release/models/stub-chat/r2.json")
+        self.assertEqual(canary["sha256"], release.sha256_path(snap))
+
+
+class RehearsalWiring(unittest.TestCase):
+    """Static checks of rehearse-kind.sh, which runs only against a cluster: they pin the wiring the four review
+    findings were about, not its behaviour, which only the owner's kind rehearsal exercises."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(HERE, "rehearse-kind.sh")) as f:
+            cls.text = f.read()
+        start = cls.text.index("release_one() {")
+        cls.body = cls.text[start:cls.text.index("\n}\n", start)]
+
+    def test_promotion_follows_the_action_and_not_the_verdict(self):
+        self.assertIn('decision=$("${REL[@]}" action --record', self.body)
+        self.assertIn('if [ "$action" = promote ]; then', self.body)
+        self.assertNotIn('if [ "$verdict" = promote ]', self.body)
+        self.assertIn('if [ "$action" != promote ]; then\n    action=remove-canary', self.body)
+
+    def test_the_guard_exit_status_and_coverage_reach_the_result(self):
+        stop = self.text[self.text.index("stop_guard() {"):]
+        stop = stop[:stop.index("\n}\n")]
+        self.assertIn("status=$?", stop)
+        self.assertIn('[ "$status" = 0 ] ||', stop)
+        self.assertIn('--action-start "$started" --action-end "$ended"', stop)
+        self.assertIn('stop_guard "$dir" "$started" "$ended" || ok=false', self.body)
+
+    def test_a_promotion_must_roll_the_deployment_before_the_action_ends(self):
+        roll = self.body.index('"${REL[@]}" rollout-check --dep-before')
+        self.assertLess(roll, self.body.index("ended=$(date"))
+        self.assertIn('"$dir/rollout.json" 2>>"$LOG" || {', self.body)
+
+    def test_only_snapshots_are_read_after_they_are_taken(self):
+        self.assertIn('SCENARIOS=("${FROZEN[@]}")', self.text)
+        self.assertIn('kustomize build "$WORK/serving"', self.text)
+        self.assertNotIn('kustomize build config/model-release/serving', self.text)
+        for line in self.body.splitlines():
+            if "render --ref" in line:
+                self.assertIn('--ref-source "$csrc"', line)
+        self.assertIn('--stable-ref-source "$ssrc" --canary-ref-source "$csrc"', self.body)
