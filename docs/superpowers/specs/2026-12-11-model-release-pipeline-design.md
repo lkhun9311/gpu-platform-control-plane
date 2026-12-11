@@ -205,8 +205,9 @@ The exit status is 0 when both scenarios pass, 1 when either does not, and 2 on 
 ### A one-replica rolling update cut stable requests
 
 The rehearsal on ae6cffcf found that 2 of 42 stable requests failed with 502 during a one-replica rolling update.
-Evidence: the owner's run directory `model-release-rehearsal-2/`, in `promote/guard-rows.jsonl` (`promote-g000081`,
+Evidence: the archive `hack/model-release/runs/20261211T153526Z/`, in `promote/guard-rows.jsonl` (`promote-g000081`,
 `promote-g000083`), `promote/guard.json` and `promote/stable-*-pods.json`.
+That id is the commit the run used before the branch was rebased onto `origin/dev`.
 The roll-back scenario of the same run passed with 0 stable failures.
 
 What the files establish:
@@ -246,6 +247,13 @@ What changed:
 What the next rehearsal should show: `promote/rollout.json` with `drained` true, `drainSeconds` 30 and
 `graceSeconds` 60; `promote/guard.json` with `stableFailures` 0 and `covered` true; and an action that lasts at least
 the 30 s drain.
+
+The rehearsal on 5843a583, after the fix, showed that: the archive `hack/model-release/runs/20261211T160515Z/` has
+`promote/rollout.json` with `drained` true, `drainSeconds` 30 and `graceSeconds` 60, and `promote/guard.json` with
+`stableFailures` 0 of 998 stable rows and `covered` true.
+Its roll-back scenario had 0 stable failures of 632.
+The action lasted 66.7 s (`actionEnd` less `actionStart` in `promote/guard.json`).
+Like the failing run's id, 5843a583 is the commit before the rebase.
 
 ## What this does not claim
 
