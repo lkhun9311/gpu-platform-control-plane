@@ -4,6 +4,8 @@ control-api:
     - {name: alice, password: "{noop}alice-pw", role: TENANT_ADMIN, tenant: team-a}
     - {name: victor, password: "{noop}victor-pw", role: VIEWER, tenant: team-a}
     - {name: bob, password: "{noop}bob-pw", role: TENANT_ADMIN, tenant: team-b}
+    # The account billing reads usage as: every tenant's usage, and nothing else.
+    - {name: billing, password: "{noop}billing-pw", role: USAGE_READER}
   key-snapshot:
     enabled: false
     # Long enough that the timer never fires inside a test; the tests publish explicitly.

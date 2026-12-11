@@ -28,7 +28,7 @@ public class UsageController {
     }
 
     @GetMapping("/api/v1/tenants/{tenant}/usage")
-    @PreAuthorize("@access.canRead(authentication, #tenant)")
+    @PreAuthorize("@access.canReadUsage(authentication, #tenant)")
     public TenantUsageQuery.TenantUsage usage(@PathVariable String tenant,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to) {

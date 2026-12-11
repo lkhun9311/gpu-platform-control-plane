@@ -188,6 +188,13 @@ class KeyGrpcTest : PostgresTest() {
         assertCode(statusOf { resolve(secret, basic("bob")) }, Status.Code.NOT_FOUND)
     }
 
+    /** The usage-reader reads every tenant's usage but no tenant's keys, so a real key is as absent to it as any. */
+    @Test
+    fun theUsageReaderResolvesNoKey() {
+        val (_, secret) = issue("alice", "team-a")
+        assertCode(statusOf { resolve(secret, basic("billing")) }, Status.Code.NOT_FOUND)
+    }
+
     /** A client deadline ends the call and interrupts the worker, rather than leaving it to finish for no one. */
     @Test
     fun aClientDeadlineEndsTheCallAndInterruptsTheWorker() {
