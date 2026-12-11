@@ -1,7 +1,7 @@
 # Gateway HA, as-is against to-be: registration
 
 Date: 2026-12-12. Study ID: `gateway-ha-2026-12-12`.
-Status: registered before any measurement of this study has run.
+Status: registered before any measurement of this study has run, and amended once (amendment 1) after an unscored kind rehearsal and before any scored run.
 Scorer: `hack/gateway-ha/score.py`, which holds every constant below and is checked against this page by `hack/gateway-ha/test_score.py`.
 Runner: `hack/gateway-ha/rehearse-kind.sh` (kind, `TARGET=kind`, the default) and the same script with `TARGET=existing` (an existing cluster with CPU nodes only, used by `GATEWAY_HA=yes` in `hack/eks-gitops-session.sh`).
 
@@ -59,9 +59,9 @@ These are choices made before any run, not measurements.
 | In-flight caps | `tenant-cap=20,*=100000` on every gateway arm |
 | Lease TTL | 10 s (the default) |
 | Redis | one Pod, `redis:7.4.7-alpine` pinned by digest, no persistence |
-| Ramp rates | 50, 100, 200, 300, 400, 600, 800, 1000, 1200, 1500 requests per second |
+| Ramp rates | 50, 100, 200, 400, 800, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6000, 8000 requests per second (amendment 1) |
 | Ramp step | 30 s, of which the first 5 s are warm-up and not scored |
-| Ramp early stop | after a step that completed under 50% of its requests |
+| Ramp early stop | after a step that completed under 50% of its requests, or whose scored rows break the SLO or the client lag bound (amendment 1) |
 | Steady drill rate | 100 requests per second, `tenant-load` |
 | SLO for a ramp step | error rate at most 0.1% and TTFT p99 at most 250 ms |
 | Client | the loadgen in one in-cluster Pod, keep-alive pool, no retries, no connection cap |
@@ -73,6 +73,22 @@ The 250 ms bound is a registered setting chosen as an order of magnitude above t
 Every drill event (a kill, a restart, a Redis stop or answer, a freeze) is stamped before and after its action by the loadgen binary reading its clock in the client Pod, so events and rows are read off one clock.
 Resource samples are taken by the runner on its own host and placed on that clock by an offset measured at the start of each ramp.
 On EKS the study runs on two CPU workers of the cluster's default type (t3.large), with no GPU node.
+
+## Pre-run amendment 1 (2026-12-12): a ladder that can find a ceiling
+
+Made after one kind rehearsal (`REPS=1`, commit `99e4430e`) and before any scored run.
+The rehearsal is not evidence for any result of this study; it is the reason for this change.
+
+- **Why.** In the rehearsal every arm, direct included, met the SLO at the old top rate of 1500 per second, so test A was censored in every arm and could compare nothing.
+  The rehearsal's as-is gateway used about 0.40 cores at 1500 per second, under its 500m limit, so no arm was near a ceiling the old ladder could reach.
+- **Ladder.** The rates above replace 50, 100, 200, 300, 400, 600, 800, 1000, 1200, 1500.
+  Above 2000 they rise by a quarter to a third per step, so a ceiling is found to within that ratio.
+- **Stop rule.** The loadgen now stops a ramp after the first step whose scored rows (after the warm-up) break the SLO or the client lag bound, reading them exactly as the scorer does.
+  Max sustained RPS never depends on a step above the first failing one, so stopping there changes no figure and saves the time of every step above it.
+  A ramp that stopped while its last step met the SLO and was valid is inconclusive, as before.
+- **One client Pod is kept.** On the development machine, outside kind, the loadgen pinned to one core sent 2000 to 8000 requests per second to a local stub with a client lag p99 of 1.05 to 1.22 ms, and to 12000 per second on four cores at 1.07 ms.
+  That is measured on the host and not in the cluster, so the lag bound remains the check: a step whose client lag p99 exceeds 20 ms is invalid and stops the ramp, and the repetition is then inconclusive rather than a ceiling.
+- Every other setting, rule and threshold is unchanged.
 
 ## Tests, metrics and rules
 

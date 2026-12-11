@@ -22,6 +22,7 @@ import score  # noqa: E402
 
 REGISTRATION = os.path.join(HERE, "..", "..", "docs", "superpowers", "specs", "2026-12-12-gateway-ha-registration.md")
 T0 = 1_800_000_000_000.0
+R = score.RAMP_RATES
 
 
 def row(step, rate, seq, sched, outcome="completed", ttft=30.0, code="", status=None):
@@ -193,9 +194,9 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(r["refusals"], [])
         self.assertEqual(r["inconclusive"], [])
         a = r["tests"]["A_ramp"]
-        self.assertEqual(a["max_sustained"]["asis"]["per_rep"], [200, 200, 200])
-        self.assertEqual(a["max_sustained"]["tobe"]["per_rep"], [300, 300, 300])
-        self.assertEqual(a["max_sustained"]["direct"]["per_rep"], [400, 400, 400])
+        self.assertEqual(a["max_sustained"]["asis"]["per_rep"], [R[2]] * 3)
+        self.assertEqual(a["max_sustained"]["tobe"]["per_rep"], [R[3]] * 3)
+        self.assertEqual(a["max_sustained"]["direct"]["per_rep"], [R[4]] * 3)
         self.assertEqual(a["comparison"]["verdict"], "tobe better")
         self.assertEqual(r["tests"]["B_podkill"]["comparison"]["failed"]["verdict"], "tobe better")
         self.assertEqual(r["tests"]["B_podkill"]["comparison"]["recovery_s"]["verdict"], "tobe better")
@@ -305,7 +306,7 @@ class ScoreTest(unittest.TestCase):
     def test_error_rate_over_slo_fails_the_step(self):
         d = self.copy()
         rows = load(d, "ramp-tobe-r1")
-        # Thirty errors among the step's 7,500 scored requests is 0.4%, over the 0.1% the SLO allows.
+        # Thirty errors among the step's 10,000 scored requests is 0.3%, over the 0.1% the SLO allows.
         n = 0
         for x in rows:
             if x["step"] == 3 and x["seq"] >= 2000 and n < 30:
@@ -313,14 +314,14 @@ class ScoreTest(unittest.TestCase):
                 n += 1
         save(d, "ramp-tobe-r1", rows)
         ms = score.score(d)["tests"]["A_ramp"]["reps"]["ramp-tobe-r1"]["max_sustained"]
-        self.assertEqual(ms["value"], 200)
+        self.assertEqual(ms["value"], R[2])
 
     def test_a_direct_ramp_equal_to_an_arm_is_engine_bound(self):
         d = self.copy()
         for rep in (1, 2, 3):
             self._ramp_step_edit(d, f"ramp-direct-r{rep}", 4, lambda x: x.update(ttft_ms=900.0))
         a = score.score(d)["tests"]["A_ramp"]
-        self.assertEqual(a["max_sustained"]["direct"]["per_rep"], [300, 300, 300])
+        self.assertEqual(a["max_sustained"]["direct"]["per_rep"], [R[3]] * 3)
         self.assertEqual(a["comparison"]["verdict"], "inconclusive")
 
     def test_errors_inside_the_warmup_are_not_scored(self):
@@ -331,20 +332,20 @@ class ScoreTest(unittest.TestCase):
                 x.update(outcome="timeout", status=0)
         save(d, "ramp-tobe-r1", rows)
         ms = score.score(d)["tests"]["A_ramp"]["reps"]["ramp-tobe-r1"]["max_sustained"]
-        self.assertEqual(ms["value"], 300)
+        self.assertEqual(ms["value"], R[3])
 
     def test_overlapping_reps_are_no_separable_difference(self):
         d = self.copy()
         self._ramp_step_edit(d, "ramp-tobe-r1", 3, lambda x: x.update(ttft_ms=400.0))
         a = score.score(d)["tests"]["A_ramp"]
-        self.assertEqual(a["max_sustained"]["tobe"]["per_rep"], [200, 300, 300])
+        self.assertEqual(a["max_sustained"]["tobe"]["per_rep"], [R[2], R[3], R[3]])
         self.assertEqual(a["comparison"]["verdict"], "no separable difference")
 
     def test_ttft_over_slo_fails_the_step(self):
         d = self.copy()
         self._ramp_step_edit(d, "ramp-tobe-r1", 2, lambda x: x.update(ttft_ms=300.0))
         ms = score.score(d)["tests"]["A_ramp"]["reps"]["ramp-tobe-r1"]["max_sustained"]
-        self.assertEqual(ms["value"], 100)
+        self.assertEqual(ms["value"], R[1])
 
     def test_client_lag_voids_the_repetition(self):
         d = self.copy()
@@ -497,7 +498,7 @@ class ScoreTest(unittest.TestCase):
         rates = ", ".join(str(r) for r in score.RAMP_RATES)
         for needle in (
             f"Study ID: `{score.STUDY}`",
-            f"| Ramp rates | {rates} requests per second |",
+            f"| Ramp rates | {rates} requests per second",
             f"| Ramp step | {score.STEP_S} s, of which the first {score.WARMUP_S} s are warm-up and not scored |",
             f"error rate at most {score.SLO_ERROR_RATE * 100:g}% and TTFT p99 at most {score.SLO_TTFT_P99_MS} ms",
             f"at least {score.MIN_STEP_N:,} scored requests",
@@ -519,6 +520,14 @@ class ScoreTest(unittest.TestCase):
         ):
             self.assertIn(needle, text, f"the registration does not state: {needle}")
         self.assertTrue(re.search(r"at least 2 conclusive repetitions", text))
+
+    def test_the_runner_offers_the_registered_ladder_and_stop_rule(self):
+        runner = open(os.path.join(HERE, "rehearse-kind.sh"), encoding="utf-8").read()
+        self.assertIn("RAMP_RATES=" + ",".join(str(r) for r in score.RAMP_RATES) + "\n", runner)
+        stop = (f"-stop-error-rate {score.SLO_ERROR_RATE:g} -stop-ttft-p99-ms {score.SLO_TTFT_P99_MS} "
+                f"-stop-lag-p99-ms {score.MAX_LAG_P99_MS} -warmup {score.WARMUP_S}s")
+        self.assertIn(stop, runner)
+        self.assertEqual(runner.count('"$RAMP_STOP"'), 2, "both ramps, gateway and direct, must stop by the same rule")
         self.assertEqual(score.MIN_CONCLUSIVE_REPS, 2)
 
 

@@ -56,7 +56,10 @@ REDIS_IMG=redis:7.4.7-alpine
 REDIS_DIGEST=sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
 STEADY_PROFILE="stub://profile?tokens=8&ttft-ms=20&itl-ms=5"
 CAP_PROFILE="stub://profile?tokens=50&ttft-ms=20&itl-ms=20"
-RAMP_RATES=50,100,200,300,400,600,800,1000,1200,1500
+RAMP_RATES=50,100,200,400,800,1200,1600,2000,2500,3000,4000,5000,6000,8000
+# A ramp stops after the first step that breaks the SLO or the lag bound, read as the scorer reads it, because no step
+# above that one can change max sustained RPS.
+RAMP_STOP="-stop-below-completed 0.5 -stop-error-rate 0.001 -stop-ttft-p99-ms 250 -stop-lag-p99-ms 20 -warmup 5s"
 CAPS="tenant-cap=20,*=100000"
 LEASE_TTL_S=10
 GW_URL="http://gwha-gateway.$NS.svc:8080/v1/chat/completions"
@@ -434,13 +437,13 @@ ramp() {
   local arm=$1 rep=$2 name=ramp-$1-r$2 sampler=""
   clock_offset "$name"
   if [ "$arm" = direct ]; then
-    start_load "$name" "$DIRECT_URL" "" stub "$RAMP_RATES" 30s -stop-below-completed 0.5
+    start_load "$name" "$DIRECT_URL" "" stub "$RAMP_RATES" 30s "$RAMP_STOP"
   else
-    start_load "$name" "$GW_URL" key-load stub "$RAMP_RATES" 30s -stop-below-completed 0.5
+    start_load "$name" "$GW_URL" key-load stub "$RAMP_RATES" 30s "$RAMP_STOP"
     sample_loop "$name" &
     sampler=$!
   fi
-  wait_load "$name" 900
+  wait_load "$name" 1500
   if [ -n "$sampler" ]; then touch "$WORK/stop-$name"; wait "$sampler"; fi
 }
 
