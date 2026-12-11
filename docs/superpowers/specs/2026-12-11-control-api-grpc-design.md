@@ -32,11 +32,11 @@ carry the Secret publish step, which a second front end would have to repeat exa
 
 | RPC | Domain call | Existing rule it reuses |
 |---|---|---|
-| `KeyService.ResolveKey` | `ApiKeyService.resolve(secret)` (new read, by `key_hash`) | the key is looked up by its SHA-256 only, as `KeyMaterial.hash`; a key of another tenant is as absent as an unknown one (`ApiKeyService.require`) |
-| `UsageService.GetTenantUsage` | `UsageLedger.totals` | the `[from, to)` window and its 31-day cap, now in `UsageWindow` and shared with `UsageController` |
-| `UsageService.StreamUsageRecords` | `UsageLedger.records` (new read) | the same window; rows of one tenant, ordered by `(ended_at, entry_id)` |
+| `KeyService.ResolveKey` | `ResolveKeyUseCase.resolve(caller, secret)` (new read, by `key_hash`) | the key is looked up by its SHA-256 only, as `KeyMaterial.hash`; a key of another tenant is as absent as an unknown one (`ApiKeyService.require`) |
+| `UsageService.GetTenantUsage` | `TenantUsageQuery.usage`, over `UsageLedger.totals` | the `[from, to)` window and its 31-day cap, now in `UsageWindow` and shared with `UsageController` |
+| `UsageService.StreamUsageRecords` | `TenantUsageQuery.records`, over `UsageLedger.records` (new read) | the same window; rows of one tenant, ordered by `(ended_at, entry_id)` |
 
-`ResolveKey` returns tenant, key id, scopes, version and status.
+`ResolveKey` returns tenant, key id, scopes, version and the display prefix; a revoked key is refused (see error mapping).
 There are no per-key limits in this service's domain — rate limits live in the gateway — so the answer carries none,
 rather than inventing them.
 
@@ -65,21 +65,87 @@ An absent cost (no price known) is an unset `optional string`, not `"0"`.
 cursor and the client only has to read until the stream ends.
 Cancellation between pages stops the reads.
 
+## Approaches: how far to take ports and adapters
+
+A second front end is the moment the question gets asked: is the control API layered (controller, service, JDBC) or
+hexagonal (use-case ports in, repository ports out, adapters on both sides)?
+Three answers were weighed.
+
+**A. Keep it layered.**
+The Kotlin gRPC service calls `ApiKeyService` and `UsageLedger` exactly as the controllers do.
+It is the least code, but two things leak.
+The services throw `ApiException(HttpStatus...)`, so the gRPC adapter would translate HTTP statuses into gRPC codes,
+and a domain rule would be expressed in the vocabulary of one of its two front ends.
+And the reconciliation lives in `UsageController`, so a second front end would either copy it or call a controller.
+
+**B. Full hexagonal.**
+Inbound use-case ports, outbound repository ports for keys and the ledger with the `JdbcClient` code as their adapter,
+and a `domain / application / adapter.in.web / adapter.in.grpc / adapter.out.persistence` package tree per feature.
+It was started and then cut back, for the outbound side in particular:
+
+- There is one persistence implementation and no second one in sight.
+  A repository interface with exactly one implementation is indirection a reader has to step through, not a seam
+  anyone uses.
+- The ledger's guarantees are Postgres's own: `ON CONFLICT`, the append-only triggers, `FOR UPDATE` on the cursor,
+  `REPEATABLE READ` for the key snapshot.
+  An in-memory fake of a repository port could not honour them, so the tests would keep running against real Postgres
+  (Testcontainers) anyway, and the port would buy no faster test either.
+- The SQL of one feature reads best together, next to the rule it implements; splitting it across a port and an
+  adapter puts the rule (dedupe, conflict, cursor) in one file and its enforcement in another.
+- The package re-layout would move every class and every test import for no behaviour change.
+
+**C. Ports where a boundary pays (chosen).**
+Hexagonal at the inbound side and in the error vocabulary, layered behind that:
+
+- Inbound use-case ports in `key/port` and `usage/port`, implemented by the existing services.
+  REST and gRPC both call the ports; neither adapter holds a rule.
+  The reconciliation moved from `UsageController` into `UsageService`, and the window rule into `UsageWindow`.
+- Domain exceptions with no HTTP or gRPC type (`error/` base classes, feature subclasses such as
+  `KeyNotFoundException`, `UnknownScopeException`, `KeyRevokedException`, `InvalidWindowException`).
+  Each adapter maps them: `web/ErrorHandling` keeps today's exact REST statuses and bodies, `grpc/GrpcErrors` maps to
+  gRPC codes.
+- No outbound repository port: services keep `JdbcClient` and their SQL.
+  `KeySnapshotPublisher` stays the outbound port it already was, because it does have two implementations (the
+  Kubernetes Secret and the disabled no-op) and a test fake.
+- Per-feature packages stay; inside `key/` and `usage/` only `port/`, `web/` (the moved controller) and `grpc/` (the
+  Kotlin adapter) are added.
+  `tenant/`, `audit/` and `security/` are unchanged, except that `TenantService.require` now throws a domain
+  `TenantNotFoundException` with the same message, so a missing tenant reaches gRPC without an HTTP type.
+- An architecture test (ArchUnit) fails if a class in `key`, `key.port`, `usage` or `usage.port` depends on Spring web
+  (`org.springframework.web`, `org.springframework.http`), servlet, gRPC or protobuf types, or on any adapter package.
+  It does not forbid JDBC, by the decision above.
+
+Where it stops, and why: the boundary that changed — a second front end — got a port; the boundary that did not — one
+database — did not.
+If a second store ever appears (a read replica for usage queries, say), the ledger is the place an outbound port would
+go first, and the use-case ports already isolate the adapters from that change.
+
+### What is still adapter-side
+
+- Authorisation stays at the inbound adapters, as REST has it today (`@PreAuthorize`), and both adapters ask the one
+  policy object `security.Access`.
+  The exception is `ResolveKey`, whose "another tenant's key is as absent as an unknown one" is a rule of the use case
+  and lives there.
+- The REST issue and revoke handlers still call `KeySnapshotSync.publish()` after the use case returns, because the
+  publish must run after the transaction commits.
+  Moving that into a use case needs a non-transactional orchestrator around the transactional one; it is not needed by
+  gRPC, which does not write, and is left as a follow-up.
+
 ## Coexistence with REST
 
 ```
-REST controller (Java) ─┐
-                        ├─> ApiKeyService / UsageLedger / TenantService (Java) ─> Postgres
-gRPC service (Kotlin) ──┘
-         └─ same Access checks, same Caller, same UserDetailsService
+key/web, usage/web (Java REST) ──┐                         ┌─> ApiKeyService ─┐
+                                 ├─> key/port, usage/port ─┤                  ├─> JdbcClient ─> Postgres
+key/grpc, usage/grpc (Kotlin) ───┘                         └─> UsageService ──┘
+both ask security.Access; both authenticate against the same UserDetailsService
 ```
 
-- Both front ends call the same Java services.
-  The window rule moves out of `UsageController` into `usage/UsageWindow.java` so both use one copy.
 - Kotlin and Java live in one Gradle module: `src/main/java`, `src/main/kotlin`, `src/main/proto`.
   Kotlin compiles against the Java classes; the generated Java and Kotlin stubs come from the protobuf Gradle plugin.
 - The gRPC server is a Spring `SmartLifecycle` bean on its own port (default 9090, `CONTROL_API_GRPC_PORT`), started and
   stopped with the context, so the REST port, actuator and graceful shutdown are untouched.
+- The REST response shapes do not change; `OpenApiSpecTest` compares the served spec with `openapi.json` and must stay
+  green without regenerating it.
 
 ## Authentication and authorisation
 
@@ -97,10 +163,9 @@ gRPC service (Kotlin) ──┘
 |---|---|
 | no or bad credentials | `UNAUTHENTICATED` |
 | `Access` refuses | `PERMISSION_DENIED` |
-| `ApiException` 400 | `INVALID_ARGUMENT` |
-| `ApiException` 404, unknown key, key of another tenant | `NOT_FOUND` |
-| `ApiException` 409 | `ALREADY_EXISTS` |
-| revoked key on `ResolveKey` | `FAILED_PRECONDITION` |
+| `InvalidRequestException` (unknown scope, bad window) | `INVALID_ARGUMENT` |
+| `NotFoundException` (unknown tenant, source, key, or another tenant's key) | `NOT_FOUND` |
+| `KeyRevokedException` on `ResolveKey` | `FAILED_PRECONDITION` |
 | database unreachable (`DataAccessResourceFailureException`, `TransientDataAccessException`) | `UNAVAILABLE` |
 | server-side call cap reached | `DEADLINE_EXCEEDED` |
 | anything else | `INTERNAL`, with no message, so an exception's text does not leak |
@@ -137,7 +202,7 @@ against the Testcontainers Postgres the suite already uses:
 - parity: `ResolveKey` against the REST key listing, and `GetTenantUsage` against `GET /api/v1/tenants/{t}/usage`, for
   the same input.
 
-One mapping is broken deliberately to see a test fail, then restored.
+One mapping is broken deliberately to see a test fail, then restored; the architecture test is broken once the same way.
 
 ## Deployment
 
