@@ -38,11 +38,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -145,6 +147,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
 	collapse := fs.Float64("stop-below-completed", 0,
 		"stop the ramp after a step whose completed fraction is below this; 0 never stops early")
+	var slo stopRule
+	fs.Float64Var(&slo.errorRate, "stop-error-rate", 0,
+		"stop the ramp after a step whose error rate past the warm-up is above this; 0 never stops on it")
+	fs.Float64Var(&slo.ttftP99, "stop-ttft-p99-ms", 0,
+		"stop the ramp after a step whose TTFT p99 past the warm-up is above this; 0 never stops on it")
+	fs.Float64Var(&slo.lagP99, "stop-lag-p99-ms", 0,
+		"stop the ramp after a step whose client lag p99 past the warm-up is above this; 0 never stops on it")
+	fs.DurationVar(&slo.warmup, "warmup", 0, "the start of each step the stop rules do not read")
 	out := fs.String("out", "", "JSONL file of rows; the metadata goes to the same path with .meta.json")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -212,6 +222,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		interval := time.Duration(float64(time.Second) / rate)
 		var mu sync.Mutex
 		completed, finished := 0, 0
+		var tally stepTally
+		scoredFrom := stepStart.Add(slo.warmup)
 		var stepWG sync.WaitGroup
 		for i := range n {
 			at := stepStart.Add(time.Duration(i) * interval)
@@ -242,6 +254,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 				if r.Outcome == outcomeCompleted {
 					completed++
 				}
+				if !at.Before(scoredFrom) {
+					tally.add(r.Row)
+				}
 				mu.Unlock()
 			}(si, i, at)
 		}
@@ -251,14 +266,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		// The collapse rule needs the step's answers, so the next step waits for them; its schedule starts after.
-		if *collapse > 0 && si < len(rs)-1 {
+		if (*collapse > 0 || slo.enabled()) && si < len(rs)-1 {
 			stepWG.Wait()
 			stepStart = time.Now()
 			mu.Lock()
 			frac := float64(completed) / float64(max(finished, 1))
+			why := slo.broken(&tally)
 			mu.Unlock()
-			if frac < *collapse {
+			if *collapse > 0 && frac < *collapse {
 				meta.StoppedWhy = fmt.Sprintf("step %d at %g/s completed %.4f of its requests, below %g", si, rate, frac, *collapse)
+				break
+			}
+			if why != "" {
+				meta.StoppedWhy = fmt.Sprintf("step %d at %g/s: %s", si, rate, why)
 				break
 			}
 		}
@@ -432,6 +452,62 @@ func short(s string) string {
 		return s[:200]
 	}
 	return s
+}
+
+// stopRule ends a ramp once a step has shown what the scorer would read from it, so the ladder can reach far past an
+// arm's ceiling without spending the time of every step above it.
+// It reads the same population the scorer does: rows scheduled after the warm-up, errors being anything not completed,
+// TTFT over completed rows, lag over sent rows, and nearest-rank percentiles.
+type stopRule struct {
+	errorRate, ttftP99, lagP99 float64
+	warmup                     time.Duration
+}
+
+func (s stopRule) enabled() bool { return s.errorRate > 0 || s.ttftP99 > 0 || s.lagP99 > 0 }
+
+// broken names the first rule the step broke, or returns empty when it broke none.
+func (s stopRule) broken(t *stepTally) string {
+	if t.n == 0 {
+		return ""
+	}
+	if er := float64(t.errors) / float64(t.n); s.errorRate > 0 && er > s.errorRate {
+		return fmt.Sprintf("error rate %.6f above %g", er, s.errorRate)
+	}
+	if p := nearestRank(t.ttft, 99); s.ttftP99 > 0 && (math.IsNaN(p) || p > s.ttftP99) {
+		return fmt.Sprintf("TTFT p99 %.3f ms above %g ms", p, s.ttftP99)
+	}
+	if p := nearestRank(t.lag, 99); s.lagP99 > 0 && p > s.lagP99 {
+		return fmt.Sprintf("client lag p99 %.3f ms above %g ms", p, s.lagP99)
+	}
+	return ""
+}
+
+// stepTally is one step's rows past the warm-up, as the stop rules read them.
+type stepTally struct {
+	n, errors int
+	ttft, lag []float64
+}
+
+func (t *stepTally) add(r Row) {
+	t.n++
+	if r.Outcome != outcomeCompleted {
+		t.errors++
+	} else if r.TTFTMs >= 0 {
+		t.ttft = append(t.ttft, r.TTFTMs)
+	}
+	if r.Outcome != outcomeNotStarted {
+		t.lag = append(t.lag, r.LagMs)
+	}
+}
+
+// nearestRank is the scorer's percentile, NaN for no values.
+func nearestRank(v []float64, p float64) float64 {
+	if len(v) == 0 {
+		return math.NaN()
+	}
+	s := slices.Clone(v)
+	slices.Sort(s)
+	return s[max(0, int(math.Ceil(p/100*float64(len(s))))-1)]
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }

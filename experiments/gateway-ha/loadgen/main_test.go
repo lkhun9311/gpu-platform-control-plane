@@ -180,3 +180,73 @@ func TestNowPrintsTheWallClockInMilliseconds(t *testing.T) {
 		t.Fatalf("-now printed %.3f, outside [%.3f, %.3f]", got, before, after)
 	}
 }
+
+// sseServer answers every request with one content frame after delay and then [DONE], or a 503 while failing says so.
+func sseServer(delay time.Duration, failing func() bool) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if failing != nil && failing() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		time.Sleep(delay)
+		_, _ = io.WriteString(w, frame+"data: [DONE]\n\n")
+	}))
+}
+
+func rampMeta(t *testing.T, srvURL string, extra ...string) Meta {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "rows.jsonl")
+	args := append([]string{"-url", srvURL, "-model", "m", "-rates", "40,80,120", "-step", "400ms", "-out", out}, extra...)
+	if rc := run(args, io.Discard, io.Discard); rc != 0 {
+		t.Fatalf("exit %d", rc)
+	}
+	var meta Meta
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(out), "rows.meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if len(readRows(t, out)) != meta.RowsWritten || meta.RowsWritten != meta.RowsExpected {
+		t.Fatalf("rows %d, meta %+v", len(readRows(t, out)), meta)
+	}
+	return meta
+}
+
+// The SLO stop rules end the ramp after the first step that breaks one, and only then.
+// Mutations that turn this red: compare the TTFT or the error rate the wrong way, or never stop on them.
+func TestSLOStopsTheRamp(t *testing.T) {
+	slo := []string{"-stop-error-rate", "0.001", "-stop-ttft-p99-ms", "30", "-stop-lag-p99-ms", "20"}
+	healthy := sseServer(0, nil)
+	defer healthy.Close()
+	if m := rampMeta(t, healthy.URL, slo...); m.StepsRun != 3 || m.StoppedWhy != "" {
+		t.Fatalf("a healthy target stopped: %+v", m)
+	}
+	slow := sseServer(60*time.Millisecond, nil)
+	defer slow.Close()
+	if m := rampMeta(t, slow.URL, slo...); m.StepsRun != 1 || !strings.Contains(m.StoppedWhy, "TTFT p99") {
+		t.Fatalf("a slow first frame did not stop the ramp: %+v", m)
+	}
+	failing := sseServer(0, func() bool { return true })
+	defer failing.Close()
+	if m := rampMeta(t, failing.URL, slo...); m.StepsRun != 1 || !strings.Contains(m.StoppedWhy, "error rate") {
+		t.Fatalf("errors did not stop the ramp: %+v", m)
+	}
+}
+
+// Errors inside a step's warm-up are not what stops it, as the scorer does not score them.
+// Mutation that turns this red: tally every row of the step.
+func TestSLOStopIgnoresTheWarmup(t *testing.T) {
+	start := time.Now()
+	early := sseServer(0, func() bool { return time.Since(start) < 150*time.Millisecond })
+	defer early.Close()
+	if m := rampMeta(t, early.URL, "-stop-error-rate", "0.001", "-warmup", "250ms"); m.StepsRun != 3 {
+		t.Fatalf("errors inside the warm-up stopped the ramp: %+v", m)
+	}
+	start = time.Now()
+	if m := rampMeta(t, early.URL, "-stop-error-rate", "0.001"); m.StepsRun != 1 {
+		t.Fatalf("without a warm-up the same errors did not stop it: %+v", m)
+	}
+}
