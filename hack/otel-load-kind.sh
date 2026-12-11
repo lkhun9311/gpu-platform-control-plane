@@ -166,6 +166,9 @@ k apply -f "$WORK/tracing.yaml" >>"$LOG" 2>&1 || die "tracing stack"
 k -n tracing create deployment probe --image=busybox:1.37.0 -- sleep 86400 >>"$LOG" 2>&1 || die "probe"
 # The client is a bare Pod in the cluster, because through a port-forward a client's closed connection does not
 # reach the server and requests it gave up on stay open on the gateway's side.
+# A bare Pod is refused until the fresh namespace's default ServiceAccount exists.
+# A Deployment's controller retries that refusal on its own, and a bare Pod does not.
+for _ in $(seq 60); do k -n tracing get serviceaccount default >/dev/null 2>&1 && break; sleep 1; done
 k -n tracing run loadclient --image=busybox:1.37.0 --restart=Never -- sleep 86400 >>"$LOG" 2>&1 || die "load client"
 for d in otel-collector jaeger probe; do
   k -n tracing rollout status "deploy/$d" --timeout=300s >>"$LOG" 2>&1 || die "$d rollout"
