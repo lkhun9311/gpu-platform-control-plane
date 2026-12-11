@@ -1,0 +1,78 @@
+{
+  "scope": "this gateway process's usage ledger",
+  "notice": "best-effort per-tenant usage telemetry, not a billing record: records can be lost (see lostRecords), only engine_final and engine_partial records carry tokens, and cost is the price in force when each request was recorded",
+  "from": "2026-12-10T12:28:13.800731331Z",
+  "to": "2026-12-11T12:28:13.800731331Z",
+  "lostRecords": 0,
+  "hours": [
+    {
+      "tenant": "otel-a",
+      "model": "model-otel-a",
+      "hourStart": "2026-12-11T12:00:00Z",
+      "requests": 1,
+      "completed": 1,
+      "cutShort": 0,
+      "incomplete": 0,
+      "refused": 0,
+      "failed": 0,
+      "engineFinal": 1,
+      "enginePartial": 0,
+      "estimated": 0,
+      "unknown": 0,
+      "inputTokens": 1,
+      "outputTokens": 16,
+      "contentEvents": 0,
+      "costUSD": null,
+      "unpriced": 1
+    },
+    {
+      "tenant": "otel-b",
+      "model": "model-otel-b",
+      "hourStart": "2026-12-11T12:00:00Z",
+      "requests": 1,
+      "completed": 1,
+      "cutShort": 0,
+      "incomplete": 0,
+      "refused": 0,
+      "failed": 0,
+      "engineFinal": 1,
+      "enginePartial": 0,
+      "estimated": 0,
+      "unknown": 0,
+      "inputTokens": 1,
+      "outputTokens": 16,
+      "contentEvents": 0,
+      "costUSD": null,
+      "unpriced": 1
+    }
+  ],
+  "tenants": [
+    {
+      "tenant": "otel-a",
+      "requests": 1,
+      "engineFinal": 1,
+      "enginePartial": 0,
+      "estimated": 0,
+      "unknown": 0,
+      "inputTokens": 1,
+      "outputTokens": 16,
+      "contentEvents": 0,
+      "costUSD": null,
+      "unpriced": 1
+    },
+    {
+      "tenant": "otel-b",
+      "requests": 1,
+      "engineFinal": 1,
+      "enginePartial": 0,
+      "estimated": 0,
+      "unknown": 0,
+      "inputTokens": 1,
+      "outputTokens": 16,
+      "contentEvents": 0,
+      "costUSD": null,
+      "unpriced": 1
+    }
+  ],
+  "prices": null
+}
