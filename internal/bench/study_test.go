@@ -191,6 +191,24 @@ var _ = Describe("the study registry", func() {
 	})
 })
 
+// The GPU-hours-saved study sends the repeat's load through the same sender, so every registered field but its ID and
+// its output count must be the repeat's.
+// Mutation that turns this red: change any field of its entry, or count it by content frames.
+var _ = Describe("the GPU-hours-saved study", func() {
+	It("is registered like the hold-cap repeat but for its ID and the engine-token count", func() {
+		repeat, ok := LookupStudy(StudyHoldCapProductRepeat)
+		Expect(ok).To(BeTrue())
+		saved, ok := LookupStudy(StudyGPUHoursSaved)
+		Expect(ok).To(BeTrue())
+		Expect(saved.ID).To(Equal("gpu-hours-saved-2026-12-12"))
+		Expect(saved.OutputCountRule()).To(Equal(OutputCountEngineTokens))
+		Expect(saved.SenderPoolSize).To(Equal(600))
+		Expect(saved.RecordsReplayTiming).To(BeTrue())
+		saved.ID, saved.OutputCount = repeat.ID, repeat.OutputCount
+		Expect(saved).To(Equal(repeat))
+	})
+})
+
 // The later runs are new studies only so their rows cannot be pooled with the first run's; in every registered field
 // they must be the same.
 // Mutation that turns this red: change any field of a later run's entry.

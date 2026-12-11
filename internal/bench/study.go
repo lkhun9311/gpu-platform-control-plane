@@ -431,6 +431,13 @@ const (
 	// It has an ID of its own so its rows are never read as session 3's.
 	StudyHoldCapProductSplitR4 = "holdcap-product-split-2026-12-07-r4"
 
+	// StudyGPUHoursSaved replays the same three traces as a shared card under HoldCap and as two dedicated cards, one
+	// tenant each, docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md.
+	// Its rows carry the engine's admission mode as their arm, and the dedicated cells replay one tenant's rows of the
+	// block's trace, so their trace checksum, not the arm, tells them apart.
+	// It is the repeat's registration with its own ID, counted by the engine's tokens, which is what its SLO counts.
+	StudyGPUHoursSaved = "gpu-hours-saved-2026-12-12"
+
 	// StudyAdmissionFrontier is v26: hold-cap against a frozen frontier of fixed spacings, each judged on the card by
 	// the owner's contender limits, docs/superpowers/specs/2026-10-08-measuring-prospective-admission-design.md,
 	// "v26".
@@ -1329,6 +1336,14 @@ func init() {
 		s.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
 		studies[id] = s
 	}
+	saved := repeat
+	saved.ID = StudyGPUHoursSaved
+	saved.Arms = slices.Clone(repeat.Arms)
+	frozen := *repeat.Frozen
+	saved.Frozen = &frozen
+	saved.FrozenExactTokens = maps.Clone(repeat.FrozenExactTokens)
+	saved.OutputCount = OutputCountEngineTokens
+	studies[StudyGPUHoursSaved] = saved
 }
 
 // LookupStudy returns the study with this ID.

@@ -4,7 +4,12 @@
 # The caller defines k (kubectl bound to the context), log, stop, meta and engine_pods_json, and sets CONTEXT, OUT,
 # COLLECTOR_NS, SERVE_NS and SERVE_INFD.
 
-# holdcap_repeats prints how many repetitions of the six cells a study registers, and fails for a study it does not know.
+# The GPU-hours-saved study reuses this runner with arms of its own, registered in
+# docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md.
+# The functions below that take a study ID answer, for the hold-cap study's runs, what the runner hard-coded before.
+SAVED_STUDY_ID=gpu-hours-saved-2026-12-12
+
+# holdcap_repeats prints how many repetitions of a block set a study registers, and fails for a study it does not know.
 # The repeat registers three (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md); every earlier run one,
 # and so does each session of the split repeat that replaced it.
 holdcap_repeats() {
@@ -12,7 +17,80 @@ holdcap_repeats() {
     holdcap-product-repeat-2026-12-06) echo 3 ;;
     holdcap-product-transfer-2026-10-15 | holdcap-product-transfer-r2-2026-10-15 | holdcap-product-transfer-bound-off-2026-10-21) echo 1 ;;
     holdcap-product-split-2026-12-07-r1 | holdcap-product-split-2026-12-07-r2 | holdcap-product-split-2026-12-07-r3 | holdcap-product-split-2026-12-07-r4) echo 1 ;;
+    "$SAVED_STUDY_ID") echo 1 ;;
     *) return 1 ;;
+  esac
+}
+
+# holdcap_arms prints the arms each block of a study runs, before the registered order is applied.
+holdcap_arms() {
+  case "$1" in
+    "$SAVED_STUDY_ID") echo "Shared DedicatedPremium DedicatedContender" ;;
+    *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap" ;;
+  esac
+}
+
+# holdcap_registered_order prints every block's arms in the order the registration states, for the runner to compare
+# with the order it computes, so a renamed arm cannot silently reorder the cells.
+holdcap_registered_order() {
+  case "$1" in
+    "$SAVED_STUDY_ID") echo "DedicatedContender DedicatedPremium Shared DedicatedContender DedicatedPremium Shared DedicatedPremium Shared DedicatedContender " ;;
+    *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap HoldCap Off HoldCap Off " ;;
+  esac
+}
+
+# arm_mode prints the admission mode an arm's engine runs in.
+# The dedicated arms are Off because a tenant alone on its card has nobody to be admitted against.
+arm_mode() {
+  case "$1" in
+    Off | DedicatedPremium | DedicatedContender) echo Off ;;
+    HoldCap | Shared) echo HoldCap ;;
+    *) return 1 ;;
+  esac
+}
+
+# arm_trace prints the trace an arm replays in block i (1 to 3).
+# A dedicated arm replays only its own tenant's rows of the block's trace, at their original offsets, which is what that
+# tenant would send to a card of its own; derive_traces.py makes them and checks them against saved/SHA256SUMS.
+arm_trace() {
+  case "$1" in
+    DedicatedPremium) echo "trace-premium-$2.jsonl" ;;
+    DedicatedContender) echo "trace-contender-$2.jsonl" ;;
+    *) echo "trace-off-$2.jsonl" ;;
+  esac
+}
+
+# holdcap_cell_budget prints the seconds one cell may take.
+# The saved study's nine cells get 1,200 s each, not 1,500, so the session's TTL, and with it the worst-case bill, fits
+# the owner's $10; the registration's cost section derives it.
+# Every cell of the 2026-12-09 session took 638 to 654 s with its engine Ready 158 to 174 s after the cell began, and
+# 1,200 s still leaves the engine about 400 s.
+holdcap_cell_budget() {
+  case "$1" in
+    "$SAVED_STUDY_ID") echo 1200 ;;
+    *) echo 1500 ;;
+  esac
+}
+
+# holdcap_scorer prints the scorer that applies a study's registered rules.
+holdcap_scorer() {
+  case "$1" in
+    "$SAVED_STUDY_ID") echo score_saved.py ;;
+    *) echo score.py ;;
+  esac
+}
+
+# holdcap_max_spot prints the most an hour of the card may cost for a study whose registration fixes it, or nothing.
+holdcap_max_spot() {
+  case "$1" in
+    "$SAVED_STUDY_ID") echo 0.68 ;;
+  esac
+}
+
+# holdcap_max_ttl prints the longest TTL a study's cost ceiling was computed for, or nothing.
+holdcap_max_ttl() {
+  case "$1" in
+    "$SAVED_STUDY_ID") echo 320 ;;
   esac
 }
 
