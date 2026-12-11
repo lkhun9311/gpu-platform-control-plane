@@ -67,6 +67,11 @@
 #                     (E2E_BUDGET + BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 5700) / 60
 #   BOUNDARY_LAB_BUDGET    with TENANT_BOUNDARY, the seconds run.sh may take (default 1200)
 #   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
+#   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
+#                     TARGET=existing) on this cluster's CPU nodes after the harness, and after the tenant boundary suite
+#                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
+#                     and adds (OTEL_BUDGET + 1900) / 60 to the TTL_MINUTES STUDY=e2e needs
+#   OTEL_BUDGET       with OTEL_LOAD, the seconds the run may take (default 1800)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
@@ -684,6 +689,43 @@ esac
 BOUNDARY_TOTAL=0
 [[ "$TENANT_BOUNDARY" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_WAITS))
 
+# --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
+#
+# The run pulls the images the end-to-end harness pushed, so it is an addition to STUDY=e2e and refused alone.
+OTEL_LOAD="${OTEL_LOAD:-}"
+OTEL_BUDGET="${OTEL_BUDGET:-1800}"
+# Every bounded phase the run adds besides the script, each the limit the code applies to it, as BOUNDARY_WAITS does.
+OW_CLEAR=1180 # the same clearing as BW_CLEAR, of whatever the harness or the suite left installed
+OW_KILL=120   # the script's grace between TERM and KILL when it overruns its budget
+OW_NS=300     # the wait for the namespaces the run labelled as its own
+OW_MISC=300   # the aws-node mode, the harness's record and the few kubectl calls of 20 s each around the run
+OTEL_WAITS=$((OW_CLEAR + OW_KILL + OW_NS + OW_MISC))
+OTEL_DIR="$EXDIR/otel"
+# The label hack/otel-load-kind.sh puts on the namespaces and policies it deletes at its end, read here to finish the
+# job when its budget cut it short.
+OTEL_OWN_LABEL=otel-load.lkhun9311.github.io/run
+case "$OTEL_LOAD" in
+  "") ;;
+  yes)
+    [[ "$STUDY" == e2e ]] || die "OTEL_LOAD=yes runs with the end-to-end harness's images, so it needs STUDY=e2e"
+    [[ "$OTEL_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "OTEL_BUDGET must be a whole number of seconds; it is '$OTEL_BUDGET'"
+    for t in jq kustomize python3; do
+      command -v "$t" >/dev/null 2>&1 || die "OTEL_LOAD=yes needs $t"
+    done
+    yaml_err="$(python3 -c 'import yaml' 2>&1)" || die "OTEL_LOAD=yes needs PyYAML for python3: ${yaml_err:0:200}"
+    # boundary_public_ips is the scan the record goes through before it may be archived.
+    # shellcheck source=hack/lib/boundary-gates.sh
+    . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
+    # The script writes into a directory that exists without asking, so an earlier run's files would read as this one's.
+    if [[ -e "$OTEL_DIR" ]] && [[ -n "$(ls -A "$OTEL_DIR" 2>&1)" ]]; then
+      die "OTEL_LOAD=yes needs an empty $OTEL_DIR; it holds an earlier run's records"
+    fi
+    ;;
+  *) die "OTEL_LOAD must be yes or unset; it is '$OTEL_LOAD'" ;;
+esac
+OTEL_TOTAL=0
+[[ "$OTEL_LOAD" != yes ]] || OTEL_TOTAL=$((OTEL_BUDGET + OTEL_WAITS))
+
 # --- STUDY=e2e: what must hold before anything is built ----------------------------------------------------
 #
 # The harness pushes its four images to <registry>/gpu-platform-e2e/{controller,gateway,benchharness,control-api}
@@ -698,8 +740,9 @@ if [[ "$STUDY" == e2e ]]; then
   # About 25 minutes for the cluster, Argo CD and the baseline, then at most 15 for clearing it and 10 for releasing the
   # Postgres volume (e2e_clear_gitops and e2e_release_volumes).
   # TENANT_BOUNDARY=yes adds its suite and waits (BOUNDARY_TOTAL), so its refusal names the whole session's need.
-  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + 3000)); then
-    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+  # OTEL_LOAD=yes adds its run and waits (OTEL_TOTAL) the same way.
+  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000)); then
+    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
   fi
   # shellcheck source=hack/lib/restart-session.sh
   . hack/lib/restart-session.sh
@@ -2102,7 +2145,7 @@ kb() { kubectl --context "$CLUSTER" "$@"; }
 boundary_clear() { clear_installed_platform boundary "$BOUNDARY_DIR/clear.log"; }
 
 # clear_installed_platform LABEL LOG: the policies, Kueue's queues and flavor, Kueue and the operator, as the harness or
-# the boundary suite left them, so the next step can install its own copies.
+# the boundary suite left them, so the next step can install its own copies; OTEL_LOAD=yes clears with it too.
 clear_installed_platform() {
   local label="$1" clog="$2" apps
   # Argo CD must own nothing here, or it would reconcile back what this clears; e2e_clear_gitops removed its
@@ -2273,6 +2316,90 @@ boundary_run() {
   return 0
 }
 
+# --- OTEL_LOAD=yes: the OTel export check under load on this cluster ------------------------------------------
+#
+# hack/otel-load-kind.sh with TARGET=existing: 300 traced requests from a client Pod through the gateway, every trace
+# read back from Jaeger, and the ledger, the client and the exported usage counters compared.
+# It installs Kueue, the CRDs, the operator and the gateway itself and refuses a cluster that holds them, so what the
+# harness or the boundary suite left goes first, as boundary_clear clears the harness's.
+# It builds nothing: it pulls the controller, gateway and benchharness images the harness pushed for this commit.
+otel_run() {
+  local rec steps commit tag mode allow registry left rc=0 verdict found
+  mkdir -p "$OTEL_DIR"
+  # The harness names its record, and its images' tag, by the UTC time it started; record.txt is that one name.
+  rec="$(cat "$E2E_DIR/record.txt" 2>/dev/null || true)"
+  if [[ ! "$rec" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+    bad "otel: the harness left no single run record (record.txt holds '${rec:0:80}'), so no image of this commit can be named"
+    return 1
+  fi
+  # The cluster step is where the harness pushes its images, and steps.tsv says 0 only when it reached its end.
+  steps="hack/e2e-kind/runs/$rec/steps.tsv"
+  if ! grep -qxF $'cluster\t0' "$steps" 2>/dev/null; then
+    bad "otel: the harness did not finish pushing its images ($steps has no 'cluster 0'), so the run has none to pull"
+    return 1
+  fi
+  commit="$(jq -r '.commit // empty' "hack/e2e-kind/runs/$rec/run.json" 2>/dev/null ||
+    jq -r '.commit // empty' "hack/e2e-kind/runs/$rec/run.partial.json" 2>/dev/null || true)"
+  if [[ -z "$commit" || "$commit" != "$(git rev-parse HEAD)" ]]; then
+    bad "otel: the harness's images are of commit '${commit:-unread}', not HEAD $(git rev-parse HEAD)"
+    return 1
+  fi
+  tag="e2e-$rec"
+  # The kill switch destroys the cluster at KILL_AT whatever is running, so a run that cannot finish before it is not
+  # started.
+  left=$((KILL_AT - $(date +%s)))
+  if ((left < OTEL_TOTAL)); then
+    bad "otel: ${left}s are left before the kill switch, short of the ${OTEL_TOTAL}s the run and its waits may take"
+    return 1
+  fi
+  log "otel: clearing what the earlier steps installed"
+  clear_installed_platform otel "$OTEL_DIR/clear.log" ||
+    { bad "otel: the installed Kueue, operator or policies did not clear (see $OTEL_DIR/clear.log)"; return 1; }
+  # Strict mode denies every Pod no policy selects, so the run brings its own allow-all policies only when it is on.
+  if ! mode="$(kc -n kube-system get ds aws-node \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="NETWORK_POLICY_ENFORCING_MODE")].value}' \
+    2>>"$OTEL_DIR/clear.log")"; then
+    bad "otel: the VPC CNI's enforcing mode could not be read, so the run cannot tell whether it needs allow-all policies"
+    return 1
+  fi
+  allow=no
+  [[ "$mode" == strict ]] && allow=yes
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  printf 'harness_record=%s\nimage_tag=%s\nimage_commit=%s\nvpc_cni_mode=%s\nnetpol_allow_all=%s\n' \
+    "$rec" "$tag" "$commit" "${mode:-unset}" "$allow" >"$OTEL_DIR/inputs.txt"
+  log "otel: the run, at most ${OTEL_BUDGET}s (images $tag, VPC CNI mode '${mode:-unset}')"
+  # Every setting the script reads from the environment is pinned or removed, so the session runs its defaults:
+  # N=300 at C=16, and KEEP, which would leave the run's namespaces behind, never reaches it.
+  env -u KEEP -u N -u C -u STUB_URI -u EXPORT_INTERVAL_MS -u LOAD_TIMEOUT -u JAEGER_WAIT -u CLUSTER \
+    TARGET=existing KUBE_CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGE_PREFIX="$registry/gpu-platform-e2e" \
+    IMAGE_TAG="$tag" IMAGE_COMMIT="$commit" NETPOL_ALLOW_ALL="$allow" OUT="$OTEL_DIR/run" \
+    KUSTOMIZE="$(command -v kustomize)" \
+    timeout --signal=TERM --kill-after="$OW_KILL" "$OTEL_BUDGET" bash hack/otel-load-kind.sh >"$OTEL_DIR/console.log" 2>&1 ||
+    rc=$?
+  # A PASS is the scorer's verdict file saying so, not only a zero exit.
+  verdict="$(jq -r '.verdict // empty' "$OTEL_DIR/run/verdict.json" 2>/dev/null || true)"
+  if ((rc == 0)) && [[ "$verdict" == PASS ]]; then
+    ok "otel: scored PASS ($(grep -m1 '^client:' "$OTEL_DIR/console.log" || true))"
+  elif ((rc == 0)); then
+    bad "otel: exited 0 without a PASS verdict ('${verdict:-no verdict.json}'); see $OTEL_DIR/run"
+  else
+    bad "otel: exited $rc with verdict '${verdict:-none}' ($(tail -1 "$OTEL_DIR/console.log")); see $OTEL_DIR/run"
+  fi
+  # The script deletes what it labelled in its own exit trap, which a KILL after its grace never reaches.
+  kb delete gpuquotapolicies -l "$OTEL_OWN_LABEL" --ignore-not-found --wait=true --timeout=120s \
+    >>"$OTEL_DIR/clear.log" 2>&1 || true
+  kc delete namespace -l "$OTEL_OWN_LABEL" --wait=false >>"$OTEL_DIR/clear.log" 2>&1 || true
+  e2e_wait "$OW_NS" kc get namespace -l "$OTEL_OWN_LABEL" -o name || log "otel: the run's namespaces are still deleting"
+  # The record is meant to be committed, so a public address anywhere in it stops it from passing as clean.
+  if found="$(boundary_public_ips "$OTEL_DIR")" && rm -f "$OTEL_DIR/DO-NOT-ARCHIVE"; then
+    ok "otel: no public IPv4 address in $OTEL_DIR"
+  else
+    echo "a public IPv4 address, or a file the scan could not read: $found" >"$OTEL_DIR/DO-NOT-ARCHIVE"
+    bad "otel: $OTEL_DIR holds a public IPv4 address or an unreadable file, so it must not be archived as is: $found"
+  fi
+  return 0
+}
+
 if [[ "$STUDY" == e2e ]]; then
   if ((failures > 0)); then
     bad "the GitOps baseline failed ($failures check(s)), so the end-to-end harness is not run"
@@ -2288,6 +2415,13 @@ if [[ "$STUDY" == e2e ]]; then
       boundary_run || true
     elif [[ "$TENANT_BOUNDARY" == yes ]]; then
       bad "boundary: not run, because the handoff from the GitOps install to the harness did not complete"
+    fi
+    # The OTel run comes last, whatever the harness and the suite scored, because it clears and installs its own copies.
+    # It needs the same handoff, since Argo CD would otherwise reconcile back what it clears.
+    if [[ "$OTEL_LOAD" == yes ]] && ((e2e_handoff == 0)); then
+      otel_run || true
+    elif [[ "$OTEL_LOAD" == yes ]]; then
+      bad "otel: not run, because the handoff from the GitOps install to the harness did not complete"
     fi
   fi
 fi
