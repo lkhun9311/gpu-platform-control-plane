@@ -104,8 +104,13 @@ Hexagonal at the inbound side and in the error vocabulary, layered behind that:
   `KeyNotFoundException`, `UnknownScopeException`, `KeyRevokedException`, `InvalidWindowException`).
   Each adapter maps them: `web/ErrorHandling` keeps today's exact REST statuses and bodies, `grpc/GrpcErrors` maps to
   gRPC codes.
-- No outbound repository port: services keep `JdbcClient` and their SQL.
-  `KeySnapshotPublisher` stays the outbound port it already was, because it does have two implementations (the
+- No outbound repository port for the existing code: services keep `JdbcClient` and their SQL.
+  The two reads this change adds are the exception, and the architecture test is why: new JDBC in core code is a new
+  violation, so `ResolveKey` reads through `key/port/ApiKeyByHash` (adapter `key/persistence/JdbcApiKeyByHash`) and
+  the usage stream through `usage/port/UsageRecordReader` (adapter `usage/persistence/JdbcUsageRecordReader`).
+  New code arrives in the target shape; old code waits for stage 2.
+  The key adapter repeats `ApiKeyService`'s row mapping until stage 2 moves all key SQL beside it.
+- `KeySnapshotPublisher` stays the outbound port it already was, because it does have two implementations (the
   Kubernetes Secret and the disabled no-op) and a test fake.
 - Per-feature packages stay; inside `key/` and `usage/` only `port/`, `web/` (the moved controller) and `grpc/` (the
   Kotlin adapter) are added.
@@ -151,10 +156,15 @@ the commit that freezes it and in the README.
 
 | Stage | Scope | Frozen violations it removes |
 |---|---|---|
-| 1 (this change) | Domain exceptions; inbound use-case ports for key and usage; REST controllers moved to `key/web`, `usage/web`; Kotlin gRPC adapters in `key/grpc`, `usage/grpc` | the HTTP types in the key and usage services, and the controllers outside `web` for key and usage, before the store was first written |
+| 1 (this change) | Domain exceptions; inbound use-case ports for key and usage; REST controllers moved to `key/web`, `usage/web`; Kotlin gRPC adapters in `key/grpc`, `usage/grpc`; the two new reads behind narrow outbound ports | the HTTP types in the key and usage services, and the controllers outside `web` for key and usage, before the store was first written |
 | 2 | Outbound repository ports and JDBC adapters for key and usage, with in-memory fakes, so the business rules (scope check, revoke idempotency, duplicate and conflict detection, cursor moves) get fast unit tests and the Testcontainers tests shrink to adapter tests | `JdbcClient` and `java.sql` in `ApiKeyService`, `KeySnapshotSync`, `UsageLedger` |
 | 3 | Tenant and audit get the same treatment: ports, a web adapter package, a persistence adapter | the `tenant` and `audit` entries |
 | 4 | The package layout (`domain / application / adapter.in.web / adapter.in.grpc / adapter.out.persistence`), with the rules tightened to it; the frozen store at zero, and the freeze removed | whatever is left |
+
+Adding a constructor parameter to `ApiKeyService` changed the text of one frozen violation (its `JdbcClient`
+parameter), which ArchUnit matches by text, so the store was refrozen once in the gRPC commit.
+That refreeze was checked to be a one-for-one swap of that line, with every other entry equal once line numbers are
+ignored; a refreeze is otherwise how the ratchet would be defeated, so each one should be reviewed as such.
 
 Stage 2 is where option B's objection is answered rather than ignored: the port becomes worth its indirection when a
 fake behind it lets the rules be tested without Postgres, and the Postgres guarantees keep their own adapter tests.
