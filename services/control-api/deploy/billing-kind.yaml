@@ -86,7 +86,13 @@ spec:
   # but Forbid keeps it from starting at all.
   concurrencyPolicy: Forbid
   # A run missed by more than this (the controller was down) is skipped; the next day's run does not rate the missed day,
-  # so a missed day is rated by hand with the same parameters.
+  # so a missed day is rated by hand, as a Job built from this template with an explicit window:
+  #   kubectl --context kind-control-api -n billing create job billing-rate-20261201 --from=cronjob/billing-rate \
+  #     --dry-run=client -o json \
+  #   | jq '.spec.template.spec.containers[0].args = ["--from=2026-12-01T00:00:00Z", "--to=2026-12-02T00:00:00Z"]' \
+  #   | kubectl --context kind-control-api apply -f -
+  # Add "--tenant=<name>" to the args for one tenant only.
+  # Built from the template, the Job keeps the Pod's activeDeadlineSeconds, which the stale-execution release relies on.
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

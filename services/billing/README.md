@@ -47,9 +47,11 @@ cd services/billing && ./gradlew test     # Testcontainers Postgres 16 and an in
 A rating run is the same image with `BILLING_RUN_ENABLED=true` and `SPRING_MAIN_WEB_APPLICATION_TYPE=none`: it rates the
 previous UTC day for `BILLING_RUN_TENANTS` at `BILLING_RUN_PRICE_VERSION`, exits 0 only if every tenant completed, and
 treats an already-completed day as done.
+`--from=<instant> --to=<instant>` rate another window, for a day the schedule missed, and `--tenant=<name>` narrows the
+run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-32 tests: `RateUsageJobTest` (9), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `AllocationAndBillTest` (4),
-`InvoiceApiTest` (4), `KrwStabilityTest` (1), `StaleExecutionTest` (1), `ProtoContractTest` (1), `ArchitectureTest` (1).
+35 tests: `RateUsageJobTest` (9), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `AllocationAndBillTest` (4),
+`InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (1), `ProtoContractTest` (1), `ArchitectureTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
