@@ -53,6 +53,9 @@ def load(path):
             raise RefError(f"{path}: {key} must be a {typ.__name__}")
     if ref["apiVersion"] != SCHEMA:
         raise RefError(f"{path}: apiVersion is {ref['apiVersion']!r}, want {SCHEMA!r}")
+    if not _safe_rel(ref["artifactRoot"]):
+        # An absolute root would be read, and copied from, outside the repository the reference is reviewed in.
+        raise RefError(f"{path}: artifactRoot must be a relative path inside the repository, got {ref['artifactRoot']!r}")
     if not ref["files"]:
         raise RefError(f"{path}: files is empty, so the digest would name nothing")
     for entry in ref["files"]:
@@ -109,6 +112,23 @@ def make(name, revision, storage_uri, artifact_root, repo_root):
     files.sort(key=lambda f: f["path"])
     return {"apiVersion": SCHEMA, "name": name, "revision": revision, "storageUri": storage_uri,
             "artifactRoot": artifact_root, "files": files, "manifestSha256": manifest_digest(files)}
+
+
+def snapshot(ref, repo_root, dest_root):
+    """Copies the files the manifest lists into dest_root under the same artifactRoot, and returns the copy's problems.
+
+    Only listed files are copied, so the copy is verified as well as the source: a source file that changed between its
+    check and the copy shows up as a mismatch here rather than being served.
+    """
+    src = os.path.join(repo_root, ref["artifactRoot"])
+    dst = os.path.join(dest_root, ref["artifactRoot"])
+    for entry in ref["files"]:
+        target = os.path.join(dst, entry["path"])
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(os.path.join(src, entry["path"]), "rb") as fin, open(target, "wb") as fout:
+            for block in iter(lambda: fin.read(1 << 16), b""):
+                fout.write(block)
+    return verify(ref, dest_root)
 
 
 def identity(ref, ref_path=None, ref_sha256=None):

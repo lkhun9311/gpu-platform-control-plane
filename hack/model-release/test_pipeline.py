@@ -224,7 +224,7 @@ class ReleaseHarness(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def run_release(self, canary_ttft_s, canary_status, canary_ref="r2.json"):
+    def run_release(self, canary_ttft_s, canary_status, canary_ref="r2.json", artifacts_root=None):
         gw = FakeGateway({self.STABLE: (0.0, 200), self.CANARY: (canary_ttft_s, canary_status)})
         self.addCleanup(gw.close)
         p = lambda name: os.path.join(self.dir, name)  # noqa: E731
@@ -238,6 +238,8 @@ class ReleaseHarness(unittest.TestCase):
                 "--canary-ref", os.path.join(REFS, canary_ref), "--stable-backend", self.STABLE,
                 "--canary-backend", self.CANARY, "--tenant", "tenant-a", "--out", p("record.json"),
                 "--thresholds", json.dumps({"minSamplesPerArm": 20, "ttftSloMs": 150})]
+        if artifacts_root is not None:
+            args += ["--artifacts-root", artifacts_root]
         self.assertEqual(release.main(args), 0)
         with open(p("record.json")) as f:
             return json.load(f), p
@@ -245,6 +247,69 @@ class ReleaseHarness(unittest.TestCase):
     def recheck(self, p):
         return release.main(["recheck", "--record", p("record.json"), "--rows", p("rows.jsonl"),
                              "--window", p("window.json"), "--before", p("before.json"), "--after", p("after.json")])
+
+
+class FrozenArtifacts(ReleaseHarness):
+    """The files a reference lists are copied with it, and the decision verifies the copy, not the working tree."""
+
+    def make_root(self):
+        root = os.path.join(self.dir, "repo")
+        os.makedirs(os.path.join(root, "art", "sub"))
+        for name, body in (("config.json", b"{}\n"), ("sub/w.bin", b"weights")):
+            with open(os.path.join(root, "art", name), "wb") as f:
+                f.write(body)
+        return root, modelref.make("m", "r1", "stub://profile?tokens=4", "art", root)
+
+    def test_the_copy_verifies_and_outlives_a_change_to_the_source(self):
+        root, ref = self.make_root()
+        dest = os.path.join(self.dir, "snap")
+        self.assertEqual(modelref.snapshot(ref, root, dest), [])
+        with open(os.path.join(root, "art", "sub", "w.bin"), "wb") as f:
+            f.write(b"weightz")
+        self.assertNotEqual(modelref.verify(ref, root), [])
+        self.assertEqual(modelref.verify(ref, dest), [])
+
+    def test_a_source_changed_before_the_copy_fails_the_copy(self):
+        root, ref = self.make_root()
+        with open(os.path.join(root, "art", "config.json"), "wb") as f:
+            f.write(b"{ }\n")
+        problems = modelref.snapshot(ref, root, os.path.join(self.dir, "snap"))
+        self.assertTrue(any("config.json" in p for p in problems), problems)
+
+    def test_an_absolute_artifact_root_is_refused(self):
+        path = os.path.join(self.dir, "abs.json")
+        with open(os.path.join(REFS, "r1.json")) as f:
+            ref = json.load(f)
+        ref["artifactRoot"] = "/etc"
+        with open(path, "w") as f:
+            json.dump(ref, f)
+        with self.assertRaises(modelref.RefError):
+            modelref.load(path)
+
+    def test_snapshot_artifacts_copies_the_committed_references(self):
+        dest = os.path.join(self.dir, "snap")
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = release.main(["snapshot-artifacts", "--to", dest, os.path.join(REFS, "r1.json"),
+                                 os.path.join(REFS, "r2.json")])
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.isfile(os.path.join(dest, modelref.load(os.path.join(REFS, "r2.json"))["artifactRoot"],
+                                                    "config.json")))
+
+    def test_decide_refuses_references_whose_files_no_longer_match(self):
+        # An empty artifacts root holds none of the listed files, as a tampered or missing copy would not.
+        empty = os.path.join(self.dir, "empty")
+        os.makedirs(empty)
+        with self.assertRaises(AssertionError), contextlib.redirect_stderr(io.StringIO()):
+            self.run_release(0.0, 200, artifacts_root=empty)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "record.json")))
+
+    def test_decide_verifies_under_the_given_root(self):
+        dest = os.path.join(self.dir, "snap")
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.main(["snapshot-artifacts", "--to", dest, os.path.join(REFS, "r1.json"),
+                          os.path.join(REFS, "r2.json")])
+        rec, _ = self.run_release(0.0, 200, artifacts_root=dest)
+        self.assertEqual(rec["verdict"], "promote", rec["reasons"])
 
 
 class EndToEnd(ReleaseHarness):
@@ -667,6 +732,11 @@ class RehearsalWiring(unittest.TestCase):
         diag = diag[:diag.index("\n}\n")]
         self.assertIn('logs deploy/gateway', diag)
         self.assertIn('get events -o json', diag)
+
+    def test_artifacts_are_copied_before_the_build_and_verified_at_the_decision(self):
+        self.assertIn('snapshot-artifacts --to "$ARTIFACTS"', self.text)
+        self.assertLess(self.text.index('snapshot-artifacts --to "$ARTIFACTS"'), self.text.index("== build"))
+        self.assertIn('--artifacts-root "$ARTIFACTS"', self.body)
 
     def test_only_snapshots_are_read_after_they_are_taken(self):
         self.assertIn('SCENARIOS=("${FROZEN[@]}")', self.text)

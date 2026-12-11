@@ -137,14 +137,17 @@ esac
 # Every reference is copied once, here, and only the copy is read from now on: verified, rendered, recorded.
 # The build takes minutes, so a file in the working tree could change between the check and the use; the copy
 # cannot, and the record names the repository path it came from and the copy's sha256.
+# The files a reference lists are copied with it, under $OUT/refs/artifacts, and the copy is what is verified again
+# at each decision.
 # A reference that does not match its files is refused before a cluster exists, so nothing unverified is served.
-mkdir -p "$OUT/refs"
+mkdir -p "$OUT/refs/artifacts"
+ARTIFACTS="$OUT/refs/artifacts"
 FROZEN=()
 for s in "${SCENARIOS[@]}"; do
   IFS='|' read -r name sref cref expect <<<"$s"
   cp "$sref" "$OUT/refs/$name-stable.json" && cp "$cref" "$OUT/refs/$name-candidate.json" || die "snapshot $sref $cref"
-  run "${REL[@]}" verify-ref "$OUT/refs/$name-stable.json" "$OUT/refs/$name-candidate.json" \
-    || die "verify-ref $sref $cref (snapshots in $OUT/refs)"
+  run "${REL[@]}" snapshot-artifacts --to "$ARTIFACTS" "$OUT/refs/$name-stable.json" "$OUT/refs/$name-candidate.json" \
+    || die "snapshot-artifacts $sref $cref (snapshots in $OUT/refs)"
   FROZEN+=("$name|$OUT/refs/$name-stable.json|$OUT/refs/$name-candidate.json|$expect|$sref|$cref")
 done
 SCENARIOS=("${FROZEN[@]}")
@@ -458,7 +461,7 @@ release_one() {
     run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/metrics-after.json"
     run "${REL[@]}" decide --rows "$dir/rows.jsonl" --window "$dir/window.json" \
       --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" --stable-ref "$sref" --canary-ref "$cref" \
-      --stable-ref-source "$ssrc" --canary-ref-source "$csrc" --stable-backend "$STABLE_BACKEND" --canary-backend "$CANARY_BACKEND" --tenant "$TENANT" --out "$dir/record.json" \
+      --stable-ref-source "$ssrc" --canary-ref-source "$csrc" --artifacts-root "$ARTIFACTS" --stable-backend "$STABLE_BACKEND" --canary-backend "$CANARY_BACKEND" --tenant "$TENANT" --out "$dir/record.json" \
       || { log "  decide failed"; return; }
     # The record must recompute from the files it names before anything acts on it; recheck.txt says how it did.
     "${REL[@]}" recheck --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \

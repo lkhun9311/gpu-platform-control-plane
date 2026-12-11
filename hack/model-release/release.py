@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The model release pipeline's steps, one subcommand each, so a shell driver or a CI job can run them in order.
 
-    release.py verify-ref REF...
+    release.py verify-ref [--root DIR] REF...
+    release.py snapshot-artifacts --to DIR REF...
     release.py make-ref --name N --revision R --storage-uri URI --artifact-root DIR --out REF
     release.py render --ref REF --role stable|canary --base NAME --namespace NS --image IMG [--out FILE]
     release.py scrape --url METRICS_URL --out FILE
@@ -15,13 +16,15 @@
     release.py rollout-check --dep-before F --dep-after F --pods-before F --pods-after F --model M --uri URI
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
                       --stable-backend NS/NAME --canary-backend NS/NAME --tenant T --out RECORD
+                      [--artifacts-root DIR]
     release.py recheck --record RECORD --rows F --window F --before F --after F
 
 decide exits 0 whenever it wrote a record, whatever the verdict; the verdict is the record's, so a caller reads it
 rather than an exit code that a crash could also produce.
 action prints promote only for a promote record that rechecks, and remove-canary for everything else.
-Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, settle, guard, guard-check, recheck,
-rollout-check).
+Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, snapshot-artifacts, settle, guard,
+guard-check, recheck, rollout-check).
+decide exits 2 without a record when a reference no longer matches its files under --artifacts-root.
 """
 
 import argparse
@@ -76,13 +79,31 @@ def cmd_verify_ref(a):
             print(f"FAIL {e}")
             bad = True
             continue
-        problems = modelref.verify(ref, REPO)
+        problems = modelref.verify(ref, a.root)
         for p in problems:
             print(f"FAIL {path}: {p}")
         if problems:
             bad = True
         else:
             print(f"ok {path}: {ref['name']}@{ref['revision']} {ref['manifestSha256']}")
+    return 1 if bad else 0
+
+
+def cmd_snapshot_artifacts(a):
+    """Copies each reference's listed files under --to and verifies the copy, so later steps read a fixed copy.
+
+    The artifacts of the committed references total under a kilobyte, so a copy costs less than hashing them again
+    before every use, and it removes the window between a check and a use instead of narrowing it.
+    """
+    bad = False
+    for path in a.refs:
+        ref = modelref.load(path)
+        problems = modelref.verify(ref, REPO) or modelref.snapshot(ref, REPO, a.to)
+        for p in problems:
+            print(f"FAIL {path}: {p}")
+        bad = bad or bool(problems)
+        if not problems:
+            print(f"ok {path}: {len(ref['files'])} files copied and verified under the snapshot")
     return 1 if bad else 0
 
 
@@ -243,6 +264,12 @@ def _file_ref(path):
 
 def cmd_decide(a):
     stable_ref, canary_ref = modelref.load(a.stable_ref), modelref.load(a.canary_ref)
+    # The references are checked against their files again at the decision, so a record never names a version whose
+    # files no longer match it.
+    for role, ref in (("stable", stable_ref), ("canary", canary_ref)):
+        problems = modelref.verify(ref, a.artifacts_root)
+        if problems:
+            raise ValueError(f"the {role} reference does not match its files: {'; '.join(problems)}")
     inp = _inputs(a)
     thresholds = json.loads(a.thresholds) if a.thresholds else None
     record = gate.decide(inp["rows"], inp["window"], inp["before"], inp["after"], a.stable_backend, a.canary_backend,
@@ -413,7 +440,13 @@ def main(argv=None):
 
     s = sub.add_parser("verify-ref")
     s.add_argument("refs", nargs="+")
+    s.add_argument("--root", default=REPO, help="directory artifactRoot is read under; default the repository")
     s.set_defaults(fn=cmd_verify_ref)
+
+    s = sub.add_parser("snapshot-artifacts")
+    s.add_argument("refs", nargs="+")
+    s.add_argument("--to", required=True, help="directory the listed files are copied under, by artifactRoot")
+    s.set_defaults(fn=cmd_snapshot_artifacts)
 
     s = sub.add_parser("make-ref")
     for flag in ("--name", "--revision", "--storage-uri", "--artifact-root", "--out"):
@@ -485,6 +518,8 @@ def main(argv=None):
             s.add_argument("--now", type=float, help="decision time, for tests; default the wall clock")
             s.add_argument("--stable-ref-source", help="repository path a snapshot --stable-ref was copied from")
             s.add_argument("--canary-ref-source", help="repository path a snapshot --canary-ref was copied from")
+            s.add_argument("--artifacts-root", default=REPO,
+                           help="directory the references' files are verified under; default the repository")
         else:
             s.add_argument("--record", required=True)
         s.set_defaults(fn=fn)
