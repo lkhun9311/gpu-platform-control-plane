@@ -26,7 +26,7 @@ The passing session is `../otel-load-eks-20261211T124224Z/`, and the results pag
 
 Why the stdin pushes delivered nothing was not established.
 Commit `152a98e9` pushes the plan and the client script in base64 pieces passed as exec arguments, checks each by sha256 in the Pod, and counts the plan's lines there before any request is sent.
-It did not change the push of the trace-ID list and the fetcher to the probe Pod; commit `45f3135b`, made after both archived sessions, moves those to the same checked push and also counts the list's lines in the Pod.
+It did not change the push of the trace-ID list and the fetcher to the probe Pod; a later commit on this branch, made after both archived sessions (named on the results page), moves those to the same checked push and also counts the list's lines in the Pod.
 
 ## What was changed
 

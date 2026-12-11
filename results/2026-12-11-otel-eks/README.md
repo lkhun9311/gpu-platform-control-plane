@@ -74,7 +74,7 @@ In the same run, the trace-ID list pushed the same way to the probe Pod arrived 
 **Why the stdin pushes delivered nothing was not established.**
 Commit `152a98e9` pushes the plan and the client script as base64 pieces in exec arguments, checks each by sha256 inside the Pod, and counts the plan's lines there before any request is sent; the passing session ran at that commit and logged `the client Pod holds all 300 planned requests and the client script, both checked by sha256`.
 In both archived sessions the trace-ID list and the fetcher still went to the probe Pod through stdin; in the passing one the list arrived whole (300 lines in `otel/run/jaeger/ids`), and an empty list would have ended in a FAIL, because the scorer counts the trace files that arrived, not the fetcher's own count of what is missing.
-**Changed after the archived runs:** commit `45f3135b` pushes the trace-ID list and the fetcher to the probe Pod the same checked way, and refuses a list whose line count in the Pod is not the number of planned requests.
+**Changed after the archived runs:** commit `bcef5a31` pushes the trace-ID list and the fetcher to the probe Pod the same checked way, and refuses a list whose line count in the Pod is not the number of planned requests.
 No EKS session has run at that commit yet.
 Its stand-in test, [`hack/test/check-otel-load-push.sh`](../../hack/test/check-otel-load-push.sh), runs the two push functions against a fake `k` (the script's `kubectl` wrapper) that records each exec, and sees a corrupted piece, a push that delivers nothing and an empty list each refused.
 
