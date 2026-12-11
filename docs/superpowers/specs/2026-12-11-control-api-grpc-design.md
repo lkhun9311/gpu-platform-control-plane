@@ -94,7 +94,7 @@ It was started and then cut back, for the outbound side in particular:
   adapter puts the rule (dedupe, conflict, cursor) in one file and its enforcement in another.
 - The package re-layout would move every class and every test import for no behaviour change.
 
-**C. Ports where a boundary pays (chosen).**
+**C. Ports where a boundary pays (chosen as stage 1).**
 Hexagonal at the inbound side and in the error vocabulary, layered behind that:
 
 - Inbound use-case ports in `key/port` and `usage/port`, implemented by the existing services.
@@ -111,9 +111,8 @@ Hexagonal at the inbound side and in the error vocabulary, layered behind that:
   Kotlin adapter) are added.
   `tenant/`, `audit/` and `security/` are unchanged, except that `TenantService.require` now throws a domain
   `TenantNotFoundException` with the same message, so a missing tenant reaches gRPC without an HTTP type.
-- An architecture test (ArchUnit) fails if a class in `key`, `key.port`, `usage` or `usage.port` depends on Spring web
-  (`org.springframework.web`, `org.springframework.http`), servlet, gRPC or protobuf types, or on any adapter package.
-  It does not forbid JDBC, by the decision above.
+- An architecture test (ArchUnit) states the target rules for every feature, and freezes today's violations of them
+  (see the migration plan below).
 
 Where it stops, and why: the boundary that changed — a second front end — got a port; the boundary that did not — one
 database — did not.
@@ -130,6 +129,35 @@ go first, and the use-case ports already isolate the adapters from that change.
   publish must run after the transaction commits.
   Moving that into a use case needs a non-transactional orchestrator around the transactional one; it is not needed by
   gRPC, which does not write, and is left as a follow-up.
+
+## Migration plan
+
+Hexagonal is adopted as a gradual migration, and this change is stage 1.
+The architecture test (`ArchitectureTest`) holds the target rules for all features at once:
+
+- core code (a feature's own package and its `port`) depends on no Spring web, servlet, gRPC, protobuf or JDBC type,
+  and on no adapter package;
+- a REST controller lives in its feature's `web` package, and a gRPC service in its feature's `grpc` package;
+- a port depends only on core types;
+- the REST and gRPC adapters do not depend on each other.
+
+The rules are wrapped in ArchUnit's `FreezingArchRule`.
+Every violation that exists when a rule is first frozen is recorded in the committed store
+(`services/control-api/src/test/resources/archunit_store`), and only those pass.
+A new violation fails the build, and a violation that is fixed drops out of the store on the next run, so the store
+can only shrink.
+**The number of frozen violations is the progress measure of the migration**; the count at the end of stage 1 is in
+the commit that freezes it and in the README.
+
+| Stage | Scope | Frozen violations it removes |
+|---|---|---|
+| 1 (this change) | Domain exceptions; inbound use-case ports for key and usage; REST controllers moved to `key/web`, `usage/web`; Kotlin gRPC adapters in `key/grpc`, `usage/grpc` | the HTTP types in the key and usage services, and the controllers outside `web` for key and usage, before the store was first written |
+| 2 | Outbound repository ports and JDBC adapters for key and usage, with in-memory fakes, so the business rules (scope check, revoke idempotency, duplicate and conflict detection, cursor moves) get fast unit tests and the Testcontainers tests shrink to adapter tests | `JdbcClient` and `java.sql` in `ApiKeyService`, `KeySnapshotSync`, `UsageLedger` |
+| 3 | Tenant and audit get the same treatment: ports, a web adapter package, a persistence adapter | the `tenant` and `audit` entries |
+| 4 | The package layout (`domain / application / adapter.in.web / adapter.in.grpc / adapter.out.persistence`), with the rules tightened to it; the frozen store at zero, and the freeze removed | whatever is left |
+
+Stage 2 is where option B's objection is answered rather than ignored: the port becomes worth its indirection when a
+fake behind it lets the rules be tested without Postgres, and the Postgres guarantees keep their own adapter tests.
 
 ## Coexistence with REST
 
