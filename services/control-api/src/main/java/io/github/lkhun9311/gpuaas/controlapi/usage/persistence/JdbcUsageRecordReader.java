@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.persistence;
 
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader;
 import java.time.OffsetDateTime;
@@ -18,7 +19,7 @@ public class JdbcUsageRecordReader implements UsageRecordReader {
     }
 
     @Override
-    public List<UsageRecord> records(String tenant, OffsetDateTime from, OffsetDateTime to, UsageRecord after,
+    public List<UsageRecord> records(String tenant, OffsetDateTime from, OffsetDateTime to, UsagePosition after,
             int limit) {
         OffsetDateTime afterEnded = after == null ? null : after.endedAt();
         String afterEntry = after == null ? "" : after.entryId();

@@ -43,8 +43,11 @@ class DomainCalls(
 
     private val log = LoggerFactory.getLogger(DomainCalls::class.java)
 
-    suspend fun <T> run(block: () -> T): T {
-        val budget = budgetMillis()
+    /**
+     * @param ceilingMillis a further bound on this call, such as what is left of a stream's own cap; null for none
+     */
+    suspend fun <T> run(ceilingMillis: Long? = null, block: () -> T): T {
+        val budget = minOf(budgetMillis(), ceilingMillis ?: Long.MAX_VALUE)
         if (budget <= 0) {
             throw StatusException(Status.DEADLINE_EXCEEDED.withDescription("the deadline had passed before the call ran"))
         }

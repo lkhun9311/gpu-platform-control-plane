@@ -9,6 +9,22 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toOffsetDateTime
 import io.github.lkhun9311.gpuaas.controlapi.grpc.toTimestamp
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.UsageRecordReader
+import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord as LedgerRow
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageService
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsageWindow
+import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamPosition
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Timeout
+import org.springframework.jdbc.core.simple.JdbcClient
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
@@ -60,6 +76,11 @@ class UsageGrpcTest : PostgresTest() {
     @Autowired lateinit var access: Access
     @Autowired lateinit var usage: TenantUsageQuery
     @Autowired lateinit var calls: DomainCalls
+    @Autowired lateinit var marks: IngestMarks
+    @Autowired lateinit var jdbc: JdbcClient
+    @Autowired lateinit var puller: UsagePuller
+    @Autowired lateinit var gatewayClient: GatewayUsageClient
+    @Autowired lateinit var reader: UsageRecordReader
 
     private lateinit var server: InProcessGrpc
     private lateinit var stub: UsageServiceCoroutineStub
@@ -148,7 +169,7 @@ class UsageGrpcTest : PostgresTest() {
     @Test
     fun theStreamYieldsEveryRowOnceAcrossPages() {
         val rows = append(11, priced = true)
-        val small = UsageGrpcService(usage, access, calls, pageSize = 2)
+        val small = UsageGrpcService(usage, access, calls, Duration.ofMinutes(5), pageSize = 2)
         InProcessGrpc(GrpcServices(listOf(small), grpc.auth)).use { s ->
             val got = runBlocking {
                 UsageServiceCoroutineStub(s.channel).streamUsageRecords(
@@ -166,6 +187,149 @@ class UsageGrpcTest : PostgresTest() {
             val keys = got.map { it.endedAt.toOffsetDateTime("test") to it.entryId }
             assertThat(keys).isEqualTo(keys.sortedWith(compareBy({ it.first }, { it.second })))
             assertThat(got.sumOf { it.inputTokens }).isEqualTo(rows.sumOf { it.inputTokens() })
+        }
+    }
+
+    /**
+     * A stream given a position sends only the rows after it in the server's own order, and reads no earlier row from
+     * the ledger, so a resumed reader pays for what is left rather than for the window.
+     *
+     * Mutation that turns this red: ignore request.after and start every stream at the window's start.
+     */
+    @Test
+    fun aStreamGivenAPositionReadsOnlyTheRowsAfterIt() {
+        append(11, priced = true)
+        val counting = CountingUsage(usage)
+        val small = UsageGrpcService(counting, access, calls, Duration.ofMinutes(5), pageSize = 2)
+        InProcessGrpc(GrpcServices(listOf(small), grpc.auth)).use { s ->
+            val client = UsageServiceCoroutineStub(s.channel)
+            val all = runBlocking { client.streamUsageRecords(streamOf(tenant), basic("root")).toList() }
+            // Rows 3 to 5 share one end time, so the position, row 4, falls inside a group of equal end times.
+            val at = all[3]
+            assertThat(all[2].endedAt).isEqualTo(at.endedAt).isEqualTo(all[4].endedAt)
+            counting.rowsRead.set(0)
+            val rest = runBlocking {
+                client.streamUsageRecords(
+                    streamOf(tenant).toBuilder()
+                        .setAfter(StreamPosition.newBuilder().setEndedAt(at.endedAt).setEntryId(at.entryId))
+                        .build(),
+                    basic("root"),
+                ).toList()
+            }
+            assertThat(rest.map { it.entryId }).isEqualTo(all.drop(4).map { it.entryId })
+            assertThat(counting.rowsRead.get()).isEqualTo(7)
+        }
+    }
+
+    @Test
+    fun aPositionWithoutAnEndTimeIsInvalidArgument() {
+        val req = streamOf(tenant).toBuilder().setAfter(StreamPosition.newBuilder().setEntryId("x")).build()
+        assertCode(
+            statusOf { runBlocking { stub.streamUsageRecords(req, basic("root")).toList() } },
+            Status.Code.INVALID_ARGUMENT,
+        )
+    }
+
+    /**
+     * A stream with no client deadline ends at the server's own stream cap, DEADLINE_EXCEEDED, and the rows of every
+     * page read before the cap reach the client ahead of the status.
+     * The page source never runs out, so only the cap can end the call.
+     *
+     * Mutation that turns this red: drop the stream cap, so the call runs until the test's own timeout.
+     */
+    @Test
+    @Timeout(30)
+    fun aStreamWithNoDeadlineEndsAtTheServersCapAfterTheRowsSent() {
+        val slow = SlowPages(pageSize = 3, perPage = Duration.ofMillis(300))
+        val cap = Duration.ofMillis(1000)
+        val service = UsageGrpcService(slow, access, calls, cap, pageSize = 3)
+        InProcessGrpc(GrpcServices(listOf(service), grpc.auth)).use { s ->
+            val got = ArrayList<io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord>()
+            val started = System.nanoTime()
+            val status = statusOf {
+                runBlocking {
+                    UsageServiceCoroutineStub(s.channel).streamUsageRecords(streamOf(tenant), basic("root"))
+                        .collect { got += it }
+                }
+            }
+            val elapsed = Duration.ofNanos(System.nanoTime() - started)
+            assertCode(status, Status.Code.DEADLINE_EXCEEDED)
+            assertThat(status.description).contains("stream limit")
+            // Each page takes 300 ms against a 1000 ms cap, so at least two whole pages were read and sent.
+            assertThat(got.size).isGreaterThanOrEqualTo(6)
+            // Every row sent is from a whole page, in the order served; the page that crossed the cap, if one did, was
+            // read but not sent.
+            assertThat(got.size % 3).isZero()
+            assertThat(got.map { it.entryId }).isEqualTo((0 until got.size).map { "slow-%05d".format(it) })
+            assertThat(slow.pages.get() * 3 - got.size).isIn(0, 3)
+            assertThat(elapsed).isLessThan(cap.plus(DomainCalls.GRACE).plusSeconds(2))
+        }
+    }
+
+    @Test
+    fun aStreamCapShorterThanThePageCapIsRefusedAtStartup() {
+        assertThatThrownBy { GrpcProperties(maxCallDuration = Duration.ofSeconds(10), maxStreamDuration = Duration.ofSeconds(5)) }
+            .hasMessageContaining("max-stream-duration")
+    }
+
+    /**
+     * The billing account reads totals and rows of every tenant over gRPC, as its role is for.
+     * PermissionTest holds what the same account is refused.
+     */
+    @Test
+    fun theUsageReaderReadsEveryTenantsUsage() {
+        append(3, priced = true)
+        for (t in listOf(tenant, "team-b")) {
+            val totals = runBlocking { stub.getTenantUsage(getTenantUsageRequest { tenantId = t }, basic("billing")) }
+            assertThat(totals.tenantId).isEqualTo(t)
+        }
+        val rows = runBlocking { stub.streamUsageRecords(streamOf(tenant), basic("billing")).toList() }
+        assertThat(rows).hasSize(3)
+    }
+
+    /**
+     * Totals carry the completeness mark: unset while a configured source has never caught up, then the earliest
+     * source's mark.
+     *
+     * Mutation that turns this red: answer the latest mark rather than the earliest.
+     */
+    @Test
+    fun totalsCarryTheEarliestCaughtUpMarkOfTheConfiguredSources() {
+        val a = "mk-a-" + UUID.randomUUID()
+        val b = "mk-b-" + UUID.randomUUID()
+        val service = UsageGrpcService(usageOver(listOf(a, b)), access, calls, Duration.ofMinutes(5))
+        InProcessGrpc(GrpcServices(listOf(service), grpc.auth)).use { s ->
+            val client = UsageServiceCoroutineStub(s.channel)
+            fun mark() = runBlocking { client.getTenantUsage(getTenantUsageRequest { tenantId = tenant }, basic("root")) }
+
+            assertThat(mark().hasIngestedThrough()).isFalse()
+            for (src in listOf(a, b)) {
+                jdbc.sql("INSERT INTO ingest_cursors (source, ledger_id, last_seq) VALUES (?, 'L', 0)").param(src).update()
+            }
+            marks.markCaughtUp(a, T0.plusHours(3))
+            assertThat(mark().hasIngestedThrough()).isFalse()
+            marks.markCaughtUp(b, T0.plusHours(2))
+            assertThat(mark().ingestedThrough.toOffsetDateTime("test")).isEqualTo(T0.plusHours(2))
+        }
+        // The suite's own context configures no source, so it never claims completeness.
+        assertThat(runBlocking { stub.getTenantUsage(getTenantUsageRequest { tenantId = tenant }, basic("root")) }.hasIngestedThrough())
+            .isFalse()
+    }
+
+    private fun usageOver(sources: List<String>): TenantUsageQuery {
+        val p = ControlApiProperties(
+            listOf(),
+            ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
+            ControlApiProperties.Usage(sources.map { ControlApiProperties.Source(it, "http://unused.invalid", "/unused") }, Duration.ofHours(1), 100),
+        )
+        return UsageService(tenants, ledger, puller, gatewayClient, p, reader, marks)
+    }
+
+    private fun streamOf(t: String) = streamUsageRecordsRequest {
+        tenantId = t
+        window = window {
+            from = T0.minusHours(1).toTimestamp()
+            to = T0.plusHours(1).toTimestamp()
         }
     }
 
@@ -249,6 +413,31 @@ class UsageGrpcTest : PostgresTest() {
     fun aUsageCallWithoutCredentialsIsUnauthenticated() {
         val req = getTenantUsageRequest { tenantId = tenant }
         assertCode(statusOf { runBlocking { stub.getTenantUsage(req) } }, Status.Code.UNAUTHENTICATED)
+    }
+
+    /** Counts the rows the ledger hands the stream, which is the server's reading work. */
+    class CountingUsage(private val inner: TenantUsageQuery) : TenantUsageQuery by inner {
+        val rowsRead = AtomicInteger()
+
+        override fun records(tenant: String, window: UsageWindow, after: UsagePosition?, limit: Int): List<LedgerRow> =
+            inner.records(tenant, window, after, limit).also { rowsRead.addAndGet(it.size) }
+    }
+
+    /** A page source that never runs out and takes a fixed time per page, like a slow ledger with no end in sight. */
+    class SlowPages(private val pageSize: Int, private val perPage: Duration) : TenantUsageQuery {
+        val pages = AtomicInteger()
+
+        override fun usage(tenant: String, from: OffsetDateTime?, to: OffsetDateTime?) = error("not used")
+
+        override fun markedUsage(tenant: String, from: OffsetDateTime?, to: OffsetDateTime?) = error("not used")
+
+        override fun records(tenant: String, window: UsageWindow, after: UsagePosition?, limit: Int): List<LedgerRow> {
+            Thread.sleep(perPage.toMillis())
+            val first = pages.getAndIncrement() * pageSize
+            return (first until first + pageSize).map {
+                LedgerRow("slow-%05d".format(it), "s", "r", "m", 200, "completed", 1, 1, null, T0, T0.plusSeconds(it.toLong()))
+            }
+        }
     }
 
     companion object {

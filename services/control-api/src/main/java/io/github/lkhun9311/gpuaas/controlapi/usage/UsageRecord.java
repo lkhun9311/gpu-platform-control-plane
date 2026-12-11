@@ -19,4 +19,10 @@ public record UsageRecord(
         long outputTokens,
         BigDecimal costUsd,
         OffsetDateTime startedAt,
-        OffsetDateTime endedAt) {}
+        OffsetDateTime endedAt) {
+
+    /** Where this row sits in the read order, so the next page, or a later resumed read, starts after it. */
+    public UsagePosition position() {
+        return new UsagePosition(endedAt, entryId);
+    }
+}

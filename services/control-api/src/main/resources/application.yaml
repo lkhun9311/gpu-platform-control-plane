@@ -63,4 +63,6 @@ control-api:
   grpc:
     enabled: ${CONTROL_API_GRPC_ENABLED:true}
     port: ${CONTROL_API_GRPC_PORT:9090}
+    # Both bounds are settings, not measurements: one unary call or one stream page, and one whole stream.
     max-call-duration: ${CONTROL_API_GRPC_MAX_CALL_DURATION:10s}
+    max-stream-duration: ${CONTROL_API_GRPC_MAX_STREAM_DURATION:5m}

@@ -40,6 +40,8 @@ service UsageService {
   rpc GetTenantUsage(GetTenantUsageRequest) returns (TenantUsage);
 
   // One tenant's rows that ended in [from, to), ordered by end time then entry id.
+  // The whole stream is capped by a server setting as well as by the caller's deadline; at the cap it ends
+  // DEADLINE_EXCEEDED after the rows already sent, and the caller resumes with `after`.
   rpc StreamUsageRecords(StreamUsageRecordsRequest) returns (stream UsageRecord);
 }
 
@@ -65,11 +67,32 @@ message TenantUsage {
   // A decimal string, because the ledger stores NUMERIC(20, 12) and a double would round it.
   // Unset when no row in the window carries a price.
   optional string cost_usd = 7;
+  // Every row that ended before this time is in the ledger, as far as the control API's copy of the gateways can say:
+  // the earliest time at which each configured gateway ledger was last read to its end.
+  // Unset when no gateway is configured or one has never been read to its end; a copy that stops succeeding stops
+  // moving it.
+  // A total over a window ending after it may still grow, so a caller that must not undercount waits until it passes
+  // the window's end.
+  // Rows a gateway had not yet written to its own ledger when it was read are not covered.
+  google.protobuf.Timestamp ingested_through = 8;
 }
 
 message StreamUsageRecordsRequest {
   string tenant_id = 1;
   Window window = 2;
+  // Unset starts at the window's start.
+  // Set, only rows after this position in the stream's own order are sent, so a reader that kept the last row it
+  // committed resumes without reading the window again.
+  // The comparison is the server's, so the caller never has to reproduce Postgres's ordering of entry ids.
+  StreamPosition after = 3;
+}
+
+// A place in StreamUsageRecords' (ended_at, entry_id) order: the ended_at and entry_id of the last row read.
+message StreamPosition {
+  // Required when the position is set.
+  google.protobuf.Timestamp ended_at = 1;
+  // An empty id sorts before every id, so it positions before every row that ended at ended_at.
+  string entry_id = 2;
 }
 
 message UsageRecord {

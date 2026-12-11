@@ -8,7 +8,9 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -37,6 +39,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired UsageLedger ledger;
     @Autowired GatewayUsageClient client;
     @Autowired JdbcClient jdbc;
+    @Autowired IngestMarks marks;
     @TempDir Path tmp;
 
     /**
@@ -260,11 +263,57 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * The caught-up mark moves only when a pass reads the ledger to its end, to the time taken before that last page;
+     * a pass that fails leaves it, and a later pass with an earlier clock cannot move it back.
+     *
+     * <p>Mutation that turns this red: mark the source caught up after every appended page, full or not.
+     */
+    @Test
+    void theCaughtUpMarkMovesOnlyWhenAPassReachesTheLedgersEnd() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "mark-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 250; i++) {
+                gw.add("mark-t", 1, 2, T0.plusSeconds(i));
+            }
+            assertThat(marks.ingestedThrough(one)).isEmpty();
+
+            puller(gw, name, 100, t1).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(t1);
+
+            // Two full pages are copied and the third request fails, so the pass never sees the ledger's end.
+            for (int i = 0; i < 300; i++) {
+                gw.add("mark-t", 1, 2, T0.plusSeconds(1000 + i));
+            }
+            gw.failAfterPages = gw.pageRequests.get() + 2;
+            assertThatThrownBy(() -> puller(gw, name, 100, t1.plusHours(1)).pull(src))
+                    .isInstanceOf(RuntimeException.class);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(450);
+            assertThat(marks.ingestedThrough(one)).contains(t1);
+
+            gw.failAfterPages = -1;
+            puller(gw, name, 100, t1.plusHours(2)).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(t1.plusHours(2));
+            puller(gw, name, 100, t1).pull(src);
+            assertThat(marks.ingestedThrough(one)).contains(t1.plusHours(2));
+
+            // One source that never caught up makes the whole answer unknown, not the other source's mark.
+            assertThat(marks.ingestedThrough(List.of(name, "never-" + UUID.randomUUID()))).isEmpty();
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
+        return puller(gw, name, pageSize, T0);
+    }
+
+    private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now) {
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
                 new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, client, ledger);
+        return new UsagePuller(props, client, ledger, marks, Clock.fixed(now.toInstant(), ZoneOffset.UTC));
     }
 
     static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {

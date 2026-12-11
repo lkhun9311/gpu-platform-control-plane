@@ -2,6 +2,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.PullUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.ReconcileUsageUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery;
@@ -27,10 +28,12 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     private final GatewayUsageClient gateway;
     private final ControlApiProperties props;
     private final UsageRecordReader reader;
+    private final IngestMarks marks;
 
     public UsageService(TenantService tenants, UsageLedger ledger, UsagePuller puller, GatewayUsageClient gateway,
-            ControlApiProperties props, UsageRecordReader reader) {
+            ControlApiProperties props, UsageRecordReader reader, IngestMarks marks) {
         this.reader = reader;
+        this.marks = marks;
         this.tenants = tenants;
         this.ledger = ledger;
         this.puller = puller;
@@ -46,7 +49,16 @@ public class UsageService implements TenantUsageQuery, ReconcileUsageUseCase, Pu
     }
 
     @Override
-    public List<UsageRecord> records(String tenant, UsageWindow window, UsageRecord after, int limit) {
+    public MarkedUsage markedUsage(String tenant, OffsetDateTime from, OffsetDateTime to) {
+        tenants.require(tenant);
+        // Every configured source, not only those that served this tenant before: any of them may hold its next row.
+        OffsetDateTime mark = marks.ingestedThrough(
+                props.usage().sources().stream().map(ControlApiProperties.Source::name).toList()).orElse(null);
+        return new MarkedUsage(usage(tenant, from, to), mark);
+    }
+
+    @Override
+    public List<UsageRecord> records(String tenant, UsageWindow window, UsagePosition after, int limit) {
         tenants.require(tenant);
         return reader.records(tenant, window.from(), window.to(), after, limit);
     }

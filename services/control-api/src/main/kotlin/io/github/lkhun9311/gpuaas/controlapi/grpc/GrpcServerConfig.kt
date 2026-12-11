@@ -52,12 +52,13 @@ class GrpcServerConfig {
         users: UserDetailsService,
         encoder: PasswordEncoder,
         calls: DomainCalls,
+        props: GrpcProperties,
     ): GrpcServices {
         // Not a bean, because an AuthenticationProvider bean would change how Spring Security builds the REST port's
         // authentication manager.
         val provider = DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) }
         return GrpcServices(
-            listOf(KeyGrpcService(resolving, calls), UsageGrpcService(usage, access, calls)),
+            listOf(KeyGrpcService(resolving, calls), UsageGrpcService(usage, access, calls, props.maxStreamDuration)),
             BasicAuthInterceptor(provider),
         )
     }
@@ -86,7 +87,10 @@ class GrpcServerLifecycle(private val services: GrpcServices, private val props:
         log.info("gRPC listening on port {}", s.port)
     }
 
-    /** Lets calls in flight finish for as long as a unary call may take, then cuts what is left. */
+    /**
+     * Lets calls in flight finish for as long as a unary call may take, then cuts what is left.
+     * A stream may run longer than that, so shutdown can end one early; its reader resumes from the last row it kept.
+     */
     override fun stop() {
         val s = server ?: return
         s.shutdown()

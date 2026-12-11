@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.usage.port;
 
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePosition;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageRecord;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -16,7 +17,7 @@ public interface UsageRecordReader {
      * The page starts after the given row, a keyset cursor, so a reader paging while rows are appended neither skips
      * nor repeats one that was already there.
      *
-     * @param after the last row of the previous page, or null for the first page
+     * @param after the position of the last row already read, or null to start at the window's start
      */
-    List<UsageRecord> records(String tenant, OffsetDateTime from, OffsetDateTime to, UsageRecord after, int limit);
+    List<UsageRecord> records(String tenant, OffsetDateTime from, OffsetDateTime to, UsagePosition after, int limit);
 }
