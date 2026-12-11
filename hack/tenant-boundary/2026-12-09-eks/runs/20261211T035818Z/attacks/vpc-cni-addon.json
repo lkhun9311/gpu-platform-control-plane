@@ -1,0 +1,23 @@
+{
+    "addon": {
+        "addonName": "vpc-cni",
+        "clusterName": "gpu-platform",
+        "status": "ACTIVE",
+        "addonVersion": "v1.22.4-eksbuild.3",
+        "health": {
+            "issues": []
+        },
+        "addonArn": "arn:aws:eks:ap-northeast-2:<account>:addon/gpu-platform/vpc-cni/20d131a5-e7c6-644e-237f-1ec63f4486db",
+        "createdAt": "2026-12-11T13:10:42.665000+09:00",
+        "modifiedAt": "2026-12-11T13:35:31.463000+09:00",
+        "tags": {
+            "owner": "lkhun9311",
+            "project": "gpu-platform-control-plane",
+            "ttl": "ephemeral"
+        },
+        "configurationValues": "{\"enableNetworkPolicy\":\"true\",\"env\":{\"NETWORK_POLICY_ENFORCING_MODE\":\"strict\"}}",
+        "namespaceConfig": {
+            "namespace": "kube-system"
+        }
+    }
+}

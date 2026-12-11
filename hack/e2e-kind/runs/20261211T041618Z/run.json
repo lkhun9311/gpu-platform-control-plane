@@ -1,0 +1,17 @@
+{
+  "target": "context",
+  "cluster": "gpu-platform",
+  "commit": "f687769b91ab47f1f573e6396e9effd5caa9427a",
+  "tenant": "e2e",
+  "fastModel": "qwen2.5-3b-instruct",
+  "slowModel": "stub-slow",
+  "fastStub": "stub://profile?tokens=64&ttft-ms=20&itl-ms=10&usage=request",
+  "slowStub": "stub://profile?tokens=600&ttft-ms=20&itl-ms=20&usage=request",
+  "serveCount": 60,
+  "serveConcurrency": 4,
+  "revokeProbes": 20,
+  "propagationRounds": 100,
+  "killAfterEvents": 20,
+  "killOutcome": "cut_short",
+  "mainKeyHashLabel": "8abfd783"
+}

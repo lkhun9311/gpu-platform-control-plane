@@ -1,0 +1,85 @@
+# Produced after the session from gateway-records.json, which kept no ledger id: the records were wrapped in one export page with ledgerId "unrecorded" and maxSeq 165.
+# Command: platformctl usage invoice -export page.json -tenant e2e -from 2026-12-11T04:00:00Z -to 2026-12-11T05:00:00Z (platformctl at 10be654d).
+# The engines were CPU stubs; the qwen2.5-3b-instruct line is priced by model name from the A10G cost basis, so its cost is not a GPU cost of this run.
+{
+  "notice": "covers only the records in the ledgers read: records the gateway could not write (gpuaas_gateway_usage_records_lost_total), records retention pruned and ledgers not given are absent; cost is the price in force when each request was recorded, and only priced engine records carry it",
+  "tenant": "e2e",
+  "from": "2026-12-11T04:00:00Z",
+  "to": "2026-12-11T05:00:00Z",
+  "ledgers": [
+    "unrecorded"
+  ],
+  "lines": [
+    {
+      "model": "no-such-model",
+      "accuracy": "unknown",
+      "priceSource": "",
+      "requests": 3,
+      "completed": 0,
+      "cutShort": 0,
+      "incomplete": 0,
+      "refused": 3,
+      "failed": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "contentEvents": 0,
+      "costUSD": null
+    },
+    {
+      "model": "qwen2.5-3b-instruct",
+      "accuracy": "engine_final",
+      "priceSource": "Cost basis, not a list price. experiments/a10g-capacity/cost/report.json (#733), step pilot/rung-05 (8 req/s, the highest load step that held the 2,000ms TTFT target in both S2 and S3): g5.xlarge Spot in ap-northeast-2d at $0.5895/h read before launch on 2026-11-23, over the 50s measured window, divided by the 49,280 output tokens of completed requests. That method charges the whole instance-hour to output tokens, so input tokens are priced at 0 because their cost is already inside the output figure, not because they are free.",
+      "requests": 60,
+      "completed": 60,
+      "cutShort": 0,
+      "incomplete": 0,
+      "refused": 0,
+      "failed": 0,
+      "inputTokens": 540,
+      "outputTokens": 3840,
+      "contentEvents": 0,
+      "costUSD": "0.000637800"
+    },
+    {
+      "model": "stub-slow",
+      "accuracy": "engine_final",
+      "priceSource": "",
+      "requests": 1,
+      "completed": 1,
+      "cutShort": 0,
+      "incomplete": 0,
+      "refused": 0,
+      "failed": 0,
+      "inputTokens": 9,
+      "outputTokens": 600,
+      "contentEvents": 0,
+      "costUSD": null
+    },
+    {
+      "model": "stub-slow",
+      "accuracy": "estimated",
+      "priceSource": "",
+      "requests": 1,
+      "completed": 0,
+      "cutShort": 1,
+      "incomplete": 0,
+      "refused": 0,
+      "failed": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "contentEvents": 41,
+      "costUSD": null
+    }
+  ],
+  "totals": {
+    "requests": 65,
+    "inputTokens": 549,
+    "outputTokens": 4440,
+    "pricedRequests": 60,
+    "pricedCostUSD": "0.000637800",
+    "partialPricedRequests": 0,
+    "unpricedEngineRequests": 1,
+    "estimatedRequests": 1,
+    "unknownRequests": 3
+  }
+}
