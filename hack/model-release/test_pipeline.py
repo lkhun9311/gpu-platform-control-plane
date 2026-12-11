@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -533,6 +534,29 @@ class GuardAttribution(unittest.TestCase):
         self.assertEqual(promote("20261211T160515Z")["attribution"], "exact")
 
 
+def live_idf(ref):
+    """The live stable InferenceDeployment as the cluster returns it, rendered from ref."""
+    return {"metadata": {"annotations": {render.ANN + "revision": ref["revision"],
+                                         render.ANN + "manifest-sha256": ref["manifestSha256"]}},
+            "spec": {"model": {"name": ref["name"], "storageUri": ref["storageUri"]}}}
+
+
+class Baseline(unittest.TestCase):
+    def test_the_expected_stable_matches(self):
+        r2 = modelref.load(os.path.join(REFS, "r2.json"))
+        self.assertTrue(release.baseline_facts(r2, live_idf(r2))["matches"])
+
+    def test_a_stable_left_at_r1_by_a_failed_promotion_does_not(self):
+        r1, r2 = (modelref.load(os.path.join(REFS, f"r{i}.json")) for i in (1, 2))
+        f = release.baseline_facts(r2, live_idf(r1))
+        self.assertFalse(f["matches"])
+        self.assertEqual(f["live"]["revision"], "r1")
+
+    def test_a_missing_stable_does_not(self):
+        r2 = modelref.load(os.path.join(REFS, "r2.json"))
+        self.assertFalse(release.baseline_facts(r2, None)["matches"])
+
+
 class GuardGap(unittest.TestCase):
     """maxStableGapMs catches a stable backend that goes quiet inside an action whose edges are both covered."""
     S = "serving/stub-chat"
@@ -752,6 +776,129 @@ class FrozenReferences(ReleaseHarness):
             canary = json.load(f)["inputs"]["refs"]["canary"]
         self.assertEqual(canary["path"], "config/model-release/models/stub-chat/r2.json")
         self.assertEqual(canary["sha256"], release.sha256_path(snap))
+
+
+HARNESS = r"""
+set -uo pipefail
+D=$1
+LOG=$D/log OUT=$D/out WORK=$D/work CALLS=$D/calls
+BASE=stub-chat SERVING_NS=serving TENANT=tenant-a KEY=k STUB_IMG=i URL=u GW=g METRICS_URL=m REQUESTS=1 CONCURRENCY=1
+STABLE_BACKEND=serving/stub-chat CANARY_BACKEND=serving/stub-chat-canary ARTIFACTS=$D/art
+STABLE_MANIFEST=config/model-release/serving/stable.yaml
+mkdir -p "$WORK/serving" "$OUT" && : >"$WORK/serving/stable.yaml"
+log() { echo "$*" >>"$LOG"; }
+run() { "$@" >>"$LOG" 2>&1; }
+k() {
+  echo "k $*" >>"$CALLS"
+  case "$*" in *"get inferencedeployment $BASE -o json"*) cat "$D/live.json" ;; esac
+  return 0
+}
+apply_infd() { echo "apply $1" >>"$CALLS"; echo 1; }
+await_ready() { echo '{}' >"$4"; }
+await_gone() { :; }
+await_pods_gone() { :; }
+identity() { echo '{"generation":1}'; }
+start_guard() { :; }
+stop_guard() { echo '{}' >"$1/guard.json"; GUARD_EXIT=0; }
+diagnose() { :; }
+workload_json() { echo null >"$2-deployment.json"; echo '{"items":[]}' >"$2-pods.json"; }
+sleep() { :; }
+out_of() { while [ $# -gt 0 ]; do [ "$1" = --out ] && { echo "$2"; return; }; shift; done; }
+fakerel() {
+  local sub=$1
+  shift
+  echo "rel $sub" >>"$CALLS"
+  case $sub in
+    baseline-check) python3 -I "$SRC/release.py" baseline-check "$@" ;;
+    render) echo "kind: InferenceDeployment" >"$(out_of "$@")" ;;
+    load) [ -z "${FAIL_LOAD:-}" ] ;;
+    decide) [ -z "${FAIL_DECIDE:-}" ] && echo "{\"verdict\": \"$VERDICT\", \"reasons\": []}" >"$(out_of "$@")" ;;
+    action) [ -z "${FAIL_ACTION:-}" ] && echo "{\"action\": \"$ACTION\", \"reason\": \"r\"}" ;;
+    rollout-check) echo '{}' ;;
+    *) return 0 ;;
+  esac
+}
+REL=(fakerel)
+"""
+
+
+class ReleaseOneBehaviour(unittest.TestCase):
+    """release_one from rehearse-kind.sh, run with every cluster call stubbed, for the paths a review found open."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(HERE, "rehearse-kind.sh")) as f:
+            text = f.read()
+
+        def fn(name):
+            start = text.index(name + "() {")
+            return text[start:text.index("\n}\n", start) + 3]
+        cls.functions = fn("expected_action") + fn("release_one")
+
+    def run_one(self, sref="r1", live="r1", expect="promote", **env):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        ref = modelref.load(os.path.join(REFS, f"{live}.json"))
+        release.write_json(os.path.join(d, "live.json"), live_idf(ref))
+        script = os.path.join(d, "h.sh")
+        with open(script, "w") as f:
+            f.write(HARNESS + self.functions + 'release_one promote "$SREF" "$CREF" "$EXPECT" s c\n'
+                    'echo "$SCENARIO_RESULT" >"$D/result"\n')
+        e = dict(os.environ, SRC=HERE, SREF=os.path.join(REFS, f"{sref}.json"), CREF=os.path.join(REFS, "r2.json"),
+                 EXPECT=expect, VERDICT=env.pop("VERDICT", "promote"), ACTION=env.pop("ACTION", "promote"), **env)
+        subprocess.run(["bash", script, d], env=e, check=True, capture_output=True, timeout=60)
+        with open(os.path.join(d, "result")) as f:
+            result = f.read().strip()
+        with open(os.path.join(d, "calls")) as f:
+            calls = f.read()
+        with open(os.path.join(d, "out", "promote", "record.json")) as f:
+            record = json.load(f)
+        return result, calls, record
+
+    def deleted_canary(self, calls):
+        return "delete inferencedeployment stub-chat-canary" in calls
+
+    def test_a_promotion_that_runs_passes(self):
+        result, calls, _ = self.run_one()
+        self.assertEqual(result, "pass", calls)
+        self.assertIn("gitops/stable.yaml", calls)
+
+    def test_a_failed_load_removes_the_canary_and_fails(self):
+        result, calls, record = self.run_one(FAIL_LOAD="1")
+        self.assertEqual(result, "fail")
+        self.assertTrue(self.deleted_canary(calls), calls)
+        self.assertEqual([r["code"] for r in record["reasons"]], ["load-failed"])
+
+    def test_a_failed_decide_removes_the_canary_and_fails(self):
+        result, calls, record = self.run_one(FAIL_DECIDE="1")
+        self.assertEqual(result, "fail")
+        self.assertTrue(self.deleted_canary(calls), calls)
+        self.assertEqual([r["code"] for r in record["reasons"]], ["decide-failed"])
+
+    def test_a_failed_action_fails_even_with_a_promote_verdict(self):
+        result, calls, _ = self.run_one(FAIL_ACTION="1")
+        self.assertEqual(result, "fail")
+        self.assertNotIn("gitops/stable.yaml", calls)
+        self.assertTrue(self.deleted_canary(calls), calls)
+
+    def test_a_failed_action_fails_where_its_fallback_matches_the_expected_action(self):
+        # A rollback falls back to remove-canary, which is what it expects, so only the failure itself can fail it.
+        result, calls, _ = self.run_one(expect="rollback", VERDICT="rollback", ACTION="remove-canary", FAIL_ACTION="1")
+        self.assertEqual(result, "fail")
+        self.assertTrue(self.deleted_canary(calls), calls)
+
+    def test_an_action_other_than_the_expected_one_fails(self):
+        result, _, _ = self.run_one(ACTION="remove-canary")
+        self.assertEqual(result, "fail")
+
+    def test_a_stable_that_is_not_the_expected_baseline_is_not_judged(self):
+        # The rollback scenario expects r2 serving; a failed promotion leaves r1.
+        result, calls, record = self.run_one(sref="r2", live="r1", expect="rollback")
+        self.assertEqual(result, "fail")
+        self.assertNotIn("canary.yaml", calls.replace("render", ""))
+        self.assertNotIn("rel decide", calls)
+        self.assertEqual([r["code"] for r in record["reasons"]], ["baseline-differs"])
+        self.assertEqual(record["baseline"]["live"]["revision"], "r1")
 
 
 class RehearsalWiring(unittest.TestCase):

@@ -430,9 +430,14 @@ diagnose() {
 # release_one runs one candidate against the stable now in the cluster; it writes the scenario's release record
 # and sets SCENARIO_RESULT to pass or fail.
 # It runs in this shell, not a subshell, so the teardown trap still knows the guard it may have started.
+# expected_action is the action a scenario's expected verdict calls for.
+expected_action() {
+  if [ "$1" = promote ]; then echo promote; else echo remove-canary; fi
+}
+
 release_one() {
   local name=$1 sref=$2 cref=$3 expect=$4 ssrc=$5 csrc=$6 dir verdict gen ok=true before after_id action reason
-  local started ended decision
+  local started ended decision baseline_ok=true
   dir=$OUT/$name
   SCENARIO_RESULT=fail
   rm -rf "$dir"
@@ -441,12 +446,26 @@ release_one() {
   log "== release $name: $(jq -r '.name + "@" + .revision' "$cref") over $(jq -r '.name + "@" + .revision' "$sref"), expect $expect"
   before=$(identity) || before=
   echo "$before" >"$dir/stable-before.json"
+  # The scenario's stable reference must be what serves now, or a failed earlier transition would leave this one
+  # judging a canary against a stable its record does not name.
+  k -n "$SERVING_NS" get inferencedeployment "$BASE" -o json >"$dir/stable-live.json" 2>>"$LOG" \
+    || echo null >"$dir/stable-live.json"
+  "${REL[@]}" baseline-check --ref "$sref" --live "$dir/stable-live.json" >"$dir/baseline.json" 2>>"$LOG" \
+    || baseline_ok=false
+  [ -s "$dir/baseline.json" ] || echo null >"$dir/baseline.json"
 
   GUARD_EXIT=
   echo null >"$dir/rollout.json"
   "${REL[@]}" render --ref "$cref" --ref-source "$csrc" --role canary --base "$BASE" --namespace "$SERVING_NS" \
     --image "$STUB_IMG" --out "$dir/canary.yaml" 2>>"$LOG" || { log "  render canary failed"; return; }
-  if ! gen=$(apply_infd "$dir/canary.yaml") || ! await_ready "$BASE-canary" "$gen" "$(jq -r .storageUri "$cref")" "$dir/canary-wait.json"; then
+  if [ "$baseline_ok" != true ]; then
+    # Nothing is deployed against a baseline that is not the expected one; the record names what does serve.
+    log "  the live stable is not $(jq -r '.name + "@" + .revision' "$sref"): $(jq -c '.live // null' "$dir/baseline.json")"
+    ok=false
+    jq -n --slurpfile b "$dir/baseline.json" '{schema: "model-release-record/v1", verdict: "refused",
+      reasons: [{code: "baseline-differs", detail: "the live stable is not the scenario'"'"'s stable reference"}],
+      baseline: $b[0]}' >"$dir/record.json"
+  elif ! gen=$(apply_infd "$dir/canary.yaml") || ! await_ready "$BASE-canary" "$gen" "$(jq -r .storageUri "$cref")" "$dir/canary-wait.json"; then
     # A canary that never served was not judged, so the record says refused and the canary is removed.
     log "  canary never became Ready"
     jq -n --slurpfile w "$dir/canary-wait.json" '{schema: "model-release-record/v1", verdict: "refused",
@@ -460,20 +479,36 @@ release_one() {
   else
     # The scrapes bracket the window, and a failed scrape leaves its file absent, which the gate refuses.
     run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/metrics-before.json"
-    run "${REL[@]}" load --url "$URL" --diag-base "$GW" --key "$KEY" --model "$BASE" --run-id "$name" \
-      --requests "$REQUESTS" --concurrency "$CONCURRENCY" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
-      || { log "  load failed"; return; }
-    run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/metrics-after.json"
-    run "${REL[@]}" decide --rows "$dir/rows.jsonl" --window "$dir/window.json" \
-      --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" --stable-ref "$sref" --canary-ref "$cref" \
-      --stable-ref-source "$ssrc" --canary-ref-source "$csrc" --artifacts-root "$ARTIFACTS" --stable-backend "$STABLE_BACKEND" --canary-backend "$CANARY_BACKEND" --tenant "$TENANT" --out "$dir/record.json" \
-      || { log "  decide failed"; return; }
-    # The record must recompute from the files it names before anything acts on it; recheck.txt says how it did.
-    "${REL[@]}" recheck --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
-      --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" >"$dir/recheck.txt" 2>&1 || ok=false
-    # The action is release.py's, which promotes only a promote record that rechecks; the verdict alone never does.
-    decision=$("${REL[@]}" action --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
-      --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" 2>>"$LOG") || decision=
+    # A failed load or decide still falls through to the canary's removal, so no unjudged canary keeps serving.
+    if ! run "${REL[@]}" load --url "$URL" --diag-base "$GW" --key "$KEY" --model "$BASE" --run-id "$name" \
+        --requests "$REQUESTS" --concurrency "$CONCURRENCY" --rows "$dir/rows.jsonl" --window "$dir/window.json"; then
+      log "  load failed"
+      ok=false
+      jq -n '{schema: "model-release-record/v1", verdict: "refused",
+        reasons: [{code: "load-failed", detail: "the load step failed, so there is no window to judge"}]}' >"$dir/record.json"
+    else
+      run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/metrics-after.json"
+      if ! run "${REL[@]}" decide --rows "$dir/rows.jsonl" --window "$dir/window.json" \
+          --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" --stable-ref "$sref" --canary-ref "$cref" \
+          --stable-ref-source "$ssrc" --canary-ref-source "$csrc" --artifacts-root "$ARTIFACTS" --stable-backend "$STABLE_BACKEND" --canary-backend "$CANARY_BACKEND" --tenant "$TENANT" --out "$dir/record.json"; then
+        log "  decide failed"
+        ok=false
+        jq -n '{schema: "model-release-record/v1", verdict: "refused",
+          reasons: [{code: "decide-failed", detail: "decide wrote no record"}]}' >"$dir/record.json"
+      else
+        # The record must recompute from the files it names before anything acts on it; recheck.txt says how it did.
+        "${REL[@]}" recheck --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
+          --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" >"$dir/recheck.txt" 2>&1 || ok=false
+        # The action is release.py's, which promotes only a promote record that rechecks; the verdict alone never does.
+        # A failed action still removes the canary below, but it is a failed scenario, not a quiet remove-canary.
+        if ! decision=$("${REL[@]}" action --record "$dir/record.json" --rows "$dir/rows.jsonl" --window "$dir/window.json" \
+            --before "$dir/metrics-before.json" --after "$dir/metrics-after.json" 2>>"$LOG"); then
+          log "  action failed"
+          ok=false
+          decision=
+        fi
+      fi
+    fi
   fi
   verdict=$(jq -r .verdict "$dir/record.json")
   action=$(jq -r '.action // empty' <<<"${decision:-null}" 2>/dev/null)
@@ -532,13 +567,16 @@ release_one() {
     if [ -n "$before" ] && [ "$before" = "$after_id" ]; then untouched=true; else untouched=false; ok=false; fi
   fi
   [ "$verdict" = "$expect" ] || ok=false
+  # The action that ran must be the one the expected verdict calls for, not only the verdict.
+  [ "$action" = "$(expected_action "$expect")" ] || { log "  action $action, expected $(expected_action "$expect")"; ok=false; }
   [ "$(k -n "$SERVING_NS" get inferencedeployment "$BASE-canary" -o name 2>/dev/null)" = "" ] || ok=false
   [ -s "$dir/guard.json" ] || echo null >"$dir/guard.json"
   jq --arg action "$action" --arg reason "$reason" --argjson untouched "$untouched" --arg expect "$expect" \
      --argjson ok "$ok" --slurpfile guard "$dir/guard.json" --slurpfile rollout "$dir/rollout.json" \
      --arg recheck "$(tail -1 "$dir/recheck.txt" 2>/dev/null)" --arg guardExit "${GUARD_EXIT:-}" \
-     --arg ssrc "$ssrc" --arg csrc "$csrc" \
+     --arg ssrc "$ssrc" --arg csrc "$csrc" --slurpfile baseline "$dir/baseline.json" \
      '. + {driver: {action: $action, actionReason: $reason, expected: $expect, stableUntouched: $untouched,
+                    baseline: ($baseline[0] // null),
                     guard: ($guard[0] // null), guardExit: $guardExit, rollout: ($rollout[0] // null),
                     recheck: $recheck, refSources: {stable: $ssrc, candidate: $csrc}, passed: $ok}}' \
      "$dir/record.json" >"$dir/release-record.json" \

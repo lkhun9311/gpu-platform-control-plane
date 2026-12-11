@@ -13,6 +13,7 @@
     release.py settle --url CHAT_URL --key KEY --model M --run-id ID --backends NS/A,NS/B [--max-s S]
     release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T
                            --metrics-before F --metrics-after F --tenant T --model M [--max-stable-gap-ms MS]
+    release.py baseline-check --ref REF --live IDF_JSON
     release.py action --record RECORD --rows F --window F --before F --after F
     release.py rollout-check --dep-before F --dep-after F --pods-before F --pods-after F --model M --uri URI
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
@@ -24,7 +25,7 @@ decide exits 0 whenever it wrote a record, whatever the verdict; the verdict is 
 rather than an exit code that a crash could also produce.
 action prints promote only for a promote record that rechecks, and remove-canary for everything else.
 Exit 2 is a usage or input error; exit 1 is a check that failed (verify-ref, snapshot-artifacts, settle, guard,
-guard-check, recheck, rollout-check).
+guard-check, recheck, rollout-check, baseline-check).
 decide exits 2 without a record when a reference no longer matches its files under --artifacts-root.
 """
 
@@ -294,6 +295,26 @@ def cmd_guard_check(a):
                  and s["attribution"] == "exact") else 1
 
 
+def baseline_facts(ref, live):
+    """Whether the stable object serving now is the reference a scenario was written against.
+
+    A scenario after a failed promotion would otherwise judge a canary against a stable that is not the one it names,
+    and its record would name a baseline that never ran.
+    """
+    spec = (live or {}).get("spec") or {}
+    ann = ((live or {}).get("metadata") or {}).get("annotations") or {}
+    got = {"storageUri": (spec.get("model") or {}).get("storageUri"), "revision": ann.get(render.ANN + "revision"),
+           "manifestSha256": ann.get(render.ANN + "manifest-sha256")}
+    want = {"storageUri": ref["storageUri"], "revision": ref["revision"], "manifestSha256": ref["manifestSha256"]}
+    return {"live": got, "expected": want, "matches": got == want}
+
+
+def cmd_baseline_check(a):
+    f = baseline_facts(modelref.load(a.ref), read_json(a.live))
+    print(json.dumps(f, sort_keys=True))
+    return 0 if f["matches"] else 1
+
+
 def _inputs(a):
     return {
         "rows": loadgen.read_rows(a.rows),
@@ -548,6 +569,11 @@ def main(argv=None):
     for flag in ("--metrics-before", "--metrics-after", "--tenant", "--model"):
         s.add_argument(flag, required=True)
     s.set_defaults(fn=cmd_guard_check)
+
+    s = sub.add_parser("baseline-check")
+    s.add_argument("--ref", required=True, help="the stable reference the scenario expects")
+    s.add_argument("--live", required=True, help="the live stable InferenceDeployment as JSON")
+    s.set_defaults(fn=cmd_baseline_check)
 
     s = sub.add_parser("rollout-check")
     for flag in ("--dep-before", "--dep-after", "--pods-before", "--pods-after", "--model", "--uri"):
