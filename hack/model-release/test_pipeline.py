@@ -468,6 +468,71 @@ class ActionGate(ReleaseHarness):
         self.assertEqual(self.action(p, p("broken.json"))["action"], "remove-canary")
 
 
+def scrape(at, requests, fallbacks):
+    """A gateway scrape whose counters an absent series leaves at zero, as the gateway exports them."""
+    lines = [f'gpuaas_gateway_requests_total{{code="200",model="stub-chat",tenant="tenant-a"}} {requests}']
+    if fallbacks:
+        lines.append(f'gpuaas_gateway_backend_fallbacks_total{{model="stub-chat",tenant="tenant-a"}} {fallbacks}')
+    return {"at": at, "url": "u", "status": 200, "text": "\n".join(lines) + "\n"}
+
+
+class GuardAttribution(unittest.TestCase):
+    """A fallback answers under the first backend's name, so a guard with one cannot say which backend served a row."""
+    S = "serving/stub-chat"
+    RUNS = os.path.join(HERE, "runs")
+
+    def rows(self, n):
+        return [{"id": f"g{i}", "seq": i, "sent": 10.0 + i, "ended": 10.5 + i, "status": 200, "done": True,
+                 "error": None, "backendHeader": self.S} for i in range(n)]
+
+    def attribution(self, before, after, n=4):
+        return release.guard_attribution(self.rows(n), before, after, "tenant-a", "stub-chat")
+
+    def test_no_fallback_between_bracketing_scrapes_is_exact(self):
+        self.assertEqual(self.attribution(scrape(5.0, 10, 0), scrape(20.0, 14, 0))["attribution"], "exact")
+
+    def test_one_fallback_makes_it_ambiguous(self):
+        out = self.attribution(scrape(5.0, 10, 2), scrape(20.0, 14, 3))
+        self.assertEqual((out["attribution"], out["fallbacksDuringGuard"]), ("ambiguous", 1))
+
+    def test_scrapes_that_do_not_bracket_the_guard_are_unknown(self):
+        self.assertEqual(self.attribution(scrape(11.0, 10, 0), scrape(20.0, 14, 0))["attribution"], "unknown")
+        self.assertEqual(self.attribution(scrape(5.0, 10, 0), scrape(12.0, 14, 0))["attribution"], "unknown")
+
+    def test_a_restarted_gateway_is_unknown(self):
+        # Fewer requests counted than the guard sent means the counters started again, fallbacks among them.
+        self.assertEqual(self.attribution(scrape(5.0, 100, 0), scrape(20.0, 3, 0))["attribution"], "unknown")
+
+    def test_a_missing_scrape_is_unknown(self):
+        self.assertEqual(self.attribution(None, scrape(20.0, 14, 0))["attribution"], "unknown")
+
+    def test_guard_check_refuses_an_ambiguous_guard(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        rows = [{"id": f"g{i}", "seq": i, "sent": 9.0 + i * 0.5, "ended": 9.01 + i * 0.5, "status": 200,
+                 "done": True, "error": None, "backendHeader": self.S} for i in range(25)]
+        path, b, a = (os.path.join(d, n) for n in ("rows.jsonl", "b.json", "a.json"))
+        loadgen._write_rows(path, rows)
+        release.write_json(b, scrape(0.0, 0, 0))
+        release.write_json(a, scrape(100.0, 25, 1))
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = release.main(["guard-check", "--rows", path, "--stable-backend", self.S, "--action-start", "10",
+                                 "--action-end", "20", "--metrics-before", b, "--metrics-after", a,
+                                 "--tenant", "tenant-a", "--model", "stub-chat"])
+        self.assertEqual(code, 1)
+
+    def test_the_archived_runs_bracketed_by_their_scenario_scrapes(self):
+        # The promote guard ran between promote's after scrape and rollback's before scrape.
+        def promote(run):
+            d = os.path.join(self.RUNS, run)
+            rows = loadgen.read_rows(os.path.join(d, "promote", "guard-rows.jsonl"))
+            return release.guard_attribution(rows, release.read_json(os.path.join(d, "promote", "metrics-after.json")),
+                                             release.read_json(os.path.join(d, "rollback", "metrics-before.json")),
+                                             "tenant-a", "stub-chat")
+        self.assertEqual(promote("20261211T153526Z")["attribution"], "ambiguous")
+        self.assertEqual(promote("20261211T160515Z")["attribution"], "exact")
+
+
 class GuardGap(unittest.TestCase):
     """maxStableGapMs catches a stable backend that goes quiet inside an action whose edges are both covered."""
     S = "serving/stub-chat"
@@ -538,9 +603,13 @@ class GuardCoverage(unittest.TestCase):
 
         def check(rows):
             loadgen._write_rows(path, rows)
+            b, a = os.path.join(d, "b.json"), os.path.join(d, "a.json")
+            release.write_json(b, scrape(0.0, 0, 0))
+            release.write_json(a, scrape(1e9, len(rows), 0))
             with contextlib.redirect_stdout(io.StringIO()):
                 return release.main(["guard-check", "--rows", path, "--stable-backend", self.S,
-                                     "--action-start", "10", "--action-end", "20"])
+                                     "--action-start", "10", "--action-end", "20", "--metrics-before", b,
+                                     "--metrics-after", a, "--tenant", "tenant-a", "--model", "stub-chat"])
         dense = [9.0 + i * 0.5 for i in range(25)]
         self.assertEqual(check(self.rows(dense)), 0)
         self.assertEqual(check(self.rows([1.0, 2.0])), 1)
@@ -724,6 +793,16 @@ class RehearsalWiring(unittest.TestCase):
         self.assertLess(self.body.index('workload_json "$BASE-canary" "$dir/canary-before"'),
                         self.body.index('delete inferencedeployment "$BASE-canary"'))
         self.assertEqual(self.body[:ended].count('await_pods_gone "$dir/canary-before-pods.json" || ok=false'), 2)
+
+    def test_the_guard_is_bracketed_by_scrapes_that_guard_check_reads(self):
+        start = self.text[self.text.index("start_guard() {"):]
+        start = start[:start.index("\n}\n")]
+        stop = self.text[self.text.index("stop_guard() {"):]
+        stop = stop[:stop.index("\n}\n")]
+        self.assertLess(start.index('--out "$dir/guard-metrics-before.json"'), start.index('"${REL[@]}" guard --url'))
+        self.assertLess(stop.index('wait "$GUARD_PID"'), stop.index('--out "$dir/guard-metrics-after.json"'))
+        self.assertLess(stop.index('--out "$dir/guard-metrics-after.json"'), stop.index("guard-check"))
+        self.assertIn('--metrics-before "$dir/guard-metrics-before.json"', stop)
 
     def test_the_gateway_log_and_events_are_kept_for_every_scenario(self):
         self.assertLess(self.body.index('stop_guard "$dir" "$started" "$ended" || ok=false'),

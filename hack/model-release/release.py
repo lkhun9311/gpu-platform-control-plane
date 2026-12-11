@@ -11,7 +11,8 @@
     release.py guard --url CHAT_URL --key KEY --model M --run-id ID --concurrency C --stop-file F --max-s S
                      --rows FILE
     release.py settle --url CHAT_URL --key KEY --model M --run-id ID --backends NS/A,NS/B [--max-s S]
-    release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T [--max-stable-gap-ms MS]
+    release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T
+                           --metrics-before F --metrics-after F --tenant T --model M [--max-stable-gap-ms MS]
     release.py action --record RECORD --rows F --window F --before F --after F
     release.py rollout-check --dep-before F --dep-after F --pods-before F --pods-after F --model M --uri URI
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
@@ -239,14 +240,58 @@ def guard_summary(rows, stable_backend, action_start=None, action_end=None, max_
     return out
 
 
+def guard_attribution(rows, before, after, tenant, model):
+    """Whether every guard row was answered by the backend its X-Routing-Backend header names.
+
+    The header names the backend the gateway chose first, and a request whose connection to it was refused falls back
+    to another backend under the same header.
+    So during a rollout a canary answer can carry the stable backend's name and be counted as a stable success.
+    The gateway gives no per-request sign of a fallback: not in a response header, not in its diagnostics entry, and
+    its log line for the failed attempt carries no request id.
+    What it does give is backend_fallbacks_total, so the guard is bracketed by two scrapes, and attribution is exact
+    only when no fallback happened between them; one fallback makes every row's attribution ambiguous.
+    """
+    out = {"fallbacksDuringGuard": None, "attribution": "unknown", "attributionDetail": None}
+    sums = []
+    for label, scrape in (("before", before), ("after", after)):
+        summary, _, problem = gate._scrape_summary(scrape, tenant, model)
+        if problem:
+            out["attributionDetail"] = f"the {label} scrape {problem}"
+            return out
+        sums.append(summary)
+    b, a = sums
+    sent = [r["sent"] for r in rows if isinstance(r.get("sent"), (int, float))]
+    ended = [r["ended"] for r in rows if isinstance(r.get("ended"), (int, float))]
+    if not sent or b["at"] > min(sent) or a["at"] < max(ended):
+        out["attributionDetail"] = "the scrapes do not bracket the guard's requests"
+        return out
+    requests = (a["requestsTotal"] or 0) - (b["requestsTotal"] or 0)
+    fallbacks = (a["fallbacksTotal"] or 0) - (b["fallbacksTotal"] or 0)
+    # The gateway counted fewer requests than the guard sent only if it restarted, which also resets the fallbacks.
+    if requests < len(rows) or fallbacks < 0:
+        out["attributionDetail"] = (f"the gateway counted {requests:g} requests for {len(rows)} guard rows, so a "
+                                    f"counter was reset")
+        return out
+    out["fallbacksDuringGuard"] = fallbacks
+    out["attribution"] = "exact" if fallbacks == 0 else "ambiguous"
+    if fallbacks:
+        out["attributionDetail"] = f"{fallbacks:g} requests were answered by a backend other than the one routed to"
+    return out
+
+
 def cmd_guard_check(a):
     if not a.action_end > a.action_start:
         raise ValueError(f"the action must end after it starts, got {a.action_start} and {a.action_end}")
-    s = guard_summary(loadgen.read_rows(a.rows), a.stable_backend, a.action_start, a.action_end,
-                      a.max_stable_gap_ms)
+    rows = loadgen.read_rows(a.rows)
+    s = guard_summary(rows, a.stable_backend, a.action_start, a.action_end, a.max_stable_gap_ms)
+    # A scrape that failed leaves its file absent, which reads as unknown attribution rather than a crash.
+    scrapes = [read_json(p) if os.path.exists(p) else None for p in (a.metrics_before, a.metrics_after)]
+    s.update(guard_attribution(rows, scrapes[0], scrapes[1], a.tenant, a.model))
     print(json.dumps(s, sort_keys=True))
     # Stable rows from before the action alone would pass a guard that stopped sending once the action began.
-    return 0 if s["covered"] and s["stableFailures"] == 0 and s["gapWithinSetting"] else 1
+    # A stable success the stable backend may not have served is not one, so attribution must be exact as well.
+    return 0 if (s["covered"] and s["stableFailures"] == 0 and s["gapWithinSetting"]
+                 and s["attribution"] == "exact") else 1
 
 
 def _inputs(a):
@@ -500,6 +545,8 @@ def main(argv=None):
     s.add_argument("--action-end", type=float, required=True, help="wall-clock time the action was seen complete")
     s.add_argument("--max-stable-gap-ms", type=float, default=GUARD_MAX_STABLE_GAP_MS,
                    help="setting: the longest stretch of the action without a successful stable send")
+    for flag in ("--metrics-before", "--metrics-after", "--tenant", "--model"):
+        s.add_argument(flag, required=True)
     s.set_defaults(fn=cmd_guard_check)
 
     s = sub.add_parser("rollout-check")

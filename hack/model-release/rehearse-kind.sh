@@ -363,6 +363,8 @@ GUARD_PID=
 start_guard() {
   local dir=$1
   rm -f "$dir/guard.stop"
+  # The scrapes around the guard are what can say no request fell back to another backend under its header.
+  run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/guard-metrics-before.json"
   "${REL[@]}" guard --url "$URL" --key "$KEY" --model "$BASE" --run-id "$(basename "$dir")" --concurrency 2 \
     --stop-file "$dir/guard.stop" --max-s "$GUARD_MAX_S" --rows "$dir/guard-rows.jsonl" >>"$LOG" 2>&1 &
   GUARD_PID=$!
@@ -379,8 +381,11 @@ stop_guard() {
   status=$?
   GUARD_PID=
   GUARD_EXIT=$status
+  run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/guard-metrics-after.json"
   "${REL[@]}" guard-check --rows "$dir/guard-rows.jsonl" --stable-backend "$STABLE_BACKEND" \
-    --action-start "$started" --action-end "$ended" >"$dir/guard.json" 2>>"$LOG" || return 1
+    --action-start "$started" --action-end "$ended" --metrics-before "$dir/guard-metrics-before.json" \
+    --metrics-after "$dir/guard-metrics-after.json" --tenant "$TENANT" --model "$BASE" >"$dir/guard.json" 2>>"$LOG" \
+    || return 1
   [ "$status" = 0 ] || { log "  the guard exited $status, so it stopped sending before the action ended"; return 1; }
 }
 
