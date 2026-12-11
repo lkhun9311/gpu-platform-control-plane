@@ -113,6 +113,20 @@ class RateUsageJobTest : PostgresTest() {
     }
 
     @Test
+    fun `the invoice amount is summed in NUMERIC, so digits past a double's reach survive`() {
+        val (from, to) = day(14)
+        val key = InvoiceKey("numeric-sum", from, to)
+        store.open(key, 1)
+        val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.333333"), BigDecimal("0"))))
+        val lines = (0 until 3).map { rater.rate(MeteredRow("n-$it", QWEN, 987_654_321_987, 0, from.plusSeconds(it.toLong()))) }
+
+        store.upsertLines(key, lines)
+
+        // Three times 329217.778110892671: eighteen significant digits, which a float8 sum would round at the fifteenth.
+        assertThat(store.exactAmount(key)).isEqualTo(BigDecimal("987653.334332678013"))
+    }
+
+    @Test
     fun `rerunning a completed window is refused and a replayed chunk writes nothing`() {
         val (key, rs) = scenario("rerun", 3)
         assertThat(run(key).status).isEqualTo(BatchStatus.COMPLETED)

@@ -28,6 +28,8 @@ class MoneyTest {
     fun `a line carries every decimal place of a six-place price, unrounded`() {
         assertThat(Money.tokenCost(1, BigDecimal("0.000001"))).isEqualTo(BigDecimal("0.000000000001"))
         assertThat(Money.tokenCost(123_456_789, BigDecimal("2.718281"))).isEqualTo(BigDecimal("335.590243859709"))
+        // Eighteen significant digits, more than a double holds: computed as a double it ends ...892600, not ...892671.
+        assertThat(Money.tokenCost(987_654_321_987, BigDecimal("0.333333"))).isEqualTo(BigDecimal("329217.778110892671"))
         assertThatThrownBy { Money.tokenCost(1, BigDecimal("0.0000001")) }.isInstanceOf(IllegalArgumentException::class.java)
     }
 
