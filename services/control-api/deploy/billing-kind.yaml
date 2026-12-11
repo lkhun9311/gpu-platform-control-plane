@@ -4,7 +4,10 @@
 # It is a file of its own, in a namespace of its own, because hack/control-api-kind.sh kills the control API and its
 # Postgres and then requires the control-api namespace to hold no Pod at all; a billing Pod there would fail that check.
 # The script fills billing:TAG and creates the two Secrets (billing-db: password; billing-control-api: user, password).
-# The control API account in billing-control-api must be an admin, because only an admin reads every tenant's usage.
+# The control API account in billing-control-api must have the USAGE_READER role, which reads every tenant's usage and
+# nothing else; an admin account would work too, but could also issue and revoke keys and create tenants.
+# In the control API's account list (control-api.users) it is one entry, with no tenant:
+#   - {name: billing, password: "{bcrypt}<hash of the password in billing-control-api>", role: USAGE_READER}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -109,6 +112,7 @@ spec:
           restartPolicy: Never
           # The kubelet enforces this on the node itself, so a runner on a node cut off from the control plane still dies
           # within it; billing's stale-execution release (RateLauncher, stale-after 40m) relies on exactly that.
+          # StaleAfterDeadlineTest fails unless stale-after exceeds this by 5 minutes.
           activeDeadlineSeconds: 1800
           # Billing talks to Postgres and to the control API only; it needs no Kubernetes API.
           automountServiceAccountToken: false
@@ -133,6 +137,7 @@ spec:
                   valueFrom:
                     secretKeyRef: {name: billing-db, key: password}
                 - {name: BILLING_CONTROL_API_TARGET, value: "dns:///control-api.control-api.svc:9090"}
+                # The control API's usage-reader account; see the header for its entry in the control API's account list.
                 - name: BILLING_CONTROL_API_USER
                   valueFrom:
                     secretKeyRef: {name: billing-control-api, key: user}

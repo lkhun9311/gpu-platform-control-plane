@@ -35,6 +35,7 @@ management:
 billing:
   control-api:
     target: ${BILLING_CONTROL_API_TARGET:dns:///control-api.control-api.svc:9090}
+    # A control API account with the USAGE_READER role: every tenant's usage, and nothing else.
     user: ${BILLING_CONTROL_API_USER:billing}
     password: ${BILLING_CONTROL_API_PASSWORD:}
     stream-deadline: ${BILLING_STREAM_DEADLINE:5m}
@@ -49,4 +50,5 @@ billing:
     tenants: ${BILLING_RUN_TENANTS:}
     price-version: ${BILLING_RUN_PRICE_VERSION:0}
     # Above the CronJob Pod's activeDeadlineSeconds (1800 s), so a STARTED execution this old has no live runner.
+    # StaleAfterDeadlineTest reads both and fails unless this exceeds that by 5 minutes.
     stale-after: ${BILLING_RUN_STALE_AFTER:40m}

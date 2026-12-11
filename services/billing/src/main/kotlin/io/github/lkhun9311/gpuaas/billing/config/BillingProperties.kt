@@ -21,7 +21,8 @@ data class BillingProperties(
     data class User(val name: String, val password: String, val role: Role, val tenant: String? = null)
 
     /**
-     * @param user the control API account billing reads as; it must be able to read every tenant it rates
+     * @param user the control API account billing reads as; a USAGE_READER, which reads every tenant's usage and
+     *   nothing else
      * @param streamDeadline the whole StreamUsageRecords call, from open to the last row
      * @param callDeadline one GetTenantUsage call
      */
@@ -47,7 +48,8 @@ data class BillingProperties(
      * What the CronJob's run rates: the previous whole UTC day for each tenant, at one price version.
      *
      * @param staleAfter how old a STARTED execution must be before it is taken to have no live runner; it must exceed
-     *   the CronJob Pod's activeDeadlineSeconds (see RateLauncher for why that is the condition relied on)
+     *   the CronJob Pod's activeDeadlineSeconds (see RateLauncher for why that is the condition relied on), which
+     *   StaleAfterDeadlineTest checks against the shipped manifest with a 5-minute margin
      */
     data class Run(
         val enabled: Boolean = false,
