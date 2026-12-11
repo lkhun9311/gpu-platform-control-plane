@@ -3,7 +3,6 @@ package io.github.lkhun9311.gpuaas.controlapi.key;
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
-import io.github.lkhun9311.gpuaas.controlapi.web.ApiException;
 import java.sql.Array;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -14,7 +13,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -80,11 +78,11 @@ public class ApiKeyService {
         // JSON lets an array hold null, and the TreeSet below would throw on it as a 500 rather than refuse it.
         // contains(null) is not used because an immutable List.of from an in-process caller throws on it.
         if (requested != null && requested.stream().anyMatch(Objects::isNull)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "scopes must not contain null; allowed: " + SCOPES);
+            throw new UnknownScopeException("scopes must not contain null; allowed: " + SCOPES);
         }
         Set<String> scopes = new TreeSet<>(requested == null || requested.isEmpty() ? List.of("inference") : requested);
         if (!SCOPES.containsAll(scopes)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "unknown scope in " + scopes + "; allowed: " + SCOPES);
+            throw new UnknownScopeException("unknown scope in " + scopes + "; allowed: " + SCOPES);
         }
         String secret = KeyMaterial.mint();
         UUID id = UUID.randomUUID();
@@ -135,7 +133,7 @@ public class ApiKeyService {
                 .params(id, tenant)
                 .query(ROW)
                 .optional()
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "no key " + id + " in tenant " + tenant));
+                .orElseThrow(() -> new KeyNotFoundException("no key " + id + " in tenant " + tenant));
     }
 
     private long bumpSnapshotVersion() {

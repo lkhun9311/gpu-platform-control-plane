@@ -1,5 +1,8 @@
 package io.github.lkhun9311.gpuaas.controlapi.web;
 
+import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
+import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
+import io.github.lkhun9311.gpuaas.controlapi.key.KeyRevokedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
@@ -11,6 +14,23 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 /** Answers refusals as RFC 9457 problem details. */
 @RestControllerAdvice
 public class ErrorHandling extends ResponseEntityExceptionHandler {
+
+    /** Kept to the statuses and bodies these refusals had as ApiException, so no REST client sees a change. */
+    @ExceptionHandler(NotFoundException.class)
+    ProblemDetail notFound(NotFoundException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(InvalidRequestException.class)
+    ProblemDetail invalid(InvalidRequestException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    /** No REST route raises it today; a revoked key is a state conflict, not a missing resource. */
+    @ExceptionHandler(KeyRevokedException.class)
+    ProblemDetail revoked(KeyRevokedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
 
     @ExceptionHandler(ApiException.class)
     ProblemDetail api(ApiException e) {

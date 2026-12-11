@@ -2,7 +2,6 @@ package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
-import io.github.lkhun9311.gpuaas.controlapi.web.ApiException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -12,7 +11,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -119,17 +117,17 @@ public class UsageController {
         return props.usage().sources().stream()
                 .filter(s -> s.name().equals(name))
                 .findFirst()
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "no usage source " + name));
+                .orElseThrow(() -> new UnknownSourceException("no usage source " + name));
     }
 
     private static OffsetDateTime[] window(OffsetDateTime from, OffsetDateTime to) {
         OffsetDateTime t = to == null ? OffsetDateTime.now(ZoneOffset.UTC) : to;
         OffsetDateTime f = from == null ? t.minusDays(1) : from;
         if (!f.isBefore(t)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "from must be before to");
+            throw new InvalidWindowException("from must be before to");
         }
         if (Duration.between(f, t).compareTo(MAX_WINDOW) > 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "the window is longer than 31 days; ask for it in parts");
+            throw new InvalidWindowException("the window is longer than 31 days; ask for it in parts");
         }
         return new OffsetDateTime[] {f, t};
     }
