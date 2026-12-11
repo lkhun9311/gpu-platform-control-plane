@@ -1,0 +1,17 @@
+# The to-be gateway profile of the HA study (docs/superpowers/specs/2026-12-12-gateway-ha-registration.md).
+#
+# Three replicas share every tenant's rate limit and in-flight cap through one Redis, and refuse rather than serve
+# when Redis cannot answer.
+# The base stays the single-instance profile; this overlay is what more than one replica needs.
+# Redis itself is not here: the study runs its own Pod, and a deployment would use a managed one at the same address.
+# --tenant-max-inflight exists only in gateway images built from the commit that added it, so the base's digest pin
+# must be at least that build before this overlay is applied anywhere; an older image stops on the unknown flag.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The base rewrites only its own manifests' placeholder namespace, so the PDB added here needs its own.
+namespace: gpu-platform-control-plane-system
+resources:
+- ../gateway
+- pdb.yaml
+patches:
+- path: deployment-patch.yaml
