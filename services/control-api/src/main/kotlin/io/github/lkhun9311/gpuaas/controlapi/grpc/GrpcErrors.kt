@@ -9,6 +9,7 @@ import java.sql.SQLException
 import kotlinx.coroutines.TimeoutCancellationException
 import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.dao.TransientDataAccessException
+import org.springframework.transaction.CannotCreateTransactionException
 
 /** query_canceled: what Postgres answers when statement_timeout, or a cancel request, stops a statement. */
 const val STATEMENT_CANCELLED = "57014"
@@ -40,7 +41,9 @@ fun toStatus(e: Throwable): Status = when (e) {
 
 private fun otherStatus(e: Throwable): Status = when (e) {
     // A database that cannot be reached is the caller's cue to retry later, not a fault in the request.
-    is DataAccessResourceFailureException, is TransientDataAccessException ->
+    // DomainCalls opens a transaction before any statement, so a pool that cannot hand out a connection fails there
+    // as CannotCreateTransactionException, which is not a DataAccessException.
+    is DataAccessResourceFailureException, is TransientDataAccessException, is CannotCreateTransactionException ->
         Status.UNAVAILABLE.withDescription("the ledger database is unavailable")
     // Anything else, including a domain exception this table has not learned, carries no description, so an
     // exception's text never reaches a caller.
