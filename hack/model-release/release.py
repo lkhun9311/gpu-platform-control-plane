@@ -291,8 +291,9 @@ def cmd_guard_check(a):
     print(json.dumps(s, sort_keys=True))
     # Stable rows from before the action alone would pass a guard that stopped sending once the action began.
     # A stable success the stable backend may not have served is not one, so attribution must be exact as well.
-    return 0 if (s["covered"] and s["stableFailures"] == 0 and s["gapWithinSetting"]
-                 and s["attribution"] == "exact") else 1
+    # A failure the gateway answered without naming a backend may have been meant for stable, so it fails the guard.
+    return 0 if (s["covered"] and s["stableFailures"] == 0 and s["unroutedFailures"] == 0
+                 and s["gapWithinSetting"] and s["attribution"] == "exact") else 1
 
 
 def baseline_facts(ref, live, dep=None, pods=None):

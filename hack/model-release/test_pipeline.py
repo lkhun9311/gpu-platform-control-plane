@@ -673,6 +673,10 @@ class GuardCoverage(unittest.TestCase):
         self.assertEqual(check(self.rows(dense)), 0)
         self.assertEqual(check(self.rows([1.0, 2.0])), 1)
         self.assertEqual(check(self.rows(dense) + self.rows([15.0], status=503)), 1)
+        # A 502 that names no backend may have been a stable request, so it fails although stable shows no failure.
+        unrouted = self.rows([15.0], status=502)
+        unrouted[0]["backendHeader"] = None
+        self.assertEqual(check(self.rows(dense) + unrouted), 1)
         # Covered at both edges and no failure, but nothing stable for 12 s of the action.
         self.assertEqual(check(self.rows([9.0, 21.0])), 1)
 

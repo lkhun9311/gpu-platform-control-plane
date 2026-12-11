@@ -107,6 +107,8 @@ Not used, and nothing here claims to be Argo Rollouts.
    Roll back or refuse: delete the canary; the stable object is not written.
 6. During step 5 a guard load runs through the gateway; every request routed to the stable backend must succeed,
    and the rehearsal fails if one did not.
+   A failed request the gateway answered without naming a backend fails it too, because it may have been meant for
+   stable; no archived guard had one.
    The guard must also have run the whole time: it fails if its own deadline ran out before the action ended, and
    `guard-check` requires a successful stable request sent no later than the action's start and one sent no earlier
    than its end, which for a promotion is after `rollout-check` and the canary's removal.
@@ -192,7 +194,7 @@ What a passing rehearsal leaves under `OUT`:
 | `promote/promotion.patch` | the change to `config/model-release/serving/stable.yaml` that a commit would make |
 | `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
 | `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
-| `*/guard-rows.jsonl`, `*/guard.json`, `*/guard-metrics-*.json` | the guard load during the action, which ends only once the replaced Pods are gone, and the gateway scrapes around it; `stableFailures` must be 0, `covered` true, `maxStableGapMs` at most `maxStableGapSettingMs`, and `attribution` exact |
+| `*/guard-rows.jsonl`, `*/guard.json`, `*/guard-metrics-*.json` | the guard load during the action, which ends only once the replaced Pods are gone, and the gateway scrapes around it; `stableFailures` and `unroutedFailures` must be 0, `covered` true, `maxStableGapMs` at most `maxStableGapSettingMs`, and `attribution` exact |
 | `*/baseline.json`, `*/baseline-*.json` | whether the live stable was the scenario's stable reference, converged, before anything was deployed, and the Deployment and Pods it was read from |
 | `promote/rollout.json` | `rollout-check`'s facts; `rolled` and `drained` must be true |
 | `*/gateway.log`, `*/events.json` | the gateway's log and the serving namespace's events, kept to explain a failed request afterwards |
