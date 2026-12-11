@@ -70,6 +70,10 @@ These are choices made before any run, not measurements.
 TTFT is the time from the client's send to the first content frame, which includes the stub's fixed 20 ms.
 The 250 ms bound is a registered setting chosen as an order of magnitude above the stub's TTFT; it is not derived from any measurement.
 
+Every drill event (a kill, a restart, a Redis stop or answer, a freeze) is stamped before and after its action by the loadgen binary reading its clock in the client Pod, so events and rows are read off one clock.
+Resource samples are taken by the runner on its own host and placed on that clock by an offset measured at the start of each ramp.
+On EKS the study runs on two CPU workers of the cluster's default type (t3.large), with no GPU node.
+
 ## Tests, metrics and rules
 
 "Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]`, or one with an error frame.
@@ -148,7 +152,7 @@ It is not a network partition, and none is produced.
 
 ### G. Global rate-limit correctness (as-is, to-be, control)
 
-`tenant-rl` (600 per minute, burst 10) at 30 rps for 60 s.
+`tenant-rl` (600 per minute, burst 10) at 30 rps for 60 s to the cap stub, whose single replica makes its served count the gateway's admitted count.
 
 - **Admitted:** the stub's served count, cross-checked against the client's completed count (they must agree within 1, or the repetition is inconclusive).
 - **Bound:** burst plus rate times the span from the first to the last send.
@@ -165,7 +169,7 @@ It is not a network partition, and none is produced.
 
 ## Inconclusive, in general
 
-The scorer refuses, and says why, when: a registered run is missing; its rows, metadata, events or samples are missing or malformed; a run was interrupted; the number of rows differs from the number scheduled; an event stamp is missing; the run directory records uncommitted changes under `cmd/`, `internal/` or `experiments/`; or fewer than the registered 3 repetitions ran (a rehearsal with fewer is scored but every comparison is reported as inconclusive).
+The scorer refuses, and says why, when: a registered run is missing; its rows, metadata, events or samples are missing or malformed; a run was interrupted; the number of rows differs from the number scheduled; an event stamp is missing; the run directory records uncommitted changes under `cmd/`, `internal/`, `experiments/`, `config/` or `hack/gateway-ha/`; or fewer than the registered 3 repetitions ran (a rehearsal with fewer is scored but every comparison is reported as inconclusive).
 
 ## What a result here cannot claim
 
