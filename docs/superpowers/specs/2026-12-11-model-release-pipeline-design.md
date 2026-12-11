@@ -192,12 +192,60 @@ What a passing rehearsal leaves under `OUT`:
 | `promote/promotion.patch` | the change to `config/model-release/serving/stable.yaml` that a commit would make |
 | `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
 | `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
-| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action; `stableFailures` must be 0 and `covered` true |
-| `promote/rollout.json` | `rollout-check`'s facts; `rolled` must be true |
+| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action, which ends only once the replaced Pods are gone; `stableFailures` must be 0 and `covered` true |
+| `promote/rollout.json` | `rollout-check`'s facts; `rolled` and `drained` must be true |
+| `*/gateway.log`, `*/events.json` | the gateway's log and the serving namespace's events, kept to explain a failed request afterwards |
 | `refs/` | the frozen copies of every reference the run read |
 | `log.txt` | every command and its output |
 
 The exit status is 0 when both scenarios pass, 1 when either does not, and 2 on a setup failure.
+
+## Findings
+
+### A one-replica rolling update cut stable requests
+
+The rehearsal on ae6cffcf found that 2 of 42 stable requests failed with 502 during a one-replica rolling update.
+Evidence: the owner's run directory `model-release-rehearsal-2/`, in `promote/guard-rows.jsonl` (`promote-g000081`,
+`promote-g000083`), `promote/guard.json` and `promote/stable-*-pods.json`.
+The roll-back scenario of the same run passed with 0 stable failures.
+
+What the files establish:
+
+- The stable Deployment had one replica, the apiserver's default RollingUpdate of 25% surge and 25% unavailable
+  (for one replica, a surge of one and none unavailable), no preStop hook and the default 30 s grace.
+- The new Pod was created at 15:36:53 and its container started at 15:36:54 (UTC, to the second), and the action
+  began at 15:36:53.45.
+- The first failed request was sent 1.5 s after the action began and the second 0.2 s later.
+  The other 40 stable requests were all sent before them, and all succeeded.
+- Each failed request ended 30.0 s after it was sent.
+  The guard's two workers were each held by one of them, so it sent nothing more, and its coverage was false.
+- The canary request sent between the two succeeded.
+
+What was measured outside the cluster:
+
+- The stub server had no signal handling, so Go's default ended it on SIGTERM.
+  Run locally with a stream open, it exited 3 ms after SIGTERM and the client got an empty reply.
+
+The mechanism this supports: the old Pod was signalled as soon as the new one was Ready, its process exited at once,
+and the Service still sent requests toward it while the endpoint's removal propagated.
+The 30 s matches the gateway transport's dial timeout and response-header timeout, which are both 30 s.
+Not established: why the code was 502 and not the 504 that either timeout produces.
+Run locally, a dial to an address that never answers ended after 30 s, and the gateway fell back to the healthy
+backend and answered 200.
+That run kept neither the gateway's log nor the namespace's events, which is why the rehearsal now keeps both.
+
+What changed:
+
+- The operator renders a preStop sleep of 30 s (`surgeDrainSeconds`) on an InferenceDeployment without an engine,
+  with a grace of 60 s, as it already did for an engine that surges.
+  An engine's rendering is unchanged.
+- The stub drains on SIGTERM: it stops accepting and finishes the responses it has open, within 20 s.
+- `rollout-check` refuses a rolled Deployment without a drain by name (`drained` false).
+- The rehearsal ends the action only once the replaced Pods are gone, so the guard covers the drain and the exit.
+
+What the next rehearsal should show: `promote/rollout.json` with `drained` true, `drainSeconds` 30 and
+`graceSeconds` 60; `promote/guard.json` with `stableFailures` 0 and `covered` true; and an action that lasts at least
+the 30 s drain.
 
 ## What this does not claim
 
@@ -217,5 +265,5 @@ The exit status is 0 when both scenarios pass, 1 when either does not, and 2 on 
   The stub has no error-injection profile, so the kind rehearsal exercises promote and the TTFT roll-back.
 - One gateway replica.
   The ring and `/metrics` are per process, so with more replicas each would have to be read.
-- No numbers are reported here.
-  The rehearsal had not been run when this was written.
+- No latency is reported here.
+  The only figures are the request counts and times in Findings, read from one rehearsal's files.
