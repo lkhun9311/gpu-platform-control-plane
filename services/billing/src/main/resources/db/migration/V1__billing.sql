@@ -81,13 +81,17 @@ CREATE TABLE invoice_lines (
     window_from   TIMESTAMPTZ NOT NULL,
     window_to     TIMESTAMPTZ NOT NULL,
     entry_id      TEXT NOT NULL CHECK (length(entry_id) > 0),
+    -- Empty only on a refused request, whose model is whatever its body named, possibly nothing.
     model         TEXT NOT NULL,
+    outcome       TEXT NOT NULL CHECK (outcome IN ('completed', 'cut_short', 'incomplete', 'failed', 'refused')),
     input_tokens  BIGINT NOT NULL CHECK (input_tokens >= 0),
     output_tokens BIGINT NOT NULL CHECK (output_tokens >= 0),
     input_usd     NUMERIC NOT NULL CHECK (input_usd >= 0 AND scale(input_usd) <= 12),
     output_usd    NUMERIC NOT NULL CHECK (output_usd >= 0 AND scale(output_usd) <= 12),
     ended_at      TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (tenant_id, window_from, window_to, entry_id),
+    -- A refused request never reached a backend, so its line is free whatever its model.
+    CHECK (outcome <> 'refused' OR (input_tokens = 0 AND output_tokens = 0 AND input_usd = 0 AND output_usd = 0)),
     FOREIGN KEY (tenant_id, window_from, window_to) REFERENCES invoices (tenant_id, window_from, window_to),
     CHECK (ended_at >= window_from AND ended_at < window_to)
 );

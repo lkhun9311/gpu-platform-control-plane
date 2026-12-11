@@ -50,6 +50,6 @@ treats an already-completed day as done.
 
 ## Tests
 
-29 tests: `RateUsageJobTest` (8), `MoneyTest` (5), `InstanceTimeRaterTest` (5), `AllocationAndBillTest` (4),
+31 tests: `RateUsageJobTest` (9), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `KrwStabilityTest` (1), `ProtoContractTest` (1), `ArchitectureTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

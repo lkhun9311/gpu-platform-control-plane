@@ -67,7 +67,7 @@ abstract class PostgresTest {
                 .setRequestId("r-$i")
                 .setModel(if (i % 2 == 0) QWEN else LLAMA)
                 .setStatus(200)
-                .setOutcome("ok")
+                .setOutcome("completed")
                 .setInputTokens(1_000L + i * 37)
                 .setOutputTokens(100L + i * 11)
                 .setStartedAt(FakeControlApi.ts(ended.minusMillis(800)))

@@ -85,6 +85,33 @@ class RateUsageJobTest : PostgresTest() {
     }
 
     @Test
+    fun `refused requests with no or an unknown model reconcile as free lines instead of failing the invoice`() {
+        val (from, to) = day(15)
+        val billable = rows(from, 20)
+        // As the gateway records a refusal (internal/gateway/usage.go, usageTrace.finish): no tokens, no cost, and the
+        // model the body named, which may be nothing or a model no backend serves.
+        val refused = listOf("", "no-such-model").mapIndexed { i, m ->
+            billable[0].toBuilder().setEntryId("refused-$i").setModel(m).setOutcome("refused").setStatus(401)
+                .setInputTokens(0).setOutputTokens(0).setEndedAt(FakeControlApi.ts(from.plusSeconds(5L + i))).build()
+        }
+        fake.set("refusals", billable + refused)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val key = InvoiceKey("refusals", from, to)
+
+        val e = run(key)
+
+        assertThat(e.status).isEqualTo(BatchStatus.COMPLETED)
+        val inv = store.find(key)!!
+        assertThat(inv.final).isTrue()
+        // The two refusals count as requests, as the ledger counts them, and cost nothing.
+        assertThat(inv.totals!!.requests).isEqualTo(22)
+        assertThat(inv.amountUsdExact).isEqualByComparingTo(expectedUsd(billable))
+        val outcomes = jdbc.sql("SELECT outcome FROM invoice_lines WHERE tenant_id = 'refusals' AND entry_id LIKE 'refused-%'")
+            .query(String::class.java).list()
+        assertThat(outcomes).containsExactly("refused", "refused")
+    }
+
+    @Test
     fun `a restart after a mid-stream failure resumes from the cursor with no duplicate and no missing line`() {
         val (key, rs) = scenario("restart", 2)
         // Rows 95..109 share one end time, so the committed cursor (after 100 rows) sits inside that group.
@@ -118,7 +145,7 @@ class RateUsageJobTest : PostgresTest() {
         val key = InvoiceKey("numeric-sum", from, to)
         store.open(key, 1)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.333333"), BigDecimal("0"))))
-        val lines = (0 until 3).map { rater.rate(MeteredRow("n-$it", QWEN, 987_654_321_987, 0, from.plusSeconds(it.toLong()))) }
+        val lines = (0 until 3).map { rater.rate(MeteredRow("n-$it", QWEN, 987_654_321_987, 0, from.plusSeconds(it.toLong()), "completed")) }
 
         store.upsertLines(key, lines)
 
@@ -142,7 +169,7 @@ class RateUsageJobTest : PostgresTest() {
         val open = InvoiceKey("rerun", from, to)
         store.open(open, 1)
         val rater = TokenRater(1, listOf(TokenPrice(QWEN, BigDecimal("0.15"), BigDecimal("0.6"))))
-        val lines = (0 until 10).map { rater.rate(MeteredRow("x-$it", QWEN, 10, 20, from.plusSeconds(it.toLong()))) }
+        val lines = (0 until 10).map { rater.rate(MeteredRow("x-$it", QWEN, 10, 20, from.plusSeconds(it.toLong()), "completed")) }
         assertThat(store.upsertLines(open, lines)).isEqualTo(10)
         assertThat(store.upsertLines(open, lines)).isEqualTo(0)
         assertThat(store.billedTotals(open).requests).isEqualTo(10)

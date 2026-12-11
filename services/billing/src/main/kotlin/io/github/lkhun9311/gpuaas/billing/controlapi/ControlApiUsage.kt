@@ -106,4 +106,5 @@ private fun UsageRecord.toRow() = MeteredRow(
     inputTokens = inputTokens,
     outputTokens = outputTokens,
     endedAt = endedAt.toInstant(),
+    outcome = outcome,
 )

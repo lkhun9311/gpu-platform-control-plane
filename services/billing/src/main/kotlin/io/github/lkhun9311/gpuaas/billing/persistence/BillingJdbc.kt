@@ -115,13 +115,13 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         }
         val counts = template.batchUpdate(
             """
-            INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, input_tokens, output_tokens,
-                input_usd, output_usd, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
+                output_tokens, input_usd, output_usd, ended_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO NOTHING""",
             lines.map {
                 arrayOf<Any>(
-                    key.tenant, utc(key.from), utc(key.to), it.entryId, it.model, it.inputTokens, it.outputTokens,
+                    key.tenant, utc(key.from), utc(key.to), it.entryId, it.model, it.outcome, it.inputTokens, it.outputTokens,
                     it.inputUsd, it.outputUsd, utc(it.endedAt),
                 )
             },
