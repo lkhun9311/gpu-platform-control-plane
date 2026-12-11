@@ -125,6 +125,13 @@ Every attempt is recorded in `invoice_reconciliations` with both sides' totals, 
 a MISMATCH survives the job's failure.
 On MISMATCH the invoice's status is MISMATCH and it is not final; the job fails.
 
+A refused request (`outcome = refused`: the gateway answered it without handing it to a backend) carries no tokens and a
+model that may be empty or unknown, so it is not priced: it becomes a zero-cost line that keeps its outcome, and the
+request count still matches the ledger's.
+Every other outcome reached a backend, so its model must be in the price table even with zero tokens; an unpriced one
+fails the job rather than being rated at zero.
+The outcome names are the gateway's (`internal/usage/store.go`), and `invoice_lines.outcome` is checked against them.
+
 A row the control API copies from a gateway after billing read the window shows up here as a MISMATCH, not as a silent
 under-charge; `settle-after` exists to make that rare, and the reconciliation is what makes it visible when it happens.
 
@@ -137,8 +144,20 @@ The JobRepository is in billing's database (`V2__spring_batch.sql`, Spring Batch
 | COMPLETED | Refused with `JobInstanceAlreadyCompleteException`; nothing is read or written |
 | FAILED in `rateUsage` (stream error, deadline, crash) | Restarts that step from the cursor of its last committed chunk |
 | FAILED in `reconcileInvoice` (MISMATCH, or no exchange rate) | Re-rates the whole window (the rating step is `allowStartIfComplete`), then reconciles again; the upsert writes each line once |
+| STARTED, left by a runner that died | Released first, then restarted from the cursor, as below |
+
+A runner killed mid-step never writes its end, so its execution stays STARTED and Spring Batch refuses every later launch
+as already running.
+`RateLauncher` marks such an execution FAILED (not ABANDONED, which Batch never restarts) only when it was created longer
+ago than `billing.run.stale-after` (a setting, 40 minutes).
+The condition relied on is the Pod's `activeDeadlineSeconds` (1800): the kubelet enforces it on the node, so even a
+runner on a node cut off from the control plane is dead within it, and no runner can still own an older execution.
+`concurrencyPolicy: Forbid` is not what makes this safe, because it covers neither a Pod on a lost node nor a Job created
+by hand; a runner started any other way must honour the same deadline.
 
 The CronJob's run treats an already-completed day as done, so a repeated trigger is harmless.
+With no arguments it rates the previous UTC day; `--from`/`--to` (both or neither) and `--tenant` rate another window,
+which is how a day the schedule missed is recovered (the manifest's comment has the command).
 Re-rating a final invoice is not possible: the database refuses any change to a final invoice or its lines.
 
 ### Money
@@ -191,13 +210,17 @@ It does not record EC2's launch or termination time, nor how the price moved whi
 So no archived session can be rated exactly, and no fixture was derived from one; the test fixture is shaped like a
 session's evidence with prices chosen for the test, and only its type and zone come from that session.
 
-`hack/eks-gitops-session.sh` now writes, when its GPU instances are confirmed terminated:
+`hack/eks-gitops-session.sh` now writes, when it scales its GPU instances down:
 
 - `instances.tsv`: label (`gpu-1`, `gpu-2`, ... — never the instance id), type, zone, `spot` or `on-demand`, EC2
-  `LaunchTime`, and the end — EC2's own termination time from `StateTransitionReason` when it states one
-  (`transition-reason`), otherwise the time of the record, after termination was seen (`observed-after`, an upper bound);
-- `spot-price-history.json`: `describe-spot-price-history` for those types over the instances' whole span, as the CLI
-  prints it.
+  `LaunchTime`, and the end.
+  An end is written only for an instance whose `State.Name` is `terminated` in the same read: EC2's own termination time
+  from `StateTransitionReason` when it states one (`transition-reason`), otherwise the time of that read, which follows
+  the termination (`observed-after`, an upper bound).
+  An instance in any other state, or one that could not be read, is an open interval: no end and `end_source` `open`.
+  Billing refuses a file with an open interval, because any end it chose would understate a card that may still run;
+- `spot-price-history.json`: `describe-spot-price-history` for the closed Spot instances' types over their whole span,
+  as the CLI prints it.
 
 Neither file holds an account or instance id, so neither needs redaction when an archive is committed.
 A failure to record is logged and does not change the session's outcome.
@@ -301,7 +324,7 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-29 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+36 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
 Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
 credentials required.
 
@@ -320,6 +343,11 @@ credentials required.
 | Allocation by reserved GPU-seconds | leftover units not handed out; weights taken from device time | red, both |
 | Another tenant's invoice refused | access rule always true | red |
 | Money core depends on no framework | `org.springframework.util.Assert` used in `Money` | red |
+| Refused requests rate as free lines that keep their outcome | the refused branch removed | red: the unit test (unpriced empty model) and the job test (FAILED) |
+| A dead runner's STARTED execution is released, then restarted from the cursor | never released; released while young | red, each: `JobExecutionAlreadyRunningException`, and a young execution released |
+| An explicit window replaces yesterday | `--from` ignored for yesterday | red: 2 plan tests; a first break that did not compile tested nothing and was replaced |
+| Only a terminated instance gets an end | the script's state check removed | red: a running instance got `observed-after` |
+| Billing refuses an open interval | the parser's open check removed | red |
 | Contract: renumbered or removed field | `UsageRecord.ended_at` 11→12; `TenantUsage.cost_usd` removed | red, both |
 
 Each break was applied to the committed code, the whole suite run, and the file restored with `git checkout`.
@@ -332,7 +360,9 @@ Each break was applied to the committed code, the whole suite run, and the file 
 - Reserved GPU-seconds per tenant have no source in the platform's contract yet; the allocator takes them as input.
 - The instance-time rating has been run only on a test fixture: no session has yet recorded `instances.tsv` and
   `spot-price-history.json`, so the session script change is untested against AWS, and it was exercised only against a
-  stubbed `aws` command.
+  stubbed `aws` command (`SessionRecordingTest` runs the function from the committed script against it).
+- The stale-execution release is safe only for runners bounded by the Pod deadline; it reads the deadline from nothing,
+  so `stale-after` and `activeDeadlineSeconds` are kept apart by hand.
 - The CronJob manifest has not been applied to any cluster, and no rehearsal script creates its Secrets.
 - Nothing serves the REST API on kind yet: the manifest has the CronJob only, not a billing Deployment.
 - The control API account billing uses must be an admin to read every tenant; there is no read-only cross-tenant role.
