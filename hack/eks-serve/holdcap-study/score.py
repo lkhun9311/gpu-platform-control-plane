@@ -62,7 +62,10 @@ PRIORITY = {"Off": {PREMIUM: "", CONTENDER: ""}, "HoldCap": {PREMIUM: "0", CONTE
 # After #365 the gateway binds the tier on a rendered engine in Off too, so the bound-Off run's Off carries the same
 # priorities as HoldCap; the first two runs measured the Off that bound nothing.
 BOUND = {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTENDER: "1"}}
-PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, **{s: BOUND for s in SPLIT}}
+# The GPU-hours-saved study (score_saved.py) builds its cells with this class on the same bound product, so its rows
+# carry the same priorities; it is not one of this registration's runs and is not in STUDIES.
+SAVED = "gpu-hours-saved-2026-12-12"
+PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, **{s: BOUND for s in SPLIT}}
 
 
 def expected_priority(study: str, arm: str, tenant: str) -> str:
@@ -184,12 +187,16 @@ def refused(row: dict) -> bool:
 class Cell:
     """One cell's evidence, checked for completeness on construction."""
 
-    def __init__(self, run: str, seed: int, arm: str, trace_dir: str, study: str = STUDY):
-        self.seed, self.arm, self.name, self.study = seed, arm, cell_name(seed, arm), study
+    def __init__(self, run: str, seed: int, arm: str, trace_dir: str, study: str = STUDY,
+                 name: str | None = None, trace_file: str | None = None):
+        # arm is the engine's admission mode, which every validity check reads; name and trace_file let another
+        # study's cell run in a mode under a name of its own and replay a trace other than the block's full one.
+        self.seed, self.arm, self.study = seed, arm, study
+        self.name = name or cell_name(seed, arm)
         self.dir = os.path.join(run, "cells", self.name)
         if not os.path.isdir(self.dir):
             raise Unscorable(f"cell {self.name} is missing")
-        trace_path = os.path.join(trace_dir, f"trace-off-{seed - 850}.jsonl")
+        trace_path = os.path.join(trace_dir, trace_file or f"trace-off-{seed - 850}.jsonl")
         with open(trace_path, "rb") as handle:
             self.trace_sum = hashlib.sha256(handle.read()).hexdigest()
         self.trace = read_jsonl(trace_path)

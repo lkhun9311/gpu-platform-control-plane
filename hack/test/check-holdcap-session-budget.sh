@@ -43,7 +43,8 @@ cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
 # HOME is a scratch directory because the session puts ~/.local/bin ahead of PATH, where the real aws may live.
 # The environment is emptied too, so no profile or token of this machine's reaches a stub or a real tool.
 session() {
-  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES="${STUB_CRED_MINUTES:-900}" SESSION_CONFIRM=yes \
+  # shellcheck disable=SC2086 # EXTRA_ENV is a list of NAME=value words a test adds.
+  env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES="${STUB_CRED_MINUTES:-900}" SESSION_CONFIRM=yes ${EXTRA_ENV:-} \
     AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 STUDY=holdcap TTL_MINUTES="$1" STUDY_ID="$2" EXDIR="$work/ex-$1-$2" \
     timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
 }
@@ -99,6 +100,55 @@ if grep -q "STUDY_ID=no-such-study is not a registered run" <<<"$out"; then
   ok "an unknown study is refused before anything is bought"
 else
   bad "an unknown study was not refused: $(grep -m1 FATAL <<<"$out")"
+fi
+
+# The GPU-hours-saved study runs nine cells of 1,200 s, which with the same waits need exactly 320 minutes, and its
+# registration computed the $10 ceiling for that TTL, the registered Spot ceiling and g5.xlarge, so it refuses more of any.
+saved=gpu-hours-saved-2026-12-12
+# passed succeeds when the session got past every gate to its first real call, which the stub gh refuses.
+passed() { grep -q "stub gh refuses" <<<"$1" && ! grep "FATAL" <<<"$1" | grep -qv "stub gh refuses"; }
+out="$(session 320 $saved)"
+if passed "$out"; then
+  ok "the saved study passes its gates at 320 minutes with the default ceiling, and stops at the stub"
+else
+  bad "the saved study was refused at 320 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 310 $saved)"
+if grep -q "needs TTL_MINUTES of at least 320" <<<"$out"; then
+  ok "the saved study refuses 310 minutes"
+else
+  bad "the saved study did not ask for 320 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 330 $saved)"
+if grep -q "computed its cost ceiling for TTL_MINUTES of at most 320" <<<"$out"; then
+  ok "the saved study refuses a TTL its cost ceiling was not computed for"
+else
+  bad "the saved study accepted 330 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=MAX_SPOT_PRICE=0.80 session 320 $saved)"
+if grep -q "registers a Spot ceiling of \$0.68" <<<"$out"; then
+  ok "the saved study refuses a Spot ceiling above its registered one"
+else
+  bad "the saved study accepted MAX_SPOT_PRICE=0.80: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=MAX_SPOT_PRICE=0.65 session 320 $saved)"
+if passed "$out"; then
+  ok "the saved study accepts a Spot ceiling below its registered one"
+else
+  bad "the saved study refused MAX_SPOT_PRICE=0.65: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=SERVE_INSTANCE_TYPE=g5.2xlarge session 320 $saved)"
+if grep -q "registers g5.xlarge" <<<"$out"; then
+  ok "the saved study refuses a card type its price was not registered for"
+else
+  bad "the saved study accepted g5.2xlarge: $(grep -m1 FATAL <<<"$out")"
+fi
+# The hold-cap runs keep the 1.00 default, which the saved study's 0.68 must not have replaced.
+out="$(EXTRA_ENV=MAX_SPOT_PRICE=0.95 session 290 holdcap-product-split-2026-12-07-r4)"
+if passed "$out"; then
+  ok "a hold-cap run still accepts a ceiling above the saved study's"
+else
+  bad "a hold-cap run refused MAX_SPOT_PRICE=0.95: $(grep -m1 FATAL <<<"$out")"
 fi
 
 # The watchdog destroys the cluster with this machine's credential, so the study refuses one that expires first.
