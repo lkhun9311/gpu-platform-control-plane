@@ -1,0 +1,23 @@
+2026-12-11T07:19:30Z	INFO	gateway	serving	{"addr": ":8080"}
+2026-12-11T07:19:30Z	INFO	gateway	cache synced; gateway ready
+2026-12-11T07:19:47Z	ERROR	upstream request failed	{"code": 502, "backend": "model-otel-a.serving-otel-a.svc:8090", "path": "/v1/chat/completions", "error": "dial tcp 10.96.45.248:8090: connect: connection refused"}
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.newReverseProxy.func2
+	/workspace/internal/gateway/proxy.go:743
+net/http/httputil.(*ReverseProxy).ServeHTTP
+	/usr/local/go/src/net/http/httputil/reverseproxy.go:571
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.tryBackendsObserved
+	/workspace/internal/gateway/proxy.go:1048
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.(*Server).chatCompletions.func2
+	/workspace/internal/gateway/server.go:914
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.cutShortCause
+	/workspace/internal/gateway/cutshort.go:60
+github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway.(*Server).chatCompletions
+	/workspace/internal/gateway/server.go:913
+net/http.HandlerFunc.ServeHTTP
+	/usr/local/go/src/net/http/server.go:2362
+net/http.(*ServeMux).ServeHTTP
+	/usr/local/go/src/net/http/server.go:2927
+net/http.serverHandler.ServeHTTP
+	/usr/local/go/src/net/http/server.go:3440
+net/http.(*conn).serve
+	/usr/local/go/src/net/http/server.go:2161
