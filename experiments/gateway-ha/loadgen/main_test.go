@@ -19,8 +19,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -248,5 +251,85 @@ func TestSLOStopIgnoresTheWarmup(t *testing.T) {
 	start = time.Now()
 	if m := rampMeta(t, early.URL, "-stop-error-rate", "0.001"); m.StepsRun != 1 {
 		t.Fatalf("without a warm-up the same errors did not stop it: %+v", m)
+	}
+}
+
+// failSecondWrite is a connection whose second write fails before any byte leaves, the case in which Go's transport
+// may resend a request on a new connection.
+type failSecondWrite struct {
+	net.Conn
+	writes *atomic.Int32
+}
+
+func (c failSecondWrite) Write(b []byte) (int, error) {
+	if c.writes.Add(1) == 2 {
+		return 0, errors.New("write refused before any byte")
+	}
+	return c.Conn.Write(b)
+}
+
+// A request whose write to a reused connection fails is a failed request, never a silent resend on a new one.
+// Mutation that turns this red: leave the request's GetBody in place.
+func TestTheTransportNeverReplaysARequest(t *testing.T) {
+	srv := sseServer(0, nil)
+	defer srv.Close()
+	var dials, writes atomic.Int32
+	d := &net.Dialer{}
+	client := newClient(4, false, func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		c, err := d.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return failSecondWrite{Conn: c, writes: &writes}, nil
+	})
+	body := []byte(`{"model":"m","stream":true}`)
+	first := send(context.Background(), client, srv.URL, "", body, 5*time.Second)
+	if first.Outcome != outcomeCompleted || first.Attempts != 1 {
+		t.Fatalf("first request %+v", first.Row)
+	}
+	second := send(context.Background(), client, srv.URL, "", body, 5*time.Second)
+	if second.Outcome != outcomeTransport || second.ErrPhase != "request" || dials.Load() != 1 || second.Attempts != 1 {
+		t.Fatalf("second request %+v after %d dial(s); a replay would complete it on a second connection",
+			second.Row, dials.Load())
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "i/o timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+// A dial that times out is a timeout in the dial phase, whichever deadline was nearer.
+// Mutation that turns this red: classify without the net.Error timeout contract.
+func TestADialTimeoutIsATimeout(t *testing.T) {
+	client := newClient(4, false, func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: timeoutErr{}}
+	})
+	r := send(context.Background(), client, "http://192.0.2.1:9/v1", "", []byte(`{}`), 30*time.Second)
+	if r.Outcome != outcomeTimeout || r.ErrPhase != "dial" {
+		t.Fatalf("a dial i/o timeout was classified %q in phase %q", r.Outcome, r.ErrPhase)
+	}
+}
+
+// Any error frame fails the request, whatever its message, and so does a malformed frame or a stream with no content.
+// Mutation that turns this red: decide success from the error's message text.
+func TestTheStreamOracleRefusesEveryBrokenShape(t *testing.T) {
+	for name, body := range map[string]string{
+		"error with no message":  `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n" + `data: {"error":{"code":"boom"}}` + "\n\n" + "data: [DONE]\n\n",
+		"error with empty text":  `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n" + `data: {"error":{"message":""}}` + "\n\n" + "data: [DONE]\n\n",
+		"malformed frame":        `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n" + "data: {not json\n\n" + "data: [DONE]\n\n",
+		"done with no content":   "data: [DONE]\n\n",
+		"content without [DONE]": `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n",
+	} {
+		st, err := readStream(strings.NewReader(body), func() {})
+		if err != nil || st.complete() {
+			t.Errorf("%s: read as complete (%+v, %v)", name, st, err)
+		}
+	}
+	st, err := readStream(strings.NewReader(frame+frame+"data: [DONE]\n\n"), func() {})
+	if err != nil || !st.complete() || st.frames != 2 {
+		t.Errorf("a clean stream was not complete: %+v, %v", st, err)
 	}
 }

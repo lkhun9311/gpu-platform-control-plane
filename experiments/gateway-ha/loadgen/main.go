@@ -85,9 +85,20 @@ type Row struct {
 	Status    int     `json:"status"`
 	Outcome   string  `json:"outcome"`
 	// Code is the gateway's machine-readable error code for a refusal, or the in-band error code of a cut stream.
-	Code      string `json:"code,omitempty"`
-	Done      bool   `json:"done"`
-	Reused    bool   `json:"conn_reused"`
+	Code   string `json:"code,omitempty"`
+	Done   bool   `json:"done"`
+	Reused bool   `json:"conn_reused"`
+	// Attempts is how many connections the transport took for this request.
+	// The client never retries, so anything above 1 means the transport replayed it and the row is not one attempt.
+	Attempts int `json:"attempts"`
+	// Frames counts the content frames, and Malformed the data lines that were neither JSON nor [DONE].
+	Frames    int `json:"frames"`
+	Malformed int `json:"malformed"`
+	// ErrPhase says where a failed request stopped: dial (no connection), request (connected, no response headers),
+	// body (headers arrived, the stream did not finish), or cancel (the loadgen itself stopped).
+	// Request covers both a failed write and a silent upstream, because the transport buffers the write and its trace
+	// reports success before the flush that fails.
+	ErrPhase  string `json:"err_phase,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
 	Err       string `json:"err,omitempty"`
 }
@@ -145,6 +156,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	timeout := fs.Duration("timeout", 30*time.Second, "deadline for one request, stream included")
 	maxTokens := fs.Int("max-tokens", 16, "max_tokens in the request body")
 	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
+	fresh := fs.Bool("fresh-conns", false,
+		"open a new connection for every request, so a Service spreads requests over its endpoints rather than its few idle connections")
 	collapse := fs.Float64("stop-below-completed", 0,
 		"stop the ramp after a step whose completed fraction is below this; 0 never stops early")
 	var slo stopRule
@@ -193,19 +206,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}()
 
-	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:               nil,
-			DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			MaxIdleConns:        *maxIdle,
-			MaxIdleConnsPerHost: *maxIdle,
-			// No cap on open connections: a cap makes a send wait for a free one, which is closed loop.
-			MaxConnsPerHost:    0,
-			IdleConnTimeout:    90 * time.Second,
-			DisableCompression: true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := newClient(*maxIdle, *fresh, (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext)
 	body, _ := json.Marshal(map[string]any{
 		"model": *model, "stream": true, "max_tokens": *maxTokens,
 		"messages": []map[string]string{{"role": "user", "content": "hello"}},
@@ -309,19 +310,61 @@ type sent struct {
 	sentAt time.Time
 }
 
+// newClient builds the loadgen's client; dial is a parameter so a test can fail a connection where it chooses.
+func newClient(maxIdle int, fresh bool, dial func(context.Context, string, string) (net.Conn, error)) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:               nil,
+			DialContext:         dial,
+			DisableKeepAlives:   fresh,
+			MaxIdleConns:        maxIdle,
+			MaxIdleConnsPerHost: maxIdle,
+			// No cap on open connections: a cap makes a send wait for a free one, which is closed loop.
+			MaxConnsPerHost:    0,
+			IdleConnTimeout:    90 * time.Second,
+			DisableCompression: true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // send makes one request and classifies it.
 // The result is named so the deferred stamp of the latency and the reuse lands in what is returned.
 func send(ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration) (r sent) {
 	r = sent{Row: Row{TTFBMs: -1, TTFTMs: -1}}
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// The trace callbacks run on the transport's goroutines, so what they record is read under mu.
+	var mu sync.Mutex
 	var reused bool
-	trace := &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { reused = i.Reused }}
+	attempts := 0
+	trace := &httptrace.ClientTrace{
+		GotConn: func(i httptrace.GotConnInfo) {
+			mu.Lock()
+			attempts++
+			reused = i.Reused
+			mu.Unlock()
+		},
+	}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(reqCtx, trace), http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		r.sentAt = time.Now()
 		r.SentUnix, r.Outcome, r.Err, r.LatencyMs = unixMs(r.sentAt), outcomeTransport, err.Error(), 0
 		return r
+	}
+	// bytes.NewReader gives the request a GetBody, and with one Go's transport silently resends a request whose write
+	// to a reused connection failed before any byte left; the study registers a client that never retries.
+	req.GetBody = nil
+	phase := func(stage string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case ctx.Err() != nil:
+			return "cancel"
+		case attempts == 0:
+			return "dial"
+		}
+		return stage
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -332,10 +375,12 @@ func send(ctx context.Context, client *http.Client, url, key string, body []byte
 	resp, err := client.Do(req)
 	defer func() {
 		r.LatencyMs = ms(time.Since(r.sentAt))
-		r.Reused = reused
+		mu.Lock()
+		r.Reused, r.Attempts = reused, attempts
+		mu.Unlock()
 	}()
 	if err != nil {
-		r.Outcome, r.Err = errOutcome(ctx, reqCtx, err), short(err.Error())
+		r.Outcome, r.Err, r.ErrPhase = errOutcome(ctx, reqCtx, err), short(err.Error()), phase("request")
 		return r
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -355,35 +400,50 @@ func send(ctx context.Context, client *http.Client, url, key string, body []byte
 		}
 		return r
 	}
-	done, streamErr, code, readErr := readStream(resp.Body, func() {
+	st, readErr := readStream(resp.Body, func() {
 		if r.TTFTMs < 0 {
 			r.TTFTMs = ms(time.Since(r.sentAt))
 		}
 	})
-	r.Done = done
-	r.Code = code
+	r.Done, r.Code, r.Frames, r.Malformed = st.done, st.code, st.frames, st.malformed
 	switch {
-	case readErr != nil && reqCtx.Err() != nil:
-		r.Outcome, r.Err = errOutcome(ctx, reqCtx, readErr), short(readErr.Error())
-	case done && streamErr == "" && readErr == nil:
+	case readErr != nil && (reqCtx.Err() != nil || isTimeout(readErr)):
+		r.Outcome, r.Err, r.ErrPhase = errOutcome(ctx, reqCtx, readErr), short(readErr.Error()), phase("body")
+	case st.complete() && readErr == nil:
 		r.Outcome = outcomeCompleted
 	default:
 		r.Outcome = outcomeStreamCut
-		r.Err = short(strings.TrimSpace(streamErr + " " + errText(readErr)))
+		r.Err = short(strings.TrimSpace(st.errText + " " + errText(readErr)))
+		if readErr != nil {
+			r.ErrPhase = phase("body")
+		}
 	}
 	return r
 }
 
+// stream is what readStream saw.
+// sawError is sticky and does not depend on the error's text, because an error object with an empty message is still
+// an error frame, and the registration counts any error frame as a failed request.
+type stream struct {
+	done, sawError    bool
+	frames, malformed int
+	errText, code     string
+}
+
+// complete is the success rule: [DONE] arrived, no error frame and no malformed frame came, and at least one content
+// frame did, so a stream that ends at once with [DONE] is not a completed answer.
+func (s stream) complete() bool { return s.done && !s.sawError && s.malformed == 0 && s.frames > 0 }
+
 // readStream reads an SSE body to its end, calling first on the first frame that carries content.
-// It reports whether data: [DONE] arrived, the in-band error text and code if any, and the read error.
-func readStream(body io.Reader, first func()) (done bool, streamErr, code string, err error) {
+// It reports what the stream held and the read error.
+func readStream(body io.Reader, first func()) (st stream, err error) {
 	br := bufio.NewReaderSize(body, 16*1024)
 	for {
 		line, rerr := br.ReadBytes('\n')
 		if bytes.HasPrefix(line, []byte("data:")) {
 			payload := bytes.TrimSpace(line[len("data:"):])
 			if string(payload) == "[DONE]" {
-				done = true
+				st.done = true
 			} else {
 				var ev struct {
 					Error *struct {
@@ -396,22 +456,26 @@ func readStream(body io.Reader, first func()) (done bool, streamErr, code string
 						} `json:"delta"`
 					} `json:"choices"`
 				}
-				if json.Unmarshal(payload, &ev) == nil {
-					if ev.Error != nil {
-						streamErr = ev.Error.Message
-						code = fmt.Sprint(ev.Error.Code)
+				switch {
+				case json.Unmarshal(payload, &ev) != nil:
+					st.malformed++
+				case ev.Error != nil:
+					st.sawError = true
+					st.errText = ev.Error.Message
+					if ev.Error.Code != nil {
+						st.code = fmt.Sprint(ev.Error.Code)
 					}
-					if len(ev.Choices) > 0 && ev.Choices[0].Delta.Content != "" {
-						first()
-					}
+				case len(ev.Choices) > 0 && ev.Choices[0].Delta.Content != "":
+					st.frames++
+					first()
 				}
 			}
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
-				return done, streamErr, code, nil
+				return st, nil
 			}
-			return done, streamErr, code, rerr
+			return st, rerr
 		}
 	}
 }
@@ -434,10 +498,17 @@ func errOutcome(run, req context.Context, err error) string {
 	switch {
 	case run.Err() != nil:
 		return outcomeCancelled
-	case req.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+	case req.Err() != nil || errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
 		return outcomeTimeout
 	}
 	return outcomeTransport
+}
+
+// isTimeout is the net.Error timeout contract, which a dial's own timeout meets without being the request's deadline.
+// Before it was read, the same dial i/o timeout landed under timeout or transport depending on which fired first.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func errText(err error) string {
