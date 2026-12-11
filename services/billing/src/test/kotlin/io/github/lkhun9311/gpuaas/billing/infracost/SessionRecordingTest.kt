@@ -84,4 +84,22 @@ class SessionRecordingTest {
         assertThat(Files.readAllLines(calls).single { "describe-spot-price-history" in it })
             .contains("--start-time 2026-12-07T05:55:52+00:00 --end-time 2026-12-07T07:20:15+00:00")
     }
+
+    @Test
+    fun `both cleanup paths write the instance record, before a failed scale-down can return`() {
+        val lines = Files.readAllLines(script)
+        // Serving sessions end in gpu_down, training and study sessions in train_down; either alone leaves paid runs unrated.
+        for (name in listOf("gpu_down", "train_down")) {
+            val start = lines.indexOf("$name() {")
+            check(start >= 0) { "$name is no longer in $script" }
+            val body = lines.subList(start, (start until lines.size).first { lines[it] == "}" })
+            val record = body.indexOfFirst { "record_instance_time \$ids" in it }
+            assertThat(record).describedAs("$name calls record_instance_time").isGreaterThanOrEqualTo(0)
+            val failed = body.indexOfFirst { "bad \"S6" in it }
+            val earlyReturn = (maxOf(failed, 0) until body.size).firstOrNull { body[it].trim() == "return 0" }
+            if (failed >= 0 && earlyReturn != null) {
+                assertThat(record).describedAs("$name records before returning on a failed scale-down").isLessThan(earlyReturn)
+            }
+        }
+    }
 }

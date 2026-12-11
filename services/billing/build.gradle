@@ -95,6 +95,8 @@ tasks.named('test') {
     // SessionRecordingTest runs record_instance_time from the session script, which lives outside this project.
     // Without declaring it, a changed script leaves the test task up to date and its old pass stands.
     inputs.file('../../hack/eks-gitops-session.sh')
+    // StaleAfterDeadlineTest reads the CronJob manifest for the same reason: a changed deadline must rerun it.
+    inputs.file('../control-api/deploy/billing-kind.yaml')
     testLogging {
         events 'failed'
         exceptionFormat 'full'

@@ -1721,6 +1721,7 @@ train_down() {
   DDP_COLLECTORS=()
   AR_COLLECTORS=()
   [[ -n "$SCALED_UP$GPU_ARMED" ]] || return 0
+  local ids
   if [[ -n "$SCALED_UP" ]]; then
     log "scaling $TRAIN_GROUP to 0"
     if why="$(paid_phase scale-down $(($(phase_mono) + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA)) \
@@ -1729,9 +1730,14 @@ train_down() {
       SCALED_UP=""
     else
       bad "S6: $why; the GPU deadline stays armed"
-      return 0
     fi
   fi
+  # Training and study runs end here rather than in gpu_down, so billing's instance record is written here too.
+  # It runs after a failed scale-down as well, where an instance still up is recorded as an open interval.
+  ids="$(sort -u "$GPU_INSTANCES_FILE" 2>/dev/null | sed '/^$/d' | tr '\n' ' ')"
+  # shellcheck disable=SC2086  # one argument per instance ID
+  [[ -n "$ids" ]] && record_instance_time $ids
+  [[ -z "$SCALED_UP" ]] || return 0
   # Removed only once the nodes are verifiably gone; a leftover schedule makes the next session refuse to arm.
   if paid_phase ttl-disarm $(($(phase_mono) + SESSION_CALL)) ttl_disarm 2>>"$EXDIR/session.log"; then
     rm -f "$GPU_TTL_FILE"
