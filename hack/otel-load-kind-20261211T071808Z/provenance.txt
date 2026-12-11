@@ -1,0 +1,7 @@
+commit=b65e22430d044198e299e1a3757cdc2b5082c08e
+dirty_tracked_files=1
+run_id=7ce8c80d
+n=300 c=16 export_interval_ms=5000
+stub=stub://profile?tokens=16&ttft-ms=5&itl-ms=2&usage=request
+tenants=otel-a otel-b
+ledger_settled_max_seq=303 at_unix_ns=1796973597144612194
