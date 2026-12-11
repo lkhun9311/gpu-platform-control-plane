@@ -10,7 +10,7 @@
     release.py guard --url CHAT_URL --key KEY --model M --run-id ID --concurrency C --stop-file F --max-s S
                      --rows FILE
     release.py settle --url CHAT_URL --key KEY --model M --run-id ID --backends NS/A,NS/B [--max-s S]
-    release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T
+    release.py guard-check --rows FILE --stable-backend NS/NAME --action-start T --action-end T [--max-stable-gap-ms MS]
     release.py action --record RECORD --rows F --window F --before F --after F
     release.py rollout-check --dep-before F --dep-after F --pods-before F --pods-after F --model M --uri URI
     release.py decide --rows F --window F --before F --after F --stable-ref REF --canary-ref REF
@@ -144,7 +144,43 @@ def cmd_guard(a):
     return 1 if timed_out else 0
 
 
-def guard_summary(rows, stable_backend, action_start=None, action_end=None):
+# GUARD_MAX_STABLE_GAP_MS is a registered setting, not a measurement: the longest stretch of an action in which no
+# successful stable request may be sent.
+# It follows from how the guard sends.
+# Two workers each send, wait for the whole answer, then pause 0.1 s, and the gateway splits them one in two.
+# So when nothing fails, the stable gap is at most one worker cycle on the other arm: the pause plus its slowest
+# healthy answer.
+# The slowest arm a scenario serves healthy is the r3 canary, configured with a 2,500 ms first token, which makes that
+# cycle 2.6 s.
+# The setting is about twice that, so a slow healthy arm passes and a stable request held to the gateway's 30 s
+# timeout does not.
+GUARD_MAX_STABLE_GAP_MS = 5000.0
+
+
+def max_stable_gap_ms(rows, stable_backend, action_start, action_end):
+    """The longest time, over the action, between the sends of consecutive successful stable requests.
+
+    The series starts at the last success sent at or before the action's start and ends at the first sent at or after
+    its end, so a gap that straddles either edge is counted whole.
+    Without a success after the end it ends at the last moment the guard saw anything, so a guard that went blind
+    reports the time it was blind rather than nothing.
+    None when there is no action to measure.
+    """
+    if action_start is None or action_end is None:
+        return None
+    ok = sorted(r["sent"] for r in rows
+                if r.get("backendHeader") == stable_backend and r.get("status") == 200 and r.get("done")
+                and r.get("error") is None and isinstance(r.get("sent"), (int, float)))
+    before = [t for t in ok if t <= action_start]
+    after = [t for t in ok if t >= action_end]
+    seen = [r["ended"] for r in rows if isinstance(r.get("ended"), (int, float))]
+    points = [before[-1] if before else action_start]
+    points += [t for t in ok if action_start < t < action_end]
+    points.append(after[0] if after else max(seen + [action_end]))
+    return round(max(b - a for a, b in zip(points, points[1:])) * 1000, 1)
+
+
+def guard_summary(rows, stable_backend, action_start=None, action_end=None, max_gap_ms=GUARD_MAX_STABLE_GAP_MS):
     """Counts the guard's failures by where the gateway routed them; only the stable backend's must be zero.
 
     covered says the stable backend answered a request sent at or before the action started and one sent at or after
@@ -175,16 +211,21 @@ def guard_summary(rows, stable_backend, action_start=None, action_end=None):
             out["unroutedFailures"] += 1
     out["failedIds"] = out["failedIds"][:20]
     out["covered"] = out["stableOkAtOrBeforeStart"] > 0 and out["stableOkAtOrAfterEnd"] > 0
+    # Coverage looks only at the two edges, so a stable backend silent for most of the action could still pass it.
+    out["maxStableGapMs"] = max_stable_gap_ms(rows, stable_backend, action_start, action_end)
+    out["maxStableGapSettingMs"] = max_gap_ms
+    out["gapWithinSetting"] = out["maxStableGapMs"] is not None and out["maxStableGapMs"] <= max_gap_ms
     return out
 
 
 def cmd_guard_check(a):
     if not a.action_end > a.action_start:
         raise ValueError(f"the action must end after it starts, got {a.action_start} and {a.action_end}")
-    s = guard_summary(loadgen.read_rows(a.rows), a.stable_backend, a.action_start, a.action_end)
+    s = guard_summary(loadgen.read_rows(a.rows), a.stable_backend, a.action_start, a.action_end,
+                      a.max_stable_gap_ms)
     print(json.dumps(s, sort_keys=True))
     # Stable rows from before the action alone would pass a guard that stopped sending once the action began.
-    return 0 if s["covered"] and s["stableFailures"] == 0 else 1
+    return 0 if s["covered"] and s["stableFailures"] == 0 and s["gapWithinSetting"] else 1
 
 
 def _inputs(a):
@@ -424,6 +465,8 @@ def main(argv=None):
     s.add_argument("--stable-backend", required=True)
     s.add_argument("--action-start", type=float, required=True, help="wall-clock time the action began")
     s.add_argument("--action-end", type=float, required=True, help="wall-clock time the action was seen complete")
+    s.add_argument("--max-stable-gap-ms", type=float, default=GUARD_MAX_STABLE_GAP_MS,
+                   help="setting: the longest stretch of the action without a successful stable send")
     s.set_defaults(fn=cmd_guard_check)
 
     s = sub.add_parser("rollout-check")

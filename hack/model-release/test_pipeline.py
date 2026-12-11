@@ -403,6 +403,44 @@ class ActionGate(ReleaseHarness):
         self.assertEqual(self.action(p, p("broken.json"))["action"], "remove-canary")
 
 
+class GuardGap(unittest.TestCase):
+    """maxStableGapMs catches a stable backend that goes quiet inside an action whose edges are both covered."""
+    S = "serving/stub-chat"
+    RUNS = os.path.join(HERE, "runs")
+
+    def rows(self, sends, status=200, backend=None):
+        return [{"id": f"g{i}", "seq": i, "sent": t, "ended": t + 0.01, "status": status, "done": status == 200,
+                 "error": None, "backendHeader": backend or self.S} for i, t in enumerate(sends)]
+
+    def test_a_gap_straddling_the_start_is_counted_whole(self):
+        self.assertEqual(release.max_stable_gap_ms(self.rows([4.0, 16.0, 21.0]), self.S, 10.0, 20.0), 12000.0)
+
+    def test_failed_and_canary_rows_do_not_fill_a_gap(self):
+        rows = self.rows([9.0, 20.5]) + self.rows([12.0], status=502) + self.rows([14.0], backend="other")
+        self.assertEqual(release.max_stable_gap_ms(rows, self.S, 10.0, 20.0), 11500.0)
+
+    def test_a_guard_that_went_blind_reports_the_time_it_was_blind(self):
+        rows = self.rows([9.0, 10.5]) + [{"id": "x", "seq": 9, "sent": 11.0, "ended": 41.0, "status": 502,
+                                          "done": False, "error": None, "backendHeader": self.S}]
+        self.assertEqual(release.max_stable_gap_ms(rows, self.S, 10.0, 20.0), 30500.0)
+
+    def archived(self, run, scenario):
+        d = os.path.join(self.RUNS, run, scenario)
+        with open(os.path.join(d, "guard.json")) as f:
+            g = json.load(f)
+        return release.guard_summary(loadgen.read_rows(os.path.join(d, "guard-rows.jsonl")), self.S,
+                                     g["actionStart"], g["actionEnd"])
+
+    def test_the_archived_failure_fails_the_gap_and_the_archived_pass_passes_it(self):
+        # Run 2 cut two stable requests during the roll, and the guard saw no stable success for the rest of it.
+        failed = self.archived("20261211T153526Z", "promote")
+        self.assertGreater(failed["maxStableGapMs"], release.GUARD_MAX_STABLE_GAP_MS)
+        self.assertFalse(failed["gapWithinSetting"])
+        for scenario in ("promote", "rollback"):
+            passed = self.archived("20261211T160515Z", scenario)
+            self.assertTrue(passed["gapWithinSetting"], (scenario, passed["maxStableGapMs"]))
+
+
 class GuardCoverage(unittest.TestCase):
     S = "serving/stub-chat"
 
@@ -438,9 +476,12 @@ class GuardCoverage(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 return release.main(["guard-check", "--rows", path, "--stable-backend", self.S,
                                      "--action-start", "10", "--action-end", "20"])
-        self.assertEqual(check(self.rows([9.0, 21.0])), 0)
+        dense = [9.0 + i * 0.5 for i in range(25)]
+        self.assertEqual(check(self.rows(dense)), 0)
         self.assertEqual(check(self.rows([1.0, 2.0])), 1)
-        self.assertEqual(check(self.rows([9.0, 21.0]) + self.rows([15.0], status=503)), 1)
+        self.assertEqual(check(self.rows(dense) + self.rows([15.0], status=503)), 1)
+        # Covered at both edges and no failure, but nothing stable for 12 s of the action.
+        self.assertEqual(check(self.rows([9.0, 21.0])), 1)
 
     def test_a_guard_whose_deadline_ran_out_fails(self):
         gw = FakeGateway({self.S: (0.0, 200)})
