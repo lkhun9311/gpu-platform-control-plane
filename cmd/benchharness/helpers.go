@@ -27,10 +27,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"sigs.k8s.io/yaml"
@@ -759,7 +761,13 @@ func stubServe(args []string) error {
 		ConnContext:       stats.connContext,
 		ConnState:         stats.connState,
 	}
-	return srv.ListenAndServe()
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	return serveUntilSignalled(ctx, srv, ln, stubShutdownGrace)
 }
 
 // stubResponseTokens is how many tokens a response carries before pilot mode has its say: the request's own max_tokens
