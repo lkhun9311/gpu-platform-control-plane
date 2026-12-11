@@ -2,7 +2,9 @@
 
 Status: accepted, 2026-12-12.
 Scope: `services/billing` (new), one function in `hack/eks-gitops-session.sh`, one kind manifest beside the control API's.
-The control API and its `.proto` are not changed.
+The control API's `.proto` gained three things billing needs, on the control API's own branch: a resume position on
+`StreamUsageRecords`, an `ingested_through` mark on `TenantUsage`, and a `USAGE_READER` role (see
+`docs/superpowers/specs/2026-12-11-control-api-grpc-design.md`); each is an addition, so older callers are unaffected.
 
 ## Problem: metering is not rating
 
@@ -71,8 +73,6 @@ A scheduled method computes and stores invoices.
 
 - Cost: a second service, a second Postgres, a gRPC client to keep compatible with the control API's `.proto`, and a
   network hop on every row.
-  The control API's stream takes no resume position, so a restart re-reads the window from its start and skips what it
-  already committed (see "Restart" below).
 - Why it fits now:
   - The gRPC port already exists, was built for control-path callers with deadlines, and its stream is already paged by a
     keyset cursor on the server; billing is the caller it was designed for.
@@ -99,23 +99,48 @@ A validator refuses a window that has not settled — one ending less than `bill
 
 The reader opens `StreamUsageRecords` with a deadline over the whole stream (`billing.control-api.stream-deadline`, a
 setting, 5 min), so a stalled server fails the step rather than holding it.
-At each chunk commit it stores its cursor in the step's ExecutionContext, in the same transaction as the chunk's lines:
-the end time of the last row read and the entry ids read at exactly that time.
-On restart it opens the stream again and skips every row ending before that time, or at it with a recorded id.
+The control API also caps a whole stream on its side (`control-api.grpc.max-stream-duration`, 5 min by default); either
+bound fails the step, and the restart below continues from the last committed chunk.
+At each chunk commit the reader stores its cursor in the step's ExecutionContext, in the same transaction as the
+chunk's lines: the end time and entry id of the last row read, the server's own `(ended_at, entry_id)` position.
+On restart it sends that position as the stream's `after`, and the server reads only the rows after it.
 
-Only the end-time part of the server's `(ended_at, entry_id)` order is relied on.
-The server sorts entry ids with Postgres's text collation, which need not agree with Kotlin's string order, so a cursor
-of "the last entry id" could skip or repeat rows under a collation difference; a set of ids at one end time cannot.
-The reader checks on every row, skipped or not, that end times never decrease and stay inside the window, and fails the
-step otherwise, because the skip rule is only sound under that order.
+The comparison is the server's, in Postgres's own collation of entry ids, so billing never has to reproduce that order.
+An earlier version, with no resume position on the server, re-read the window and skipped rows client-side, and to stay
+clear of collation it had to keep every entry id at the cursor's end time.
+The reader checks on every row that end times never decrease, stay inside the window and, on a restart, are not before
+the position or the position's own row, and fails the step otherwise.
+A server that ignored `after` would send the window from its start and fail that check at its first earlier row; a repeat
+of another row at the position's own end time cannot be told apart and is absorbed by the upsert.
 
 The proto exposes no ledger sequence number, so the line key uses the entry id, which is the ledger's own primary key
 and idempotency key.
+
+### Completeness
+
+Matching totals do not show the ledger was whole: if the control API's puller falls behind the gateways, the stream and
+`GetTenantUsage` read the same incomplete ledger, agree, and would finalize an undercharge for good.
+Elapsed time since the window ended (`settle-after`) says nothing about whether the copy kept up.
+So `reconcileInvoice` reads `ingested_through` with the totals and refuses to finalize unless it is at or past the
+window's end.
+The control API reports it as the earliest time at which each configured gateway ledger was last read to its end, and
+a puller that stops succeeding stops moving it; unset means the control API cannot say, and is refused the same way.
+A refusal is recorded in `invoice_reconciliations` as INCOMPLETE with its reason, in its own transaction.
+The invoice stays OPEN, and the job ends FAILED, which is not terminal: the same parameters launched later re-rate the
+window and reconcile again.
+`settle-after` stays as the allowance for rows still in a gateway's own queue or spool, which the mark does not cover.
 
 ### Writer
 
 `INSERT ... ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO NOTHING`.
 The reader's cursor already prevents a second write; the key makes a cursor error harmless instead of a double charge.
+The lines' trigger refuses any change to a line of a final invoice, checked against the invoice a line leaves as well as
+the one it joins, and refuses any change of a line's invoice key at all; checking only the new parent let a line move
+out of a final invoice into an open one.
+That trigger is in `V1__billing.sql`, edited in place, as the INCOMPLETE outcome and its `reason` column are.
+That is safe under the same condition as the earlier in-place edits: billing has not been deployed anywhere, so no
+database holds the earlier V1 and Flyway's checksum has nothing to disagree with.
+Once a billing database exists, such changes become new migrations.
 
 ### Reconciliation
 
@@ -143,8 +168,9 @@ The JobRepository is in billing's database (`V2__spring_batch.sql`, Spring Batch
 |---|---|
 | COMPLETED | Refused with `JobInstanceAlreadyCompleteException`; nothing is read or written |
 | FAILED in `rateUsage` (stream error, deadline, crash) | Restarts that step from the cursor of its last committed chunk |
-| FAILED in `reconcileInvoice` (MISMATCH, or no exchange rate) | Re-rates the whole window (the rating step is `allowStartIfComplete`), then reconciles again; the upsert writes each line once |
+| FAILED in `reconcileInvoice` (MISMATCH, INCOMPLETE, or no exchange rate) | Re-rates the whole window (the rating step is `allowStartIfComplete`), then reconciles again; the upsert writes each line once |
 | STARTED, left by a runner that died | Released first, then restarted from the cursor, as below |
+| STARTED, left by a runner that died after the invoice's finalization committed | Released, then `openInvoice` finds the invoice final at the same price version and the job ends COMPLETED without reading a row or touching a line; a final invoice at another price version is still refused |
 
 A runner killed mid-step never writes its end, so its execution stays STARTED and Spring Batch refuses every later launch
 as already running.
@@ -154,6 +180,11 @@ The condition relied on is the Pod's `activeDeadlineSeconds` (1800): the kubelet
 runner on a node cut off from the control plane is dead within it, and no runner can still own an older execution.
 `concurrencyPolicy: Forbid` is not what makes this safe, because it covers neither a Pod on a lost node nor a Job created
 by hand; a runner started any other way must honour the same deadline.
+`StaleAfterDeadlineTest` reads the CronJob in `billing-kind.yaml` and `stale-after` in `application.yaml` (or a
+`BILLING_RUN_STALE_AFTER` the manifest sets) and fails unless `stale-after` exceeds `activeDeadlineSeconds` by 5
+minutes.
+The margin is a setting, chosen for the kubelet's enforcement, the Pod's termination grace period and clock skew between
+the runner that created an execution and the one that releases it.
 
 The CronJob's run treats an already-completed day as done, so a repeated trigger is harmless.
 With no arguments it rates the previous UTC day; `--from`/`--to` (both or neither) and `--tenant` rate another window,
@@ -283,6 +314,8 @@ A field billing reads that is removed fails billing's compilation.
 What compilation cannot catch — a renumbered field, a changed type, a removed field billing does not name — is caught by
 `ProtoContractTest`, which requires every line of a committed golden (`control-api-contract.txt`) to still hold in the
 generated descriptors and lets additions pass.
+The golden now also lists `StreamUsageRecordsRequest.after`, `StreamPosition` and `TenantUsage.ingested_through`, the
+fields billing started to read.
 `buf breaking` was not used because the repository pins no `buf`; the test needs nothing beyond the generated code.
 The billing CI workflow runs on a change to the `.proto` as well as to billing.
 
@@ -297,19 +330,21 @@ It is created suspended, so a cluster left running does not start billing by its
 It is a separate file in a separate namespace because `hack/control-api-kind.sh` requires the `control-api` namespace to
 hold no Pod at all after it kills the control API and its Postgres; a billing Postgres there would fail that check.
 None of the rehearsal scripts applies it yet, and it has not been run on kind.
+The control API account in its `billing-control-api` Secret is a `USAGE_READER`: it reads every tenant's usage totals
+and records and nothing else, so billing holds no credential that can issue or revoke keys or create tenants.
+The manifest's header has the one account-list entry the control API needs for it.
 
 ## Switch signals
 
 These are conditions to watch, not measurements; none has been observed.
 
 - **Event streaming (Kafka, or CDC from the control API's ledger):** when a tenant needs its charges sooner than the
-  daily run plus `settle-after` gives them (prepaid credit, spend limits that must cut off service), or when the window
-  re-read on restart becomes the dominant cost.
+  daily run plus `settle-after` gives them (prepaid credit, spend limits that must cut off service), or when the wait
+  for `ingested_through` to pass a window's end becomes the dominant delay.
   The ledger's append-only rows and entry-id key are already the shape a change stream needs.
 - **Partitioned steps:** when one day's window for the largest tenant no longer completes inside the CronJob's
   `activeDeadlineSeconds` (a setting, 1800 s), partition the window by time range; each partition gets its own cursor,
   and the line key already makes overlapping partitions safe.
-  Before that, the control API's stream should gain a resume position, so a restart stops re-reading.
 - **A commercial billing engine:** when pricing needs tiers, commitments, credits, proration across plan changes,
   invoices sent to customers, or tax — the parts listed as out of scope below.
   Billing's metering-to-rated-line boundary is where such an engine would take over; the reconciliation stays.
@@ -324,15 +359,14 @@ These are conditions to watch, not measurements; none has been observed.
 
 ## Verification
 
-36 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
+41 tests (`services/billing/README.md` states them by class; CI compares that with the executed suite):
 Testcontainers Postgres 16 and an in-process gRPC server standing in for the control API's `UsageService`, with Basic
 credentials required.
 
 | Check | Deliberate break | Result |
 |---|---|---|
 | Happy path reconciles | writer drops one line per chunk | red: 8 tests, including the happy path (MISMATCH) |
-| Restart resumes from the cursor | the reader skips nothing on restart | red: restart test, 250 rows read where 150 were new |
-| Restart inside a group of rows sharing one end time | the reader skips every row at the cursor's end time | red: restart and deadline tests |
+| Restart resumes from the cursor, server-side | the client sends no `after` on restart | red: restart, deadline and stale-release tests, each failing the reader's check that a resumed row is after the position (the server sent the window again) |
 | Rerun is idempotent | plain INSERT instead of the upsert | red: rerun test (duplicate key) and mismatch-then-fix test |
 | MISMATCH fails the job, invoice not final | `reconcile` always answers RECONCILED | red: mismatch test and the unit test |
 | Stream deadline fails the step, job restartable | stream opened without a deadline | red: the test's own 60 s timeout |
@@ -348,23 +382,32 @@ credentials required.
 | An explicit window replaces yesterday | `--from` ignored for yesterday | red: 2 plan tests; a first break that did not compile tested nothing and was replaced |
 | Only a terminated instance gets an end | the script's state check removed | red: a running instance got `observed-after` |
 | Billing refuses an open interval | the parser's open check removed | red |
-| Contract: renumbered or removed field | `UsageRecord.ended_at` 11→12; `TenantUsage.cost_usd` removed | red, both |
+| Contract: renumbered or removed field | `UsageRecord.ended_at` 11→12; `TenantUsage.cost_usd` removed; `StreamUsageRecordsRequest.after` 3→4 | red, each |
+| An incomplete ledger leaves the invoice open | the `ingested_through` check skipped | red: the completeness test, whose first run finalized, so its later launch was refused as complete |
+| A runner that died after finalizing | `openInvoice` throws on a final invoice again | red: the restart ended FAILED |
+| A refused `openInvoice` fails the job | its FAILED transition removed, so the catch-all carried it into rating | red: the other-price-version test |
+| A line cannot leave its invoice | the trigger back to checking the new parent only, with no key check | red: the line-move test |
+| `stale-after` above the Pod deadline by 5 min | the Pod's `activeDeadlineSeconds` set to 2400 in the manifest | red |
 
 Each break was applied to the committed code, the whole suite run, and the file restored with `git checkout`.
 
 ## Weak points
 
-- A restart re-reads the window from its start, because `StreamUsageRecords` takes no resume position; the work is
-  proportional to the window, not to what is left.
-- The `settle-after` grace is a setting, not derived from the control API's pull interval and lag.
+- `ingested_through` covers rows a gateway had written to its own store when it was read; a row still in a gateway's
+  queue or spool is not covered, so `settle-after` remains a setting standing in for that lag, not derived from it.
+  The mark also compares the control API's clock with the gateways' `ended_at`, so it assumes the two agree.
+- An invoice left OPEN by an INCOMPLETE ledger is rated again only by a later launch with the same window; the daily
+  run rates the previous day only, so a day refused this way needs the manual `--from`/`--to` run, as a missed day does.
 - Reserved GPU-seconds per tenant have no source in the platform's contract yet; the allocator takes them as input.
 - The instance-time rating has been run only on a test fixture: no session has yet recorded `instances.tsv` and
   `spot-price-history.json`, so the session script change is untested against AWS, and it was exercised only against a
   stubbed `aws` command (`SessionRecordingTest` runs the function from the committed script against it).
-- The stale-execution release is safe only for runners bounded by the Pod deadline; it reads the deadline from nothing,
-  so `stale-after` and `activeDeadlineSeconds` are kept apart by hand.
+- The stale-execution release is safe only for runners bounded by the Pod deadline.
+  `StaleAfterDeadlineTest` holds the shipped manifest and config apart by 5 minutes, but a runner started from another
+  manifest, or with `BILLING_RUN_STALE_AFTER` set outside it, is not checked.
 - The CronJob manifest has not been applied to any cluster, and no rehearsal script creates its Secrets.
 - Nothing serves the REST API on kind yet: the manifest has the CronJob only, not a billing Deployment.
-- The control API account billing uses must be an admin to read every tenant; there is no read-only cross-tenant role.
+- No rehearsal script yet creates the `USAGE_READER` account in the control API's account list or the Secret that
+  carries its password.
 - The in-process server is a fake of the control API's `UsageService`; parity with the real one rests on the shared
   `.proto` and on the control API's own `UsageGrpcTest`, not on a test that runs both.
