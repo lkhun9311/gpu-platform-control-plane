@@ -92,6 +92,9 @@ tasks.named('test') {
     useJUnitPlatform()
     // ProtoContractTest reads the control API's .proto through the generated descriptors, which the source set already
     // tracks; the golden it compares against is under src/test/resources and tracked as well.
+    // SessionRecordingTest runs record_instance_time from the session script, which lives outside this project.
+    // Without declaring it, a changed script leaves the test task up to date and its old pass stands.
+    inputs.file('../../hack/eks-gitops-session.sh')
     testLogging {
         events 'failed'
         exceptionFormat 'full'

@@ -52,6 +52,6 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-35 tests: `RateUsageJobTest` (9), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `AllocationAndBillTest` (4),
+36 tests: `RateUsageJobTest` (9), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (1), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (1), `ProtoContractTest` (1), `ArchitectureTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

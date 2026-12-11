@@ -78,7 +78,7 @@ class InstanceTimeRaterTest {
     fun `instances tsv refuses a row it cannot read rather than skipping it`() {
         assertThatThrownBy { SessionEvidence.parseInstances("label\tinstance_type\n") }.isInstanceOf(IllegalArgumentException::class.java)
         val bad = "label\tinstance_type\tavailability_zone\tlifecycle\tlaunch_time\tend_time\tend_source\n" +
-            "gpu-1\tg5.xlarge\tz\treserved\t2026-01-01T00:00:00Z\t2026-01-01T01:00:00Z\tobserved\n"
+            "gpu-1\tg5.xlarge\tz\treserved\t2026-01-01T00:00:00Z\t2026-01-01T01:00:00Z\tobserved-after\n"
         assertThatThrownBy { SessionEvidence.parseInstances(bad) }.hasMessageContaining("unknown lifecycle")
     }
 }

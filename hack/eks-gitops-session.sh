@@ -1284,23 +1284,32 @@ gpu_up() {
 # record_instance_time IDS...: what services/billing needs to rate this session's instance time, written beside the
 # rest of the evidence.
 # instances.tsv names each instance gpu-1, gpu-2, ... in ID order, never by its ID, so the file needs no redaction.
-# The end is EC2's own termination time from StateTransitionReason when it states one ("transition-reason"); otherwise
-# it is the time of this call, after the instance was seen terminated, so an upper bound ("observed-after").
-# spot-price-history.json is describe-spot-price-history over the instances' whole span, as the CLI prints it.
+# An interval is closed only for an instance EC2 itself reports terminated in the same read.
+# Its end is EC2's own termination time from StateTransitionReason when it states one ("transition-reason"); otherwise
+# it is the time of this read, which follows the termination, so an upper bound ("observed-after").
+# Any other instance, including one that could not be read, is written as an open interval: no end time and end_source
+# "open", which services/billing refuses to rate, so a still-running card is never billed as if it had stopped.
+# spot-price-history.json is describe-spot-price-history over the closed instances' whole span, as the CLI prints it.
 # Recorded, never judged: a failure here is logged and costs the session nothing but this record.
 record_instance_time() {
-  local tsv="$EXDIR/instances.tsv" n=0 i row type az life launch reason end src first="" last="" types=""
+  local tsv="$EXDIR/instances.tsv" n=0 i row type az life launch state reason end src first="" last="" types=""
   printf 'label\tinstance_type\tavailability_zone\tlifecycle\tlaunch_time\tend_time\tend_source\n' >"$tsv"
   for i in "$@"; do
     n=$((n + 1))
     row="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$i" \
-      --query 'Reservations[0].Instances[0].[InstanceType,Placement.AvailabilityZone,InstanceLifecycle,LaunchTime,StateTransitionReason]' \
+      --query 'Reservations[0].Instances[0].[InstanceType,Placement.AvailabilityZone,InstanceLifecycle,LaunchTime,State.Name,StateTransitionReason]' \
       --output text 2>&1)" || {
-      log "instances.tsv: could not read gpu-$n, so its time is not recorded"
+      log "instances.tsv: could not read gpu-$n, so it is recorded as an open interval"
+      printf 'gpu-%s\t-\t-\t-\t-\t\topen\n' "$n" >>"$tsv"
       continue
     }
-    IFS=$'\t' read -r type az life launch reason <<<"$row"
+    IFS=$'\t' read -r type az life launch state reason <<<"$row"
     [[ "$life" == spot ]] || life=on-demand
+    if [[ "$state" != terminated ]]; then
+      log "instances.tsv: gpu-$n is ${state:-in no state EC2 reported}, not terminated, so its interval is left open"
+      printf 'gpu-%s\t%s\t%s\t%s\t%s\t\topen\n' "$n" "$type" "$az" "$life" "$launch" >>"$tsv"
+      continue
+    fi
     if [[ "$reason" =~ \(([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]{2}:[0-9]{2}:[0-9]{2})\ GMT\) ]]; then
       end="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}+00:00"
       src=transition-reason

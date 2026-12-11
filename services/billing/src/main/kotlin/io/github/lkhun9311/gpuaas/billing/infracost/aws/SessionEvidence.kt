@@ -23,6 +23,8 @@ object SessionEvidence {
     const val SPOT_HISTORY = "spot-price-history.json"
     private val HEADER = listOf("label", "instance_type", "availability_zone", "lifecycle", "launch_time", "end_time", "end_source")
     private const val LINUX = "Linux/UNIX"
+    private const val OPEN = "open"
+    private val CLOSED_SOURCES = setOf("transition-reason", "observed-after")
 
     fun intervals(dir: Path): List<InstanceInterval> = parseInstances(Files.readString(dir.resolve(INSTANCES)))
 
@@ -35,6 +37,13 @@ object SessionEvidence {
         return lines.drop(1).mapIndexed { i, line ->
             val f = line.split('\t')
             require(f.size == HEADER.size) { "$INSTANCES row ${i + 1} has ${f.size} fields, not ${HEADER.size}" }
+            if (f[6] == OPEN || f[5].isEmpty()) {
+                throw OpenIntervalException(
+                    "$INSTANCES row ${i + 1} (${f[0]}) is open: the session did not see it terminated, so any end " +
+                        "rated here would understate its cost",
+                )
+            }
+            require(f[6] in CLOSED_SOURCES) { "$INSTANCES row ${i + 1}: unknown end_source '${f[6]}'" }
             InstanceInterval(
                 label = f[0],
                 instanceType = f[1],
@@ -68,6 +77,9 @@ object SessionEvidence {
     private fun JsonNode.text(field: String): String =
         get(field)?.takeIf { it.isTextual }?.asText() ?: throw IllegalArgumentException("a row has no text field $field")
 }
+
+/** An instance the session could not confirm terminated; its cost is unknown, not the cost up to some time. */
+class OpenIntervalException(message: String) : RuntimeException(message)
 
 /**
  * The stub [ActualCostSource]: one JSON file per session, written by hand or by a later Cost Explorer export.
