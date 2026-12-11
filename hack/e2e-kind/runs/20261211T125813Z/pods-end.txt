@@ -1,0 +1,22 @@
+NAMESPACE                           NAME                                                             READY   STATUS    RESTARTS      AGE     IP            NODE                                             NOMINATED NODE   READINESS GATES
+argocd                              argo-cd-argocd-application-controller-0                          1/1     Running   0             6m32s   10.0.73.237   node-a   <none>           <none>
+argocd                              argo-cd-argocd-applicationset-controller-6dc58c5644-f68lg        1/1     Running   0             6m34s   10.0.73.137   node-a   <none>           <none>
+argocd                              argo-cd-argocd-dex-server-59ff845f96-kft6m                       1/1     Running   0             6m34s   10.0.76.56    node-a   <none>           <none>
+argocd                              argo-cd-argocd-notifications-controller-557877dc4c-s57zd         1/1     Running   0             6m34s   10.0.71.189   node-a   <none>           <none>
+argocd                              argo-cd-argocd-redis-5f8648658c-s7v62                            1/1     Running   0             6m34s   10.0.71.49    node-a   <none>           <none>
+argocd                              argo-cd-argocd-repo-server-9c65c9fbc-pck85                       1/1     Running   0             6m33s   10.0.70.168   node-a   <none>           <none>
+argocd                              argo-cd-argocd-server-c6c4cd8bf-dxgtb                            1/1     Running   0             6m34s   10.0.74.182   node-a   <none>           <none>
+control-api                         control-api-5c7cbd76c-k5sr8                                      1/1     Running   1 (89s ago)   115s    10.0.76.189   node-a   <none>           <none>
+control-api                         postgres-5f59f66fcc-6t2xh                                        1/1     Running   0             115s    10.0.76.145   node-a   <none>           <none>
+e2e-ns                              e2e-fast-5dbd9ffd4b-g52c7                                        1/1     Running   0             2m2s    10.0.71.171   node-a   <none>           <none>
+e2e-ns                              e2e-slow-674964f69-b9tzv                                         1/1     Running   0             33s     10.0.79.163   node-a   <none>           <none>
+gpu-platform-control-plane-system   gateway-58646b8cbb-2h8wc                                         1/1     Running   0             2m22s   10.0.65.230   node-a   <none>           <none>
+gpu-platform-control-plane-system   gpu-platform-control-plane-controller-manager-5c775dc9d6-56x2w   1/1     Running   0             2m40s   10.0.64.224   node-a   <none>           <none>
+kube-system                         aws-node-cxwcz                                                   2/2     Running   0             7m52s   10.0.77.179   node-a   <none>           <none>
+kube-system                         coredns-c9b8d9647-4j5s2                                          1/1     Running   0             7m53s   10.0.75.34    node-a   <none>           <none>
+kube-system                         coredns-c9b8d9647-79985                                          1/1     Running   0             7m53s   10.0.71.176   node-a   <none>           <none>
+kube-system                         ebs-csi-controller-6cf9f647df-vm6kk                              6/6     Running   0             7m52s   10.0.65.108   node-a   <none>           <none>
+kube-system                         ebs-csi-controller-6cf9f647df-vvw69                              6/6     Running   0             7m52s   10.0.74.186   node-a   <none>           <none>
+kube-system                         ebs-csi-node-zqjbw                                               3/3     Running   0             7m52s   10.0.79.21    node-a   <none>           <none>
+kube-system                         kube-proxy-692h9                                                 1/1     Running   0             7m52s   10.0.77.179   node-a   <none>           <none>
+kueue-system                        kueue-controller-manager-7bbd68d487-tdq98                        1/1     Running   0             3m      10.0.64.244   node-a   <none>           <none>
