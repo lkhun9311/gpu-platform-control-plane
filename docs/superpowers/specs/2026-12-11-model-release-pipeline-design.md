@@ -1,7 +1,8 @@
 # Model release pipeline: versioned reference, canary beside stable, metric gate, promote or roll back
 
 Date: 2026-12-11.
-Status: implemented in `hack/model-release/` and `config/model-release/`; unit-tested; the kind rehearsal has not been run.
+Status: implemented in `hack/model-release/` and `config/model-release/`; unit-tested; rehearsed on kind, with two
+runs archived under `hack/model-release/runs/`.
 
 ## Intent
 
@@ -32,7 +33,9 @@ This design closes the part of that gap that can be closed on CPU stubs:
 | Throwaway kind cluster with ownership by mount | `hack/serving-release.sh` | copied into `hack/model-release/rehearse-kind.sh` |
 | Ready-at-generation wait and the gateway smoke | `hack/serving-release.sh`, `hack/serving-release/smoke.py` | the same wait facts; the smoke is not reused because its alarm timer is single-threaded |
 
-Nothing in the gateway or the controller changes.
+Nothing in the gateway changes.
+The controller changes in one place, found by the rehearsal: it now drains a replaced Pod of an InferenceDeployment
+without an engine (see the rehearsal findings below).
 
 ## Approaches considered
 
