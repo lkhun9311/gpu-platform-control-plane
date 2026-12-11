@@ -205,7 +205,8 @@ both ask security.Access; both authenticate against the same UserDetailsService
 | `NotFoundException` (unknown tenant, source, key, or another tenant's key) | `NOT_FOUND` |
 | `KeyRevokedException` on `ResolveKey` | `FAILED_PRECONDITION` |
 | database unreachable (`DataAccessResourceFailureException`, `TransientDataAccessException`) | `UNAVAILABLE` |
-| server-side call cap reached | `DEADLINE_EXCEEDED` |
+| a `Timestamp` outside 0001-01-01..9999-12-31 or with nanos outside 0..999999999 | `INVALID_ARGUMENT` |
+| server-side call cap reached, or Postgres cancelled the statement at it (SQLState 57014) | `DEADLINE_EXCEEDED` |
 | anything else | `INTERNAL`, with no message, so an exception's text does not leak |
 
 A revoked key is refused rather than answered with a status field, so a caller that forgets to read the field cannot
@@ -217,14 +218,33 @@ about another tenant's keys.
 
 ## Deadlines
 
-- The client's deadline cancels the handler's coroutine (grpc-kotlin does this).
-- Every blocking JDBC call runs in `runInterruptible(Dispatchers.IO)`, so a cancelled call interrupts the worker thread
-  rather than leaving it parked.
-  An interrupt does not abort a statement Postgres is already executing; that statement ends on its own or at the
-  connection's timeout, and its result is discarded.
-- A call with no deadline is capped by the server (`control-api.grpc.max-call-duration`, default 10s), because a
-  caller that forgets a deadline should not hold a thread forever.
-  The default is a setting, not a measurement.
+A first version bounded only the coroutine: `withTimeout` around `runInterruptible(Dispatchers.IO)`.
+A bare codex review found that this does not reach the database, and it was right: an interrupt does not stop a
+PostgreSQL socket read, so a stalled query kept its pooled connection after the caller had been answered.
+The deadline now reaches Postgres:
+
+- The budget of a call is the shorter of the server cap (`control-api.grpc.max-call-duration`, default 10s, a setting)
+  and what is left of the caller's gRPC deadline.
+- Every call runs in one read-only transaction whose first statement is
+  `SELECT set_config('statement_timeout', '<budget>ms', true)`, and the use cases join that transaction.
+  Postgres cancels any statement that outlives it, with SQLState 57014, which maps to `DEADLINE_EXCEEDED`.
+- `SET LOCAL` (through `set_config`, because `SET` takes no bind parameter) was chosen over JDBC's
+  `Statement.setQueryTimeout`.
+  The JDBC timeout is whole seconds, so a sub-second deadline would round up to a second.
+  pgjdbc enforces it from a client-side timer that sends a cancel over a second connection, whereas `statement_timeout`
+  is enforced by the server running the statement.
+  A transaction-local setting ends with the transaction, so it cannot leak to the connection's next borrower.
+- The coroutine timeout stays as a backstop, one second (`DomainCalls.GRACE`, a setting) above the statement timeout,
+  so that the database's cancel normally ends the call first and the worker is not interrupted inside JDBC.
+  A failure after the backstop fires is still reported as `DEADLINE_EXCEEDED`, not `INTERNAL`.
+- The last backstop is pgjdbc's `socketTimeout` (60s, a setting, in `application.yaml`), which drops a connection whose
+  socket stays silent, for the case where the database cannot even answer a cancel.
+
+## Wire validation
+
+A `google.protobuf.Timestamp` is checked with protobuf-java-util's `Timestamps.isValid` before it is converted.
+Without the check, nanos of a second or more were carried into the seconds, and a second past 9999-12-31 was read as a
+year Java can hold, so a malformed window was answered as if it were a real one.
 
 ## Tests
 
@@ -237,10 +257,29 @@ against the Testcontainers Postgres the suite already uses:
 - `PERMISSION_DENIED` for usage of another tenant;
 - `DEADLINE_EXCEEDED` from a client deadline against a slowed service, and from the server cap with no client deadline,
   each also checking that the worker thread was interrupted;
+- against a real stall: another connection holds `LOCK TABLE api_keys IN ACCESS EXCLUSIVE MODE`, so the resolve query
+  waits in Postgres; with the server cap, and separately with a client deadline, the call ends `DEADLINE_EXCEEDED`,
+  the pool's active connections return to their count before the call, and `pg_stat_activity` shows no resolve query
+  still running;
+- `INVALID_ARGUMENT` for out-of-range nanos and for an out-of-range second, the latter on both usage RPCs;
 - parity: `ResolveKey` against the REST key listing, and `GetTenantUsage` against `GET /api/v1/tenants/{t}/usage`, for
   the same input.
 
 One mapping is broken deliberately to see a test fail, then restored; the architecture test is broken once the same way.
+The deadline fix was broken by removing the `set_config` statement (both stall tests red) and by removing the 57014
+mapping (the server-cap stall test red, `UNAVAILABLE`); the timestamp check was broken once for nanos and once for
+seconds, each turning its own test red.
+
+## Weak points
+
+- `statement_timeout` limits each statement, so a call of several statements could spend up to that many times its
+  budget in the database; every use case behind the gRPC port runs one or two short statements.
+- `StreamUsageRecords` budgets each page read on its own; a stream without a client deadline is bounded only per page.
+- The stall tests use a table lock, which stalls the query before execution; a query that is slow while executing is
+  cancelled by the same setting but is not separately tested.
+- Both ports are plaintext, there is no rate limit on Basic attempts, and gRPC has no health or reflection service.
+- The REST issue and revoke handlers still call `KeySnapshotSync.publish()` after the use case.
+- `JdbcApiKeyByHash` repeats `ApiKeyService`'s row mapping until stage 2.
 
 ## Deployment
 
