@@ -48,6 +48,24 @@ func TestApplyModelPathStubURI(t *testing.T) {
 	}
 }
 
+// TestApplyModelPathIgnoresThePath pins that a stub URI's path is accepted and changes nothing in the profile.
+//
+// hack/model-release names each model revision in that path, so two revisions with one latency profile still render
+// different container arguments and a promotion rolls the Pods; a stub that refused a path would fail that rollout.
+func TestApplyModelPathIgnoresThePath(t *testing.T) {
+	bare := stubProfile{tokens: 8, ttft: 5 * time.Millisecond, itl: 2 * time.Millisecond}
+	if err := bare.applyModelPath("stub://profile?tokens=4&ttft-ms=5&itl-ms=2"); err != nil {
+		t.Fatalf("applyModelPath without a path returned an error: %v", err)
+	}
+	named := stubProfile{tokens: 8, ttft: 5 * time.Millisecond, itl: 2 * time.Millisecond}
+	if err := named.applyModelPath("stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"); err != nil {
+		t.Fatalf("applyModelPath with a revision path returned an error: %v", err)
+	}
+	if named != bare {
+		t.Errorf("the path changed the profile: %+v, want %+v", named, bare)
+	}
+}
+
 // TestApplyModelPathPartialKeepsDefaults pins that an absent parameter keeps its current value rather than
 // resetting to zero, so a profile only has to name what it changes.
 func TestApplyModelPathPartialKeepsDefaults(t *testing.T) {

@@ -14,7 +14,7 @@ metadata:
 spec:
   model:
     name: "stub-chat"
-    storageUri: "stub://profile?tokens=4&ttft-ms=5&itl-ms=2"
+    storageUri: "stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"
   image: "benchharness:model-release"
   gpuCount: 0
   replicas: 1

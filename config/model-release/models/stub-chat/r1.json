@@ -16,5 +16,5 @@
   "manifestSha256": "482d6b3692aff303a8c4ce570f271af00d697801821deb839fddba95bcc3be64",
   "name": "stub-chat",
   "revision": "r1",
-  "storageUri": "stub://profile?tokens=4&ttft-ms=5&itl-ms=2"
+  "storageUri": "stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"
 }
