@@ -48,3 +48,5 @@ billing:
     enabled: ${BILLING_RUN_ENABLED:false}
     tenants: ${BILLING_RUN_TENANTS:}
     price-version: ${BILLING_RUN_PRICE_VERSION:0}
+    # Above the CronJob Pod's activeDeadlineSeconds (1800 s), so a STARTED execution this old has no live runner.
+    stale-after: ${BILLING_RUN_STALE_AFTER:40m}

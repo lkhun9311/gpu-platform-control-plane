@@ -45,6 +45,14 @@ data class BillingProperties(
 
     /**
      * What the CronJob's run rates: the previous whole UTC day for each tenant, at one price version.
+     *
+     * @param staleAfter how old a STARTED execution must be before it is taken to have no live runner; it must exceed
+     *   the CronJob Pod's activeDeadlineSeconds (see RateLauncher for why that is the condition relied on)
      */
-    data class Run(val enabled: Boolean = false, val tenants: List<String> = emptyList(), val priceVersion: Long = 0)
+    data class Run(
+        val enabled: Boolean = false,
+        val tenants: List<String> = emptyList(),
+        val priceVersion: Long = 0,
+        val staleAfter: Duration = Duration.ofMinutes(40),
+    )
 }
