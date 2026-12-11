@@ -1,0 +1,345 @@
+"""The pipeline around the gate: references, rendering, the metrics reader, the record's recheck, and the load client
+against an in-process gateway stand-in that splits requests the way RoundRobin does."""
+
+import contextlib
+import http.server
+import io
+import itertools
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import loadgen  # noqa: E402
+import metrics  # noqa: E402
+import modelref  # noqa: E402
+import release  # noqa: E402
+import render  # noqa: E402
+
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+REFS = os.path.join(REPO, "config", "model-release", "models", "stub-chat")
+
+
+def parse_subset(text):
+    """Reads back the YAML subset render.to_yaml writes: nested mappings, two-space indents, JSON scalars.
+
+    PyYAML is not installed where hack/python-ci.sh runs, and this subset is all the renderer can produce.
+    """
+    root = {}
+    stack = [(-1, root)]
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        key, _, value = line.strip().partition(": ") if ": " in line else (line.strip()[:-1], "", "")
+        key = json.loads(key) if key.startswith('"') else key
+        while stack[-1][0] >= indent:
+            stack.pop()
+        if value:
+            stack[-1][1][key] = json.loads(value)
+        else:
+            child = {}
+            stack[-1][1][key] = child
+            stack.append((indent, child))
+    return root
+
+
+class References(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.root, "art", "sub"))
+        for name, body in (("config.json", b"{}\n"), ("sub/w.bin", b"weights")):
+            with open(os.path.join(self.root, "art", name), "wb") as f:
+                f.write(body)
+        self.ref = modelref.make("m", "r1", "stub://profile?tokens=4", "art", self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def test_a_fresh_reference_verifies(self):
+        self.assertEqual(modelref.verify(self.ref, self.root), [])
+
+    def test_a_changed_file_fails(self):
+        with open(os.path.join(self.root, "art", "sub", "w.bin"), "wb") as f:
+            f.write(b"weightz")
+        problems = modelref.verify(self.ref, self.root)
+        self.assertTrue(any("sub/w.bin: sha256" in p for p in problems), problems)
+
+    def test_an_unlisted_file_fails(self):
+        with open(os.path.join(self.root, "art", "extra"), "wb") as f:
+            f.write(b"x")
+        self.assertTrue(any("not in the manifest" in p for p in modelref.verify(self.ref, self.root)))
+
+    def test_an_edited_list_no_longer_matches_its_digest(self):
+        self.ref["files"] = self.ref["files"][:1]
+        problems = modelref.verify(self.ref, self.root)
+        self.assertTrue(any("manifestSha256" in p for p in problems), problems)
+
+    def test_the_digest_ignores_list_order(self):
+        self.assertEqual(modelref.manifest_digest(self.ref["files"]),
+                         modelref.manifest_digest(list(reversed(self.ref["files"]))))
+
+    def test_a_path_leaving_the_root_is_refused(self):
+        bad = dict(self.ref, files=[{"path": "../x", "sha256": "0", "bytes": 1}])
+        path = os.path.join(self.root, "bad.json")
+        with open(path, "w") as f:
+            json.dump(bad, f)
+        with self.assertRaises(modelref.RefError):
+            modelref.load(path)
+
+    def test_the_committed_references_verify(self):
+        for name in ("r1", "r2", "r3"):
+            ref = modelref.load(os.path.join(REFS, name + ".json"))
+            self.assertEqual(modelref.verify(ref, REPO), [], name)
+
+
+class Rendering(unittest.TestCase):
+    def setUp(self):
+        self.ref = modelref.load(os.path.join(REFS, "r2.json"))
+
+    def test_canary_serves_the_same_model_beside_stable(self):
+        stable = render.render(self.ref, "stable", "stub-chat", "serving", "img", "p")
+        canary = parse_subset(render.document(render.render(self.ref, "canary", "stub-chat", "serving", "img", "p")))
+        self.assertEqual(canary["metadata"]["name"], "stub-chat-canary")
+        self.assertEqual(canary["spec"]["model"]["name"], stable["spec"]["model"]["name"])
+        self.assertEqual(canary["spec"]["routing"]["policy"], "RoundRobin")
+        self.assertEqual(stable["spec"]["routing"]["policy"], "RoundRobin")
+        self.assertEqual(canary["metadata"]["annotations"][render.ANN + "manifest-sha256"], self.ref["manifestSha256"])
+        self.assertEqual(canary["spec"]["model"]["storageUri"], self.ref["storageUri"])
+
+    def test_the_committed_stable_manifest_is_what_render_produces(self):
+        # A hand edit to stable.yaml would serve something no reference names.
+        with open(os.path.join(REPO, "config", "model-release", "serving", "stable.yaml")) as f:
+            text = f.read()
+        rev = parse_subset(text)["metadata"]["annotations"][render.ANN + "ref"]
+        rendered = io.StringIO()
+        with contextlib.redirect_stdout(rendered):
+            release.main(["render", "--ref", os.path.join(REPO, rev), "--role", "stable", "--base", "stub-chat",
+                          "--namespace", "serving", "--image", "benchharness:model-release"])
+        self.assertEqual(text, rendered.getvalue())
+
+
+class Metrics(unittest.TestCase):
+    def test_labels_with_escapes_and_timestamps(self):
+        s = metrics.parse('# c\nx_total{a="q\\"uote",b="back\\\\slash"} 3 1700000000\ny 2.5\n')
+        self.assertEqual(s, [("x_total", {"a": 'q"uote', "b": "back\\slash"}, 3.0), ("y", {}, 2.5)])
+
+    def test_a_broken_line_is_an_error_not_a_smaller_number(self):
+        for text in ('x{a="1" 3\n', "x{a=1} 3\n", "x 1 2 3\n", "x NaN\n", "x{a=\"1\" b=\"2\"} 1\n"):
+            with self.assertRaises(ValueError, msg=text):
+                metrics.parse(text)
+
+    def test_total_sums_matching_series_and_tells_absent_from_zero(self):
+        s = metrics.parse('r{code="200",t="a"} 3\nr{code="500",t="a"} 1\nr{code="200",t="b"} 7\nz{t="a"} 0\n')
+        self.assertEqual(metrics.total(s, "r", {"t": "a"}), 4)
+        self.assertEqual(metrics.total(s, "z", {"t": "a"}), 0)
+        self.assertIsNone(metrics.total(s, "r", {"t": "c"}))
+
+
+class FakeGateway:
+    """Routes requests alternately to two named backends, as RoundRobin does, and serves what the real gateway
+    serves for them: the routing header, a diagnostics entry per request id, and the counters on /metrics."""
+
+    def __init__(self, backends):
+        self.backends = backends
+        self.turn = itertools.cycle(sorted(backends))
+        self.lock = threading.Lock()
+        self.entries = {}
+        self.requests = 0
+        gw = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/metrics":
+                    with gw.lock:
+                        body = (f'gpuaas_gateway_requests_total{{code="200",model="stub-chat",tenant="tenant-a"}} '
+                                f"{gw.requests}\n").encode()
+                    return self._send(200, body, "text/plain")
+                rid = self.path[len(loadgen.DIAG_PATH):]
+                with gw.lock:
+                    entry = gw.entries.get(rid)
+                if entry is None:
+                    return self._send(404, b"{}", "application/json")
+                return self._send(200, json.dumps(entry).encode(), "application/json")
+
+            def do_POST(self):
+                t0 = time.monotonic()
+                self.rfile.read(int(self.headers["Content-Length"]))
+                rid = self.headers["X-Request-Id"]
+                with gw.lock:
+                    name = next(gw.turn)
+                ttft_s, status = gw.backends[name]
+                first = None
+                if status != 200:
+                    self._send(status, b'{"error":"x"}', "application/json", {"X-Routing-Backend": name})
+                else:
+                    time.sleep(ttft_s)
+                    chunk = json.dumps({"model": "stub-chat", "choices": [{"delta": {"content": "a"}}]})
+                    body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode()
+                    first = round((time.monotonic() - t0) * 1000, 3)
+                    self._send(200, body, "text/event-stream", {"X-Routing-Backend": name})
+                with gw.lock:
+                    gw.requests += 1
+                    gw.entries[rid] = {"requestId": rid, "status": status, "backend": name, "firstContentMs": first,
+                                       "cutShort": ""}
+
+            def _send(self, code, body, ctype, headers=None):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class EndToEnd(unittest.TestCase):
+    """load, scrape, decide and recheck through release.py, against the stand-in; no cluster is involved."""
+
+    STABLE, CANARY = "serving/stub-chat", "serving/stub-chat-canary"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def run_release(self, canary_ttft_s, canary_status, canary_ref="r2.json"):
+        gw = FakeGateway({self.STABLE: (0.0, 200), self.CANARY: (canary_ttft_s, canary_status)})
+        self.addCleanup(gw.close)
+        p = lambda name: os.path.join(self.dir, name)  # noqa: E731
+        self.assertEqual(release.main(["scrape", "--url", gw.url + "/metrics", "--out", p("before.json")]), 0)
+        self.assertEqual(release.main(["load", "--url", gw.url + "/v1/chat/completions", "--diag-base", gw.url,
+                                       "--key", "key-a", "--model", "stub-chat", "--run-id", "t", "--requests", "40",
+                                       "--concurrency", "4", "--rows", p("rows.jsonl"), "--window", p("window.json")]), 0)
+        self.assertEqual(release.main(["scrape", "--url", gw.url + "/metrics", "--out", p("after.json")]), 0)
+        args = ["decide", "--rows", p("rows.jsonl"), "--window", p("window.json"), "--before", p("before.json"),
+                "--after", p("after.json"), "--stable-ref", os.path.join(REFS, "r1.json"),
+                "--canary-ref", os.path.join(REFS, canary_ref), "--stable-backend", self.STABLE,
+                "--canary-backend", self.CANARY, "--tenant", "tenant-a", "--out", p("record.json"),
+                "--thresholds", json.dumps({"minSamplesPerArm": 20, "ttftSloMs": 150})]
+        self.assertEqual(release.main(args), 0)
+        with open(p("record.json")) as f:
+            return json.load(f), p
+
+    def recheck(self, p):
+        return release.main(["recheck", "--record", p("record.json"), "--rows", p("rows.jsonl"),
+                             "--window", p("window.json"), "--before", p("before.json"), "--after", p("after.json")])
+
+    def test_a_good_canary_is_promoted_and_the_record_rechecks(self):
+        rec, p = self.run_release(0.0, 200)
+        self.assertEqual(rec["verdict"], "promote", rec["reasons"])
+        self.assertEqual(rec["arms"]["canary"]["rows"], 20)
+        self.assertEqual(rec["inputs"]["refs"]["canary"]["revision"], "r2")
+        self.assertEqual(self.recheck(p), 0)
+
+    def test_a_slow_canary_is_rolled_back(self):
+        rec, _ = self.run_release(0.2, 200)
+        self.assertEqual(rec["verdict"], "rollback", rec["reasons"])
+        self.assertEqual([r["code"] for r in rec["reasons"]], ["canary-ttft-regression"])
+
+    def test_an_erroring_canary_is_rolled_back(self):
+        rec, _ = self.run_release(0.0, 500)
+        self.assertEqual(rec["verdict"], "rollback", rec["reasons"])
+        self.assertEqual(rec["arms"]["canary"]["errors"], 20)
+
+    def test_a_candidate_serving_another_model_name_is_refused(self):
+        other = os.path.join(self.dir, "other.json")
+        with open(os.path.join(REFS, "r2.json")) as f:
+            ref = json.load(f)
+        ref["name"] = "other-model"
+        with open(other, "w") as f:
+            json.dump(ref, f)
+        rec, _ = self.run_release(0.0, 200, canary_ref=other)
+        self.assertEqual(rec["verdict"], "refused")
+        self.assertIn("model-name-differs", [r["code"] for r in rec["reasons"]])
+
+    def test_recheck_catches_an_edited_input_or_verdict(self):
+        rec, p = self.run_release(0.0, 200)
+        with open(p("rows.jsonl")) as f:
+            rows = f.readlines()
+        with open(p("rows.jsonl"), "w") as f:
+            f.writelines(rows[:-1])
+        self.assertEqual(self.recheck(p), 1)
+        with open(p("rows.jsonl"), "w") as f:
+            f.writelines(rows)
+        self.assertEqual(self.recheck(p), 0)
+        rec["verdict"] = "rollback"
+        release.write_json(p("record.json"), rec)
+        self.assertEqual(self.recheck(p), 1)
+
+    def test_recheck_catches_an_edit_the_gate_does_not_read(self):
+        # The client's own TTFT is not a gate input, so only the file digest can tell this rows file from the original.
+        _, p = self.run_release(0.0, 200)
+        rows = loadgen.read_rows(p("rows.jsonl"))
+        rows[0]["clientTtftMs"] = 12345.0
+        loadgen._write_rows(p("rows.jsonl"), rows)
+        self.assertEqual(self.recheck(p), 1)
+
+    def test_a_missing_after_scrape_refuses_through_the_cli(self):
+        gw = FakeGateway({self.STABLE: (0.0, 200), self.CANARY: (0.0, 200)})
+        self.addCleanup(gw.close)
+        p = lambda name: os.path.join(self.dir, name)  # noqa: E731
+        release.main(["scrape", "--url", gw.url + "/metrics", "--out", p("before.json")])
+        release.main(["load", "--url", gw.url + "/v1/chat/completions", "--diag-base", gw.url, "--key", "k",
+                      "--model", "stub-chat", "--run-id", "m", "--requests", "40", "--rows", p("rows.jsonl"),
+                      "--window", p("window.json")])
+        rc = release.main(["decide", "--rows", p("rows.jsonl"), "--window", p("window.json"),
+                           "--before", p("before.json"), "--after", p("after.json"),
+                           "--stable-ref", os.path.join(REFS, "r1.json"), "--canary-ref", os.path.join(REFS, "r2.json"),
+                           "--stable-backend", self.STABLE, "--canary-backend", self.CANARY, "--tenant", "tenant-a",
+                           "--out", p("record.json"), "--thresholds", json.dumps({"minSamplesPerArm": 20})])
+        self.assertEqual(rc, 0)
+        with open(p("record.json")) as f:
+            rec = json.load(f)
+        self.assertEqual(rec["verdict"], "refused")
+        self.assertIn("metrics-missing", [r["code"] for r in rec["reasons"]])
+
+
+class Guard(unittest.TestCase):
+    def test_only_stable_routed_failures_fail_the_guard(self):
+        s = "serving/stub-chat"
+        rows = [{"id": "a", "status": 200, "done": True, "error": None, "backendHeader": s},
+                {"id": "b", "status": 502, "done": False, "error": None, "backendHeader": "serving/stub-chat-canary"},
+                {"id": "c", "status": None, "done": False, "error": "refused", "backendHeader": None}]
+        out = release.guard_summary(rows, s)
+        self.assertEqual((out["stableFailures"], out["otherRoutedFailures"], out["unroutedFailures"]), (0, 1, 1))
+        rows[0]["status"] = 500
+        self.assertEqual(release.guard_summary(rows, s)["stableFailures"], 1)
+
+    def test_guard_stops_on_its_file(self):
+        gw = FakeGateway({"serving/stub-chat": (0.0, 200)})
+        self.addCleanup(gw.close)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        stop = os.path.join(d, "stop")
+        threading.Timer(0.3, lambda: open(stop, "w").close()).start()
+        rows, by_deadline = loadgen.guard(gw.url + "/v1/chat/completions", "k", "stub-chat", "g", 2, 5.0, stop, 10.0,
+                                          os.path.join(d, "rows.jsonl"))
+        self.assertFalse(by_deadline)
+        self.assertGreater(len(rows), 0)
+        self.assertTrue(all(r["status"] == 200 and r["done"] for r in rows))
+
+
+if __name__ == "__main__":
+    unittest.main()

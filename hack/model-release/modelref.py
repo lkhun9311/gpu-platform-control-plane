@@ -1,0 +1,120 @@
+"""Model references: a served model name, a revision, and the sha256 manifest of the files that revision stands for.
+
+A reference is a JSON file in the repository, so a model version is reviewed and versioned the way code is.
+The manifest digest names the whole file set at once, which is what a release record and an annotation can carry.
+"""
+
+import hashlib
+import json
+import os
+
+SCHEMA = "model-release/v1"
+REQUIRED = {"apiVersion": str, "name": str, "revision": str, "storageUri": str, "artifactRoot": str,
+            "files": list, "manifestSha256": str}
+
+
+class RefError(Exception):
+    """A reference that cannot be read or does not have the required shape."""
+
+
+def manifest_digest(files):
+    """The sha256 of the file list as sorted-key compact JSON, sorted by path.
+
+    Sorting makes the digest a property of the set, so the order a tool happened to list the files in cannot change it.
+    """
+    canonical = json.dumps(sorted(files, key=lambda f: f["path"]), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 16), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _safe_rel(path):
+    # A path that leaves the artifact root would let a reference vouch for a file it does not own.
+    return bool(path) and not os.path.isabs(path) and ".." not in path.replace("\\", "/").split("/")
+
+
+def load(path):
+    """Reads a reference and checks its shape; the files themselves are checked by verify."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            ref = json.load(f)
+    except (OSError, ValueError) as e:
+        raise RefError(f"{path}: {e}") from e
+    if not isinstance(ref, dict):
+        raise RefError(f"{path}: not a JSON object")
+    for key, typ in REQUIRED.items():
+        if not isinstance(ref.get(key), typ):
+            raise RefError(f"{path}: {key} must be a {typ.__name__}")
+    if ref["apiVersion"] != SCHEMA:
+        raise RefError(f"{path}: apiVersion is {ref['apiVersion']!r}, want {SCHEMA!r}")
+    if not ref["files"]:
+        raise RefError(f"{path}: files is empty, so the digest would name nothing")
+    for entry in ref["files"]:
+        if not (isinstance(entry, dict) and set(entry) == {"path", "sha256", "bytes"}
+                and isinstance(entry["path"], str) and _safe_rel(entry["path"])
+                and isinstance(entry["sha256"], str) and isinstance(entry["bytes"], int)):
+            raise RefError(f"{path}: every file needs exactly a relative path, a sha256 and bytes, got {entry!r}")
+    return ref
+
+
+def verify(ref, repo_root):
+    """Returns the problems found, empty when every file matches and the digest names exactly these files."""
+    problems = []
+    root = os.path.join(repo_root, ref["artifactRoot"])
+    listed = set()
+    for entry in ref["files"]:
+        listed.add(entry["path"])
+        full = os.path.join(root, entry["path"])
+        if not os.path.isfile(full):
+            problems.append(f"{entry['path']}: missing under {ref['artifactRoot']}")
+            continue
+        size = os.path.getsize(full)
+        if size != entry["bytes"]:
+            problems.append(f"{entry['path']}: {size} bytes, manifest says {entry['bytes']}")
+        digest = sha256_file(full)
+        if digest != entry["sha256"]:
+            problems.append(f"{entry['path']}: sha256 {digest}, manifest says {entry['sha256']}")
+    if os.path.isdir(root):
+        # A file the manifest does not list would be served without being named by the digest.
+        for dirpath, _, names in os.walk(root):
+            for name in names:
+                rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
+                if rel not in listed:
+                    problems.append(f"{rel}: present under {ref['artifactRoot']} but not in the manifest")
+    else:
+        problems.append(f"{ref['artifactRoot']}: not a directory")
+    want = manifest_digest(ref["files"])
+    if want != ref["manifestSha256"]:
+        problems.append(f"manifestSha256 is {ref['manifestSha256']}, the files list digests to {want}")
+    return problems
+
+
+def make(name, revision, storage_uri, artifact_root, repo_root):
+    """Builds a reference from the files now under artifact_root."""
+    root = os.path.join(repo_root, artifact_root)
+    files = []
+    for dirpath, _, names in os.walk(root):
+        for n in names:
+            full = os.path.join(dirpath, n)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            files.append({"path": rel, "sha256": sha256_file(full), "bytes": os.path.getsize(full)})
+    if not files:
+        raise RefError(f"{artifact_root}: no files to reference")
+    files.sort(key=lambda f: f["path"])
+    return {"apiVersion": SCHEMA, "name": name, "revision": revision, "storageUri": storage_uri,
+            "artifactRoot": artifact_root, "files": files, "manifestSha256": manifest_digest(files)}
+
+
+def identity(ref, ref_path=None):
+    """What a record or an annotation needs to name a reference without copying its file list."""
+    out = {"name": ref["name"], "revision": ref["revision"], "storageUri": ref["storageUri"],
+           "manifestSha256": ref["manifestSha256"]}
+    if ref_path is not None:
+        out["path"] = ref_path
+    return out

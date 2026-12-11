@@ -1,0 +1,20 @@
+{
+  "apiVersion": "model-release/v1",
+  "artifactRoot": "config/model-release/artifacts/stub-chat/r3",
+  "files": [
+    {
+      "bytes": 164,
+      "path": "config.json",
+      "sha256": "42325b6900f086c4d197be3007c8d66ca5ab094b38c77413a5effd88d48fe2e6"
+    },
+    {
+      "bytes": 72,
+      "path": "weights.placeholder",
+      "sha256": "ba1169f4d5c35ce8bf9daed63a44c5dba888df80f14fa33d51862b6f84de50bb"
+    }
+  ],
+  "manifestSha256": "27a4fb9f0f9a5368269884b9f1f8d55d93ee5d9803593c81bac69505ea38a88f",
+  "name": "stub-chat",
+  "revision": "r3",
+  "storageUri": "stub://profile?tokens=4&ttft-ms=2500&itl-ms=2"
+}

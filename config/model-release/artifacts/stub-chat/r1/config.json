@@ -1,0 +1,5 @@
+{
+  "note": "placeholder artifact for the CPU stub lab; no weights are stored",
+  "revision": "r1",
+  "stub_profile": {"tokens": 4, "ttft_ms": 5, "itl_ms": 2}
+}
