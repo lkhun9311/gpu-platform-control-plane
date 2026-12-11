@@ -40,7 +40,10 @@
 #   STUDY             set to `holdcap` to run the hold-cap product transfer study on the card instead of the one
 #                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300; with
 #                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590;
-#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions
+#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions;
+#                     STUDY_ID=gpu-hours-saved-2026-12-12 runs the GPU-hours-saved study's nine cells on the same card
+#                     (docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md), only on g5.xlarge, with
+#                     MAX_SPOT_PRICE at most its registered 0.68 (the default for it) and TTL_MINUTES of exactly 320
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
@@ -215,6 +218,8 @@ SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 30
 # The study replaces the request and the recovery with six cells of at most 25 minutes each and 15 minutes of
 # setup (docs/superpowers/specs/2026-10-15-holdcap-on-the-product-path-design.md); the deadline must cover them.
 STUDY="${STUDY:-}"
+# Whether the operator named a ceiling, so a study whose registration fixes one can default to it.
+MAX_SPOT_PRICE_SET="${MAX_SPOT_PRICE:+1}"
 MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
 # Set by every mode that checks its credential's expiry, so the account check below pins that credential into the
 # environment (restart_credential_pin) and terraform runs on the credential that was checked.
@@ -229,7 +234,23 @@ case "$STUDY" in
     . hack/eks-serve/holdcap-study/lib.sh || die "could not source hack/eks-serve/holdcap-study/lib.sh"
     HOLDCAP_REPEATS="$(holdcap_repeats "$HOLDCAP_STUDY_ID")" ||
       die "STUDY_ID=$HOLDCAP_STUDY_ID is not a registered run of the hold-cap study"
-    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + 6 * HOLDCAP_REPEATS * 1500 + WAIT_GPU_GONE + 300))
+    # Three blocks of the study's arms: six cells for the hold-cap runs, nine for the GPU-hours-saved study.
+    HOLDCAP_CELLS=$((3 * $(holdcap_arms "$HOLDCAP_STUDY_ID" | wc -w)))
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + HOLDCAP_CELLS * HOLDCAP_REPEATS * $(holdcap_cell_budget "$HOLDCAP_STUDY_ID") + WAIT_GPU_GONE + 300))
+    # A registration that fixes its card's price and TTL computed its worst-case bill from them, so neither may be raised.
+    # The type is fixed with them, since the price gate reads the type and a g5.2xlarge is priced differently.
+    study_spot="$(holdcap_max_spot "$HOLDCAP_STUDY_ID")"
+    if [[ -n "$study_spot" ]]; then
+      [[ -n "$MAX_SPOT_PRICE_SET" ]] || MAX_SPOT_PRICE="$study_spot"
+      awk -v p="$MAX_SPOT_PRICE" -v c="$study_spot" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= c + 0) }' ||
+        die "STUDY_ID=$HOLDCAP_STUDY_ID registers a Spot ceiling of \$$study_spot an hour; MAX_SPOT_PRICE=$MAX_SPOT_PRICE is above it or not a price"
+      [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
+        die "STUDY_ID=$HOLDCAP_STUDY_ID registers g5.xlarge; SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE was not priced by it"
+    fi
+    study_ttl="$(holdcap_max_ttl "$HOLDCAP_STUDY_ID")"
+    if [[ -n "$study_ttl" ]] && ((TTL_MINUTES > study_ttl)); then
+      die "STUDY_ID=$HOLDCAP_STUDY_ID computed its cost ceiling for TTL_MINUTES of at most $study_ttl; it is $TTL_MINUTES"
+    fi
     ;;
   # Two engines on two cards: the `gpu` group at two nodes, bought and released by the same gates TRAIN=ddp uses,
   # because gpu_single's max_size is 1. Node join, plugin, 900 s of setup, the engines' first start outside every
@@ -1818,7 +1839,7 @@ if [[ "$SERVE" == yes ]]; then
         log "study: holdcap, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
         if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
           hack/eks-serve/holdcap-study/run.sh >>"$EXDIR/session.log" 2>&1; then
-          ok "study: all $((6 * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
+          ok "study: all $((HOLDCAP_CELLS * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
         else
           bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
         fi

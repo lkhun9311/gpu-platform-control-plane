@@ -2,6 +2,7 @@
 # Rehearses the hold-cap product transfer study's runner on a throwaway kind cluster, against a stub engine.
 #
 #   hack/eks-serve/holdcap-study/rehearse-kind.sh            # build, run all six cells, score, delete the cluster
+#   STUDY_ID=gpu-hours-saved-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh   # the nine cells of that study
 #   hack/eks-serve/holdcap-study/rehearse-kind.sh set-arm A  # used by run.sh during a rehearsal; not for operators
 #
 # What it exercises: the two tenants on one backend under three ResourceQuotas, the gateway's real per-backend
@@ -157,13 +158,15 @@ write_status HoldCap "$gen" >>"$LOG" 2>&1 || die "status"
 k -n "$SERVE_NS" rollout status "deploy/$DEP" --timeout=240s >>"$LOG" 2>&1 || die "stub engine rollout"
 
 log "runner"
-# STUDY_ID picks the registered run to rehearse; each repetition's six cells get the 25 minutes each the runner
-# budgets, plus the 40 minutes it keeps in reserve.
+# STUDY_ID picks the registered run to rehearse; each repetition's cells get the budget each the runner gives them,
+# plus the 40 minutes it keeps in reserve.
 STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
 # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
 . "$HERE/lib.sh"
 REPEATS="$(holdcap_repeats "$STUDY_ID")" || die "STUDY_ID=$STUDY_ID is not a registered run"
-export CONTEXT EXDIR STUDY_ID STUDY_REHEARSAL=1 STUDY_DEADLINE=$(($(date +%s) + REPEATS * 6 * 1500 + 2400 + 600)) WAIT_ENGINE=300
+CELLS=$((3 * $(holdcap_arms "$STUDY_ID" | wc -w)))
+export CONTEXT EXDIR STUDY_ID STUDY_REHEARSAL=1 WAIT_ENGINE=300
+export STUDY_DEADLINE=$(($(date +%s) + REPEATS * CELLS * $(holdcap_cell_budget "$STUDY_ID") + 2400 + 600))
 if ! "$HERE/run.sh"; then
   die "runner stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
 fi
@@ -174,6 +177,9 @@ for ((rep = 1; rep <= REPEATS; rep++)); do
   RD="$(repetition_dir "$EXDIR/holdcap-study" "$rep" "$REPEATS")"
   verdict="$(head -1 "$RD/verdict.txt" 2>/dev/null || true)"
   [[ "$verdict" == verdict:* ]] || die "the scorer produced no verdict for repetition $rep"
-  [[ -s "$RD/report.txt" ]] || die "the contender report is missing for repetition $rep"
+  # Only the hold-cap study's runs write the contender report.
+  if [[ "$(holdcap_scorer "$STUDY_ID")" == score.py ]]; then
+    [[ -s "$RD/report.txt" ]] || die "the contender report is missing for repetition $rep"
+  fi
   log "repetition $rep: $verdict"
 done

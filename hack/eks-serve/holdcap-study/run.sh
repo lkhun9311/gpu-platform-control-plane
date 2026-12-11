@@ -14,7 +14,10 @@
 #   STUDY_REHEARSAL  set to 1 only by rehearse-kind.sh: the mode is switched by that script against a stub engine
 #   TEARDOWN_RESERVE seconds kept free before STUDY_DEADLINE (default 2400; the session passes 600)
 #   STUDY_ID         which registered run this is (default the bound-Off run, holdcap-product-transfer-bound-off-2026-10-21);
-#                    every row is stamped with it and score.py reads it back from study-id.txt
+#                    every row is stamped with it and score.py reads it back from study-id.txt.
+#                    gpu-hours-saved-2026-12-12 runs the GPU-hours-saved study instead
+#                    (docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md): per block a Shared cell (HoldCap,
+#                    the full trace) and two dedicated cells (Off, one tenant's rows each), scored by score_saved.py
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,14 +31,17 @@ STUDY_REHEARSAL="${STUDY_REHEARSAL:-}"
 COLLECTOR_NS=holdcap-study
 COLLECTOR_IMAGE="busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
 SEEDS=(851 852 853)
-# The registration's per-cell budget and the teardown reserve; a cell is not started unless both still fit.
-CELL_BUDGET=1500
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
 STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
 OUT="$EXDIR/holdcap-study"
 # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
 . "$HERE/lib.sh"
 REPEATS="$(holdcap_repeats "$STUDY_ID")" || { echo "STUDY_ID $STUDY_ID is not a registered run of this study" >&2; exit 1; }
+# The arms of each block, and the registration's per-cell budget; a cell is not started unless it and the teardown
+# reserve still fit.
+ARMS="$(holdcap_arms "$STUDY_ID")"
+CELL_BUDGET="$(holdcap_cell_budget "$STUDY_ID")"
+BLOCK_CELLS="$(wc -w <<<"$ARMS")"
 # The whole study directory must be empty, so neither layout can write over the other's cells or study records.
 mkdir -p "$OUT"
 refuse_used_output "$OUT" || exit 1
@@ -57,7 +63,7 @@ in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
 # The arm order the registration fixes: sha256("<seed>/<arm>") ascending.
 order() {
   local seed=$1
-  for arm in Off HoldCap; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
+  for arm in $ARMS; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
     sort | cut -d' ' -f2
 }
 
@@ -244,7 +250,7 @@ json.dump(out, sys.stdout, sort_keys=True, indent=1)
 }
 
 # ---------------------------------------------------------------------------------------------------------------
-log "study $STUDY_ID, $REPEATS repetition(s) of six cells, on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
+log "study $STUDY_ID, $REPEATS repetition(s) of $((BLOCK_CELLS * ${#SEEDS[@]})) cells, on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
 git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
 
 # The frozen load, checked before anything is applied.
@@ -253,8 +259,16 @@ for i in 1 2 3; do
   want="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["traceChecksum"])' "$HERE/diagnostic/manifest-off-$i.yaml")"
   [[ "$(sha256sum "$HERE/diagnostic/trace-off-$i.jsonl" | cut -d' ' -f1)" == "$want" ]] || stop "trace-off-$i does not match its manifest"
 done
+# The dedicated arms' traces are each block's trace cut to one tenant, derived here and checked against the sums the
+# registration froze, so a dedicated cell cannot replay a trace nobody registered.
+TRACES=("$HERE"/diagnostic/trace-off-{1,2,3}.jsonl)
+if [[ "$STUDY_ID" == "$SAVED_STUDY_ID" ]]; then
+  python3 "$HERE/derive_traces.py" "$HERE/diagnostic" "$OUT/traces" >>"$OUT/run.log" 2>&1 ||
+    stop "the dedicated arms' traces do not derive to the sums in saved/SHA256SUMS"
+  TRACES+=("$OUT"/traces/trace-{premium,contender}-{1,2,3}.jsonl)
+fi
 for seed in "${SEEDS[@]}"; do log "block $seed order: $(order "$seed" | tr '\n' ' ')"; done
-[[ "$(order 851 | tr '\n' ' ')$(order 852 | tr '\n' ' ')$(order 853 | tr '\n' ' ')" == "Off HoldCap HoldCap Off HoldCap Off " ]] ||
+[[ "$(order 851 | tr '\n' ' ')$(order 852 | tr '\n' ' ')$(order 853 | tr '\n' ' ')" == "$(holdcap_registered_order "$STUDY_ID")" ]] ||
   stop "the computed order differs from the one the registration states"
 
 log "building the harness"
@@ -320,14 +334,14 @@ fi
 k -n "$COLLECTOR_NS" get pod collector -o json >"$OUT/collector-pod.json"
 in_collector mkdir -p /study
 k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
-for f in "$HERE"/diagnostic/trace-off-{1,2,3}.jsonl "$OUT"/warmup-{premium,contender}.json; do
+for f in "${TRACES[@]}" "$OUT"/warmup-{premium,contender}.json; do
   k -n "$COLLECTOR_NS" cp "$f" "collector:/study/$(basename "$f")" >>"$OUT/run.log" 2>&1 || stop "copy $(basename "$f")"
 done
 in_collector chmod +x /study/benchharness
 [[ "$(in_collector sha256sum /study/benchharness | cut -d' ' -f1)" == "$(cat "$OUT/benchharness.sha256")" ]] || stop "the harness in the collector is not the one built"
-for i in 1 2 3; do
-  [[ "$(in_collector sha256sum "/study/trace-off-$i.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$HERE/diagnostic/trace-off-$i.jsonl" | cut -d' ' -f1)" ]] ||
-    stop "trace-off-$i in the collector is not the committed one"
+for f in "${TRACES[@]}"; do
+  [[ "$(in_collector sha256sum "/study/$(basename "$f")" | cut -d' ' -f1)" == "$(sha256sum "$f" | cut -d' ' -f1)" ]] ||
+    stop "$(basename "$f") in the collector is not the one checked against its registered sum"
 done
 
 read -r GW_POD GW_UID GW_IP _ _ _ <<<"$(gateway_pods_json | live_one)" || stop "not exactly one live gateway Pod"
@@ -418,6 +432,8 @@ for seed in "${SEEDS[@]}"; do
   for arm in $(order "$seed"); do
     CELL_NO=$((CELL_NO + 1))
     name="$seed-$arm"
+    # The engine's admission mode; for the hold-cap study's runs it is the arm itself.
+    mode="$(arm_mode "$arm")"
     CN="$(collector_name "$name" "$rep" "$REPEATS")"
     D="$RD/cells/$name"
     if (($(date +%s) + CELL_BUDGET + TEARDOWN_RESERVE > STUDY_DEADLINE)); then
@@ -432,11 +448,11 @@ for seed in "${SEEDS[@]}"; do
     # Recovery copies share the cell's own end, which the start rule already fits before the teardown reserve.
     cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1" "$CN"; }
 
-    if ! set_arm "$arm" "$PREV_ENGINE_UID"; then
+    if ! set_arm "$mode" "$PREV_ENGINE_UID"; then
       if [[ -n "$ENGINE_WAIT" ]]; then
-        cell_failed "no fresh engine in mode $arm within its wait budget of ${ENGINE_WAIT}s (what this cell's budget left, capped at WAIT_ENGINE=${WAIT_ENGINE}s)"
+        cell_failed "no fresh engine in mode $mode within its wait budget of ${ENGINE_WAIT}s (what this cell's budget left, capped at WAIT_ENGINE=${WAIT_ENGINE}s)"
       fi
-      cell_failed "could not ask for a fresh engine in mode $arm"
+      cell_failed "could not ask for a fresh engine in mode $mode"
     fi
     read -r E_POD E_UID E_IP E_RESTARTS _ E_NODE <<<"$(engine_pods_json | live_one)"
     # Engine load time varied widely between the cells of 2026-12-07, and nothing recorded it per cell.
@@ -445,10 +461,10 @@ for seed in "${SEEDS[@]}"; do
     modes=""
     for _ in $(seq 1 30); do
       modes="$(backend_modes "$GW_IP")"
-      [[ "$modes" == "$([[ $arm == HoldCap ]] && echo hold-cap || echo gateway) off" ]] && break
+      [[ "$modes" == "$([[ $mode == HoldCap ]] && echo hold-cap || echo gateway) off" ]] && break
       sleep 2
     done
-    [[ "$modes" == "$([[ $arm == HoldCap ]] && echo hold-cap || echo gateway) off" ]] || cell_failed "the gateway reports '$modes' for the backend"
+    [[ "$modes" == "$([[ $mode == HoldCap ]] && echo hold-cap || echo gateway) off" ]] || cell_failed "the gateway reports '$modes' for the backend"
     args="$(k -n "$SERVE_NS" logs "$E_POD" 2>/dev/null | grep -m1 'non-default args' || true)"
     [[ -n "$args" ]] || cell_failed "the engine logged no non-default args"
     [[ "$(k get gpuquotapolicy -o json | python3 -c '
@@ -478,10 +494,16 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     metrics_of "$GW_IP:8081" >"$D/metrics-gateway-before.prom" || cell_failed "gateway metrics before"
 
     case "$seed" in 851) i=1 ;; 852) i=2 ;; 853) i=3 ;; esac
-    archived="$HERE/diagnostic/manifest-$([[ $arm == HoldCap ]] && echo hold-cap || echo off)-$i.yaml"
+    archived="$HERE/diagnostic/manifest-$([[ $mode == HoldCap ]] && echo hold-cap || echo off)-$i.yaml"
+    # Only a trace other than the block's full one is named to the manifest, so every hold-cap run's manifest is
+    # derived exactly as before.
+    trace_args=()
+    trace="$(arm_trace "$arm" "$i")"
+    [[ "$trace" == "trace-off-$i.jsonl" ]] || trace_args=(--trace "$OUT/traces/$trace")
     E_IMAGE="$(rehearsal_ref "$(engine_pods_json | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin)["items"] if not p["metadata"].get("deletionTimestamp")][0]; print(p["status"]["containerStatuses"][0]["imageID"].split("://")[-1])')" engine)"
-    python3 "$HERE/derive_manifest.py" "$archived" "$D/manifest.json" --arm "$arm" --gateway-url "$GW_URL" \
-      --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" --study "$STUDY_ID" ||
+    python3 "$HERE/derive_manifest.py" "$archived" "$D/manifest.json" --arm "$mode" --gateway-url "$GW_URL" \
+      --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" --study "$STUDY_ID" \
+      "${trace_args[@]}" ||
       cell_failed "derive manifest"
     k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$CN.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
 
@@ -541,12 +563,14 @@ done
 log "all $CELL_NO cells complete; scoring each repetition on its own"
 # score.py exits 0 for "observed on these traces" and 1 for "not met" or "inconclusive": both are verdicts, and the
 # run that produced them succeeded. Anything else, or no verdict line, means the evidence could not be scored.
+# score_saved.py keeps the same contract with its own verdicts, and the contender report belongs to the hold-cap study only.
+SCORER="$(holdcap_scorer "$STUDY_ID")"
 # Each repetition gets its own verdict and report; verdicts.txt lists them side by side and never combines them.
 : >"$OUT/verdicts.txt"
 for ((rep = 1; rep <= REPEATS; rep++)); do
   RD="$(repetition_dir "$OUT" "$rep" "$REPEATS")"
   set +e
-  python3 "$HERE/score.py" "$RD" >"$RD/verdict.txt" 2>"$RD/score.err"
+  python3 "$HERE/$SCORER" "$RD" >"$RD/verdict.txt" 2>"$RD/score.err"
   rc=$?
   set -e
   tee -a "$OUT/run.log" <"$RD/verdict.txt"
@@ -554,6 +578,8 @@ for ((rep = 1; rep <= REPEATS; rep++)); do
     stop "the scorer exited $rc without a verdict for repetition $rep; see $RD/score.err"
   fi
   printf 'repetition %s: %s\n' "$rep" "$(head -1 "$RD/verdict.txt")" >>"$OUT/verdicts.txt"
-  python3 "$HERE/report.py" "$RD" >"$RD/report.txt" 2>>"$RD/score.err" || log "repetition $rep: the contender report failed; see score.err"
+  if [[ "$SCORER" == score.py ]]; then
+    python3 "$HERE/report.py" "$RD" >"$RD/report.txt" 2>>"$RD/score.err" || log "repetition $rep: the contender report failed; see score.err"
+  fi
 done
 exit 0
