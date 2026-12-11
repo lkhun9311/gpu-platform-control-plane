@@ -338,14 +338,32 @@ def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
                       and st.get("replicas") == replicas)
     f["rolled"] = (f["generationAdvanced"] and f["templateChanged"] and f["rendersCandidate"] and f["converged"]
                    and bool(new_ready))
+    f.update(drain_facts(dep_after))
     return f
+
+
+def drain_facts(dep):
+    """Whether the Pods a rollout replaces keep serving after they leave the Service's endpoints.
+
+    The rehearsal on ae6cffcf saw 2 of 42 stable requests fail with 502 while a one-replica Deployment with no preStop
+    hook rolled.
+    A Deployment without the drain is refused here by name, so a rehearsal against an operator that lacks it fails with
+    that reason rather than with failed requests whose cause has to be worked out again.
+    """
+    tmpl = (((dep or {}).get("spec") or {}).get("template") or {}).get("spec") or {}
+    containers = tmpl.get("containers") or [{}]
+    sleep = ((((containers[0] or {}).get("lifecycle") or {}).get("preStop") or {}).get("sleep") or {}).get("seconds")
+    grace = tmpl.get("terminationGracePeriodSeconds")
+    # The grace must outlast the sleep, or the kubelet kills the server before its own shutdown begins.
+    drained = (isinstance(sleep, int) and sleep > 0 and isinstance(grace, int) and grace > sleep)
+    return {"drainSeconds": sleep, "graceSeconds": grace, "drained": drained}
 
 
 def cmd_rollout_check(a):
     f = rollout_facts(read_json(a.dep_before), read_json(a.dep_after), read_json(a.pods_before),
                       read_json(a.pods_after), a.model, a.uri)
     print(json.dumps(f, sort_keys=True))
-    return 0 if f["rolled"] else 1
+    return 0 if f["rolled"] and f["drained"] else 1
 
 
 def main(argv=None):

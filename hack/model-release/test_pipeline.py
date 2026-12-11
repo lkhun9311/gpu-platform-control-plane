@@ -456,10 +456,15 @@ class GuardCoverage(unittest.TestCase):
             self.assertEqual(release.main(args), 0)
 
 
-def deployment(generation, uri, observed=None, ready=1):
+def deployment(generation, uri, observed=None, ready=1, sleep=30, grace=60):
+    container = {"args": ["--model", "stub-chat", "--model-path", uri]}
+    if sleep is not None:
+        container["lifecycle"] = {"preStop": {"sleep": {"seconds": sleep}}}
+    tmpl = {"containers": [container]}
+    if grace is not None:
+        tmpl["terminationGracePeriodSeconds"] = grace
     return {"metadata": {"generation": generation},
-            "spec": {"replicas": 1, "template": {"spec": {"containers": [
-                {"args": ["--model", "stub-chat", "--model-path", uri]}]}}},
+            "spec": {"replicas": 1, "template": {"spec": tmpl}},
             "status": {"observedGeneration": generation if observed is None else observed, "replicas": 1,
                        "updatedReplicas": 1, "readyReplicas": ready}}
 
@@ -508,6 +513,34 @@ class Rollout(unittest.TestCase):
     def test_an_unobserved_generation_did_not_roll(self):
         f = self.facts(deployment(2, self.NEW, observed=1), pods(("bbb", self.NEW, True)))
         self.assertFalse(f["rolled"])
+
+    def test_a_rollout_without_a_drain_is_refused_by_name(self):
+        # The rehearsal on ae6cffcf: no preStop hook, and 2 of 42 stable requests failed with 502 during the roll.
+        f = self.facts(deployment(2, self.NEW, sleep=None, grace=30), pods(("bbb", self.NEW, True)))
+        self.assertTrue(f["rolled"], f)
+        self.assertFalse(f["drained"])
+        self.assertEqual(self.check(deployment(2, self.NEW, sleep=None, grace=30)), 1)
+
+    def test_a_grace_that_does_not_outlast_the_sleep_is_not_a_drain(self):
+        f = self.facts(deployment(2, self.NEW, sleep=30, grace=30), pods(("bbb", self.NEW, True)))
+        self.assertFalse(f["drained"])
+
+    def test_a_drained_rollout_passes_the_check(self):
+        self.assertEqual(self.check(deployment(2, self.NEW)), 0)
+
+    def check(self, dep_after):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        paths = {}
+        for name, obj in (("db", deployment(1, self.OLD)), ("da", dep_after), ("pb", pods(("aaa", self.OLD, True))),
+                          ("pa", pods(("bbb", self.NEW, True)))):
+            paths[name] = os.path.join(d, name + ".json")
+            with open(paths[name], "w") as fh:
+                json.dump(obj, fh)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return release.main(["rollout-check", "--dep-before", paths["db"], "--dep-after", paths["da"],
+                                 "--pods-before", paths["pb"], "--pods-after", paths["pa"], "--model", "stub-chat",
+                                 "--uri", self.NEW])
 
 
 class FrozenReferences(ReleaseHarness):
@@ -575,6 +608,24 @@ class RehearsalWiring(unittest.TestCase):
         roll = self.body.index('"${REL[@]}" rollout-check --dep-before')
         self.assertLess(roll, self.body.index("ended=$(date"))
         self.assertIn('"$dir/rollout.json" 2>>"$LOG" || {', self.body)
+
+    def test_the_action_ends_only_once_the_replaced_pods_are_gone(self):
+        # The guard must still be sending while the old Pods drain and exit, or a cut at their exit goes unseen.
+        ended = self.body.index("ended=$(date")
+        stable = self.body.index('await_pods_gone "$dir/stable-before-pods.json" || ok=false')
+        self.assertLess(self.body.index('"${REL[@]}" rollout-check --dep-before'), stable)
+        self.assertLess(stable, ended)
+        self.assertLess(self.body.index('workload_json "$BASE-canary" "$dir/canary-before"'),
+                        self.body.index('delete inferencedeployment "$BASE-canary"'))
+        self.assertEqual(self.body[:ended].count('await_pods_gone "$dir/canary-before-pods.json" || ok=false'), 2)
+
+    def test_the_gateway_log_and_events_are_kept_for_every_scenario(self):
+        self.assertLess(self.body.index('stop_guard "$dir" "$started" "$ended" || ok=false'),
+                        self.body.index('diagnose "$dir"'))
+        diag = self.text[self.text.index("diagnose() {"):]
+        diag = diag[:diag.index("\n}\n")]
+        self.assertIn('logs deploy/gateway', diag)
+        self.assertIn('get events -o json', diag)
 
     def test_only_snapshots_are_read_after_they_are_taken(self):
         self.assertIn('SCENARIOS=("${FROZEN[@]}")', self.text)

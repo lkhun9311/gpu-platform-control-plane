@@ -394,6 +394,31 @@ workload_json() {
   fi
 }
 
+# await_pods_gone waits until no Pod named in a workload_json Pod list exists.
+# The action ends only once the replaced Pods are gone, so the guard covers their drain and their shutdown too.
+# Without it the guard stopped while the old Pod was still terminating, and a cut at its exit would go unseen.
+await_pods_gone() {
+  local list=$1 deadline name left
+  deadline=$(( $(date +%s) + WAIT_S ))
+  while :; do
+    left=
+    for name in $(jq -r '.items[].metadata.name' "$list" 2>>"$LOG"); do
+      k -n "$SERVING_NS" get pod "$name" >/dev/null 2>&1 && left="$left $name"
+    done
+    [ -z "$left" ] && return 0
+    [ "$(date +%s)" -ge "$deadline" ] && { log "  Pods still present after ${WAIT_S}s:$left"; return 1; }
+    sleep 2
+  done
+}
+
+# diagnose saves what explains a failed request after the fact: the gateway's log and the serving namespace's events.
+# The rehearsal on ae6cffcf kept neither, so the error behind its two 502s could not be read back.
+diagnose() {
+  local dir=$1
+  k -n "$NS" logs deploy/gateway --since=15m >"$dir/gateway.log" 2>>"$LOG" || true
+  k -n "$SERVING_NS" get events -o json >"$dir/events.json" 2>>"$LOG" || true
+}
+
 # release_one runs one candidate against the stable now in the cluster; it writes the scenario's release record
 # and sets SCENARIO_RESULT to pass or fail.
 # It runs in this shell, not a subshell, so the teardown trap still knows the guard it may have started.
@@ -458,6 +483,7 @@ release_one() {
   # The guard sends before the action starts, so its rows can show the stable backend answering at the start.
   sleep 3
   started=$(date +%s.%N)
+  workload_json "$BASE-canary" "$dir/canary-before"
   if [ "$action" = promote ]; then
     # The promotion is the stable manifest rendered from the candidate; in kind it is applied as Argo would sync it.
     "${REL[@]}" render --ref "$cref" --ref-source "$csrc" --role stable --base "$BASE" --namespace "$SERVING_NS" \
@@ -472,10 +498,12 @@ release_one() {
       "${REL[@]}" rollout-check --dep-before "$dir/stable-before-deployment.json" \
         --dep-after "$dir/stable-after-deployment.json" --pods-before "$dir/stable-before-pods.json" \
         --pods-after "$dir/stable-after-pods.json" --model "$BASE" --uri "$(jq -r .storageUri "$cref")" \
-        >"$dir/rollout.json" 2>>"$LOG" || { log "  the stable Deployment did not roll to new Ready Pods"; ok=false; }
+        >"$dir/rollout.json" 2>>"$LOG" || { log "  the stable Deployment did not roll to new Ready Pods with a drain"; ok=false; }
+      await_pods_gone "$dir/stable-before-pods.json" || ok=false
       # The canary goes only once the stable serves the new version, so neither arm is ever missing.
       run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --wait=true || ok=false
       await_gone "$BASE-canary" || ok=false
+      await_pods_gone "$dir/canary-before-pods.json" || ok=false
     else
       log "  the promoted stable did not become Ready; the canary is left serving beside it"
       ok=false
@@ -483,9 +511,11 @@ release_one() {
   else
     run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --ignore-not-found --wait=true || ok=false
     await_gone "$BASE-canary" || ok=false
+    await_pods_gone "$dir/canary-before-pods.json" || ok=false
   fi
   ended=$(date +%s.%N)
   stop_guard "$dir" "$started" "$ended" || ok=false
+  diagnose "$dir"
   after_id=$(identity) || after_id=
   echo "$after_id" >"$dir/stable-after.json"
 
