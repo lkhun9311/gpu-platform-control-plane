@@ -192,10 +192,10 @@ What a passing rehearsal leaves under `OUT`:
 | `promote/promotion.patch` | the change to `config/model-release/serving/stable.yaml` that a commit would make |
 | `rollback/release-record.json` | verdict `rollback` with reason `canary-ttft-regression`, and `driver.stableUntouched` true |
 | `*/rows.jsonl`, `*/window.json`, `*/metrics-before.json`, `*/metrics-after.json` | the gate's inputs, which `release.py recheck` reads |
-| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action, which ends only once the replaced Pods are gone; `stableFailures` must be 0 and `covered` true |
+| `*/guard-rows.jsonl`, `*/guard.json` | the guard load during the action, which ends only once the replaced Pods are gone; `stableFailures` must be 0, `covered` true, and `maxStableGapMs` at most `maxStableGapSettingMs` |
 | `promote/rollout.json` | `rollout-check`'s facts; `rolled` and `drained` must be true |
 | `*/gateway.log`, `*/events.json` | the gateway's log and the serving namespace's events, kept to explain a failed request afterwards |
-| `refs/` | the frozen copies of every reference the run read |
+| `refs/` | the frozen copies of every reference the run read, and under `refs/artifacts/` of the files they list, which each decision verifies again |
 | `log.txt` | every command and its output |
 
 The exit status is 0 when both scenarios pass, 1 when either does not, and 2 on a setup failure.
@@ -255,6 +255,42 @@ Its roll-back scenario had 0 stable failures of 632.
 The action lasted 66.7 s (`actionEnd` less `actionStart` in `promote/guard.json`).
 Like the failing run's id, 5843a583 is the commit before the rebase.
 
+### Coverage did not see a gap inside the action
+
+`covered` asks only for a stable success at or before the action's start and one at or after its end, so a stable
+backend that went quiet in between and recovered before the end would pass it.
+`guard-check` now also reports `maxStableGapMs`: the longest time between the sends of consecutive successful stable
+requests, from the last one at or before the start to the first at or after the end.
+Without a success after the end, the series ends at the last moment the guard saw anything.
+
+It fails above `maxStableGapSettingMs`, 5,000 ms, which is a setting and not a measurement.
+It follows from how the guard sends: two workers, each waiting for its whole answer and then pausing 0.1 s, split one
+in two between the arms.
+When nothing fails, the stable gap is at most one worker cycle on the other arm, and the slowest healthy arm here is
+the r3 canary, configured with a 2,500 ms first token, so about 2.6 s.
+The setting is about twice that.
+
+The gate code run on the archived rows, which are not rewritten:
+
+| run | scenario | `maxStableGapMs` | within 5,000 ms |
+|---|---|---|---|
+| 20261211T153526Z | promote | 30,341.2 | no |
+| 20261211T153526Z | rollback | 419.1 | yes |
+| 20261211T160515Z | promote | 115.6 | yes |
+| 20261211T160515Z | rollback | 2,607.4 | yes |
+
+The failing run's promote fails the gap as well as coverage; the passing run passes it in both scenarios.
+
+### Artifact files were checked once and then read from the working tree
+
+The references were copied before the build, but the files under their `artifactRoot` were only verified there.
+They are now copied with the references, only the files each manifest lists, into `refs/artifacts/`, and the copy is
+verified; `decide` verifies both references against that copy again and writes no record if either no longer matches.
+A copy was chosen over recording digests and re-hashing the working tree before each use, because the referenced
+files total 702 bytes: copying them costs less than hashing them again, and it removes the window between a check and
+a use rather than narrowing it.
+A reference whose `artifactRoot` is not a relative path inside the repository is refused when it is read.
+
 ## What this does not claim
 
 - No GPU, no vLLM, no real weights.
@@ -274,4 +310,18 @@ Like the failing run's id, 5843a583 is the commit before the rebase.
 - One gateway replica.
   The ring and `/metrics` are per process, so with more replicas each would have to be read.
 - No latency is reported here.
-  The only figures are the request counts and times in Findings, read from one rehearsal's files.
+  The only figures are the request counts, times and gaps in Findings, read from the two archived rehearsals' files.
+
+## Weak points that remain
+
+- Why the failing run's two requests ended with 502 and not 504 is not established.
+  Both of the gateway's 30 s bounds produce 504, and that run kept no gateway log; it stays open until a run's
+  `gateway.log` shows the error.
+- The drain is 30 s, a setting.
+  The time an endpoint's removal takes to reach every node's proxy has not been measured, so a slower cluster could
+  still send an old Pod requests after its drain ends.
+- The gap setting is tied to this guard and these arms.
+  A scenario whose healthy arm answers more slowly than 2.5 s, or a guard with other workers or pause, needs the
+  setting derived again.
+- Copying artifacts suits files under a kilobyte.
+  Real weights would need the storage URI to name immutable, content-addressed objects rather than a copy per run.
