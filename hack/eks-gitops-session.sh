@@ -2099,24 +2099,28 @@ boundary_selectors() { cut -d' ' -f2 "$@" 2>/dev/null | grep -E '^tenant-boundar
 # kc cuts every request at 20 s, which would also cut the watches a rollout status or a delete --wait keeps open.
 kb() { kubectl --context "$CLUSTER" "$@"; }
 
-boundary_clear() {
-  local apps
+boundary_clear() { clear_installed_platform boundary "$BOUNDARY_DIR/clear.log"; }
+
+# clear_installed_platform LABEL LOG: the policies, Kueue's queues and flavor, Kueue and the operator, as the harness or
+# the boundary suite left them, so the next step can install its own copies.
+clear_installed_platform() {
+  local label="$1" clog="$2" apps
   # Argo CD must own nothing here, or it would reconcile back what this clears; e2e_clear_gitops removed its
   # applications, and a read that fails is not an empty list.
-  apps="$(kc -n argocd get applications -o name 2>>"$BOUNDARY_DIR/clear.log")" || return 1
-  [[ -z "$apps" ]] || { log "boundary: Argo CD still holds $(paste -sd' ' <<<"$apps")"; return 1; }
+  apps="$(kc -n argocd get applications -o name 2>>"$clog")" || return 1
+  [[ -z "$apps" ]] || { log "$label: Argo CD still holds $(paste -sd' ' <<<"$apps")"; return 1; }
   # The operator still runs here, so it releases its own finalizers on the policies instead of their being stripped.
-  kb delete gpuquotapolicies --all --wait=true --timeout=120s >>"$BOUNDARY_DIR/clear.log" 2>&1 || return 1
+  kb delete gpuquotapolicies --all --wait=true --timeout=120s >>"$clog" 2>&1 || return 1
   # The harness applies ResourceFlavor gpu and never deletes it, and Kueue holds it with a resource-in-use finalizer.
   # Only a running Kueue releases that, so the flavor and any ClusterQueue left go now, before Kueue is stopped and its
   # CRDs are deleted around them.
   local crds r
-  crds="$(kc get crd -o name 2>>"$BOUNDARY_DIR/clear.log")" || return 1
+  crds="$(kc get crd -o name 2>>"$clog")" || return 1
   for r in clusterqueues resourceflavors; do
     grep -qx "customresourcedefinition.apiextensions.k8s.io/$r.kueue.x-k8s.io" <<<"$crds" || continue
-    kb delete "$r" --all --wait=true --timeout=120s >>"$BOUNDARY_DIR/clear.log" 2>&1 || return 1
+    kb delete "$r" --all --wait=true --timeout=120s >>"$clog" 2>&1 || return 1
   done
-  clear_kueue_and_operator "$BOUNDARY_DIR/clear.log"
+  clear_kueue_and_operator "$clog"
 }
 
 # boundary_strict: the second apply of the cluster root, which may change only the vpc-cni add-on, and what strict
