@@ -19,7 +19,7 @@ import combined  # noqa: E402
 import diagnose  # noqa: E402
 import gpu_time  # noqa: E402
 import score_capacity  # noqa: E402
-from score import PREMIUM, Unscorable  # noqa: E402
+from score import CONTENDER, PREMIUM, Unscorable  # noqa: E402
 from test_score_capacity import Run, slow_premium, synthetic_traces  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -176,6 +176,33 @@ class CombinedTest(unittest.TestCase):
         self.assertIn("| Shared | 1.5x | 3 | 3 | 1 |", out)
         self.assertIn("| SharedOff | 1x | 3 | 3 | 1 |", out)
         self.assertIn("| Shared | 1x | 852 | 1 | 1 | 1 |", out)
+
+    def test_two_study_directories_are_two_sessions(self):
+        for d in ("sa", "sb"):
+            shutil.copytree(self.r.run, os.path.join(self.tmp, d, "holdcap-study"))
+        rc, out = self.output(*(os.path.join(self.tmp, d, "holdcap-study") for d in ("sa", "sb")))
+        self.assertIn("| sa | holdcap-capacity-2026-12-12 | determined |", out)
+        self.assertIn("| sb | holdcap-capacity-2026-12-12 | determined |", out)
+        self.assertIn("| Shared | 1.5x | 6 | 6 | 2 |", out)
+
+    def test_each_repetition_keeps_its_own_verdict_within_one_session(self):
+        for k in (1, 2):
+            shutil.copytree(self.r.run, os.path.join(self.tmp, "sr", "holdcap-study", f"repeat-{k}"))
+        rc, out = self.output(os.path.join(self.tmp, "sr"))
+        self.assertIn("| sr/repeat-1 | holdcap-capacity-2026-12-12 | determined |", out)
+        self.assertIn("| sr/repeat-2 | holdcap-capacity-2026-12-12 | determined |", out)
+        self.assertIn("| Shared | 1.5x | 6 | 6 | 1 |", out)
+
+    def test_an_unreadable_cell_leaves_the_rest_of_the_table(self):
+        def drop(r, k):
+            if r["tenant"] == CONTENDER:
+                r.pop("contentGapsMicros", None)
+        self.r.edit_rows("851-Shared", drop)
+        self.r.sums(self.r.dir("851-Shared"))
+        rc, out = self.output(self.r.run)
+        cells = [line for line in out.splitlines() if line.startswith("| run | holdcap-capacity")]
+        self.assertEqual(len(cells), 1 + 21, out)
+        self.assertIn("| 851 | Shared | 1x | complete, unreadable:", out)
 
     def test_a_broken_off_is_shown_missing_in_the_table_and_in_the_relative_line(self):
         for seed in score_capacity.SEEDS:
