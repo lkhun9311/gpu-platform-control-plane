@@ -1,0 +1,6 @@
+elapsed_s	app_revision	app_sync	app_health	op_phase	op_revision	app_condition	gateway_pods	pod	running_digest	ready
+0.004	-	-	-	-	-	-	0	-	-	-
+1.067	47e104368098ef11fadb5de72670154b03ab37ae	OutOfSync	Missing	Running	-	-	0	-	-	-
+3.196	47e104368098ef11fadb5de72670154b03ab37ae	Synced	Progressing	Succeeded	47e104368098ef11fadb5de72670154b03ab37ae	-	1	gateway-7f8ffd595-hhqvv	-	False
+4.254	47e104368098ef11fadb5de72670154b03ab37ae	Synced	Progressing	Succeeded	47e104368098ef11fadb5de72670154b03ab37ae	-	1	gateway-7f8ffd595-hhqvv	sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f	False
+14.933	47e104368098ef11fadb5de72670154b03ab37ae	Synced	Healthy	Succeeded	47e104368098ef11fadb5de72670154b03ab37ae	-	1	gateway-7f8ffd595-hhqvv	sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f	True

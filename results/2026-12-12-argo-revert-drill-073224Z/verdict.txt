@@ -1,0 +1,8 @@
+ok: X sha256:4dfeb8e59bd8 and Y sha256:5a2eec4dd64f are two different registry digests
+ok: A: 47e104368098 pins sha256:4dfeb8e59bd8, Synced, Healthy, one Pod running it, smoke answered, converged in 14.933 s
+ok: B: 9d12842b7a8e pins sha256:5a2eec4dd64f, Synced, Healthy, one Pod running it, smoke answered, converged in 12.831 s
+ok: revert: d624a3639bae pins sha256:4dfeb8e59bd8, Synced, Healthy, one Pod running it, smoke answered, converged in 12.817 s
+ok: B's parent is A and the revert's parent is B
+ok: the final running digest is X, sha256:4dfeb8e59bd8
+ok: the Application's sync history is A, B, revert
+verdict: PASS
