@@ -379,7 +379,10 @@ func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if targets[0].Admission == AdmissionHoldCap {
 		return singleGatewayHoldCap
 	}
-	switch routingPolicyFor(targets) {
+	// The shared-store guard must inspect the same candidates routing uses.
+	// Otherwise a terminating backend can hide a live backend's process-local policy.
+	live, _ := routingCandidates(targets)
+	switch routingPolicyFor(live) {
 	case platformv1.RoutingPolicyPrefixAffinity:
 		return singleGatewayPrefixAffinity
 	case platformv1.RoutingPolicyPendingPrefill:
@@ -1109,19 +1112,7 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 // policy the live candidates keep their order and all three do nothing.
 func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
-	live := make([]*BackendRef, 0, len(targets))
-	terminating := make([]*BackendRef, 0, len(targets))
-	for _, target := range targets {
-		if target.Terminating {
-			terminating = append(terminating, target)
-		} else {
-			live = append(live, target)
-		}
-	}
-	if len(live) == 0 {
-		live = targets
-		terminating = nil
-	}
+	live, terminating := routingCandidates(targets)
 	// Routing must choose among backends that will keep serving.
 	// A terminating backend shows no load and would attract every pick.
 	policy := routingPolicyFor(live)
@@ -1142,6 +1133,23 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 	ordered = append(ordered, terminating...)
 	dec.setHeaders(w.Header())
 	return ordered, dec
+}
+
+func routingCandidates(targets []*BackendRef) (live, terminating []*BackendRef) {
+	live = make([]*BackendRef, 0, len(targets))
+	terminating = make([]*BackendRef, 0, len(targets))
+	for _, target := range targets {
+		if target.Terminating {
+			terminating = append(terminating, target)
+		} else {
+			live = append(live, target)
+		}
+	}
+	if len(live) == 0 {
+		live = targets
+		terminating = nil
+	}
+	return live, terminating
 }
 
 // publishedCode is the status a finished proxy attempt should be counted under.

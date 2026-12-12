@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"time"
 
@@ -118,5 +119,26 @@ var _ = Describe("backendsFor with a terminating deployment", func() {
 		defer decision.done()
 		Expect(routedNames(ordered)).To(ConsistOf("live-a", "live-b", "terminating"))
 		Expect(ordered[len(ordered)-1]).To(BeIdenticalTo(terminating))
+	})
+
+	// Mutation that must turn this red: compute the shared-store guard's routing policy from all backends.
+	It("refuses live PrefixAffinity backends under the shared store when a terminating backend has no policy", func() {
+		liveA := routeRef("live-a", platformv1.RoutingPolicyPrefixAffinity)
+		liveB := routeRef("live-b", platformv1.RoutingPolicyPrefixAffinity)
+		terminating := routeRef("terminating", "")
+		terminating.Terminating = true
+		s := newAdmissionServer("", tierPremium, AdmissionOff, offAdmitter{})
+		s.useSharedLimiter(stubLimiter{allow: true})
+		s.refsOverride = func(string) []*BackendRef {
+			return []*BackendRef{liveA, terminating, liveB}
+		}
+
+		body := `{"model":"` + testModel + `","messages":[{"role":"user","content":"hello"}]}`
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, authedRequest(body))
+
+		Expect(rr.Code).To(Equal(http.StatusServiceUnavailable))
+		expectJSONError(rr, "single_gateway_required")
+		Expect(s.router).To(BeNil())
 	})
 })
