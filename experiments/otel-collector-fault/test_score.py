@@ -42,15 +42,17 @@ def build(out, mutate=None):
             # Fault at 30 s from t0 on the host clock (t0 is 1 s after launch), gone 2 s later, restored at 120 s,
             # ready 8 s after that.
             fs = host_b + 31 * NS
-            blk["stamps"] += [("old_uids", "u-%d-old" % b), ("fault_start", fs), ("collector_gone", fs + 2 * NS),
+            blk["stamps"] += [("old_uids", "u-%d-old" % b), ("follow_attached", fs - NS), ("fault_start", fs),
+                              ("collector_gone", fs + 2 * NS),
                               ("restore_start", fs + 90 * NS), ("ready", fs + 98 * NS), ("new_uids", "u-%d-new" % b)]
             if kind == "abrupt":
                 blk["stamps"].append(("sigkilled", fs + NS))
-            blk["old_log"] = ("Timestamp: 2026-12-12 14:30:29.459836775 +0000 UTC\n"
-                              "2026-12-12T14:30:32.203Z\tinfo\totelcol@v0.140.0/collector.go:363\t"
-                              "Received signal from OS\n" +
-                              ("" if kind == "abrupt" else
-                               "2026-12-12T14:30:32.204Z\tinfo\tservice@v0.140.0/service.go:275\tShutdown complete.\n"))
+            blk["old_log"] = "Timestamp: 2026-12-12 14:30:29.459836775 +0000 UTC\n"
+            if kind == "graceful":
+                blk["old_log"] += ("2026-12-12T14:30:32.203Z\tinfo\totelcol@v0.140.0/collector.go:363\t"
+                                   "Received signal from OS\n"
+                                   "2026-12-12T14:30:32.204Z\tinfo\tservice@v0.140.0/service.go:275\t"
+                                   "Shutdown complete.\n")
             # 300 traces inside the window lose all their spans: 200 errored, 100 dropped in the queue.
             blk["end"]["exported"] -= 2700
             blk["end"]["export_error"] += 1800
@@ -154,6 +156,25 @@ class ScoreTest(unittest.TestCase):
         def m(st):
             st["blocks"][2]["stamps"] = [s for s in st["blocks"][2]["stamps"] if s[0] != "sigkilled"]
         self.assertFlagged(self.run_case(m), "FAIL", "A2 block 2 (abrupt)")
+
+    def test_a2_an_abrupt_block_without_follow_attached_fails(self):
+        def m(st):
+            st["blocks"][2]["stamps"] = [s for s in st["blocks"][2]["stamps"] if s[0] != "follow_attached"]
+        v = self.run_case(m)
+        message = ("A2 block 2 (abrupt): the log follower had not attached before the fault, "
+                   "so the log may be a later container's")
+        self.assertEqual(v["verdict"], "FAIL", v["invalid"] + v["fail"] + v["notes"])
+        self.assertIn(message, v["fail"])
+
+    def test_a2_an_abrupt_block_with_follow_unattached_fails(self):
+        def m(st):
+            st["blocks"][2]["stamps"] = [("follow_unattached", v) if n == "follow_attached" else (n, v)
+                                            for n, v in st["blocks"][2]["stamps"]]
+        v = self.run_case(m)
+        message = ("A2 block 2 (abrupt): the log follower had not attached before the fault, "
+                   "so the log may be a later container's")
+        self.assertEqual(v["verdict"], "FAIL", v["invalid"] + v["fail"] + v["notes"])
+        self.assertIn(message, v["fail"])
 
     def test_a2_an_abrupt_block_whose_collector_shut_down_fails(self):
         # On kind a force-deleted collector still got SIGTERM and finished its shutdown, which is a graceful fault.
