@@ -386,13 +386,19 @@ def parse_kubernetes_memory(value):
 
 def real_memory_report(real):
     """Report the measured headroom against the renderer's registered limit."""
-    peak = parse_kubernetes_memory((real or {}).get("memory_peak_bytes"))
+    peak = parse_kubernetes_memory((real or {}).get("cgroup_memory_peak_bytes"))
     limit = parse_kubernetes_memory(REAL_MEMORY[1])
+    raw_stat = (real or {}).get("memory_stat")
+    memory_stat = {key: raw_stat.get(key) if isinstance(raw_stat, dict) else None
+                   for key in ("anon", "file", "shmem")}
+    # The cgroup peak is the container cgroup's charge with page cache and /dev/shm included, so anon is closest to vLLM's own host memory.
     return {
-        "peak_bytes": peak,
+        "cgroup_peak_bytes": peak,
         "limit_bytes": limit,
-        "headroom_bytes": limit - peak if peak is not None else None,
+        "cgroup_headroom_bytes": limit - peak if peak is not None else None,
+        "memory_stat": memory_stat,
         "node_allocatable_memory": (real or {}).get("node_allocatable_memory"),
+        "restart_count": (real or {}).get("restart_count"),
     }
 
 
@@ -420,12 +426,19 @@ def real_problems(run, eks):
     if mem != REAL_MEMORY:
         p.append(f"the real engine ran with memory request and limit {mem}, not the renderer's {REAL_MEMORY}")
     measured = real_memory_report(real)
-    if measured["peak_bytes"] is None:
-        p.append("the real engine's peak memory was not recorded, so the 14 GiB headroom is unmeasured")
-    elif measured["peak_bytes"] >= measured["limit_bytes"]:
-        p.append(f"the real engine's peak memory {measured['peak_bytes']} bytes reached or exceeded its 14 GiB limit")
+    if measured["cgroup_peak_bytes"] is None:
+        p.append("the real engine's cgroup memory peak was not recorded, so the 14 GiB headroom is unmeasured")
     if not measured["node_allocatable_memory"]:
         p.append("the real engine's node allocatable memory was not recorded")
+    restart_count = real.get("restart_count")
+    if not isinstance(restart_count, int) or isinstance(restart_count, bool):
+        p.append("the real engine's restart count was not recorded")
+    elif restart_count > 0:
+        p.append(f"the real engine restarted {restart_count} times during the run")
+    if real.get("last_terminated_reason") == "OOMKilled":
+        p.append("the real engine's last terminated container was OOMKilled")
+    if real.get("container_id_at_ready") != real.get("container_id"):
+        p.append("the real engine restarted during the run, so its memory peak covers only the last container")
     if real.get("gpus") != 1:
         p.append(f"the real engine was given {real.get('gpus')} GPUs, not one")
     if not A10G_TYPES.match(str(real.get("node_instance_type") or "")):

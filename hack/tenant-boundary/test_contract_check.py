@@ -449,7 +449,11 @@ class Eks(Base):
             "args": ["--model", "Qwen/Qwen2.5-3B-Instruct", "--revision", cc.REAL_REVISION], "gpus": 1,
             "resources": {"requests": {"memory": "8Gi", "nvidia.com/gpu": "1"}, "limits": {"memory": "14Gi", "nvidia.com/gpu": "1"}}, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
             "node_gpu_taint": True,
-            "memory_peak_bytes": 10 * (1 << 30), "node_allocatable_memory": "15333424Ki",
+            "container_id_at_ready": "containerd://real-engine", "container_id": "containerd://real-engine",
+            "restart_count": 0, "last_terminated_reason": None,
+            "cgroup_memory_peak_bytes": 10 * (1 << 30),
+            "memory_stat": {"anon": 9 * (1 << 30), "file": 1 << 30, "shmem": 1 << 29},
+            "node_allocatable_memory": "15333424Ki",
         }
         self.records += real_records("Qwen/Qwen2.5-3B-Instruct", vllm=True)
 
@@ -527,21 +531,35 @@ class Eks(Base):
         self.assertFails(problem="not the renderer's")
 
     def test_missing_real_engine_peak_memory_fails(self):
-        del self.run_json["real_engine"]["memory_peak_bytes"]
-        self.assertFails(problem="peak memory was not recorded")
+        del self.run_json["real_engine"]["cgroup_memory_peak_bytes"]
+        self.assertFails(problem="cgroup memory peak was not recorded")
 
-    def test_real_engine_peak_at_or_over_the_limit_fails(self):
-        self.run_json["real_engine"]["memory_peak_bytes"] = "14Gi"
-        self.assertFails(problem="reached or exceeded")
+    def test_missing_real_engine_restart_count_fails(self):
+        del self.run_json["real_engine"]["restart_count"]
+        self.assertFails(problem="restart count was not recorded")
+
+    def test_a_restarted_real_engine_fails(self):
+        self.run_json["real_engine"]["restart_count"] = 1
+        self.assertFails(problem="restarted 1 times")
+
+    def test_an_oom_killed_real_engine_fails(self):
+        self.run_json["real_engine"]["last_terminated_reason"] = "OOMKilled"
+        self.assertFails(problem="was OOMKilled")
+
+    def test_a_real_engine_container_id_change_fails(self):
+        self.run_json["real_engine"]["container_id"] = "containerd://replacement"
+        self.assertFails(problem="memory peak covers only the last container")
 
     def test_verdict_reports_measured_real_memory_headroom(self):
         rc, verdict = self.score()
         self.assertEqual(rc, 0, verdict["problems"])
         self.assertEqual(verdict["real_memory"], {
-            "peak_bytes": 10 * (1 << 30),
+            "cgroup_peak_bytes": 10 * (1 << 30),
             "limit_bytes": 14 * (1 << 30),
-            "headroom_bytes": 4 * (1 << 30),
+            "cgroup_headroom_bytes": 4 * (1 << 30),
+            "memory_stat": {"anon": 9 * (1 << 30), "file": 1 << 30, "shmem": 1 << 29},
             "node_allocatable_memory": "15333424Ki",
+            "restart_count": 0,
         })
 
     def test_two_gpus_fail(self):

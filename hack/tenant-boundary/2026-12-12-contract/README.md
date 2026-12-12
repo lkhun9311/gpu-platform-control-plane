@@ -62,7 +62,7 @@ The engine stays up through the ablation: `x-net-attacker-to-real@ablated` must 
 It is not recreated and takes no part in the race, because replacing it reloads the model for minutes; the stubs carry those under the same policies and labels.
 The model download itself goes through the engine egress policy (443 to public addresses), so the engine becoming Ready shows that policy lets a real engine work.
 Memory: the engine renderer sets the container's own memory (request 8 GiB, limit 14 GiB, `/dev/shm` 1 GiB inside the limit), so serve-a's LimitRange default of 4 GiB never applies to it; the scorer fails a real engine whose recorded memory request or limit differs from 8 GiB / 14 GiB, and the engine's CPU and ephemeral storage still come from the LimitRange defaults, and the tenant bundle runs unchanged.
-The 8 GiB / 14 GiB figures are g5.xlarge-sized renderer defaults that users cannot set, and the run records the engine's peak memory and the node's allocatable memory.
+The 8 GiB / 14 GiB figures are g5.xlarge-sized renderer defaults that users cannot set, and the run records the engine container's cgroup memory peak with page cache and `/dev/shm` included, its `memory.stat` split, and the node's allocatable memory, and fails a run whose engine restarted or was OOM-killed.
 On kind, `TB_REAL=stub` runs the same records against the stub to rehearse them, and the scorer never accepts that on EKS.
 
 Direction semantics (`dir-witness-alive`, `dir-ingress-only-egress`, `dir-egress-denied`, `dir-after-egress-removal`): a Pod in its own namespace with an Ingress-only allow-all policy probes egress, then an Egress deny-all policy is added and deleted.

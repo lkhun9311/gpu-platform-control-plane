@@ -530,24 +530,33 @@ print(" ".join(n["metadata"]["name"] for n in gpu if key not in n["metadata"].ge
   real_unlabel
   ip=$(cip serve-a "$pod")
   REAL_IP=$ip REAL_PORT=$port REAL_MODEL=$model
-  python3 - "$OUT/run.json" "$TB_REAL" "$model" "$KCFG" "$CTX" "$pod" <<'PY' || die "record the real engine"
-import json, subprocess, sys
-path, kind, model, kcfg, ctx, pod = sys.argv[1:]
+  python3 - "$OUT/run.json" "$TB_REAL" "$model" "$KCFG" "$CTX" "$pod" "$LOG" <<'PY' || die "record the real engine"
+import json, os, subprocess, sys
+path, kind, model, kcfg, ctx, pod, log_path = sys.argv[1:]
 kc = ["kubectl", "--kubeconfig", kcfg, "--context", ctx]
-p = json.loads(subprocess.check_output(kc + ["-n", "serve-a", "get", "pod", pod, "-o", "json"]))
+with open(log_path, "a") as log:
+    p = json.loads(subprocess.check_output(kc + ["-n", "serve-a", "get", "pod", pod, "-o", "json"], stderr=log))
+    node = json.loads(subprocess.check_output(kc + ["get", "node", p["spec"]["nodeName"], "-o", "json"], stderr=log))
 c = p["spec"]["containers"][0]
 st = (p["status"].get("containerStatuses") or [{}])[0]
-node = json.loads(subprocess.check_output(kc + ["get", "node", p["spec"]["nodeName"], "-o", "json"]))
+if not st.get("containerID"):
+    with open(log_path, "a") as log:
+        print("real engine recorder could not read container_id_at_ready: containerID is missing from the container status", file=log)
 r = json.load(open(path))
 r["real_engine"] = {
     "kind": kind, "model": model, "pod": pod, "image": c["image"], "image_id": st.get("imageID"),
+    "container_id_at_ready": st.get("containerID"),
     "gpus": int((c.get("resources", {}).get("limits") or {}).get("nvidia.com/gpu", 0)),
     "args": c.get("args") or [], "resources": c.get("resources") or {},
     "node": p["spec"]["nodeName"],
     "node_instance_type": node["metadata"].get("labels", {}).get("node.kubernetes.io/instance-type"),
     "node_gpu_taint": any(t.get("key") == "nvidia.com/gpu" for t in node["spec"].get("taints") or []),
 }
-json.dump(r, open(path, "w"), indent=2)
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(r, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)
 PY
   # The gateway learns the new engine from a watch, so its first answer to B is waited for, bounded; the record follows.
   local gw_end=$((SECONDS + 300))
@@ -578,40 +587,101 @@ real_diag() {
 # real_delete: B's real engine goes once the ablation's restore has been checked against it.
 real_delete() {
   [ -n "${REAL_IP:-}" ] || return 0
-  python3 - "$OUT/run.json" "$KCFG" "$CTX" <<'PY' || true
-import json, subprocess, sys
-path, kcfg, ctx = sys.argv[1:]
-peak = None
-allocatable = None
-try:
-    r = json.load(open(path))
-    real = r.get("real_engine") or {}
-    kc = ["kubectl", "--kubeconfig", kcfg, "--context", ctx]
-    pod = real.get("pod")
-    node = real.get("node")
+  python3 - "$OUT/run.json" "$KCFG" "$CTX" "$LOG" <<'PY' || true
+import json, os, subprocess, sys
+path, kcfg, ctx, log_path = sys.argv[1:]
+
+with open(log_path, "a") as log:
+    def note(value, reason):
+        print(f"real engine recorder could not read {value}: {reason}", file=log)
+
     try:
-        p = json.loads(subprocess.check_output(kc + ["-n", "serve-a", "get", "pod", pod, "-o", "json"], stderr=subprocess.DEVNULL))
-        container = p["spec"]["containers"][0]["name"]
-        for cgroup_path in ("/sys/fs/cgroup/memory.peak", "/sys/fs/cgroup/memory/memory.max_usage_in_bytes"):
+        r = json.load(open(path))
+    except (OSError, ValueError, TypeError) as e:
+        note("run.json", e)
+        r = None
+    if r is not None:
+        real = r.get("real_engine") or {}
+        kc = ["kubectl", "--kubeconfig", kcfg, "--context", ctx]
+        pod = real.get("pod")
+        node = real.get("node")
+        peak = None
+        allocatable = None
+        restart_count = None
+        last_terminated_reason = None
+        container_id = None
+        memory_stat = {key: None for key in ("anon", "file", "shmem")}
+        try:
+            if not pod:
+                raise ValueError("the Pod name is missing")
+            p = json.loads(subprocess.check_output(
+                kc + ["-n", "serve-a", "get", "pod", pod, "-o", "json"], stderr=log))
+            container = p["spec"]["containers"][0]["name"]
+            statuses = p["status"].get("containerStatuses") or []
+            status = next((item for item in statuses if item.get("name") == container), None)
+            if status is None:
+                raise KeyError(f"container status for {container!r} is missing")
+            restart_count = status.get("restartCount")
+            if restart_count is None:
+                note("restart_count", "restartCount is missing from the container status")
+            last_terminated_reason = (((status.get("lastState") or {}).get("terminated") or {}).get("reason"))
+            container_id = status.get("containerID")
+            if not container_id:
+                note("container_id", "containerID is missing from the container status")
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as e:
+            note("restart_count", e)
+            note("last_terminated_reason", e)
+            note("container_id", e)
+            container = None
+        if container is not None:
             try:
-                value = subprocess.check_output(kc + ["-n", "serve-a", "exec", pod, "-c", container, "--", "cat", cgroup_path], stderr=subprocess.DEVNULL, text=True)
+                value = subprocess.check_output(
+                    kc + ["-n", "serve-a", "exec", pod, "-c", container, "--", "cat", "/sys/fs/cgroup/memory.peak"],
+                    stderr=log, text=True)
                 peak = int(value.strip())
-                break
-            except (OSError, subprocess.SubprocessError, TypeError, ValueError):
-                pass
-    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
-        pass
-    try:
-        n = json.loads(subprocess.check_output(kc + ["get", "node", node, "-o", "json"], stderr=subprocess.DEVNULL))
-        allocatable = n["status"]["allocatable"]["memory"]
-    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
-        pass
-    real["memory_peak_bytes"] = peak
-    real["node_allocatable_memory"] = allocatable
-    r["real_engine"] = real
-    json.dump(r, open(path, "w"), indent=2)
-except (OSError, ValueError, TypeError):
-    pass
+            except (OSError, subprocess.SubprocessError, TypeError, ValueError) as e:
+                note("cgroup_memory_peak_bytes", e)
+            try:
+                value = subprocess.check_output(
+                    kc + ["-n", "serve-a", "exec", pod, "-c", container, "--", "cat", "/sys/fs/cgroup/memory.stat"],
+                    stderr=log, text=True)
+                parsed = dict(line.split(None, 1) for line in value.splitlines() if line.strip())
+                for key in memory_stat:
+                    try:
+                        memory_stat[key] = int(parsed[key])
+                    except (KeyError, TypeError, ValueError) as e:
+                        note(f"memory_stat.{key}", e)
+            except (OSError, subprocess.SubprocessError, TypeError, ValueError) as e:
+                for key in memory_stat:
+                    note(f"memory_stat.{key}", e)
+        else:
+            note("cgroup_memory_peak_bytes", "the engine container name is unavailable")
+            for key in memory_stat:
+                note(f"memory_stat.{key}", "the engine container name is unavailable")
+        try:
+            if not node:
+                raise ValueError("the node name is missing")
+            n = json.loads(subprocess.check_output(kc + ["get", "node", node, "-o", "json"], stderr=log))
+            allocatable = n["status"]["allocatable"]["memory"]
+            if not allocatable:
+                note("node_allocatable_memory", "the node status has no allocatable memory")
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as e:
+            note("node_allocatable_memory", e)
+        real["cgroup_memory_peak_bytes"] = peak
+        real["memory_stat"] = memory_stat
+        real["node_allocatable_memory"] = allocatable
+        real["restart_count"] = restart_count
+        real["last_terminated_reason"] = last_terminated_reason
+        real["container_id"] = container_id
+        r["real_engine"] = real
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                json.dump(r, f, indent=2)
+                f.write("\n")
+            os.replace(tmp, path)
+        except (OSError, TypeError, ValueError) as e:
+            note("run.json update", e)
 PY
   as_tenant serve-a -n serve-a delete inferencedeployment real-b --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete B's real engine"
 }
