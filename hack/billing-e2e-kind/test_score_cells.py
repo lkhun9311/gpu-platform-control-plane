@@ -112,6 +112,17 @@ def replaced(final=False, lost=True, gap=True):
     return c
 
 
+def killed():
+    c = Cell("gw-killed", 2)
+    c.served(0, 10, 20, line=False)
+    c.served(1, 10, 20)
+    c.fault = {"streams_with_content_at_fault": 2, "restarts_before": 0, "restarts_after": 1, "ledger_before": "L",
+               "ledger_after": "L"}
+    c.gaps = [dict(GAP, gap_key="L:1")]
+    c.inv, c.job, c.recs = dict(OPEN), dict(FAILED_JOB), [{"outcome": "INCOMPLETE"}]
+    return c
+
+
 def cut(name="engine-cut", final=False, accuracy="estimated", cause="upstream_aborted", done=False):
     c = Cell(name, 2)
     for i in range(2):
@@ -154,10 +165,29 @@ class ScoreCellsTest(unittest.TestCase):
     def test_an_open_invoice_with_no_gap_recorded_fails(self):
         self.assertVerdict(replaced(gap=False), "FAIL", "replaced-file gaps")
 
+    def test_no_invoice_at_all_is_not_the_completeness_guard(self):
+        # Billing failing before it opens the invoice also leaves nothing final, and that is not the guard working.
+        c = replaced()
+        c.inv, c.lines, c.recs = {}, [], []
+        self.assertVerdict(c, "FAIL", "OPEN")
+
     def test_witnesses_already_copied_mean_the_fault_was_not_exercised(self):
         c = replaced()
         c.fault["witnesses_in_control_api"] = 4
         self.assertVerdict(c, "NOT_EXERCISED")
+
+    def test_a_killed_gateway_with_its_loss_row_and_an_open_invoice_passes(self):
+        self.assertVerdict(killed(), "PASS")
+
+    def test_a_killed_gateway_with_no_invoice_fails(self):
+        c = killed()
+        c.inv, c.lines, c.recs = {}, [], []
+        self.assertVerdict(c, "FAIL", "OPEN")
+
+    def test_a_killed_gateway_with_no_loss_row_fails(self):
+        c = killed()
+        c.gaps = []
+        self.assertVerdict(c, "FAIL", "loss-row gaps")
 
     def test_uncounted_cuts_with_an_open_invoice_pass(self):
         self.assertVerdict(cut(), "PASS")

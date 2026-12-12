@@ -33,10 +33,10 @@ Registered expectations per cell:
                  a running engine count (engine_partial) is priced as the lower bound it is and may finalize.
   gw-replaced    exercised only when the witnesses were in the gateway's file, not in the control API, and the file was
                  replaced; then at least one witness has no row, a replaced-file gap overlaps the window, and the
-                 invoice is not final.
+                 invoice exists, is OPEN and not final, with an INCOMPLETE reconciliation.
   gw-killed      exercised only when the gateway process restarted in place on the same file with streams carrying
-                 content; then at least one of them has no row, a loss-row gap overlaps the window, and the invoice is
-                 not final.
+                 content; then at least one of them has no row, a loss-row gap overlaps the window, and the invoice
+                 exists, is OPEN and not final, with an INCOMPLETE reconciliation.
 
     python3 hack/billing-e2e-kind/score_cells.py <run directory>     exit 0 on PASS, 1 otherwise
 """
@@ -207,6 +207,14 @@ def last_outcome(d):
     return recs[-1].get("outcome") if recs else None
 
 
+def held_open(f, d):
+    """The completeness guard ran: the invoice exists, is OPEN and not final, and billing recorded it INCOMPLETE.
+
+    A run where billing failed before opening the invoice also leaves nothing final, so not final alone shows nothing.
+    """
+    return f["inv"].get("status") == "OPEN" and not f["final"] and last_outcome(d) == "INCOMPLETE"
+
+
 def score_cell(d):
     settings = load(d, "settings.json")
     cell = os.path.basename(d.rstrip("/"))
@@ -324,9 +332,10 @@ def score_cell(d):
         if not unexercised:
             if lost < 1:
                 reasons.append("no witness was lost although its file was replaced unread")
-            if not replaced or f["final"] or job.get("failed") != 1:
-                reasons.append("the window lost rows and is final=%s, Job %s, with %d replaced-file gaps over it"
-                               % (f["final"], job, len(replaced)))
+            if not replaced or not held_open(f, d) or job.get("failed") != 1:
+                reasons.append("the window lost rows and its invoice is %s (OPEN required), final=%s, last "
+                               "reconciliation %s, Job %s, with %d replaced-file gaps over it"
+                               % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(replaced)))
     elif cell == "gw-killed":
         ra, rb = fault.get("restarts_after"), fault.get("restarts_before")
         if not (fault.get("streams_with_content_at_fault", 0) >= 1 and isinstance(ra, int) and isinstance(rb, int)
@@ -339,9 +348,10 @@ def score_cell(d):
         if not unexercised:
             if lost < 1:
                 unexercised.append("every stream in flight at the kill still has a row, so nothing was lost to detect")
-            elif not loss_gaps or f["final"] or job.get("failed") != 1:
-                reasons.append("the window lost rows and is final=%s, Job %s, with %d loss-row gaps over it"
-                               % (f["final"], job, len(loss_gaps)))
+            elif not loss_gaps or not held_open(f, d) or job.get("failed") != 1:
+                reasons.append("the window lost rows and its invoice is %s (OPEN required), final=%s, last "
+                               "reconciliation %s, Job %s, with %d loss-row gaps over it"
+                               % (f["inv"].get("status"), f["final"], last_outcome(d), job, len(loss_gaps)))
     else:
         reasons.append("no expectation is registered for cell %s" % cell)
 
