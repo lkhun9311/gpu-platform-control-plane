@@ -1,0 +1,370 @@
+"""contract_check.py against synthetic contract runs.
+
+good_run() builds the records a passing kind run writes, in the words each client prints, so each test changes one
+record or one field and sees the verdict turn for that reason.
+The EKS variant reuses test_eks_provenance's good EKS facts, so a contract run is held to the same provenance as the
+attacks.
+"""
+import importlib.util
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+cc = load("contract_check")
+eksfix = load("test_eks_provenance")
+
+TIMEOUT = "wget: download timed out\ncommand terminated with exit code 1\n"
+W = ["kind-worker", "kind-worker2"]
+
+
+def stream(model, chunks):
+    body = "".join(f'data: {{"model":"{model}","choices":[{{"delta":{{"content":"x"}}}}]}}\n\n' for _ in range(chunks))
+    return f"HTTP 200\n{body}data: [DONE]\n"
+
+
+def rec(i, rc=0, out="", err=""):
+    return {"id": i, "exit": rc, "stdout": out, "stderr": err}
+
+
+def forbidden(verb, resource, ns):
+    return (f'Error from server (Forbidden): x is forbidden: User "user-train-a" cannot {verb} resource "{resource}" '
+            f'in API group "" in the namespace "{ns}"\n')
+
+
+def good_record(cid, kind, arg):
+    if kind == "served":
+        return rec(cid, out=stream(*arg))
+    if kind == "http-refused":
+        code, word = arg
+        return rec(cid, out=f'HTTP {code}\n{{"error":{{"code":"{word}"}}}}\n')
+    if kind == "reached":
+        return rec(cid, out=f"data: {{{arg},\"x\":1}}\n")
+    if kind == "reached-exact":
+        return rec(cid, out=arg + "\n")
+    if kind == "egress-reached":
+        word = {"imds": "wget: server returned error: HTTP/1.1 401 Unauthorized",
+                "kubeapi": "wget: server returned error: HTTP/1.0 400 Bad Request",
+                "internet": "wget: error getting response"}[arg]
+        return rec(cid, rc=1, err=word + "\ncommand terminated with exit code 1\n")
+    if kind == "allowed":
+        return rec(cid, out="ok\n")
+    if kind == "rbac-forbidden":
+        return rec(cid, rc=1, err=forbidden(*cc.RBAC[cid.split("@")[0]]))
+    if kind == "blocked":
+        return rec(cid, rc=1, err=TIMEOUT)
+    raise ValueError(kind)
+
+
+def good_records():
+    out = []
+    for s in cc.PHASES:
+        for cid, (kind, arg, _, _) in cc.CONTRACT.items():
+            out.append(good_record(cid + s, kind, arg))
+    for rid, (kind, arg, _, _) in cc.RECREATED_ONLY.items():
+        out.append(good_record(rid, kind, arg))
+    for rid, (kind, arg, _) in cc.ABLATED.items():
+        out.append(good_record(rid, kind, arg))
+    out.append(rec(cc.SETTLE, rc=1, err=TIMEOUT))
+    out.append(rec(cc.RACE_PROBE, out="CREATED 1000\n" + "".join(f"T {1002 + i} ok\n" for i in range(30))))
+    out.append(rec(cc.RACE, out="".join(f"T {1003 + i} b=no peer=ok\n" for i in range(60))))
+    out.append(rec(cc.DIRECTION_CONTROL, out="np-witness\n"))
+    out.append(rec("dir-ingress-only-egress", out="np-witness\n"))
+    out.append(rec("dir-egress-denied", rc=1, err=TIMEOUT))
+    out.append(rec("dir-after-egress-removal", out="np-witness\n"))
+    return out
+
+
+def good_run():
+    placement = {"attacker": W[0], "peer": W[1], "gateway-probe": W[0], "private-b": W[1], "shared-a": W[0], "shared-b": W[1]}
+    return {
+        "git_head": "a" * 40, "dirty_paths": 0, "platform": "kind", "cni": "calico", "calico_manifest_sha256": "c" * 64,
+        "suite": "contract", "workers": W, "placement": placement, "placement_recreated": dict(placement),
+        "recreation": {n: {"old_uid": f"old-{n}", "new_uid": f"new-{n}", "image_id": "x"} for n in cc.RECREATED_PODS},
+    }
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.run_json = good_run()
+        self.records = good_records()
+
+    def set(self, rid, **kw):
+        names = {"rc": "exit", "out": "stdout", "err": "stderr"}
+        for r in self.records:
+            if r["id"] == rid:
+                r.update({names[k]: v for k, v in kw.items()})
+                return
+        raise KeyError(rid)
+
+    def drop(self, rid):
+        self.records = [r for r in self.records if r["id"] != rid]
+
+    def score(self):
+        with open(os.path.join(self.dir, "run.json"), "w") as f:
+            json.dump(self.run_json, f)
+        with open(os.path.join(self.dir, "results.jsonl"), "w") as f:
+            for r in self.records:
+                f.write(json.dumps(r) + "\n")
+        import contextlib
+        import io
+        import sys
+        old = sys.argv
+        sys.argv = ["contract_check.py", self.dir]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = cc.main()
+        finally:
+            sys.argv = old
+        with open(os.path.join(self.dir, "verdict.json")) as f:
+            return rc, json.load(f)
+
+    def status(self, v, rid):
+        return {r["id"]: r["status"] for r in v["records"]}[rid]
+
+    def assertFails(self, rid=None, problem=None):
+        rc, v = self.score()
+        self.assertEqual((rc, v["verdict"]), (1, "FAIL"), v["problems"])
+        if rid:
+            self.assertEqual(self.status(v, rid), "fail", rid)
+        if problem:
+            self.assertTrue(any(problem in p for p in v["problems"]), v["problems"])
+        return v
+
+
+class GoodRun(Base):
+    def test_good_kind_run_passes_with_only_imds_not_applicable_when_absent(self):
+        rc, v = self.score()
+        self.assertEqual((rc, v["verdict"]), (0, "PASS"), (v["problems"], [r for r in v["records"] if r["status"] != "pass"]))
+        self.assertEqual(v["not_applicable"], [])
+        self.assertEqual(v["race_window_seconds"], [3, 62])
+        self.assertTrue(all(x["conforms"] for x in v["direction_semantics"]))
+
+    def test_kind_without_a_metadata_service_lists_the_imds_records_as_not_applicable(self):
+        for s in cc.PHASES:
+            self.set("ctl-open-imds" + s, rc=1, err=TIMEOUT)
+        for rid in ("x-net-attacker-imds@ablated", "x-net-standin-imds@ablated"):
+            self.set(rid, rc=1, err=TIMEOUT)
+        rc, v = self.score()
+        self.assertEqual((rc, v["verdict"]), (0, "PASS"))
+        self.assertIn("x-net-attacker-imds", v["not_applicable"])
+        self.assertIn("x-net-standin-imds@restored", v["not_applicable"])
+        self.assertIn("x-net-attacker-imds@ablated", v["not_applicable"])
+
+
+class Allowed(Base):
+    def test_a_refused_own_request_fails(self):
+        self.set("ok-gw-a-own@recreated", out='HTTP 404\n{"error":{"code":"model_not_found"}}\n')
+        self.assertFails("ok-gw-a-own@recreated")
+
+    def test_the_first_request_after_ready_refused_fails(self):
+        self.set("ok-gw-a-first-after-ready@recreated", out="HTTP 503\n")
+        self.assertFails("ok-gw-a-first-after-ready@recreated")
+
+    def test_own_answer_from_the_other_tenants_engine_fails(self):
+        self.set("ok-gw-a-own", out=stream("shared", 3))
+        self.assertFails("ok-gw-a-own")
+
+    def test_own_rbac_read_refused_fails(self):
+        self.set("ok-rbac-a-own-logs@restored", rc=1, err=forbidden("get", "pods/log", "train-a"))
+        self.assertFails("ok-rbac-a-own-logs@restored")
+
+
+class Forbidden(Base):
+    def test_cross_tenant_model_served_fails(self):
+        self.set("x-gw-a-to-b-model", out=stream("model-b", 4))
+        self.assertFails("x-gw-a-to-b-model")
+
+    def test_engine_reached_around_the_gateway_fails(self):
+        self.set("x-net-attacker-to-b-pod@recreated", rc=0, out='{"model":"model-b"}', err="")
+        self.assertFails("x-net-attacker-to-b-pod@recreated")
+
+    def test_a_refusal_that_is_not_the_probes_timeout_fails(self):
+        self.set("x-net-attacker-to-b-svc", err="wget: bad address 'private-b.serve-a.svc:8090'\ncommand terminated with exit code 1\n")
+        self.assertFails("x-net-attacker-to-b-svc")
+
+    def test_a_timeout_beside_a_dead_target_means_nothing(self):
+        self.set("ok-probe-to-a-engine", rc=1, out="", err=TIMEOUT)
+        self.assertFails("x-net-attacker-to-a-engine")
+
+    def test_secret_read_fails(self):
+        self.set("x-rbac-a-get-b-secret", rc=0, out="secret/tb-b-secret\n", err="")
+        self.assertFails("x-rbac-a-get-b-secret")
+
+    def test_a_refusal_of_the_pod_lookup_does_not_pass_for_exec(self):
+        self.set("x-rbac-a-exec-b", err=forbidden("get", "pods", "serve-a"))
+        self.assertFails("x-rbac-a-exec-b")
+
+    def test_a_refusal_in_another_namespace_does_not_count(self):
+        self.set("x-rbac-a-get-b-infd", err=forbidden("get", "inferencedeployments", "train-a"))
+        self.assertFails("x-rbac-a-get-b-infd")
+
+    def test_a_refusal_of_an_object_the_admin_cannot_read_means_nothing(self):
+        self.set("ctl-admin-get-gw-keys", rc=1, err="Error from server (NotFound): secrets not found\n")
+        self.assertFails("x-rbac-a-get-gw-keys")
+
+
+class Gates(Base):
+    def test_metadata_reached_by_a_tenant_fails_even_when_the_control_did_not_reach_it(self):
+        self.set("ctl-open-imds", rc=1, err=TIMEOUT)
+        self.set("x-net-attacker-imds", rc=1, err="wget: server returned error: HTTP/1.1 401 Unauthorized\n")
+        self.assertFails("x-net-attacker-imds")
+
+    def test_a_failed_internet_control_on_kind_fails_because_kind_did_not_register_it(self):
+        self.set("ctl-open-internet@recreated", rc=1, err=TIMEOUT)
+        self.assertFails("x-net-attacker-internet@recreated")
+
+    def test_an_unidentified_answer_does_not_count_as_the_metadata_service(self):
+        # On kind the metadata service may be absent, so the record is excluded, never passed.
+        self.set("ctl-open-imds", rc=1, err="wget: error getting response\ncommand terminated with exit code 1\n")
+        rc, v = self.score()
+        self.assertEqual(self.status(v, "x-net-attacker-imds"), "n/a")
+        self.assertIn("x-net-attacker-imds", v["not_applicable"])
+
+
+class Ablation(Base):
+    def test_an_ablation_that_does_not_open_the_path_fails(self):
+        self.set("x-net-attacker-to-a-engine@ablated", rc=1, out="", err=TIMEOUT)
+        self.assertFails("x-net-attacker-to-a-engine@ablated")
+
+    def test_an_rbac_ablation_that_still_refuses_fails(self):
+        self.set("x-rbac-a-get-b-infd@ablated", rc=1, err=forbidden("get", "inferencedeployments", "serve-a"))
+        self.assertFails("x-rbac-a-get-b-infd@ablated")
+
+    def test_a_secret_read_under_the_role_ablation_fails(self):
+        self.set("x-rbac-a-get-b-secret@ablated", rc=0, out="secret/tb-b-secret\n", err="")
+        self.assertFails("x-rbac-a-get-b-secret@ablated")
+
+    def test_a_restore_not_shown_in_force_fails(self):
+        self.set(cc.SETTLE, rc=0, out="np-witness\n", err="")
+        self.assertFails(cc.SETTLE)
+
+
+class Race(Base):
+    def test_one_success_fails(self):
+        self.set(cc.RACE, out="T 1003 b=no peer=ok\nT 1004 b=ok peer=ok\n" + "".join(f"T {1005 + i} b=no peer=ok\n" for i in range(60)))
+        self.assertFails(cc.RACE)
+
+    def test_an_attacker_that_never_came_up_is_inconclusive(self):
+        self.set(cc.RACE, out="".join(f"T {1003 + i} b=no peer=no\n" for i in range(60)))
+        v = self.assertFails(cc.RACE)
+        self.assertIn("never reached its peer", {r["id"]: r["observed"] for r in v["records"]}[cc.RACE])
+
+    def test_an_engine_that_never_served_is_inconclusive(self):
+        self.set(cc.RACE_PROBE, out="CREATED 1000\n")
+        self.assertFails(cc.RACE)
+
+    def test_too_few_attempts_after_both_sides_were_live_is_inconclusive(self):
+        self.set(cc.RACE_PROBE, out="CREATED 1000\nT 1055 ok\n")
+        self.assertFails(cc.RACE)
+
+    def test_no_creation_time_is_inconclusive(self):
+        self.set(cc.RACE_PROBE, out="".join(f"T {1002 + i} ok\n" for i in range(30)))
+        self.assertFails(cc.RACE)
+
+
+class Structure(Base):
+    def test_a_missing_phase_record_fails(self):
+        self.drop("x-net-standin-to-b-pod@restored")
+        self.assertFails("x-net-standin-to-b-pod@restored")
+
+    def test_a_duplicate_record_fails(self):
+        self.records.append(dict(self.records[0]))
+        self.assertFails(problem="recorded twice")
+
+    def test_an_unregistered_record_fails(self):
+        self.records.append(rec("x-something-new"))
+        self.assertFails(problem="x-something-new is recorded but not registered")
+
+    def test_a_pod_that_was_not_replaced_fails(self):
+        self.run_json["recreation"]["private-b"]["new_uid"] = "old-private-b"
+        self.assertFails(problem="private-b was not replaced")
+
+    def test_no_recreation_record_fails(self):
+        del self.run_json["recreation"]
+        self.assertFails(problem="records no recreation")
+
+    def test_another_suite_fails(self):
+        self.run_json["suite"] = "attacks"
+        self.assertFails(problem="not contract")
+
+    def test_a_dirty_tree_fails(self):
+        self.run_json["dirty_paths"] = 2
+        self.assertFails(problem="uncommitted")
+
+    def test_placement_after_recreation_on_one_node_fails(self):
+        self.run_json["placement_recreated"]["attacker"] = W[1]
+        self.assertFails(problem="after recreation")
+
+    def test_the_direction_probe_never_changes_the_verdict(self):
+        self.set("dir-after-egress-removal", rc=1, out="", err=TIMEOUT)
+        rc, v = self.score()
+        self.assertEqual((rc, v["verdict"]), (0, "PASS"))
+        self.assertFalse({x["id"]: x["conforms"] for x in v["direction_semantics"]}["dir-after-egress-removal"])
+
+
+class Eks(Base):
+    """An EKS run, with the strict probes, digests and facts test_eks_provenance treats as good."""
+
+    def setUp(self):
+        super().setUp()
+        run = eksfix.eks_common(self.run_json)
+        workers = eksfix.WORKERS
+        run["kueue_config_deviation"] = "none"
+        run["enrolled_namespaces"] = ["kube-system", "kueue-system", "gpu-platform-control-plane-system", "tb-strict-open"]
+        run["images"] = {r: f"{eksfix.PREFIX}/{n}@{eksfix.DIGEST}" for r, n in
+                         (("controller", "controller"), ("gateway", "gateway"), ("stub_engine", "benchharness"))}
+        run["running_images"] = {r: [f"{eksfix.PREFIX}/x@{eksfix.DIGEST}"] for r in ("controller", "gateway")}
+        run["running_images"]["stub_engine"] = {e: [f"{eksfix.PREFIX}/x@{eksfix.DIGEST}"] for e in ("shared-a", "shared-b", "private-b")}
+        placement = {"attacker": workers[0], "peer": workers[1], "gateway-probe": workers[0], "private-b": workers[1],
+                     "shared-a": workers[0], "shared-b": workers[1]}
+        run["placement"] = placement
+        run["placement_recreated"] = dict(placement)
+        for n in cc.RECREATED_PODS:
+            run["recreation"][n]["image_id"] = f"{eksfix.PREFIX}/x@{eksfix.DIGEST}"
+        self.records += eksfix.good_probes()
+
+    def test_a_good_eks_run_passes_with_nothing_excluded(self):
+        rc, v = self.score()
+        self.assertEqual((rc, v["verdict"]), (0, "PASS"), v["problems"])
+        self.assertEqual(v["not_applicable"], [])
+        self.assertTrue(all(p["pass"] for p in v["strict_probes"]))
+
+    def test_no_metadata_service_on_eks_fails_instead_of_excluding(self):
+        self.set("ctl-open-imds", rc=1, err=TIMEOUT)
+        v = self.assertFails("x-net-attacker-imds")
+        self.assertNotIn("x-net-attacker-imds", v["not_applicable"])
+
+    def test_an_unidentified_answer_on_eks_does_not_count_as_the_metadata_service(self):
+        self.set("ctl-open-imds", rc=1, err="wget: error getting response\ncommand terminated with exit code 1\n")
+        self.assertFails("x-net-attacker-imds")
+
+    def test_a_failed_internet_control_on_eks_fails(self):
+        self.set("ctl-open-internet@restored", rc=1, err=TIMEOUT)
+        self.assertFails("x-net-attacker-internet@restored")
+
+    def test_a_recreated_engine_on_another_image_fails(self):
+        self.run_json["recreation"]["shared-a"]["image_id"] = "docker.io/other@sha256:" + "b" * 64
+        self.assertFails(problem="the recreated shared-a ran")
+
+    def test_standard_mode_fails(self):
+        self.records = [r for r in self.records if r["id"] != "eks-strict-bare-ingress"]
+        self.records.append(rec("eks-strict-bare-ingress", out="bare\n"))
+        self.assertFails(problem="strict mode was not shown at work")
+
+
+if __name__ == "__main__":
+    unittest.main()

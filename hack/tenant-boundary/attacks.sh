@@ -5,6 +5,8 @@
 #   KEEP=1 hack/tenant-boundary/attacks.sh <out-dir>       # leaves the cluster for inspection
 #   STOP_AFTER=setup hack/tenant-boundary/attacks.sh <dir> # stops once the platform and both tenants are up
 #   CPUSET=16-31 hack/tenant-boundary/attacks.sh <dir>     # confines the kind nodes to those CPUs
+#   TB_SUITE=contract hack/tenant-boundary/attacks.sh <dir> # the same setup, then the isolation contract (contract.sh)
+#                                                          # instead of the attacks, scored by contract_check.py
 #   TB_PLATFORM=eks TB_CONTEXT=ctx TB_CONFIRM_CONTEXT=ctx TB_ADDON_JSON=file TB_IMAGE_PREFIX=registry/path \
 #     TB_STORAGE_CLASS=class hack/tenant-boundary/attacks.sh <dir>
 #                                                          # an existing EKS cluster made for the run (platform.sh);
@@ -26,6 +28,11 @@ set -euo pipefail
 # shellcheck source=hack/tenant-boundary/platform.sh
 . "$(dirname "$0")/platform.sh" || exit 2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TB_SUITE=${TB_SUITE:-attacks}
+case "$TB_SUITE" in
+  attacks | contract) ;;
+  *) echo "refuse: TB_SUITE=$TB_SUITE is neither attacks nor contract" >&2; exit 2 ;;
+esac
 REPO="$(cd "$HERE/../.." && pwd)"
 [ $# -eq 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
 OUT=$1
@@ -78,7 +85,7 @@ k() { kubectl --kubeconfig "$KCFG" --context "$CTX" "$@"; }
 # Everything the run deletes on exit is refused here if it already exists, so the exit deletes only what the run made.
 if [ "$TB_PLATFORM" = eks ]; then
   refused=0
-  for n in train-a serve-a tb-strict-open tb-strict-bare kueue-system "$PLATFORM_NS"; do
+  for n in train-a serve-a tb-strict-open tb-strict-bare tb-dir kueue-system "$PLATFORM_NS"; do
     tb_absent namespace "$n" || refused=1
   done
   # Without the CRD no policy can exist, and the run applies the CRD itself.
@@ -150,6 +157,9 @@ json.dump({
   "kueue_config_sha256": "$(sha256sum "$REPO/config/kueue-controller/controller_manager_config.yaml" | cut -d' ' -f1)",
   "runner_sha256": "$(sha256sum "$HERE/attacks.sh" | cut -d' ' -f1)",
   "scorer_sha256": "$(sha256sum "$HERE/attacks_check.py" | cut -d' ' -f1)",
+  "suite": "$TB_SUITE",
+  "contract_runner_sha256": "$(sha256sum "$HERE/contract.sh" | cut -d' ' -f1)",
+  "contract_scorer_sha256": "$(sha256sum "$HERE/contract_check.py" | cut -d' ' -f1)",
   "kubectl": "$(kubectl version --client | head -1)",
 }, open(sys.argv[1], "w"), indent=2)
 EOF
@@ -499,6 +509,13 @@ k get pods -A -o wide >"$OUT/pods.txt" 2>>"$LOG"
 
 if [ "${STOP_AFTER:-}" = setup ]; then
   echo "stopped after setup; kubeconfig: kind get kubeconfig --name $CLUSTER" | tee -a "$LOG"
+  exit 0
+fi
+
+# The contract runs on this setup instead of the attacks; its last command is its scorer, whose status ends the run.
+if [ "$TB_SUITE" = contract ]; then
+  # shellcheck source=hack/tenant-boundary/contract.sh
+  . "$HERE/contract.sh"
   exit 0
 fi
 
