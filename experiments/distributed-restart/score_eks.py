@@ -73,6 +73,7 @@ STAGE = ""
 REALTRAIN_FAULT_STEP = 150
 REALTRAIN_SAVE_EVERY = 10
 REALTRAIN_EXTERNAL_MIN_STEP = 100
+REALTRAIN_GPT_SIZE = (6, 6, 384, 256, 32)
 # What a timed-out collective prints: NCCL's watchdog names the operation, gloo's wait names its timeout.
 NCCL_TIMEOUT_LINE = re.compile(r"collective operation timeout: WorkNCCL\(SeqNum=\d+, OpType=ALLREDUCE")
 GLOO_TIMEOUT_TEXT = "Timed out waiting"
@@ -620,6 +621,10 @@ class Case:
                 if STAGE == "realtrain" and (r.get("workload"), r.get("save_every"), r.get("deterministic")) != ("gpt", SAVE_EVERY, True):
                     void(f"attempt {a} rank {r['rank']} ran workload {r.get('workload')!r}, saving every "
                          f"{r.get('save_every')!r}, deterministic {r.get('deterministic')!r}, not gpt every {SAVE_EVERY}, deterministic")
+                if STAGE == "realtrain":
+                    size = tuple(r.get(k) for k in ("gpt_layers", "gpt_heads", "gpt_width", "gpt_context", "gpt_batch"))
+                    if size != REALTRAIN_GPT_SIZE:
+                        void(f"attempt {a} rank {r['rank']} ran GPT size {size}, not {REALTRAIN_GPT_SIZE}")
 
     def check_transport(self, attempts: int) -> None:
         """Every rank of every attempt connected over the registered transport, each shown by its own NCCL log.
@@ -956,6 +961,8 @@ class Case:
         cut = self.attempt1_logs_cut()
         if cut:
             self.figures["lost_steps_withheld"] = f"attempt 1's logs may lack their end: {cut}"
+        if STAGE == "realtrain":
+            self.figures.update(self.realtrain_fault_figures(resumed["from_step"], fault))
         self.figures.update({
             "recovery_s": max(firsts.values()) - fault,
             # How far the recovery can be off for the clocks alone: the fault's clock and the worst of attempt 2's.
@@ -1113,6 +1120,59 @@ class Case:
             out[f"a{a}"] = {"saves": len(costs), "median_s": round(statistics.median(costs), 3), "max_s": round(max(costs), 3)}
         return out
 
+    def realtrain_fault_figures(self, resumed_step: int, fault_time: float) -> dict[str, float]:
+        """The registered storage and replay figures, each refused rather than replaced with zero when absent."""
+        checkpoints = self.rec("checkpoint", 1)
+        sizes = []
+        for r in checkpoints:
+            size = r.get("bytes")
+            if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+                void(f"attempt 1 rank {r.get('rank')}'s checkpoint of step {r.get('step')} records shard bytes "
+                     f"{size!r}, not a positive whole number")
+            sizes.append(size)
+        if not sizes:
+            void("attempt 1 has no checkpoint shard sizes")
+        saves = self.save_costs(1, completed=False)
+        resumes = self.rec("resume", 2)
+        ranks = sorted(r.get("rank") for r in resumes)
+        if ranks != list(range(WORLD)):
+            void(f"attempt 2 has restore times from ranks {ranks}, want every rank of {WORLD}")
+        loads = []
+        for r in resumes:
+            load = r.get("load_s")
+            if not finite(load) or load < 0:
+                void(f"attempt 2 rank {r.get('rank')}'s resume records load_s {load!r}, not a finite duration")
+            loads.append(load)
+        rank0 = sorted(self.rec("step", 1, 0), key=lambda r: r.get("step"))
+        if len(rank0) < 2:
+            void("attempt 1 rank 0 has fewer than two step records, so its step interval is missing")
+        intervals = []
+        for before, after in zip(rank0, rank0[1:]):
+            if after.get("step") != before.get("step") + 1:
+                void(f"attempt 1 rank 0 has no consecutive records between steps {before.get('step')} and {after.get('step')}")
+            interval = self.runner_time(after) - self.runner_time(before)
+            if not finite(interval) or interval <= 0:
+                void(f"attempt 1 rank 0's interval after step {before.get('step')} is {interval!r}, not positive and finite")
+            intervals.append(interval)
+        if self.kind in IN_TRAINER_FAULT:
+            fired = self.rec("fault", 1)
+            if not fired or not isinstance(fired[0].get("step"), int):
+                void("attempt 1 has no whole-number fault step for the lost-work figure")
+            fault_step = fired[0]["step"]
+        else:
+            before_fault = [r.get("step") for r in rank0 if self.runner_time(r) <= fault_time]
+            if not before_fault:
+                void("attempt 1 rank 0 has no step at or before the external fault")
+            fault_step = max(before_fault)
+        if fault_step < resumed_step:
+            void(f"the fault step {fault_step} is before resumed step {resumed_step}")
+        return {
+            "checkpoint_mb": statistics.median(sizes) / 1e6,
+            "save_s": statistics.median(saves),
+            "load_s": max(loads),
+            "lost_work_s": (fault_step - resumed_step) * statistics.median(intervals),
+        }
+
 
 def run_refusals(prov: dict[str, str]) -> list[str]:
     """Why a run cannot be scored at all, from its provenance; empty when it can. phases_eks.py asks the same."""
@@ -1225,6 +1285,16 @@ def main(argv: list[str]) -> int:
                       f"lost steps {shown}{f' ({withheld} withheld, their logs not shown read to the end)' if withheld else ''}, "
                       f"over {len(rec)} accepted; the {censored} FAILED censored at their budget, "
                       f"the {late} past their budget after a recovery, the {wrong} not recovered and the {counts['VOID']} VOID are not in these figures")
+                if STAGE == "realtrain":
+                    labels = (("checkpoint_mb", "checkpoint MB", ".3f"), ("save_s", "save", ".3f"),
+                              ("load_s", "load", ".3f"), ("lost_work_s", "lost-work", ".1f"))
+                    parts = []
+                    for key, title, fmt in labels:
+                        values = [scored[n].figures[key] for n in mine]
+                        unit = " MB" if key == "checkpoint_mb" else " s"
+                        parts.append(f"{title} median {format(statistics.median(values), fmt)}{unit}, range "
+                                     f"{format(min(values), fmt)} to {format(max(values), fmt)}{unit}")
+                    print(f"      {'; '.join(parts)} over {len(rec)} accepted")
         # The registration counts a terminate-spare that recovered on a replacement as a replacement, never as a spare,
         # and says so here, so a spare figure over fewer cases than ran is not read as every spare recovery.
         if kind == "terminate-spare":

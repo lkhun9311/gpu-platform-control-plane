@@ -56,6 +56,7 @@ fi
 
 # restart_render_job, as the runner calls it: the real rendering with CKPT_BACKEND=nccl replaced by gloo, exactly once,
 # because the trainer's gloo mode trains the same model on the CPU and NCCL needs CUDA, which kind does not have.
+# Kind keeps the small GPT because its CPU rehearsal checks restart logic and a large-model step takes seconds there.
 restart_render_job() {
   local out
   out="$(rstk_real_render_job "$@")" || return 1
@@ -65,7 +66,16 @@ job = json.loads(sys.stdin.read())
 body = job["spec"]["command"][2]
 if body.count("CKPT_BACKEND=nccl") != 1:
     sys.exit("the rendered command names CKPT_BACKEND=nccl %d times, not once" % body.count("CKPT_BACKEND=nccl"))
-job["spec"]["command"][2] = body.replace("CKPT_BACKEND=nccl", "CKPT_BACKEND=gloo")
+body = body.replace("CKPT_BACKEND=nccl", "CKPT_BACKEND=gloo")
+sizes = {"CKPT_GPT_LAYERS": "4", "CKPT_GPT_HEADS": "4", "CKPT_GPT_WIDTH": "128",
+         "CKPT_GPT_CONTEXT": "64", "CKPT_GPT_BATCH": "32"}
+counts = {name: body.count(name + "=") for name in sizes}
+if any(counts.values()):
+    if any(count != 1 for count in counts.values()):
+        sys.exit("the rendered command names GPT size variables %r, not once each" % counts)
+    for name, value in sizes.items():
+        body = __import__("re").sub(r"%s=[^ ]+" % name, "%s=%s" % (name, value), body)
+job["spec"]["command"][2] = body
 print(json.dumps(job, indent=2))' <<<"$out"
 }
 

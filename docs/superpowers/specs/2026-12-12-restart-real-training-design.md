@@ -15,11 +15,12 @@ The `full` stage (`results/2026-11-04-distributed-restart-eks/README.md`) accept
 
 ## The workload
 
-`experiments/distributed-restart/train.py` with `CKPT_WORKLOAD=gpt` (the MLP stays the default, so every earlier check runs unchanged):
+`experiments/distributed-restart/train.py` with `CKPT_WORKLOAD=gpt` keeps two registered sizes, while the MLP stays the default so every earlier check runs unchanged:
 
-- a character-level decoder-only transformer: 4 layers, 4 heads, width 128, context 64, dropout 0.1, 818,176 parameters;
+- the paid EKS stage uses the nanoGPT Shakespeare character configuration of 6 layers, 6 heads, width 384, context 256, batch 32, dropout 0.1 and about 10.7 million parameters;
+- the CPU kind rehearsal and the default local check use 4 layers, 4 heads, width 128, context 64 and batch 32, because they check restart logic and a CPU step at the paid size takes seconds;
 - Tiny Shakespeare (`karpathy/char-rnn`, `data/tinyshakespeare/input.txt`, 1,115,394 bytes, sha256 `86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed`), refused by the trainer if its hash differs;
-- the first 90 % as non-overlapping 65-character windows (15,444), sharded by `DistributedSampler(shuffle, seed 0, drop_last)`, 32 windows per rank per step, so an epoch is 241 steps and a 300-step run crosses one;
+- the first 90 % as non-overlapping context-plus-one windows, sharded by `DistributedSampler(shuffle, seed 0, drop_last)`, with 32 windows per rank per step;
 - the last 10 % as 8 fixed validation batches, read at every save with dropout off;
 - AdamW (lr 1e-3, betas 0.9/0.95, weight decay 0.1, `foreach=False`), gradient clipping at 1.0, linear warmup over 20 steps then cosine to 1e-4 over a fixed 300-step horizon;
 - a checkpoint every 10 steps through the existing manifest and LATEST protocol, holding model, optimizer, LR scheduler, sampler epoch and position, CPU RNG and CUDA RNG;
@@ -65,12 +66,29 @@ A fault case is ACCEPTED when every condition of the earlier stages holds (deliv
 
 `no-rng-control` is ACCEPTED when its resume is valid by condition 1 and then its losses differ from `reference`'s, and its restore differs in the RNG components alone.
 A control that matches, or that differs for another reason, says the comparison cannot see the RNG, and the runner stops.
+Determinism at the large size is established only when `reference-2` reproduces `reference` bit for bit on the GPUs.
+If that comparison fails, the runner stops after those two cases.
 
 Abort conditions, added to the earlier ones: `reference-2` not ACCEPTED, or any case of the first round (`*-1`) not ACCEPTED.
 
 Recovery, per case: from the fault (the trainer's own `fault` record, placed on the runner's clock by the probes, for `rank-kill` and `hang`; the runner's termination mark, already on its clock, for `terminate-wait`) to the later of the two ranks' first step of attempt 2.
 Lost work is the completed steps after the resumed checkpoint: 10 for `rank-kill` (step 150 completed, its save cut), 9 for `hang` (step 150 never completed).
 For `hang` the 60 s timeout is a configured part of the recovery; for `terminate-wait` the recovery includes EC2's report of the termination and the runner's fencing, which this apparatus performs and a production platform would need its own actor for.
+
+### Outputs
+
+- checkpoint MB per case, the median attempt-1 shard size in decimal megabytes;
+- save s per case, the median attempt-1 checkpoint duration;
+- load s per case, the maximum attempt-2 restore duration over ranks;
+- lost-work s per case, the fault step minus the resumed step multiplied by attempt-1 rank 0's median consecutive-step interval;
+- recovery s per case, from the registered fault to both ranks having taken their first attempt-2 step.
+
+### The 480 s question
+
+`phases_eks.py` reports, for each hang case, the time from the trainer's fault record to the controller's trigger, when rank 0's abort ends the Pod, and to the first step of attempt 2.
+A fault-to-trigger result near the 60 s collective timeout says torch 2.5.1 did not wait for its 480 s heartbeat timeout under the pinned environment.
+A result near 540 s says it did wait for that heartbeat timeout.
+This decision is read from the EKS rows only.
 
 ## Budget
 
@@ -82,11 +100,13 @@ The launch checks of `retarget` and `corelimit` hold here too: the operator revi
 
 - `experiments/distributed-restart/check_equivalence.py`: the rule against synthetic records, each defect named by the check that owns it.
 - `experiments/distributed-restart/check_realtrain.py`: two gloo ranks in the CPU image; two baselines bit-identical; `rank-kill`, `hang` and a resume after the epoch boundary identical to the baseline; seven controls (no optimizer, no scheduler, no sampler, no epoch, no RNG, the other rank's RNG, rank 1 keeping fresh weights) each caught, the last by the restore digest alone.
+- `experiments/distributed-restart/check_realtrain.py CORPUS IMAGE large`: the paid size for 30 CPU steps, two bit-identical baselines and a rank-kill resume from step 10, proving the size, checkpoint path and CPU determinism without claiming that 30 steps establish learning.
+- GPU-side bit-exactness at about 10.7 million parameters is first shown by `reference-2` on EKS.
 - `hack/restart-lifecycle-kind.sh` run `g`: the unmodified runner on kind with CPU/gloo ranks on NFS, AWS stubbed, every case expected ACCEPTED, each termination recovered on a replacement that joins 60 s later.
 
 ## What a passing session would still not show
 
-- Anything at scale: 0.8 M parameters, two ranks, one GPU per node, checkpoints of about 10 MB.
+- Anything beyond this approximately 10.7 million-parameter, two-rank, one-GPU-per-node configuration.
 - A Spot reclaim: `terminate-instances` gives no two-minute notice and loses no capacity.
 - Recovery from a rank-0 or rendezvous-store loss, from a frozen GPU, or from a fault during a save's publication on rank 0.
 - A reliability estimate: three of three per kind bounds the per-kind success probability below only at about 37 % (one-sided 95 %).

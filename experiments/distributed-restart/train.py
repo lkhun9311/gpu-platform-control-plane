@@ -389,8 +389,8 @@ def save(rank: int, world: int, step: int, state: dict, fault: Fault) -> None:
     # Held until LATEST names this checkpoint, so no rank runs ahead of what a restart would resume from.
     dist.barrier()
     # Through the barrier, so the cost is what training waited for: the slowest rank's write and the publication.
-    emit(rank, "checkpoint", step=step, dir=os.path.relpath(ckpt, ROOT), save_s=time.monotonic() - started,
-         components=components)
+    emit(rank, "checkpoint", step=step, dir=os.path.relpath(ckpt, ROOT), bytes=size,
+         save_s=time.monotonic() - started, components=components)
 
 
 def candidates() -> list[str]:
@@ -534,8 +534,7 @@ def synthetic_dataset() -> TensorDataset:
     return TensorDataset(x, y)
 
 
-# The gpt workload's shape: small enough that two gloo ranks on one CPU thread each train it on kind, large enough that
-# it learns the corpus visibly within GPT_HORIZON steps.
+# The default gpt shape stays small because kind rehearses restart logic on CPUs rather than measuring model scale.
 GPT_LAYERS, GPT_HEADS, GPT_WIDTH, GPT_CONTEXT, GPT_DROPOUT = 4, 4, 128, 64, 0.1
 # 32 windows per rank per step: the train split holds 15,444 windows, 241 steps an epoch over two ranks, so a 300-step
 # run crosses an epoch boundary and the sampler's epoch is part of what a late resume must restore.
@@ -545,6 +544,36 @@ GPT_BATCH = 32
 GPT_WARMUP, GPT_HORIZON, GPT_LR, GPT_MIN_LR = 20, 300, 1e-3, 1e-4
 # Validation batches read at every save, from fixed offsets, so every evaluation of every run sees the same text.
 GPT_VAL_BATCHES = 8
+
+
+def configure_gpt() -> None:
+    """Read and validate the gpt shape without making its environment affect the mlp workload."""
+    global GPT_LAYERS, GPT_HEADS, GPT_WIDTH, GPT_CONTEXT, GPT_BATCH
+    names = {
+        "CKPT_GPT_LAYERS": GPT_LAYERS,
+        "CKPT_GPT_HEADS": GPT_HEADS,
+        "CKPT_GPT_WIDTH": GPT_WIDTH,
+        "CKPT_GPT_CONTEXT": GPT_CONTEXT,
+        "CKPT_GPT_BATCH": GPT_BATCH,
+    }
+    values = {}
+    for name, default in names.items():
+        raw = os.environ.get(name, str(default))
+        try:
+            value = int(raw)
+        except ValueError:
+            raise SystemExit(f"{name}={raw!r} is not a positive integer") from None
+        if value <= 0:
+            raise SystemExit(f"{name}={raw!r} is not a positive integer")
+        values[name] = value
+    if values["CKPT_GPT_WIDTH"] % values["CKPT_GPT_HEADS"]:
+        raise SystemExit(f"CKPT_GPT_WIDTH={values['CKPT_GPT_WIDTH']} is not divisible by "
+                         f"CKPT_GPT_HEADS={values['CKPT_GPT_HEADS']}")
+    GPT_LAYERS = values["CKPT_GPT_LAYERS"]
+    GPT_HEADS = values["CKPT_GPT_HEADS"]
+    GPT_WIDTH = values["CKPT_GPT_WIDTH"]
+    GPT_CONTEXT = values["CKPT_GPT_CONTEXT"]
+    GPT_BATCH = values["CKPT_GPT_BATCH"]
 
 
 class CausalSelfAttention(nn.Module):
@@ -757,6 +786,7 @@ def train() -> int:
         print(f"CKPT_FAULT={FAULT!r} is at a step CKPT_SAVE_EVERY={SAVE_EVERY} does not save", file=sys.stderr)
         return 2
     if WORKLOAD == "gpt":
+        configure_gpt()
         # Set before any CUDA work, because cuBLAS reads it when its first handle is made; without it deterministic mode
         # refuses the matmuls, and with another value the reductions inside them may be ordered differently.
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -827,9 +857,11 @@ def train() -> int:
     epoch, position = 0, 0
     start_step = 0
     loaded = None
+    load_started = None
     chosen = choose(rank, world) if LOAD_MODE != "none" else None
     if chosen is not None:
         rel, manifest = chosen
+        load_started = time.monotonic()
         # Mapped to this rank's device, because a shard written on another node's cuda:0 names a device by number only.
         loaded = torch.load(os.path.join(ROOT, rel, f"rank-{rank}.pt"), weights_only=True, map_location=device)
         start_step = manifest["step"]
@@ -847,7 +879,6 @@ def train() -> int:
         if LOAD_MODE == "wrong-rank-rng":
             other = torch.load(os.path.join(ROOT, rel, f"rank-{1 - rank}.pt"), weights_only=True, map_location=device)
             loaded = dict(loaded, rng=other["rng"], **({"cuda_rng": other["cuda_rng"]} if "cuda_rng" in other else {}))
-        emit(rank, "resume", from_dir=rel, from_step=start_step)
         # Read before DDP exists, since its construction would overwrite this rank's weights with rank 0's.
         restored_model = component_digests({"model": model.state_dict()})["model"]
     else:
@@ -886,6 +917,7 @@ def train() -> int:
         if torch.cuda.is_available() and "cuda_rng" in loaded:
             torch.cuda.set_rng_state_all([s.cpu() for s in loaded["cuda_rng"]])
     if loaded is not None:
+        emit(rank, "resume", from_dir=rel, from_step=start_step, load_s=time.monotonic() - load_started)
         # What this rank now holds, component by component, for comparison with the digests its save recorded.
         live = capture(start_step, model, optimiser, scheduler, epoch, position)
         restored = component_digests(live)
@@ -904,6 +936,8 @@ def train() -> int:
          lr=optimiser.param_groups[0]["lr"], backend=BACKEND, device=str(device), ballast_mb=BALLAST_MB,
          volume=volume(), visibility_retries=VISIBILITY_RETRIES, shard_delay=SHARD_DELAY, workload=WORKLOAD,
          save_every=SAVE_EVERY, deterministic=torch.are_deterministic_algorithms_enabled(),
+         gpt_layers=GPT_LAYERS, gpt_heads=GPT_HEADS, gpt_width=GPT_WIDTH, gpt_context=GPT_CONTEXT,
+         gpt_batch=GPT_BATCH,
          params_count=sum(p.numel() for p in model.parameters()), **cuda)
     # The untrained model's validation loss, once per run, so the learning check has its starting point on record.
     if val is not None and start_step == 0:

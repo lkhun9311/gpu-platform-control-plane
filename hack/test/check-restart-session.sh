@@ -678,10 +678,19 @@ want_rt="reference reference-2 no-rng-control rank-kill-1 hang-1 terminate-wait-
 if [[ "$out" == "$want_rt" ]]; then ok "realtrain's twelve cases in rounds, its settings, its faults at step 150 and no core dumps"; else bad "realtrain's cases and settings: $(tr '\n' '|' <<<"$out")"; fi
 body="$(lib realtrain-render 'RESTART_STAGE=realtrain; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 hang-1' | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
 for want in 'CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=10 CKPT_DATA=/state/corpus/input.txt' 'CKPT_FAULT=hang:150:1' 'CKPT_STEPS=300 CKPT_STEP_SLEEP=0.25' \
+  'CKPT_GPT_LAYERS=6 CKPT_GPT_HEADS=6 CKPT_GPT_WIDTH=384 CKPT_GPT_CONTEXT=256 CKPT_GPT_BATCH=32' \
   'CKPT_BALLAST_MB=0' 'unset TORCH_DISTRIBUTED_DEBUG; export TORCH_NCCL_ASYNC_ERROR_HANDLING=3 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_DUMP_ON_TIMEOUT=0' \
   'ulimit -c 0 || exit 88'; do
   if grep -qF -- "$want" <<<"$body"; then ok "realtrain's hang-1 command has $want"; else bad "realtrain's hang-1 command lacks $want"; fi
 done
+# The kind wrapper keeps the CPU rehearsal at the small size while preserving the paid rendering above.
+body="$(lib realtrain-kind-render 'RESTART_STAGE=realtrain; restart_apply_stage; . hack/lib/restart-kind-shims.sh; restart_render_job x train-a gpu-train-a x-1 hang-1' | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+if grep -qF 'CKPT_BACKEND=gloo' <<<"$body" &&
+  grep -qF 'CKPT_GPT_LAYERS=4 CKPT_GPT_HEADS=4 CKPT_GPT_WIDTH=128 CKPT_GPT_CONTEXT=64 CKPT_GPT_BATCH=32' <<<"$body"; then
+  ok "the kind shim renders gloo and the small GPT size"
+else
+  bad "the kind shim's realtrain command has: $(grep -o 'CKPT_BACKEND=[^ ]*\|CKPT_GPT_[A-Z]*=[^ ]*' <<<"$body" | paste -sd' ')"
+fi
 # The earlier stages render as they ran: no workload, no timeout pins, and a hang is not one of their cases.
 out="$(lib realtrain-old 'RESTART_STAGE=full; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | grep -c "CKPT_WORKLOAD\|TORCH_NCCL_BLOCKING_WAIT=0"; restart_case_env hang-1; echo "rc=$?"; echo "$RESTART_GROUP_SIZE $RESTART_STEPS"')"
 if [[ "$out" == "0"$'\n'"rc=1"$'\n'"3 30" ]]; then ok "full renders without the realtrain settings, refuses a hang, and keeps its group of three"; else bad "full after realtrain's settings: $(tr '\n' '|' <<<"$out")"; fi
