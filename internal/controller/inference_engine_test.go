@@ -13,6 +13,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -579,5 +580,53 @@ func TestEveryRolloutInTheCRDIsOneTheControllerRenders(t *testing.T) {
 	want := []string{platformv1.EngineRolloutRecreate, platformv1.EngineRolloutSurge}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the CRD's rollout enum is %v, want %v", got, want)
+	}
+}
+
+// A namespace LimitRange fills in only what a container leaves unset, so an engine without its own memory took the
+// tenant's default, 4 GiB in config/tenants, as its whole host memory with /dev/shm inside it.
+// Mutation that turns this red: drop the memory request or limit from the rendered container, or size /dev/shm past the
+// limit's headroom.
+func TestEveryRenderedEngineCarriesItsOwnMemory(t *testing.T) {
+	prefix := engineInfD("")
+	prefix.Spec.Engine.VLLM.Profile = platformv1.VLLMProfileV0271A10GPrefixCache
+	for name, infd := range map[string]*platformv1.InferenceDeployment{
+		"holdcap":      engineInfD(platformv1.AdmissionModeHoldCap),
+		"prefix-cache": prefix,
+		"async-on":     experimentalInfD(platformv1.AsyncSchedulingEnabled),
+	} {
+		dep := &appsv1.Deployment{}
+		if !mutateEngineDeployment(infd, dep, engineCache{}) {
+			t.Fatalf("%s has no rendering", name)
+		}
+		res := dep.Spec.Template.Spec.Containers[0].Resources
+		req, hasReq := res.Requests[corev1.ResourceMemory]
+		lim, hasLim := res.Limits[corev1.ResourceMemory]
+		if !hasReq || !hasLim {
+			t.Fatalf("%s: the engine sets memory request %v and limit %v, so a namespace default would fill the rest", name, hasReq, hasLim)
+		}
+		if req.Cmp(lim) > 0 {
+			t.Errorf("%s: memory request %s is above its limit %s", name, req.String(), lim.String())
+		}
+		// The smallest one-A10G node the profiles allow is a g5.xlarge with 16 GiB, so the request must leave room for
+		// the node's own daemons, or the engine could never be placed there.
+		if req.Cmp(resource.MustParse("12Gi")) > 0 {
+			t.Errorf("%s: memory request %s does not fit a g5.xlarge beside its daemons", name, req.String())
+		}
+		var shm *resource.Quantity
+		for _, v := range dep.Spec.Template.Spec.Volumes {
+			if v.Name == "dshm" && v.EmptyDir != nil {
+				shm = v.EmptyDir.SizeLimit
+			}
+		}
+		if shm == nil {
+			t.Fatalf("%s: /dev/shm has no size limit", name)
+		}
+		// A memory-backed emptyDir is charged to the container, so the limit must hold it and still leave the request.
+		room := lim.DeepCopy()
+		room.Sub(*shm)
+		if room.Cmp(req) < 0 {
+			t.Errorf("%s: limit %s less /dev/shm %s leaves less than the request %s", name, lim.String(), shm.String(), req.String())
+		}
 	}
 }
