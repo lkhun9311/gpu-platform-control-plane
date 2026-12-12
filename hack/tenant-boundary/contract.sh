@@ -578,6 +578,41 @@ real_diag() {
 # real_delete: B's real engine goes once the ablation's restore has been checked against it.
 real_delete() {
   [ -n "${REAL_IP:-}" ] || return 0
+  python3 - "$OUT/run.json" "$KCFG" "$CTX" <<'PY' || true
+import json, subprocess, sys
+path, kcfg, ctx = sys.argv[1:]
+peak = None
+allocatable = None
+try:
+    r = json.load(open(path))
+    real = r.get("real_engine") or {}
+    kc = ["kubectl", "--kubeconfig", kcfg, "--context", ctx]
+    pod = real.get("pod")
+    node = real.get("node")
+    try:
+        p = json.loads(subprocess.check_output(kc + ["-n", "serve-a", "get", "pod", pod, "-o", "json"], stderr=subprocess.DEVNULL))
+        container = p["spec"]["containers"][0]["name"]
+        for cgroup_path in ("/sys/fs/cgroup/memory.peak", "/sys/fs/cgroup/memory/memory.max_usage_in_bytes"):
+            try:
+                value = subprocess.check_output(kc + ["-n", "serve-a", "exec", pod, "-c", container, "--", "cat", cgroup_path], stderr=subprocess.DEVNULL, text=True)
+                peak = int(value.strip())
+                break
+            except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+                pass
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        pass
+    try:
+        n = json.loads(subprocess.check_output(kc + ["get", "node", node, "-o", "json"], stderr=subprocess.DEVNULL))
+        allocatable = n["status"]["allocatable"]["memory"]
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        pass
+    real["memory_peak_bytes"] = peak
+    real["node_allocatable_memory"] = allocatable
+    r["real_engine"] = real
+    json.dump(r, open(path, "w"), indent=2)
+except (OSError, ValueError, TypeError):
+    pass
+PY
   as_tenant serve-a -n serve-a delete inferencedeployment real-b --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete B's real engine"
 }
 

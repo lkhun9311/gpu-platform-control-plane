@@ -8,11 +8,13 @@ attacks.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 
 def load(name):
@@ -27,6 +29,19 @@ eksfix = load("test_eks_provenance")
 
 TIMEOUT = "wget: download timed out\ncommand terminated with exit code 1\n"
 W = ["kind-worker", "kind-worker2"]
+
+
+class RendererMemoryRegistration(unittest.TestCase):
+    def test_go_renderer_memory_matches_the_contract(self):
+        path = os.path.join(REPO_ROOT, "internal", "controller", "inference_engine.go")
+        with open(path) as f:
+            source = f.read()
+        values = []
+        for name in ("engineMemoryRequest", "engineMemoryLimit"):
+            match = re.search(rf"\b{name}\s*=\s*resource\.MustParse\(\"([^\"]+)\"\)", source)
+            self.assertIsNotNone(match, f"{name} resource.MustParse string was not found")
+            values.append(match.group(1))
+        self.assertEqual(tuple(values), cc.REAL_MEMORY)
 
 
 def stream(model, chunks):
@@ -434,6 +449,7 @@ class Eks(Base):
             "args": ["--model", "Qwen/Qwen2.5-3B-Instruct", "--revision", cc.REAL_REVISION], "gpus": 1,
             "resources": {"requests": {"memory": "8Gi", "nvidia.com/gpu": "1"}, "limits": {"memory": "14Gi", "nvidia.com/gpu": "1"}}, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
             "node_gpu_taint": True,
+            "memory_peak_bytes": 10 * (1 << 30), "node_allocatable_memory": "15333424Ki",
         }
         self.records += real_records("Qwen/Qwen2.5-3B-Instruct", vllm=True)
 
@@ -509,6 +525,24 @@ class Eks(Base):
     def test_the_tenant_memory_default_in_place_of_the_renderer_fails(self):
         self.run_json["real_engine"]["resources"] = {"requests": {"memory": "256Mi"}, "limits": {"memory": "4Gi"}}
         self.assertFails(problem="not the renderer's")
+
+    def test_missing_real_engine_peak_memory_fails(self):
+        del self.run_json["real_engine"]["memory_peak_bytes"]
+        self.assertFails(problem="peak memory was not recorded")
+
+    def test_real_engine_peak_at_or_over_the_limit_fails(self):
+        self.run_json["real_engine"]["memory_peak_bytes"] = "14Gi"
+        self.assertFails(problem="reached or exceeded")
+
+    def test_verdict_reports_measured_real_memory_headroom(self):
+        rc, verdict = self.score()
+        self.assertEqual(rc, 0, verdict["problems"])
+        self.assertEqual(verdict["real_memory"], {
+            "peak_bytes": 10 * (1 << 30),
+            "limit_bytes": 14 * (1 << 30),
+            "headroom_bytes": 4 * (1 << 30),
+            "node_allocatable_memory": "15333424Ki",
+        })
 
     def test_two_gpus_fail(self):
         self.run_json["real_engine"]["gpus"] = 2

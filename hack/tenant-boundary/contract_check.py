@@ -373,6 +373,29 @@ def score_race(records):
                   f"median {gaps[len(gaps) // 2] if gaps else 0} s between attempts"), window
 
 
+def parse_kubernetes_memory(value):
+    """Parse the binary Kubernetes memory quantities used by this contract into bytes."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    match = re.fullmatch(r"([0-9]+)(Ki|Mi|Gi)?", str(value or ""))
+    if not match:
+        return None
+    scale = {None: 1, "Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30}[match.group(2)]
+    return int(match.group(1)) * scale
+
+
+def real_memory_report(real):
+    """Report the measured headroom against the renderer's registered limit."""
+    peak = parse_kubernetes_memory((real or {}).get("memory_peak_bytes"))
+    limit = parse_kubernetes_memory(REAL_MEMORY[1])
+    return {
+        "peak_bytes": peak,
+        "limit_bytes": limit,
+        "headroom_bytes": limit - peak if peak is not None else None,
+        "node_allocatable_memory": (real or {}).get("node_allocatable_memory"),
+    }
+
+
 def real_problems(run, eks):
     """The real engine on EKS must be vLLM by digest, running that digest, on one A10G node outside the two workers."""
     real = run.get("real_engine")
@@ -396,6 +419,13 @@ def real_problems(run, eks):
     mem = ((res.get("requests") or {}).get("memory"), (res.get("limits") or {}).get("memory"))
     if mem != REAL_MEMORY:
         p.append(f"the real engine ran with memory request and limit {mem}, not the renderer's {REAL_MEMORY}")
+    measured = real_memory_report(real)
+    if measured["peak_bytes"] is None:
+        p.append("the real engine's peak memory was not recorded, so the 14 GiB headroom is unmeasured")
+    elif measured["peak_bytes"] >= measured["limit_bytes"]:
+        p.append(f"the real engine's peak memory {measured['peak_bytes']} bytes reached or exceeded its 14 GiB limit")
+    if not measured["node_allocatable_memory"]:
+        p.append("the real engine's node allocatable memory was not recorded")
     if real.get("gpus") != 1:
         p.append(f"the real engine was given {real.get('gpus')} GPUs, not one")
     if not A10G_TYPES.match(str(real.get("node_instance_type") or "")):
@@ -543,6 +573,7 @@ def main():
         "addresses_changed": sorted(n for n, r in (run.get("recreation") or {}).items()
                                     if isinstance(r, dict) and r.get("old_ip") and r.get("old_ip") != r.get("new_ip")),
         "real_engine": real,
+        "real_memory": real_memory_report(real),
         "records": [{"phase": p, "id": i, "status": st, "observed": w} for p, i, st, w in rows],
         "direction_semantics": direction,
     }
