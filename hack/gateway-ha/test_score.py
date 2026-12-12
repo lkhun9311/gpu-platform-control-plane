@@ -668,6 +668,41 @@ class ScoreTest(unittest.TestCase):
         self._complete_at(d, "redisfreezecap-tobe-r1", 24)
         self.assertEqual(score.score(d)["tests"]["F_redisfreeze"]["verdict"], "fail")
 
+    def _admit_between(self, d, name, lo_s, hi_s, outcome="completed", every=1):
+        start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
+        rows = load(d, name)
+        hit = [x for x in rows if start + lo_s * 1000 <= x["sched_unix_ms"] <= start + hi_s * 1000]
+        for x in hit[::every]:
+            x.update(outcome=outcome, status=200, code="", ttft_ms=30.0)
+        save(d, name, rows)
+
+    # Amendment 5: a gateway failing open refuses less, so its exposure share drops under the bar.
+    # Mutation that turns this red: aggregate D from the conclusive repetitions alone, as before amendment 5.
+    def test_failing_open_for_half_the_outage_fails_d_rather_than_going_inconclusive(self):
+        d = self.copy()
+        self._admit_between(d, "rediskill-tobe-r2", 20.5, 29.5, every=2)
+        r = score.score(d)["tests"]["D_rediskill"]
+        x = r["reps"]["rediskill-tobe-r2"]
+        self.assertFalse(x["exposure"])
+        self.assertTrue(x["safety_violation"])
+        self.assertEqual(r["verdict"], "fail")
+        self.assertEqual(r["safety_violations"], ["rediskill-tobe-r2"])
+
+    def test_failing_open_while_frozen_fails_f(self):
+        d = self.copy()
+        self._admit_between(d, "redisfreeze-tobe-r3", 21, 27)
+        r = score.score(d)["tests"]["F_redisfreeze"]
+        self.assertEqual(r["verdict"], "fail")
+
+    # Mutation that turns this red: judge safety on completed requests rather than admitted ones.
+    def test_a_stream_admitted_while_redis_is_down_and_cut_later_fails_d(self):
+        d = self.copy()
+        self._admit_between(d, "rediskill-tobe-r1", 21.4, 21.6, outcome="stream_cut")
+        r = score.score(d)["tests"]["D_rediskill"]
+        self.assertEqual(r["reps"]["rediskill-tobe-r1"]["completed_while_down"], 0)
+        self.assertGreater(r["reps"]["rediskill-tobe-r1"]["admitted_while_down"], 0)
+        self.assertEqual(r["verdict"], "fail")
+
     def _forever_503(self, d, name, from_s, code="unrelated"):
         start = json.load(open(os.path.join(d, "runs", name + ".meta.json")))["start_unix_ms"]
         rows = load(d, name)
