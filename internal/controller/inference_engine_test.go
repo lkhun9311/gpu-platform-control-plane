@@ -14,6 +14,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
 	platformv1 "github.com/lkhun9311/gpu-mlops-platform-control-plane/api/v1"
@@ -642,7 +643,7 @@ func TestKServeResourcesTakeTheRenderedMemoryOverAStoredDefault(t *testing.T) {
 		Requests: corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1"), corev1.ResourceMemory: engineMemoryRequest},
 		Limits:   corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1"), corev1.ResourceMemory: engineMemoryLimit},
 	}
-	got := mergeGPUResources(pred, want)
+	got := mergeGPUResources(pred, want, false)
 	for side, mem := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
 		m, _ := got[side].(map[string]any)
 		if m["memory"] != mem {
@@ -655,5 +656,53 @@ func TestKServeResourcesTakeTheRenderedMemoryOverAStoredDefault(t *testing.T) {
 		if m["cpu"] != "1" {
 			t.Errorf("%s cpu is %v, not KServe's stored default 1", side, m["cpu"])
 		}
+	}
+}
+
+// The KServe call site must replace webhook-defaulted memory with the engine rendering while retaining unrelated defaults.
+func TestKServeEngineCallSiteMergesRenderedResources(t *testing.T) {
+	infd := engineInfD("")
+	infd.Spec.Backend = platformv1.BackendKServe
+	u := newInferenceService()
+	u.Object["spec"] = map[string]any{"predictor": map[string]any{"containers": []any{map[string]any{
+		"resources": map[string]any{
+			"requests": map[string]any{"cpu": "1", "memory": "2Gi"},
+			"limits":   map[string]any{"cpu": "1", "memory": "2Gi"},
+		},
+	}}}}
+	mutateInferenceService(&InferenceDeploymentReconciler{}, infd, u, "")
+	pred, _, err := unstructured.NestedMap(u.Object, "spec", "predictor")
+	if err != nil {
+		t.Fatalf("read predictor: %v", err)
+	}
+	cs := pred["containers"].([]any)
+	resources := cs[0].(map[string]any)["resources"].(map[string]any)
+	for side, memory := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
+		got := resources[side].(map[string]any)
+		if got["memory"] != memory || got["cpu"] != "1" || got[string(nvidiaGPUResource)] != "1" {
+			t.Errorf("%s resources are %v, want memory %s, cpu 1 and GPU 1", side, got, memory)
+		}
+	}
+}
+
+func TestKServeDroppedEngineRemovesOnlyEngineMemory(t *testing.T) {
+	for name, memory := range map[string]string{"engine defaults": engineMemoryRequest.String(), "webhook default": "2Gi"} {
+		t.Run(name, func(t *testing.T) {
+			pred := map[string]any{"containers": []any{map[string]any{"resources": map[string]any{
+				"requests": map[string]any{"memory": memory},
+				"limits":   map[string]any{"memory": map[string]string{"engine defaults": engineMemoryLimit.String(), "webhook default": "2Gi"}[name]},
+			}}}}
+			got := mergeGPUResources(pred, corev1.ResourceRequirements{}, true)
+			for _, side := range []string{"requests", "limits"} {
+				resources, present := got[side].(map[string]any)
+				_, hasMemory := resources["memory"]
+				if name == "engine defaults" && (present || hasMemory) {
+					t.Errorf("%s retained dropped engine memory in %v", side, got)
+				}
+				if name == "webhook default" && (!present || resources["memory"] != "2Gi") {
+					t.Errorf("%s lost webhook memory in %v", side, got)
+				}
+			}
+		})
 	}
 }

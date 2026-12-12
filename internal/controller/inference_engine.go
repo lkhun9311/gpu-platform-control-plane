@@ -72,10 +72,12 @@ const measuredBatchedArg = "--max-num-batched-tokens=512"
 
 // The engine's host memory, set on the container so a namespace LimitRange never fills it in.
 // Left unset, the tenant bundle's default of 4 GiB (config/tenants) became vLLM's whole host memory, /dev/shm included.
-// Every profile places one engine on a one-A10G g5 node, and the smallest of those is a g5.xlarge with 16 GiB.
-// The limit is roughly what a g5.xlarge leaves after the kubelet's reservation, so the engine may use the node it has to itself.
+// These are g5.xlarge-sized defaults for the smallest one-A10G g5 node.
 // The request stays below the limit so the node's own daemons still schedule beside it.
+// The InferenceDeployment API has no resources field, so a user cannot override them yet.
+// A node other than g5.xlarge needs these values changed.
 // Neither figure is a measured vLLM footprint.
+// The EKS contract run records the engine's peak memory and node allocatable memory to measure the headroom.
 var (
 	engineMemoryRequest = resource.MustParse("8Gi")
 	engineMemoryLimit   = resource.MustParse("14Gi")
