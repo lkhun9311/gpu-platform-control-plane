@@ -46,7 +46,11 @@ def build(out, mutate=None):
                               ("restore_start", fs + 90 * NS), ("ready", fs + 98 * NS), ("new_uids", "u-%d-new" % b)]
             if kind == "abrupt":
                 blk["stamps"].append(("sigkilled", fs + NS))
-            blk["old_log"] = "received signal\n" + ("" if kind == "abrupt" else "Shutdown complete.\n")
+            blk["old_log"] = ("Timestamp: 2026-12-12 14:30:29.459836775 +0000 UTC\n"
+                              "2026-12-12T14:30:32.203Z\tinfo\totelcol@v0.140.0/collector.go:363\t"
+                              "Received signal from OS\n" +
+                              ("" if kind == "abrupt" else
+                               "2026-12-12T14:30:32.204Z\tinfo\tservice@v0.140.0/service.go:275\tShutdown complete.\n"))
             # 300 traces inside the window lose all their spans: 200 errored, 100 dropped in the queue.
             blk["end"]["exported"] -= 2700
             blk["end"]["export_error"] += 1800
@@ -154,13 +158,48 @@ class ScoreTest(unittest.TestCase):
     def test_a2_an_abrupt_block_whose_collector_shut_down_fails(self):
         # On kind a force-deleted collector still got SIGTERM and finished its shutdown, which is a graceful fault.
         def m(st):
-            st["blocks"][2]["old_log"] = "Shutdown complete.\n"
+            st["blocks"][2]["old_log"] = ("2026-12-12T14:30:32.203Z\tinfo\totelcol@v0.140.0/collector.go:363\t"
+                                           "Received signal from OS\n"
+                                           "2026-12-12T14:30:32.204Z\tinfo\tservice@v0.140.0/service.go:275\t"
+                                           "Shutdown complete.\n")
         self.assertFlagged(self.run_case(m), "FAIL", "A2 block 2 (abrupt)")
 
     def test_a2_a_graceful_block_without_a_shutdown_fails(self):
         def m(st):
-            st["blocks"][1]["old_log"] = "received signal\n"
+            st["blocks"][1]["old_log"] = ("2026-12-12T14:30:32.203Z\tinfo\totelcol@v0.140.0/collector.go:363\t"
+                                           "Received signal from OS\n")
         self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1 (graceful)")
+
+    def test_a2_an_empty_abrupt_collector_log_fails(self):
+        def m(st):
+            st["blocks"][2]["old_log"] = ""
+        v = self.run_case(m)
+        message = ("A2 block 2 (abrupt): the log of the old collector is not a clean capture of its output, "
+                   "so the fault it met is unknown")
+        self.assertEqual(v["verdict"], "FAIL", v["invalid"] + v["fail"] + v["notes"])
+        self.assertIn(message, v["fail"])
+
+    def test_a2_an_abrupt_collector_log_with_a_kubectl_error_fails(self):
+        def m(st):
+            st["blocks"][2]["old_log"] = 'Error from server (NotFound): pods "x" not found\n'
+        v = self.run_case(m)
+        message = ("A2 block 2 (abrupt): the log of the old collector is not a clean capture of its output, "
+                   "so the fault it met is unknown")
+        self.assertEqual(v["verdict"], "FAIL", v["invalid"] + v["fail"] + v["notes"])
+        self.assertIn(message, v["fail"])
+
+    def test_a2_an_abrupt_collector_log_with_output_then_a_kubectl_stream_error_fails(self):
+        def m(st):
+            st["blocks"][2]["old_log"] = (
+                "Timestamp: 2026-12-12 14:30:29.459836775 +0000 UTC\n"
+                "2026-12-12T14:30:32.203Z\tinfo\totelcol@v0.140.0/collector.go:363\t"
+                "Received signal from OS\n"
+                "error: unexpected EOF\n")
+        v = self.run_case(m)
+        message = ("A2 block 2 (abrupt): the log of the old collector is not a clean capture of its output, "
+                   "so the fault it met is unknown")
+        self.assertEqual(v["verdict"], "FAIL", v["invalid"] + v["fail"] + v["notes"])
+        self.assertIn(message, v["fail"])
 
     def test_a2_a_missing_collector_log_fails(self):
         # On an abrupt block an absent log would otherwise read as "no shutdown", which is what the fault must show.
