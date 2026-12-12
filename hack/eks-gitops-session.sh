@@ -49,7 +49,7 @@
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
 #                     STUDY=gpucase buys the same two nodes through the same gates and runs the GPU case instead
 #                     (hack/prefix-route/2026-12-04-gpu-case/README.md): four of the frozen routing cells, Triton against
-#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES of at least 370, and a passing Triton runtime check
+#                     plain vLLM, and Open WebUI through the gateway; the same conditions on Spot (GPUCASE_MAX_SPOT, default 0.80), TTL_MINUTES that covers the phases it names (the session refuses a shorter one and prints the minimum; TRITON_ROUNDS, default 4, and TRITON_SWEEPS set the Triton phase), and a passing Triton runtime check
 #                     STUDY=e2e buys nothing: after the GitOps baseline it clears what Argo CD deployed and runs the
 #                     control-plane end-to-end harness (hack/e2e-kind/run.sh) on the CPU node, with its images pushed to
 #                     the four gpu-platform-e2e/* ECR repositories; never with SERVE, TRAIN or KEEP_UP, a clean tree, docker,
@@ -277,7 +277,13 @@ case "$STUDY" in
     # A sweep count outside triton.sh's 1 to 5 would only be refused after the cards are bought, so it is refused here.
     TRITON_SWEEPS="${TRITON_SWEEPS:-1}"
     [[ "$TRITON_SWEEPS" =~ ^[1-5]$ ]] || die "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$TRITON_SWEEPS'"
-    export TRITON_SWEEPS
+    TRITON_ROUNDS="${TRITON_ROUNDS:-4}"
+    [[ "$TRITON_ROUNDS" =~ ^[246]$ ]] || die "STUDY=gpucase: TRITON_ROUNDS must be 2, 4 or 6, not '$TRITON_ROUNDS'"
+    export TRITON_SWEEPS TRITON_ROUNDS
+    # triton.sh's own waits, read from it, so the card budget cannot drift from what the runner waits for.
+    triton_const() { sed -nE "s/^$1=([0-9]+)$/\1/p" hack/eks-serve/gpu-case/triton.sh; }
+    TRITON_ROUND=$(($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * TRITON_SWEEPS))
+    ((TRITON_ROUND > 0)) || die "STUDY=gpucase: could not read the round budget from hack/eks-serve/gpu-case/triton.sh"
     PREFIX_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + 900 + WAIT_GPU_GONE + 300))
     for phase in ${GPUCASE_PHASES:-routing owui triton}; do
       case "$phase" in
@@ -285,8 +291,8 @@ case "$STUDY" in
         # The routing 2x2: the same first start and eight cells of the same 1,500 s.
         routing2x2) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500 + 8 * 1500)) ;;
         owui) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500)) ;;
-        # Each round is triton.sh's WAIT_READY and SWEEP_BUDGET per sweep, as run.sh's TRITON_BUDGET counts it.
-        triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 2 * (1500 + 1500 * TRITON_SWEEPS))) ;;
+        # The cards' release, then TRITON_ROUNDS rounds, as run.sh's TRITON_BUDGET counts them.
+        triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + TRITON_ROUNDS * TRITON_ROUND)) ;;
         *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui or triton" ;;
       esac
     done
