@@ -35,6 +35,21 @@
 #   - the final running digest is X;
 #   - the Application's sync history is A, then B, then the revert.
 # Convergence seconds and the prober's gaps are recorded, not judged, because one run on kind registers no bound.
+#
+# PROFILE=ha runs the same round trip on the three-replica profile, config/gateway-ha, which the Application then
+# deploys in place of config/gateway, and asks a second question: does a promotion or a revert drop any request.
+#   - Redis, the shared store that profile needs, runs beside it at the address the overlay names, as
+#     hack/gateway-ha/rehearse-kind.sh runs it; it is not in the overlay, so Argo CD neither deploys nor prunes it;
+#   - a stub backend built from Dockerfile.benchharness, an InferenceDeployment naming it, a GPUQuotaPolicy and an API
+#     key give the gateway a route, so the load is answered by the gateway's whole pipeline, Redis included;
+#   - for every rollout a load client in the cluster sends LOAD_RPS chat completions a second through the gateway
+#     Service for LOAD_S seconds, on keep-alive connections, starting before the push and ending after the last old
+#     Pod is gone, while the prober keeps asking /readyz on a fresh connection twice a second;
+#   - a step converges only when three Pods run the digest and no old Pod is still terminating, because the old Pods'
+#     drains are where requests on reused connections used to fail;
+#   - REPS repeats the B and revert round trip, so REPS=3 records six rollouts after step A.
+# The judge counts failed probes and failed requests per step and passes the profile only when every count is 0 in
+# every rollout; step A is the Application's first sync, with no gateway before it, so its counts are shown and not judged.
 # A step whose Application keeps an error condition for ERROR_GRACE seconds, or that does not converge in STEP_TIMEOUT,
 # stops the drill there and prints the Application's own condition message, rather than waiting on a failure in silence.
 #
@@ -42,15 +57,17 @@
 # making the commits, a webhook, or a change in behaviour between X and Y, which run the same binary.
 # The README written into the run directory says this in full.
 #
-# Expected runtime: 15 to 30 minutes.
+# Expected runtime: 15 to 30 minutes; PROFILE=ha REPS=3 REFRESH=annotate about 30 to 40.
 # The gateway image build takes 2 to 5 minutes (longer with a cold Go module cache), the cluster about 1, and the
 # Argo CD install 2 to 4 while it pulls its images.
 # Each of the three steps then waits for Argo CD's own refresh, about three minutes by default, unless
 # REFRESH=annotate asks for a refresh right after each push, which brings the whole drill to about 12 minutes.
-# Expected memory: about 3 GiB on the host while the cluster runs.
+# Expected memory: about 3 GiB on the host while the cluster runs; PROFILE=ha about 4 GiB, with the node capped at 5g.
 # The kind node is capped at NODE_MEMORY (4g) and holds Argo CD's seven Pods, the gateway and the prober.
 # The image build before the cluster exists peaks at about 1.5 GiB.
 # The run refuses to start below MIN_AVAIL_GIB of available memory, because other sessions share this machine.
+#
+# PROFILE=ha also builds the stub image (2 to 4 minutes) and the load client, and each rollout then takes LOAD_S.
 #
 # Before the first run: `make kustomize`, because the pin commits use the same kustomize CLI as ci.yml.
 #
@@ -69,6 +86,10 @@
 #   MIN_AVAIL_GIB=6       the available memory below which the run refuses to start
 #   KEEP=1                leaves the cluster, the registry and the git server up
 #   ALLOW_DIRTY=1         runs with uncommitted changes under the paths the drill builds and deploys from
+#   PROFILE=single        single deploys config/gateway, one Pod and Recreate; ha deploys config/gateway-ha with Redis
+#   REPS=1                how many times the B and revert round trip runs after step A
+#   LOAD_RPS=50           ha only: requests per second the load client offers during each rollout
+#   LOAD_S                ha only: seconds each rollout's load lasts (150 with REFRESH=annotate, 360 with poll)
 #
 # Exit 0 is PASS, 1 an assertion that failed, 2 a refusal or a setup failure.
 set -uo pipefail
@@ -80,9 +101,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd) || exit 2
 judge() {
   python3 - "$1" <<'PY'
 import csv
+import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 
 d = sys.argv[1]
 oks, fails = [], []
@@ -99,8 +122,17 @@ try:
     images = {r["image"]: r["digest"] for r in rows("images.tsv")}
     steps = rows("steps.tsv")
     history = [r["revision"] for r in rows("history.tsv")]
-except (OSError, KeyError, csv.Error) as e:
+    # A run from before the profiles existed has no profile.tsv, and it was the single profile with one round trip.
+    prof = rows("profile.tsv")[0] if os.path.exists(os.path.join(d, "profile.tsv")) else {}
+    profile = prof.get("profile", "single")
+    reps = int(prof.get("reps", "1"))
+    replicas = prof.get("replicas", "1")
+except (OSError, KeyError, ValueError, IndexError, csv.Error) as e:
     print(f"FAIL: the run directory cannot be judged: {e}")
+    print("verdict: FAIL")
+    sys.exit(1)
+if profile not in ("single", "ha") or reps < 1:
+    print(f"FAIL: the run directory names profile '{profile}' with {reps} round trips, which this judge does not know")
     print("verdict: FAIL")
     sys.exit(1)
 
@@ -110,15 +142,25 @@ if HEX.match(x) and HEX.match(y) and x != y:
 else:
     fails.append(f"X '{x}' and Y '{y}' are not two different sha256 digests")
 
+# One round trip keeps the names B and revert, so a run from before REPS existed is judged as it was.
+expect_names = ["A"]
+for r in range(1, reps + 1):
+    sfx = "" if reps == 1 else str(r)
+    expect_names += [f"B{sfx}", f"revert{sfx}"]
 names = [s.get("step", "") for s in steps]
-if names != ["A", "B", "revert"]:
-    fails.append(f"the steps are {names}, want A, B, revert")
-want = {"A": x, "B": y, "revert": x}
+if names != expect_names:
+    fails.append(f"the steps are {names}, want {expect_names}")
+
+
+def want_digest(n):
+    return {"A": x}.get(n) or (y if n.startswith("B") else x if n.startswith("revert") else "")
+
+
 commit = {s.get("step", ""): s.get("commit", "") for s in steps}
 
 for s in steps:
     n = s.get("step", "")
-    w = want.get(n, "")
+    w = want_digest(n)
     c = s.get("commit", "")
     checks = [
         (SHA.match(c) is not None, f"commit '{c}' is not a full SHA"),
@@ -128,7 +170,7 @@ for s in steps:
         (s.get("app_sync") == "Synced", f"sync status '{s.get('app_sync')}', want Synced"),
         (s.get("op_phase") == "Succeeded", f"last sync phase '{s.get('op_phase')}', want Succeeded"),
         (s.get("app_health") == "Healthy", f"health '{s.get('app_health')}', want Healthy"),
-        (s.get("gateway_pods") == "1", f"{s.get('gateway_pods')} gateway Pods, want 1"),
+        (s.get("gateway_pods") == replicas, f"{s.get('gateway_pods')} gateway Pods, want {replicas}"),
         (s.get("running_digest") == w, f"running digest '{s.get('running_digest')}', want '{w}'"),
         (re.fullmatch(r"[0-9]+(\.[0-9]+)?", s.get("converged_s", "")) is not None,
          f"did not converge: converged_s is '{s.get('converged_s')}', Application condition '{s.get('app_condition', '-')}'"),
@@ -137,23 +179,25 @@ for s in steps:
          f"smoke chat answered '{s.get('smoke_chat')}' with challenge '{s.get('smoke_challenge')}', want 401 with a Bearer challenge"),
     ]
     bad = [m for good, m in checks if not good]
+    pods = "one Pod" if replicas == "1" else f"{replicas} Pods"
     if bad:
         fails.extend(f"{n}: {m}" for m in bad)
     else:
-        oks.append(f"{n}: {c[:12]} pins {w[:19]}, Synced, Healthy, one Pod running it, smoke answered, converged in {s['converged_s']} s")
+        oks.append(f"{n}: {c[:12]} pins {w[:19]}, Synced, Healthy, {pods} running it, smoke answered, converged in {s['converged_s']} s")
 
 # A linear history is what a revert on main gives; a reset or a force push would also return to X and is not this drill.
-if commit.get("B") and steps and commit.get("A"):
-    parents = {s.get("step", ""): s.get("parent", "") for s in steps}
-    if parents.get("B") == commit["A"] and parents.get("revert") == commit["B"]:
-        oks.append("B's parent is A and the revert's parent is B")
+parents = {s.get("step", ""): s.get("parent", "") for s in steps}
+if names == expect_names:
+    broken = [n for prev, n in zip(names, names[1:]) if parents.get(n) != commit.get(prev)]
+    if broken:
+        fails.append("history is not linear: " + ", ".join(f"{n}'s parent '{parents.get(n)}'" for n in broken))
     else:
-        fails.append(f"history is not linear: B's parent '{parents.get('B')}', the revert's parent '{parents.get('revert')}'")
-if len({commit.get(n) for n in ("A", "B", "revert")}) != 3:
-    fails.append("A, B and the revert are not three different commits")
+        oks.append("each step's parent is the step before it" if reps > 1 else "B's parent is A and the revert's parent is B")
+if len({commit.get(n) for n in expect_names}) != len(expect_names):
+    fails.append(f"the {len(expect_names)} steps are not {len(expect_names)} different commits")
 
 last = steps[-1] if steps else {}
-if last.get("step") == "revert" and HEX.match(x) and last.get("running_digest") == x:
+if last.get("step") == expect_names[-1] and HEX.match(x) and last.get("running_digest") == x:
     oks.append(f"the final running digest is X, {x[:19]}")
 else:
     fails.append(f"the final running digest '{last.get('running_digest')}' is not X '{x}'")
@@ -162,16 +206,102 @@ seq = []
 for r in history:
     if not seq or seq[-1] != r:
         seq.append(r)
-expect = [commit.get(n, "") for n in ("A", "B", "revert")]
+expect = [commit.get(n, "") for n in expect_names]
 if seq == expect:
-    oks.append("the Application's sync history is A, B, revert")
+    oks.append("the Application's sync history is " + ", ".join(expect_names))
 else:
     fails.append(f"the Application's sync history is {[r[:12] for r in seq]}, want {[r[:12] for r in expect]}")
+
+
+# --- availability, judged for the ha profile only ---------------------------------------------------------------------
+def probe_times():
+    out = []
+    with open(os.path.join(d, "probe.log")) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) != 3 or parts[1] != "readyz":
+                continue
+            head, _, frac = parts[0].rstrip("Z").partition(".")
+            t = datetime.strptime(head, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+            out.append((t + float("0." + (frac or "0")), parts[2]))
+    return out
+
+
+avail = []
+if profile == "ha":
+    try:
+        probes = probe_times()
+        windows = {r["step"]: (float(r["start_epoch"]), float(r["end_epoch"])) for r in rows("timing.tsv")}
+    except (OSError, KeyError, ValueError, csv.Error) as e:
+        probes, windows = None, {}
+        fails.append(f"availability cannot be read: {e}")
+    rollouts = expect_names[1:]
+    zero = probes is not None
+    for n in expect_names:
+        if probes is None:
+            break
+        a, b = windows.get(n, (None, None))
+        if a is None:
+            fails.append(f"{n}: no timing window, so its probes and requests cannot be counted")
+            zero = False
+            continue
+        win = [c for t, c in probes if a <= t <= b]
+        pf = sum(1 for c in win if c != "200")
+        line = f"{n}: probes {len(win)}, failed {pf}"
+        if n == "A":
+            avail.append(line + "; first sync, with no gateway before it, so not judged")
+            continue
+        problems = []
+        if not win:
+            problems.append("no probe fell in the step")
+        if pf:
+            problems.append(f"{pf} failed probe(s)")
+        try:
+            with open(os.path.join(d, "load", f"{n}.meta.json")) as f:
+                meta = json.load(f)
+            outcomes = {}
+            with open(os.path.join(d, "load", f"{n}.jsonl")) as f:
+                for raw in f:
+                    o = json.loads(raw).get("outcome", "?")
+                    outcomes[o] = outcomes.get(o, 0) + 1
+        except (OSError, ValueError) as e:
+            avail.append(line + f"; load unreadable: {e}")
+            problems.append("its load cannot be read")
+            fails.append(f"{n}: not zero-downtime: " + "; ".join(problems))
+            zero = False
+            continue
+        total = sum(outcomes.values())
+        failed = total - outcomes.get("completed", 0)
+        by = {k: v for k, v in sorted(outcomes.items()) if k != "completed"}
+        ls = float(meta.get("start_unix_ms", 0)) / 1000
+        le = ls + float(meta.get("step_s", 0))
+        covered = ls <= a and le >= b
+        line += f"; requests {total}, failed {failed}" + (f" {json.dumps(by, sort_keys=True)}" if by else "")
+        line += f"; load {ls:.3f} to {le:.3f}, step {a:.3f} to {b:.3f}, covered {'yes' if covered else 'no'}"
+        avail.append(line)
+        if total == 0:
+            problems.append("the load sent no request")
+        if failed:
+            problems.append(f"{failed} failed request(s) {json.dumps(by, sort_keys=True)}")
+        if meta.get("interrupted") or meta.get("rows_written") != meta.get("rows_expected") or total != meta.get("rows_expected"):
+            problems.append(f"the load was cut short: {total} rows read, {meta.get('rows_written')} written, "
+                            f"{meta.get('rows_expected')} expected, interrupted {meta.get('interrupted')}")
+        if not covered:
+            problems.append("the load did not run over the whole step, so a failure outside it would not be counted")
+        if problems:
+            fails.append(f"{n}: not zero-downtime: " + "; ".join(problems))
+            zero = False
+    if zero:
+        oks.append(f"zero-downtime: every probe and every request was answered in all {len(rollouts)} rollouts")
 
 for m in oks:
     print(f"ok: {m}")
 for m in fails:
     print(f"FAIL: {m}")
+for m in avail:
+    print(f"availability: {m}")
+if profile == "ha":
+    print("zero-downtime:", "yes" if any(m.startswith("zero-downtime:") for m in oks) else "no")
 print("verdict:", "FAIL" if fails else "PASS")
 sys.exit(1 if fails else 0)
 PY
@@ -215,8 +345,23 @@ REG_PORT=${REG_PORT:-5055}
 REFRESH=${REFRESH:-poll}
 STEP_TIMEOUT=${STEP_TIMEOUT:-600}
 ERROR_GRACE=${ERROR_GRACE:-90}
-NODE_MEMORY=${NODE_MEMORY:-4g}
-MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-6}
+PROFILE=${PROFILE:-single}
+REPS=${REPS:-1}
+# The ha profile adds three gateways, Redis, the stub and the load client to Argo CD's seven Pods, so it gets a larger node.
+if [ "$PROFILE" = ha ]; then
+  NODE_MEMORY=${NODE_MEMORY:-5g}
+  MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-7}
+else
+  NODE_MEMORY=${NODE_MEMORY:-4g}
+  MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-6}
+fi
+LOAD_RPS=${LOAD_RPS:-50}
+# Each rollout's load must outlast Argo CD finding the commit, so it is longer when the drill waits for the poll.
+# gwha-run-2's rolling restart of three Pods on kind reported complete 33 s after it began, and the last old Pod's
+# preStop, linger and drain come after that, so 150 s after an annotate refresh leaves a margin of more than a minute.
+if [ "$REFRESH" = annotate ]; then LOAD_S=${LOAD_S:-150}; else LOAD_S=${LOAD_S:-360}; fi
+# The load starts this long before the push, so the steady state before the rollout is in the rows too.
+LOAD_LEAD=5
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=${OUT:-results/$(date -u +%Y-%m-%d)-argo-revert-drill-${STAMP#*T}}
 NS=gpu-platform-control-plane-system
@@ -225,6 +370,12 @@ PROBE_NS=argo-revert-probe
 SVC_URL=http://gateway.$NS.svc:8080
 IMG_LOCAL=argo-revert-drill/gateway
 IMG_REPO=localhost:$REG_PORT/gateway-drill
+STUB_LOCAL=argo-revert-drill/stub
+STUB_REPO=localhost:$REG_PORT/stub-drill
+# The Redis hack/gateway-ha/rehearse-kind.sh runs, by the same digest, so the store under both measurements is one build.
+REDIS_IMAGE=docker.io/library/redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+SERVE_NS=argo-revert-serving
+if [ "$PROFILE" = ha ]; then APP_PATH=config/gateway-ha; REPLICAS=3; else APP_PATH=config/gateway; REPLICAS=1; fi
 # Containers this run starts carry this label, so the teardown removes those and never one that only shares a name.
 RUN_LABEL=argo-revert-drill.run=$KO_RUN_ID
 
@@ -236,13 +387,23 @@ refuse() {
 
 # --- refusals, before anything is built or created ------------------------------------------------------------------
 case $REFRESH in poll | annotate) ;; *) refuse "REFRESH=$REFRESH; want poll or annotate" ;; esac
-for v in REG_PORT STEP_TIMEOUT ERROR_GRACE MIN_AVAIL_GIB; do
+case $PROFILE in single | ha) ;; *) refuse "PROFILE=$PROFILE; want single or ha" ;; esac
+for v in REG_PORT STEP_TIMEOUT ERROR_GRACE MIN_AVAIL_GIB REPS LOAD_RPS LOAD_S; do
   [[ ${!v} =~ ^[0-9]+$ ]] || refuse "$v=${!v} is not a whole number"
 done
+[ "$REPS" -ge 1 ] || refuse "REPS=$REPS; at least one round trip is needed"
+if [ "$PROFILE" = ha ]; then
+  [ "$LOAD_RPS" -ge 1 ] || refuse "LOAD_RPS=$LOAD_RPS; a rollout with no load shows nothing about requests"
+  # A load shorter than the push lead plus a rollout cannot cover the step, and the judge would fail every one.
+  [ "$LOAD_S" -ge 60 ] || refuse "LOAD_S=$LOAD_S; under 60 s cannot cover a rollout of three Pods"
+fi
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
   refuse "$OUT already holds files; a run directory records one run"
 fi
-for tool in docker kind kubectl helm kustomize jq git python3 curl ss awk; do
+tools=(docker kind kubectl helm kustomize jq git python3 curl ss awk)
+# go builds the load client, which runs in the cluster only in the ha profile.
+[ "$PROFILE" = ha ] && tools+=(go)
+for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || refuse "missing tool $tool (kustomize comes from make kustomize)"
 done
 
@@ -253,6 +414,7 @@ ARGO_CHART=$(awk '/variable "argocd_chart_version"/ { f = 1 } f && /default[[:sp
 # The archive names a commit as the source of image X and of the manifests, which is false with these paths edited.
 DIRTY_PATHS=(cmd internal go.mod go.sum Dockerfile.gateway config/gateway config/argocd/gateway.yaml config/crd
   hack/argo-revert-drill.sh hack/lib/kind-owned.sh "$ARGO_VARS")
+[ "$PROFILE" = ha ] && DIRTY_PATHS+=(config/gateway-ha Dockerfile.benchharness experiments/gateway-ha/loadgen)
 dirty=$(git status --porcelain -- "${DIRTY_PATHS[@]}" 2>&1) || refuse "git status failed: $dirty"
 if [ -n "$dirty" ] && [ "${ALLOW_DIRTY:-0}" != 1 ]; then
   refuse "uncommitted changes under the paths the drill builds and deploys from, so no commit names what ran: $(tr '\n' ' ' <<<"$dirty")"
@@ -338,6 +500,9 @@ teardown() {
   fi
   if [ "$BUILT" = 1 ]; then
     docker image rm "$IMG_LOCAL:x-$STAMP" "$IMG_LOCAL:y-$STAMP" "$IMG_REPO:x-$STAMP" "$IMG_REPO:y-$STAMP" >>"$LOG" 2>&1 || true
+    if [ "$PROFILE" = ha ]; then
+      docker image rm "$STUB_LOCAL:s-$STAMP" "$STUB_REPO:s-$STAMP" >>"$LOG" 2>&1 || true
+    fi
   fi
   rm -rf -- "$WORK"
 }
@@ -345,7 +510,7 @@ trap teardown EXIT
 # An interrupt or a TERM becomes an ordinary exit, so the EXIT trap runs and the cluster does not outlive the run.
 trap 'exit 130' INT TERM
 
-log "argo-revert-drill: cluster $CLUSTER, run directory $OUT, Argo CD chart $ARGO_CHART, REFRESH=$REFRESH"
+log "argo-revert-drill: cluster $CLUSTER, run directory $OUT, Argo CD chart $ARGO_CHART, REFRESH=$REFRESH, PROFILE=$PROFILE, REPS=$REPS"
 {
   echo "commit=$(git rev-parse HEAD)"
   echo "dirty_paths=$(grep -c . <<<"$dirty")"
@@ -354,6 +519,8 @@ log "argo-revert-drill: cluster $CLUSTER, run directory $OUT, Argo CD chart $ARG
   echo "argo_chart=argo-cd $ARGO_CHART from $ARGO_CHART_REPO, read from $ARGO_VARS"
   echo "registry_image=$REG_IMAGE probe_image=$PROBE_IMAGE"
   echo "refresh=$REFRESH step_timeout=$STEP_TIMEOUT"
+  echo "profile=$PROFILE reps=$REPS app_path=$APP_PATH replicas=$REPLICAS"
+  [ "$PROFILE" = ha ] && echo "load_rps=$LOAD_RPS load_s=$LOAD_S load_lead_s=$LOAD_LEAD redis_image=$REDIS_IMAGE go=$(go version 2>&1)"
   echo "kind=$(kind version 2>&1)"
   echo "kubectl=$(kubectl version --client -o json 2>/dev/null | jq -r '.clientVersion.gitVersion' 2>/dev/null)"
   echo "helm=$(helm version --short 2>&1)"
@@ -362,6 +529,9 @@ log "argo-revert-drill: cluster $CLUSTER, run directory $OUT, Argo CD chart $ARG
   echo "git=$(git --version)"
   echo "other_kind_clusters=$(kind get clusters 2>/dev/null | grep -vx -- "$CLUSTER" | tr '\n' ' ')"
 } >"$OUT/provenance.txt"
+# The judge reads the profile from here, so a run is re-judged against what it ran and not against today's defaults.
+printf 'profile\treps\treplicas\tload_rps\tload_s\n%s\t%s\t%s\t%s\t%s\n' "$PROFILE" "$REPS" "$REPLICAS" "$LOAD_RPS" "$LOAD_S" \
+  >"$OUT/profile.tsv"
 
 log "== images X and Y"
 BUILT=1
@@ -369,6 +539,12 @@ run docker build -f Dockerfile.gateway -t "$IMG_LOCAL:x-$STAMP" . || die "build 
 # Y is X with one label, so the two digests differ while the binary, and so every answer the smoke reads, is the same.
 printf 'FROM %s\nLABEL drill.variant=y\n' "$IMG_LOCAL:x-$STAMP" | run docker build -t "$IMG_LOCAL:y-$STAMP" - ||
   die "build image Y"
+if [ "$PROFILE" = ha ]; then
+  # The stub is the backend the load is routed to; it is built from this commit so no other build answers the requests.
+  run docker build -f Dockerfile.benchharness -t "$STUB_LOCAL:s-$STAMP" . || die "build the stub from Dockerfile.benchharness"
+  # Static, because it runs in the Redis image, which has a shell and no Go runtime.
+  CGO_ENABLED=0 run go build -buildvcs=false -o "$WORK/loadgen" ./experiments/gateway-ha/loadgen || die "build the load client"
+fi
 
 log "== cluster $CLUSTER"
 cat >"$WORK/kind.yaml" <<EOF
@@ -402,18 +578,19 @@ for _ in $(seq 1 30); do
 done
 [ "$ready" = 1 ] || die "the registry did not answer on 127.0.0.1:$REG_PORT"
 
-# push_digest TAG SOURCE: pushes SOURCE as IMG_REPO:TAG and prints the digest the registry itself serves for it.
+# push_digest TAG SOURCE [REPO]: pushes SOURCE as REPO:TAG, IMG_REPO by default, and prints the digest the registry
+# itself serves for it.
 # The registry's answer is used rather than docker's, because it is the digest the node resolves when it pulls.
 push_digest() {
-  local tag=$1 src=$2 d
-  run docker tag "$src" "$IMG_REPO:$tag" || return 1
-  run docker push "$IMG_REPO:$tag" || return 1
+  local tag=$1 src=$2 repo=${3:-$IMG_REPO} d
+  run docker tag "$src" "$repo:$tag" || return 1
+  run docker push "$repo:$tag" || return 1
   d=$(curl -sfI \
     -H "Accept: application/vnd.oci.image.index.v1+json" \
     -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
     -H "Accept: application/vnd.oci.image.manifest.v1+json" \
     -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
-    "http://127.0.0.1:$REG_PORT/v2/gateway-drill/manifests/$tag" | tr -d '\r' |
+    "http://127.0.0.1:$REG_PORT/v2/${repo#*/}/manifests/$tag" | tr -d '\r' |
     awk -F': ' 'tolower($1) == "docker-content-digest" { print $2 }')
   [[ $d =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
   echo "$d"
@@ -428,6 +605,12 @@ log "X=$X Y=$Y"
 for d in "$X" "$Y"; do
   run docker exec "$NODE" crictl pull "$IMG_REPO@$d" || die "pull $IMG_REPO@$d onto the node"
 done
+if [ "$PROFILE" = ha ]; then
+  S=$(push_digest "s-$STAMP" "$STUB_LOCAL:s-$STAMP" "$STUB_REPO") || die "push the stub and read its registry digest"
+  printf 'S\t%s\t%s@%s\tDockerfile.benchharness at %s\n' "$S" "$STUB_REPO" "$S" "$(git rev-parse HEAD)" >>"$OUT/images.tsv"
+  run docker exec "$NODE" crictl pull "$STUB_REPO@$S" || die "pull the stub onto the node"
+  run docker exec "$NODE" crictl pull "$REDIS_IMAGE" || die "pull Redis onto the node"
+fi
 
 log "== local git repository"
 mkdir -p "$SRV" || die "make $SRV"
@@ -436,6 +619,10 @@ run git clone -q "$SRV/drill.git" "$CLONE" || die "clone the bare repository"
 run g config user.name argo-revert-drill || die "set the drill's git identity"
 run g config user.email argo-revert-drill@localhost || die "set the drill's git identity"
 mkdir -p "$CLONE/config" && cp -r config/gateway "$CLONE/config/gateway" || die "copy config/gateway"
+# The overlay names its base as ../gateway, so both directories go into the repository Argo CD reads.
+if [ "$PROFILE" = ha ]; then
+  cp -r config/gateway-ha "$CLONE/config/gateway-ha" || die "copy config/gateway-ha"
+fi
 run g add -A || die "stage the seed"
 run g commit -q -m "chore: seed the gateway manifests from $(git rev-parse --short=12 HEAD)" || die "commit the seed"
 run g push -q origin main || die "push the seed"
@@ -497,6 +684,138 @@ CONTROLLER=$(k -n argocd get statefulset -l app.kubernetes.io/component=applicat
   echo "argocd-cmd-params-cm=$(k -n argocd get cm argocd-cmd-params-cm -o json 2>&1 | jq -c '.data // {}' 2>&1)"
 } >"$OUT/argocd-settings.txt"
 
+# ha_setup: what the three-replica profile needs beside the Application: Redis at the address the overlay names, an API
+# key, a tenant and a route to a stub backend, and a load client.
+# None of it carries Argo CD's tracking label, so the Application's prune never removes it.
+ha_setup() {
+  run k create namespace "$NS" || return 1
+  run k create namespace "$SERVE_NS" || return 1
+  run k -n "$NS" create secret generic gateway-api-keys --from-literal=key-drill=tenant-drill || return 1
+  k apply -f - >>"$LOG" 2>&1 <<EOF || return 1
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway-redis, namespace: $NS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: drill-redis}}
+  template:
+    metadata: {labels: {app: drill-redis}}
+    spec:
+      containers:
+        - name: redis
+          image: $REDIS_IMAGE
+          imagePullPolicy: IfNotPresent
+          args: ["--save", "", "--appendonly", "no"]
+          ports: [{containerPort: 6379, name: redis}]
+          readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 1}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway-redis, namespace: $NS}
+spec:
+  selector: {app: drill-redis}
+  ports: [{name: redis, port: 6379, targetPort: redis}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: stub, namespace: $SERVE_NS}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: drill-stub}}
+  template:
+    metadata: {labels: {app: drill-stub}}
+    spec:
+      containers:
+        - name: stub
+          image: $STUB_REPO@$S
+          imagePullPolicy: IfNotPresent
+          args: ["--model", "stub", "--tokens", "8", "--ttft-ms", "20", "--itl-ms", "5"]
+          ports: [{containerPort: 8090, name: http}]
+          readinessProbe: {tcpSocket: {port: 8090}, periodSeconds: 1}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: stub, namespace: $SERVE_NS}
+spec:
+  selector: {app: drill-stub}
+  ports: [{name: http, port: 8090, targetPort: http}]
+---
+# The gateway routes model stub to the Service named after this object; no operator runs, so nothing else reads it.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: stub, namespace: $SERVE_NS}
+spec:
+  model: {name: stub, storageUri: "stub://profile?tokens=8&ttft-ms=20&itl-ms=5"}
+  image: $STUB_REPO@$S
+  gpuCount: 0
+  replicas: 2
+  port: 8090
+---
+# A limit far above the load, so a refusal in the rows is the rollout's doing and not the tenant's limit.
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: argo-revert-drill-tenant}
+spec:
+  tenant: tenant-drill
+  targetNamespace: $SERVE_NS
+  limits: {gpuCount: 1}
+  rateLimit: {requestsPerMinute: 2000000000, burst: 1000000}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: $PROBE_NS}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: client
+      # The Redis image is reused for its shell, so the client needs no image of its own.
+      image: $REDIS_IMAGE
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "infinity"]
+EOF
+  run k -n "$NS" rollout status deploy/gateway-redis --timeout=180s || return 1
+  run k -n "$SERVE_NS" rollout status deploy/stub --timeout=180s || return 1
+  run k -n "$PROBE_NS" wait --for=condition=Ready pod/client --timeout=180s || return 1
+  run k -n "$PROBE_NS" cp "$WORK/loadgen" client:/tmp/loadgen || return 1
+  run k -n "$PROBE_NS" exec client -- sh -c 'chmod +x /tmp/loadgen && mkdir -p /tmp/runs' || return 1
+  mkdir -p "$OUT/load"
+}
+if [ "$PROFILE" = ha ]; then
+  log "== ha profile: Redis, stub backend, tenant, load client"
+  ha_setup || die "set up Redis, the stub, the tenant and the load client"
+fi
+
+# load_start NAME: starts LOAD_S seconds of keep-alive load at LOAD_RPS in the client Pod, detached, and waits LOAD_LEAD.
+# Detached, so a dropped exec stream cannot end the load in the middle of a rollout.
+# Keep-alive, because a client reusing its connections is the one an old Pod's drain can fail; the prober covers fresh ones.
+load_start() {
+  [ "$PROFILE" = ha ] || return 0
+  k -n "$PROBE_NS" exec client -- sh -c "nohup /tmp/loadgen -url '$SVC_URL/v1/chat/completions' -key key-drill \
+    -model stub -rates $LOAD_RPS -step ${LOAD_S}s -timeout 30s -out /tmp/runs/$1.jsonl >/tmp/runs/$1.log 2>&1 &" \
+    >>"$LOG" 2>&1 || return 1
+  sleep "$LOAD_LEAD"
+}
+
+# load_finish NAME: waits for the load's metadata, which the client writes last, and copies the run into load/.
+# A load that never finishes is recorded as missing, and the judge then fails its step rather than counting nothing.
+load_finish() {
+  [ "$PROFILE" = ha ] || return 0
+  local name=$1 waited=0 f
+  until k -n "$PROBE_NS" exec client -- test -s "/tmp/runs/$name.meta.json" 2>>"$LOG"; do
+    sleep 5
+    waited=$((waited + 5))
+    if [ "$waited" -ge $((LOAD_S + 120)) ]; then
+      log "$name: the load did not finish within $((LOAD_S + 120)) s"
+      return 1
+    fi
+  done
+  for f in "$name.jsonl" "$name.meta.json" "$name.log"; do
+    run k -n "$PROBE_NS" cp "client:/tmp/runs/$f" "$OUT/load/$f" || log "$name: could not copy $f"
+  done
+  run k -n "$PROBE_NS" exec client -- rm -f "/tmp/runs/$name.jsonl"
+  log "$name: load $(tail -1 "$OUT/load/$name.log" 2>/dev/null)"
+}
+
 # pin DIGEST: the commit ci.yml's pin step makes, with the same kustomize command on the same file.
 pin() {
   (cd "$CLONE/config/gateway" && kustomize edit set image "gateway=$IMG_REPO@$1") >>"$LOG" 2>&1 || return 1
@@ -548,12 +867,16 @@ JQ_APP='def d: if . == null or . == "" then "-" else tostring end;
      + (if .status.operationState.phase == "Failed" or .status.operationState.phase == "Error"
         then ["sync \(.status.operationState.phase): \(.status.operationState.message)"] else [] end))
     | first // null | d | gsub("[\t\n]"; " ") | .[0:400])] | @tsv'
+# The running digest is every Pod's digest, deduplicated, so a rollout caught half way reads as two and never as one.
+# Terminating Pods are counted apart, because an old Pod still draining is still answering requests.
 JQ_PODS='def d: if . == null or . == "" then "-" else tostring end;
   [.items[] | select(.metadata.deletionTimestamp == null)] as $p
-  | [($p | length), ($p[0].metadata.name | d), ($p[0].status.containerStatuses[0].imageID | d | sub("^.*@"; "")),
-     ([$p[0].status.conditions[]? | select(.type == "Ready") | .status][0] | d)] | @tsv'
+  | [($p | length), ([$p[].metadata.name] | join(",") | d),
+     ([$p[].status.containerStatuses[0].imageID // "-" | sub("^.*@"; "")] | unique | join(",") | d),
+     ([$p[] | select([.status.conditions[]? | select(.type == "Ready") | .status][0] == "True")] | length),
+     ([.items[] | select(.metadata.deletionTimestamp != null)] | length)] | @tsv'
 
-printf 'step\tclock_from\tcommit\tparent\tpinned_in_git\texpected_digest\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tgateway_pods\tpod\trunning_digest\tseen_s\tsynced_s\tconverged_s\tsmoke_readyz\tsmoke_chat\tsmoke_challenge\tsmoke_attempts\tapp_condition\n' >"$OUT/steps.tsv"
+printf 'step\tclock_from\tcommit\tparent\tpinned_in_git\texpected_digest\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tgateway_pods\tpod\trunning_digest\tseen_s\tsynced_s\tconverged_s\tsmoke_readyz\tsmoke_chat\tsmoke_challenge\tsmoke_attempts\tapp_condition\tready_pods\tterminating_pods\n' >"$OUT/steps.tsv"
 printf 'step\tstart_epoch\tend_epoch\n' >"$OUT/timing.tsv"
 
 # converge STEP SHA DIGEST T0 CLOCK_FROM: waits until the Application has synced SHA and one Ready Pod runs DIGEST.
@@ -563,17 +886,17 @@ printf 'step\tstart_epoch\tend_epoch\n' >"$OUT/timing.tsv"
 # The grace exists because a refresh can report an error once and clear it on the next attempt.
 converge() {
   local step=$1 sha=$2 want=$3 t0=$4 from=$5 deadline seen="" synced="" conv="" el app pods state last="" err_since=""
-  local rev sync health phase oprev cond npods pod running ready pinned parent
+  local rev sync health phase oprev cond npods pod running ready terminating pinned parent
   deadline=$(($(date +%s) + STEP_TIMEOUT))
-  printf 'elapsed_s\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tapp_condition\tgateway_pods\tpod\trunning_digest\tready\n' \
+  printf 'elapsed_s\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tapp_condition\tgateway_pods\tpod\trunning_digest\tready\tterminating\n' \
     >"$OUT/transitions-$step.tsv"
   while :; do
     el=$(since "$t0")
     app=$(k -n argocd get application "$APP" -o json 2>>"$LOG") || app='{}'
     pods=$(k -n "$NS" get pods -l app.kubernetes.io/component=gateway -o json 2>>"$LOG") || pods='{"items":[]}'
     IFS=$'\t' read -r rev sync health phase oprev cond < <(jq -r "$JQ_APP" <<<"$app")
-    IFS=$'\t' read -r npods pod running ready < <(jq -r "$JQ_PODS" <<<"$pods")
-    state="$rev	$sync	$health	$phase	$oprev	$cond	$npods	$pod	$running	$ready"
+    IFS=$'\t' read -r npods pod running ready terminating < <(jq -r "$JQ_PODS" <<<"$pods")
+    state="$rev	$sync	$health	$phase	$oprev	$cond	$npods	$pod	$running	$ready	$terminating"
     if [ "$state" != "$last" ]; then
       printf '%s\t%s\n' "$el" "$state" >>"$OUT/transitions-$step.tsv"
       last=$state
@@ -582,7 +905,9 @@ converge() {
     if [ -z "$synced" ] && [ "$rev" = "$sha" ] && [ "$sync" = Synced ] && [ "$phase" = Succeeded ] && [ "$oprev" = "$sha" ]; then
       synced=$el
     fi
-    if [ -n "$synced" ] && [ "$health" = Healthy ] && [ "$npods" = 1 ] && [ "$ready" = True ] && [ "$running" = "$want" ]; then
+    # No terminating Pod, because the rollout is not over while an old Pod is still draining its connections.
+    if [ -n "$synced" ] && [ "$health" = Healthy ] && [ "$npods" = "$REPLICAS" ] && [ "$ready" = "$REPLICAS" ] &&
+      [ "$terminating" = 0 ] && [ "$running" = "$want" ]; then
       conv=$el
       break
     fi
@@ -616,21 +941,42 @@ converge() {
   k -n argocd get application "$APP" -o json >"$OUT/application-$step.json" 2>>"$LOG"
   pinned=$(g show "$sha:config/gateway/kustomization.yaml" 2>>"$LOG" | grep -oE 'sha256:[0-9a-f]{64}' | head -1)
   parent=$(g rev-parse "$sha^" 2>>"$LOG")
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$step" "$from" "$sha" "${parent:--}" "${pinned:--}" "$want" "$rev" "$sync" "$health" "$phase" "$oprev" \
-    "$npods" "$pod" "$running" "${seen:--}" "${synced:--}" "$conv" "${SMOKE[@]}" "$cond" >>"$OUT/steps.tsv"
+    "$npods" "$pod" "$running" "${seen:--}" "${synced:--}" "$conv" "${SMOKE[@]}" "$cond" "$ready" "$terminating" \
+    >>"$OUT/steps.tsv"
   case $conv in error | timeout) return 1 ;; esac
 }
 
 # The Application under test is the repository's own gateway Application; only its source is moved to the local daemon.
-sed "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" config/argocd/gateway.yaml \
-  >"$WORK/gateway-app.yaml" || die "write the Application"
+# The ha profile also points it at the overlay, which is the one other line that differs.
+sed -e "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
+  -e "s|^\(    path: \)config/gateway\$|\1$APP_PATH|" config/argocd/gateway.yaml >"$WORK/gateway-app.yaml" ||
+  die "write the Application"
 diff config/argocd/gateway.yaml "$WORK/gateway-app.yaml" >"$OUT/application-diff.txt"
-[ "$(grep -c '^[<>]' "$OUT/application-diff.txt")" = 2 ] || die "the Application differs from config/argocd/gateway.yaml in more than repoURL"
+if [ "$PROFILE" = ha ]; then want_diff=4; else want_diff=2; fi
+[ "$(grep -c '^[<>]' "$OUT/application-diff.txt")" = "$want_diff" ] ||
+  die "the Application differs from config/argocd/gateway.yaml in more than repoURL$([ "$PROFILE" = ha ] && echo ' and path')"
+[ "$PROFILE" != ha ] || grep -qx "> *path: $APP_PATH" "$OUT/application-diff.txt" || die "the Application does not point at $APP_PATH"
 
+# precheck: before any rollout is measured, a few requests on fresh connections must complete through the gateway.
+# A route, key or Redis that does not work would otherwise fail every request of every step and read as downtime.
+precheck() {
+  [ "$PROFILE" = ha ] || return 0
+  local n bad
+  run k -n "$PROBE_NS" exec client -- /tmp/loadgen -url "$SVC_URL/v1/chat/completions" -key key-drill -model stub \
+    -rates 5 -step 4s -timeout 10s -fresh-conns -out /tmp/runs/precheck.jsonl || return 1
+  run k -n "$PROBE_NS" cp client:/tmp/runs/precheck.jsonl "$OUT/load/precheck.jsonl" || return 1
+  n=$(jq -s 'length' "$OUT/load/precheck.jsonl" 2>>"$LOG") || return 1
+  bad=$(jq -s '[.[] | select(.outcome != "completed")] | length' "$OUT/load/precheck.jsonl" 2>>"$LOG") || return 1
+  log "precheck: $n requests, $bad not completed"
+  [ "$n" -gt 0 ] && [ "$bad" = 0 ]
+}
+
+STEPS_TOTAL=$((1 + 2 * REPS))
 STEPS_DONE=0
 drill() {
-  local sha t0
+  local sha t0 r sfx b_sha ok
   log "== step A: pin X and create the Application"
   pin "$X" || die "commit A"
   push >/dev/null || die "push A"
@@ -639,28 +985,43 @@ drill() {
   t0=$(now)
   converge A "$sha" "$X" "$t0" application-created || return
   STEPS_DONE=1
+  precheck || die "requests through the gateway did not complete before any rollout (load/precheck.jsonl)"
 
-  log "== step B: pin Y"
-  pin "$Y" || die "commit B"
-  t0=$(push) || die "push B"
-  sha=$(g rev-parse HEAD)
-  B_SHA=$sha
-  refresh
-  converge B "$sha" "$Y" "$t0" push || return
-  STEPS_DONE=2
+  # One round trip keeps the names B and revert, so the single profile's run reads as it always has.
+  for r in $(seq 1 "$REPS"); do
+    sfx=""
+    [ "$REPS" = 1 ] || sfx=$r
+    log "== step B$sfx: pin Y"
+    load_start "B$sfx" || die "start the load for B$sfx"
+    pin "$Y" || die "commit B$sfx"
+    t0=$(push) || die "push B$sfx"
+    sha=$(g rev-parse HEAD)
+    b_sha=$sha
+    refresh
+    ok=1
+    converge "B$sfx" "$sha" "$Y" "$t0" push || ok=0
+    # The load is collected even after a failed step, so the rows of the rollout that failed are kept.
+    load_finish "B$sfx" || log "B$sfx: the load was not collected"
+    [ "$ok" = 1 ] || return
+    STEPS_DONE=$((STEPS_DONE + 1))
 
-  log "== step revert: git revert B"
-  run g revert --no-edit "$B_SHA" || die "git revert B"
-  t0=$(push) || die "push the revert"
-  sha=$(g rev-parse HEAD)
-  refresh
-  converge revert "$sha" "$X" "$t0" push || return
-  STEPS_DONE=3
+    log "== step revert$sfx: git revert B$sfx"
+    load_start "revert$sfx" || die "start the load for revert$sfx"
+    run g revert --no-edit "$b_sha" || die "git revert B$sfx"
+    t0=$(push) || die "push the revert$sfx"
+    sha=$(g rev-parse HEAD)
+    refresh
+    ok=1
+    converge "revert$sfx" "$sha" "$X" "$t0" push || ok=0
+    load_finish "revert$sfx" || log "revert$sfx: the load was not collected"
+    [ "$ok" = 1 ] || return
+    STEPS_DONE=$((STEPS_DONE + 1))
+  done
 }
 drill
-log "steps converged: $STEPS_DONE of 3"
-if [ "$STEPS_DONE" != 3 ]; then
-  echo "argo-revert-drill: stopped after $STEPS_DONE of 3 steps; see $OUT/steps.tsv and $OUT/transitions-*.tsv" >&2
+log "steps converged: $STEPS_DONE of $STEPS_TOTAL"
+if [ "$STEPS_DONE" != "$STEPS_TOTAL" ]; then
+  echo "argo-revert-drill: stopped after $STEPS_DONE of $STEPS_TOTAL steps; see $OUT/steps.tsv and $OUT/transitions-*.tsv" >&2
 fi
 
 log "== evidence"
@@ -726,9 +1087,17 @@ verdict_rc=${PIPESTATUS[0]}
   echo "- **Script:** \`hack/argo-revert-drill.sh\` at commit \`$(git rev-parse HEAD)\`, started $STAMP (UTC); \`provenance.txt\` lists the tool versions."
   echo "- **Cluster:** kind cluster \`$CLUSTER\`, one node, \`$NODE_IMAGE\`, capped at $NODE_MEMORY."
   echo "- **Argo CD:** the argo-cd chart $ARGO_CHART, the version \`$ARGO_VARS\` pins, at its default settings; \`argocd-settings.txt\` records the controller image and both ConfigMaps."
-  echo "- **Application:** \`config/argocd/gateway.yaml\` with only its repoURL changed (\`application-diff.txt\`), so automated sync, prune and self-heal are the repository's own."
-  echo "- **Git:** a bare repository on this machine, served by \`git daemon\` from a container on the kind network (\`$GIT_IMAGE\`), which Argo CD reached at \`git://<container address>/drill.git\`; \`drill-repo.bundle\` holds its four commits and \`git-log.txt\` what each pins."
+  if [ "$PROFILE" = ha ]; then
+    echo "- **Profile:** ha: the Application deploys \`config/gateway-ha\`, three replicas with RollingUpdate, a preStop sleep, a shutdown linger and a PodDisruptionBudget, sharing rate limits and in-flight caps through a Redis the drill runs beside it; the round trip ran $REPS time(s)."
+    echo "- **Application:** \`config/argocd/gateway.yaml\` with its repoURL and its path changed and nothing else (\`application-diff.txt\`), so automated sync, prune and self-heal are the repository's own."
+  else
+    echo "- **Application:** \`config/argocd/gateway.yaml\` with only its repoURL changed (\`application-diff.txt\`), so automated sync, prune and self-heal are the repository's own."
+  fi
+  echo "- **Git:** a bare repository on this machine, served by \`git daemon\` from a container on the kind network (\`$GIT_IMAGE\`), which Argo CD reached at \`git://<container address>/drill.git\`; \`drill-repo.bundle\` holds its $((2 + 2 * REPS)) commits and \`git-log.txt\` what each pins."
   echo "- **Images:** X built from \`Dockerfile.gateway\` at the commit above, Y is X plus one label; both pushed to a \`registry:3\` container and pulled onto the node before the drill (\`images.tsv\`)."
+  if [ "$PROFILE" = ha ]; then
+    echo "- **Backend and store:** the stub S built from \`Dockerfile.benchharness\` at the same commit, behind an InferenceDeployment no operator reconciles, and \`$REDIS_IMAGE\`; both pulled onto the node before the drill."
+  fi
   echo "- **Refresh:** REFRESH=$REFRESH; with poll the Application found each commit by Argo CD's own periodic refresh, with annotate a refresh was requested right after each push."
   echo
   echo "## Steps"
@@ -738,7 +1107,7 @@ verdict_rc=${PIPESTATUS[0]}
   awk -F'\t' 'NR > 1 { printf "| %s | `%s` | `%s` | `%s` | %s, %s | `%s` | %s, %s (challenge %s) | %s, %s, %s | %s |\n", $1, substr($3, 1, 12), substr($5, 1, 19), substr($7, 1, 12), $8, $9, substr($14, 1, 19), $18, $19, $20, $15, $16, $17, $2 }' "$OUT/steps.tsv"
   echo
   echo "Every value is copied from \`steps.tsv\`; \`transitions-<step>.tsv\` holds each change of state the drill observed, with its elapsed seconds."
-  echo "Step A's clock starts when the Application was created, so it is a first sync, not a promotion, and is not comparable with B and the revert, whose clocks start when the push returned."
+  echo "Step A's clock starts when the Application was created, so it is a first sync, not a promotion, and is not comparable with the B and revert steps, whose clocks start when the push returned."
   echo "Times are read by a client polling once a second, so they carry up to a second of polling delay."
   echo
   echo "## Availability during each step"
@@ -748,7 +1117,19 @@ verdict_rc=${PIPESTATUS[0]}
   awk -F'\t' 'NR > 1 { printf "| %s | %s | %s | %s |\n", $1, $2, $3, $4 }' "$OUT/probe-windows.tsv"
   echo
   echo "An in-cluster prober asked the gateway Service's /readyz twice a second for the whole drill (\`probe.log\`, timestamps from the kubelet)."
-  echo "The gateway Deployment uses the Recreate strategy, so each rollout is expected to leave a gap while the old Pod drains and the new one becomes ready; this records its length and does not judge it."
+  if [ "$PROFILE" = ha ]; then
+    echo
+    echo "During every B and revert step a load client in the cluster also sent $LOAD_RPS chat completions a second through the gateway Service for $LOAD_S s, on keep-alive connections, starting $LOAD_LEAD s before the push (\`load/<step>.jsonl\`, one row per request)."
+    echo "The judge counts every failed probe and every request that did not complete, per step, and the lines below are its own:"
+    echo
+    echo '```'
+    grep -E '^(availability|zero-downtime):' "$OUT/verdict.txt"
+    echo '```'
+    echo
+    echo "A step is zero-downtime only if both counts are 0 and the load ran from before the push until the last old Pod was gone; step A, the first sync, had no gateway before it and is not judged."
+  else
+    echo "The gateway Deployment uses the Recreate strategy, so each rollout is expected to leave a gap while the old Pod drains and the new one becomes ready; this records its length and does not judge it."
+  fi
   echo
   echo "## Verdict"
   echo
@@ -758,7 +1139,10 @@ verdict_rc=${PIPESTATUS[0]}
   echo
   echo "## What this shows"
   echo
-  echo "On one kind cluster, with Argo CD at the chart version the EKS bootstrap pins and the repository's own gateway Application, a commit that pinned a second digest was deployed, and \`git revert\` of that commit returned the running gateway Pod to the first digest, with the gateway answering after each step."
+  echo "On one kind cluster, with Argo CD at the chart version the EKS bootstrap pins and the repository's own gateway Application, a commit that pinned a second digest was deployed, and \`git revert\` of that commit returned the running gateway Pods to the first digest, with the gateway answering after each step."
+  if [ "$PROFILE" = ha ]; then
+    echo "In the ha profile the verdict also says whether any probe or request failed during any of the $((2 * REPS)) rollouts."
+  fi
   echo "The verdict above says whether every assertion held in this run."
   echo
   echo "## What this does not show"
@@ -769,6 +1153,11 @@ verdict_rc=${PIPESTATUS[0]}
   echo "- **Not a behavioural rollback:** X and Y run the same binary and differ only by a label, so the smoke request cannot tell them apart; the running digest is the evidence of which image ran."
   echo "- **Not the platform:** only the gateway Application ran; the root app-of-apps, the operator and the other Applications were not installed, and the operator's pin, which \`ci.yml\` commits beside the gateway's, was not changed."
   echo "- **Not a timing claim:** one run, with both images already on the node; the convergence seconds include Argo CD's refresh interval, the rollout and a second of polling, and say nothing about a production cluster."
+  if [ "$PROFILE" = ha ]; then
+    echo "- **Not every client:** the load came from one client, at one rate, on keep-alive connections it reused, and the prober on fresh ones; a client with long idle connections, HTTP/2 or long streams was not measured."
+    echo "- **Not a node loss or a Redis fault:** only rolling updates the Application started were measured; the Pods' nodes and Redis stayed up."
+    echo "- **Not a proof of absence:** 0 failures in these rollouts bounds the failure rate only as far as their request count allows; a connection the client leaves idle through the whole linger can still be closed under a request."
+  fi
 } >"$OUT/README.md"
 
 exit "$verdict_rc"
