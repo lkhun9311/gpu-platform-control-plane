@@ -151,6 +151,9 @@ type Recorder struct {
 	floorUnknown bool
 	// lossRecorded is how much of lost is in the file as loss rows; while lost is ahead of it, Watermark stays put.
 	lossRecorded int64
+	// latestEnd is the latest EndedAt this process registered, so a loss row can cover every record it may have lost
+	// even when the clock has since stepped back below that record's end.
+	latestEnd time.Time
 	// lossMu holds one RecordLosses from its read of lost to its raise of lossRecorded, across the file write.
 	lossMu sync.Mutex
 }
@@ -491,6 +494,9 @@ func (r *Recorder) track(rec Record) {
 		r.unsettled = map[string][]time.Time{}
 	}
 	r.unsettled[rec.EntryID] = append(r.unsettled[rec.EntryID], rec.EndedAt)
+	if rec.EndedAt.After(r.latestEnd) {
+		r.latestEnd = rec.EndedAt
+	}
 }
 
 // untrack forgets one registration of rec, or, for a record this process never registered, one of unknown age.

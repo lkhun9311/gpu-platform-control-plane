@@ -113,23 +113,22 @@ func (s *Store) beginRun(ctx context.Context, floor, now time.Time) error {
 	return nil
 }
 
-// lossEnd is where a loss that starts at from and is recorded at now ends: now, or just after from when the clock
-// stands at or behind it.
-// The control API refuses a span that ends before it starts, and that refusal would hold the source's mark for good.
-// A stamp is never placed below a watermark already sent, so a record of this process lost after a backward step
-// ended at from, inside the span.
-// A dead process's clock may have run ahead of this one's, and records it lost beyond now are then outside the span;
-// the span cannot say more than this process's clock knows.
-func lossEnd(from, now time.Time) time.Time {
-	if !now.After(from) {
-		return from.Add(time.Nanosecond)
+// lossEnd is where a loss that starts at from ends, given the latest time a record it covers may have ended: that
+// time, or one microsecond after from when it is not later than that.
+// The control API keeps microseconds and refuses a span that ends before it starts, and a span shorter than one
+// microsecond would arrive empty, so it would cover nothing, or its refusal would hold the source's mark for good.
+// A dead process's clock may have run ahead of this one's, and records it lost beyond the bound are then outside the
+// span; the span cannot say more than this process knows.
+func lossEnd(from, upTo time.Time) time.Time {
+	if least := from.Add(time.Microsecond); upTo.Before(least) {
+		return least
 	}
-	return now
+	return upTo
 }
 
-func (s *Store) recordLoss(ctx context.Context, from, now time.Time, records int64, reason string) error {
+func (s *Store) recordLoss(ctx context.Context, from, upTo time.Time, records int64, reason string) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO ledger_losses (from_unix_nanos, to_unix_nanos, records, reason)
-		VALUES (?, ?, ?, ?)`, nanos(from), lossEnd(from, now).UnixNano(), records, reason); err != nil {
+		VALUES (?, ?, ?, ?)`, nanos(from), lossEnd(from, upTo).UnixNano(), records, reason); err != nil {
 		return fmt.Errorf("record usage ledger %s loss: %w", s.path, err)
 	}
 	return nil
@@ -184,12 +183,17 @@ func (r *Recorder) RecordLosses(ctx context.Context, s *Store) error {
 	r.lossMu.Lock()
 	defer r.lossMu.Unlock()
 	r.acct.Lock()
-	n, from := r.lost-r.lossRecorded, r.reported
+	n, from, latest := r.lost-r.lossRecorded, r.reported, r.latestEnd
 	r.acct.Unlock()
 	if n <= 0 {
 		return nil
 	}
-	if err := s.recordLoss(ctx, from, r.clock(), n, lossCounted); err != nil {
+	// A record stamped before the clock stepped back ended after the clock's reading now, and the span must cover it.
+	upTo := r.clock()
+	if !latest.Before(upTo) {
+		upTo = latest.Add(time.Microsecond)
+	}
+	if err := s.recordLoss(ctx, from, upTo, n, lossCounted); err != nil {
 		return err
 	}
 	r.acct.Lock()

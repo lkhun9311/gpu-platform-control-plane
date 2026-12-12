@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -305,7 +306,7 @@ func TestOverlappingExportsRecordEachLossOnce(t *testing.T) {
 // A clock stepped back behind the watermark already handed out must still give a loss that ends after it starts.
 // The control API refuses an interval that ends before it starts, and the refused row would hold the source's mark
 // forever, so every later window of that gateway would stay incomplete.
-// Mutation that turns this red: end the loss at the raw clock reading.
+// Mutation that turns this red: end the loss at the raw clock reading, or a nanosecond after its start.
 func TestALossAfterABackwardClockStepEndsAfterItStarts(t *testing.T) {
 	ctx := context.Background()
 	floor := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
@@ -336,8 +337,43 @@ func TestALossAfterABackwardClockStepEndsAfterItStarts(t *testing.T) {
 		t.Fatalf("want the unclean-exit loss and the counted loss, got %+v", ls)
 	}
 	for _, l := range ls {
-		if !parseRFC(t, l.To).After(parseRFC(t, l.From)) {
-			t.Errorf("loss %d (%s) ends at %s, not after its start %s", l.ID, l.Reason, l.To, l.From)
+		// The control API keeps microseconds, so a span shorter than one would arrive empty.
+		if parseRFC(t, l.To).Sub(parseRFC(t, l.From)) < time.Microsecond {
+			t.Errorf("loss %d (%s) ends at %s, less than a microsecond after its start %s", l.ID, l.Reason, l.To, l.From)
 		}
+	}
+}
+
+// A record stamped before the clock stepped back, and lost after, ended later than the clock now reads.
+// Its loss must still cover its end time, or the watermark passes that time, once the clock catches up, with no gap
+// over the missing record.
+// Mutation that turns this red: end a counted loss at the current clock without the latest end time the recorder gave.
+func TestALossCoversARecordStampedBeforeTheClockSteppedBack(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	r, _ := testRecorder(func(b []Record) ([]bool, error) { return nil, errors.New("disk full") })
+	t.Cleanup(r.Close)
+	reported := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	stamped := reported.Add(5 * time.Minute)
+	var clock atomic.Int64
+	clock.Store(stamped.UnixNano())
+	r.acct.Lock()
+	r.reported = reported
+	r.now = func() time.Time { return time.Unix(0, clock.Load()).UTC() }
+	r.acct.Unlock()
+	rec := recN(0)
+	rec.EndedAt = time.Time{}
+	r.Submit(rec)
+	waitFor(t, "the failed batch to be counted lost", func() bool { return r.Lost() > 0 })
+	clock.Store(reported.Add(-time.Minute).UnixNano())
+	if err := r.RecordLosses(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := losses(ctx, s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) != 1 || !parseRFC(t, ls[0].To).After(stamped) {
+		t.Fatalf("a record that ended at %v was lost, and the loss rows are %+v", stamped, ls)
 	}
 }
