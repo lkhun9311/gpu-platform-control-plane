@@ -750,8 +750,10 @@ def train() -> int:
         print(f"CKPT_SAVE_EVERY={SAVE_EVERY} is not positive", file=sys.stderr)
         return 2
     # A save fault on a step that saves nothing would never fire, and the case would run as an uninterrupted one.
+    # The predicate is the loop's own: every SAVE_EVERY-th step, and the final step whatever the interval.
     spec = FAULT.split(":")
-    if FAULT and spec[0] not in ("hang",) and len(spec) > 1 and spec[1].isdigit() and int(spec[1]) % SAVE_EVERY:
+    if (FAULT and spec[0] not in ("hang",) and len(spec) > 1 and spec[1].isdigit() and int(spec[1]) % SAVE_EVERY
+            and int(spec[1]) != STEPS):
         print(f"CKPT_FAULT={FAULT!r} is at a step CKPT_SAVE_EVERY={SAVE_EVERY} does not save", file=sys.stderr)
         return 2
     if WORKLOAD == "gpt":

@@ -3,7 +3,9 @@
 Each case is one or two attempts of two gloo ranks under torchrun in the CPU torch image, on a fresh directory standing
 in for the shared volume, judged by equivalence.py, the rule score_eks.py applies to the paid session.
 
-    python3 experiments/distributed-restart/check_realtrain.py CORPUS [IMAGE]
+    python3 experiments/distributed-restart/check_realtrain.py CORPUS [IMAGE [guard]]
+
+guard runs only the fault-step guard, which takes seconds.
 
 CORPUS is Tiny Shakespeare's input.txt, which train.py refuses unless its sha256 is the pinned one.
 A fault case passes only if both attempts' every step loss equals the baseline's for that rank and step, the final
@@ -85,10 +87,35 @@ def resumed_from(records: list[dict]) -> set:
     return {r.get("from_step") for r in records if r.get("event") == "resume" and r.get("attempt") == 2}
 
 
+def fault_guard() -> None:
+    """The trainer refuses a save fault on a step that saves nothing, and runs one on the final step, which always saves.
+
+    The final step need not fall on the interval: 15 steps saving every 10 save at 10 and 15.
+    """
+    state = fresh()
+    try:
+        rc, recs, err = attempt(state, 1, CKPT_STEPS="15", CKPT_FAULT="kill-before-fsync:15:1")
+        fired = [r for r in recs if r.get("event") == "fault"]
+        check("a save fault on the final, off-interval step fires", rc != 0 and len(fired) == 1,
+              f"exit {rc}, {len(fired)} fault record(s)" + ("" if fired else f"; {err[-300:]}"))
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+    state = fresh()
+    try:
+        rc, recs, err = attempt(state, 1, CKPT_STEPS="15", CKPT_FAULT="kill-before-fsync:14:1")
+        check("a save fault on a step that saves nothing is refused", rc != 0 and not recs and "does not save" in err,
+              f"exit {rc}, {len(recs)} record(s)")
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+
+
 def main() -> int:
     if CORPUS is None or not CORPUS.is_file():
         print(__doc__, file=sys.stderr)
         return 2
+    fault_guard()
+    if sys.argv[3:] == ["guard"]:
+        return 1 if FAILURES else 0
     base = []
     for i in range(2):
         state = fresh()
