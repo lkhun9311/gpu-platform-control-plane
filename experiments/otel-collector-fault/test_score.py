@@ -45,7 +45,8 @@ def build(out, mutate=None):
             blk["stamps"] += [("old_uids", "u-%d-old" % b), ("fault_start", fs), ("collector_gone", fs + 2 * NS),
                               ("restore_start", fs + 90 * NS), ("ready", fs + 98 * NS), ("new_uids", "u-%d-new" % b)]
             if kind == "abrupt":
-                blk["stamps"].append(("force_deleted", fs + NS))
+                blk["stamps"].append(("sigkilled", fs + NS))
+            blk["old_log"] = "received signal\n" + ("" if kind == "abrupt" else "Shutdown complete.\n")
             # 300 traces inside the window lose all their spans: 200 errored, 100 dropped in the queue.
             blk["end"]["exported"] -= 2700
             blk["end"]["export_error"] += 1800
@@ -87,6 +88,8 @@ def write(out, st):
         open(os.path.join(out, "client-raw", "out", "t0.%d" % b), "w").write("%d\n" % blk["t0"])
         h1, u, h2 = blk["clock"]
         open(os.path.join(d, "clock-before.txt"), "w").write("%d %.2f %d\n" % (h1, u, h2))
+        if blk.get("old_log") is not None:
+            open(os.path.join(d, "collector-old.log"), "w").write(blk["old_log"])
         with open(os.path.join(d, "fault.tsv"), "w") as f:
             for name, v in blk["stamps"]:
                 f.write("%s %s\n" % (name, v))
@@ -143,10 +146,27 @@ class ScoreTest(unittest.TestCase):
             st["blocks"][1]["stamps"] = [(n, "u-1-old" if n == "new_uids" else v) for n, v in st["blocks"][1]["stamps"]]
         self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1")
 
-    def test_a2_an_abrupt_block_without_force_deletion_fails(self):
+    def test_a2_an_abrupt_block_without_sigkill_fails(self):
         def m(st):
-            st["blocks"][2]["stamps"] = [s for s in st["blocks"][2]["stamps"] if s[0] != "force_deleted"]
+            st["blocks"][2]["stamps"] = [s for s in st["blocks"][2]["stamps"] if s[0] != "sigkilled"]
         self.assertFlagged(self.run_case(m), "FAIL", "A2 block 2 (abrupt)")
+
+    def test_a2_an_abrupt_block_whose_collector_shut_down_fails(self):
+        # On kind a force-deleted collector still got SIGTERM and finished its shutdown, which is a graceful fault.
+        def m(st):
+            st["blocks"][2]["old_log"] = "Shutdown complete.\n"
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 2 (abrupt)")
+
+    def test_a2_a_graceful_block_without_a_shutdown_fails(self):
+        def m(st):
+            st["blocks"][1]["old_log"] = "received signal\n"
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1 (graceful)")
+
+    def test_a2_a_missing_collector_log_fails(self):
+        # On an abrupt block an absent log would otherwise read as "no shutdown", which is what the fault must show.
+        def m(st):
+            st["blocks"][2]["old_log"] = None
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 2")
 
     def test_a2_a_short_outage_fails(self):
         def m(st):

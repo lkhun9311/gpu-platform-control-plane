@@ -17,7 +17,8 @@ The judged quantities live in the gateway's exporter and the collector, which th
 `BLOCKS="control graceful abrupt control graceful abrupt control graceful abrupt"`, `PACE_RPS=10`, `BLOCK_S=210`, `FAULT_AT_S=30`, `FAULT_HOLD_S=90`, `SETTLE_S=180`, `C=64`.
 - **control:** the collector is left alone.
 - **graceful:** the collector Deployment is scaled to 0 (SIGTERM, its own shutdown flush; its log to the end is kept as `collector-old.log`), held at 0 until 90 s after the fault began, scaled back to 1.
-- **abrupt:** its Pod is force-deleted with grace 0 first and the Deployment scaled to 0 after, so no graceful stop begins and whatever it held in memory is lost; then held and restored as graceful is.
+- **abrupt:** the collector process is sent SIGKILL from the reader sidecar, which shares its process namespace, and the Deployment is scaled to 0 after, so no shutdown of its own begins and whatever it held in memory is lost; then held and restored as graceful is.
+  A force-delete with grace 0 was the first design and is not abrupt: the kubelet still sends SIGTERM, and on kind the collector logged `Shutdown complete.` within a millisecond of it (rehearsal 2).
 After each block the run waits until the gateway's span counters read the same on two scrapes 5 s apart.
 The client is paced: request j of a block is meant to start at j/10 s; its start and end are recorded in centiseconds of the client's uptime, mapped to host time by a bracketed reading before the block.
 
@@ -32,7 +33,7 @@ A trace is complete when Jaeger holds all nine registered gateway operations for
 | Gate | Holds when |
 |---|---|
 | A1 control | every request of every control block answered 200 with usage, every trace complete, and the block's counters show no errored or dropped span |
-| A2 fault applied | every fault block stamps the fault, the collector gone for ≥ 30 s, a new collector Pod (new UID), and for abrupt the force deletion |
+| A2 fault applied | every fault block stamps the fault, the collector gone for ≥ 30 s, a new collector Pod (new UID); the old collector's log ends in `Shutdown complete.` for graceful and not for abrupt, which also stamps its SIGKILL |
 | A3 serving bounded | every request of every fault block answered; end-to-end p99 of requests meant to start in the fault window ≤ 1.5 × the pooled control p99 + 50 ms |
 | A4 detected | in every fault block with a missing span, the block's own `export_error` or inferred drop (ended − exported − export_error) is > 0 |
 | A5 associated | every incomplete trace of a fault block is meant to start inside its fault window |

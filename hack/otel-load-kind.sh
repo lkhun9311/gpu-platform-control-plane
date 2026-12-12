@@ -241,6 +241,9 @@ for d in docs:
         col.setdefault("volumeMounts", []).append({"name": "otel-out", "mountPath": "/otel-out"})
         open(sys.argv[2], "w").write(col["image"])
         spec["volumes"].append({"name": "otel-out", "emptyDir": {}})
+        # One process namespace, so the abrupt fault can SIGKILL the collector from the reader: the kubelet sends
+        # SIGTERM first even to a force-deleted Pod, and on kind the collector finished its shutdown in that moment.
+        spec["shareProcessNamespace"] = True
         # The reader exits on SIGTERM: a bare sleep as PID 1 ignores it, and the Pod then outlived a graceful stop by its
         # whole 30 s grace, so a rehearsal timed the sidecar and not the collector.
         spec["containers"].append({"name": "reader", "image": "busybox:1.37.0", "imagePullPolicy": "IfNotPresent",
@@ -713,14 +716,14 @@ fault_block() {
   k -n tracing logs -f -l app=otel-collector -c collector --tail=20 >"$d/collector-old.log" 2>&1 &
   local follow=$!
   echo "fault_start $(nsnow)" >>"$d/fault.tsv"
-  # The abrupt fault kills first and scales after: scaling first would let the ReplicaSet start a graceful stop, with
-  # its flush, before the kill reached the Pod.
-  # The replacement the ReplicaSet starts meanwhile holds nothing yet, and the scale-down removes it.
+  # The abrupt fault is SIGKILL from the reader, before any scale-down, so no shutdown of the collector's own begins.
+  # The container the kubelet restarts meanwhile holds nothing from before, and the scale-down removes it.
+  # shellcheck disable=SC2016 # pidof runs in the reader.
   if [ "$kind" = abrupt ]; then
-    if k -n tracing delete pod -l app=otel-collector --grace-period=0 --force >>"$LOG" 2>&1; then
-      echo "force_deleted $(nsnow)" >>"$d/fault.tsv"
+    if k -n tracing exec deploy/otel-collector -c reader -- sh -c 'p=$(pidof otelcol) && kill -9 $p' >>"$LOG" 2>&1; then
+      echo "sigkilled $(nsnow)" >>"$d/fault.tsv"
     else
-      echo "force_delete_failed $(nsnow)" >>"$d/fault.tsv"
+      echo "sigkill_failed $(nsnow)" >>"$d/fault.tsv"
     fi
   fi
   k -n tracing scale deploy/otel-collector --replicas=0 >>"$LOG" 2>&1 || echo "scale_down_failed $(nsnow)" >>"$d/fault.tsv"

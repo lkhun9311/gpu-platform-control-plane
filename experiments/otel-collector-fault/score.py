@@ -195,8 +195,18 @@ def score(out, contract):
         if fs is None or gone is None or rs is None:
             fail.append("A2 block %d (%s): the fault was not applied (stamps %s)" % (b, kind, sorted(stamps)))
             continue
-        if kind == "abrupt" and "force_deleted" not in stamps:
-            fail.append("A2 block %d (abrupt): no force deletion was stamped" % b)
+        # The old collector's own log says which fault it met: a graceful stop ends in its shutdown, a SIGKILL never
+        # reaches one.
+        lp = os.path.join(d, "collector-old.log")
+        shut = os.path.exists(lp) and "Shutdown complete." in open(lp).read()
+        if kind == "abrupt" and "sigkilled" not in stamps:
+            fail.append("A2 block %d (abrupt): no SIGKILL was stamped" % b)
+        if not os.path.exists(lp):
+            fail.append("A2 block %d (%s): no log of the old collector, so the fault it met is unknown" % (b, kind))
+        elif kind == "abrupt" and shut:
+            fail.append("A2 block %d (abrupt): the old collector completed a shutdown, so the fault was graceful" % b)
+        elif kind == "graceful" and not shut:
+            fail.append("A2 block %d (graceful): the old collector logged no completed shutdown" % b)
         rec["down_s"] = round((rs - gone) / NS, 1)
         if rec["down_s"] < g["min_down_s"]:
             fail.append("A2 block %d (%s): the collector was gone for %.1f s, under %d s" % (b, kind, rec["down_s"], g["min_down_s"]))
