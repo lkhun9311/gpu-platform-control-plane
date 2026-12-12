@@ -11,6 +11,9 @@ SAVED_STUDY_ID=gpu-hours-saved-2026-12-12
 # The capacity study adds, per block, the shared card without admission and a second rung at 1.5 times the load,
 # registered in docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md.
 CAPACITY_STUDY_ID=holdcap-capacity-2026-12-12
+# The reproduction study runs only the shared card under HoldCap and under Off, per block, to test on a fresh card the
+# lines fixed from earlier sessions, registered in docs/superpowers/specs/2026-12-13-holdcap-reproduce-registration.md.
+REPRODUCE_STUDY_ID=holdcap-reproduce-2026-12-13
 
 # holdcap_repeats prints how many repetitions of a block set a study registers, and fails for a study it does not know.
 # The repeat registers three (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md); every earlier run one,
@@ -20,7 +23,7 @@ holdcap_repeats() {
     holdcap-product-repeat-2026-12-06) echo 3 ;;
     holdcap-product-transfer-2026-10-15 | holdcap-product-transfer-r2-2026-10-15 | holdcap-product-transfer-bound-off-2026-10-21) echo 1 ;;
     holdcap-product-split-2026-12-07-r1 | holdcap-product-split-2026-12-07-r2 | holdcap-product-split-2026-12-07-r3 | holdcap-product-split-2026-12-07-r4) echo 1 ;;
-    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID") echo 1 ;;
+    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID" | "$REPRODUCE_STUDY_ID") echo 1 ;;
     *) return 1 ;;
   esac
 }
@@ -30,6 +33,7 @@ holdcap_arms() {
   case "$1" in
     "$SAVED_STUDY_ID") echo "Shared DedicatedPremium DedicatedContender" ;;
     "$CAPACITY_STUDY_ID") echo "Shared SharedOff DedicatedPremium DedicatedContender Shared-x150 SharedOff-x150 DedicatedContender-x150" ;;
+    "$REPRODUCE_STUDY_ID") echo "Shared SharedOff" ;;
     *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap" ;;
   esac
 }
@@ -40,6 +44,7 @@ holdcap_registered_order() {
   case "$1" in
     "$SAVED_STUDY_ID") echo "DedicatedContender DedicatedPremium Shared DedicatedContender DedicatedPremium Shared DedicatedPremium Shared DedicatedContender " ;;
     "$CAPACITY_STUDY_ID") echo "DedicatedContender-x150 SharedOff DedicatedContender DedicatedPremium Shared-x150 SharedOff-x150 Shared SharedOff-x150 DedicatedContender-x150 Shared-x150 SharedOff DedicatedContender DedicatedPremium Shared Shared-x150 DedicatedPremium SharedOff DedicatedContender-x150 Shared DedicatedContender SharedOff-x150 " ;;
+    "$REPRODUCE_STUDY_ID") echo "SharedOff Shared SharedOff Shared SharedOff Shared " ;;
     *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap HoldCap Off HoldCap Off " ;;
   esac
 }
@@ -79,7 +84,7 @@ arm_trace() {
 # and its own cost section prices every cell at it.
 holdcap_cell_budget() {
   case "$1" in
-    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID") echo 1200 ;;
+    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID" | "$REPRODUCE_STUDY_ID") echo 1200 ;;
     *) echo 1500 ;;
   esac
 }
@@ -89,6 +94,7 @@ holdcap_scorer() {
   case "$1" in
     "$SAVED_STUDY_ID") echo score_saved.py ;;
     "$CAPACITY_STUDY_ID") echo score_capacity.py ;;
+    "$REPRODUCE_STUDY_ID") echo score_reproduce.py ;;
     *) echo score.py ;;
   esac
 }
@@ -96,7 +102,7 @@ holdcap_scorer() {
 # holdcap_max_spot prints the most an hour of the card may cost for a study whose registration fixes it, or nothing.
 holdcap_max_spot() {
   case "$1" in
-    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID") echo 0.68 ;;
+    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID" | "$REPRODUCE_STUDY_ID") echo 0.68 ;;
   esac
 }
 
@@ -106,6 +112,8 @@ holdcap_max_ttl() {
     "$SAVED_STUDY_ID") echo 320 ;;
     # 21 cells of 1,200 s with the same waits need 560 minutes, and the capacity registration's $20 ceiling is for that.
     "$CAPACITY_STUDY_ID") echo 560 ;;
+    # Six cells of 1,200 s with the same waits need 260 minutes, and the reproduction registration prices that TTL.
+    "$REPRODUCE_STUDY_ID") echo 260 ;;
   esac
 }
 
@@ -217,6 +225,16 @@ failure_diagnostics() {
     { echo "=== $pod"; k -n "$SERVE_NS" logs "$pod" --all-containers --tail=300; } >>"$dir/engine-logs.txt" 2>&1 || true
     { echo "=== $pod --previous"; k -n "$SERVE_NS" logs "$pod" --all-containers --previous --tail=300; } >>"$dir/engine-logs.txt" 2>&1 || true
   done
+}
+
+# engine_node_moved succeeds when the engine Pod is scheduled on a node other than the one the study started on.
+# A replaced GPU node is a card the frozen identity does not name, so the cell would be void after its replay anyway.
+# On 2026-12-07 session 2's card was replaced while cell 852-Off waited for its engine, and the wait ran out 702 s later
+# on new nodes still pulling the engine image, with a stop that named the wait and not the node.
+# An unscheduled Pod ("-") and an unknown study node are not a move, because neither shows a different card.
+engine_node_moved() {
+  local study_node=$1 node=$2
+  [[ -n "$study_node" && -n "$node" && "$node" != "-" && "$node" != "$study_node" ]]
 }
 
 # same_identity succeeds when two identity records freeze the same Argo revisions, node and Pods.
