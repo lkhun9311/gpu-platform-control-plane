@@ -29,7 +29,8 @@ A block **held** if both the shared cell and the two solo cells met the SLO; the
 
 ## Result
 
-The scorer, re-run on the committed rows at this commit, gives the same verdict and verdict lines as the session's archived [`verdict.txt`](../../hack/eks-serve/holdcap-study/runs/eks-session-20261211T161335Z/holdcap-study/verdict.txt): **consolidation held**.
+The scorer, re-run on the committed rows at this commit, gives the same verdict as the session's archived [`verdict.txt`](../../hack/eks-serve/holdcap-study/runs/eks-session-20261211T161335Z/holdcap-study/verdict.txt): **consolidation held**.
+The second line, the headline, was reworded after the run to say that the dedicated count is stipulated, so a rescore now differs from the archived `verdict.txt` on that line only, with every number in it unchanged.
 Its full output is [`score_saved-output.txt`](score_saved-output.txt); every figure in the tables below is copied from it.
 
 On one A10G, all three shared-trace replays and their sequential solo references met the preregistered SLO thresholds and passed every validity check.
@@ -51,7 +52,7 @@ The SLO admits this cost by design; a stricter contender SLO could refute what t
 
 ### What the GPU-hour figure is
 
-The scorer prints "GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2" only with "consolidation held".
+The scorer prints "GPU allocation at equal SLO attainment: shared 1, dedicated 2 (stipulated one card per tenant)" only with "consolidation held".
 That line is allocation arithmetic: it compares one shared card with a stipulated one dedicated card per tenant.
 The run measured whether the shared card met the SLO, and whether each tenant alone met it on the same card type; it did not measure GPU-hours, a utilisation, a throughput or a dollar figure.
 So the result supports a conditional reduction in allocation from two GPUs to one, for this workload, at this SLO, against that stipulated baseline.

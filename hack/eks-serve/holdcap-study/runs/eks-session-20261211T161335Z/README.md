@@ -12,7 +12,8 @@ verdict: consolidation held
 ```
 
 `score_saved.py` was later extended to print a reported section, "reported, not judged", after the verdict's lines.
-Run on this directory, it prints the archived `verdict.txt` unchanged above that section.
+Its headline, the second line, was also reworded after the session to say that the dedicated count is stipulated.
+Run on this directory, it prints the archived `verdict.txt` above that section unchanged but for that line, whose numbers are the same.
 
 ## What was changed
 

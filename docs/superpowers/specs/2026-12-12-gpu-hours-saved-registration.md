@@ -258,7 +258,8 @@ A row without a callback time, or with one before its send or after its terminal
 Neither the callback nor anything else in a row records when the request left the host or when the gateway read it.
 
 **What it shows in this session.**
-Re-run on the archived rows, the scorer prints the same verdict and verdict lines as the session's `verdict.txt`.
+Re-run on the archived rows, the scorer prints the same verdict and the same figures as the session's `verdict.txt`.
+The headline, its second line, was reworded after the run from "consolidation saved 1 per hour" to a GPU allocation against the stipulated one card per tenant, so a rescore now differs from the archived `verdict.txt` on that line only.
 In cell 852-Shared, two premium requests (rows 121 and 122) reached the callback 53.1 and 52.9 ms after their scheduled instants, while their scheduler dispatch lateness was 4.1 and 4.0 ms; 18 of its 3,911 premium requests reached it more than 13 ms late.
 In cell 851-Shared, 6 of 3,833 premium requests did.
 Read against the callback time, those two shared cells would exceed the 0.1% premium line, and 852-Shared the 50 ms line as well.

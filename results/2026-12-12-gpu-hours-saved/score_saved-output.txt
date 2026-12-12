@@ -1,5 +1,5 @@
 verdict: consolidation held
-  GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2; consolidation saved 1 per hour on these three traces
+  GPU allocation at equal SLO attainment: shared 1, dedicated 2 (stipulated one card per tenant); consolidation allocates 1 fewer per hour on these three traces
   block 851 ok  shared premium-1: TTFT p99 415.2 ms (limit 600), served 1.0000 (at least 0.995) of 3833
   block 851 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 3955 ms, p95 16523 ms
   block 851 ok  dedicated premium-1: TTFT p99 59.1 ms (limit 600), served 1.0000 (at least 0.995) of 3833
