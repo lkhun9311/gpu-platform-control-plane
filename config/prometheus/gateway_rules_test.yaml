@@ -275,3 +275,79 @@ tests:
       - eval_time: 20m
         alertname: GatewayRateLimitRedisUnavailable
         exp_alerts: []
+
+  # Trace export at the PodMonitor's 15s scrape, 45 spans a second (5 requests of 9 spans).
+  # gateway-0: healthy until 5m, then the collector is gone for 2m: 30 spans a second fail and the rest wait in the queue
+  # until it is full, then healthy again.
+  # gateway-1: one failed batch of 9 at 5m, which must fire too, since any failed batch is a lost trace.
+  # gateway-2: a queue that grows by 1500 spans and drains again, with nothing failed, which must stay quiet.
+  - interval: 15s
+    input_series:
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-0",stage="ended"}'
+        values: '0+675x60'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-0",stage="exported"}'
+        values: '0+675x19 12825x8 12825+675x32'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-0",stage="export_error"}'
+        values: '0x19 450+450x7 3600x32'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-1",stage="ended"}'
+        values: '0+675x60'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-1",stage="exported"}'
+        values: '0+675x19 12816+675x40'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-1",stage="export_error"}'
+        values: '0x19 9x40'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-2",stage="ended"}'
+        values: '0+675x60'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-2",stage="exported"}'
+        values: '0+675x19 11325+675x4 15375+675x35'
+      - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-2",stage="export_error"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GatewayTraceExportFailing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: GatewayTraceExportFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-0}
+            exp_annotations:
+              summary: "Gateway gateway-0 is losing trace spans to failed exports"
+              description: >-
+                Spans this gateway sent to the collector were refused or never answered after the exporter's retries, so
+                their traces are incomplete or missing. Serving is not affected; check the collector.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytraceexportfailing
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-1}
+            exp_annotations:
+              summary: "Gateway gateway-1 is losing trace spans to failed exports"
+              description: >-
+                Spans this gateway sent to the collector were refused or never answered after the exporter's retries, so
+                their traces are incomplete or missing. Serving is not affected; check the collector.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytraceexportfailing
+      - eval_time: 14m
+        alertname: GatewayTraceExportFailing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: GatewayTraceSpansDropped
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: GatewayTraceSpansDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-0}
+            exp_annotations:
+              summary: "Gateway gateway-0 dropped trace spans from its export queue"
+              description: >-
+                More spans ended in ten minutes than the export queue can hold beyond those exported or failed, so the
+                queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped
+      - eval_time: 14m
+        alertname: GatewayTraceSpansDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: gw, pod: gateway-0}
+            exp_annotations:
+              summary: "Gateway gateway-0 dropped trace spans from its export queue"
+              description: >-
+                More spans ended in ten minutes than the export queue can hold beyond those exported or failed, so the
+                queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
+              runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped
+      - eval_time: 17m
+        alertname: GatewayTraceSpansDropped
+        exp_alerts: []
