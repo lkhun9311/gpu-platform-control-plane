@@ -23,6 +23,8 @@
 set -uo pipefail
 # shellcheck source=hack/lib/kind-owned.sh
 . "$(dirname "$0")/../lib/kind-owned.sh" || exit 2
+# shellcheck source=hack/eks-integration/lib.sh
+. "$(dirname "$0")/lib.sh" || exit 2
 cd "$(dirname "$0")/../.." || exit 1
 CLUSTER=eksint-kind
 KCTX=kind-$CLUSTER
@@ -45,7 +47,10 @@ cleanup() {
       ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 || log "kind delete failed; delete $CLUSTER by hand"
     fi
   fi
-  [ -d "$OUT" ] && cp "$LOG" "$OUT/rehearse.log" 2>/dev/null
+  if [ -d "$OUT" ]; then
+    add_redacted_file_to_archive "$LOG" "$OUT" rehearse.log 2>/dev/null ||
+      printf 'could not add the redacted rehearsal log to %s\n' "$OUT" >&2
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT

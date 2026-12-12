@@ -5,7 +5,7 @@
 #   2. A phase with a zero budget, which only records why it is not run, is recorded as done, not as stopped.
 #   3. A wait that times out inside a phase leaves the namespace's Pods, describe output and events and every node's
 #      conditions and requests beside the phase's verdict, and names the scheduler's complaint in the FAILED reason.
-#   4. A sealed archive verifies against its own SHA256SUMS and carries no home path or node name.
+#   4. A late rehearsal log is redacted and added to SHA256SUMS without invalidating the sealed archive.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/eksint-runner-XXXXXX") || exit 1
@@ -116,6 +116,19 @@ grep -q 'conditions: Ready=True' "$S/nodes.txt" && ok "the node view carries the
 
 echo "a line naming $OUT" >>"$LOG"
 if finish_run; then ok "the archive sealed"; else bad "the archive did not seal"; fi
+REHEARSE_LOG=$TMP/rehearse.log
+printf 'the operator ran from /home/someone/workspace\n' >"$REHEARSE_LOG"
+if add_redacted_file_to_archive "$REHEARSE_LOG" "$OUT" rehearse.log; then
+  ok "the late rehearsal log was added to the archive"
+else
+  bad "the late rehearsal log could not be added to the archive"
+fi
+grep -q '/home/someone' "$OUT/rehearse.log" &&
+  bad "the copied rehearsal log names the operator home: $(head -1 "$OUT/rehearse.log")" ||
+  ok "the copied rehearsal log names no operator home"
+# sha256sum -c checks only the files it lists, so the late log must be listed for the archive to vouch for it.
+grep -q '  rehearse.log$' "$OUT/SHA256SUMS" && ok "SHA256SUMS lists the late rehearsal log" ||
+  bad "SHA256SUMS does not list the late rehearsal log"
 (cd "$OUT" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 && ok "the sealed archive verifies against SHA256SUMS" ||
   bad "the sealed archive fails its own SHA256SUMS: $(cd "$OUT" && sha256sum --quiet -c SHA256SUMS 2>&1 | head -2 | tr '\n' ';')"
 grep -rq '/home/someone' "$OUT" && bad "the sealed archive names a home path: $(grep -rh '/home/someone' "$OUT" | head -1)" ||

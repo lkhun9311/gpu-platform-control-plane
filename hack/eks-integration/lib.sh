@@ -203,6 +203,14 @@ PY
   done
 }
 
+# add_redacted_file_to_archive SOURCE DIR NAME keeps a late diagnostic consistent with the already sealed archive.
+add_redacted_file_to_archive() {
+  local source=$1 dir=$2 name=$3
+  cp "$source" "$dir/$name" || return 1
+  redact_archive "$dir/$name" || return 1
+  (cd "$dir" && sha256sum "$name" >>SHA256SUMS)
+}
+
 # leaked_identifiers DIR: prints every line that still carries one, so a redaction that missed one fails the run.
 leaked_identifiers() {
   grep -rInE \
