@@ -270,6 +270,13 @@ class ScoreTest(unittest.TestCase):
         for sent_after in (False, True):
             self.assertRule(self.bent(surge_rep(), in_flight(sent_after)), "FAIL", "P7")
 
+    def test_v2_a_request_failing_inside_the_baseline_counts_whenever_it_was_sent(self):
+        # Sent before the baseline opened, it failed inside it, so the baseline was not clean.
+        def b(m, rows, load):
+            r = next(r for r in load if r.get("sched") == T0 - 35)
+            r["end"], r["ok"] = T0 - 5, False
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
+
     def test_v2_a_second_engine_pod_started_in_the_baseline_is_invalid(self):
         # A replacement already starting before the fault would be credited as the failover it did not cause.
         def b(m, rows, load):

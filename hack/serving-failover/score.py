@@ -125,7 +125,8 @@ class Rep:
             return "V2 the load began less than the steady-state window before the injection"
         # Only requests that finished before the injection describe the baseline.
         # One still in flight at the injection, or sent after it, saw the treatment and is judged with it.
-        pre = [r for r in recs if t0 - STEADY_S <= r["sched"] and r["end"] < t0]
+        # Whenever it was sent, one that ended inside the window shows the window's state.
+        pre = [r for r in recs if t0 - STEADY_S <= r["end"] < t0]
         if not pre or not all(r["ok"] for r in pre):
             return "V2 the steady state did not hold: a request failed in the window before the injection"
         # The state is checked at the baseline's start and at every change inside it, so a blip that recovers before the
