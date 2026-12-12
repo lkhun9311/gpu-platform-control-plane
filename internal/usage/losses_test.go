@@ -260,37 +260,45 @@ func TestAnUnwritableLossFailsThePageAndHoldsTheWatermark(t *testing.T) {
 // Two exports that overlap must write a counted loss once, and must not count it as recorded twice.
 // Counting it twice would leave the recorder believing a later loss is already in the file, and the watermark would
 // pass that loss with no row for it.
+// Another connection holds the file's write lock while both exports start, so both have read the count before either
+// can write, which is the overlap; without the lock each export could finish before the next began.
 // Mutation that turns this red: let RecordLosses read, write and add without holding one lock across the three.
 func TestOverlappingExportsRecordEachLossOnce(t *testing.T) {
 	s := openTemp(t)
 	r := NewRecorder(s, 8, nil, nil)
 	t.Cleanup(r.Close)
 	ctx := context.Background()
-	for round := 0; round < 20; round++ {
-		r.AddLost(1)
-		var wg sync.WaitGroup
-		for range 8 {
-			wg.Go(func() {
-				if err := r.RecordLosses(ctx, s); err != nil {
-					t.Error(err)
-				}
-			})
-		}
-		wg.Wait()
+	hold, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, err := hold.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	r.AddLost(1)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if err := r.RecordLosses(ctx, s); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := hold.ExecContext(ctx, `COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	_ = hold.Close()
+	wg.Wait()
 	ls, err := losses(ctx, s.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var written int64
-	for _, l := range ls {
-		written += l.Records
-	}
 	r.acct.Lock()
 	lost, recorded := r.lost, r.lossRecorded
 	r.acct.Unlock()
-	if written != 20 || recorded != lost {
-		t.Fatalf("20 losses wrote %d records in %d rows, and %d of %d are counted recorded", written, len(ls), recorded, lost)
+	if len(ls) != 1 || ls[0].Records != 1 || recorded != lost {
+		t.Fatalf("one loss gave %d rows %+v, and %d of %d are counted recorded", len(ls), ls, recorded, lost)
 	}
 }
 
