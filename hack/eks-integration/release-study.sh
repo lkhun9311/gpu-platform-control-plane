@@ -8,9 +8,14 @@
 # The phases therefore start on CPU nodes the study no longer holds, whichever way the study ended.
 # Prints one line saying what it did or why it could not.
 release_study() {
-  local ctx=$1 ns=$2 dir=$3 err p
+  local ctx=$1 ns=$2 dir=$3 err p end
+  # It runs on the paid card before the phases' own timeout starts, so every call and the whole release are bounded:
+  # an API server that stops answering would otherwise hold the card until the external watchdog.
+  end=$(($(date +%s) + ${RELEASE_BUDGET_S:-900}))
+  release_kc() { timeout "${RELEASE_CALL_S:-60}" kubectl --request-timeout=30s --context "$ctx" "$@"; }
   mkdir -p "$dir" || { echo "could not make $dir"; return 1; }
-  err=$(kubectl --context "$ctx" get namespace "$ns" -o name 2>&1 >/dev/null)
+  err=$(release_kc get namespace "$ns" -o name 2>&1 >/dev/null)
+  (($? != 124)) || err="no answer in ${RELEASE_CALL_S:-60}s"
   if [[ -n "$err" ]]; then
     # Only NotFound means the study left nothing; any other error is an unanswered question, not an empty namespace.
     if [[ "$err" == *NotFound* ]]; then
@@ -20,12 +25,16 @@ release_study() {
     echo "could not read namespace $ns: $err"
     return 1
   fi
-  kubectl --context "$ctx" -n "$ns" get pods -o wide >"$dir/pods.txt" 2>&1
-  kubectl --context "$ctx" -n "$ns" describe pods >"$dir/describe-pods.txt" 2>&1
+  release_kc -n "$ns" get pods -o wide >"$dir/pods.txt" 2>&1
+  release_kc -n "$ns" describe pods >"$dir/describe-pods.txt" 2>&1
   # A cell that failed while copying its rows off the collector leaves them there and nowhere else, so its /study is
   # archived before the namespace goes; a Pod that cannot be read is recorded, not fatal, as its rows were already lost.
-  for p in $(kubectl --context "$ctx" -n "$ns" get pods --field-selector=status.phase=Running -o name 2>>"$dir/archive.log"); do
+  for p in $(release_kc -n "$ns" get pods --field-selector=status.phase=Running -o name 2>>"$dir/archive.log"); do
     p=${p#pod/}
+    if (($(date +%s) >= end)); then
+      echo "the release budget ran out before $p:/study was archived"
+      return 1
+    fi
     if timeout 600 kubectl --context "$ctx" -n "$ns" exec "$p" -- tar czf - -C / study >"$dir/$p-study.tar.gz" 2>>"$dir/archive.log"; then
       echo "archived $p:/study" >>"$dir/archive.log"
     else
@@ -33,10 +42,14 @@ release_study() {
       rm -f "$dir/$p-study.tar.gz"
     fi
   done
-  kubectl --context "$ctx" delete namespace "$ns" --wait=true --timeout=300s >>"$dir/delete.log" 2>&1
+  timeout 330 kubectl --request-timeout=30s --context "$ctx" delete namespace "$ns" --wait=true --timeout=300s >>"$dir/delete.log" 2>&1
   # The delete's own wait can end early on a client timeout, so the namespace being gone is read, not assumed.
   for _ in $(seq 60); do
-    err=$(kubectl --context "$ctx" get namespace "$ns" -o name 2>&1 >/dev/null)
+    if (($(date +%s) >= end)); then
+      echo "namespace $ns is still present when the release budget of ${RELEASE_BUDGET_S:-900}s ran out"
+      return 1
+    fi
+    err=$(release_kc get namespace "$ns" -o name 2>&1 >/dev/null)
     if [[ "$err" == *NotFound* ]]; then
       echo "the study's $ns namespace was archived to $(basename "$dir") and deleted"
       return 0

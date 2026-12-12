@@ -3,7 +3,8 @@
 #   1. A study that left no namespace is released at once, and nothing is deleted.
 #   2. A study that left its collector has the collector's /study archived before the namespace is deleted, and is
 #      released only once the namespace reads as gone.
-#   3. A namespace that does not go, or that cannot be read, is not released.
+#   3. A namespace that does not go, or that cannot be read, is not released, and a silent API or an exhausted budget
+#      ends the release rather than holding the session.
 #   4. The session runs the integration phases only after the release succeeded.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,6 +23,7 @@ echo "$*" >>"$STUB/calls"
 case "$*" in
   *"get namespace"*)
     case "$state" in
+      hang) exec sleep 120 ;;
       absent) echo 'Error from server (NotFound): namespaces "holdcap-study" not found' >&2; exit 1 ;;
       forbidden) echo 'Error from server (Forbidden): namespaces "holdcap-study" is forbidden' >&2; exit 1 ;;
       *) echo namespace/holdcap-study ;;
@@ -66,6 +68,16 @@ case_run stuck
 case_run forbidden
 [ "$rc" != 0 ] && ok "a namespace that cannot be read is not released: $why" || bad "an unreadable namespace was released"
 grep -q delete "$TMP/calls" && bad "an unreadable namespace was deleted" || ok "an unreadable namespace is left alone"
+
+# An API server that stops answering must not hold the paid card: each call and the whole release are bounded.
+SECONDS=0
+RELEASE_CALL_S=2 case_run hang
+took=$SECONDS
+[ "$rc" != 0 ] && ((took < 30)) && ok "a release against a silent API gives up in ${took}s: $why" ||
+  bad "a release against a silent API returned $rc after ${took}s: $why"
+echo present >"$TMP/ns"
+RELEASE_BUDGET_S=0 case_run present
+[ "$rc" != 0 ] && ok "a release past its overall budget is not released: $why" || bad "a release past its budget was released"
 
 # The session's wiring: the phases run inside the branch where the release succeeded, and nowhere else.
 S=$REPO/hack/eks-gitops-session.sh
