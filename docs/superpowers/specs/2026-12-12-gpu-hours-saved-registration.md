@@ -1,7 +1,10 @@
 # Registration: GPU-hours saved by sharing one A10G under HoldCap
 
 Written 2026-12-11 for the session dated 2026-12-12, before any card was bought for it.
-Status: **registered; nothing has been bought and nothing has run under it.**
+Status: **ran once.**
+One session, `eks-session-20261211T161335Z`, ran all nine cells on 2026-12-11 (UTC), and `score_saved.py` gave **consolidation held** ([results](../../../results/2026-12-12-gpu-hours-saved/README.md), [raw record](../../../hack/eks-serve/holdcap-study/runs/eks-session-20261211T161335Z/README.md)).
+A post-hoc amendment of 2026-12-12 (section "Post-hoc amendment, 2026-12-12") states a limitation of the dispatch check and adds a reported quantity; it changes no threshold, rule or verdict.
+The rest of this page is the registration as written before the run.
 The owner approved one paid measurement on 2026-12-11 with a cap of **$10 in total**, on Spot g5.xlarge (one A10G) on EKS.
 Every rule below is fixed before the run; the scorer, `hack/eks-serve/holdcap-study/score_saved.py`, applies them to the raw rows and nothing else.
 
@@ -230,6 +233,38 @@ Run from a clean checkout of the commit to be recorded; the runner records the c
 - **Not the shared `Off` arm.** That sharing without admission misses the premium line rests on the 13 earlier `Off` cells (1,461.7 ms at best), not on this session; this session does not re-measure it.
 - **Not several gateway replicas.** `HoldCap` is supported with one gateway replica only.
 - **Not a statement about any other SLO.** The verdict is for the four lines above, chosen before the run.
+
+## Post-hoc amendment, 2026-12-12
+
+Written after the session's rows existed.
+It changes no registered threshold, no rule and no verdict: the session is valid and held as scored under the rules above.
+
+**What the dispatch check measures.**
+The check in "Completeness and validity" reads each row's `sendUnixNanos`, which the replay stamps immediately before it calls the HTTP sender (`internal/bench/replay.go`).
+It is therefore scheduler dispatch lateness: how late the replay's own scheduler started the request.
+Taking a pooled connection and writing the request to it happen after that stamp, and the gateway receiving the request happens later still.
+So the sentence in "Arms", that dispatch lateness "is where a saturated gateway or client would show", is not supported: a gateway slow to accept, or a client slow to hand over the request, does not move this stamp.
+For the same reason, the dispatch checks do not bound the assumption named in "What is not claimed" about one gateway serving one tenant at a time.
+Both sentences are left as written above and are withdrawn here.
+
+**What is now reported.**
+The harness also records when net/http's `WroteRequest` callback fired for each request (`clock.transportWriteNanos`, taken in `internal/bench/httpsender.go`).
+net/http's HTTP/1 transport fires that callback after the request is written into its buffered writer and before its final flush, so some bytes may already have reached the socket and others not.
+It records the client's progress in handing the request over, not when the request left the host or reached the gateway.
+`score.py` and `score_saved.py` now print, per cell and after the verdict under "reported, not judged", the **HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)**: that callback time less the request's trace offset, on the replay's own clock from the same origin.
+Each line gives the maximum, the premium requests over 13 ms, all requests over 50 ms, and the registered scheduler dispatch lateness's maximum beside them.
+No verdict reads it.
+A row without a callback time, or with one before its send or after its terminal time (the order `validateClockOrder` in `internal/bench/disposition.go` requires), makes the cell's line refuse instead of reporting a figure.
+Neither the callback nor anything else in a row records when the request left the host or when the gateway read it.
+
+**What it shows in this session.**
+Re-run on the archived rows, the scorer prints the same verdict and the same figures as the session's `verdict.txt`.
+The headline, its second line, was reworded after the run from "consolidation saved 1 per hour" to a GPU allocation against the stipulated one card per tenant, so a rescore now differs from the archived `verdict.txt` on that line only.
+In cell 852-Shared, two premium requests (rows 121 and 122) reached the callback 53.1 and 52.9 ms after their scheduled instants, while their scheduler dispatch lateness was 4.1 and 4.0 ms; 18 of its 3,911 premium requests reached it more than 13 ms late.
+In cell 851-Shared, 6 of 3,833 premium requests did.
+Read against the callback time, those two shared cells would exceed the 0.1% premium line, and 852-Shared the 50 ms line as well.
+The registered rule is on scheduler dispatch, and it is not changed after the rows exist, so no cell is invalidated; the figures are published beside the verdict so a reader can weigh them.
+A successor registration that wants a check on client or gateway delay must state it before its run on a stamp that measures what it means, such as a gateway-side arrival stamp.
 
 ## Where it is implemented
 

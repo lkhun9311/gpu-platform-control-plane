@@ -1,0 +1,153 @@
+16:13:35Z  [session] API endpoint will admit this machine's address only (/32)
+16:13:36Z  [session] the credential expires in 472 minutes, at least the 360 the session needs
+16:13:36Z  [session] terraform variables for every apply and destroy: -var=cpu_node_count=2 -var=gpu_single_node_instance_type=g5.xlarge
+16:13:36Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+16:13:41Z  [session] the credential expires in 472 minutes, at least the 360 the session needs; that credential is now the session's, in its environment and no profile
+16:13:44Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261211T161335Z-20261211T161342Z, reaped from 2026-12-11T22:28:42Z if nothing tears down first
+16:13:44Z  [session] TTL kill switch armed: PID 2820499, fires in 320m, log ~/workspace/temp/wt-gpu-saved-run/ex/eks-session-20261211T161335Z/ttl-kill-switch.log
+16:13:44Z  [session] terraform init (cluster)
+16:14:08Z  [session] terraform apply (cluster) -- this is where the billing starts
+16:25:38Z  [session] cluster up in 690s
+16:25:41Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+16:26:52Z  [session] runbook: apply
+2026-12-11T16:26:52.576Z  context: gpu-platform
+2026-12-11T16:26:52.975Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-11T16:27:43.814Z  root resolved revision: 001e2d0f286d30ca7de809f3a82a258b83c599a9 (targetRevision is the mutable branch main)
+2026-12-11T16:27:43.815Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-11T16:28:26.216Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+16:28:26Z  [session] runbook: seed-key
+2026-12-11T16:28:26.242Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+16:28:26Z  [session] runbook: verify
+2026-12-11T16:28:27.206Z  context: gpu-platform
+2026-12-11T16:28:27.391Z  probing gateway-7c5d75857c-n7mtz through a port-forward (the image is distroless, so exec cannot help)
+2026-12-11T16:28:27.919Z     forwarding 127.0.0.1:46823 -> 8080 and 127.0.0.1:46467 -> 8081
+2026-12-11T16:28:28.418Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+16:28:28Z  [session] runbook: serve-sync
+2026-12-11T16:28:28.448Z  context: gpu-platform
+   ok   added a key for serve-a to gateway-api-keys (recorded in serve-key.txt)
+   ok   gpu-platform-serving synced at 001e2d0f286d30ca7de809f3a82a258b83c599a9
+   ok   runbook serve-sync
+16:28:38Z  [session] runbook: serve-rehearse
+2026-12-11T16:28:38.935Z  context: gpu-platform
+   ok   the engine Pod was created: qwen25-3b-holdcap-746c4f5556-hchtm
+2026-12-11T16:28:46.301Z     phase=Pending used=1 scheduling: 0/2 nodes are available: 2 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.
+   ok   Pending for node affinity, as a cluster with no GPU node must leave it
+   ok   charged against gpuquota-serve-a-quota (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)
+   ok   status reports Off while no engine is ready
+   ok   serve-a's key was accepted and no backend answered: 502 bad_gateway
+   ok   runbook serve-rehearse
+   ok   Spot price at most $0.66 an hour in every zone (ap-northeast-2c 0.634900;ap-northeast-2d 0.617300;ap-northeast-2a 0.606600;)
+16:28:50Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu_single goes to desiredSize=0 at 2026-12-11T21:22:52Z (in 294m), schedule gpu-ttl-gpu-platform-gpu_single-20261211162852
+   ok   GPU deadline armed for 294 min: gpu-ttl-gpu-platform-gpu_single-20261211162852
+16:28:54Z  [session] scaling gpu_single to 1 -- the card(s) start billing here
+{
+    "update": {
+        "id": "4bc4877a-1a23-3302-888e-83eacc5bfafa",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "1"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "1"
+            }
+        ],
+        "createdAt": "2026-12-12T01:28:54.503000+09:00",
+        "errors": []
+    }
+}
+   ok   GPU node joined: node-a (i-redacted1)
+   ok   S1: a Ready plugin on each of node-a , each advertising nvidia.com/gpu: 1, and no simulator runs
+16:30:45Z  [session] runbook: serve-ready
+2026-12-11T16:30:45.686Z  context: gpu-platform
+   ok   HoldCap in force (HoldCap 1 1), 438s after this step began
+2026-12-11T16:38:06.362Z     engine pod qwen25-3b-holdcap-746c4f5556-hchtm (426b6e9e-22c8-491d-9879-d4212ba550ba) on node node-a (instance type g5.xlarge, node group gpu_single)
+   ok   S2: the engine runs on a g5.xlarge of node group gpu_single
+   ok   S3: the engine runs the measured arguments with the cap (args-check.txt)
+   ok   runbook serve-ready
+16:38:06Z  [session] study: holdcap, until 21:22:54Z less a 10 min margin
+2026-12-11T16:38:06.882Z  study gpu-hours-saved-2026-12-12, 1 repetition(s) of 9 cells, on gpu-platform; tooling at 55de3e6095314ddd803f656acbd050b04dff4928, dirty files 0
+2026-12-11T16:38:06.993Z  block 851 order: DedicatedContender DedicatedPremium Shared 
+2026-12-11T16:38:07.115Z  block 852 order: DedicatedContender DedicatedPremium Shared 
+2026-12-11T16:38:07.813Z  block 853 order: DedicatedPremium Shared DedicatedContender 
+2026-12-11T16:38:07.262Z  building the harness
+2026-12-11T16:38:09.673Z  tenants
+2026-12-11T16:38:11.871Z  collector
+2026-12-11T16:40:40.925Z  gateway gateway-7c5d75857c-n7mtz at 10.0.75.148; replay target http://gateway.gpu-platform-control-plane-system.svc:8080
+2026-12-11T16:40:41.999Z  == cell 1: repetition 1 of 1, 851-DedicatedContender, to end by 17:00:41Z
+2026-12-11T16:43:35.841Z  cell 851-DedicatedContender: engine qwen25-3b-holdcap-5f6d48d74b-6jwc9 ready on node-a 174s after the cell start (when the readiness poll first saw it)
+2026-12-11T16:51:21.941Z  cell 851-DedicatedContender complete: 186 rows, 85 samples
+2026-12-11T16:51:21.958Z  == cell 2: repetition 1 of 1, 851-DedicatedPremium, to end by 17:11:21Z
+2026-12-11T16:54:06.445Z  cell 851-DedicatedPremium: engine qwen25-3b-holdcap-5f6d48d74b-ms799 ready on node-a 165s after the cell start (when the readiness poll first saw it)
+2026-12-11T17:02:02.908Z  cell 851-DedicatedPremium complete: 3833 rows, 87 samples
+2026-12-11T17:02:02.925Z  == cell 3: repetition 1 of 1, 851-Shared, to end by 17:22:02Z
+2026-12-11T17:04:51.360Z  cell 851-Shared: engine qwen25-3b-holdcap-746c4f5556-qrs7r ready on node-a 168s after the cell start (when the readiness poll first saw it)
+2026-12-11T17:12:49.151Z  cell 851-Shared complete: 4019 rows, 87 samples
+2026-12-11T17:12:49.174Z  == cell 4: repetition 1 of 1, 852-DedicatedContender, to end by 17:32:49Z
+2026-12-11T17:15:32.347Z  cell 852-DedicatedContender: engine qwen25-3b-holdcap-5f6d48d74b-45jsh ready on node-a 162s after the cell start (when the readiness poll first saw it)
+2026-12-11T17:23:19.972Z  cell 852-DedicatedContender complete: 232 rows, 85 samples
+2026-12-11T17:23:19.989Z  == cell 5: repetition 1 of 1, 852-DedicatedPremium, to end by 17:43:19Z
+2026-12-11T17:26:03.104Z  cell 852-DedicatedPremium: engine qwen25-3b-holdcap-5f6d48d74b-jrmz5 ready on node-a 163s after the cell start (when the readiness poll first saw it)
+2026-12-11T17:34:01.207Z  cell 852-DedicatedPremium complete: 3911 rows, 87 samples
+2026-12-11T17:34:01.224Z  == cell 6: repetition 1 of 1, 852-Shared, to end by 17:54:01Z
+2026-12-11T17:36:28.779Z  cell 852-Shared: engine qwen25-3b-holdcap-746c4f5556-2t776 ready on node-a 147s after the cell start (when the readiness poll first saw it)
+2026-12-11T17:44:37.732Z  cell 852-Shared complete: 4143 rows, 89 samples
+2026-12-11T17:44:37.983Z  == cell 7: repetition 1 of 1, 853-DedicatedPremium, to end by 18:04:37Z
+2026-12-11T17:47:10.401Z  cell 853-DedicatedPremium: engine qwen25-3b-holdcap-5f6d48d74b-lc78t ready on node-a 152s after the cell start (when the readiness poll first saw it)
+2026-12-11T17:55:07.724Z  cell 853-DedicatedPremium complete: 3917 rows, 87 samples
+2026-12-11T17:55:07.741Z  == cell 8: repetition 1 of 1, 853-Shared, to end by 18:15:07Z
+2026-12-11T17:57:35.501Z  cell 853-Shared: engine qwen25-3b-holdcap-746c4f5556-6z75z ready on node-a 148s after the cell start (when the readiness poll first saw it)
+2026-12-11T18:05:32.829Z  cell 853-Shared complete: 4102 rows, 87 samples
+2026-12-11T18:05:32.846Z  == cell 9: repetition 1 of 1, 853-DedicatedContender, to end by 18:25:32Z
+2026-12-11T18:08:05.331Z  cell 853-DedicatedContender: engine qwen25-3b-holdcap-5f6d48d74b-75bck ready on node-a 152s after the cell start (when the readiness poll first saw it)
+2026-12-11T18:16:01.513Z  cell 853-DedicatedContender complete: 185 rows, 87 samples
+2026-12-11T18:16:01.525Z  all 9 cells complete; scoring each repetition on its own
+verdict: consolidation held
+  GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2; consolidation saved 1 per hour on these three traces
+  block 851 ok  shared premium-1: TTFT p99 415.2 ms (limit 600), served 1.0000 (at least 0.995) of 3833
+  block 851 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 3955 ms, p95 16523 ms
+  block 851 ok  dedicated premium-1: TTFT p99 59.1 ms (limit 600), served 1.0000 (at least 0.995) of 3833
+  block 851 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 2309 ms, p95 6316 ms
+  block 851 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 851 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 851 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 ok  shared premium-1: TTFT p99 446.0 ms (limit 600), served 1.0000 (at least 0.995) of 3911
+  block 852 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 232; latency to last token p50 7024 ms, p95 15599 ms
+  block 852 ok  dedicated premium-1: TTFT p99 64.8 ms (limit 600), served 1.0000 (at least 0.995) of 3911
+  block 852 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 232; latency to last token p50 2428 ms, p95 4706 ms
+  block 852 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 ok  shared premium-1: TTFT p99 434.7 ms (limit 600), served 1.0000 (at least 0.995) of 3917
+  block 853 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 185; latency to last token p50 3960 ms, p95 9305 ms
+  block 853 ok  dedicated premium-1: TTFT p99 60.6 ms (limit 600), served 1.0000 (at least 0.995) of 3917
+  block 853 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 185; latency to last token p50 2343 ms, p95 5113 ms
+  block 853 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+   ok   study: all 9 cells ran; repetition 1: verdict: consolidation held;
+18:16:01Z  [session] scaling gpu_single to 0
+   ok   S6 (GPU half): gpu_single at desiredSize 0 and instance(s) i-redacted1  terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu_single-20261211162852
+18:24:18Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+18:35:42Z  [session] session lease removed
+18:35:42Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+18:35:42Z  [session] evidence in ~/workspace/temp/wt-gpu-saved-run/ex/eks-session-20261211T161335Z

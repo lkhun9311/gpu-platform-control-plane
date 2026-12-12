@@ -53,6 +53,7 @@ In both qualifying sessions every line held in every block: every contender comp
 
 Every figure was recomputed from the committed raw rows with [`score.py`](../../hack/eks-serve/holdcap-study/score.py) and [`report.py`](../../hack/eks-serve/holdcap-study/report.py) at this commit.
 The rescored verdict is byte-identical to the archived `verdict.txt` in sessions 1, 3 and 4 and in October.
+Since 2026-12-12 `score.py` also prints a `reported, not judged:` section after the verdict, so a rescore today matches the archive only up to that header.
 The rescored report differs from the archived `report.txt` of sessions 1, 3 and 4 only in its first line, which names the directory it was run from; October's archive has no `report.txt`.
 Session 2 has no archived verdict; scoring it now gives "inconclusive", naming the missing 852-Off rows and the two 853 cells that never ran.
 The ratios to three decimals in the contender columns are computed from the same rows through `report.py`'s own functions, because its table rounds to two.

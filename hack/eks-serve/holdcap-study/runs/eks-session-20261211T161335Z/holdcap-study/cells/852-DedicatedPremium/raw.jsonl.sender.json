@@ -1,0 +1,13 @@
+{
+  "study": "gpu-hours-saved-2026-12-12",
+  "arm": "Off",
+  "connMode": "pooled",
+  "maxIdleConnsPerHost": 600,
+  "drainForReuse": true,
+  "timeoutMs": 30000,
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "target": "http://gateway.gpu-platform-control-plane-system.svc:8080",
+  "priorities": {},
+  "requestIdPrefix": "study-852-DedicatedPremium",
+  "binarySha256": "cf935e4ec03074a5fc113c90cfe64d3198939d9cdd28913d8720d26e99c20592"
+}
