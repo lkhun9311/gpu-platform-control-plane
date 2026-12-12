@@ -74,6 +74,15 @@ class Runner(unittest.TestCase):
         self.assertIn('engine-success.sh" "$CONTEXT" "$NS" "$pod" "$PORT"', src)
         self.assertNotIn("$pod:$PORT/proxy", src)
 
+    def test_node_identity_covers_the_study_nodes_only(self):
+        # V5 compares these snapshots, so a CPU node joining the cluster must not appear in them.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            line = next(x for x in f if x.startswith("node_uids()"))
+        self.assertIn("node_selector", line)
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertIn('eks) echo "-l $GPU_LABEL=true"', src)
+
     def test_a_missing_counter_is_not_zero(self):
         for out, rc in (("other 9\n", 0), ("", 1)):
             r = self.counter(out, rc)

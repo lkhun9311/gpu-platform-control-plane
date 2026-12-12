@@ -186,7 +186,15 @@ gpu_nodes() {
     kind) k get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' ;;
   esac
 }
-node_uids() { k get nodes -o json | python3 -I -c 'import json,sys; print(json.dumps({n["metadata"]["name"]: n["metadata"]["uid"] for n in json.load(sys.stdin)["items"]}, sort_keys=True))'; }
+# node_selector: the kubectl selector for the study's GPU nodes, so other nodes joining or leaving change no snapshot.
+node_selector() {
+  case "$TARGET" in
+    eks) echo "-l $GPU_LABEL=true" ;;
+    kind) echo "" ;;
+  esac
+}
+# shellcheck disable=SC2046 # the selector is two words or none
+node_uids() { k get nodes $(node_selector) -o json | python3 -I -c 'import json,sys; print(json.dumps({n["metadata"]["name"]: n["metadata"]["uid"] for n in json.load(sys.stdin)["items"]}, sort_keys=True))'; }
 other_node() { gpu_nodes | grep -vx "$1"; }
 exporter_pod() { k -n "$SYS" get pods -l "$EXPORTER_SELECTOR" --field-selector "spec.nodeName=$1,status.phase=Running" -o jsonpath='{.items[0].metadata.name}'; }
 tainted() { k get node "$1" -o jsonpath='{.spec.taints[*].key}' | tr ' ' '\n' | grep -qx platform.lkhun9311.github.io/gpu-fault; }
