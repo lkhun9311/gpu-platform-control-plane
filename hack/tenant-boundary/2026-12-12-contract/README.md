@@ -51,13 +51,20 @@ Policies are additive, so this does not depend on what a CNI does after a deleti
 It opens both ends of a path together, so it shows each refusal depends on the bundle's policies together, not that either end holds alone; the attacks' one-sided removals ask that.
 `settle-restored` must time out before the restored phase starts, showing the undo is in force.
 
+Real engine (`TB_REAL=vllm`, required on EKS): tenant B creates `real-b` from `config/samples/platform_v1_inferencedeployment_holdcap.yaml` (vLLM by digest, Qwen2.5-3B-Instruct at a pinned revision, one GPU) without its admission hold, in the base phase.
+It must run on a node tainted `nvidia.com/gpu` of a `g5` type, apart from the two workers, with the vLLM digest as its running image and one GPU in its limits (`run.json` `real_engine`).
+`real-gw-b-own` is B's request through the gateway, answered as a vLLM stream (`chatcmpl-` ids, B's model name); `real-gw-a-to-b` is A's key asking for the same model, refused 404; `real-probe-to-engine` is the gateway-labelled probe reaching the engine, and `real-attacker-to-engine` and `real-standin-to-engine` must time out beside it.
+The model download itself goes through the engine egress policy (443 to public addresses), so the engine becoming Ready shows that policy lets a real engine work.
+It is not recreated or ablated, because replacing it reloads the model for minutes; the stubs carry those phases under the same policies and labels.
+On kind, `TB_REAL=stub` runs the same records against the stub to rehearse them, and the scorer never accepts that on EKS.
+
 Direction semantics (`dir-witness-alive`, `dir-ingress-only-egress`, `dir-egress-denied`, `dir-after-egress-removal`): a Pod in its own namespace with an Ingress-only allow-all policy probes egress, then an Egress deny-all policy is added and deleted.
 Kubernetes expects reach, block, reach.
 These are reported in `verdict.json` `direction_semantics` and never change the verdict.
 
 ## Pass criteria
 
-PASS only if every record of the three phases, the recreated-only record, the race, every ablation record and `settle-restored` pass, with no scorer problem: the same provenance as the attacks (`provenance.py`: strict mode shown by the four probes, the registered VPC CNI build, enrolment, digests, two t3.large workers in one zone, cross-node placement before and after the recreation), `dirty_paths` 0, `kueue_config_deviation: none`, no duplicate or unregistered record.
+PASS only if every record of the three phases, the recreated-only record, the race, every ablation record, `settle-restored` and every real-engine record pass, with no scorer problem: the same provenance as the attacks (`provenance.py`: strict mode shown by the four probes, the registered VPC CNI build, enrolment, digests, two t3.large workers in one zone, cross-node placement before and after the recreation), `dirty_paths` 0, `kueue_config_deviation: none`, no duplicate or unregistered record.
 
 Not applicable is allowed only where registered before the run: on kind the metadata service does not exist, so `ctl-open-imds` may fail there and its gated records are listed as not applicable.
 On EKS every control must reach its target, and a control that does not fails the records it gates.
@@ -65,22 +72,26 @@ A gated record whose outcome is the breach (a tenant reaching the metadata servi
 
 ## What a passing EKS run may claim
 
-"On EKS with the VPC CNI `v1.22.4-eksbuild.3` enforcing NetworkPolicy in strict mode (two t3.large workers, one zone), each tenant's own requests are served through the gateway, and the listed cross-tenant and egress paths are refused: the other tenant's model and key, its engine Pods and Service, its Secrets, model object, logs, exec and port-forward, the instance metadata service, the Kubernetes API and `sts.amazonaws.com:443` from a non-engine Pod; the same holds after every gateway, engine and stand-in Pod is replaced, no recreated-engine request was wrongly refused, no newly created attacker reached the replaced engine in the observed interval, and each network refusal depends on the bundle's policies."
+"On EKS with the VPC CNI `v1.22.4-eksbuild.3` enforcing NetworkPolicy in strict mode (two t3.large workers in one zone and one A10G node), each tenant's own requests, including B's to a real vLLM engine on the A10G, are served through the gateway, and the listed cross-tenant and egress paths are refused: the other tenant's model and key (the real engine's included), its engine Pods and Service (the real engine's Pod included), its Secrets, model object, logs, exec and port-forward, the instance metadata service, the Kubernetes API and `sts.amazonaws.com:443` from a non-engine Pod; the same holds after every gateway, engine and stand-in Pod is replaced, no recreated-engine request was wrongly refused, no newly created attacker reached the replaced engine in the observed interval, and each network refusal depends on the bundle's policies."
 
 ## What it may not claim
 
 - Identity: requests are impersonated (`--as`, `--as-group`), not an EKS access entry or IAM role.
 - That either end of a path holds alone on EKS (only the attacks' one-sided removals ask that, and on EKS four of them did not resolve).
 - Anything outside the race's observed interval, or a window shorter than the half-second sampling.
-- GPU engines, device isolation, MIG or MPS; the engines are the CPU stub.
+- GPU device isolation, MIG or MPS, or two tenants on one card; one real engine on one A10G is in the path, and the recreation, race and ablation use the CPU stubs.
 - The internet beyond the one named host and port.
 - Standard mode, Calico on EKS, other CNI builds, more zones or nodes, a gateway reached from outside the cluster.
 
 ## Run
 
 ```
-AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes BOUNDARY_SUITES="contract" TTL_MINUTES=<as the session asks> hack/eks-gitops-session.sh
+TB_SUITE=contract TB_REAL=vllm TB_PLATFORM=eks TB_CONTEXT=<ctx> TB_CONFIRM_CONTEXT=<ctx> TB_ADDON_JSON=<describe-addon> \
+  TB_CLUSTER_JSON=<describe-cluster> TB_IMAGE_PREFIX=<registry>/gpu-platform-e2e TB_STORAGE_CLASS=<class> \
+  hack/tenant-boundary/attacks.sh <EXDIR>/boundary/contract
 python3 hack/tenant-boundary/contract_check.py <EXDIR>/boundary/contract
 ```
 
-On kind: `TB_SUITE=contract KUSTOMIZE=<path> hack/tenant-boundary/attacks.sh <empty dir>`.
+The cluster must already be in strict mode with `kube-system` enrolled, as `hack/eks-gitops-session.sh`'s `boundary_strict` leaves it, and hold two t3.large workers and one `g5` node; the session's `BOUNDARY_SUITES=contract` passes the same variables but its STUDY=e2e cluster has no GPU node, so it does not yet satisfy `TB_REAL=vllm`.
+
+On kind: `TB_SUITE=contract TB_REAL=stub KUSTOMIZE=<path> hack/tenant-boundary/attacks.sh <empty dir>`.
