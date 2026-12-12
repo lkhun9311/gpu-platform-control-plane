@@ -830,7 +830,9 @@ spec:
       containers:
         - name: redis
           image: $redis_ref
-          args: ["--save", "", "--appendonly", "no"]
+          # DEBUG is off by default since Redis 7, and the redis phase freezes Redis with DEBUG SLEEP; local allows it
+          # only from inside the Pod, which is where redis_cli runs it.
+          args: ["--save", "", "--appendonly", "no", "--enable-debug-command", "local"]
           ports: [{containerPort: 6379, name: redis}]
           readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 1}
 ---
@@ -993,7 +995,7 @@ ha_rolling() {
 # could not serve.
 # A unit fails when any request sent after the restart failed; judge_linger.py compares the arms' failed units with a
 # one-sided Fisher exact test, as the registration fixes.
-LINGER_PAIRS=${LINGER_PAIRS:-6}
+LINGER_PAIRS=${LINGER_PAIRS:-8}
 LINGER_SEED=${LINGER_SEED:-}
 LINGER_RATE=${LINGER_RATE:-4}
 LINGER_TOKENS=${LINGER_TOKENS:-512}
@@ -1025,6 +1027,18 @@ PY
   # The baseline is a unit with no rollout, so a long stream the engine itself cannot finish inside the deadline shows
   # here, and not as a failure charged to either arm.
   if ha_arm tobe && gated baseline tobe linger_unit baseline tobe norollout; then :; else rc=1; fi
+  # The baseline is read before any pair is bought: a stream the engine cannot finish with no rollout makes every pair
+  # unattributable, and the judge would call the phase inconclusive after the whole hour.
+  local bad
+  bad=$(cat "$D/runs/baseline.chat.jsonl" "$D/runs/baseline.probe.jsonl" 2>/dev/null |
+    jq -s '[.[] | select(.outcome != "completed")] | length' 2>>"$LOG") || bad=""
+  if [ "$rc" != 0 ] || [ "$bad" != 0 ]; then
+    log "linger: the baseline failed ${bad:-unreadable} request(s) or did not run; no pair is run"
+    OUT=$SAVED_OUT
+    cx() { k -n "$NS_C" exec client -- "$@"; }
+    python3 -I "$HERE/judge_linger.py" "$D" >"$D/verdict.txt" 2>&1
+    return 1
+  fi
   while IFS=$'\t' read -r pair first second; do
     [ "$pair" = pair ] && continue
     for arm in "$first" "$second"; do
@@ -1037,7 +1051,17 @@ PY
   OUT=$SAVED_OUT
   cx() { k -n "$NS_C" exec client -- "$@"; }
   python3 -I "$HERE/judge_linger.py" "$D" >"$D/verdict.txt" 2>&1
+  local jrc=$?
   [ "$rc" = 0 ] || { echo "a unit or an arm failed to run; see run.log and $D/verdict.txt"; return 1; }
+  # The judge's own exit is the phase's, so a FAIL or INCONCLUSIVE is never recorded as done.
+  [ "$jrc" = 0 ] || { echo "judged $(head -c 200 "$D/verdict.txt")"; return 1; }
+}
+
+# kill_loadgens: ends any loadgen still running in the client Pod, so one a stopped phase or unit left behind cannot run
+# into the next; the client image has no pkill, so /proc is read directly.
+kill_loadgens() {
+  cx sh -c 'for p in /proc/[0-9]*; do case "$(tr "\0" " " <"$p/cmdline" 2>/dev/null)" in /tmp/loadgen*) kill "${p#/proc/}" ;; esac; done' \
+    >>"$LOG" 2>&1 || true
 }
 
 # linger_unit NAME ARM rollout|norollout: the chat and probe clients for LINGER_STEP_S, a rollout restart at
@@ -1046,6 +1070,7 @@ PY
 linger_unit() {
   local name=$1 arm=$2 mode=$3 b a old pods_before
   local probe_url=http://gwha-gateway.$NS_H.svc:8080/readyz
+  kill_loadgens
   pods_before=$(k -n "$NS_H" get pods -l app.kubernetes.io/component=gateway -o json 2>>"$LOG" | pod_summary)
   echo "$pods_before" >"$OUT/runs/$name.pods-before.json"
   cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-load -model stub -rates $LINGER_RATE -step ${LINGER_STEP_S}s \
@@ -1111,9 +1136,14 @@ EOF
     --arg engine "$([ "$TARGET" = eks ] && echo vllm || echo stub)" \
     '{engine: $engine, drill_rate: $rate, redis_down_s: $down, reps: $reps, arm: "tober"}' >"$D/settings.json"
   ha_arm tober || rc=1
+  # Both faults are checked to be possible before any scored load, so a refused DEBUG cannot void every F repetition.
+  if [ "$rc" = 0 ] && ! redis_cli DEBUG SLEEP 0 2>>"$LOG" | grep -q OK; then
+    log "redis: DEBUG SLEEP is refused, so test F cannot run; no drill is run"
+    rc=1
+  fi
   if [ "$rc" = 0 ]; then
     for rep in $(seq 1 "$REDIS_REPS"); do
-      redis_kill "$rep" || rc=1
+      redis_kill "$rep" || { rc=1; redis_up; }
       redis_freeze "$rep" || rc=1
       [ "$(budget_left)" -gt 300 ] || { log "redis: out of budget after repetition $rep"; rc=1; break; }
     done
@@ -1121,17 +1151,36 @@ EOF
   OUT=$SAVED_OUT
   cx() { k -n "$NS_C" exec client -- "$@"; }
   python3 -I "$HERE/judge_redis.py" "$D" >"$D/verdict.txt" 2>&1
+  local jrc=$?
   [ "$rc" = 0 ] || { echo "a drill failed to run; see run.log and $D/verdict.txt"; return 1; }
+  [ "$jrc" = 0 ] || { echo "judged $(head -c 200 "$D/verdict.txt")"; return 1; }
 }
 
 redis_cli() { k -n "$NS_H" exec --pod-running-timeout=1s deploy/gateway-redis -- redis-cli "$@"; }
 
-# fresh_redis replaces the Redis Pod and waits out the lease hold its empty data starts, so a repetition never begins
-# inside the hold the one before it caused.
+# fresh_redis replaces the Redis Pod, starts the lease hold its empty data causes and waits it out, then checks both
+# tenants are served, so a repetition never begins inside a hold or with one tenant already refused.
+# The hold starts at the first reservation that finds the data gone, not at the restart, so one request starts it.
 fresh_redis() {
+  kill_loadgens
   run k -n "$NS_H" rollout restart deploy/gateway-redis || return 1
   run k -n "$NS_H" rollout status deploy/gateway-redis --timeout=120s || return 1
+  cx /tmp/loadgen -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
+    -out /tmp/runs/hold-start.jsonl >>"$LOG" 2>&1 || true
   sleep 13
+  local key n
+  for key in key-load key-rl; do
+    cx /tmp/loadgen -url "$GW_URL" -key "$key" -model stub -rates 5 -step 2s -timeout 10s \
+      -out "/tmp/runs/tenant-check.jsonl" >>"$LOG" 2>&1 || return 1
+    n=$(cx sh -c 'grep -c "\"outcome\":\"completed\"" /tmp/runs/tenant-check.jsonl' 2>>"$LOG")
+    [ "$n" = 10 ] || { log "redis: tenant $key completed ${n:-0} of 10 after the hold"; return 1; }
+  done
+}
+
+# redis_up: Redis back at one replica and answering, after a drill that may have stopped with it at zero.
+redis_up() {
+  run k -n "$NS_H" scale deploy/gateway-redis --replicas=1 || return 1
+  run k -n "$NS_H" rollout status deploy/gateway-redis --timeout=120s
 }
 
 # two_loads NAME_RL NAME_CAP STEP: the rate-limited and the capped tenant's load, started together.
@@ -1227,7 +1276,7 @@ phase_canary() {
 
 # --- the phases in order --------------------------------------------------------------------------------------------
 budget_of() {
-  case "$1" in trace-bill) echo 2400 ;; ha) echo 2400 ;; linger) echo 3600 ;; redis) echo 1500 ;; gitops) echo 1800 ;; canary) echo 0 ;; esac
+  case "$1" in trace-bill) echo 2400 ;; ha) echo 2400 ;; linger) echo 4800 ;; redis) echo 1500 ;; gitops) echo 1800 ;; canary) echo 0 ;; esac
 }
 fn_of() {
   case "$1" in trace-bill) echo phase_trace_bill ;; ha) echo phase_ha ;; linger) echo phase_linger ;; redis) echo phase_redis ;; gitops) echo phase_gitops ;; canary) echo phase_canary ;; esac
@@ -1241,6 +1290,8 @@ for p in $PHASES; do
   if ((left < need)); then
     skip "$p" "${left}s left before the deadline's teardown reserve, under the phase's budget of ${need}s"
     printf '%s\tskipped\t0\n' "$p" >>"$OUT/phases.tsv"
+    # A phase asked for and not run is not a pass, so the session reports it rather than "every phase run passed".
+    overall=1
     continue
   fi
   started=$(date +%s)

@@ -22,22 +22,26 @@ START = 1_800_000_000_000
 STEP = 150
 RESTART = START + 30_000
 GONE = START + 110_000
-PAIRS = 6
+PAIRS = 8
 LINGER = "--shutdown-linger=5s"
 
 
-def write_client(d, name, rate, fail_at=(), reused=True):
+def write_client(d, name, rate, fail_at=(), reused=True, latency_ms=None):
+    """Rows in the loadgen's own field names; reused is True, False, or a (from_ms, to_ms) range of send times."""
     rows = ts.drill_rows(START, STEP, rate)
     for r in rows:
-        r["reused"] = reused
+        r["conn_reused"] = reused if isinstance(reused, bool) else reused[0] <= r["sent_unix_ms"] <= reused[1]
     for t in fail_at:
         i = int((t - START) / (1000 / rate))
         rows[i].update({"outcome": "transport", "status": 0, "err_phase": "request"})
+        if latency_ms is not None:
+            rows[i]["latency_ms"] = latency_ms
     ts.write_run(d, name, rows, [rate], STEP, START)
 
 
-def write_unit(d, unit, arm, chat_fail=(), probe_fail=(), events=None, reused=True, linger=None, gate=True):
-    write_client(d, unit + ".chat", 4, chat_fail)
+def write_unit(d, unit, arm, chat_fail=(), probe_fail=(), events=None, reused=True, linger=None, gate=True,
+               chat_latency_ms=None):
+    write_client(d, unit + ".chat", 4, chat_fail, latency_ms=chat_latency_ms)
     write_client(d, unit + ".probe", 50, probe_fail, reused)
     ts.write_gate(d, unit, gate)
     if events is None:
@@ -77,16 +81,22 @@ class JudgeLinger(unittest.TestCase):
                 kw.update(over.get(unit, {}))
                 write_unit(self.d, unit, arm, **kw)
 
-    # The registered pass: no linger unit failed, and the control failed often enough for p <= 0.05.
+    # The registered pass: no linger unit failed, and only the control failed in 5 pairs, p 1/32.
     def test_a_quiet_linger_against_a_failing_control_passes(self):
-        self.build(control_failing=4)
+        self.build(control_failing=5)
         r = judge_linger.judge(self.d)
         self.assertEqual(r["verdict"], "PASS", r["reasons"])
-        self.assertAlmostEqual(r["fisher_one_sided_p"], 15 / 495)
+        self.assertAlmostEqual(r["sign_test_one_sided_p"], 1 / 32)
 
-    # 3 of 6 is p 0.09, so the control did not show the race often enough to tell the arms apart.
+    # 4 discordant pairs is p 1/16, which an unpaired Fisher test of 4 of 8 against 0 of 8 would have called 0.038.
+    def test_four_control_only_pairs_are_inconclusive(self):
+        self.build(control_failing=4)
+        r = judge_linger.judge(self.d)
+        self.assertEqual(r["verdict"], "INCONCLUSIVE")
+        self.assertAlmostEqual(r["sign_test_one_sided_p"], 1 / 16)
+
     def test_a_control_that_rarely_fails_is_inconclusive(self):
-        self.build(control_failing=3)
+        self.build(control_failing=2)
         r = judge_linger.judge(self.d)
         self.assertEqual(r["verdict"], "INCONCLUSIVE")
         self.assertIn("cannot tell the arms apart", " ".join(r["reasons"]))
@@ -98,7 +108,15 @@ class JudgeLinger(unittest.TestCase):
         self.assertEqual(r["verdict"], "FAIL", r["reasons"])
         self.assertEqual(r["failed_units"]["tobe"], 1)
 
-    # A failure before the restart is the arm failing already, so the unit counts for neither arm.
+    # A stream sent before the restart and cut after it by the drain is a failure of the unit, not a void.
+    # Mutation that turns this red: place requests by their scheduled time rather than when they ended.
+    def test_a_stream_sent_before_the_restart_and_cut_after_it_fails_the_unit(self):
+        self.build(**{"p3-tobe": {"chat_fail": [START + 20_000], "chat_latency_ms": 60_000}})
+        r = judge_linger.judge(self.d)
+        self.assertEqual(r["verdict"], "FAIL", r["reasons"])
+        self.assertEqual(r["units"]["p3-tobe"]["failed_chat"], 1)
+
+    # A failure that ended before the restart is the arm failing already, so the unit counts for neither arm.
     def test_a_failure_before_the_restart_voids_the_unit(self):
         self.build(**{"p2-tobe0": {"probe_fail": [START + 10_000]}})
         r = judge_linger.judge(self.d)
@@ -111,6 +129,11 @@ class JudgeLinger(unittest.TestCase):
         r = judge_linger.judge(self.d)
         self.assertEqual(r["verdict"], "INCONCLUSIVE")
         self.assertIn("V4", r["units"]["p1-tobe0"]["void"])
+
+    # Reuse only after every old Pod was gone cannot meet the race either.
+    def test_reuse_only_after_the_old_pods_went_voids_the_unit(self):
+        self.build(**{"p2-tobe": {"reused": (GONE + 1, START + STEP * 1000)}})
+        self.assertIn("V7", judge_linger.judge(self.d)["units"]["p2-tobe"]["void"])
 
     # Without a reused connection the probe cannot meet the race, so a quiet unit proves nothing.
     def test_a_probe_that_never_reused_a_connection_voids_the_unit(self):
@@ -145,20 +168,35 @@ class JudgeLinger(unittest.TestCase):
         self.build(**{"p1-tobe": {"gate": False}})
         self.assertIn("V1", judge_linger.judge(self.d)["units"]["p1-tobe"]["void"])
 
-    # The engine failing streams with no rollout means a failure under a rollout cannot be charged to the gateway.
-    def test_a_failing_baseline_is_inconclusive(self):
-        self.build()
+    # The engine failing streams with no rollout means a failure under a rollout cannot be charged to the gateway,
+    # so the baseline is judged before a linger unit's failure.
+    def test_a_failing_baseline_is_inconclusive_even_when_a_linger_unit_failed(self):
+        self.build(**{"p1-tobe": {"chat_fail": [RESTART + 40_000]}})
         write_client(self.d, "baseline.chat", 4, [START + 60_000])
         r = judge_linger.judge(self.d)
         self.assertEqual(r["verdict"], "INCONCLUSIVE")
         self.assertTrue(r["units"]["baseline"]["failed"])
 
     # The test's arithmetic, checked against values worked by hand.
-    def test_fisher_one_sided(self):
-        self.assertAlmostEqual(judge_linger.fisher_one_sided(4, 6, 0, 6), 15 / 495)
-        self.assertAlmostEqual(judge_linger.fisher_one_sided(3, 6, 0, 6), 20 / 220)
-        self.assertAlmostEqual(judge_linger.fisher_one_sided(0, 6, 0, 6), 1.0)
-        self.assertAlmostEqual(judge_linger.fisher_one_sided(6, 6, 0, 6), 1 / 924)
+    def test_sign_test_one_sided(self):
+        self.assertAlmostEqual(judge_linger.sign_test_one_sided(5, 0), 1 / 32)
+        self.assertAlmostEqual(judge_linger.sign_test_one_sided(4, 0), 1 / 16)
+        self.assertAlmostEqual(judge_linger.sign_test_one_sided(5, 1), 7 / 64)
+        self.assertAlmostEqual(judge_linger.sign_test_one_sided(0, 0), 1.0)
+
+
+class LoadgenContract(unittest.TestCase):
+    # The fixtures above are hand-made, so they cannot catch a field the judge reads under a name the loadgen never
+    # writes; a judge reading "reused" when the loadgen wrote "conn_reused" once voided every unit this way.
+    # Mutation that turns this red: read a row field under any name the loadgen's JSON tags do not carry.
+    def test_every_field_the_judge_reads_is_one_the_loadgen_writes(self):
+        import re
+        src = open(os.path.join(HERE, "..", "..", "experiments", "gateway-ha", "loadgen", "main.go")).read()
+        tags = set(re.findall(r'json:"([a-z_]+)', src))
+        judge_src = open(os.path.join(HERE, "judge_linger.py")).read()
+        read = set(re.findall(r'(?:r|meta|chat_meta|probe_meta)(?:\.get\(|\[)"([a-z_]+)"', judge_src))
+        self.assertTrue(read, "the pattern found no field reads in the judge")
+        self.assertEqual(read - tags, set())
 
 
 if __name__ == "__main__":

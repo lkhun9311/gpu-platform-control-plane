@@ -16,7 +16,8 @@ Per test, rediskill and redisfreeze for the rate limit and rediskillcap and redi
 The verdict:
   FAIL          any scored repetition broke R1, whatever its exposure, because a gate that failed open refuses less and
                 would otherwise hide as not exercised; or a conclusive repetition broke R3.
-  INCONCLUSIVE  any repetition was refused or not exercised, or fewer than REPS repetitions of a test were scored.
+  INCONCLUSIVE  any repetition was refused or not exercised, held an unresolved request in a fault window (neither
+                refused by the gate nor answered 200), or fewer than REPS repetitions of a test were scored.
   PASS          every repetition of all four tests was exposed, safe and available.
 """
 import json
