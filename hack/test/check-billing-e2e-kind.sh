@@ -251,7 +251,7 @@ scored not-caught-up 1 "which the run does not accept as provisional"
 scored not-caught-up-accepted 0 "verdict: PASS-PROVISIONAL"
 
 # --- the cell scorer, on cells built in test_score_cells.py, each defect turning a PASS into FAIL or NOT_EXERCISED.
-if python3 -I "$REPO/hack/billing-e2e-kind/test_score_cells.py" >"$TMP/cells.out" 2>&1; then
+if python3 -I -B "$REPO/hack/billing-e2e-kind/test_score_cells.py" >"$TMP/cells.out" 2>&1; then
   ok "score_cells.py: $(tail -3 "$TMP/cells.out" | grep -o 'Ran [0-9]* tests')"
 else
   bad "score_cells.py: $(tail -20 "$TMP/cells.out" | tr '\n' ';')"

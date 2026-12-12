@@ -62,7 +62,8 @@ class Cell:
                          "output_tokens": tok[1], "ended_at": "2026-12-12T10:01:00+00:00"})
         if line:
             self.lines.append({"entry_id": e, "model": MODEL, "outcome": outcome, "accuracy": accuracy,
-                               "input_tokens": tok[0], "output_tokens": tok[1]})
+                               "input_tokens": tok[0], "output_tokens": tok[1],
+                               "input_usd": D(tok[0]) * PIN / D(10**6), "output_usd": D(tok[1]) * POUT / D(10**6)})
         return e
 
     def save(self, root):
@@ -89,6 +90,8 @@ class Cell:
         dump(os.path.join(d, "fault.json"), self.fault)
         dump(os.path.join(d, "job.json"), self.job)
         dump(os.path.join(d, "batch.json"), self.batch)
+        dump(os.path.join(d, "prices.json"), [{"version": 1, "model": MODEL, "input_usd_per_mtok": PIN,
+                                               "output_usd_per_mtok": POUT}])
         return d
 
 
@@ -170,6 +173,17 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_a_running_engine_count_may_finalize_as_a_lower_bound(self):
         self.assertVerdict(cut(accuracy="engine_partial", final=True), "PASS")
+
+    def test_partial_lines_billed_as_nothing_fail(self):
+        c = cut(accuracy="engine_partial", final=True)
+        for l in c.lines:
+            l.update(input_tokens=0, output_tokens=0, input_usd=D(0), output_usd=D(0))
+        self.assertVerdict(c, "FAIL", "I5")
+
+    def test_a_line_priced_at_another_rate_fails(self):
+        c = dup()
+        c.lines[0]["output_usd"] += D("0.000000000001")
+        self.assertVerdict(c, "FAIL", "I5")
 
     def test_two_requests_with_one_id_are_two_charges(self):
         self.assertVerdict(dup(), "PASS")

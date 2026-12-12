@@ -13,6 +13,8 @@ Invariants checked in every cell, any violation is FAIL:
      estimated row, or an unknown one of an outcome other than refused or failed), the rule billing's
      needsEngineCount states.
   I4 a gap the control API recorded over the window means the invoice must not be final.
+  I5 every line is its control API row priced: the same tokens, and exactly those tokens at the price version's
+     per-million price, so a line that bills a partial or cut request for less than its row says is caught.
 
 Registered expectations per cell:
   baseline, after-gap  score.py PASS: RECONCILED, final, one line per client request, money from the client's tokens.
@@ -158,10 +160,34 @@ def common(d, settings, at, reasons, checks):
     over = [g for g in gaps if overlaps(g, w_from, w_to)]
     if over and final:
         reasons.append("I4: the invoice is final although %d recorded gaps overlap its window" % len(over))
+    # I5
+    row_of = {r["entry_id"]: r for r in ctl}
+    price = {p["model"]: p for p in (load(d, "prices.json", []) or []) if p.get("version") == settings["price_version"]}
+    mispriced = []
+    for l in lines:
+        r = row_of.get(l["entry_id"])
+        p = price.get(l.get("model"))
+        if r is None:
+            continue
+        if p is None:
+            mispriced.append("%s: no price for %s" % (l["entry_id"], l.get("model")))
+            continue
+        tin, tout = (0, 0) if l.get("outcome") == "refused" else (r.get("input_tokens"), r.get("output_tokens"))
+        want_in = score.D(tin) * score.D(str(p["input_usd_per_mtok"])) / score.D(10**6)
+        want_out = score.D(tout) * score.D(str(p["output_usd_per_mtok"])) / score.D(10**6)
+        if (l.get("input_tokens"), l.get("output_tokens")) != (tin, tout) or l.get("input_usd") is None \
+                or l.get("output_usd") is None or score.D(str(l["input_usd"])) != want_in \
+                or score.D(str(l["output_usd"])) != want_out:
+            mispriced.append("%s: billed %s/%s tokens for %s/%s USD, the row says %s/%s"
+                             % (l["entry_id"], l.get("input_tokens"), l.get("output_tokens"), l.get("input_usd"),
+                                l.get("output_usd"), tin, tout))
+    if mispriced:
+        reasons.append("I5: %d lines are not their control API rows priced: %s" % (len(mispriced), "; ".join(mispriced[:3])))
     checks["invariants"] = {"final": final, "status": inv.get("status"), "lines": len(lines),
                             "served_attempts": sum(served_per_rid.values()),
                             "served_attempts_without_a_line": sum(uncovered.values()),
-                            "uncounted_lines": len(uncounted), "gaps_over_window": [g.get("gap_key") for g in over]}
+                            "uncounted_lines": len(uncounted), "mispriced_lines": len(mispriced),
+                            "gaps_over_window": [g.get("gap_key") for g in over]}
     return {"inv": inv, "lines": lines, "ctl": ctl, "final": final, "uncovered": uncovered, "uncounted": uncounted,
             "over": over, "rid_of": rid_of}
 
