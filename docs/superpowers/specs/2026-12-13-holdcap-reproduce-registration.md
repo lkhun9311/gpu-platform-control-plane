@@ -79,7 +79,7 @@ Unit prices as in the [capacity registration](2026-12-12-holdcap-capacity-regist
 |---|---:|---:|---:|---:|
 | Expected, alone: 6 cells of about 645 s plus 0.3 h, 1.38 h of card; 1.86 h of cluster as on 2026-12-09 | $0.89 | $0.68 | $3.32 | about $4.9 |
 | Worst case, every wait at its limit: 12,000 s of card at $0.68; 300 min of cluster | $2.27 | $1.82 | $3.32 | $7.41 |
-| Inside a combined session that already pays for the cluster and the image: 6 cells, 1.08 h of card, 6 model downloads | $0.70 | 0 | $2.19 | about $2.9 |
+| Inside a combined session that already pays for the cluster and the image: 6 cells, 1.08 h of card, 6 model downloads | $0.70 | 0 | $2.35 | about $3.1 |
 
 These are estimates from list prices and earlier sessions, not a bill.
 
