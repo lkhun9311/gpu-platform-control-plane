@@ -113,17 +113,18 @@ func (s *Store) beginRun(ctx context.Context, floor, now time.Time) error {
 	return nil
 }
 
-// lossEnd is where a loss that starts at from ends, given the latest time a record it covers may have ended: that
-// time, or one microsecond after from when it is not later than that.
-// The control API keeps microseconds and refuses a span that ends before it starts, and a span shorter than one
-// microsecond would arrive empty, so it would cover nothing, or its refusal would hold the source's mark for good.
+// lossEnd is where a loss that starts at from ends, given the latest time a record it covers may have ended.
+// The control API keeps microseconds, rounding to the nearest, so a time it stores is at most one microsecond past
+// that time truncated to the microsecond.
+// Two microseconds past the later of from and upTo, truncated, is therefore strictly after every stored time the span
+// must cover, its own start included, so the span never arrives empty or ending on the record it is for.
 // A dead process's clock may have run ahead of this one's, and records it lost beyond the bound are then outside the
 // span; the span cannot say more than this process knows.
 func lossEnd(from, upTo time.Time) time.Time {
-	if least := from.Add(time.Microsecond); upTo.Before(least) {
-		return least
+	if upTo.Before(from) {
+		upTo = from
 	}
-	return upTo
+	return upTo.Truncate(time.Microsecond).Add(2 * time.Microsecond)
 }
 
 func (s *Store) recordLoss(ctx context.Context, from, upTo time.Time, records int64, reason string) error {
@@ -190,8 +191,8 @@ func (r *Recorder) RecordLosses(ctx context.Context, s *Store) error {
 	}
 	// A record stamped before the clock stepped back ended after the clock's reading now, and the span must cover it.
 	upTo := r.clock().Round(0)
-	if !latest.Before(upTo) {
-		upTo = latest.Add(time.Microsecond)
+	if latest.After(upTo) {
+		upTo = latest
 	}
 	if err := s.recordLoss(ctx, from, upTo, n, lossCounted); err != nil {
 		return err

@@ -7,7 +7,7 @@
       "id": 1,
       "reason": "records counted lost by the process (a full queue, a failed batch, or requests cut by the exit deadline)",
       "records": 3,
-      "to": "2026-12-02T10:15:30Z"
+      "to": "2026-12-02T10:15:30.000002Z"
     }
   ],
   "maxSeq": 2,

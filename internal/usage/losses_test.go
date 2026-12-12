@@ -396,3 +396,37 @@ func TestTheLatestEndIsKeptWithoutAMonotonicReading(t *testing.T) {
 		t.Fatalf("the latest end %v is zero or carries a monotonic reading", latest)
 	}
 }
+
+// The control API keeps a loss's bounds and a row's end time to the microsecond, rounding to the nearest, so a loss
+// that ends within the same microsecond as a record it covers would end, once stored, where that record ends, and a
+// window starting there would hold the record and not overlap the loss.
+// Mutation that turns this red: end the loss at the later of the clock and the latest end, unrounded.
+func TestALossStillCoversItsRecordAtMicrosecondPrecision(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	r, _ := testRecorder(func(b []Record) ([]bool, error) { return nil, errors.New("disk full") })
+	t.Cleanup(r.Close)
+	base := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	var clock atomic.Int64
+	clock.Store(base.Add(600 * time.Nanosecond).UnixNano())
+	r.acct.Lock()
+	r.reported = base
+	r.now = func() time.Time { return time.Unix(0, clock.Load()).UTC() }
+	r.acct.Unlock()
+	rec := recN(0)
+	rec.EndedAt = time.Time{}
+	r.Submit(rec)
+	waitFor(t, "the failed batch to be counted lost", func() bool { return r.Lost() > 0 })
+	clock.Store(base.Add(900 * time.Nanosecond).UnixNano())
+	if err := r.RecordLosses(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := losses(ctx, s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := base.Add(600 * time.Nanosecond).Round(time.Microsecond)
+	if len(ls) != 1 || !parseRFC(t, ls[0].To).Round(time.Microsecond).After(stored) {
+		t.Fatalf("a record stored as ending at %v was lost, and the loss rows are %+v", stored, ls)
+	}
+}
