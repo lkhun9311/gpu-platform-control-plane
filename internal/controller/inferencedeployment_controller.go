@@ -116,6 +116,13 @@ func (r *InferenceDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	// A foreground delete, which is how Argo CD prunes, keeps this object until the garbage collector has removed what
+	// it owns.
+	// Rendering the Deployment or Service again here would restore each one the collector removes, and the object
+	// would never go.
+	if !infd.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
 
 	// The Service is read before anything else that can refuse, because the gateway routes by this name and drops
 	// only a deployment reporting ServiceConflict.
