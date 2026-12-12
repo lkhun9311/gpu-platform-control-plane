@@ -848,9 +848,8 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
     die "could not read the nightly destroy workflow's state ($destroy_state)"
   # The retarget registration requires the workflow disabled whatever the hour, because a run scheduled after the one
   # look below at the queue would not be seen (codex gpt-6-astra attack of the retarget registration).
-  # Which stages register it is restart_registered_stage's one list, so a new stage cannot be added to one guard alone.
-  if [[ "$TRAIN" == restart ]] && restart_registered_stage && [[ "$destroy_state" != disabled_manually ]]; then
-    die "RESTART_STAGE=${RESTART_STAGE} registers the nightly destroy disabled for the session, and its state is '$destroy_state'; gh workflow disable destroy.yml first"
+  if [[ "$TRAIN" == restart ]]; then
+    why="$(restart_destroy_refusal "$destroy_state")" || die "$why"
   fi
   if [[ "$destroy_state" == disabled_manually ]]; then
     log "the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced"

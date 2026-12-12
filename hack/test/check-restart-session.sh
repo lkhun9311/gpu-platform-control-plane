@@ -377,6 +377,13 @@ else
   bad "rkd past an enclosing deadline: $out; calls: $(cat "$work/rkd-expired.calls" 2>&1 | head -2)"
 fi
 
+# The stages that register the nightly destroy disabled refuse it in any other state; the others only record it.
+out="$(lib destroy 'for st in retarget corelimit realtrain full smoke; do RESTART_STAGE=$st; restart_destroy_refusal active >/dev/null; echo -n "$st=$? "; restart_destroy_refusal disabled_manually >/dev/null; echo -n "$?|"; done')"
+if [[ "$out" == "retarget=1 0|corelimit=1 0|realtrain=1 0|full=0 0|smoke=0 0|" ]]; then
+  ok "retarget, corelimit and realtrain refuse an active nightly destroy, full and smoke do not"
+else
+  bad "the destroy guard per stage: $out"
+fi
 # The retarget stage runs only on the operator it registers, and a promotion after the registration refuses the launch.
 # corelimit and realtrain adopt it; the nightly destroy guard reads the same restart_registered_stage, so this list is both.
 pin_rev=44bd5e74aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

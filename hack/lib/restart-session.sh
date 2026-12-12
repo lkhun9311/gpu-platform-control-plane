@@ -681,6 +681,18 @@ restart_launch_refusal() {
   echo "the core-limit arms are the stage's own and $1 is new"
 }
 
+# restart_destroy_refusal <state>: why the session cannot start, when its stage registers the nightly destroy workflow
+# disabled for the session and the workflow's state is not disabled_manually.
+# Which stages register it is restart_registered_stage's one list, the operator pin's too, so a new stage cannot be added
+# to one guard alone (the bare review of the realtrain stage found it added to neither).
+restart_destroy_refusal() {
+  if restart_registered_stage && [[ "$1" != disabled_manually ]]; then
+    echo "RESTART_STAGE=${RESTART_STAGE} registers the nightly destroy disabled for the session, and its state is '$1'; gh workflow disable destroy.yml first"
+    return 1
+  fi
+  echo "the nightly destroy workflow is $1, which RESTART_STAGE=${RESTART_STAGE:-} allows"
+}
+
 # restart_operator_pin <rev> <digest>: a stage that registers one operator runs only on it.
 # The gate below accepts any revision descended from the commits it needs, so a promotion between the registration and
 # the launch would otherwise run a different operator unseen (codex gpt-6-astra attack of the retarget registration).
