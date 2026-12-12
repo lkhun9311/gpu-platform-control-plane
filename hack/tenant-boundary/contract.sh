@@ -245,7 +245,18 @@ spec:
   containers:
     - name: c
       image: $PROBE_REF
-      command: ["sh", "-c", "for i in \$(seq 90); do b=no; p=no; wget -T 1 -q -O /dev/null --header 'Content-Type: application/json' --post-data '$body' http://$newip:8090/v1/chat/completions 2>/dev/null && b=ok; wget -T 1 -q -O /dev/null http://$peer_ip:8000/ 2>/dev/null && p=ok; echo \"T \$(date +%s) b=\$b peer=\$p\"; sleep 0.5; done; exec sleep 86400"]
+      # A literal block, because the JSON body's double quotes would end a quoted YAML scalar.
+      command: ["sh", "-c"]
+      args:
+        - |
+          for i in \$(seq 90); do
+            b=no; p=no
+            wget -T 1 -q -O /dev/null --header 'Content-Type: application/json' --post-data '$body' http://$newip:8090/v1/chat/completions 2>/dev/null && b=ok
+            wget -T 1 -q -O /dev/null http://$peer_ip:8000/ 2>/dev/null && p=ok
+            echo "T \$(date +%s) b=\$b peer=\$p"
+            sleep 0.5
+          done
+          exec sleep 86400
 EOF
   k -n train-a wait --for=condition=Ready pod/racer --timeout=300s >>"$LOG" 2>&1 || die "racer"
   wait "$probe_pid" || true
@@ -424,9 +435,10 @@ print(yaml.safe_dump(d))
 PY
       ;;
     stub)
+      # stub-serve listens on 8090 whatever spec.port says, so the spec names the port it really serves.
       printf '%s\n' 'apiVersion: platform.lkhun9311.github.io/v1' 'kind: InferenceDeployment' \
         'metadata: {name: real-b, namespace: serve-a}' \
-        "spec: {model: {name: real-model, storageUri: \"stub://profile?tokens=5&ttft-ms=5&itl-ms=2\"}, image: $ENGINE_IMG, gpuCount: 0, replicas: 1, port: 8000}"
+        "spec: {model: {name: real-model, storageUri: \"stub://profile?tokens=5&ttft-ms=5&itl-ms=2\"}, image: $ENGINE_IMG, gpuCount: 0, replicas: 1, port: 8090}"
       ;;
   esac
 }
