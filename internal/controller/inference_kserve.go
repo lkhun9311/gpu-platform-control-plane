@@ -258,7 +258,9 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 	_ = unstructured.SetNestedMap(u.Object, pred, "spec", "predictor")
 }
 
-// mergeGPUResources keeps every resource the stored container has except the GPU, which comes from the rendering.
+// mergeGPUResources takes every resource the rendering sets, the GPU and the engine's memory among them.
+// It keeps a stored resource only where the rendering names none, so what KServe's webhook defaulted is not written back
+// on every reconcile, and a webhook default never stands in for a resource the rendering chose.
 func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements) map[string]any {
 	stored := map[string]any{}
 	if cs, ok := pred["containers"].([]any); ok && len(cs) > 0 {
@@ -274,6 +276,7 @@ func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements) ma
 		if s, ok := stored[side].(map[string]any); ok {
 			maps.Copy(m, s)
 		}
+		// The GPU is always the rendering's, even when a rendering sets none, so a stored GPU never survives it.
 		delete(m, string(nvidiaGPUResource))
 		var list corev1.ResourceList
 		if side == "requests" {
@@ -281,8 +284,8 @@ func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements) ma
 		} else {
 			list = want.Limits
 		}
-		if q, ok := list[nvidiaGPUResource]; ok {
-			m[string(nvidiaGPUResource)] = q.String()
+		for name, q := range list {
+			m[string(name)] = q.String()
 		}
 		if len(m) > 0 {
 			out[side] = m

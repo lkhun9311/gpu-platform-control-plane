@@ -630,3 +630,30 @@ func TestEveryRenderedEngineCarriesItsOwnMemory(t *testing.T) {
 		}
 	}
 }
+
+// A KServe predictor keeps what KServe's webhook defaulted, but never in place of a resource the rendering sets.
+// Mutation that turns this red: copy only the GPU from the rendering in mergeGPUResources.
+func TestKServeResourcesTakeTheRenderedMemoryOverAStoredDefault(t *testing.T) {
+	pred := map[string]any{"containers": []any{map[string]any{"resources": map[string]any{
+		"requests": map[string]any{"cpu": "1", "memory": "2Gi"},
+		"limits":   map[string]any{"cpu": "1", "memory": "2Gi"},
+	}}}}
+	want := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1"), corev1.ResourceMemory: engineMemoryRequest},
+		Limits:   corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1"), corev1.ResourceMemory: engineMemoryLimit},
+	}
+	got := mergeGPUResources(pred, want)
+	for side, mem := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
+		m, _ := got[side].(map[string]any)
+		if m["memory"] != mem {
+			t.Errorf("%s memory is %v, not the rendered %s", side, m["memory"], mem)
+		}
+		if m[string(nvidiaGPUResource)] != "1" {
+			t.Errorf("%s GPU is %v, not the rendered 1", side, m[string(nvidiaGPUResource)])
+		}
+		// The rendering names no cpu, so KServe's default stays and a second reconcile writes nothing.
+		if m["cpu"] != "1" {
+			t.Errorf("%s cpu is %v, not KServe's stored default 1", side, m["cpu"])
+		}
+	}
+}
