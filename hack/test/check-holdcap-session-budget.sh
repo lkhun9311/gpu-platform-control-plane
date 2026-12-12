@@ -151,6 +151,41 @@ else
   bad "a hold-cap run refused MAX_SPOT_PRICE=0.95: $(grep -m1 FATAL <<<"$out")"
 fi
 
+# The capacity study runs 21 cells of 1,200 s, which with the same waits need exactly 560 minutes, and its registration
+# computed the $20 ceiling for that TTL and the saved study's Spot ceiling and card.
+capacity=holdcap-capacity-2026-12-12
+out="$(session 560 $capacity)"
+if passed "$out"; then
+  ok "the capacity study passes its gates at 560 minutes with the default ceiling, and stops at the stub"
+else
+  bad "the capacity study was refused at 560 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 550 $capacity)"
+if grep -q "needs TTL_MINUTES of at least 560" <<<"$out"; then
+  ok "the capacity study refuses 550 minutes"
+else
+  bad "the capacity study did not ask for 560 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(session 570 $capacity)"
+if grep -q "computed its cost ceiling for TTL_MINUTES of at most 560" <<<"$out"; then
+  ok "the capacity study refuses a TTL its cost ceiling was not computed for"
+else
+  bad "the capacity study accepted 570 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=MAX_SPOT_PRICE=0.80 session 560 $capacity)"
+if grep -q "registers a Spot ceiling of \$0.68" <<<"$out"; then
+  ok "the capacity study refuses a Spot ceiling above its registered one"
+else
+  bad "the capacity study accepted MAX_SPOT_PRICE=0.80: $(grep -m1 FATAL <<<"$out")"
+fi
+# Its 560 minutes and the 40-minute destroy need a credential of 600 minutes, so one of 590 is refused.
+out="$(STUB_CRED_MINUTES=590 session 560 $capacity)"
+if grep -q "FATAL: STUDY=holdcap: the credential expires in" <<<"$out"; then
+  ok "the capacity study refuses a credential that expires before its destroy"
+else
+  bad "a 590-minute credential was accepted for the capacity study: $(grep -m1 FATAL <<<"$out")"
+fi
+
 # The watchdog destroys the cluster with this machine's credential, so the study refuses one that expires first.
 out="$(STUB_CRED_MINUTES=300 session 590 holdcap-product-repeat-2026-12-06)"
 if grep -q "FATAL: STUDY=holdcap: the credential expires in" <<<"$out"; then
@@ -163,6 +198,38 @@ if ! grep -q "FATAL: STUDY=holdcap" <<<"$out"; then
   ok "a credential outliving the session and the destroy is accepted"
 else
   bad "a 700-minute credential was refused for a 590-minute session: $(grep -m1 FATAL <<<"$out")"
+fi
+
+# INTEGRATION=yes adds its 5,400 s default to the card and to the TTL, so the capacity study then needs exactly 650.
+out="$(EXTRA_ENV=INTEGRATION=yes session 650 $capacity)"
+if passed "$out"; then
+  ok "the capacity study with the integration phases passes its gates at 650 minutes, and stops at the stub"
+else
+  bad "the capacity study with the integration phases was refused at 650 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=yes session 640 $capacity)"
+if grep -q "needs TTL_MINUTES of at least 650" <<<"$out"; then
+  ok "the integration phases refuse a TTL without their budget"
+else
+  bad "the integration phases did not ask for 650 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=yes session 660 $capacity)"
+if grep -q "computed its cost ceiling for TTL_MINUTES of at most 650" <<<"$out"; then
+  ok "the integration phases raise the ceiling by their budget and no further"
+else
+  bad "the integration phases accepted 660 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=yes session 590 holdcap-product-repeat-2026-12-06)"
+if grep -q "INTEGRATION=yes is planned only after STUDY_ID=$capacity" <<<"$out"; then
+  ok "the integration phases refuse a study they were not planned after"
+else
+  bad "the integration phases accepted another study: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=maybe session 560 $capacity)"
+if grep -q "INTEGRATION must be yes or no" <<<"$out"; then
+  ok "an INTEGRATION value other than yes or no is refused"
+else
+  bad "INTEGRATION=maybe was accepted: $(grep -m1 FATAL <<<"$out")"
 fi
 
 if ((fails)); then

@@ -43,7 +43,14 @@
 #                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions;
 #                     STUDY_ID=gpu-hours-saved-2026-12-12 runs the GPU-hours-saved study's nine cells on the same card
 #                     (docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md), only on g5.xlarge, with
-#                     MAX_SPOT_PRICE at most its registered 0.68 (the default for it) and TTL_MINUTES of exactly 320
+#                     MAX_SPOT_PRICE at most its registered 0.68 (the default for it) and TTL_MINUTES of exactly 320;
+#                     STUDY_ID=holdcap-capacity-2026-12-12 runs the capacity study's 21 cells on the same terms with
+#                     TTL_MINUTES of exactly 560 (docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md);
+#                     with INTEGRATION=yes it then keeps the card for hack/eks-integration/run.sh's phases (OTel and
+#                     billing against the study's own vLLM, then gateway HA), whose INTEGRATION_BUDGET seconds (default
+#                     5400) are added to the card's deadline and to that TTL, 650 minutes at the default; the study's
+#                     cells keep their own deadline, which ends that budget before the card's, and the phases' images
+#                     are built and pushed before the card is bought
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
@@ -251,6 +258,17 @@ MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
 # Set by every mode that checks its credential's expiry, so the account check below pins that credential into the
 # environment (restart_credential_pin) and terraform runs on the credential that was checked.
 CREDENTIAL_PIN=""
+INTEGRATION="${INTEGRATION:-no}"
+INTEGRATION_BUDGET="${INTEGRATION_BUDGET:-5400}"
+INTEGRATION_PHASES="${INTEGRATION_PHASES:-trace-bill ha}"
+case "$INTEGRATION" in
+  no) INTEGRATION_BUDGET=0 ;;
+  yes)
+    [[ "$INTEGRATION_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "INTEGRATION_BUDGET must be whole seconds, not '$INTEGRATION_BUDGET'"
+    [[ "$STUDY" == holdcap ]] || die "INTEGRATION=yes runs on the hold-cap study's card, so it needs STUDY=holdcap"
+    ;;
+  *) die "INTEGRATION must be yes or no, not '$INTEGRATION'" ;;
+esac
 case "$STUDY" in
   "") ;;
   # STUDY_ID picks the registered run; the repeat runs its six cells three times, so the deadline covers eighteen.
@@ -264,6 +282,13 @@ case "$STUDY" in
     # Three blocks of the study's arms: six cells for the hold-cap runs, nine for the GPU-hours-saved study.
     HOLDCAP_CELLS=$((3 * $(holdcap_arms "$HOLDCAP_STUDY_ID" | wc -w)))
     SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + HOLDCAP_CELLS * HOLDCAP_REPEATS * $(holdcap_cell_budget "$HOLDCAP_STUDY_ID") + WAIT_GPU_GONE + 300))
+    # The integration phases run on the study's card after its cells, so the card's deadline and the TTL carry their
+    # budget on top of the study's; only the capacity study was planned with them.
+    if [[ "$INTEGRATION" == yes ]]; then
+      [[ "$HOLDCAP_STUDY_ID" == "$CAPACITY_STUDY_ID" ]] ||
+        die "INTEGRATION=yes is planned only after STUDY_ID=$CAPACITY_STUDY_ID, not $HOLDCAP_STUDY_ID"
+      SERVE_BUDGET=$((SERVE_BUDGET + INTEGRATION_BUDGET))
+    fi
     # A registration that fixes its card's price and TTL computed its worst-case bill from them, so neither may be raised.
     # The type is fixed with them, since the price gate reads the type and a g5.2xlarge is priced differently.
     study_spot="$(holdcap_max_spot "$HOLDCAP_STUDY_ID")"
@@ -275,6 +300,9 @@ case "$STUDY" in
         die "STUDY_ID=$HOLDCAP_STUDY_ID registers g5.xlarge; SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE was not priced by it"
     fi
     study_ttl="$(holdcap_max_ttl "$HOLDCAP_STUDY_ID")"
+    # The phases' minutes are the owner's addition to the registered ceiling, not the registration's, so the record says
+    # the study's own bound and the integration's apart.
+    [[ -n "$study_ttl" ]] && study_ttl=$((study_ttl + (INTEGRATION_BUDGET + 59) / 60))
     if [[ -n "$study_ttl" ]] && ((TTL_MINUTES > study_ttl)); then
       die "STUDY_ID=$HOLDCAP_STUDY_ID computed its cost ceiling for TTL_MINUTES of at most $study_ttl; it is $TTL_MINUTES"
     fi
@@ -2045,6 +2073,55 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
   train_down
 fi
 
+# --- INTEGRATION=yes: hack/eks-integration/run.sh on the hold-cap study's card, after its cells -------------------
+#
+# The images are built and pushed before the card is bought, so no paid minute waits on Gradle; a failure there drops
+# the phases and leaves the study as it was.
+# The phases write only under $EXDIR/integration and act only on objects they label, apart from scaling the GitOps
+# engine to zero once the study has finished with it; the study's directory is never opened.
+INTEGRATION_READY=""
+INTEGRATION_DIR="$EXDIR/integration"
+# A failure here is logged, not counted, because a counted failure would stop the registered study from buying its card.
+integration_prepare() {
+  local registry
+  mkdir -p "$INTEGRATION_DIR"
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  # The password goes from the CLI to docker on a pipe and is written nowhere in the record.
+  aws ecr get-login-password --region "$REGION" 2>>"$INTEGRATION_DIR/login.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$INTEGRATION_DIR/login.log" 2>&1 ||
+    { log "integration: docker could not log in to the registry; the phases are dropped"; return 1; }
+  log "integration: building and pushing the phases' images"
+  if TARGET=eks IMAGE_PREFIX="$registry/gpu-platform-e2e" bash hack/eks-integration/images.sh "$INTEGRATION_DIR/images.env" \
+    >"$INTEGRATION_DIR/images.log" 2>&1; then
+    INTEGRATION_READY=1
+    ok "integration: images pushed for $(git rev-parse --short HEAD)"
+  else
+    log "integration: the images were not built or pushed ($(tail -1 "$INTEGRATION_DIR/images.log")); the phases are dropped"
+    return 1
+  fi
+}
+integration_run() {
+  local mode allow rc=0
+  # The VPC CNI in strict mode denies every Pod no policy selects, so the phases bring their own allow-all policies.
+  mode="$(kubectl --context "$CLUSTER" -n kube-system get daemonset aws-node \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="NETWORK_POLICY_ENFORCING_MODE")].value}' \
+    2>>"$INTEGRATION_DIR/clear.log")" || mode=unread
+  allow=yes
+  [[ "$mode" == standard ]] && allow=no
+  log "integration: phases until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin (VPC CNI mode '${mode:-unset}')"
+  # Only phases that passed the kind rehearsal are run on the paid card; gitops and canary are added once theirs pass.
+  env -u KEEP -u N -u C -u MAX_TOKENS -u HA_RATE -u GITOPS_DRILL \
+    PHASES="$INTEGRATION_PHASES" TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGES_ENV="$INTEGRATION_DIR/images.env" \
+    DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 NETPOL_ALLOW_ALL="$allow" \
+    timeout --signal=TERM --kill-after=120 "$INTEGRATION_BUDGET" bash hack/eks-integration/run.sh "$INTEGRATION_DIR/run" \
+    >"$INTEGRATION_DIR/console.log" 2>&1 || rc=$?
+  if ((rc == 0)); then
+    ok "integration: every phase run passed; $(tr '\n' ';' <"$INTEGRATION_DIR/run/phases.tsv" 2>/dev/null)"
+  else
+    bad "integration: run.sh exited $rc; $(tr '\n' ';' <"$INTEGRATION_DIR/run/phases.tsv" 2>/dev/null || echo 'no phases record')"
+  fi
+}
+
 if [[ "$SERVE" == yes ]]; then
   # From the deadline's arming on, an error or a signal ends the run through gpu_down; a handler that only
   # cleans up would return to the interrupted step and carry on.
@@ -2052,6 +2129,9 @@ if [[ "$SERVE" == yes ]]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
+  if ((failures == 0)) && [[ "$INTEGRATION" == yes ]]; then
+    integration_prepare || true
+  fi
   if ((failures > 0)); then
     # The GitOps baseline is the ground the serving claim stands on; a failure there buys no card.
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is served"
@@ -2068,13 +2148,18 @@ if [[ "$SERVE" == yes ]]; then
       # The cells must end before the card's own deadline, with ten minutes for the last one's export; the
       # whole-cluster teardown after gpu_down is covered by the watchdog's later deadline, not by this margin.
       if serve_step serve-ready; then
-        log "study: holdcap, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
-        if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
+        # The study's deadline is the card's less the phases' budget, which is the deadline it had without them, so
+        # INTEGRATION=yes neither lengthens nor shortens a cell; it stays so when the phases were dropped.
+        study_deadline=$((GPU_DEADLINE - INTEGRATION_BUDGET))
+        log "study: holdcap, until $(date -u -d "@$study_deadline" +%H:%M:%SZ) less a 10 min margin"
+        if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$study_deadline" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
           hack/eks-serve/holdcap-study/run.sh >>"$EXDIR/session.log" 2>&1; then
           ok "study: all $((HOLDCAP_CELLS * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
         else
           bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
         fi
+        # After the study has written and scored everything it keeps, and before the card goes.
+        if [[ -n "$INTEGRATION_READY" ]]; then integration_run; fi
       fi
     elif [[ "$STUDY" == release ]]; then
       log "study: release, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"

@@ -72,9 +72,15 @@ const (
 // schemaVersion is the schema this binary writes and reads; a file at any other version is refused.
 // Version 1 summed counted events into tokens and priced records at report time, so its rows cannot be read as
 // version 2's.
-const schemaVersion = 2
+// Version 3 adds the request's trace id, and a version 2 file is upgraded in place, because its rows are version 3
+// rows with no trace id and nothing in them is reinterpreted.
+const schemaVersion = 3
 
-// schema is version 2.
+// traceIDColumn is the column version 3 adds, written once so a fresh file and an upgraded one cannot differ.
+// The empty string is a request with no sampled trace, so a billed row never depends on whether tracing was on.
+const traceIDColumn = `trace_id TEXT NOT NULL DEFAULT '' CHECK (trace_id = '' OR (length(trace_id) = 32 AND trace_id NOT GLOB '*[^0-9a-f]*'))`
+
+// schema is version 3.
 //
 // entry_id is the primary key so that a write retried after an ambiguous commit leaves one row, not two.
 // The CHECK constraints encode what a record means, so a row that contradicts itself cannot be stored and later
@@ -102,6 +108,7 @@ var schema = []string{
 		price_source          TEXT NOT NULL,
 		started_at_unix_nanos INTEGER NOT NULL,
 		ended_at_unix_nanos   INTEGER NOT NULL,
+		` + traceIDColumn + `,
 		CHECK (length(entry_id) > 0),
 		CHECK (length(tenant) BETWEEN 1 AND 256),
 		CHECK (length(CAST(request_id AS BLOB)) <= 256),
@@ -150,6 +157,9 @@ type Record struct {
 	PriceSource string
 	StartedAt   time.Time
 	EndedAt     time.Time
+	// TraceID is the W3C trace id of the request's span, lower-case hex, or empty when the request had no trace.
+	// It is what lets a reader of the ledger, and of every copy made from it, find the request's trace.
+	TraceID string
 }
 
 // Store is an open usage ledger.
@@ -181,6 +191,10 @@ func Open(path string) (*Store, error) {
 	if err := s.ensureIdentity(); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if _, err := db.Exec(watermarkFloorSchema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("usage ledger %s watermark floor table: %w", path, err)
 	}
 	return s, nil
 }
@@ -220,10 +234,31 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&have); err != nil {
 		return fmt.Errorf("read usage ledger %s schema version: %w", s.path, err)
 	}
+	if have == 2 {
+		return s.upgradeToTraceID()
+	}
 	if have != schemaVersion {
 		return fmt.Errorf("usage ledger %s is at schema version %d and this binary understands %d", s.path, have, schemaVersion)
 	}
 	return nil
+}
+
+// upgradeToTraceID moves a version 2 file to version 3 in one transaction, so a crash leaves it at one version or the other.
+// A gateway rolled forward keeps its ledger, and with it the rows the control API has not read yet.
+func (s *Store) upgradeToTraceID() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin usage ledger %s upgrade: %w", s.path, err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE usage_records ADD COLUMN ` + traceIDColumn); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("usage ledger %s upgrade to version %d: %w", s.path, schemaVersion, err)
+	}
+	if _, err := tx.Exec(`INSERT INTO schema_migrations VALUES (?, ?)`, schemaVersion, time.Now().UnixNano()); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("record usage ledger %s upgrade: %w", s.path, err)
+	}
+	return tx.Commit()
 }
 
 // ErrCommitUnknown wraps a failed commit.
@@ -262,8 +297,8 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 	}
 	stmt, err := tx.Prepare(`INSERT INTO usage_records (entry_id, request_id, tenant, model, status, outcome, cut_short,
 		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
-		started_at_unix_nanos, ended_at_unix_nanos)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
+		started_at_unix_nanos, ended_at_unix_nanos, trace_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (entry_id) DO NOTHING`)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("prepare usage append: %w", err)
@@ -276,7 +311,7 @@ func (s *Store) Append(recs []Record) ([]bool, error) {
 		}
 		res, err := stmt.Exec(r.EntryID, r.RequestID, r.Tenant, r.Model, r.Status, r.Outcome, r.CutShort,
 			r.Accuracy, r.InputTokens, r.OutputTokens, r.ContentEvents, cost, r.PriceSource,
-			r.StartedAt.UnixNano(), r.EndedAt.UnixNano())
+			r.StartedAt.UnixNano(), r.EndedAt.UnixNano(), r.TraceID)
 		if err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()

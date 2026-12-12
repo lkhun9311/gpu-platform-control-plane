@@ -18,7 +18,8 @@
       "seq": 1,
       "startedAt": "2026-12-02T10:14:59Z",
       "status": 200,
-      "tenant": "t"
+      "tenant": "t",
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
     },
     {
       "accuracy": "estimated",
@@ -38,5 +39,6 @@
       "status": 200,
       "tenant": "t"
     }
-  ]
+  ],
+  "watermark": "2026-12-02T10:16:00Z"
 }

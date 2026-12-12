@@ -18,13 +18,13 @@ public class JdbcIngestMarks implements IngestMarks {
     }
 
     @Override
-    public void markCaughtUp(String source, OffsetDateTime asked) {
-        // GREATEST ignores a NULL, so a first mark is written, and a pass whose clock read an earlier time cannot move
-        // the mark back.
+    public void markCaughtUp(String source, OffsetDateTime watermark) {
+        // GREATEST ignores a NULL, so a first mark is written, and a pass that brought an earlier watermark, as after a
+        // gateway clock stepped back across a restart, cannot move the mark back.
         jdbc.sql("""
                 UPDATE ingest_cursors SET caught_up_at = GREATEST(caught_up_at, CAST(? AS timestamptz))
                 WHERE source = ?""")
-                .params(asked, source)
+                .params(watermark, source)
                 .update();
     }
 

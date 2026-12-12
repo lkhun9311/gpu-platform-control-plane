@@ -8,6 +8,9 @@
 # docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md.
 # The functions below that take a study ID answer, for the hold-cap study's runs, what the runner hard-coded before.
 SAVED_STUDY_ID=gpu-hours-saved-2026-12-12
+# The capacity study adds, per block, the shared card without admission and a second rung at 1.5 times the load,
+# registered in docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md.
+CAPACITY_STUDY_ID=holdcap-capacity-2026-12-12
 
 # holdcap_repeats prints how many repetitions of a block set a study registers, and fails for a study it does not know.
 # The repeat registers three (docs/superpowers/specs/2026-12-06-holdcap-repeat-run-plan.md); every earlier run one,
@@ -17,7 +20,7 @@ holdcap_repeats() {
     holdcap-product-repeat-2026-12-06) echo 3 ;;
     holdcap-product-transfer-2026-10-15 | holdcap-product-transfer-r2-2026-10-15 | holdcap-product-transfer-bound-off-2026-10-21) echo 1 ;;
     holdcap-product-split-2026-12-07-r1 | holdcap-product-split-2026-12-07-r2 | holdcap-product-split-2026-12-07-r3 | holdcap-product-split-2026-12-07-r4) echo 1 ;;
-    "$SAVED_STUDY_ID") echo 1 ;;
+    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID") echo 1 ;;
     *) return 1 ;;
   esac
 }
@@ -26,6 +29,7 @@ holdcap_repeats() {
 holdcap_arms() {
   case "$1" in
     "$SAVED_STUDY_ID") echo "Shared DedicatedPremium DedicatedContender" ;;
+    "$CAPACITY_STUDY_ID") echo "Shared SharedOff DedicatedPremium DedicatedContender Shared-x150 SharedOff-x150 DedicatedContender-x150" ;;
     *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap" ;;
   esac
 }
@@ -35,16 +39,18 @@ holdcap_arms() {
 holdcap_registered_order() {
   case "$1" in
     "$SAVED_STUDY_ID") echo "DedicatedContender DedicatedPremium Shared DedicatedContender DedicatedPremium Shared DedicatedPremium Shared DedicatedContender " ;;
+    "$CAPACITY_STUDY_ID") echo "DedicatedContender-x150 SharedOff DedicatedContender DedicatedPremium Shared-x150 SharedOff-x150 Shared SharedOff-x150 DedicatedContender-x150 Shared-x150 SharedOff DedicatedContender DedicatedPremium Shared Shared-x150 DedicatedPremium SharedOff DedicatedContender-x150 Shared DedicatedContender SharedOff-x150 " ;;
     *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap HoldCap Off HoldCap Off " ;;
   esac
 }
 
 # arm_mode prints the admission mode an arm's engine runs in.
 # The dedicated arms are Off because a tenant alone on its card has nobody to be admitted against.
+# SharedOff is the shared card with no admission between the tenants, the capacity study's control for HoldCap.
 arm_mode() {
   case "$1" in
-    Off | DedicatedPremium | DedicatedContender) echo Off ;;
-    HoldCap | Shared) echo HoldCap ;;
+    Off | DedicatedPremium | DedicatedContender | SharedOff | SharedOff-x150 | DedicatedContender-x150) echo Off ;;
+    HoldCap | Shared | Shared-x150) echo HoldCap ;;
     *) return 1 ;;
   esac
 }
@@ -52,10 +58,14 @@ arm_mode() {
 # arm_trace prints the trace an arm replays in block i (1 to 3).
 # A dedicated arm replays only its own tenant's rows of the block's trace, at their original offsets, which is what that
 # tenant would send to a card of its own; derive_traces.py makes them and checks them against saved/derived-traces.sha256.
+# An arm named -x150 replays its trace at 1.5 times the load, as scale_traces.py derives it against
+# capacity/scaled-traces.sha256.
 arm_trace() {
   case "$1" in
     DedicatedPremium) echo "trace-premium-$2.jsonl" ;;
     DedicatedContender) echo "trace-contender-$2.jsonl" ;;
+    DedicatedContender-x150) echo "trace-contender-$2-x150.jsonl" ;;
+    Shared-x150 | SharedOff-x150) echo "trace-off-$2-x150.jsonl" ;;
     *) echo "trace-off-$2.jsonl" ;;
   esac
 }
@@ -65,9 +75,11 @@ arm_trace() {
 # the owner's $10; the registration's cost section derives it.
 # Every cell of the 2026-12-09 session took 638 to 654 s with its engine Ready 158 to 174 s after the cell began, and
 # 1,200 s still leaves the engine about 400 s.
+# The capacity study keeps 1,200 s for its 1.5x cells too, whose replay is a third shorter, so one budget covers both rungs
+# and its own cost section prices every cell at it.
 holdcap_cell_budget() {
   case "$1" in
-    "$SAVED_STUDY_ID") echo 1200 ;;
+    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID") echo 1200 ;;
     *) echo 1500 ;;
   esac
 }
@@ -76,6 +88,7 @@ holdcap_cell_budget() {
 holdcap_scorer() {
   case "$1" in
     "$SAVED_STUDY_ID") echo score_saved.py ;;
+    "$CAPACITY_STUDY_ID") echo score_capacity.py ;;
     *) echo score.py ;;
   esac
 }
@@ -83,7 +96,7 @@ holdcap_scorer() {
 # holdcap_max_spot prints the most an hour of the card may cost for a study whose registration fixes it, or nothing.
 holdcap_max_spot() {
   case "$1" in
-    "$SAVED_STUDY_ID") echo 0.68 ;;
+    "$SAVED_STUDY_ID" | "$CAPACITY_STUDY_ID") echo 0.68 ;;
   esac
 }
 
@@ -91,6 +104,8 @@ holdcap_max_spot() {
 holdcap_max_ttl() {
   case "$1" in
     "$SAVED_STUDY_ID") echo 320 ;;
+    # 21 cells of 1,200 s with the same waits need 560 minutes, and the capacity registration's $20 ceiling is for that.
+    "$CAPACITY_STUDY_ID") echo 560 ;;
   esac
 }
 

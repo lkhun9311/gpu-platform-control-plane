@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
@@ -202,6 +203,14 @@ func (u *usageTrace) identify(rid string) {
 	}
 }
 
+// traceOf keeps the request span's trace id on the record when the span is sampled.
+// An unsampled trace is never exported, so recording its id would give the ledger a link nothing can follow.
+func (u *usageTrace) traceOf(sc trace.SpanContext) {
+	if u != nil && sc.HasTraceID() && sc.IsSampled() {
+		u.rec.TraceID = sc.TraceID().String()
+	}
+}
+
 func (u *usageTrace) tenant(t string) {
 	if u != nil {
 		u.rec.Tenant = t
@@ -304,8 +313,8 @@ func (u *usageTrace) finish() {
 	if counted || u.rec.Tenant == "" {
 		return
 	}
+	// EndedAt is left for the recorder to stamp as it registers the record, so its watermark never passes it.
 	r := u.rec
-	r.EndedAt = time.Now()
 	r.Status = u.status.code
 	if u.final != 0 {
 		r.Status = u.final
