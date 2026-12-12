@@ -33,8 +33,9 @@ for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
 # The session runs from a copy holding only what it sources, because it puts the checkout's bin/ ahead of PATH and a
 # tool there would answer in a stub's place.
 repo="$work/repo"
-mkdir -p "$repo/hack/lib" "$repo/hack/eks-serve/holdcap-study"
+mkdir -p "$repo/hack/lib" "$repo/hack/eks-integration" "$repo/hack/eks-serve/holdcap-study"
 cp hack/eks-gitops-session.sh "$repo/hack/"
+cp hack/eks-integration/budgets.sh "$repo/hack/eks-integration/"
 cp hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
   hack/lib/train-session.sh hack/lib/gpu-ttl.sh "$repo/hack/lib/"
 cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
@@ -45,6 +46,7 @@ cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
 session() {
   # shellcheck disable=SC2086 # EXTRA_ENV is a list of NAME=value words a test adds.
   env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" STUB_CRED_MINUTES="${STUB_CRED_MINUTES:-900}" SESSION_CONFIRM=yes ${EXTRA_ENV:-} \
+    INTEGRATION_PHASES="${INTEGRATION_PHASES:-trace-bill ha}" \
     AWS_PROFILE=stub EGRESS_CIDR=192.0.2.1/32 STUDY=holdcap TTL_MINUTES="$1" STUDY_ID="$2" EXDIR="$work/ex-$1-$2" \
     timeout 60 bash "$repo/hack/eks-gitops-session.sh" 2>&1
 }
@@ -224,6 +226,18 @@ if grep -q "INTEGRATION=yes is planned only after STUDY_ID=$capacity" <<<"$out";
   ok "the integration phases refuse a study they were not planned after"
 else
   bad "the integration phases accepted another study: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(INTEGRATION_PHASES='trace-bill ha linger redis' EXTRA_ENV='INTEGRATION=yes INTEGRATION_BUDGET=11300' session 650 $capacity)"
+if grep -q "INTEGRATION_BUDGET=11300 is less than 11400: phase budgets total 11100 and RELEASE_BUDGET_S=300" <<<"$out"; then
+  ok "the integration budget reserves the study release before admitting the phases"
+else
+  bad "an integration budget without the release reserve was accepted: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(INTEGRATION_PHASES='trace-bill ha linger redis' EXTRA_ENV='INTEGRATION=yes INTEGRATION_BUDGET=11400' session 750 $capacity)"
+if ! grep -q "INTEGRATION_BUDGET=11400 is less than" <<<"$out"; then
+  ok "the phase budgets plus the study release reserve are accepted exactly"
+else
+  bad "the exact integration and release budget was refused: $(grep -m1 FATAL <<<"$out")"
 fi
 out="$(EXTRA_ENV=INTEGRATION=maybe session 560 $capacity)"
 if grep -q "INTEGRATION must be yes or no" <<<"$out"; then

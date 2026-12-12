@@ -265,6 +265,19 @@ case "$INTEGRATION" in
   no) INTEGRATION_BUDGET=0 ;;
   yes)
     [[ "$INTEGRATION_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "INTEGRATION_BUDGET must be whole seconds, not '$INTEGRATION_BUDGET'"
+    RELEASE_BUDGET_S="${RELEASE_BUDGET_S:-300}"
+    [[ "$RELEASE_BUDGET_S" =~ ^[1-9][0-9]*$ ]] || die "RELEASE_BUDGET_S must be whole seconds, not '$RELEASE_BUDGET_S'"
+    # shellcheck source=hack/eks-integration/budgets.sh
+    . hack/eks-integration/budgets.sh || die "could not source hack/eks-integration/budgets.sh"
+    integration_phase_budget=0
+    for integration_phase in $INTEGRATION_PHASES; do
+      phase_budget="$(budget_of "$integration_phase")"
+      [[ -n "$phase_budget" ]] || die "INTEGRATION_PHASES entry '$integration_phase' has no budget"
+      integration_phase_budget=$((integration_phase_budget + phase_budget))
+    done
+    integration_required_budget=$((integration_phase_budget + RELEASE_BUDGET_S))
+    ((INTEGRATION_BUDGET >= integration_required_budget)) ||
+      die "INTEGRATION_BUDGET=$INTEGRATION_BUDGET is less than $integration_required_budget: phase budgets total $integration_phase_budget and RELEASE_BUDGET_S=$RELEASE_BUDGET_S"
     [[ "$STUDY" == holdcap ]] || die "INTEGRATION=yes runs on the hold-cap study's card, so it needs STUDY=holdcap"
     ;;
   *) die "INTEGRATION must be yes or no, not '$INTEGRATION'" ;;
@@ -2164,6 +2177,7 @@ if [[ "$SERVE" == yes ]]; then
         # The study's collector goes first, whichever way the study ended, so the phases' Pods are placed on CPU nodes
         # it no longer holds; a collector that will not go leaves the phases unrun rather than run short of CPU.
         if [[ -n "$INTEGRATION_READY" ]]; then
+          export RELEASE_BUDGET_S
           if why="$(release_study "$CLUSTER" holdcap-study "$INTEGRATION_DIR/study-release")"; then
             ok "integration: $why"
             integration_run

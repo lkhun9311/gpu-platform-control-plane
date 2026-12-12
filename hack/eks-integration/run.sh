@@ -1202,7 +1202,10 @@ fresh_redis() {
   for key in key-load key-rl; do
     cx /tmp/loadgen -url "$GW_URL" -key "$key" -model stub -rates 5 -step 2s -timeout 10s \
       -out "/tmp/runs/tenant-check.jsonl" >>"$LOG" 2>&1 || return 1
-    run k -n "$NS_H" cp gwha-client:/tmp/runs/tenant-check.jsonl "$OUT/runs/$f-$key.jsonl" || true
+    if ! run k -n "$NS_H" cp gwha-client:/tmp/runs/tenant-check.jsonl "$OUT/runs/$f-$key.jsonl"; then
+      log "redis: tenant-check rows for $key could not be copied"
+      return 1
+    fi
     n=$(grep -c '"outcome":"completed"' "$OUT/runs/$f-$key.jsonl" 2>/dev/null)
     if [ "$n" != 10 ]; then
       log "redis: tenant $key completed ${n:-0} of 10 after the hold; answers: $(jq -r '"\(.status) \(.outcome) \(.code // "")"' \
@@ -1310,9 +1313,8 @@ phase_canary() {
 }
 
 # --- the phases in order --------------------------------------------------------------------------------------------
-budget_of() {
-  case "$1" in trace-bill) echo 2400 ;; ha) echo 2400 ;; linger) echo 4800 ;; redis) echo 1500 ;; gitops) echo 1800 ;; canary) echo 0 ;; esac
-}
+# shellcheck source=hack/eks-integration/budgets.sh
+. "$HERE/budgets.sh" || exit 2
 fn_of() {
   case "$1" in trace-bill) echo phase_trace_bill ;; ha) echo phase_ha ;; linger) echo phase_linger ;; redis) echo phase_redis ;; gitops) echo phase_gitops ;; canary) echo phase_canary ;; esac
 }

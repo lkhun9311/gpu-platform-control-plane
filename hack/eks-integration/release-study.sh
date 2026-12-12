@@ -11,7 +11,7 @@ release_study() {
   local ctx=$1 ns=$2 dir=$3 err p end
   # It runs on the paid card before the phases' own timeout starts, so every call and the whole release are bounded:
   # an API server that stops answering would otherwise hold the card until the external watchdog.
-  end=$(($(date +%s) + ${RELEASE_BUDGET_S:-900}))
+  end=$(($(date +%s) + ${RELEASE_BUDGET_S:-300}))
   release_kc() { timeout "${RELEASE_CALL_S:-60}" kubectl --request-timeout=30s --context "$ctx" "$@"; }
   # release_left: seconds left of the budget, which caps the long operations so none outlasts it.
   release_left() { echo $((end - $(date +%s))); }
@@ -47,14 +47,14 @@ release_study() {
     fi
   done
   if (($(release_left) <= 0)); then
-    echo "the release budget of ${RELEASE_BUDGET_S:-900}s ran out before namespace $ns was deleted"
+    echo "the release budget of ${RELEASE_BUDGET_S:-300}s ran out before namespace $ns was deleted"
     return 1
   fi
   timeout "$(release_cap 330)" kubectl --request-timeout=30s --context "$ctx" delete namespace "$ns" --wait=true --timeout=300s >>"$dir/delete.log" 2>&1
   # The delete's own wait can end early on a client timeout, so the namespace being gone is read, not assumed.
   for _ in $(seq 60); do
     if (($(date +%s) >= end)); then
-      echo "namespace $ns is still present when the release budget of ${RELEASE_BUDGET_S:-900}s ran out"
+      echo "namespace $ns is still present when the release budget of ${RELEASE_BUDGET_S:-300}s ran out"
       return 1
     fi
     err=$(release_kc get namespace "$ns" -o name 2>&1 >/dev/null)
