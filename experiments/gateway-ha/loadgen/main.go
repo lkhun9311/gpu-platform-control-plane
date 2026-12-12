@@ -456,14 +456,29 @@ func (s stream) complete() bool { return s.done && !s.sawError && s.malformed ==
 
 // readStream reads an SSE body to its end, calling first on the first frame that carries content.
 // It reports what the stream held and the read error.
+//
+// [DONE] counts only as a whole event: its line ended, a blank line closed the event, and nothing but blank lines
+// came after it.
+// A body cut inside that event, or one that went on sending after it, did not end the way a finished answer ends.
 func readStream(body io.Reader, first func()) (st stream, err error) {
 	br := bufio.NewReaderSize(body, 16*1024)
+	// doneLine is set by a whole [DONE] line and cleared by the next line, which decides whether the event closed.
+	doneLine := false
 	for {
 		line, rerr := br.ReadBytes('\n')
+		whole := bytes.HasSuffix(line, []byte("\n"))
+		blank := len(bytes.TrimRight(line, "\r\n")) == 0
+		switch {
+		case doneLine:
+			doneLine = false
+			st.done = whole && blank
+		case st.done && len(line) > 0 && !blank:
+			st.done = false
+		}
 		if bytes.HasPrefix(line, []byte("data:")) {
 			payload := bytes.TrimSpace(line[len("data:"):])
 			if string(payload) == "[DONE]" {
-				st.done = true
+				doneLine = whole
 			} else {
 				var ev struct {
 					Error *struct {

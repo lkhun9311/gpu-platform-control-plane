@@ -317,7 +317,8 @@ func TestADialTimeoutIsATimeout(t *testing.T) {
 }
 
 // Any error frame fails the request, whatever its message, and so does a malformed frame or a stream with no content.
-// Mutation that turns this red: decide success from the error's message text.
+// So does a [DONE] that is not a whole, closed, final event.
+// Mutations that turn this red: decide success from the error's message text, or count [DONE] on its line alone.
 func TestTheStreamOracleRefusesEveryBrokenShape(t *testing.T) {
 	const content = `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"
 	const done = "data: [DONE]\n\n"
@@ -327,6 +328,9 @@ func TestTheStreamOracleRefusesEveryBrokenShape(t *testing.T) {
 		"malformed frame":        content + "data: {not json\n\n" + done,
 		"done with no content":   done,
 		"content without [DONE]": content,
+		"[DONE] never closed":    content + "data: [DONE]\n",
+		"[DONE] cut mid-line":    content + "data: [DONE]",
+		"content after [DONE]":   content + done + content,
 	} {
 		st, err := readStream(strings.NewReader(body), func() {})
 		if err != nil || st.complete() {
