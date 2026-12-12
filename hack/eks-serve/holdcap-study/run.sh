@@ -41,6 +41,7 @@ SEEDS=(851 852 853)
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
 STUDY_ID="${STUDY_ID:-holdcap-product-transfer-bound-off-2026-10-21}"
 OUT="$EXDIR/holdcap-study"
+RUN_NONCE="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 # shellcheck source=hack/eks-serve/holdcap-study/lib.sh
 . "$HERE/lib.sh"
 REPEATS="$(holdcap_repeats "$STUDY_ID")" || { echo "STUDY_ID $STUDY_ID is not a registered run of this study" >&2; exit 1; }
@@ -189,7 +190,7 @@ json.dump(out, sys.stdout, sort_keys=True, indent=1)
 }
 
 # ---------------------------------------------------------------------------------------------------------------
-log "study $STUDY_ID, $REPEATS repetition(s) of $((BLOCK_CELLS * ${#SEEDS[@]})) cells, on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
+log "study $STUDY_ID, run nonce $RUN_NONCE, $REPEATS repetition(s) of $((BLOCK_CELLS * ${#SEEDS[@]})) cells, on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
 git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
 
 # The frozen load, checked before anything is applied.
@@ -254,6 +255,12 @@ log "collector"
 # whole CPU taken on the node for whatever runs after it.
 trap release_collector EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
+# An earlier interrupted study may have left this named Pod and its emptyDir behind.
+# Remove it before apply so this run cannot inherit any replay files from it.
+k -n "$COLLECTOR_NS" delete pod collector --ignore-not-found --wait=false >>"$OUT/run.log" 2>&1 ||
+  stop "delete an earlier collector Pod"
+timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
+  --timeout=90s >>"$OUT/run.log" 2>&1 || stop "an earlier collector Pod is still present"
 # The collector now holds an account that can read the serving namespace, so it and its namespace run restricted.
 k label namespace "$COLLECTOR_NS" --overwrite pod-security.kubernetes.io/enforce=restricted >>"$OUT/run.log" 2>&1 ||
   stop "label $COLLECTOR_NS restricted"
@@ -564,10 +571,11 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     # crosses the API server from this machine; it ends by itself after the replay's exit file appears, or at the time
     # the replay must have ended by, and its files are copied off once with the rows (export_replay_files).
     # A reset can end the exec before or after the collector ran it, so the start is made safe to repeat.
-    # The first attempt that reaches the collector makes started-$CN and launches; a repeat finds it and launches nothing.
+    # The first attempt that reaches the collector makes this run's marker and launches.
+    # A retry in this run finds it, while a marker left by another run has a different nonce.
     launched=""
     for attempt in 1 2 3; do
-      if in_collector sh -c "cd /study && { mkdir started-$CN 2>/dev/null || exit 0; } && \
+      if in_collector sh -c "cd /study && { mkdir started-$CN-$RUN_NONCE 2>/dev/null || exit 0; } && \
         rm -f replay-$CN.rc samples-$CN.jsonl sampler-reads-$CN.tsv sampler-$CN.done && \
         (nohup ./benchharness holdcap-sample --serve-ns $SERVE_NS --deployment $SERVE_INFD --gateway-ns $GW_NS \
         --gateway-metrics http://$GW_IP:8081/metrics --out samples-$CN.jsonl --reads sampler-reads-$CN.tsv \
