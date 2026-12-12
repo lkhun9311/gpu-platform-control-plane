@@ -811,7 +811,9 @@ class Case:
 
         The mark is the runner's own clock, so it adds no uncertainty of a probe's.
         """
-        if self.kind in ("rank-kill", "no-rng-control"):
+        # Every in-trainer fault, the hang included, is timed by the trainer's own record: the runner marks only the
+        # faults it injects from outside.
+        if self.kind in IN_TRAINER_FAULT:
             record = self.rec("fault", 1)[0]
             return self.runner_time(record), self.clock(record["_node"])[1]
         if self.kind == "dcgm":
@@ -1008,12 +1010,12 @@ class Case:
             failed("there is no accepted baseline to compare with")
         base_curve, _ = equivalence.curve(self.reference, 1)
         base_finals, _ = equivalence.final_digests(self.reference, 1, self.steps, WORLD)
+        # A CUDA rank's checkpoint holds its CUDA generator too, so its restore must show that one as well.
+        cuda = any(r.get("event") == "start" and str(r.get("device", "")).startswith("cuda") for r in self.records)
         found = {
             "curve": equivalence.compare_curve(self.records, base_curve),
             "final": equivalence.compare_finals(self.records, 2, self.steps, WORLD, base_finals),
-            # A CUDA rank's checkpoint holds its CUDA generator too, so its restore must show that one as well.
-            "restore": equivalence.restore_problems(self.records, WORLD, cuda=any(
-                r.get("event") == "start" and str(r.get("device", "")).startswith("cuda") for r in self.records)),
+            "restore": equivalence.restore_problems(self.records, WORLD, cuda=cuda),
         }
         self.figures["differences"] = {k: len(v) for k, v in found.items()}
         if self.kind == "no-rng-control":
@@ -1024,10 +1026,9 @@ class Case:
             control = equivalence.control_problems(self.records, base_curve)
             if control:
                 failed(f"the control does not show the comparison sees the RNG: {control[0]}")
-            rng = [p for p in found["restore"] if "rng" in p]
-            other = [p for p in found["restore"] if not re.search(r"\['(cuda_)?rng'(, '(cuda_)?rng')?\]", p)]
-            if not rng or other:
-                failed(f"the control's restore differed in {found['restore'] or 'nothing'}, not in the RNG alone")
+            restore = equivalence.control_restore_problems(self.records, WORLD, cuda=cuda)
+            if restore:
+                failed(f"the control's restore does not show the RNG alone differing: {restore[0]}")
             return True
         for what in ("restore", "curve", "final"):
             if found[what]:

@@ -15,6 +15,7 @@ The rule, registered in docs/superpowers/specs/2026-12-12-restart-real-training-
 from __future__ import annotations
 
 import math
+import re
 
 # The learning check: the last validation loss at least this far below the untrained model's, in nats.
 MIN_LEARNING_NATS = 1.0
@@ -130,6 +131,26 @@ def restore_problems(records: list[dict], world: int, cuda: bool = False) -> lis
         if bad:
             problems.append(f"rank {rank} restored step {step} with {bad} differing from what it saved")
     return problems
+
+
+def control_restore_problems(records: list[dict], world: int, cuda: bool = False) -> list[str]:
+    """Why the RNG control's restore does not show an RNG-only difference; empty when it does.
+
+    Every rank's save and restore must carry every required digest, every component but the RNG must be equal, and at
+    least one rank's RNG must differ between two recorded digests.
+    A digest absent from a record is missing evidence, never the difference the control is looking for.
+    """
+    found = restore_problems(records, world, cuda)
+    missing = [p for p in found if "without a digest" in p or "never recorded" in p or "restore records from" in p]
+    if missing:
+        return missing
+    rng_only = re.compile(r"with \['(cuda_)?rng'(, '(cuda_)?rng')?\] differing from what it saved$")
+    other = [p for p in found if not rng_only.search(p)]
+    if other:
+        return [f"the restore differed beyond the RNG: {p}" for p in other]
+    if not found:
+        return ["every rank restored the RNG it saved, so the control's restore shows no RNG difference"]
+    return []
 
 
 def control_problems(records: list[dict], baseline: dict[tuple[int, int], float]) -> list[str]:

@@ -10,6 +10,7 @@ so a check that passes everything, or one that refuses for the wrong reason, bot
 from __future__ import annotations
 
 import copy
+import pathlib
 import sys
 
 import equivalence as eq
@@ -163,6 +164,50 @@ def main() -> int:
     r = resumed()
     find(r, attempt=2, rank=0, event="step", step=20)["loss"] = float("inf")
     expect_control("attempt 2 differing only by an infinite loss", r, True, "not a finite number")
+
+    # The control's restore: the RNG alone differs between two recorded digests, and nothing is missing.
+    def expect_restore(name: str, recs: list[dict], want_refused: bool, text: str = "") -> None:
+        got = eq.control_restore_problems(recs, WORLD)
+        ok = bool(got) == want_refused and (not text or any(text in p for p in got))
+        print(f"{'ok  ' if ok else 'FAIL'} control restore, {name}: {got[:1] or 'accepted'}")
+        if not ok:
+            FAILURES.append(f"control restore {name}")
+
+    r = resumed()
+    for x in r:
+        if x.get("event") == "restored":
+            x["components"]["rng"] = "fresh"
+    expect_restore("the RNG alone differing", r, False)
+    expect_restore("nothing differing", resumed(), True, "no RNG difference")
+    r = resumed()
+    for x in r:
+        if x.get("event") in ("checkpoint", "restored"):
+            x["components"].pop("rng")
+    expect_restore("the RNG digest absent from every record", r, True, "without a digest")
+    r = resumed()
+    for x in r:
+        if x.get("event") == "restored":
+            x["components"]["rng"], x["components"]["optimizer"] = "fresh", "fresh"
+    expect_restore("the optimizer differing with the RNG", r, True, "beyond the RNG")
+
+    # The scorer times every in-trainer fault, the hang included, by the trainer's record: the runner marks none of them.
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import score_eks
+    score_eks.configure({"stage": "realtrain"})
+    for kind in ("rank-kill", "hang", "no-rng-control"):
+        case = score_eks.Case.__new__(score_eks.Case)
+        case.kind, case.marks = kind, {}
+        case.rec = lambda event, attempt: [{"event": event, "ts": "x", "_node": "n"}]
+        case.runner_time = lambda record: 42.0
+        case.clock = lambda node: (0.0, 0.25)
+        try:
+            got = case.fault_time()
+        except Exception as exc:  # noqa: BLE001 - any failure is the result being shown
+            got = f"{type(exc).__name__}: {exc}"
+        ok = got == (42.0, 0.25)
+        print(f"{'ok  ' if ok else 'FAIL'} realtrain {kind} fault timed by the trainer's record: {got}")
+        if not ok:
+            FAILURES.append(f"fault time {kind}")
 
     # The learning check and the baselines' identity.
     problems = eq.learning_problems(base, STEPS, WORLD)

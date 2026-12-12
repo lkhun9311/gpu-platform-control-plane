@@ -170,7 +170,14 @@ def main(argv: list[str]) -> int:
     def control_other(d: pathlib.Path) -> int:
         return edit_records(d, (lambda r: r.get("event") == "restored" and r.get("rank") == 0
                                           and not r["components"].update(optimizer="0" * 64)))
-    mutation("the control differing in more than the RNG", "no-rng-control", control_other, "FAILED", "not in the RNG alone", run)
+    mutation("the control differing in more than the RNG", "no-rng-control", control_other, "FAILED", "beyond the RNG", run)
+
+    def control_no_rng_digest(d: pathlib.Path) -> int:
+        # The RNG digests dropped from every save and restore record: missing evidence, not the RNG difference.
+        return edit_records(d, lambda r: r.get("event") in ("checkpoint", "restored") and isinstance(r.get("components"), dict)
+                            and "rng" in r["components"] and r["components"].pop("rng") is not None)
+    mutation("a control whose records carry no RNG digest", "no-rng-control", control_no_rng_digest, "FAILED",
+             "without a digest", run)
 
     def control_blind(d: pathlib.Path) -> int:
         # The control's every loss replaced by the baseline's, as a comparison blind to the RNG would see it.
