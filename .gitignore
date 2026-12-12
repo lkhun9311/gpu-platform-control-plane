@@ -62,6 +62,8 @@ docs/superpowers/*
 !/hack/distributed-restart-eks/*/README.md
 # The shared gateway rate limit's kind runs say what each arm measured and what the run does not show.
 !/hack/gateway-shared-ratelimit/*/README.md
+# The gateway HA study's kind runs say which harness commit ran, what was left out, and how to rescore the rows.
+!/hack/gateway-ha/runs/*/README.md
 # The DCGM diagnostic's records, free and paid, say what was read and what only a card can show.
 !/hack/dcgm-diag/*/README.md
 # The model release pipeline's kind rehearsals say which commit ran, what failed, and what the figures come from.

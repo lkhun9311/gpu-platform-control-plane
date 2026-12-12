@@ -1,0 +1,32 @@
+{
+  "before": {
+    "requestsServed": 0,
+    "chatConnections": 0,
+    "maxRequestsOnOneConnection": 0,
+    "inFlight": 0,
+    "peakInFlight": 0,
+    "connectionsAccepted": 1,
+    "openConnections": 1,
+    "peakOpenConnections": 1,
+    "requestsByPriority": {},
+    "contentTokensSent": 0,
+    "usagePromptTokens": 0,
+    "usageCompletionTokens": 0
+  },
+  "after": {
+    "requestsServed": 2373,
+    "chatConnections": 110,
+    "maxRequestsOnOneConnection": 49,
+    "inFlight": 0,
+    "peakInFlight": 42,
+    "connectionsAccepted": 127,
+    "openConnections": 1,
+    "peakOpenConnections": 61,
+    "requestsByPriority": {
+      "none": 2373
+    },
+    "contentTokensSent": 118650,
+    "usagePromptTokens": 0,
+    "usageCompletionTokens": 0
+  }
+}

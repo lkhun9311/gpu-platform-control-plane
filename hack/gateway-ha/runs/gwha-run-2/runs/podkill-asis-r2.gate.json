@@ -1,0 +1,98 @@
+{
+  "ok": true,
+  "attempts": [
+    {
+      "host_ms": 1797035674348.377,
+      "pods_ok": false,
+      "endpoints_before": "0",
+      "endpoints_after": "-1",
+      "pods_stable": false,
+      "probe_n": 0,
+      "probe_errors": -1
+    },
+    {
+      "host_ms": 1797035678418.901,
+      "pods_ok": false,
+      "endpoints_before": "0",
+      "endpoints_after": "-1",
+      "pods_stable": false,
+      "probe_n": 0,
+      "probe_errors": -1
+    },
+    {
+      "host_ms": 1797035682491.221,
+      "pods_ok": false,
+      "endpoints_before": "0",
+      "endpoints_after": "-1",
+      "pods_stable": false,
+      "probe_n": 0,
+      "probe_errors": -1
+    },
+    {
+      "host_ms": 1797035686563.930,
+      "pods_ok": false,
+      "endpoints_before": "0",
+      "endpoints_after": "-1",
+      "pods_stable": false,
+      "probe_n": 0,
+      "probe_errors": -1
+    },
+    {
+      "host_ms": 1797035690635.953,
+      "pods_ok": false,
+      "endpoints_before": "0",
+      "endpoints_after": "-1",
+      "pods_stable": false,
+      "probe_n": 0,
+      "probe_errors": -1
+    },
+    {
+      "host_ms": 1797035702309.505,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 10
+    },
+    {
+      "host_ms": 1797035716332.848,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 19
+    },
+    {
+      "host_ms": 1797035726355.108,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 6
+    },
+    {
+      "host_ms": 1797035735586.343,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 0
+    }
+  ],
+  "pods": {
+    "gwha-gateway-65cbbcc776-qkp2k": {
+      "uid": "fc8a4be3-7fe2-45f1-a55b-216e0d8d6eea",
+      "container": "containerd://33a07768c14ec9e10d5fe804788b75b80666e1d42c3a83e5626822dfb30369ed",
+      "restarts": 3,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": "OOMKilled",
+      "last_exit": 137
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "before": {
+    "gwha-gateway-65cbbcc776-2rvb9": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 63,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 9,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 63,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 567,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 9
+    },
+    "gwha-gateway-65cbbcc776-mdx8c": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 61,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 30,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 61,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 584,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 30
+    },
+    "gwha-gateway-65cbbcc776-sj464": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 77,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 18,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 77,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 592,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 18
+    }
+  },
+  "after": {
+    "gwha-gateway-65cbbcc776-2rvb9": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-cap\"}": 784,
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 63,
+      "gpuaas_gateway_inflight_decisions_total{decision=\"full\",tenant=\"tenant-cap\"}": 4,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 9,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 63,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-cap\"}": 784,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 567,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 9,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"stubcap\",tenant=\"tenant-cap\"}": 4
+    },
+    "gwha-gateway-65cbbcc776-mdx8c": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-cap\"}": 787,
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 61,
+      "gpuaas_gateway_inflight_decisions_total{decision=\"full\",tenant=\"tenant-cap\"}": 11,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 30,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 61,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-cap\"}": 787,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 584,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 30,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"stubcap\",tenant=\"tenant-cap\"}": 11
+    },
+    "gwha-gateway-65cbbcc776-sj464": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-cap\"}": 802,
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 77,
+      "gpuaas_gateway_inflight_decisions_total{decision=\"full\",tenant=\"tenant-cap\"}": 12,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 18,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 77,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-cap\"}": 802,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 592,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 18,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"stubcap\",tenant=\"tenant-cap\"}": 12
+    }
+  }
+}

@@ -258,6 +258,35 @@ var (
 		},
 	)
 
+	// inflightDecisions counts the tenant in-flight cap's decisions, so a refusal can be told from an unreachable store.
+	inflightDecisions = promauto.With(metrics.Registry).NewCounterVec(
+		prometheus.CounterOpts{
+			Name: metricPrefix + "inflight_decisions_total",
+			Help: "Tenant in-flight cap decisions: admitted, full, recovering (Redis lost its reservations) or unavailable (the store did not answer).",
+		},
+		[]string{"tenant", "decision"},
+	)
+
+	// inflightLeasesLost counts admitted requests ended because their reservation could not be shown held.
+	// expired is a holder that could not renew before its deadline; revoked is Redis answering that the reservation is gone.
+	inflightLeasesLost = promauto.With(metrics.Registry).NewCounterVec(
+		prometheus.CounterOpts{
+			Name: metricPrefix + "inflight_leases_lost_total",
+			Help: "Admitted requests ended because their in-flight reservation expired or was revoked.",
+		},
+		[]string{"reason"},
+	)
+
+	// inflightRedisErrors counts failed in-flight store calls by operation.
+	// A failed acquire refuses its request; a failed renew is retried; a failed release leaves the slot to expire.
+	inflightRedisErrors = promauto.With(metrics.Registry).NewCounterVec(
+		prometheus.CounterOpts{
+			Name: metricPrefix + "inflight_redis_errors_total",
+			Help: "In-flight store calls to Redis that failed, by operation (acquire, renew, release).",
+		},
+		[]string{"op"},
+	)
+
 	// singleGatewayRefusals counts requests refused because a per-process feature met the shared store.
 	singleGatewayRefusals = promauto.With(metrics.Registry).NewCounterVec(
 		prometheus.CounterOpts{

@@ -100,6 +100,10 @@ type Server struct {
 	// sharedStore is true when the rate limit is shared through Redis, which is the declaration that more than one replica may run.
 	// It is what makes the gateway refuse the per-process features those replicas would each apply on their own.
 	sharedStore bool
+	// inflight, when set, holds each tenant to its in-flight cap; nil caps nobody, as before the cap existed.
+	inflight InflightLimiter
+	// inflightLimits is the cap per tenant that inflight enforces.
+	inflightLimits InflightLimits
 	// mode records which admission-control mode admitter implements, purely for the mode label on the admission metrics.
 	//
 	// It travels alongside admitter rather than being derived from it, since the two are set together by SetAdmitter and a type switch on admitter would need one arm per implementation anyway.
@@ -239,6 +243,92 @@ func (s *Server) InitSharedRateLimiter(cfg RedisRateLimitConfig) (func() error, 
 func (s *Server) useSharedLimiter(l RateLimiter) {
 	s.limiter = l
 	s.sharedStore = true
+}
+
+// InitInflightLimiter installs the tenant in-flight cap on the store the rate limit uses.
+// The memory store counts in this process; the Redis store is shared, and returns the function that closes its pool.
+// The Redis store has no local fallback, so it is fail-closed whatever the rate limit's failure policy is.
+func (s *Server) InitInflightLimiter(limits InflightLimits, shared *RedisInflightConfig) (func() error, error) {
+	if !limits.Enabled() {
+		return func() error { return nil }, nil
+	}
+	s.inflightLimits = limits
+	if shared == nil {
+		s.inflight = newMemoryInflight()
+		return func() error { return nil }, nil
+	}
+	r, err := newRedisInflight(*shared)
+	if err != nil {
+		return nil, err
+	}
+	// A Redis configured so the recovery hold could miss lost data stops the gateway, because its cap would not hold.
+	warning, err := r.CheckServer(context.Background())
+	if err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	if warning != "" {
+		log.Log.WithName("inflight").Error(errors.New(warning), "the Redis in-flight store's configuration is unchecked")
+	}
+	s.inflight = r
+	return r.Close, nil
+}
+
+// acquireInflight takes the tenant's in-flight reservation, or answers the refusal and returns false.
+// A full cap is 429, because the tenant is over its own budget.
+// A store that cannot decide is 503, for the same reason as an undecided rate limit: nobody measured the tenant.
+func (s *Server) acquireInflight(ctx context.Context, w http.ResponseWriter, tenant, model, rid string) (InflightLease, bool) {
+	limit := s.inflightLimits.For(tenant)
+	if s.inflight == nil || limit <= 0 {
+		return noLease{}, true
+	}
+	lease, outcome, wait, err := s.inflight.Acquire(ctx, tenant, limit)
+	switch {
+	case err != nil:
+		inflightDecisions.WithLabelValues(tenant, "unavailable").Inc()
+		log.FromContext(ctx).Error(err, "in-flight cap could not be decided; refusing", "tenant", tenant, "request_id", rid)
+		w.Header().Set("Retry-After", "1")
+		requests.WithLabelValues(tenant, model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "inflight_unavailable",
+			"the shared in-flight store is unavailable and this gateway refuses rather than serving uncounted")
+		return nil, false
+	case outcome == inflightRecovering:
+		inflightDecisions.WithLabelValues(tenant, "recovering").Inc()
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
+		requests.WithLabelValues(tenant, model, strconv.Itoa(http.StatusServiceUnavailable)).Inc()
+		writeJSONErrorCode(w, http.StatusServiceUnavailable, "inflight_recovering",
+			"the shared in-flight store lost its reservations and refuses until every live one has been re-asserted")
+		return nil, false
+	case outcome == inflightFull:
+		inflightDecisions.WithLabelValues(tenant, "full").Inc()
+		requests.WithLabelValues(tenant, model, strconv.Itoa(http.StatusTooManyRequests)).Inc()
+		writeJSONErrorCode(w, http.StatusTooManyRequests, "inflight_limited",
+			"the tenant already has its in-flight cap of requests being served")
+		return nil, false
+	}
+	inflightDecisions.WithLabelValues(tenant, "admitted").Inc()
+	return lease, true
+}
+
+// watchLeaseLoss ends the attempt when its reservation can no longer be shown held, as the idle bound does.
+// The slot may already be another request's, so serving on would put the tenant over its cap.
+// The flag records that the loss is what ended the attempt, and stop ends the watch when the request does.
+func watchLeaseLoss(lease InflightLease, cancelAttempt context.CancelFunc) (lost *atomic.Bool, stop func()) {
+	lost = new(atomic.Bool)
+	ch := lease.Lost()
+	if ch == nil {
+		return lost, func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			lost.Store(true)
+			cancelAttempt()
+		case <-done:
+		}
+	}()
+	return lost, func() { close(done) }
 }
 
 // rateLimiter is the installed store, or nil when none was.
@@ -833,6 +923,13 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.refuseAdmission(w, tenant, meta.Model, reason)
 		return
 	}
+	// The in-flight reservation is the last refusal, so a request any earlier stage refused never held one.
+	// Released on every way out, after the watch below stops, because defers run in reverse.
+	lease, ok := s.acquireInflight(ctx, w, tenant, meta.Model, rid)
+	if !ok {
+		return
+	}
+	defer lease.Release()
 
 	// Bound only after admission, so a refused request is never rewritten, and before the handoff, so every attempt on
 	// every backend carries the same priority.
@@ -869,6 +966,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, cancelAttempt)
+	defer stopLeaseWatch()
 	tw := &eventTailWriter{ResponseWriter: w}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
 		stream: newStreamTiming(entry, tenant, meta.Model)}
@@ -918,7 +1017,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				rec.code = code
 			}
 		}, func(i int) { routed.move(targets[i]) })
-	}, clientCtx, &idleExpired)
+	}, clientCtx, &idleExpired, leaseLost)
 	ut.endStream()
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)
