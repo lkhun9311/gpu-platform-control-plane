@@ -13,6 +13,10 @@ release_study() {
   # an API server that stops answering would otherwise hold the card until the external watchdog.
   end=$(($(date +%s) + ${RELEASE_BUDGET_S:-900}))
   release_kc() { timeout "${RELEASE_CALL_S:-60}" kubectl --request-timeout=30s --context "$ctx" "$@"; }
+  # release_left: seconds left of the budget, which caps the long operations so none outlasts it.
+  release_left() { echo $((end - $(date +%s))); }
+  # release_cap N: N or the budget left if less, never 0, which timeout reads as no limit at all.
+  release_cap() { local t; t=$(release_left); ((t < 1)) && t=1; echo $((t < $1 ? t : $1)); }
   mkdir -p "$dir" || { echo "could not make $dir"; return 1; }
   err=$(release_kc get namespace "$ns" -o name 2>&1 >/dev/null)
   (($? != 124)) || err="no answer in ${RELEASE_CALL_S:-60}s"
@@ -35,14 +39,18 @@ release_study() {
       echo "the release budget ran out before $p:/study was archived"
       return 1
     fi
-    if timeout 600 kubectl --context "$ctx" -n "$ns" exec "$p" -- tar czf - -C / study >"$dir/$p-study.tar.gz" 2>>"$dir/archive.log"; then
+    if timeout "$(release_cap 600)" kubectl --context "$ctx" -n "$ns" exec "$p" -- tar czf - -C / study >"$dir/$p-study.tar.gz" 2>>"$dir/archive.log"; then
       echo "archived $p:/study" >>"$dir/archive.log"
     else
       echo "could not archive $p:/study" >>"$dir/archive.log"
       rm -f "$dir/$p-study.tar.gz"
     fi
   done
-  timeout 330 kubectl --request-timeout=30s --context "$ctx" delete namespace "$ns" --wait=true --timeout=300s >>"$dir/delete.log" 2>&1
+  if (($(release_left) <= 0)); then
+    echo "the release budget of ${RELEASE_BUDGET_S:-900}s ran out before namespace $ns was deleted"
+    return 1
+  fi
+  timeout "$(release_cap 330)" kubectl --request-timeout=30s --context "$ctx" delete namespace "$ns" --wait=true --timeout=300s >>"$dir/delete.log" 2>&1
   # The delete's own wait can end early on a client timeout, so the namespace being gone is read, not assumed.
   for _ in $(seq 60); do
     if (($(date +%s) >= end)); then

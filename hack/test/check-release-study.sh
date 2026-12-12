@@ -29,7 +29,7 @@ case "$*" in
       *) echo namespace/holdcap-study ;;
     esac ;;
   *"get pods --field-selector"*) echo pod/collector ;;
-  *"exec collector"*) printf 'rows' ;;
+  *"exec collector"*) [ -n "${ARCHIVE_SLEEP:-}" ] && sleep "$ARCHIVE_SLEEP"; printf 'rows' ;;
   *"delete namespace"*) [ "$state" = present ] && echo absent >"$STUB/ns"; echo 'namespace "holdcap-study" deleted' ;;
   *) echo "stand-in output for: $*" ;;
 esac
@@ -78,6 +78,19 @@ took=$SECONDS
 echo present >"$TMP/ns"
 RELEASE_BUDGET_S=0 case_run present
 [ "$rc" != 0 ] && ok "a release past its overall budget is not released: $why" || bad "a release past its budget was released"
+# An archive that starts inside the budget is cut at the budget, and no delete starts after it.
+SECONDS=0
+ARCHIVE_SLEEP=30 RELEASE_BUDGET_S=3 case_run present
+took=$SECONDS
+[ "$rc" != 0 ] && ((took < 15)) && ok "a slow archive is cut at the budget in ${took}s: $why" ||
+  bad "a slow archive returned $rc after ${took}s with a 3 s budget: $why"
+grep -q 'delete namespace' "$TMP/calls" && bad "a delete started after the budget ran out" || ok "no delete starts after the budget"
+
+# timeout reads 0 as no limit, so a budget already spent must still cap an operation at a second, not lift the cap.
+echo absent >"$TMP/ns"
+release_study ctx holdcap-study "$TMP/out" >/dev/null
+end=$(($(date +%s) - 5))
+[ "$(release_cap 600)" = 1 ] && ok "a spent budget caps an operation at 1 s" || bad "a spent budget caps an operation at '$(release_cap 600)'"
 
 # The session's wiring: the phases run inside the branch where the release succeeded, and nowhere else.
 S=$REPO/hack/eks-gitops-session.sh
