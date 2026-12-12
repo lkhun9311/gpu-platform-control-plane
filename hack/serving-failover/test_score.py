@@ -322,6 +322,13 @@ class ScoreTest(unittest.TestCase):
                     r["end"] += 0.8
         self.assertEqual(self.bent(evict_rep(), bend), self.one(evict_rep()))
 
+    def test_a_success_from_the_draining_old_engine_is_not_the_new_ones(self):
+        # Under surge the old engine leaves the endpoints at +40.6 s but is deleted only at +71 s; a success sent in
+        # between may be the old engine's over a pooled connection, so serving again is counted from the deletion.
+        r = self.one(surge_rep())
+        self.assertEqual(r["verdict"], "PASS", r)
+        self.assertGreaterEqual(r["serving_again_s"], 71.0)
+
     def test_handoff_attribution_allows_for_the_clock(self):
         # A request sent within the clock's uncertainty after the handoff is not counted as the new engine's.
         def bend(m, rows, load):

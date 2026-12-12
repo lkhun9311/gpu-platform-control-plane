@@ -8,7 +8,7 @@ Requests stream and ask for the usage chunk, as clients of a chat engine do, so 
 A request is ok only when the answer is HTTP 200, the stream ends with [DONE], and the usage counts at least one generated
 token; a stream cut by a dying engine therefore fails even when its status line said 200.
 It stops scheduling after --duration-s or when --stop-file exists, waits for every request in flight to end
-(each is bounded by --timeout-s), and writes {"end": true, "scheduled": N, "records": N} last.
+(each is bounded by --timeout-s in total, not only per socket read), and writes {"end": true, "scheduled": N, "records": N} last.
 A run without that last line was cut short, and the scorer refuses it.
 
 Usage: load.py --url URL --key KEY --model M --interval-s S --duration-s S --timeout-s S [--stop-file F]
@@ -45,6 +45,10 @@ def one(seq, sched, a):
             rec["rid"] = resp.headers.get("X-Request-Id")
             done = False
             for raw in resp:
+                # The socket timeout bounds each read, not the request, so a stream that keeps trickling is cut here.
+                if time.time() - rec["sent"] > a.timeout_s:
+                    rec["error"] = f"no [DONE] within {a.timeout_s} s"
+                    break
                 line = raw.decode().strip()
                 if not line.startswith("data:"):
                     continue
@@ -55,7 +59,7 @@ def one(seq, sched, a):
                 usage = json.loads(payload).get("usage") or {}
                 if usage.get("completion_tokens"):
                     rec["tokens"] = int(usage["completion_tokens"])
-            if not done:
+            if not done and rec["error"] is None:
                 rec["error"] = "stream ended without [DONE]"
     except urllib.error.HTTPError as e:
         rec["status"] = e.code
@@ -64,6 +68,8 @@ def one(seq, sched, a):
     except Exception as e:  # noqa: BLE001 - every way a request can end must become a record
         rec["error"] = type(e).__name__ + ": " + str(e)[:200]
     rec["end"] = time.time()
+    if rec["error"] is None and rec["end"] - rec["sent"] > a.timeout_s:
+        rec["error"] = f"took {rec['end'] - rec['sent']:.3f} s, more than {a.timeout_s} s"
     rec["ok"] = rec["status"] == 200 and rec["tokens"] > 0 and rec["error"] is None
     emit(rec)
 

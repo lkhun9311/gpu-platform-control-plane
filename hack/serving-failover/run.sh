@@ -402,7 +402,8 @@ EOF
 operator_can_move() {
   local sa verb
   sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
-  for verb in "create pods/eviction" "get deployments.apps" "patch deployments.apps" "get replicasets.apps"; do
+  # Eviction is a subresource, named with --subresource; "pods/eviction" would be read as a Pod named eviction.
+  for verb in "create pods --subresource=eviction" "get deployments.apps" "patch deployments.apps" "get replicasets.apps"; do
     # shellcheck disable=SC2086 # the verb and resource are two words on purpose
     [[ "$(k auth can-i $verb -A --as "system:serviceaccount:$SYS:$sa")" == yes ]] || { log "operator cannot $verb"; return 1; }
   done

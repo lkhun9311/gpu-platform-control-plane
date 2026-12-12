@@ -251,8 +251,10 @@ class Rep:
         res["displaced_s"] = None if self.displaced_at(m["faulted"]) is None else round(self.displaced_at(m["faulted"]) - t0, 3)
         res["new_ready_s"] = round(new["t"] - t0, 3)
         res["old_gone_s"] = round(gone - t0, 3)
-        # Attribution: one replica, so every success sent after the old engine left the endpoints is the new one's.
-        handoff = self.old_left_endpoints(old["name"], t0) or gone
+        # Attribution: one replica, so every success sent after the old engine Pod was deleted is the new one's.
+        # Leaving the ready endpoints is not enough, because the gateway's pooled connections can still reach an engine
+        # that is draining in its preStop, so only the deletion bounds what the old engine could have answered.
+        handoff = gone
         res["handoff_s"] = round(handoff - t0, 3)
         recs = sorted((r for r in self.load if "seq" in r), key=lambda r: r["seq"])
         # A send within the clock's uncertainty of the handoff may have reached the old engine, so it is not counted.
