@@ -270,20 +270,21 @@ spec:
         # The batch processor drops a span without any error when its queue is full, which happens while an export is
         # stuck in its retries.
         # Over a window, ended minus exported minus failed is the queue's growth plus its drops.
-        # The queue holds at most 2048 spans (the SDK default, OTEL_BSP_MAX_QUEUE_SIZE unset), so a shortfall above
-        # 2048 cannot be growth alone and some spans were dropped.
+        # The queue holds at most 2048 spans (the SDK default, OTEL_BSP_MAX_QUEUE_SIZE unset), and the batch being
+        # exported holds up to 512 more (OTEL_BSP_MAX_EXPORT_BATCH_SIZE unset) that count as neither until its call returns.
+        # So a shortfall above 2560 cannot be spans held alone and some spans were dropped.
         # A smaller drop beside a queue that grew is not provable from the counters, and this rule stays quiet on it.
         - alert: GatewayTraceSpansDropped
           expr: |
             (
                 sum by (namespace, pod) (increase(gpuaas_gateway_trace_spans_total{stage="ended"}[10m]))
               - sum by (namespace, pod) (increase(gpuaas_gateway_trace_spans_total{stage=~"exported|export_error"}[10m]))
-            ) > 2048
+            ) > 2560
           labels:
             severity: warning
           annotations:
             summary: "Gateway {{ $labels.pod }} dropped trace spans from its export queue"
             description: >-
-              More spans ended in ten minutes than the export queue can hold beyond those exported or failed, so the
-              queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
+              More spans ended in ten minutes than the export queue and the batch in flight can hold beyond those
+              exported or failed, so the queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
             runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped

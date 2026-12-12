@@ -479,6 +479,6 @@ Requests are served as before; only their traces are incomplete or missing.
 
 #### GatewayTraceSpansDropped
 
-In ten minutes the gateway ended more than 2048 spans beyond those it exported or failed to export, which its export queue cannot hold, so the queue dropped some.
+In ten minutes the gateway ended more than 2560 spans beyond those it exported or failed to export, which its export queue (2048) and the batch in flight (512) cannot hold, so the queue dropped some.
 This follows an export stuck in its retries, usually beside GatewayTraceExportFailing, and is resolved the same way.
 A drop smaller than the queue's own growth does not fire it, so its absence does not prove no span was dropped; `ended − exported − export_error` read after traffic stops is the exact count.

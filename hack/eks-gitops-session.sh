@@ -580,7 +580,7 @@ if [[ "$SERVE" == yes ]]; then
   # A study holds the card for hours, and the watchdog's destroy runs on this machine with this credential, so one
   # that expires first leaves the cluster and its NAT gateway billing with only the AWS-side GPU deadline to stop the
   # card; the repeat's 590 minutes are longer than many sign-ins last.
-  if [[ "$STUDY" == holdcap || "$STUDY" == release || "$STUDY" == failover ]]; then
+  if [[ "$STUDY" == holdcap || "$STUDY" == release || "$STUDY" == failover || "$STUDY" == observe ]]; then
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"

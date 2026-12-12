@@ -124,7 +124,8 @@ def score(out, contract):
     reg = c["run"]
     registered = (settings.get("blocks") == reg["blocks"] and
                   all(str(reg[k]) == settings.get(k) for k in
-                      ("pace_rps", "block_s", "fault_at_s", "fault_hold_s", "settle_s", "concurrency")))
+                      ("pace_rps", "block_s", "fault_at_s", "fault_hold_s", "settle_s", "concurrency",
+                       "target", "engine", "max_tokens")))
     kinds = settings.get("blocks", "").split()
     rows = load_requests(out)
     invalid, fail, notes = [], [], []
@@ -268,6 +269,11 @@ def score(out, contract):
         gw = ch.get("gateway", {})
         if not cl or cl.get("client") != cl.get("ledger"):
             fail.append("A7: the ledger's totals for the load differ from the client's")
+        # Equal totals can hide a missing row beside a duplicated one, so the ledger is also held to one row per id.
+        lg = ch.get("ledger", {})
+        if lg.get("load_ids_without_a_row") != 0 or lg.get("load_ids_with_more_than_one_row") != 0:
+            fail.append("A7: %s load ids have no ledger row and %s have more than one"
+                        % (lg.get("load_ids_without_a_row"), lg.get("load_ids_with_more_than_one_row")))
         if not ol or ol.get("otlp") != ol.get("ledger") or ol.get("overflow"):
             fail.append("A7: the last exported usage counters differ from the ledger, or overflowed")
         if ol and not (ol.get("latest_export_unix_ns", 0) > ol.get("ledger_settled_unix_ns", 0)):

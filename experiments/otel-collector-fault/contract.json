@@ -7,11 +7,23 @@
     "fault_at_s": 30,
     "fault_hold_s": 90,
     "settle_s": 180,
-    "concurrency": 64
+    "concurrency": 64,
+    "target": "existing",
+    "engine": "vllm",
+    "max_tokens": 16
   },
   "trace": {
-    "operations": ["gateway.admission", "gateway.auth", "gateway.backend_lookup", "gateway.body", "gateway.policy",
-                   "gateway.rate_limit", "gateway.request", "gateway.routing", "gateway.upstream"]
+    "operations": [
+      "gateway.admission",
+      "gateway.auth",
+      "gateway.backend_lookup",
+      "gateway.body",
+      "gateway.policy",
+      "gateway.rate_limit",
+      "gateway.request",
+      "gateway.routing",
+      "gateway.upstream"
+    ]
   },
   "window": {
     "before_fault_s": 10,
