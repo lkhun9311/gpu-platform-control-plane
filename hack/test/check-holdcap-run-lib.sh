@@ -459,6 +459,22 @@ else
   bad "run.sh's in_collector is not bounded"
 fi
 
+# The collector asks for a whole CPU, and on 2026-12-12 it kept running after the study stopped, into the phases that
+# shared the node; the runner removes it on every exit and waits until it is gone.
+: >"$work/kubectl-calls"
+(release_collector)
+if grep -q -- "-n holdcap-study delete pod collector" "$work/kubectl-calls" &&
+  grep -q -- "-n holdcap-study wait --for=delete pod/collector" "$work/kubectl-calls"; then
+  ok "release_collector deletes the collector Pod and waits for it to be gone"
+else
+  bad "release_collector did not delete and wait: $(cat "$work/kubectl-calls")"
+fi
+if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh releases the collector on every exit, a stop included"
+else
+  bad "run.sh does not release the collector on exit"
+fi
+
 if ((fails)); then
   echo "$fails check(s) failed"
   exit 1
