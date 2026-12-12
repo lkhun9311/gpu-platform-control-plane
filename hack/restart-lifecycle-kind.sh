@@ -163,7 +163,8 @@ WAIT_GPU_NODE=900 WAIT_GPU_PLUGIN=600 WAIT_GPU_GONE=600 WAIT_QUAL_RUN=1500
 
 COMMIT=$(git rev-parse HEAD)
 # Every change but this run's own evidence directory, which is untracked while it is written.
-DIRTY=$(git status --porcelain -- . ":(exclude)$OUT" | wc -l)
+DIRTY_STATUS=$(git status --porcelain -- . ":(exclude)$OUT") || die "could not inspect the tree for uncommitted changes"
+DIRTY=$(printf '%s\n' "$DIRTY_STATUS" | grep -c .)
 {
   echo "commit=$COMMIT"
   echo "dirty_files=$DIRTY"
@@ -175,7 +176,11 @@ DIRTY=$(git status --porcelain -- . ":(exclude)$OUT" | wc -l)
   echo "runs=$RUNS"
 } >"$OUT/provenance.txt"
 log "provenance: $(tr '\n' ' ' <"$OUT/provenance.txt")"
-[ "$DIRTY" = 0 ] || log "WARNING: the tree has $DIRTY uncommitted change(s); the scorer will refuse every run"
+if [ "$DIRTY" != 0 ]; then
+  log "the tree has $DIRTY uncommitted change(s); the first few are:"
+  while IFS= read -r line; do log "  $line"; done < <(printf '%s\n' "$DIRTY_STATUS" | head -5)
+  die "the tree has $DIRTY uncommitted change(s); the scorer would refuse every run"
+fi
 
 log "== images"
 docker build -q -t "$IMG" experiments/distributed-restart >>"$LOG" 2>&1 || die "image build"
