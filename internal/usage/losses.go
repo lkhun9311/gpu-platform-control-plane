@@ -206,9 +206,13 @@ func (r *Recorder) RecordLosses(ctx context.Context, s *Store) error {
 // EndRun is the clean end of a process's hold on the file: pending losses are written, then the marker is cleared.
 // It is called only after the writer finished; a process whose writer did not finish leaves the marker, and the next
 // start records the loss from the floor instead.
+// A process whose start could not record the exit before it leaves the marker too, so that exit is not forgotten.
 func (r *Recorder) EndRun(ctx context.Context, s *Store) error {
 	if err := r.RecordLosses(ctx, s); err != nil {
 		return err
+	}
+	if !r.runBegun {
+		return nil
 	}
 	return s.endRun(ctx)
 }

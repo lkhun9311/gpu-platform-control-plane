@@ -151,6 +151,9 @@ type Recorder struct {
 	floorUnknown bool
 	// lossRecorded is how much of lost is in the file as loss rows; while lost is ahead of it, Watermark stays put.
 	lossRecorded int64
+	// runBegun is set once the start recorded any unclean exit before it and marked the file as held, so only then may a
+	// clean end clear the marker; a start that failed leaves the marker, and with it the earlier loss, to the next one.
+	runBegun bool
 	// latestEnd is the latest EndedAt this process registered, so a loss row can cover every record it may have lost
 	// even when the clock has since stepped back below that record's end.
 	latestEnd time.Time
@@ -214,7 +217,9 @@ func (r *Recorder) startAtFloor(store *Store) {
 		if r.onError != nil {
 			r.onError(err)
 		}
+		return
 	}
+	r.runBegun = true
 }
 
 func (r *Recorder) start() {

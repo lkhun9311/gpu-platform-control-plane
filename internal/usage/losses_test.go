@@ -430,3 +430,34 @@ func TestALossStillCoversItsRecordAtMicrosecondPrecision(t *testing.T) {
 		t.Fatalf("a record stored as ending at %v was lost, and the loss rows are %+v", stored, ls)
 	}
 }
+
+// A start that could not record the previous process's unclean exit must leave that exit's marker for the next start.
+// Clearing it at this process's clean end would erase the only evidence of the loss, and the next start would
+// advertise a watermark over it.
+// Mutation that turns this red: clear the marker at the end of a run whose start failed.
+func TestAFailedRecoveryKeepsTheMarkerThroughACleanEnd(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	floor := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	if err := s.beginRun(ctx, floor, floor.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER refuse_loss BEFORE INSERT ON ledger_losses BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRecorder(s, 8, nil, nil)
+	r.Close()
+	if _, ok := r.Watermark(); ok {
+		t.Fatal("a recorder whose start failed vouched for a watermark")
+	}
+	if err := r.EndRun(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	var open int
+	if err := s.db.QueryRow(`SELECT count(*) FROM open_run`).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if open != 1 {
+		t.Fatalf("the unclean exit's marker is gone after a run whose start could not record it (%d markers)", open)
+	}
+}
