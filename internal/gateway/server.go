@@ -27,7 +27,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -1107,15 +1106,29 @@ func (tr *requestTrace) observeRecordStage(began time.Time) {
 //
 // It returns the candidates with the chosen backend first, and the decision, whose done releases the request's
 // outstanding count, whose move follows it to a fallback, and whose firstContent releases its pending prefill; with no
-// policy the candidates come back as they were and all three do nothing.
+// policy the live candidates keep their order and all three do nothing.
 func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, model string, input int,
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
-	policy := routingPolicyFor(targets)
-	if policy == "" {
-		slices.SortStableFunc(targets, terminatingLast)
-		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
+	live := make([]*BackendRef, 0, len(targets))
+	terminating := make([]*BackendRef, 0, len(targets))
+	for _, target := range targets {
+		if target.Terminating {
+			terminating = append(terminating, target)
+		} else {
+			live = append(live, target)
+		}
 	}
-	ordered, dec := s.routerFor().route(targets, policy, tenant, model, input, func() routingText {
+	if len(live) == 0 {
+		live = targets
+		terminating = nil
+	}
+	// Routing must choose among backends that will keep serving.
+	// A terminating backend shows no load and would attract every pick.
+	policy := routingPolicyFor(live)
+	if policy == "" {
+		return append(live, terminating...), routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
+	}
+	ordered, dec := s.routerFor().route(live, policy, tenant, model, input, func() routingText {
 		rc, err := body()
 		if err != nil {
 			return routingText{}
@@ -1126,26 +1139,9 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 		}
 		return routingPromptText(raw)
 	})
-	slices.SortStableFunc(ordered, terminatingLast)
-	// The policy's pick stays counted as its decision; a terminating pick only gives the head to a serving backend.
-	if ordered[0] != dec.backend {
-		dec.move(ordered[0])
-		dec.backend = ordered[0]
-	}
+	ordered = append(ordered, terminating...)
 	dec.setHeaders(w.Header())
 	return ordered, dec
-}
-
-// terminatingLast orders a stable sort with serving backends before terminating fallbacks.
-func terminatingLast(a, b *BackendRef) int {
-	switch {
-	case !a.Terminating && b.Terminating:
-		return -1
-	case a.Terminating && !b.Terminating:
-		return 1
-	default:
-		return 0
-	}
 }
 
 // publishedCode is the status a finished proxy attempt should be counted under.

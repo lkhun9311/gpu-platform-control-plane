@@ -82,18 +82,41 @@ var _ = Describe("backendsFor with a terminating deployment", func() {
 		Expect(refs[1].Terminating).To(BeTrue())
 	})
 
-	// A routing policy may choose the terminating backend, so the request-level order must demote it again.
-	// Mutation that must turn this red: return the policy's terminating choice as the head.
-	It("never makes a terminating backend the request head while a live backend exists", func() {
-		live := routeRef("live", platformv1.RoutingPolicyRoundRobin)
-		terminating := routeRef("terminating", platformv1.RoutingPolicyRoundRobin)
+	// Mutation that must turn this red: let LeastQueue choose across the terminating backend.
+	It("applies LeastQueue across only the live backends", func() {
+		liveA := routeRef("live-a", platformv1.RoutingPolicyLeastQueue)
+		liveB := routeRef("live-b", platformv1.RoutingPolicyLeastQueue)
+		terminating := routeRef("terminating", platformv1.RoutingPolicyLeastQueue)
 		terminating.Terminating = true
 		s := &Server{}
-		response := httptest.NewRecorder()
-		ordered, decision := s.route(response, []*BackendRef{terminating, live}, "tenant", "m", 0, nil)
+		chosen := map[string]int{}
+		var decisions []routingDecision
+		defer func() {
+			for _, decision := range decisions {
+				decision.done()
+			}
+		}()
+		for range 6 {
+			response := httptest.NewRecorder()
+			ordered, decision := s.route(response, []*BackendRef{terminating, liveA, liveB}, "tenant", "m", 0, nil)
+			Expect(ordered[0].Terminating).To(BeFalse())
+			Expect(decision.backend.Terminating).To(BeFalse())
+			chosen[decision.backend.Name]++
+			decisions = append(decisions, decision)
+		}
+		Expect(chosen).To(Equal(map[string]int{"live-a": 3, "live-b": 3}))
+	})
+
+	// Mutation that must turn this red: omit the terminating fallback from the ordered result.
+	It("keeps the terminating backend at the tail", func() {
+		liveA := routeRef("live-a", platformv1.RoutingPolicyLeastQueue)
+		liveB := routeRef("live-b", platformv1.RoutingPolicyLeastQueue)
+		terminating := routeRef("terminating", platformv1.RoutingPolicyLeastQueue)
+		terminating.Terminating = true
+		s := &Server{}
+		ordered, decision := s.route(httptest.NewRecorder(), []*BackendRef{terminating, liveA, liveB}, "tenant", "m", 0, nil)
 		defer decision.done()
-		Expect(routedNames(ordered)).To(Equal([]string{"live", "terminating"}))
-		Expect(decision.backend.Name).To(Equal("live"))
-		Expect(response.Header().Get(HeaderRoutingBackend)).To(Equal("ns/live"))
+		Expect(routedNames(ordered)).To(ConsistOf("live-a", "live-b", "terminating"))
+		Expect(ordered[len(ordered)-1]).To(BeIdenticalTo(terminating))
 	})
 })
