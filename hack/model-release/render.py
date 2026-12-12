@@ -7,6 +7,8 @@ Both name RoundRobin, because the gateway applies a routing policy only when eve
 
 import json
 
+import modelref
+
 GROUP = "platform.lkhun9311.github.io"
 ANN = "model-release." + GROUP + "/"
 ROLE_LABEL = ANN + "role"
@@ -22,7 +24,27 @@ def object_name(base, role):
 
 
 def render(ref, role, base, namespace, image, ref_path):
-    """The InferenceDeployment for one arm; the annotations tie the running object to the reference's digest."""
+    """The InferenceDeployment for one arm; the annotations tie the running object to the reference's digest.
+
+    A reference with an engine renders a real vLLM engine: its profile, its Hub commit and its own pinned image, on
+    one GPU (a co-host profile's GPU is one of the two devices one card is advertised as).
+    image is then refused, because a second source of the image could disagree with the reference silently.
+    """
+    obj = _render(ref, role, base, namespace, image, ref_path)
+    engine = ref.get("engine")
+    if engine is not None:
+        if image:
+            raise ValueError("an engine reference pins its own image; do not pass one")
+        obj["spec"]["image"] = engine["image"]
+        obj["spec"]["gpuCount"] = 1
+        obj["spec"]["port"] = modelref.ENGINE_PORT
+        obj["spec"]["engine"] = {"vllm": {"profile": engine["profile"], "modelRevision": engine["modelRevision"]}}
+    elif not image:
+        raise ValueError("a stub reference needs the stub image")
+    return obj
+
+
+def _render(ref, role, base, namespace, image, ref_path):
     return {
         "apiVersion": GROUP + "/v1",
         "kind": "InferenceDeployment",

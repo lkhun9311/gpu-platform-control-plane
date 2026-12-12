@@ -1,0 +1,31 @@
+{
+  "apiVersion": "model-release/v1",
+  "artifactRoot": "config/model-release/artifacts/qwen25-3b/r1",
+  "engine": {
+    "image": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+    "modelRevision": "82f42baa094a9600e39ccd80d34058aeeb3abbc1",
+    "profile": "v0.27.1-a10g-cohost",
+    "profileArgs": [
+      "--dtype=half",
+      "--max-model-len=4096",
+      "--max-num-seqs=16",
+      "--gpu-memory-utilization=0.45",
+      "--kv-cache-memory=3221225472",
+      "--no-enable-prefix-caching",
+      "--max-num-batched-tokens=512",
+      "--scheduling-policy=priority",
+      "--no-async-scheduling"
+    ]
+  },
+  "files": [
+    {
+      "bytes": 1840,
+      "path": "hub-tree.json",
+      "sha256": "3f566cf9fb67cb7f5367f39cd13ea86a14753775ff3437d11d01ccacd93a5838"
+    }
+  ],
+  "manifestSha256": "1c0a45a14fd3a7c1d5b21d694c6251f385e2e7e74193cd1747a1821319932479",
+  "name": "qwen25-3b",
+  "revision": "r1",
+  "storageUri": "hf://Qwen/Qwen2.5-3B-Instruct"
+}

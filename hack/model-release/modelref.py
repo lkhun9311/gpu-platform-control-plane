@@ -58,12 +58,55 @@ def load(path):
         raise RefError(f"{path}: artifactRoot must be a relative path inside the repository, got {ref['artifactRoot']!r}")
     if not ref["files"]:
         raise RefError(f"{path}: files is empty, so the digest would name nothing")
+    if "engine" in ref:
+        _check_engine(path, ref)
     for entry in ref["files"]:
         if not (isinstance(entry, dict) and set(entry) == {"path", "sha256", "bytes"}
                 and isinstance(entry["path"], str) and _safe_rel(entry["path"])
                 and isinstance(entry["sha256"], str) and isinstance(entry["bytes"], int)):
             raise RefError(f"{path}: every file needs exactly a relative path, a sha256 and bytes, got {entry!r}")
     return ref
+
+
+ENGINE_KEYS = {"profile", "modelRevision", "image", "profileArgs"}
+ENGINE_PORT = 8000
+
+
+def _check_engine(path, ref):
+    """An engine reference names a real vLLM engine: a profile, the Hub commit, the image digest and the profile's flags.
+
+    profileArgs is the profile's argument list as the controller renders it, so the harness can tell which revision a
+    Pod runs from its arguments alone; a Go test holds every committed reference's list equal to the controller's.
+    """
+    e = ref["engine"]
+    if not (isinstance(e, dict) and set(e) == ENGINE_KEYS):
+        raise RefError(f"{path}: engine needs exactly {sorted(ENGINE_KEYS)}, got {e!r}")
+    if not (isinstance(e["profile"], str) and e["profile"]):
+        raise RefError(f"{path}: engine.profile must be a profile name")
+    rev = e["modelRevision"]
+    if not (isinstance(rev, str) and len(rev) == 40 and all(c in "0123456789abcdef" for c in rev)):
+        raise RefError(f"{path}: engine.modelRevision must be a 40-character Hub commit, got {rev!r}")
+    if not (isinstance(e["image"], str) and "@sha256:" in e["image"]):
+        # A tag can move under a reference that claims to name one engine.
+        raise RefError(f"{path}: engine.image must be pinned by digest, got {e['image']!r}")
+    if not (isinstance(e["profileArgs"], list) and e["profileArgs"] and all(isinstance(x, str) for x in e["profileArgs"])):
+        raise RefError(f"{path}: engine.profileArgs must be a non-empty list of strings")
+    if not ref["storageUri"].startswith("hf://"):
+        raise RefError(f"{path}: an engine reference serves from the Hub, so storageUri must be hf://, got {ref['storageUri']!r}")
+
+
+def expected_args(ref):
+    """The container arguments a Pod serving this reference runs, which is how a Pod's revision is identified.
+
+    A stub reads its model name and storage URI; a vLLM engine gets internal/engineargs.Command's list, whose
+    per-deployment flags are the port, the served name and the pinned revision.
+    """
+    e = ref.get("engine")
+    if e is None:
+        return ["--model", ref["name"], "--model-path", ref["storageUri"]]
+    return ([ref["storageUri"][len("hf://"):]] + list(e["profileArgs"])
+            + [f"--port={ENGINE_PORT}", f"--served-model-name={ref['name']}",
+               f"--revision={e['modelRevision']}", f"--tokenizer-revision={e['modelRevision']}"])
 
 
 def verify(ref, repo_root):

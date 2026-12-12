@@ -1,0 +1,68 @@
+{
+  "files": [
+    {
+      "gitOid": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+      "path": ".gitattributes",
+      "size": 1519
+    },
+    {
+      "gitOid": "ed317377ac0abff39f17eec693ce664f4b8152af",
+      "path": "LICENSE",
+      "size": 7388
+    },
+    {
+      "gitOid": "a1466059796bdbb5cd94cdce886d2e927e3cef6d",
+      "path": "README.md",
+      "size": 4903
+    },
+    {
+      "gitOid": "51b83fbd4e2d363b60235b9c8d494046a83c1cbf",
+      "path": "config.json",
+      "size": 661
+    },
+    {
+      "gitOid": "bf077f03dc569cfb8a90b3ec1ad20365a620bad6",
+      "path": "generation_config.json",
+      "size": 242
+    },
+    {
+      "gitOid": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0",
+      "path": "merges.txt",
+      "size": 1671839
+    },
+    {
+      "gitOid": "023b91070b9cfb1f9ab22fe215519bd786db6906",
+      "lfsSha256": "67347b23fb4165b652eb6611f5e1f2a06dfcddba8e909df1b2b0b1857bee06c2",
+      "path": "model-00001-of-00002.safetensors",
+      "size": 3968658944
+    },
+    {
+      "gitOid": "02754809bbcaf9c3f1a667c1ca0c3b153d6d72ac",
+      "lfsSha256": "a40d941d0e7e0b966ad8b62bb6d6b7c88cce1299197b599d9d0a4ce59aabfc1d",
+      "path": "model-00002-of-00002.safetensors",
+      "size": 2203268048
+    },
+    {
+      "gitOid": "38047c6284a25427043f0ab040f623a2a20dd093",
+      "path": "model.safetensors.index.json",
+      "size": 35581
+    },
+    {
+      "gitOid": "443909a61d429dff23010e5bddd28ff530edda00",
+      "path": "tokenizer.json",
+      "size": 7031645
+    },
+    {
+      "gitOid": "07bfe0640cb5a0037f9322287fbfc682806cf672",
+      "path": "tokenizer_config.json",
+      "size": 7305
+    },
+    {
+      "gitOid": "4783fe10ac3adce15ac8f358ef5462739852c569",
+      "path": "vocab.json",
+      "size": 2776833
+    }
+  ],
+  "repo": "Qwen/Qwen2.5-3B-Instruct",
+  "revision": "82f42baa094a9600e39ccd80d34058aeeb3abbc1"
+}

@@ -1,7 +1,8 @@
 # The serving state an Argo CD Application would sync: the stable arm of each released model.
-# A promotion changes stable.yaml and nothing else; the canary is never written here, because it lives only for one
-# release window and a synced canary would be put back by self-heal after the gate removed it.
-# No Application points here yet (docs/superpowers/specs/2026-12-11-model-release-pipeline-design.md says why).
+# Under kubectl (SYNC=apply) a promotion changes stable.yaml and nothing else, and the canary is never written here.
+# Under Argo CD (SYNC=argocd) the canary is written here too, because self-heal would put back a canary removed only
+# from the cluster: the gate's removal is a commit, git revert of the canary's commit for a roll-back.
+# No Application in config/argocd points here; the rehearsal creates its own (hack/model-release/rehearse-kind.sh).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
