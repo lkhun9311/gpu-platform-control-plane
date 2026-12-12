@@ -24,8 +24,8 @@ CTX=kind-$CLUSTER
 NS=gpu-platform-control-plane-system
 TAG=observe-rh
 SCALE="${REHEARSAL_SCALE:-0.1}"
-# 64 running at 128 tokens of 8 ms each holds about 60 req/s, between the scaled grid's 60 and 70.
-MAX_RUNNING="${MAX_RUNNING:-64}"
+# The 50 and 60 req/s rungs must sit well below saturation so one holds, while 1.5 times a held rung must exceed it for a real overload.
+MAX_RUNNING="${MAX_RUNNING:-96}"
 REC="hack/eks-serve/observe-study/rehearsals/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$REC" || exit 1
 REC="$(cd "$REC" && pwd)"
@@ -99,9 +99,8 @@ if [ -f "$tl" ]; then
   python3 - "$tl" <<'PY' | tee -a "$LOG" || ok=0
 import json, sys
 t = json.load(open(sys.argv[1]))
-# Expected on a CPU: no device series, no GPU on the Pod, and the stub serves no KV gauge or TTFT histogram, which a
-# stub's configured timings would only imitate.
-expected = ("dcgm", "V3 0 device", "requests 0 GPUs", "complete engine ticks")
+# A CPU rehearsal lacks only the exporter and the GPU allocation that supplies its device series.
+expected = ("complete dcgm ticks", "gap in the dcgm series", "V3 0 device UUIDs", "requests 0 GPUs")
 bad = [r for r in t["reasons"] if not any(e in r for e in expected)]
 print("timeline", t["verdict"], "non-device reasons:", bad)
 sys.exit(0 if t["verdict"] == "INVALID" and not bad else 1)

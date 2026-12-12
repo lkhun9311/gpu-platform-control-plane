@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -107,6 +108,82 @@ func TestTheStubQueuesBeyondItsCapacity(t *testing.T) {
 	wg.Wait()
 	if r, w := metricsLine(t, srv.URL, "vllm:num_requests_running"), metricsLine(t, srv.URL, "vllm:num_requests_waiting"); r != "0" || w != "0" {
 		t.Fatalf("after every request ended: running %s waiting %s", r, w)
+	}
+}
+
+// TestTheStubReportsKVUsageFromRunningCapacity pins the timeline gauge to occupied running slots rather than all in-flight handlers.
+func TestTheStubReportsKVUsageFromRunningCapacity(t *testing.T) {
+	p := versionStudyStub()
+	p.ttft = 300 * time.Millisecond
+	p.metrics = true
+	p.capacity = newStubCapacity(4)
+	srv := httptest.NewServer(stubMux(p, newStubStats()))
+	defer srv.Close()
+	body := `{"messages":[{"role":"user","content":"x"}],"max_tokens":2,"stream":true}`
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+			if err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for metricsLine(t, srv.URL, "vllm:num_requests_running") != "2" {
+		if time.Now().After(deadline) {
+			t.Fatal("two requests never occupied running slots")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := metricsLine(t, srv.URL, "vllm:kv_cache_usage_perc"); got != "0.5" {
+		t.Errorf("KV usage with 2 of 4 slots running = %s, want 0.5", got)
+	}
+	wg.Wait()
+}
+
+// TestTheStubRecordsCumulativeTTFTHistogram pins one positive observation to each streamed request's first token.
+func TestTheStubRecordsCumulativeTTFTHistogram(t *testing.T) {
+	p := versionStudyStub()
+	p.metrics = true
+	srv := httptest.NewServer(stubMux(p, newStubStats()))
+	defer srv.Close()
+	for range 2 {
+		resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"max_tokens":1,"stream":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	if got := metricsLine(t, srv.URL, "vllm:time_to_first_token_seconds_count"); got != "2" {
+		t.Fatalf("TTFT count = %s, want 2", got)
+	}
+	sum, err := strconv.ParseFloat(metricsLine(t, srv.URL, "vllm:time_to_first_token_seconds_sum"), 64)
+	if err != nil || sum <= 0 {
+		t.Fatalf("TTFT sum = %v, %v; want a positive number", sum, err)
+	}
+	resp, err := http.Get(srv.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	last := int64(-1)
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if !strings.HasPrefix(line, "vllm:time_to_first_token_seconds_bucket{") {
+			continue
+		}
+		fields := strings.Fields(line)
+		got, parseErr := strconv.ParseInt(fields[len(fields)-1], 10, 64)
+		if parseErr != nil || got < last {
+			t.Fatalf("TTFT buckets are not cumulative at %q after %d", line, last)
+		}
+		last = got
+	}
+	if last != 2 {
+		t.Errorf("last TTFT bucket = %d, want count 2", last)
 	}
 }
 
