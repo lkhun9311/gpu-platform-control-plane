@@ -380,6 +380,18 @@ session "boundary: one minute short of both suites" "STUDY=e2e needs TTL_MINUTES
 session "boundary: a larger attack budget raises the TTL" "STUDY=e2e needs TTL_MINUTES of at least 288" \
   "${tb[@]}" BOUNDARY_ATTACK_BUDGET=5200 TTL_MINUTES=271
 session "boundary: with KEEP_UP" "STUDY=e2e refuses KEEP_UP=yes" "${tb[@]}" KEEP_UP=yes TTL_MINUTES=271
+# The attacks and the contract each install the platform and refuse a cluster that holds it, so one session runs one.
+# Mutations that turn these red: accept "attacks contract", or leave the contract's budget out of BOUNDARY_TOTAL.
+session "boundary: the attacks and the contract together" "BOUNDARY_SUITES must be lab, then attacks or contract" \
+  "${tb[@]}" BOUNDARY_SUITES="lab attacks contract" TTL_MINUTES=400
+session "boundary: an unknown suite" "BOUNDARY_SUITES must be lab, then attacks or contract" \
+  "${tb[@]}" BOUNDARY_SUITES="lab probes" TTL_MINUTES=400
+session "boundary: a contract budget that is not a number" "BOUNDARY_CONTRACT_BUDGET must be a whole number of seconds" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_CONTRACT_BUDGET=1h TTL_MINUTES=400
+# 2,100 s of harness, 1,200 of lab, 3,600 of contract with its own namespace wait of 300 and kill grace of 120, 3,000 of
+# the session's waits and the 5,740 of the suite's bounded phases: 16,060 s, 268 minutes.
+session "boundary: the contract's budget counts toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 268" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" TTL_MINUTES=267
 # The price gate reads one worker type in Seoul, so the session buys nothing else: no other Region, and no Terraform
 # variable from the environment that could change the worker beside the pinned -var arguments.
 # Mutations that turn these red: drop the Region check or the TF_VAR_ check.

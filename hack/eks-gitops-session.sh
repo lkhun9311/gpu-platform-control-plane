@@ -75,6 +75,9 @@
 #   GATEWAY_HA_BUDGET with GATEWAY_HA, the seconds the study may take, its image builds and pushes included (default 9000)
 #   BOUNDARY_LAB_BUDGET    with TENANT_BOUNDARY, the seconds run.sh may take (default 1200)
 #   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
+#   BOUNDARY_SUITES        with TENANT_BOUNDARY, lab and then attacks or contract (default "lab attacks");
+#                          contract is attacks.sh with TB_SUITE=contract (hack/tenant-boundary/2026-12-12-contract/README.md)
+#   BOUNDARY_CONTRACT_BUDGET with contract among them, the seconds it may take, its image builds included (default 3600)
 #   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
 #                     TARGET=existing) on this cluster's CPU nodes after the harness, and after the tenant boundary suite
 #                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
@@ -684,6 +687,8 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
 BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
 BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
+BOUNDARY_CONTRACT_BUDGET="${BOUNDARY_CONTRACT_BUDGET:-3600}"
+BOUNDARY_SUITES="${BOUNDARY_SUITES:-lab attacks}"
 # Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
 # derived from the same numbers that bound the run.
 # Clearing: the policies' delete (120 s), the ClusterQueues' and the flavor's (120 s each), the namespaces' wait (300 s),
@@ -702,9 +707,15 @@ case "$TENANT_BOUNDARY" in
   "") ;;
   yes)
     [[ "$STUDY" == e2e ]] || die "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e"
-    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET; do
+    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET BOUNDARY_CONTRACT_BUDGET; do
       [[ "${!b}" =~ ^[1-9][0-9]*$ ]] || die "$b must be a whole number of seconds; it is '${!b}'"
     done
+    # The attacks and the contract both install Kueue, the operator and the gateway and leave them for the cluster's
+    # destroy, and each refuses a cluster that already holds them, so one session runs one of the two.
+    case " $BOUNDARY_SUITES " in
+      " lab " | " attacks " | " contract " | " lab attacks " | " lab contract ") ;;
+      *) die "BOUNDARY_SUITES must be lab, then attacks or contract, each at most once; it is '$BOUNDARY_SUITES'" ;;
+    esac
     for t in jq make docker kustomize; do
       command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
     done
@@ -742,7 +753,14 @@ case "$TENANT_BOUNDARY" in
   *) die "TENANT_BOUNDARY must be yes or unset; it is '$TENANT_BOUNDARY'" ;;
 esac
 BOUNDARY_TOTAL=0
-[[ "$TENANT_BOUNDARY" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_WAITS))
+# BOUNDARY_WAITS already holds the namespace waits and kill graces of two scripts, so a suite left out keeps its share of
+# them, which only lengthens the TTL, and the contract adds its own.
+if [[ "$TENANT_BOUNDARY" == yes ]]; then
+  BOUNDARY_TOTAL=$BOUNDARY_WAITS
+  [[ " $BOUNDARY_SUITES " != *" lab "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_LAB_BUDGET))
+  [[ " $BOUNDARY_SUITES " != *" attacks "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_ATTACK_BUDGET))
+  [[ " $BOUNDARY_SUITES " != *" contract "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_CONTRACT_BUDGET + BW_NS + BW_KILL))
+fi
 
 # --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
 #
@@ -2495,13 +2513,18 @@ boundary_run() {
   aws ecr get-login-password --region "$REGION" 2>>"$BOUNDARY_DIR/clear.log" |
     docker login --username AWS --password-stdin "$registry" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
     { bad "boundary: docker could not log in to $registry"; return 1; }
-  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 900)) serve-a train-a &
+  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_CONTRACT_BUDGET + 900)) serve-a train-a &
   watcher=$!
   started="$(date -u +%Y-%m-%dT%H:%M:%S)"
   # The lab first: it needs no image, and a strict mode that cuts off DNS shows there in minutes, not after the builds.
-  boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
-  boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
-    TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  [[ " $BOUNDARY_SUITES " != *" lab "* ]] || boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
+  [[ " $BOUNDARY_SUITES " != *" attacks "* ]] ||
+    boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  # The contract is the attacks' setup followed by its own records, so it builds and pushes its own images too.
+  [[ " $BOUNDARY_SUITES " != *" contract "* ]] ||
+    boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=contract TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
   local sel
   for sel in $(boundary_selectors "$BOUNDARY_DIR"/*/created-namespaces.txt); do
     e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces of $sel are still deleting"
