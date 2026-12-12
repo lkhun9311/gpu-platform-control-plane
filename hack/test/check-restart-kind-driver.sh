@@ -59,6 +59,19 @@ if [[ "$rc" != 0 && "$touched" == 0 && "$(cat "$work/evidence/VOID" 2>&1)" == "c
 else
   bad "with the cluster list unreadable the driver exited $rc after $touched build, create or remove call(s): $(tail -2 <<<"$out")"
 fi
+# Run g refuses a corpus that is not the pinned one, by the session's own check, before it touches anything.
+# The refusal must be that check's, not the shell's: the check once ran before its library was sourced, and the driver
+# died with "command not found" whatever the corpus was.
+: >"$work/driver-g.calls"
+out="$(STUB_CALLS="$work/driver-g.calls" STUB_KIND=none RUNS=g RESTART_CORPUS="$work/no-corpus" RSTK_OUT="$work/evidence-g" \
+  PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
+rc=$?
+touched="$(grep -cE '^kind (create|delete)|^docker (rm|kill|build)|^make ' "$work/driver-g.calls")"
+if [[ "$rc" != 0 && "$touched" == 0 && "$(cat "$work/evidence-g/VOID" 2>&1)" == "run g: RESTART_CORPUS is '$work/no-corpus', not a file"* ]]; then
+  ok "run g with no corpus stops on the corpus check before it builds, creates or removes anything"
+else
+  bad "run g with no corpus: exit $rc, $touched call(s), VOID '$(cat "$work/evidence-g/VOID" 2>&1)': $(tail -2 <<<"$out")"
+fi
 
 # --- 2. a helper's whole process tree -------------------------------------------------------------------------------
 # A helper like hold_quota: its own loop waits in a command substitution, which loops itself and ticks a file.

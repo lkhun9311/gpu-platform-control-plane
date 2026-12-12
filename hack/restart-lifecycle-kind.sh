@@ -120,7 +120,6 @@ die() {
 }
 
 for r in $RUNS; do case "$r" in a | b | c | d | e | f | g) ;; *) die "run '$r' is not a, b, c, d, e, f or g" ;; esac; done
-case " $RUNS " in *" g "*) why=$(RESTART_STAGE=realtrain && restart_apply_stage && restart_corpus_refusal) || die "run g: $why" ;; esac
 for tool in docker kind kubectl python3 make; do command -v "$tool" >/dev/null || die "missing tool $tool"; done
 rstk_cluster_listed "$CLUSTER" 2>>"$LOG"
 case $? in
@@ -147,6 +146,9 @@ export PATH="$PWD/hack/test/restart-kind/stubs:$PATH"
 . hack/lib/restart-session.sh
 # shellcheck source=hack/lib/restart-kind-shims.sh
 . hack/lib/restart-kind-shims.sh
+# Run g's corpus is checked here, after the library that holds the check and before anything is built: placed above the
+# sourcing, it died on "command not found" whatever the corpus was (bare review of the realtrain stage).
+case " $RUNS " in *" g "*) why=$(RESTART_STAGE=realtrain && restart_apply_stage && restart_corpus_refusal) || die "run g: $why" ;; esac
 # In this shell, not a command substitution: a subshell would install them and throw them away (codex review of 69ec494f).
 rstk_install 2>>"$LOG" || die "the substitutions did not apply; see $LOG"
 [ "$RESTART_IMAGE" = "$IMG" ] && declare -f train_qualify_nodes | grep -qF component=dcgm-exporter ||
