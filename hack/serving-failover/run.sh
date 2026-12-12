@@ -140,6 +140,12 @@ cleanup() {
   if [[ -s "$SAVED/key" ]]; then
     k -n "$SYS" patch secret gateway-api-keys --type json -p "[{\"op\":\"remove\",\"path\":\"/data/$(cat "$SAVED/key")\"}]" >>"$LOG" 2>&1 || true
   fi
+  if [[ -n "$quarantined" ]]; then
+    # On EKS the operator flags, the exporter overlay, the NodeHealths and Argo stay as the study set them, so the latch
+    # can still clear; saved/ holds every original for the hand restore.
+    log "cleanup INCOMPLETE: $quarantined still carry the gpu-fault taint; the fault path is left on"
+    echo "$quarantined" >"$OUT/CLEANUP-INCOMPLETE"
+  fi
   if [[ "$TARGET" == eks ]]; then
     if [[ -z "$quarantined" && -s "$SAVED/operator-deploy.json" ]]; then
       python3 -I - "$SAVED/operator-deploy.json" >"$SAVED/operator-restore.json" <<'PY' && k -n "$SYS" patch "$(cat "$SAVED/operator-name")" --type json -p "$(cat "$SAVED/operator-restore.json")" >>"$LOG" 2>&1 || log "cleanup: could not restore the operator"
@@ -155,12 +161,6 @@ PY
     # The serving Application does not sync on its own, so the engines this run removed come back from their saved copy.
     if [[ -s "$SAVED/gitops-engines.json" ]]; then
       k create -f "$SAVED/gitops-engines.json" >>"$LOG" 2>&1 || log "cleanup: could not recreate $NS's GitOps engines; saved/gitops-engines.json holds them"
-    fi
-    if [[ -n "$quarantined" ]]; then
-      # The operator flags, the exporter overlay, the NodeHealths and Argo stay as the study set them, so the latch can
-      # still clear; saved/ holds every original for the hand restore.
-      log "cleanup INCOMPLETE: $quarantined still carry the gpu-fault taint; the fault path is left on"
-      echo "$quarantined" >"$OUT/CLEANUP-INCOMPLETE"
     fi
     if [[ -z "$quarantined" && -s "$SAVED/nodehealths-created" ]]; then
       # shellcheck disable=SC2046 # one name per line, none with spaces
@@ -653,6 +653,10 @@ run_rep() {
   other=$(other_node "$faulted")
   log "$tag: engine $old_name on $faulted, other $other"
   node_uids >"$dir/node-uids-start.json"
+  if load_running; then
+    echo "NOT RUN: a load client is still running"
+    return 1
+  fi
   start_watches "$dir" || return 1
   local stopfile=/tmp/stop-$tag
   kl -n "$RUNNER_NS" exec client -- python3 /scripts/load.py --url "$URL" --key "$(cat "$SAVED/key")" --model "$MODEL" \
@@ -734,8 +738,20 @@ with open(os.path.join(d, "rep.json"), "w") as f:
 PY
 }
 
-# clock_probe: the client Pod's clock against this host's, as offset = client - midpoint, within half the round trip.
-# load.py stamps on the client's clock; score.py moves those stamps onto this host's with these two probes.
+# load_running: treats an unreadable Pod as occupied because starting another client could overlap an unseen process.
+load_running() {
+  local state
+  state=$(kl --request-timeout=30s -n "$RUNNER_NS" exec client -- python3 -c 'import os
+running = False
+for p in os.listdir("/proc"):
+    if p.isdigit() and int(p) != os.getpid():
+        try:
+            running = running or b"/scripts/load.py" in open(f"/proc/{p}/cmdline", "rb").read()
+        except OSError:
+            pass
+print("running" if running else "stopped")' 2>>"$LOG") || return 0
+  [[ "$state" != stopped ]]
+}
 # kill_load: ends any load.py left in the client Pod, so a client that missed its stop file cannot overlap the next one.
 kill_load() {
   kl --request-timeout=30s -n "$RUNNER_NS" exec client -- python3 -c 'import os, signal
@@ -762,13 +778,18 @@ stop_load() {
   while kill -0 "$pid" 2>/dev/null; do
     if (($(date +%s) >= end)); then
       kill "$pid" 2>/dev/null
-      kill_load
-      return 1
+      break
     fi
     sleep 1
   done
+  if load_running; then
+    kill_load || return 1
+    load_running && return 1
+  fi
   return 0
 }
+# clock_probe: the client Pod's clock against this host's, as offset = client - midpoint, within half the round trip.
+# load.py stamps on the client's clock; score.py moves those stamps onto this host's with these two probes.
 clock_probe() {
   local a b c
   a=$(now)

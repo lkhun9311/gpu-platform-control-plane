@@ -133,6 +133,14 @@ class Runner(unittest.TestCase):
             self.assertIn('-z "$quarantined" &&', line, line)
         self.assertIn('[[ -z "$quarantined" ]] || exit 1', body)
 
+    def test_cleanup_marks_an_incomplete_clear_for_every_target(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        body = src[src.index("cleanup() {"):src.index("trap cleanup EXIT")]
+        common = body[:body.index('if [[ "$TARGET" == eks ]]')]
+        self.assertIn('if [[ -n "$quarantined" ]]; then', common)
+        self.assertIn('echo "$quarantined" >"$OUT/CLEANUP-INCOMPLETE"', common)
+
     def test_the_repetitions_directory_exists_before_any_repetition(self):
         with open(os.path.join(HERE, "run.sh")) as f:
             src = f.read()
@@ -150,6 +158,34 @@ class Runner(unittest.TestCase):
         self.assertIn("kill_load", fn)
         rep = src[src.index("run_rep() {"):src.index("clock_probe() {")]
         self.assertLess(rep.index('inject "$faulted" "$field" 0'), rep.index('[[ -z "$load_stuck" ]]'))
+
+    def test_stop_load_confirms_the_client_process_is_gone(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertIn("load_running() {", src)
+        running = src[src.index("load_running() {"):src.index("\n}\n", src.index("load_running() {"))]
+        self.assertIn('|| return 0', running)
+        self.assertIn('[[ "$state" != stopped ]]', running)
+        stop = src[src.index("stop_load() {"):src.index("\n}\n", src.index("stop_load() {"))]
+        self.assertIn("if load_running; then", stop)
+        self.assertIn("kill_load || return 1", stop)
+        self.assertIn("load_running && return 1", stop)
+
+    def test_a_repetition_refuses_a_surviving_load_client(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        rep = src[src.index("run_rep() {"):src.index("clock_probe() {")]
+        refusal = 'load_running; then\n    echo "NOT RUN: a load client is still running"\n    return 1'
+        self.assertIn(refusal, rep)
+        self.assertLess(rep.index(refusal), rep.index('/scripts/load.py'))
+
+    def test_the_clock_probe_comment_describes_clock_probe(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        comment = """# clock_probe: the client Pod's clock against this host's, as offset = client - midpoint, within half the round trip.
+# load.py stamps on the client's clock; score.py moves those stamps onto this host's with these two probes.
+clock_probe() {"""
+        self.assertIn(comment, src)
 
     def test_the_injected_sample_outlives_every_repetition(self):
         # DCGM's own samples overtake an injected one once its offset passes, which would end the fault mid-measurement.

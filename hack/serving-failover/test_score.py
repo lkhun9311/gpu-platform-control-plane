@@ -294,7 +294,14 @@ class ScoreTest(unittest.TestCase):
         rows = [json.loads(x) for x in r.stdout.splitlines()]
         self.assertFalse(any("end" in x for x in rows), rows)
         self.assertTrue(any("truncated" in x for x in rows), rows)
-        self.assertIn("truncated", score.watch_covers(rows + [{"watch": "pod", "end": T0 + 9999}], "pod", 0, 1))
+        truncated = next(x["truncated"] for x in rows if "truncated" in x)
+        self.assertIn("truncated", score.watch_covers(rows, "pod", 0, truncated + 1))
+
+    def test_a_truncation_at_or_after_the_window_end_covers_the_window(self):
+        rows = [{"watch": "pod", "start": 0}, {"watch": "pod", "truncated": 10}]
+        self.assertIsNone(score.watch_covers(rows, "pod", 0, 9))
+        self.assertIsNone(score.watch_covers(rows, "pod", 0, 10))
+        self.assertIn("truncated", score.watch_covers(rows, "pod", 0, 11))
 
     def test_v2_an_unsteady_baseline_that_recovers_is_invalid(self):
         # The engine loses readiness and a node is tainted between -20 s and -10 s, both back before the injection.

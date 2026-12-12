@@ -49,16 +49,18 @@ def read_jsonl(path):
 
 def watch_covers(rows, kind, t_from, t_to):
     """Reports why a watch stream does not cover [t_from, t_to], or None when it does."""
-    if any(r.get("watch") == kind and "truncated" in r for r in rows):
+    truncated = [r["truncated"] for r in rows if r.get("watch") == kind and "truncated" in r]
+    if any(t < t_to for t in truncated):
         return f"{kind} watch was truncated mid-event, so an event may be missing"
     starts = [r["start"] for r in rows if r.get("watch") == kind and "start" in r]
     ends = [r["end"] for r in rows if r.get("watch") == kind and "end" in r]
-    if len(starts) != 1 or len(ends) != 1:
+    if len(starts) != 1 or len(ends) > 1 or not ends and not truncated:
         return f"{kind} watch has {len(starts)} start and {len(ends)} end lines"
     if starts[0] > t_from:
         return f"{kind} watch started {starts[0] - t_from:.1f} s after the window opened"
-    if ends[0] < t_to:
-        return f"{kind} watch ended {t_to - ends[0]:.1f} s before the window closed"
+    terminal = ends + truncated
+    if max(terminal) < t_to:
+        return f"{kind} watch ended {t_to - max(terminal):.1f} s before the window closed"
     return None
 
 
