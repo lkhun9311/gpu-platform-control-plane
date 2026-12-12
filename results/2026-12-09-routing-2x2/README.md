@@ -1,4 +1,4 @@
-# Routing 2×2 on two A10Gs: PendingPrefill moved the full TTFT p99 by less than the spread of repeated runs at either step budget; it was lower at a 2048-token step under both policies, with less KV cache
+# Routing 2×2 on two A10Gs, one run per cell: PendingPrefill moved the full TTFT p99 by less than the spread of repeated runs at either step budget; the full p99 was lower at a 2048-token step under both policies, which this run does not separate from a 4.38% smaller KV cache or from session-to-session variation
 
 ## What was asked
 
@@ -30,7 +30,7 @@ Five hypotheses, H1 to H5, with their directions and refutations, were [register
 | H2 `PendingPrefill`'s full p99 is lower, primary: `shared-942` at 512 | **NOT SUPPORTED**, within the 240.1 ms spread | 2,470.3 against 2,610.1 ms |
 | H2, the other three pairs, reported without a verdict | within the spread in all three | 1,865.7 against 1,972.2; 2,368.1 against 2,349.2; 1,855.4 against 1,995.2 ms |
 | H3 `PendingPrefill`'s hit ratio is at most 0.05 lower | **HELD** in 4 of 4 pairs | 0.0265 to 0.0369 lower |
-| H4 the full p99 is lower at 2048 than at 512 | **not refuted**; lower by more than the spread in all four cases | 2,610.1 to 1,972.2 and 2,470.3 to 1,865.7 ms in `shared-942`; 2,349.2 to 1,995.2 and 2,368.1 to 1,855.4 ms in `shared-945` |
+| H4 the full p99 is lower at 2048 than at 512 | **not refuted**; lower by more than the registered 240.1 ms in all four cases, but by less than the 554.9 ms two sessions of one cell differed in two of them | 2,610.1 to 1,972.2 and 2,470.3 to 1,865.7 ms in `shared-942`; 2,349.2 to 1,995.2 and 2,368.1 to 1,855.4 ms in `shared-945` |
 | H5 interaction, reported and not judged | `PrefixAffinity` less `PendingPrefill`: `shared-942` +139.9 ms at 512 and +106.6 at 2048; `shared-945` −18.8 at 512 and +139.8 at 2048 | |
 
 | Policy | Block | Budget | n | Hit ratio | TTFT p50 ms | TTFT p99 ms | p99 without compulsory misses ms | Goodput req/s |
@@ -65,7 +65,7 @@ Every one of the 3,860 requests returned HTTP 200 with a terminated stream and 6
 - **One run per cell.** No interval; each p99 is one observation, set by five requests.
 - **The spread rule may be too narrow.** `PrefixAffinity` at 512 on `shared-942` ran on the same trace, policy, budget and instance type on 2026-12-08, and its full p99 was 3,165.0 ms then and 2,610.1 ms here, 554.9 ms apart, against the 240.1 ms the rule allows.
   The two runs also differed in session, gateway build and arm position, so the gap is not a run-to-run variation with the setup held fixed.
-  The rule was not changed after the fact, but the smallest of the four budget differences is smaller than that gap.
+  The rule was not changed after the fact, but two of the four budget differences, 354.0 ms (`PrefixAffinity`, `shared-945`) and 512.7 ms (`PendingPrefill`, `shared-945`), are smaller than that gap, and the other two, 637.9 and 604.6 ms in `shared-942`, exceed it by less than 85 ms.
 - **`PrefixAffinity` at 2048 is not tuned for 2048.** The gateway's step budget stayed at 512 in every cell, so its load escape still assumed 512.
 - **The budget comparison balances order only across the two blocks.** The 2048 cells ran last in `shared-942` and first in `shared-945`, so a linear drift cancels only between the blocks, and one that is not linear is not balanced at all.
 - **Inter-token latency and decode throughput were not endpoints,** and a larger step may worsen them for requests already decoding.

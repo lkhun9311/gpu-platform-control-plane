@@ -1,4 +1,4 @@
-# Prefix-aware routing on two A10Gs: higher cache hit ratio and a shorter tail for repeat requests; the full p99 fell in one block, and in the other the same request set it in both arms
+# Prefix-aware routing on two A10Gs, one run per cell with `LeastQueue` always first: a higher cache hit ratio, a lower median and a shorter tail for repeat requests; the full p99 fell in `shared-941` and in `shared-942` the same five compulsory misses set it under both policies
 
 ## What was asked
 
@@ -13,8 +13,9 @@ The same session also checked an unmodified Open WebUI through the gateway.
 - **Load:** two frozen traces, `shared-941` (485 requests) and `shared-942` (482 requests), each replayed once under `LeastQueue` and once under `PrefixAffinity`: four cells.
   A request carries a 41,000-character prompt that shares its prefix with the other requests of its group, and asks for 64 output tokens.
 - **Scoring:** [`score_routing.py`](../../hack/eks-serve/gpu-case/score_routing.py), whose output is [`routing-verdict.txt`](../../hack/prefix-route/2026-12-08-gpu-case/gpu-case/routing-verdict.txt).
-  That file is the scorer as it ran: its first line, "P1 to P4 held in both blocks", claims a P3 that is registered and judged for `shared-942` only, and its P5 line for `shared-942` prints a direction that the current scorer withholds (see below).
-  Every number in it is unchanged when the archive is scored again.
+  That file is the scorer as it ran, and its first line overstates: "P1 to P4 held in both blocks" claims a P3 that is registered and judged for `shared-942` only.
+  Its P5 line for `shared-942` also prints "not lower", a direction that the current scorer withholds (see below).
+  The archive scored again by `score_routing.py` at `f89bf257` is [`routing-verdict-rescored.txt`](routing-verdict-rescored.txt): its first line is "P1, P2 and P4 held in both blocks, and P3 in shared-942", it adds the rows that set each p99, and every number is unchanged.
   The hit ratio is the engines' own prefix-cache counters, hit tokens over prompt tokens, summed over both engines.
   A compulsory miss is the first request of a prefix group, which no routing policy can serve from cache.
 
@@ -58,9 +59,31 @@ Open WebUI, unmodified, passed 23 of 23 checks through the gateway against these
 - **Goodput did not pay for it.** Requests with a TTFT of at most 2,000 ms per second of trace were 1% to 2% more, not fewer.
   This is goodput at a fixed offered load; no saturation throughput was measured.
 
+## The same cells in three sessions, exploratory
+
+Three sessions ran these four cells: 2026-10-28 (run 2), 2026-12-06 and this one.
+[`cross_session.py`](../../hack/eks-serve/gpu-case/cross_session.py) recomputes them from the archived rows with the scorer's definitions and reproduces every figure in the table above.
+
+| block | session | `LeastQueue` p50 ms | `PrefixAffinity` p50 ms | `LeastQueue` p99 ms | `PrefixAffinity` p99 ms | p99 without compulsory misses, LQ / PA ms |
+|---|---|---:|---:|---:|---:|---|
+| `shared-941` | 2026-10-28 | 208.5 | 80.3 | 2,279.5 | 1,314.4 | 2,202.8 / 1,007.8 |
+| `shared-941` | 2026-12-06 | 139.5 | 79.0 | 2,039.4 | 1,315.7 | 2,015.7 / 1,005.3 |
+| `shared-941` | 2026-12-08 | 137.9 | 80.5 | 2,058.5 | 1,384.4 | 2,012.6 / 749.7 |
+| `shared-942` | 2026-10-28 | 194.0 | 79.5 | 3,129.2 | 3,139.0 | 1,997.9 / 1,115.0 |
+| `shared-942` | 2026-12-06 | 201.1 | 78.5 | 3,153.6 | 3,150.6 | 1,840.9 / 1,115.0 |
+| `shared-942` | 2026-12-08 | 201.9 | 81.2 | 3,142.6 | 3,165.0 | 1,996.2 / 1,114.3 |
+
+- In every session `PrefixAffinity` had the lower median and the lower p99 without compulsory misses in both blocks.
+- In `shared-941` its full p99 was lower in all three sessions, by 674.1 to 965.1 ms, while one policy's full p99 ranged over 240.1 ms (`LeastQueue`) and 70.0 ms (`PrefixAffinity`) across them.
+  In this session its five slowest rows were all compulsory misses, and four of `LeastQueue`'s five were repeat requests ([`routing-verdict-rescored.txt`](routing-verdict-rescored.txt), the tail lines).
+- In `shared-942` the full p99 was within 22.4 ms between the policies in every session, because the same compulsory misses set it.
+- This is not a registered result and gives no interval.
+  The comparison was chosen after the rows were seen, `LeastQueue` ran before `PrefixAffinity` in every session, and the gateway build differed between sessions, so neither arm order nor build is separated from the policy.
+  The 2026-12-06 session's verdict stayed incomplete because of sampler gaps in one cell; its request rows, which this table reads, are complete.
+
 ## What this does not show
 
-- **One run per cell.** No interval; the 2026-12-08 run is also a rerun the plan did not preregister.
+- **One run per cell in this session.** No interval; the 2026-12-08 run is also a rerun the plan did not preregister.
   The run before it, on 2026-12-06, met P1 to P4 with a hit ratio of 0.8201 against 0.5576 and 0.8191 against 0.5310, but its verdict stayed incomplete because a sampler defect left gaps in one cell.
 - **The arm order was not balanced.** `LeastQueue` ran first in both blocks.
   Each cell started with fresh engines and a fresh gateway, which reduces an order effect but does not rule it out.

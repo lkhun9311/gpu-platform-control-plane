@@ -1,4 +1,4 @@
-# One noisy tenant made another tenant's slowest responses 23.0x slower on a shared GPU
+# On one A10G engine at one load, a long-prompt tenant raised another tenant's TTFT p99 23.0x over that tenant alone on the engine
 
 ![Victim TTFT p99: 174 ms alone, 3,998 ms sharing one engine](charts/victim-ttft-p99.svg)
 
@@ -24,7 +24,10 @@ Total output throughput stayed level, 589.2 against 589.3 tokens a second: the c
 
 ## What this does not show
 
-- Isolation. It measures contention on one shared engine; this run bought no split-card arm.
+- Isolation, or what isolation would buy back.
+  It measures contention on one shared engine against the victim alone; no arm gave each tenant its own card, and no arm pooled both tenants over two cards.
+- Other load shapes.
+  One premium length (256 tokens), one contender length (8,192 tokens) and one rate; the ratio is a property of that shape, not of sharing in general.
 - A confidence interval. Five repetitions of one trace show stability at one load, not variation over loads, seeds or machines.
 - Splitting the card: a separate rerun at this prompt length found time-slicing worse than sharing, and its answer is INCONCLUSIVE ([index](../INDEX.md)).
 
