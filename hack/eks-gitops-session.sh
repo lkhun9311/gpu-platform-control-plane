@@ -98,7 +98,7 @@
 #   APPROVED_STEP_SHA256   with TRAIN=allreduce, the sha256 of experiments/multi-gpu-throughput/ddp_step_bench.py
 #   NCCLTESTS_IMAGE   with TRAIN=allreduce, the nccl-tests image built from experiments/multi-gpu-throughput/nccl-tests,
 #                     named by digest (repository@sha256:...)
-#   TRAIN=restart     instead buys THREE g5.xlarge in the `gpu` group in ap-northeast-2a, builds the EFS volume, and runs the
+#   TRAIN=restart     instead buys THREE g5.xlarge (TWO for RESTART_STAGE=realtrain) in the `gpu` group in ap-northeast-2a, builds the EFS volume, and runs the
 #                     distributed restart session's registered cases (docs/superpowers/specs/2026-11-01-distributed-restart-design.md,
 #                     "The paid session: apparatus"); needs TRAIN_AZ=ap-northeast-2a, APPROVED_TRAIN_SHA256 of
 #                     experiments/distributed-restart/train.py, a clean tree, RESTART_STAGE, and a credential and
@@ -106,8 +106,13 @@
 #   RESTART_STAGE     with TRAIN=restart, `smoke` (reference, no-rng-control, dcgm-1, terminate-wait-1: the first paid
 #                     stage, inspected before anything else is bought) or `full` (every kind at hack/lib/restart-session.sh's
 #                     RESTART_REPS) or `retarget` (reference, no-rng-control, rank-kill and dcgm twice each: the changes made
-#                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md); a stage whose TTL_MINUTES
-#                     and destroy outlive a 720-minute credential is refused
+#                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md) or `realtrain` (a small GPT
+#                     on Tiny Shakespeare, two baselines, the RNG control, rank-kill, hang and terminate-wait three times
+#                     each on two nodes, docs/superpowers/specs/2026-12-12-restart-real-training-design.md; needs
+#                     RESTART_CORPUS and TTL_MINUTES of at least 579); a stage whose TTL_MINUTES and destroy outlive a
+#                     720-minute credential is refused
+#   RESTART_CORPUS    with RESTART_STAGE=realtrain, the path of Tiny Shakespeare's input.txt on this machine, checked
+#                     against its pinned sha256 before anything is built
 
 set -euo pipefail
 
@@ -546,7 +551,8 @@ case "$TRAIN" in
     log "TRAIN=allreduce: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE of $TRAIN_GPUS_PER_NODE GPUs, price ceiling \$$TRAIN_MAX_PRICE, GPU budget ${TRAIN_GPU_BUDGET}s"
     ;;
   restart)
-    # The distributed restart session: three g5.xlarge, two ranks and a spare, an EFS volume, the stage's cases.
+    # The distributed restart session: g5.xlarge for two ranks (and a spare, for every stage before realtrain), an EFS
+    # volume, the stage's cases.
     [[ -z "$SERVE$STUDY" ]] || die "TRAIN=restart with SERVE or STUDY would buy GPUs in two groups under one deadline; run one"
     # shellcheck source=hack/lib/train-session.sh
     . hack/lib/train-session.sh
@@ -556,7 +562,10 @@ case "$TRAIN" in
     . hack/lib/gpu-fault.sh
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh
-    TRAIN_NODES=3
+    # The stage is named, never defaulted, because which cases are bought is the owner's decision, not this script's.
+    RESTART_STAGE="${RESTART_STAGE:-}"
+    restart_apply_stage
+    TRAIN_NODES="$RESTART_GROUP_SIZE"
     # The provenance is a commit: the trainer is hashed from this tree and the scorer refuses a dirty one afterwards,
     # so a dirty tree is refused here, before anything is spent on a run the scorer would refuse.
     why="$(restart_clean_tree_refusal)" || die "$why"
@@ -568,10 +577,10 @@ case "$TRAIN" in
     why="$(train_node_count_refusal "$TRAIN_NODES")" || die "$why"
     why="$(restart_zone_refusal "$TRAIN_AZ")" || die "$why"
     log "TRAIN_AZ: $why"
-    # The stage is named, never defaulted, because which cases are bought is the owner's decision, not this script's.
-    RESTART_STAGE="${RESTART_STAGE:-}"
+    why="$(restart_corpus_refusal)" || die "$why"
+    log "$why"
     TRAIN_GPU_BUDGET="$(restart_gpu_budget 2>&1)" ||
-      die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget or corelimit: $TRAIN_GPU_BUDGET"
+      die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget, corelimit or realtrain: $TRAIN_GPU_BUDGET"
     # RESTART_OUT is set to this when the cases start, long after the purchase this refusal is for.
     why="$(restart_launch_refusal "$EXDIR/restart")" || die "$why"
     log "$why"
@@ -1711,6 +1720,8 @@ restart_before_purchase() {
   ok "R2: $why"
   why="$(restart_reader)" || { bad "R3: $why"; return 1; }
   ok "R3: $why"
+  why="$(restart_seed_corpus)" || { bad "R3 corpus: $why"; return 1; }
+  ok "R3 corpus: $why"
   why="$(restart_enable_fault_path)" || { bad "R4: $why"; return 1; }
   ok "R4: $why"
   # R2 again: until R4 turned automated sync off, a promotion could sync a different operator after R2 read it, and R4
@@ -1719,7 +1730,7 @@ restart_before_purchase() {
   ok "R2 after R4: $why"
 }
 
-# train_run_restart IDS ZONES: the registered cases on the three qualified nodes, scored as they end and at the end.
+# train_run_restart IDS ZONES: the registered cases on the qualified nodes, scored as they end and at the end.
 train_run_restart() {
   local ids="$1" zones="$2" warmed="$EXDIR/restart/warmed.txt" out
   : >"$warmed"
@@ -1736,6 +1747,9 @@ train_run_restart() {
     echo "rendezvous_timeout=$RESTART_RENDEZVOUS_TIMEOUT"
     echo "case_budget=$RESTART_CASE_BUDGET"
     echo "stage=$RESTART_STAGE"
+    echo "group_size=$RESTART_GROUP_SIZE"
+    echo "workload_env=$RESTART_WORKLOAD_ENV"
+    echo "fault_window=$RESTART_FAULT_MIN_STEP-$RESTART_FAULT_MAX_STEP"
     echo "gpu_budget_s=$TRAIN_GPU_BUDGET"
     echo "efs=$RESTART_FS_ID"
     echo "train_az=$TRAIN_AZ"

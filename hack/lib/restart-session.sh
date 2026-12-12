@@ -79,6 +79,17 @@ RESTART_MOUNT=/state
 # destroy must stay within RESTART_CREDENTIAL_MAX_MIN, so 11,640 + 9,900 x REPS <= 660 x 60 = 39,600.
 # REPS = 2 needs TTL_MINUTES 524 (564 with the destroy); REPS = 3 needs 689 (729), which no 720-minute credential covers.
 RESTART_REPS=2
+# How many GPU nodes the group holds when the cases start; every stage before realtrain bought two ranks and a spare.
+RESTART_GROUP_SIZE=3
+# Extra trainer settings every case of the stage exports; none before realtrain.
+RESTART_WORKLOAD_ENV=""
+# The corpus the gpt workload trains on, on the machine running the session, and where the ranks read it.
+RESTART_CORPUS="${RESTART_CORPUS:-}"
+RESTART_CORPUS_SHA256=86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed
+RESTART_CORPUS_PATH=$RESTART_MOUNT/corpus/input.txt
+# The realtrain stage's in-trainer fault step and save interval; train.py and score_eks.py register the same.
+RESTART_REALTRAIN_FAULT_STEP=150
+RESTART_REALTRAIN_SAVE_EVERY=10
 RESTART_POLL="${RESTART_POLL:-1}"
 RESTART_FENCED_ANN=platform.lkhun9311.github.io/fenced-nodes
 RESTART_FAULT_FLAGS=(--gpu-fault-source=dcgm --gpu-fault-evict-workloads)
@@ -105,6 +116,12 @@ restart_cases() {
     smoke) printf '%s\n' reference no-rng-control dcgm-1 terminate-wait-1 ;;
     retarget) printf '%s\n' reference no-rng-control rank-kill-1 rank-kill-2 dcgm-1 dcgm-2 ;;
     corelimit) printf '%s\n' reference rank-kill-1 rank-kill-2 rank-kill-3 rank-kill-4 rank-kill-5 rank-kill-6 dcgm-1 dcgm-2 dcgm-3 ;;
+    # realtrain: two uninterrupted baselines, the RNG control, then the three fault kinds in rounds, so no kind runs all
+    # early or all late in the session (docs/superpowers/specs/2026-12-12-restart-real-training-design.md).
+    realtrain)
+      printf '%s\n' reference reference-2 no-rng-control
+      for i in 1 2 3; do printf '%s\n' "rank-kill-$i" "hang-$i" "terminate-wait-$i"; done
+      ;;
     full)
       echo reference
       echo no-rng-control
@@ -113,10 +130,83 @@ restart_cases() {
       done
       ;;
     *)
-      echo "RESTART_STAGE is '${RESTART_STAGE:-}', not smoke, full, retarget or corelimit" >&2
+      echo "RESTART_STAGE is '${RESTART_STAGE:-}', not smoke, full, retarget, corelimit or realtrain" >&2
       return 1
       ;;
   esac
+}
+
+# restart_apply_stage: the settings RESTART_STAGE registers where they differ from the first stages' defaults; call it
+# once RESTART_STAGE is set and before anything reads them.
+#
+# realtrain trains the gpt workload of train.py for 300 steps, saving every 10, on a group of two GPU nodes with no
+# spare.
+# Its steps take milliseconds on an A10G, so each waits 0.25 s, which keeps the run near 100 s and the termination
+# window, steps 100 to 250, near 40 s wide: wide enough for the runner to resolve its target and inject, and short
+# enough that a terminate-wait case, whose recovery took 410 s in the full stage, still ends inside the 720 s budget.
+# Core dumps are off in every case: with them on, a rank-kill's surviving rank took about 40 s longer to exit
+# (docs/superpowers/specs/2026-11-06-restart-corelimit-design.md), which would be measured as recovery.
+restart_apply_stage() {
+  # The first stages' values, as this file set them, so a caller that runs one stage after another, as the kind
+  # rehearsal does, never carries realtrain's settings into a stage registered without them.
+  RESTART_STEPS=30 RESTART_STEP_SLEEP=2 RESTART_BALLAST_MB=16 RESTART_FAULT_MIN_STEP=10 RESTART_FAULT_MAX_STEP=25
+  RESTART_GROUP_SIZE=3 RESTART_WORKLOAD_ENV=""
+  case "${RESTART_STAGE:-}" in
+    realtrain)
+      RESTART_STEPS=300
+      RESTART_STEP_SLEEP=0.25
+      RESTART_BALLAST_MB=0
+      RESTART_FAULT_MIN_STEP=100
+      RESTART_FAULT_MAX_STEP=250
+      RESTART_GROUP_SIZE=2
+      RESTART_WORKLOAD_ENV="export CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=$RESTART_REALTRAIN_SAVE_EVERY CKPT_DATA=$RESTART_CORPUS_PATH"
+      ;;
+  esac
+}
+
+# restart_corpus_refusal: why the stage cannot train, when it needs the corpus and RESTART_CORPUS is not the pinned one.
+# Checked before anything is bought, because train.py refuses any other bytes and every case would then fail at once.
+restart_corpus_refusal() {
+  [[ -n "$RESTART_WORKLOAD_ENV" ]] || {
+    echo "the stage trains no corpus"
+    return 0
+  }
+  [[ -f "$RESTART_CORPUS" ]] || {
+    echo "RESTART_CORPUS is '${RESTART_CORPUS}', not a file; it must be Tiny Shakespeare's input.txt"
+    return 1
+  }
+  local got
+  got="$(sha256sum "$RESTART_CORPUS" | cut -d' ' -f1)" || return 1
+  [[ "$got" == "$RESTART_CORPUS_SHA256" ]] || {
+    echo "RESTART_CORPUS $RESTART_CORPUS has sha256 $got, not the pinned $RESTART_CORPUS_SHA256"
+    return 1
+  }
+  echo "the corpus is the pinned $RESTART_CORPUS_SHA256"
+}
+
+# restart_seed_corpus: the corpus written to the volume through the reader Pod and its sha256 read back from there, so
+# every rank reads the bytes the session checked; succeeds at once for a stage that trains none.
+restart_seed_corpus() {
+  [[ -n "$RESTART_WORKLOAD_ENV" ]] || {
+    echo "the stage trains no corpus"
+    return 0
+  }
+  local out dir="${RESTART_CORPUS_PATH%/*}"
+  # Written under a temporary name and renamed, so a rank never opens a half-written corpus.
+  out="$(gzip -c "$RESTART_CORPUS" | rkt 120 -n "$RESTART_NS" exec -i rst-reader -- sh -c \
+    "mkdir -p '$dir' && gunzip -c >'$RESTART_CORPUS_PATH.tmp' && mv '$RESTART_CORPUS_PATH.tmp' '$RESTART_CORPUS_PATH'" 2>&1)" || {
+    echo "could not write the corpus to the volume: ${out:0:200}"
+    return 1
+  }
+  out="$(rkt 60 -n "$RESTART_NS" exec rst-reader -- sha256sum "$RESTART_CORPUS_PATH" 2>&1)" || {
+    echo "could not read the corpus back: ${out:0:200}"
+    return 1
+  }
+  [[ "${out%% *}" == "$RESTART_CORPUS_SHA256" ]] || {
+    echo "the corpus on the volume reads as '${out:0:80}', not $RESTART_CORPUS_SHA256"
+    return 1
+  }
+  echo "the corpus is on the volume at $RESTART_CORPUS_PATH as $RESTART_CORPUS_SHA256"
 }
 
 # restart_pre_seconds CASE PREVIOUS: the share of CASE's slot before its submission, which depends on what the
@@ -351,12 +441,42 @@ EOF
 restart_case_env() {
   case "${1%-[0-9]*}" in
     reference | dcgm | terminate-spare | terminate-wait) echo "" ;;
-    # Rank 0 dies right after LATEST names step 12, and attempt 2 resumes from it without the RNG.
-    no-rng-control) echo "export CKPT_FAULT=kill-after-latest:12 CKPT_LOAD=no-rng" ;;
-    # Rank 1 is SIGKILLed with its shard of step 12 written and not synced, so attempt 2 resumes from step 11.
-    rank-kill) echo "export CKPT_FAULT=kill-before-fsync:12:1" ;;
+    # realtrain's control dies as its rank-kill does, so its restore can be compared component by component with the
+    # save both ranks recorded at step 140, and it differs from a rank-kill in the RNG alone.
+    no-rng-control)
+      if [[ "${RESTART_STAGE:-}" == realtrain ]]; then
+        echo "export CKPT_FAULT=kill-before-fsync:$RESTART_REALTRAIN_FAULT_STEP:1 CKPT_LOAD=no-rng"
+      else
+        # Rank 0 dies right after LATEST names step 12, and attempt 2 resumes from it without the RNG.
+        echo "export CKPT_FAULT=kill-after-latest:12 CKPT_LOAD=no-rng"
+      fi
+      ;;
+    rank-kill)
+      if [[ "${RESTART_STAGE:-}" == realtrain ]]; then
+        echo "export CKPT_FAULT=kill-before-fsync:$RESTART_REALTRAIN_FAULT_STEP:1"
+      else
+        # Rank 1 is SIGKILLed with its shard of step 12 written and not synced, so attempt 2 resumes from step 11.
+        echo "export CKPT_FAULT=kill-before-fsync:12:1"
+      fi
+      ;;
+    # Rank 1 stops before step 150's forward pass; rank 0 waits in that step's all-reduce until the collective timeout.
+    hang)
+      [[ "${RESTART_STAGE:-}" == realtrain ]] || return 1
+      echo "export CKPT_FAULT=hang:$RESTART_REALTRAIN_FAULT_STEP:1"
+      ;;
     *) return 1 ;;
   esac
+}
+
+# restart_timeout_env: the settings that decide how a timed-out collective ends a rank, pinned for realtrain, whose hang
+# case measures that.
+# In torch 2.5.1 a timeout is handled by the NCCL watchdog under async error handling 3, which tears the process down;
+# blocking wait would raise in Python instead, and debug DETAIL or a dump on timeout makes the watchdog wait for its
+# heartbeat timeout, 480 s by default, before it acts, which would put that wait inside the recovery.
+# Earlier stages leave them as the image has them, as they ran.
+restart_timeout_env() {
+  [[ "${RESTART_STAGE:-}" == realtrain ]] || return 0
+  echo "unset TORCH_DISTRIBUTED_DEBUG; export TORCH_NCCL_ASYNC_ERROR_HANDLING=3 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_DUMP_ON_TIMEOUT=0"
 }
 
 # restart_render_job NAME NS QUEUE JOB_ID CASE: the case's MLTrainingJob as JSON.
@@ -401,9 +521,11 @@ restart_render_job() {
     "export CKPT_BACKEND=nccl CKPT_RUN_ID=$name CKPT_DIR=$RESTART_MOUNT CKPT_JOB_ID=$job_id CKPT_STEPS=$RESTART_STEPS CKPT_STEP_SLEEP=$RESTART_STEP_SLEEP" \
     "export CKPT_BALLAST_MB=$RESTART_BALLAST_MB CKPT_COLLECTIVE_TIMEOUT=$RESTART_COLLECTIVE_TIMEOUT CKPT_RENDEZVOUS_TIMEOUT=$RESTART_RENDEZVOUS_TIMEOUT OMP_NUM_THREADS=1" \
     "export NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET NCCL_DEBUG_FILE=\"\$nccl_dir/a\${TRAINING_ATTEMPT}-r\${RANK}-%h.%p.log\"" \
+    "$(restart_timeout_env)" \
+    "$RESTART_WORKLOAD_ENV" \
     "$extra" \
     "$limit" \
-    "echo \"rank-env: core_limit=\$(ulimit -c) core_pattern=\$(cat /proc/sys/kernel/core_pattern) torch_nccl_async_error_handling=\${TORCH_NCCL_ASYNC_ERROR_HANDLING:-unset}\"" \
+    "echo \"rank-env: core_limit=\$(ulimit -c) core_pattern=\$(cat /proc/sys/kernel/core_pattern) torch_nccl_async_error_handling=\${TORCH_NCCL_ASYNC_ERROR_HANDLING:-unset} torch_nccl_blocking_wait=\${TORCH_NCCL_BLOCKING_WAIT:-unset} torch_distributed_debug=\${TORCH_DISTRIBUTED_DEBUG:-unset} torch_nccl_dump_on_timeout=\${TORCH_NCCL_DUMP_ON_TIMEOUT:-unset}\"" \
     "python /tmp/train.py &" \
     "child=\$!" \
     "trap 'kill -TERM \$child' TERM" \
@@ -530,6 +652,11 @@ restart_registered_stage() {
 # restart_core_limit CASE: 0 when CASE runs with core dumps off, inherited when it keeps the node's limit.
 # The default list is corelimit's even rank-kill cases, interleaved with the odd ones so neither arm runs all early.
 restart_core_limit() {
+  # realtrain turns them off in every case, for the reason restart_apply_stage gives.
+  [[ "${RESTART_STAGE:-}" != realtrain ]] || {
+    echo 0
+    return 0
+  }
   local nocore=" ${RESTART_NOCORE_CASES-$([[ "${RESTART_STAGE:-}" == corelimit ]] && echo rank-kill-2 rank-kill-4 rank-kill-6)} "
   case "$nocore" in *" $1 "*) echo 0 ;; *) echo inherited ;; esac
 }
@@ -2018,7 +2145,7 @@ restart_notrun() {
 # Each case runs in a slot with one absolute deadline, and the share before its submission has one too, both the
 # shares restart_gpu_budget adds up, so the session's deadline was sized for what can run and not for what usually does.
 restart_run() {
-  local warmed="$1" cases case kind verdict void_run=0 stop="" want=3 out prev="" slot slot_dl pre_dl reserve rc
+  local warmed="$1" cases case kind verdict void_run=0 stop="" want="$RESTART_GROUP_SIZE" out prev="" slot slot_dl pre_dl reserve rc
   cases="$(restart_cases 2>&1)" || {
     echo "stopped early: $cases"
     return 1
@@ -2090,8 +2217,12 @@ restart_run() {
     if [[ "$verdict" == VOID || -z "$verdict" ]]; then void_run=$((void_run + 1)); else void_run=0; fi
     if [[ -n "$stop" ]]; then
       :
-    elif [[ "$case" == reference || "$case" == no-rng-control ]] && [[ "$verdict" != ACCEPTED ]]; then
+    elif [[ "$case" == reference || "$case" == reference-2 || "$case" == no-rng-control ]] && [[ "$verdict" != ACCEPTED ]]; then
       stop="$case was ${verdict:-unscored}, and every measured case is compared with it"
+    elif [[ "${RESTART_STAGE:-}" == realtrain && "$case" == *-1 && "$verdict" != ACCEPTED ]]; then
+      # The first round has one case of each kind; one that did not pass says the apparatus or the platform is not
+      # what the later repetitions would measure, so they are not bought.
+      stop="$case, in the first round, was ${verdict:-unscored}"
     elif ((void_run >= 2)); then
       stop="two cases in a row were VOID"
     elif [[ "$verdict" == NOTRUN ]]; then

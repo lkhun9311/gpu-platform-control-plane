@@ -156,8 +156,8 @@ session "no zone" "TRAIN=restart is registered in ap-northeast-2a" TRAIN_AZ=
 session "another zone" "TRAIN=restart is registered in ap-northeast-2a, and TRAIN_AZ is 'ap-northeast-2c'" TRAIN_AZ=ap-northeast-2c
 session "no approved hash" "needs APPROVED_TRAIN_SHA256" APPROVED_TRAIN_SHA256=
 session "another train.py" "not the approved" APPROVED_TRAIN_SHA256="$(printf '%064d' 0)"
-session "no stage" "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget or corelimit" RESTART_STAGE=
-session "an unknown stage" "RESTART_STAGE is 'all', not smoke, full, retarget or corelimit" RESTART_STAGE=all
+session "no stage" "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget, corelimit or realtrain" RESTART_STAGE=
+session "an unknown stage" "RESTART_STAGE is 'all', not smoke, full, retarget, corelimit or realtrain" RESTART_STAGE=all
 session "a deadline too short" "with RESTART_STAGE=smoke needs TTL_MINUTES of at least 288 for its waits; it is 280" TTL_MINUTES=280
 # A deadline the stage needs, and more than a fresh credential can cover with the destroy after it.
 session "a deadline past the credential limit" "TTL_MINUTES=670 and the 40-minute destroy need 710 min of credential, more than the 700" TTL_MINUTES=670
@@ -535,7 +535,7 @@ out="$(lib render2 'restart_render_job x train-a gpu-train-a x-1 fsdp-1; echo "r
 if [[ "$out" == *"not a registered case"*"rc=1" ]]; then ok "an unregistered case is refused"; else bad "an unregistered case: $out"; fi
 out="$(lib cases 'RESTART_STAGE=smoke restart_cases | paste -sd" "; RESTART_STAGE=full restart_cases | paste -sd" "; RESTART_STAGE=retarget restart_cases | paste -sd" "; RESTART_STAGE=corelimit restart_cases | paste -sd" "; RESTART_STAGE= restart_cases; echo "rc=$?"')"
 want_cases="reference no-rng-control dcgm-1 terminate-wait-1"$'\n'"reference no-rng-control rank-kill-1 rank-kill-2 dcgm-1 dcgm-2 terminate-spare-1 terminate-spare-2 terminate-wait-1 terminate-wait-2"$'\n'"reference no-rng-control rank-kill-1 rank-kill-2 dcgm-1 dcgm-2"$'\n'"reference rank-kill-1 rank-kill-2 rank-kill-3 rank-kill-4 rank-kill-5 rank-kill-6 dcgm-1 dcgm-2 dcgm-3"
-if [[ "$out" == "$want_cases"$'\n'*"not smoke, full, retarget or corelimit"*"rc=1" ]]; then ok "smoke's four cases, full's ten, retarget's six and corelimit's ten in the registered order, and no stage refused"; else bad "the cases: $out"; fi
+if [[ "$out" == "$want_cases"$'\n'*"not smoke, full, retarget, corelimit or realtrain"*"rc=1" ]]; then ok "smoke's four cases, full's ten, retarget's six and corelimit's ten in the registered order, and no stage refused"; else bad "the cases: $out"; fi
 # corelimit's arms: core dumps off for its even rank-kill cases only, set in the rank's own shell before the trainer, and
 # every rank records what it ran with (the corelimit registration).
 out="$(lib arms 'RESTART_STAGE=corelimit; for c in $(restart_cases); do printf "%s=%s " $c $(restart_core_limit $c); done; echo; RESTART_STAGE=retarget restart_core_limit rank-kill-2; RESTART_STAGE=corelimit RESTART_NOCORE_CASES= restart_core_limit rank-kill-2
@@ -543,11 +543,35 @@ for c in rank-kill-1 rank-kill-2; do RESTART_STAGE=corelimit restart_render_job 
 want_arms="reference=inherited rank-kill-1=inherited rank-kill-2=0 rank-kill-3=inherited rank-kill-4=0 rank-kill-5=inherited rank-kill-6=0 dcgm-1=inherited dcgm-2=inherited dcgm-3=inherited "$'\n'"inherited"$'\n'"inherited"$'\n'"0"$'\n'"1"
 if [[ "$out" == "$want_arms" ]]; then ok "corelimit runs its even rank-kill cases without core dumps, and no other stage or case"; else bad "the core-limit arms: $(tr '\n' '|' <<<"$out")"; fi
 out="$(lib arms2 'RESTART_STAGE=corelimit restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | python3 -c "import json, sys; print(json.load(sys.stdin)[\"spec\"][\"command\"][-1])"')"
-if grep -qF 'echo "rank-env: core_limit=$(ulimit -c) core_pattern=$(cat /proc/sys/kernel/core_pattern) torch_nccl_async_error_handling=${TORCH_NCCL_ASYNC_ERROR_HANDLING:-unset}"' <<<"$out" &&
+if grep -qF 'echo "rank-env: core_limit=$(ulimit -c) core_pattern=$(cat /proc/sys/kernel/core_pattern) torch_nccl_async_error_handling=${TORCH_NCCL_ASYNC_ERROR_HANDLING:-unset} torch_nccl_blocking_wait=${TORCH_NCCL_BLOCKING_WAIT:-unset} torch_distributed_debug=${TORCH_DISTRIBUTED_DEBUG:-unset} torch_nccl_dump_on_timeout=${TORCH_NCCL_DUMP_ON_TIMEOUT:-unset}"' <<<"$out" &&
   [[ "$(grep -n 'rank-env' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^python /tmp/train.py &$' <<<"$out" | cut -d: -f1)" ]]; then
   ok "every rank records its core limit, the node's core_pattern and NCCL's error handling before the trainer starts"
 else
   bad "the rank's environment line: $(grep -n 'rank-env\|train.py &' <<<"$out")"
+fi
+
+# realtrain: its cases in rounds, its settings, and what every rank of each of its cases is started with.
+out="$(lib realtrain 'RESTART_STAGE=realtrain; restart_apply_stage; restart_cases | paste -sd" "
+echo "$RESTART_STEPS $RESTART_STEP_SLEEP $RESTART_BALLAST_MB $RESTART_FAULT_MIN_STEP $RESTART_FAULT_MAX_STEP $RESTART_GROUP_SIZE"
+for c in rank-kill-1 hang-1 no-rng-control terminate-wait-1; do restart_case_env $c; restart_core_limit $c; done')"
+want_rt="reference reference-2 no-rng-control rank-kill-1 hang-1 terminate-wait-1 rank-kill-2 hang-2 terminate-wait-2 rank-kill-3 hang-3 terminate-wait-3"$'\n'"300 0.25 0 100 250 2"$'\n'"export CKPT_FAULT=kill-before-fsync:150:1"$'\n'"0"$'\n'"export CKPT_FAULT=hang:150:1"$'\n'"0"$'\n'"export CKPT_FAULT=kill-before-fsync:150:1 CKPT_LOAD=no-rng"$'\n'"0"$'\n\n'"0"
+if [[ "$out" == "$want_rt" ]]; then ok "realtrain's twelve cases in rounds, its settings, its faults at step 150 and no core dumps"; else bad "realtrain's cases and settings: $(tr '\n' '|' <<<"$out")"; fi
+body="$(lib realtrain-render 'RESTART_STAGE=realtrain; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 hang-1' | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+for want in 'CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=10 CKPT_DATA=/state/corpus/input.txt' 'CKPT_FAULT=hang:150:1' 'CKPT_STEPS=300 CKPT_STEP_SLEEP=0.25' \
+  'CKPT_BALLAST_MB=0' 'unset TORCH_DISTRIBUTED_DEBUG; export TORCH_NCCL_ASYNC_ERROR_HANDLING=3 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_DUMP_ON_TIMEOUT=0' \
+  'ulimit -c 0 || exit 88'; do
+  if grep -qF -- "$want" <<<"$body"; then ok "realtrain's hang-1 command has $want"; else bad "realtrain's hang-1 command lacks $want"; fi
+done
+# The earlier stages render as they ran: no workload, no timeout pins, and a hang is not one of their cases.
+out="$(lib realtrain-old 'RESTART_STAGE=full; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | grep -c "CKPT_WORKLOAD\|TORCH_NCCL_BLOCKING_WAIT=0"; restart_case_env hang-1; echo "rc=$?"; echo "$RESTART_GROUP_SIZE $RESTART_STEPS"')"
+if [[ "$out" == "0"$'\n'"rc=1"$'\n'"3 30" ]]; then ok "full renders without the realtrain settings, refuses a hang, and keeps its group of three"; else bad "full after realtrain's settings: $(tr '\n' '|' <<<"$out")"; fi
+# The corpus: refused unless it is the pinned file, before anything is bought.
+printf 'not the corpus' >"$work/corpus-wrong.txt"
+out="$(lib corpus "RESTART_STAGE=realtrain; restart_apply_stage; RESTART_CORPUS=$work/none restart_corpus_refusal; echo rc=\$?; RESTART_CORPUS=$work/corpus-wrong.txt restart_corpus_refusal; echo rc=\$?; RESTART_CORPUS_SHA256=\$(sha256sum $work/corpus-wrong.txt | cut -d' ' -f1) RESTART_CORPUS=$work/corpus-wrong.txt restart_corpus_refusal; echo rc=\$?; RESTART_STAGE=full; restart_apply_stage; restart_corpus_refusal; echo rc=\$?")"
+if [[ "$out" == *"not a file"*"rc=1"*"not the pinned"*"rc=1"*"is the pinned"*"rc=0"*"trains no corpus"*"rc=0" ]]; then
+  ok "a missing or different corpus is refused, the pinned one passes, and a stage without the workload needs none"
+else
+  bad "the corpus refusal: $(tr '\n' '|' <<<"$out")"
 fi
 
 # The budget is the sum of the enforced shares: preparation 4,080 s, each slot its pre share, 1,380 s of submission,
@@ -572,6 +596,12 @@ if [[ "$out" == "22320"$'\n'*"needs TTL_MINUTES of at least 452"*"rc=1"$'\n'*"co
   ok "corelimit's GPU budget of 22320 s, and its TTL_MINUTES of at least 452"
 else
   bad "corelimit's budget: $out"
+fi
+out="$(budget 'RESTART_STAGE=realtrain; restart_apply_stage; restart_gpu_budget; restart_ttl_refusal realtrain 578 "$(restart_gpu_budget)" 1200; echo "rc=$?"; restart_ttl_refusal realtrain 579 "$(restart_gpu_budget)" 1200; echo "rc=$?"')"
+if [[ "$out" == "29940"$'\n'*"needs TTL_MINUTES of at least 579"*"rc=1"$'\n'*"covers its 579"*"rc=0" ]]; then
+  ok "realtrain's GPU budget of 29940 s, and its TTL_MINUTES of at least 579"
+else
+  bad "realtrain's budget: $out"
 fi
 out="$(budget 'RESTART_STAGE=full; restart_gpu_budget; restart_ttl_refusal full 524 "$(restart_gpu_budget)" 1200; echo "rc=$?"')"
 if [[ "$out" == "26640"$'\n'*"covers its 524"*"rc=0" ]]; then ok "full at its two repetitions fits: $(tail -2 <<<"$out" | head -1)"; else bad "full at two: $out"; fi
@@ -2334,7 +2364,7 @@ for log in sorted(d.glob("log-*.txt")):
     log.write_text("".join(out))
 EOF
 out="$(python3 experiments/distributed-restart/score_eks.py "$work/h1" 2>&1)"
-if grep -q '^VOID *reference: .*has save records of steps .* which is not every step but at most its last' <<<"$out"; then
+if grep -q '^VOID *reference: .*has save records of steps .* which is not every step due a save but at most its last' <<<"$out"; then
   ok "a reference with 2 of its 60 saves recorded is VOID, not a median over 2"
 else
   bad "a thin save sample: $(grep '^[A-Z]* *reference' <<<"$out")"
