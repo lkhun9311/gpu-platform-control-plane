@@ -284,22 +284,27 @@ clock_probe() {"""
         self.assertIn("--offset \"$(fault_offset)\"", src)
 
     def test_prepare_preflights_the_offset_with_a_benign_sample_and_clear(self):
-        # A refused offset should stop preparation in two minutes instead of invalidating a whole cell.
+        # Either node can receive a fault, so preparation must prove the offset on both before running a cell.
         with open(os.path.join(HERE, "run.sh")) as f:
             src = f.read()
         prepare = src[src.index("prepare() {"):src.index("\n}\n", src.index("prepare() {"))] + "\n}\n"
         baseline = 'inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "baseline injection on $n"'
-        fault = 'inject "${NODES[0]}" "$FIELD_SBE" 1'
-        seen_fault = 'wait_until 60 readback_is "${NODES[0]}" "$FIELD_SBE" 1'
-        clear = 'inject "${NODES[0]}" "$FIELD_SBE" 0'
-        seen_clear = 'wait_until 60 readback_is "${NODES[0]}" "$FIELD_SBE" 0'
+        loop = 'for n in "${NODES[@]}"; do'
+        fault = 'inject "$n" "$FIELD_SBE" 1'
+        seen_fault = 'wait_until 60 readback_is "$n" "$FIELD_SBE" 1'
+        clear = 'inject "$n" "$FIELD_SBE" 0'
+        seen_clear = 'wait_until 60 readback_is "$n" "$FIELD_SBE" 0'
         for marker in (fault, seen_fault, clear, seen_clear):
             self.assertIn(marker, prepare)
+        fault_pos = prepare.index(fault)
+        preflight = prepare[prepare.rfind(loop, 0, fault_pos):prepare.index("  done", fault_pos)]
+        self.assertLess(preflight.index(loop), preflight.index(fault))
         self.assertLess(prepare.index(baseline), prepare.index(fault))
-        self.assertLess(prepare.index(fault), prepare.index(seen_fault))
-        self.assertLess(prepare.index(seen_fault), prepare.index(clear))
-        self.assertLess(prepare.index(clear), prepare.index(seen_clear))
-        self.assertGreaterEqual(prepare.count('stop "offset $(fault_offset)'), 4)
+        self.assertLess(preflight.index(fault), preflight.index(seen_fault))
+        self.assertLess(preflight.index(seen_fault), preflight.index(clear))
+        self.assertLess(preflight.index(clear), preflight.index(seen_clear))
+        for line in preflight.splitlines()[1:]:
+            self.assertIn('$n', line, line)
 
     def test_eks_prepare_refuses_any_non_spot_gpu_node_before_mutation(self):
         # The owner permits the paid cell only when every selected GPU node is Spot capacity.

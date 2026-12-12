@@ -453,11 +453,13 @@ EOF
     inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "baseline injection on $n"
   done
   for n in "${NODES[@]}"; do wait_until 60 untainted "$n" || stop "$n did not read clear"; done
-  # A quick benign round trip proves the computed offset works before a refusal can waste a whole cell.
-  inject "${NODES[0]}" "$FIELD_SBE" 1 >>"$LOG" 2>&1 || stop "offset $(fault_offset) preflight injection failed"
-  wait_until 60 readback_is "${NODES[0]}" "$FIELD_SBE" 1 || stop "offset $(fault_offset) preflight did not read back 1 within 60 s"
-  inject "${NODES[0]}" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "offset $(fault_offset) preflight clear injection failed"
-  wait_until 60 readback_is "${NODES[0]}" "$FIELD_SBE" 0 || stop "offset $(fault_offset) preflight did not read back 0 within 60 s"
+  # Either node can receive a fault, so a benign round trip proves the computed offset works on both before running a cell.
+  for n in "${NODES[@]}"; do
+    inject "$n" "$FIELD_SBE" 1 >>"$LOG" 2>&1 || stop "offset $(fault_offset) preflight injection failed on $n"
+    wait_until 60 readback_is "$n" "$FIELD_SBE" 1 || stop "offset $(fault_offset) preflight on $n did not read back 1 within 60 s"
+    inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "offset $(fault_offset) preflight clear injection failed on $n"
+    wait_until 60 readback_is "$n" "$FIELD_SBE" 0 || stop "offset $(fault_offset) preflight on $n did not read back 0 within 60 s"
+  done
   {
     echo "commit=$(git rev-parse HEAD)"
     echo "dirty=$(git status --porcelain -- cmd internal api hack/serving-failover | wc -l)"
