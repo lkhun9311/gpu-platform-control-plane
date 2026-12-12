@@ -24,7 +24,7 @@ Private (RFC 1918) addresses, the public EKS AMI ID, Kubernetes UIDs and image d
 Each cell's `raw.jsonl` is kept as `raw.jsonl.gz`, and `runbook-verify/*.out` are renamed `*.out.txt`.
 Each cell's `SHA256SUMS`, written by the study, keeps its list and order; the sums of the files changed above (`manifest.json`, `identity-after.json` and `cell.json` in every cell) were recomputed, and the `raw.jsonl` entry is the sum of the uncompressed rows.
 `holdcap-study/traces/` holds the six dedicated traces the runner derived; the scorer derives them again from the frozen full traces and does not read these copies.
-`SHA256SUMS` in this directory lists every other committed file after those changes.
+`SHA256SUMS` in this directory lists every committed file under it except itself, after those changes: the nine cells' own `SHA256SUMS`, `NOT-COMMITTED.sha256` and this README included.
 
 ## What was not committed
 

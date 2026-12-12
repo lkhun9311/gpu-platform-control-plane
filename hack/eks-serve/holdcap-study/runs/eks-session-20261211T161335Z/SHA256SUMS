@@ -1,3 +1,5 @@
+3897fd0157e41853d55173eabf18a70b31022a7f014cadc93c40ec23c1541aea  ./NOT-COMMITTED.sha256
+6a7f90787fc0a1a94348aa9a87859bb4b5917e42a86a3b35095cefe65b133b30  ./README.md
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./aws-asg.err
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./aws-ebs.err
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./aws-ec2.err
@@ -19,6 +21,7 @@ f39b9d23c79692d1c6d11eda9012e64a24747be2844e7aba38e3ca963b070aff  ./gpu-down.txt
 7d1faa1eabdf41fb5a984fee74566f66312dbe889fef021cca2c2e703d1d35c0  ./gpu-node.json
 0b28d5ecffdce36e942c1536899ee523ac83f0810055c266a6e764208dd6f719  ./gpu-plugin-pods.txt
 bd3670ec1fae102de6632a3dae04ac31866d3c46a49c974e78658b5aa6d954ca  ./holdcap-study/benchharness.sha256
+69181660f6a5a840963b999a63ff65701e333c834770a5894eb7f463ffb1bfbf  ./holdcap-study/cells/851-DedicatedContender/SHA256SUMS
 eeea13f723a50a1eca836c80e4cef64d080ca907ecd9709c85d4028db5a92b0d  ./holdcap-study/cells/851-DedicatedContender/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/851-DedicatedContender/identity-after.json
 e070da96e9bdf7ff4189fd7bde4eababee08898b01656d531848c59f969b5594  ./holdcap-study/cells/851-DedicatedContender/manifest.json
@@ -33,6 +36,7 @@ ad9c5c2448bf1062296aa60b974f966ff4a036461ea0946989eaad79a6515d2b  ./holdcap-stud
 581215c662826bf6323dd974a9783f647c7fbc12970c1159c7bfa98b0e4223b3  ./holdcap-study/cells/851-DedicatedContender/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/851-DedicatedContender/sampler.err
 82fb8dc6230a359c3c8e3803857453d168558ff40926fca2dcddce8b7388ab1d  ./holdcap-study/cells/851-DedicatedContender/samples.jsonl
+e9d2793260dd95e22719176ad3227288944cdaff3c0bf2183301f7536fbfb3a5  ./holdcap-study/cells/851-DedicatedPremium/SHA256SUMS
 de6ff3639a22f1192383697593152ee31ef4e0c76e07dccac2b5828489af7552  ./holdcap-study/cells/851-DedicatedPremium/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/851-DedicatedPremium/identity-after.json
 52d02a120aad30aa2a722b88eb5bc9c3c60b1c774ec98cdc8c65b2bd808a6860  ./holdcap-study/cells/851-DedicatedPremium/manifest.json
@@ -47,6 +51,7 @@ f6330e5358d504f0729f26235436da74e12f6827faab1c937bab61fe7d7665de  ./holdcap-stud
 13ca622ffec0fc67b95fef210fb7dae68d9381c2dfe581ddb192561992943c47  ./holdcap-study/cells/851-DedicatedPremium/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/851-DedicatedPremium/sampler.err
 50371f99c113ca3a8c71527cea951a451d8a5f397e522255febc95b5409c51c5  ./holdcap-study/cells/851-DedicatedPremium/samples.jsonl
+3609032ab58764b65d79f3075a664ac3f7bd8cc3786017bc34afc4e795696fd3  ./holdcap-study/cells/851-Shared/SHA256SUMS
 3ff8a142082eaeef41de4737de1110a077a1bcd534e88d3136165c5e0ee7cb3a  ./holdcap-study/cells/851-Shared/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/851-Shared/identity-after.json
 1a31952f66a5cc9fb2a299ce13381aeb6a83d9d63c8a82a106619f30b4eb7adc  ./holdcap-study/cells/851-Shared/manifest.json
@@ -61,6 +66,7 @@ fbe20fae006e053896e7cd551139f111aab000191cb9b99ab04a9f49dc7b367c  ./holdcap-stud
 fd83d94ac469f89e3afd7ab0cddb1accec71b31698e6bb26cce39fcff4dcecbc  ./holdcap-study/cells/851-Shared/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/851-Shared/sampler.err
 a072425f9291afb1ed7973889d24e662df567682ee6192975454cca08b6b66c5  ./holdcap-study/cells/851-Shared/samples.jsonl
+b17eef4e328cad8024c7f9b1d347184af0925c30840ca48e6f8554949d36a401  ./holdcap-study/cells/852-DedicatedContender/SHA256SUMS
 efd13271474e210790345f69d27db60b674c1cd5aed9bd457b03ef73871a3c8c  ./holdcap-study/cells/852-DedicatedContender/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/852-DedicatedContender/identity-after.json
 5a72264d4de303611316176e5831bd6cbc88a2d1c73583f899fe3ec57dcfb1b8  ./holdcap-study/cells/852-DedicatedContender/manifest.json
@@ -75,6 +81,7 @@ b920f3df7b3326f2376488806b0afe555a43b9149af9c29f4336f78d6c267949  ./holdcap-stud
 4b21b9a638b96a316c793517aea5a022cc569d8f1e6a54a74841831cf985739a  ./holdcap-study/cells/852-DedicatedContender/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/852-DedicatedContender/sampler.err
 35e17133a1fd89090f81ddb4b16d40bd279c40a246a1fc9fa9069063c69bf5ad  ./holdcap-study/cells/852-DedicatedContender/samples.jsonl
+8e4f2afc5da2f910471e5b68989d97bfeaecfd7cd5de4f4ab43f0ea3d750793d  ./holdcap-study/cells/852-DedicatedPremium/SHA256SUMS
 ed1bcfdf9813b6abc1d8b9ecf369e8954a5e81bcd43f7386ffff2e7494c8a728  ./holdcap-study/cells/852-DedicatedPremium/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/852-DedicatedPremium/identity-after.json
 e7c80e90a0c04c65df59f25172907b4a71ee6c609ae398751b7b7c6111686eda  ./holdcap-study/cells/852-DedicatedPremium/manifest.json
@@ -89,6 +96,7 @@ ed573df4a5a951e912890f63c5d079410f2ddbbf80d7f1f52643eb36055909a2  ./holdcap-stud
 f2966badb778a6d4ffc65381564b88f9e8f62d5262b35dcb7f127e6564bfb52f  ./holdcap-study/cells/852-DedicatedPremium/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/852-DedicatedPremium/sampler.err
 efe12fd15d896932dc1538de98a92078a4afd0df428d940456ba79ca54a575a0  ./holdcap-study/cells/852-DedicatedPremium/samples.jsonl
+61f2613bebb23ca2b98300aec58b69bc72f853b969ed5b5e003bd2b39772329f  ./holdcap-study/cells/852-Shared/SHA256SUMS
 86a0d39c2e63cbd97fb33bfab4464d58ed350ee3c67a570852392abb048d77ab  ./holdcap-study/cells/852-Shared/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/852-Shared/identity-after.json
 6cf91847918e185bbc8ba0dc922da6d13e75fa64df0dcff76687f6b24850746d  ./holdcap-study/cells/852-Shared/manifest.json
@@ -103,6 +111,7 @@ e20992a87ca20b19372fc46d95d203b149703b7033b322187eb2f270fb5df224  ./holdcap-stud
 e66ee8ef10d67569e556d98f115cd7566f8f206be1164ee212e3db1d568113d7  ./holdcap-study/cells/852-Shared/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/852-Shared/sampler.err
 c9e77ad62b10927f82f7f6aaa5346ac27014c704801d45c894f975fdd206e8ab  ./holdcap-study/cells/852-Shared/samples.jsonl
+c95af2ba398ea5f72111fedf3aa73e598e9455064c3cf02446e9b30dbcf662e2  ./holdcap-study/cells/853-DedicatedContender/SHA256SUMS
 9b51c72c39957ed90dae1903d09eccdbf5e534e5de09361343257cac8750c641  ./holdcap-study/cells/853-DedicatedContender/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/853-DedicatedContender/identity-after.json
 303c95f00f094b68d6c4b9a6ccb7f17c0c5a9ee635c9707aa28e016f5cafddeb  ./holdcap-study/cells/853-DedicatedContender/manifest.json
@@ -117,6 +126,7 @@ c9e77ad62b10927f82f7f6aaa5346ac27014c704801d45c894f975fdd206e8ab  ./holdcap-stud
 7801099c14d0fa1a48aa3a1f08511ca0128d09337b47efe863c91950deb7ac73  ./holdcap-study/cells/853-DedicatedContender/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/853-DedicatedContender/sampler.err
 a2d0651aface29e810018c24990ef982695d2674feb155a712046dd71686407a  ./holdcap-study/cells/853-DedicatedContender/samples.jsonl
+733fe2b33383f89a636c6470c9eeaa7e0045d94c3d87fec7054fa43f13efe178  ./holdcap-study/cells/853-DedicatedPremium/SHA256SUMS
 9140167e0f921c7c1678dbd95223c3b7a4c0eb5ef0c22ca65fa199ea321cd6e7  ./holdcap-study/cells/853-DedicatedPremium/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/853-DedicatedPremium/identity-after.json
 0e5eaf848fe959faba766f83add09e9a3e5392a2070f7255ec7d6fce85a2d391  ./holdcap-study/cells/853-DedicatedPremium/manifest.json
@@ -131,6 +141,7 @@ b9a69566ee0739687130171a46159b33da050d42c0159d68644804fd360de876  ./holdcap-stud
 7b3f1760ff8547cff52ae76700e1f4ede13ca8f63b7e0681c1a04f6a88898983  ./holdcap-study/cells/853-DedicatedPremium/sampler-reads.tsv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./holdcap-study/cells/853-DedicatedPremium/sampler.err
 45dd40a4893c8b2eee570f49e8fa5d2f6e626347a742cfdfa79d379f65458b32  ./holdcap-study/cells/853-DedicatedPremium/samples.jsonl
+8b9cbb5fc9b5384421085e07b6372f3d3410ef0884264adf371b5394b6480f88  ./holdcap-study/cells/853-Shared/SHA256SUMS
 e5889e9f57453359aa44ba66f1e9850188cb3ae5be50662b8934232c244aeffe  ./holdcap-study/cells/853-Shared/cell.json
 7d747f0c9df2887232a70e90de12118b64ee7f8efbdef4c78d1ed4d83e531535  ./holdcap-study/cells/853-Shared/identity-after.json
 bdb64ac520fa8842cf135ed17da35b720be86b802e4b053a5e381be3b9e12392  ./holdcap-study/cells/853-Shared/manifest.json
