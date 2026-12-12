@@ -121,7 +121,9 @@ class Rep:
         t0 = m["t_inj0"]
         if starts[0]["t0"] > t0 - STEADY_S:
             return "V2 the load began less than the steady-state window before the injection"
-        pre = [r for r in recs if t0 - STEADY_S <= r["sched"] < t0]
+        # Only requests that finished before the injection describe the baseline.
+        # One still in flight at the injection, or sent after it, saw the treatment and is judged with it.
+        pre = [r for r in recs if t0 - STEADY_S <= r["sched"] and r["end"] < t0]
         if not pre or not all(r["ok"] for r in pre):
             return "V2 the steady state did not hold: a request failed in the window before the injection"
         # The state is checked at the baseline's start and at every change inside it, so a blip that recovers before the
@@ -284,7 +286,7 @@ class Rep:
         window = [r for r in recs if first["sent"] <= r["sent"] <= until]
         if not window or recs[-1]["sent"] < until or not all(r["ok"] for r in window):
             return {**res, "verdict": "FAIL", "why": f"P4 the {SUSTAIN_S:.0f} s after the first success were not all successes"}
-        judged = [r for r in recs if t0 <= r["sent"] <= until]
+        judged = exposed(recs, t0, until)
         failed = [r for r in judged if not r["ok"]]
         res["requests"], res["failed"] = len(judged), len(failed)
         if failed:
@@ -349,6 +351,7 @@ class Rep:
         recs = [r for r in self.load if "seq" in r and t0 <= r["sent"] <= m["t_window_end"]]
         if not covers(recs, m["t_window_end"]):
             return {**res, "verdict": "INVALID", "why": "V3 the load did not run to the end of the control window"}
+        recs = exposed([r for r in self.load if "seq" in r], t0, m["t_window_end"])
         res["requests"], res["failed"] = len(recs), sum(1 for r in recs if not r["ok"])
         res["on_flagged_card_s"] = round(m["t_window_end"] - (taint or t0), 3)
         ret = self.score_return(res)
@@ -374,10 +377,16 @@ class Rep:
         recs = [r for r in self.load if "seq" in r and t0 <= r["sent"] <= end]
         if not covers(recs, end):
             return {**res, "verdict": "INVALID", "why": f"V3 the load did not run through the {QUIET_S:.0f} s quiet window"}
+        recs = exposed([r for r in self.load if "seq" in r], t0, end)
         res["requests"], res["failed"] = len(recs), sum(1 for r in recs if not r["ok"])
         if res["failed"]:
             return {**res, "verdict": "FAIL", "why": "N3 requests failed with no fault"}
         return {**res, "verdict": "PASS"}
+
+
+def exposed(recs, t0, until):
+    """The requests the treatment could reach: still in flight at the injection or sent after it, up to until."""
+    return [r for r in recs if r["end"] >= t0 and r["sent"] <= until]
 
 
 def covers(recs, until):
@@ -395,6 +404,8 @@ def arm_verdict(arm, results):
 
 
 def score_dir(root):
+    if not os.path.isdir(root):
+        return {"verdict": "REFUSED", "why": f"no repetitions directory {root}", "arms": {}}
     reps = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
     if not any(os.path.isfile(os.path.join(root, d, "rep.json")) for d in reps):
         return {"verdict": "REFUSED", "why": "no repetition directory with a rep.json", "arms": {}}

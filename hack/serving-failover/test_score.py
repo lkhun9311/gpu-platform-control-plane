@@ -255,6 +255,20 @@ class ScoreTest(unittest.TestCase):
             next(r for r in load if r.get("seq") == 30)["ok"] = False
         self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
 
+    def test_a_request_in_flight_at_the_injection_is_judged_not_baseline(self):
+        # Sent before the injection and failed after it, the request saw the treatment, not an unsteady baseline.
+        def in_flight(sent_after):
+            def b(m, rows, load):
+                r = next(r for r in load if r.get("sched") == T0 - 0.5)
+                r["sent"] = T0 + 0.3 if sent_after else T0 - 0.49
+                r["end"], r["ok"] = T0 + 2.5, False
+            return b
+        base = self.one(evict_rep())
+        r = self.bent(evict_rep(), in_flight(False))
+        self.assertEqual((r["verdict"], r["failed"]), ("PASS", base["failed"] + 1), r)
+        for sent_after in (False, True):
+            self.assertRule(self.bent(surge_rep(), in_flight(sent_after)), "FAIL", "P7")
+
     def test_v2_an_unsteady_baseline_that_recovers_is_invalid(self):
         # The engine loses readiness and a node is tainted between -20 s and -10 s, both back before the injection.
         def engine_blip(m, rows, load):
@@ -420,6 +434,10 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(out["arms"]["E"], "PASS")
         # The other registered arms never ran, so the study does not pass on E alone.
         self.assertEqual((out["verdict"], out["arms"]["N"]), ("NOT PASS", "UNJUDGED"))
+
+    def test_a_study_with_no_repetitions_directory_is_refused_not_raised(self):
+        out = score.score_dir(os.path.join(self.tmp, "never-made"))
+        self.assertEqual(out["verdict"], "REFUSED", out)
 
     def test_a_stopped_repetition_counts_against_its_arm(self):
         fixtures = [("N1", quiet_rep("N")), ("B1", quiet_rep("B"))]
