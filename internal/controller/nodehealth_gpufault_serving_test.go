@@ -338,6 +338,8 @@ func TestGPUFaultEvictsInsteadOfRollingWhenARollWouldReachFurther(t *testing.T) 
 		}},
 		{"rollout in progress", func(d *appsv1.Deployment) { d.Generation = 2 }},
 		{"old replicas still up", func(d *appsv1.Deployment) { d.Status.Replicas = 2 }},
+		// A paused Deployment does not roll when its template changes, so a roll would start no replacement.
+		{"paused", func(d *appsv1.Deployment) { d.Spec.Paused = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := engine("eng", "gpu-1", true, "1")

@@ -95,8 +95,10 @@ func surgeable(dep *appsv1.Deployment) bool {
 // one is evicted alone.
 // With a rollout still in progress, a second template change would replace whatever release that rollout is
 // delivering, so the faulted Pod is evicted and the release is left to finish.
+// A paused Deployment does not roll when its template changes, so a roll would start no replacement and only spend the
+// grace; its Pod is evicted instead.
 func surgeEligible(dep *appsv1.Deployment) bool {
-	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != 1 || !surgeable(dep) {
+	if dep.Spec.Paused || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 1 || !surgeable(dep) {
 		return false
 	}
 	st := dep.Status
