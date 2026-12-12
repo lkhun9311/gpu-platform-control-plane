@@ -395,32 +395,43 @@ class Cell:
         return sum(refused(r) for r in self.rows)
 
     def write_lateness(self) -> list[tuple[str, int]]:
-        """Each row's (tenant, ns from its scheduled instant to the transport finishing the request's write).
+        """Each row's (tenant, ns from its scheduled instant to net/http's WroteRequest callback for the request).
 
-        Unscorable when a row lacks the write time, because a missing stamp read as zero would look punctual.
+        net/http fires that callback once the request is written into its buffered writer, before the buffer is flushed
+        to the socket, so it bounds when the client handed the request to net/http, not when any byte left the host.
+        Unscorable when a row lacks the callback time, because a missing stamp read as zero would look punctual.
         """
         out = []
         for row in self.rows:
             clock = row.get("clock")
             wrote = clock.get("transportWriteNanos") if isinstance(clock, dict) else None
             if not isinstance(wrote, int) or isinstance(wrote, bool):
-                raise Unscorable(f"row {row.get('index')} has no transport write time")
-            # The write time counts from the clock's own origin, so an origin other than the replay's would shift it.
+                raise Unscorable(f"row {row.get('index')} has no WroteRequest callback time")
+            # The callback time counts from the clock's own origin, so an origin other than the replay's would shift it.
             if clock.get("originUnixNanos") != row.get("replayOriginUnixNanos"):
-                raise Unscorable(f"row {row.get('index')} times its write from another origin than the replay's")
+                raise Unscorable(f"row {row.get('index')} times its WroteRequest callback from another origin than the replay's")
+            # The order internal/bench/disposition.go's validateClockOrder requires: the callback cannot precede the send,
+            # and the terminal is taken after Send returns, so a callback outside that span is a broken clock, not a lateness.
+            sent, terminal = clock.get("sendNanos"), clock.get("terminalNanos")
+            if not all(isinstance(v, int) and not isinstance(v, bool) for v in (sent, terminal)):
+                raise Unscorable(f"row {row.get('index')} has no send or terminal time to order its WroteRequest callback against")
+            if not sent <= wrote <= terminal:
+                raise Unscorable(f"row {row.get('index')} has its WroteRequest callback at {wrote} ns, "
+                                 f"not between its send at {sent} ns and its terminal at {terminal} ns")
             out.append((row["tenant"], wrote - row["scheduledOffsetMs"] * 1_000_000))
         return out
 
 
-WRITE_LATENESS = "write-completion lateness (reported, not a registered validity check)"
+WRITE_LATENESS = "HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)"
 
 
 def write_lateness_lines(cells: list[Cell]) -> list[str]:
     """One reported line per cell; no verdict reads any of it.
 
     The registered dispatch check reads sendUnixNanos, which the replay stamps before it calls the sender.
-    Time spent after that in the client, taking a connection and writing the request, is invisible to the check.
+    Time spent after that in the client, taking a connection and handing the request to net/http, is invisible to it.
     This line shows that time, next to the registered figure, without judging it.
+    The callback fires before net/http flushes the request to the socket, so it is not when the request left the host.
     """
     lines = []
     for c in cells:
