@@ -14,7 +14,6 @@ import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
 import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
 import io.github.lkhun9311.gpuaas.billing.rating.reconcile
-import io.micrometer.core.instrument.MeterRegistry
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -178,11 +177,17 @@ class RateUsageJobConfig(
     @StepScope
     fun ratingProcessor(
         prices: TokenPriceSource,
-        meterRegistry: MeterRegistry,
         @Value("#{stepExecution}") step: StepExecution,
     ): ItemProcessor<MeteredRow, RatedLine> {
         val version = RateParams.of(step.jobParameters).priceVersion
-        val rater = TokenRater(version, prices.prices(version), meterRegistry)
+        // The count goes into the step's ExecutionContext because the job is a short-lived process with no metrics
+        // exporter, and the context is what Spring Batch writes to its tables.
+        // It is at least once: a chunk rolled back and rated again on restart counts its rows again, which can only
+        // overstate how many legacy rows were zeroed, never hide one.
+        val rater = TokenRater(version, prices.prices(version)) { reason ->
+            val key = "${TokenRater.ZEROED_TOKENS_KEY}.$reason"
+            step.executionContext.putLong(key, step.executionContext.getLong(key, 0L) + 1L)
+        }
         return ItemProcessor { rater.rate(it) }
     }
 

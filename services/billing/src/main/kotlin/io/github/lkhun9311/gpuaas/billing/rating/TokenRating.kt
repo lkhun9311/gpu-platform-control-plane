@@ -1,6 +1,5 @@
 package io.github.lkhun9311.gpuaas.billing.rating
 
-import io.micrometer.core.instrument.MeterRegistry
 import java.math.BigDecimal
 import java.time.Instant
 import org.slf4j.LoggerFactory
@@ -94,7 +93,7 @@ class UnpricedModelException(model: String, version: Long) :
 class TokenRater(
     private val version: Long,
     prices: Collection<TokenPrice>,
-    private val meterRegistry: MeterRegistry? = null,
+    private val onZeroed: (reason: String) -> Unit = {},
 ) {
     private val byModel = prices.associateBy { it.model }
 
@@ -116,7 +115,7 @@ class TokenRater(
                     row.inputTokens,
                     row.outputTokens,
                 )
-                meterRegistry?.counter(ZEROED_TOKENS_COUNTER, "reason", reason)?.increment()
+                onZeroed(reason)
             }
             // The gateway records tokens only beside an engine count and never on a refused row
             // (internal/usage/ledgerread.go), so tokens beside a stated accuracy are refused rather than zeroed.
@@ -145,7 +144,7 @@ class TokenRater(
     }
 
     companion object {
-        const val ZEROED_TOKENS_COUNTER = "billing.rating.zeroed.tokens"
+        const val ZEROED_TOKENS_KEY = "rating.zeroed.tokens"
         private val logger = LoggerFactory.getLogger(TokenRater::class.java)
     }
 }

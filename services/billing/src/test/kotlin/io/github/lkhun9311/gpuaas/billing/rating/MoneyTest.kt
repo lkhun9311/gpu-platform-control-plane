@@ -1,6 +1,5 @@
 package io.github.lkhun9311.gpuaas.billing.rating
 
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import java.math.BigDecimal
 import java.time.Instant
 import org.assertj.core.api.Assertions.assertThat
@@ -77,13 +76,13 @@ class MoneyTest {
      */
     @Test
     fun `a row from before the accuracy field is a provisional zero line, not a refusal`() {
-        val registry = SimpleMeterRegistry()
-        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2"))), registry)
+        val reasons = mutableListOf<String>()
+        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2")))) { reasons.add(it) }
         val line = rater.rate(MeteredRow("legacy", "m", 500, 250, Instant.EPOCH, "completed", null))
         assertThat(line.amountUsd).isEqualByComparingTo("0")
         assertThat(line.accuracy).isNull()
         assertThat(needsEngineCount(line.outcome, line.accuracy)).isTrue()
-        assertThat(registry.counter(TokenRater.ZEROED_TOKENS_COUNTER, "reason", "legacy_accuracy").count()).isEqualTo(1.0)
+        assertThat(reasons).containsExactly("legacy_accuracy")
         // A row that says it has no engine count and still carries tokens is not what the rule assumes.
         assertThatThrownBy { rater.rate(MeteredRow("e", "m", 1, 0, Instant.EPOCH, "completed", "estimated")) }
             .hasMessageContaining("without an engine count")
@@ -91,19 +90,18 @@ class MoneyTest {
 
     @Test
     fun `legacy refused tokens are zeroed visibly while ordinary rows do not increment the counter`() {
-        val registry = SimpleMeterRegistry()
-        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2"))), registry)
-        val counter = registry.counter(TokenRater.ZEROED_TOKENS_COUNTER, "reason", "refused_legacy")
+        val reasons = mutableListOf<String>()
+        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2")))) { reasons.add(it) }
 
         val ordinary = rater.rate(MeteredRow("ordinary", "m", 5, 2, Instant.EPOCH, "completed", "engine_final"))
         assertThat(ordinary.amountUsd).isGreaterThan(BigDecimal.ZERO)
-        assertThat(counter.count()).isZero()
+        assertThat(reasons).isEmpty()
 
         val legacy = rater.rate(MeteredRow("legacy-refused", "m", 5, 2, Instant.EPOCH, "refused", null))
         assertThat(legacy.inputTokens).isZero()
         assertThat(legacy.outputTokens).isZero()
         assertThat(legacy.amountUsd).isEqualByComparingTo("0")
-        assertThat(counter.count()).isEqualTo(1.0)
+        assertThat(reasons).containsExactly("refused_legacy")
     }
 
     @Test

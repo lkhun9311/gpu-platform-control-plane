@@ -27,6 +27,7 @@ import org.springframework.batch.core.BatchStatus
 import org.springframework.batch.core.Job
 import org.springframework.batch.core.JobExecution
 import org.springframework.batch.core.JobParametersInvalidException
+import org.springframework.batch.core.explore.JobExplorer
 import org.springframework.batch.core.launch.JobLauncher
 import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException
 import org.springframework.beans.factory.annotation.Autowired
@@ -43,7 +44,7 @@ class RateUsageJobTest : PostgresTest() {
     lateinit var store: InvoiceStore
 
     @Autowired
-    lateinit var meters: io.micrometer.core.instrument.MeterRegistry
+    lateinit var jobExplorer: JobExplorer
 
     @BeforeEach
     fun seed() {
@@ -337,10 +338,9 @@ class RateUsageJobTest : PostgresTest() {
     }
 
     /**
-     * A row from before the accuracy field that carries tokens is zeroed, and the job's own rater must say so on the
-     * meter, because a counter only a unit test wires would leave production silent.
+     * The job's own rater must record zeroed legacy tokens in the persisted step context so the count survives the process.
      *
-     * Mutation that turns this red: build the job's rater without the registry.
+     * Mutation that turns this red: build the job's rater without the callback.
      */
     @Test
     fun `the job counts a legacy row whose tokens it zeroes`() {
@@ -350,12 +350,13 @@ class RateUsageJobTest : PostgresTest() {
             .setInputTokens(7).setOutputTokens(3).setEndedAt(FakeControlApi.ts(from.plusSeconds(9))).build()
         fake.set("legacy", counted + legacy)
         seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
-        val before = meters.counter(TokenRater.ZEROED_TOKENS_COUNTER, "reason", "refused_legacy").count()
 
-        run(InvoiceKey("legacy", from, to))
+        val execution = run(InvoiceKey("legacy", from, to))
+        val rateUsage = step(execution, "rateUsage")
+        val persisted = jobExplorer.getStepExecution(execution.id, rateUsage.id)!!
 
-        assertThat(meters.counter(TokenRater.ZEROED_TOKENS_COUNTER, "reason", "refused_legacy").count() - before)
-            .isEqualTo(1.0)
+        assertThat(persisted.executionContext.getLong("${TokenRater.ZEROED_TOKENS_KEY}.refused_legacy"))
+            .isEqualTo(1L)
     }
 
     /**
