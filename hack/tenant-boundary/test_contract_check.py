@@ -177,6 +177,12 @@ class GoodRun(Base):
         self.assertIn("x-net-attacker-imds@ablated", v["not_applicable"])
 
 
+class MissingControl(Base):
+    def test_a_missing_exempt_control_record_fails(self):
+        self.records = [r for r in self.records if r["id"] != "ctl-open-imds"]
+        self.assertFails()
+
+
 class Target(Base):
     def test_another_internet_target_fails(self):
         self.run_json["external_target"] = "example.org:443"

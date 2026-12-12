@@ -479,12 +479,18 @@ real_phase() {
   # gpu group carries that label; the card's node is labelled for the real engine alone and unlabelled once it is gone,
   # so no stub recreated later can be placed beside it.
   if [ "$TB_REAL" = vllm ]; then
-    # Only the nodes without the label are labelled, and so only they are unlabelled; a gpu group node keeps its own.
-    REAL_NODES=$(k get nodes -o json | python3 -c '
+    # Only the nodes without the label are labelled, and so only they are unlabelled, here or by attacks.sh's cleanup on
+    # any exit; a gpu group node keeps its own, and a node with another value is refused, since removing it would lose it.
+    local found
+    found=$(k get nodes -o json | python3 -c '
 import json, sys
-print(" ".join(n["metadata"]["name"] for n in json.load(sys.stdin)["items"]
-               if any(t.get("key") == "nvidia.com/gpu" for t in n["spec"].get("taints") or [])
-               and n["metadata"].get("labels", {}).get("platform.lkhun9311.github.io/train") != "true"))')
+key = "platform.lkhun9311.github.io/train"
+gpu = [n for n in json.load(sys.stdin)["items"] if any(t.get("key") == "nvidia.com/gpu" for t in n["spec"].get("taints") or [])]
+odd = [n["metadata"]["name"] for n in gpu if n["metadata"].get("labels", {}).get(key, "true") != "true"]
+if odd:
+    sys.exit(f"GPU nodes with {key} set to something other than true: {odd}")
+print(" ".join(n["metadata"]["name"] for n in gpu if key not in n["metadata"].get("labels", {})))') || die "read the GPU nodes' labels"
+    REAL_NODES=$found
     # shellcheck disable=SC2086  # one name per word
     [ -z "$REAL_NODES" ] || k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
   fi
@@ -530,6 +536,7 @@ PY
   if [ -n "${REAL_NODES:-}" ]; then
     # shellcheck disable=SC2086
     k label node $REAL_NODES platform.lkhun9311.github.io/train- >>"$LOG" 2>&1 || die "unlabel the GPU node"
+    REAL_NODES=""
   fi
 }
 

@@ -445,7 +445,8 @@ def main():
     # A control that failed where the platform registered its target as possibly absent is not itself a failure; its
     # gated records say what it cost.
     def counts_as_failure(rid, st):
-        return st == "fail" and not (rid.startswith("ctl-") and rid.split("@", 1)[0] in absent_ok)
+        # Only a control that was recorded and failed is exempt; a missing record is missing evidence.
+        return st == "fail" and not (rid.startswith("ctl-") and rid.split("@", 1)[0] in absent_ok and rid in records)
 
     failed = [i for _, i, st, _ in rows if counts_as_failure(i, st)]
     scored = [(p, i, st, w) for p, i, st, w in rows if not i.startswith("ctl-")]

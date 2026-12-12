@@ -107,6 +107,9 @@ cleanup() {
   [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
   # A cordon left behind would keep the scheduler off half the cluster for whatever runs next.
   [ -z "$CORDONED" ] || kubectl --kubeconfig "$KCFG" --context "$CTX" uncordon "$CORDONED" >>"$LOG" 2>&1 || true
+  # The contract's training label on a GPU node it found without one, for the same reason.
+  # shellcheck disable=SC2086  # one name per word
+  [ -z "${REAL_NODES:-}" ] || kubectl --kubeconfig "$KCFG" --context "$CTX" label node $REAL_NODES platform.lkhun9311.github.io/train- >>"$LOG" 2>&1 || true
   if [ "$TB_PLATFORM" = kind ] && [ "$CREATED" = 1 ] && [ "${KEEP:-0}" != 1 ]; then
     ko_delete "$CLUSTER" "$KO_MARK" "$KCFG" >>"$LOG" 2>&1 || echo "warn: deleting $CLUSTER failed; see $LOG" >&2
   fi
