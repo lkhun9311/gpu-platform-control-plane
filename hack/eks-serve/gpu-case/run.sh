@@ -169,6 +169,22 @@ for phase in $PHASES; do
         failed=1
         continue
       fi
+      # A routing phase leaves its tenants' policies, and a second policy for the same tenant would fail the pool runner's
+      # one-policy-per-tenant check after its engines were paid for.
+      stale="$(k get gpuquotapolicy -o json 2>>"$OUT/run.log" | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["items"]:
+    if p["spec"]["tenant"] in ("premium-1", "standard-noisy") and not p["metadata"]["name"].startswith("pool-"):
+        print(p["metadata"]["name"])')" || stale=""
+      if [[ -n "$stale" ]]; then
+        # shellcheck disable=SC2086
+        k delete gpuquotapolicy $stale --wait=true --timeout=120s >>"$OUT/run.log" 2>&1 || {
+          summary+=("pool: not started, an earlier phase's tenant policies ($stale) could not be deleted")
+          failed=1
+          continue
+        }
+        log "pool: deleted the earlier phase's tenant policies: $stale"
+      fi
       log "pool: six cells of the pooled-against-dedicated study"
       if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
         TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after pool))) "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
