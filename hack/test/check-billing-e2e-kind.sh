@@ -8,6 +8,7 @@
 #      taken, or another cluster present each stop it before anything is built or written, and nothing is created;
 #   2. ALLOW_OTHER_KIND=1 lets it past the other-cluster refusal to its builds;
 #   3. a failed kind create leaves every node alone, because only a cluster this run made is ever deleted.
+# The cell scorer runs on cell directories built by hack/billing-e2e-kind/test_score_cells.py.
 # The scorer runs on a run directory built here in the shapes its producers write (busybox wget -S, the gateway's
 # /usage/records page, Postgres row_to_json), once whole and once per defect, and each defect must turn it FAIL.
 set -uo pipefail
@@ -23,7 +24,7 @@ R=$TMP/repo
 mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/services/billing" "$TMP/bin"
 cp "$REPO/hack/billing-e2e-kind.sh" "$R/hack/"
 cp "$REPO/hack/lib/kind-owned.sh" "$R/hack/lib/"
-cp "$REPO/hack/billing-e2e-kind/score.py" "$R/hack/billing-e2e-kind/"
+cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" "$R/hack/billing-e2e-kind/"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
 cp "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 chmod +x "$R"/services/*/gradlew
@@ -248,6 +249,13 @@ scored job-failed 1 "the rating Job did not succeed once"
 scored no-invoice 1 "invoice.json is empty"
 scored not-caught-up 1 "which the run does not accept as provisional"
 scored not-caught-up-accepted 0 "verdict: PASS-PROVISIONAL"
+
+# --- the cell scorer, on cells built in test_score_cells.py, each defect turning a PASS into FAIL or NOT_EXERCISED.
+if python3 -I "$REPO/hack/billing-e2e-kind/test_score_cells.py" >"$TMP/cells.out" 2>&1; then
+  ok "score_cells.py: $(tail -3 "$TMP/cells.out" | grep -o 'Ran [0-9]* tests')"
+else
+  bad "score_cells.py: $(tail -20 "$TMP/cells.out" | tr '\n' ';')"
+fi
 
 if [ "$fail" != 0 ]; then echo "check-billing-e2e-kind: FAILED"; exit 1; fi
 echo "check-billing-e2e-kind: every refusal held and every scorer defect failed"
