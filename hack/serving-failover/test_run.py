@@ -171,6 +171,14 @@ class Runner(unittest.TestCase):
         self.assertIn("kill_load || return 1", stop)
         self.assertIn("load_running && return 1", stop)
 
+    def test_stop_load_timeout_returns_immediately_after_killing_the_client(self):
+        # A timed-out load is already invalid, so another status probe cannot change the result.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        stop = src[src.index("stop_load() {"):src.index("\n}\n", src.index("stop_load() {"))]
+        timed_out = stop[stop.index('if [[ -n "$timed_out" ]]'):stop.index("  fi", stop.index('if [[ -n "$timed_out" ]]'))]
+        self.assertNotIn("load_running", timed_out)
+
     def test_stop_load_fails_after_its_bound_even_when_cleanup_succeeds(self):
         # Killing the local stream at the bound can truncate load.jsonl, so later cleanup cannot make the sample valid.
         with open(os.path.join(HERE, "run.sh")) as f:
@@ -197,7 +205,7 @@ exit "$rc"
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 1, (r.stdout, r.stderr))
         with open(trace) as f:
-            self.assertEqual(f.read().splitlines(), ["kill", "check"])
+            self.assertEqual(f.read().splitlines(), ["kill"])
 
     def test_a_repetition_refuses_a_surviving_load_client(self):
         with open(os.path.join(HERE, "run.sh")) as f:
@@ -243,12 +251,12 @@ run_rep E1
             trace = f.read().splitlines()
         self.assertEqual(trace, ["check", "kill", "check", "sleep:5", "kill", "check", "sleep:5", "kill", "check", "started"])
 
-    def test_watch_covers_explains_why_a_late_truncation_covers_the_window(self):
-        # The timestamp rule is safe only because teardown makes a truncated event the final event after the measured work.
+    def test_watch_covers_explains_how_each_interval_handles_truncation(self):
+        # The comment must identify the stamp precisely because different rules read different intervals.
         with open(os.path.join(HERE, "score.py")) as f:
             src = f.read()
-        comment = """    # A truncated stamp records when watch.py read the end of input, so it marks the last event the watch received.
-    # It is accepted after t_to because stop_watches runs only after the window, the clear, and the return probe.
+        comment = """    # A truncated stamp records when watch.py read the end of input, so it is the stream's end-of-input time.
+    # Each rule checks its interval separately: validity checks the window for V4, and score_return checks the clear.
 """
         self.assertIn(comment, src)
 

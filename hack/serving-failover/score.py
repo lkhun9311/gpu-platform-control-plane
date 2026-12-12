@@ -49,8 +49,8 @@ def read_jsonl(path):
 
 def watch_covers(rows, kind, t_from, t_to):
     """Reports why a watch stream does not cover [t_from, t_to], or None when it does."""
-    # A truncated stamp records when watch.py read the end of input, so it marks the last event the watch received.
-    # It is accepted after t_to because stop_watches runs only after the window, the clear, and the return probe.
+    # A truncated stamp records when watch.py read the end of input, so it is the stream's end-of-input time.
+    # Each rule checks its interval separately: validity checks the window for V4, and score_return checks the clear.
     truncated = [r["truncated"] for r in rows if r.get("watch") == kind and "truncated" in r]
     if any(t < t_to for t in truncated):
         return f"{kind} watch was truncated mid-event, so an event may be missing"
@@ -333,6 +333,9 @@ class Rep:
             return {**res, "verdict": "FAIL", "why": "P5 the fault was never cleared"}
         un = self.first_untaint(m["faulted"], m["t_clear0"])
         if un is None or un - m["t_clear0"] > CLEAR_BOUND_S:
+            why = watch_covers(self.w["node"], "node", m["t_clear0"], m["t_clear0"] + CLEAR_BOUND_S)
+            if why:
+                return {**res, "verdict": "INVALID", "why": "V4 " + why}
             return {**res, "verdict": "FAIL", "why": f"P5 the taint did not come off within {CLEAR_BOUND_S} s of the clear"}
         res["clear_s"] = round(un - m["t_clear0"], 3)
         rp = m.get("return_probe") or {}

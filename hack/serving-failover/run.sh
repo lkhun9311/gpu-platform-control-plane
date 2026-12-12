@@ -799,7 +799,6 @@ stop_load() {
   done
   if [[ -n "$timed_out" ]]; then
     kill_load || return 1
-    load_running && return 1
     return 1
   fi
   if load_running; then

@@ -212,6 +212,19 @@ class ScoreTest(unittest.TestCase):
             rows["node"] = rows["node"][:-1]
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
 
+    def test_p5_missing_untaint_is_invalid_when_the_node_watch_ends_before_the_clear_deadline(self):
+        meta, rows, load = copy.deepcopy(evict_rep())
+        rows["node"] = rows["node"][:-1]
+        d = write(self.tmp, f"r{len(os.listdir(self.tmp))}", (meta, rows, load))
+        path = os.path.join(d, "nodes.jsonl")
+        with open(path) as f:
+            watched = [json.loads(line) for line in f]
+        watched[-1]["end"] = T0 + 250
+        with open(path, "w") as f:
+            for row in watched:
+                f.write(json.dumps(row) + "\n")
+        self.assertRule(score.Rep(d).score(), "INVALID", "V4")
+
     def test_p6_another_pod_deleted_fails(self):
         def b(m, rows, _):
             p = pod(T0 + 50, "u-x", "gateway-1", OTHER, False, "DELETED")
