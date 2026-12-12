@@ -38,6 +38,10 @@ public final class FakeGateway implements AutoCloseable {
     /** The gateway's clock, which the watermark is when nothing is queued; null serves no watermark at all. */
     volatile OffsetDateTime now = OffsetDateTime.now(java.time.ZoneOffset.UTC);
     private String ledgerId = UUID.randomUUID().toString();
+    /** When the file was first opened; early by default, so a test's first pull leaves no gap in its own times. */
+    volatile String createdAt = "2000-01-01T00:00:00Z";
+    /** The loss rows the file carries, served on every page as the gateway's export does. */
+    final List<GatewayLedger.Loss> losses = new java.util.concurrent.CopyOnWriteArrayList<>();
     final AtomicInteger pageRequests = new AtomicInteger();
     /** When set, every page is served with its rows reversed and each row twice, as a misbehaving reader might see. */
     volatile boolean scramble;
@@ -84,7 +88,7 @@ public final class FakeGateway implements AutoCloseable {
                     out = s;
                 }
                 page = new GatewayLedger.Page(ledgerId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq(), out,
-                        watermark());
+                        watermark(), List.copyOf(losses), createdAt);
             }
             send(ex, json.writeValueAsBytes(page));
         });
@@ -157,10 +161,16 @@ public final class FakeGateway implements AutoCloseable {
         return w.toString();
     }
 
+    /** Deletes the rows with seq in [from, to], as retention would, keeping the numbering of the rest. */
+    public synchronized void prune(long from, long to) {
+        rows.removeIf(r -> r.seq() >= from && r.seq() <= to);
+    }
+
     /** Replaces the ledger file: a new identity, and rows numbered from 1 again. */
     public synchronized void replaceLedger(List<GatewayLedger.Row> keep) {
         ledgerId = UUID.randomUUID().toString();
         rows.clear();
+        losses.clear();
         long seq = 1;
         for (GatewayLedger.Row r : keep) {
             rows.add(new GatewayLedger.Row(seq++, r.entryId(), r.requestId(), r.tenant(), r.model(), r.status(),

@@ -26,4 +26,21 @@ public interface IngestMarks {
      * A puller that stops succeeding stops moving its mark, so the answer never runs ahead of the last complete read.
      */
     Optional<OffsetDateTime> ingestedThrough(List<String> sources);
+
+    /**
+     * The mark of one source, or empty when it has never caught up.
+     */
+    Optional<OffsetDateTime> caughtUp(String source);
+
+    /**
+     * Records that rows of source which ended in [from, to) may be missing, once per key however often it is told.
+     * A null to is a gap still open: the source has not yet vouched again, and the next mark closes it there.
+     */
+    void recordGap(String source, String key, OffsetDateTime from, OffsetDateTime to, Long records, String reason);
+
+    /**
+     * The earliest start of a gap of any listed source that overlaps [from, to), or empty when none does.
+     * A window that overlaps a gap is complete only up to that gap's start, whatever the mark says.
+     */
+    Optional<OffsetDateTime> gapStart(List<String> sources, OffsetDateTime from, OffsetDateTime to);
 }

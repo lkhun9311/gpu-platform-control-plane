@@ -254,7 +254,7 @@ class UsageLedgerTest extends PostgresTest {
             UsageLedger.Cursor now = ledger.cursor(name).orElseThrow();
             UsageLedger.Cursor stale = new UsageLedger.Cursor(name, now.ledgerId(), now.lastSeq() - 5, now.resets());
             GatewayLedger.Page page = new GatewayLedger.Page(now.ledgerId(), 11,
-                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))), null);
+                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))), null, null, null);
 
             assertThat(ledger.appendPage(name, stale, page, false)).isEmpty();
             assertThat(ledger.totals("stale-t", T0.minusHours(1), T0.plusHours(2)).requests()).isEqualTo(10);
@@ -356,6 +356,123 @@ class UsageLedgerTest extends PostgresTest {
             p.pull(src);
             assertThat(ledger.totals("nowm-t", T0, T0.plusHours(1)).requests()).isEqualTo(1);
             assertThat(marks.ingestedThrough(List.of(name))).isEmpty();
+        }
+    }
+
+    /**
+     * A gateway Pod replaced with its volume takes every row it had not yet been read for, and the new file's first
+     * watermark soon passes them, so the mark alone would vouch for a window that lost rows.
+     * The span from the old mark to the new file's first mark is recorded as a gap, and a window that overlaps it is
+     * complete only up to its start.
+     *
+     * <p>Mutation that turns this red: skip the gap on a reset, and the window reads as complete through the new mark.
+     */
+    @Test
+    void aReplacedLedgerLeavesAGapFromTheOldMarkToTheNewFilesFirstMark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "gap-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            OffsetDateTime t2 = T0.plusHours(2);
+            gw.add("gap-t", 1, 2, T0.plusMinutes(1));
+            puller(gw, name, 100, t1).pull(src);
+            // Rows the old process wrote after that pull, never read, gone with its volume.
+            gw.add("gap-t", 1, 2, t1.plusMinutes(5));
+            gw.replaceLedger(List.of());
+            gw.add("gap-t", 1, 2, t1.plusMinutes(30));
+            puller(gw, name, 100, t2).pull(src);
+
+            assertThat(marks.ingestedThrough(one)).contains(t2);
+            assertThat(marks.gapStart(one, t1.minusMinutes(10), t1.plusMinutes(10))).contains(t1);
+            assertThat(marks.gapStart(one, T0, t1.minusMinutes(1))).isEmpty();
+            // The gap closes at the new file's first mark or this database's clock, whichever is later, so only a window
+            // after both is clear of it.
+            OffsetDateTime later = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1);
+            assertThat(marks.gapStart(one, later, later.plusMinutes(10))).isEmpty();
+            assertThat(jdbc.sql("SELECT to_at FROM ingest_gaps WHERE source = ? AND gap_key LIKE 'replaced:%'").param(name)
+                    .query(OffsetDateTime.class).single()).isAfterOrEqualTo(t2);
+        }
+    }
+
+    /**
+     * A loss row the gateway wrote, after a killed process or records it counted lost, becomes a gap once, however many
+     * pages carry it.
+     *
+     * <p>Mutation that turns this red: ignore the page's losses.
+     */
+    @Test
+    void aLossTheGatewayReportsBecomesOneGap() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "loss-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            gw.add("loss-t", 1, 2, T0.plusMinutes(1));
+            gw.losses.add(new GatewayLedger.Loss(1, T0.plusMinutes(10).toString(), T0.plusMinutes(12).toString(), -1,
+                    "killed"));
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+
+            assertThat(marks.gapStart(one, T0.plusMinutes(11), T0.plusMinutes(20))).contains(T0.plusMinutes(10));
+            assertThat(marks.gapStart(one, T0.plusMinutes(12), T0.plusMinutes(20))).isEmpty();
+            assertThat(jdbc.sql("SELECT count(*) FROM ingest_gaps WHERE source = ? AND gap_key NOT LIKE 'before:%'").param(name).query(Long.class).single())
+                    .isEqualTo(1);
+        }
+    }
+
+    /**
+     * A source met for the first time may have had an earlier file, replaced before anyone read it, whose rows are gone;
+     * the new file can vouch only for time after it was created, so the span before is a gap.
+     * A gateway too old to send its creation time vouches for nothing before the first mark.
+     *
+     * <p>Mutation that turns this red: record no gap on first contact.
+     */
+    @Test
+    void aFirstContactCannotVouchForTimeBeforeTheFile() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "first-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            gw.createdAt = T0.toString();
+            gw.add("first-t", 1, 2, T0.plusMinutes(1));
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+            assertThat(marks.gapStart(one, T0.minusHours(1), T0.minusMinutes(30))).isPresent();
+            assertThat(marks.gapStart(one, T0, T0.plusMinutes(30))).isEmpty();
+
+            try (FakeGateway old = new FakeGateway()) {
+                String n2 = "first-old-" + UUID.randomUUID();
+                old.createdAt = null;
+                old.add("first-t", 1, 2, T0.plusMinutes(1));
+                puller(old, n2, 100, T0.plusHours(1)).pull(old.source(n2, tmp));
+                assertThat(marks.gapStart(List.of(n2), T0, T0.plusMinutes(30))).isPresent();
+            }
+        }
+    }
+
+    /**
+     * Rows retention deleted before they were read leave a jump in the numbering after the cursor, and the rows they
+     * held ended after the mark, so the span from the mark is a gap.
+     *
+     * <p>Mutation that turns this red: read past a jump in seq as if it were the next row.
+     */
+    @Test
+    void rowsPrunedBeforeTheyWereReadLeaveAGap() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "prune-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 5; i++) {
+                gw.add("prune-t", 1, 2, T0.plusMinutes(i));
+            }
+            puller(gw, name, 100, t1).pull(src);
+            for (int i = 0; i < 5; i++) {
+                gw.add("prune-t", 1, 2, t1.plusMinutes(i + 1));
+            }
+            gw.prune(6, 8);
+            puller(gw, name, 100, t1.plusHours(1)).pull(src);
+            assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).contains(t1);
+            assertThat(marks.gapStart(one, T0, t1.minusMinutes(1))).isEmpty();
         }
     }
 

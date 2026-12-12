@@ -24,6 +24,9 @@ public class UsagePuller {
     /** Bounds one pass, so a source with a large backlog cannot starve the others. */
     private static final int MAX_PAGES_PER_PASS = 50;
 
+    /** The start of a gap that has no known earlier bound. */
+    private static final OffsetDateTime EPOCH = OffsetDateTime.parse("1970-01-01T00:00:00Z");
+
     /** What one pass over one source did. */
     public record Pass(int pages, int inserted, int duplicates, int conflicts, int resets) {}
 
@@ -75,6 +78,32 @@ public class UsagePuller {
                         source.name(), cursor.ledgerId(), page.ledgerId(), page.maxSeq(), cursor.lastSeq());
                 page = gateway.page(source, 0, props.usage().pageSize());
                 reset = true;
+                // The old file's rows past the cursor, and whatever its process held, are gone, and the new file's mark
+                // will soon pass them; the gap from the old mark keeps every window it touches incomplete.
+                // A source that never caught up vouched for nothing yet, so its gap starts at the beginning of time.
+                // It is committed before appendPage moves the cursor to the new file, so a crash between the two leaves
+                // the cursor on the old file, the next pass detects the same replacement, and the key keeps one gap.
+                marks.recordGap(source.name(), "replaced:" + cursor.ledgerId() + "->" + page.ledgerId(),
+                        marks.caughtUp(source.name()).orElse(EPOCH), null, null,
+                        "the gateway's usage ledger file was replaced, and rows it had not yet been read for are lost");
+            }
+            if (cursor == null) {
+                // Met for the first time: an earlier file, replaced before anyone read it, may have held rows of any
+                // earlier time, and this file vouches only for time after it was created.
+                // A gateway too old to say when leaves the gap open until its first mark.
+                marks.recordGap(source.name(), "before:" + page.ledgerId(), EPOCH,
+                        page.createdAt() == null ? null : OffsetDateTime.parse(page.createdAt()), null,
+                        "the source was first read here, and nothing before its ledger file was created can be vouched for");
+            }
+            long below = reset || cursor == null ? 0 : cursor.lastSeq();
+            long first = page.records().stream().mapToLong(GatewayLedger.Row::seq).min().orElse(below + 1);
+            if (first > below + 1) {
+                // Seq is contiguous in a file, so a jump past the cursor is rows retention deleted before they were read.
+                // They ended at or after the mark, which never passes an unread row, and the gap stays open until the
+                // next mark.
+                marks.recordGap(source.name(), "pruned:" + page.ledgerId() + ":" + below,
+                        marks.caughtUp(source.name()).orElse(EPOCH), null, first - below - 1,
+                        "rows " + (below + 1) + " to " + (first - 1) + " were deleted by retention before they were read");
             }
             pages++;
             Optional<UsageLedger.Appended> a = ledger.appendPage(source.name(), cursor, page, reset);
@@ -91,6 +120,11 @@ public class UsagePuller {
                 // A pass that fails, or stops at its page bound, never gets here and leaves the mark where it was.
                 // The mark is the gateway's watermark, not this service's clock: a record still queued in the gateway
                 // when this page was read lands later with an earlier end time, and only the gateway knows it is there.
+                // The page's loss rows are recorded first, so a reader that sees the new mark also sees what it skips.
+                for (GatewayLedger.Loss l : page.losses()) {
+                    marks.recordGap(source.name(), page.ledgerId() + ":" + l.id(), OffsetDateTime.parse(l.from()),
+                            OffsetDateTime.parse(l.to()), l.records() < 0 ? null : l.records(), l.reason());
+                }
                 watermark(source, page).ifPresent(w -> marks.markCaughtUp(source.name(), w));
                 break;
             }
