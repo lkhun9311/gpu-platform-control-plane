@@ -109,6 +109,10 @@ type GPUFaultConfig struct {
 	StaleAfter time.Duration
 	// EvictWorkloads lets the reconciler deactivate the Kueue Workloads of GPU Pods on a faulted node.
 	EvictWorkloads bool
+	// EvictServing lets the reconciler move Deployment-owned GPU Pods off a faulted node (nodehealth_gpufault_serving.go).
+	EvictServing bool
+	// ServingSurgeGrace is how long a surging engine may stay on the faulted node before it is evicted instead.
+	ServingSurgeGrace time.Duration
 	// APIReader lists a node's Pods without a cluster-wide Pod informer.
 	APIReader client.Reader
 	// Recorder may be nil, in which case no events are emitted.
@@ -301,12 +305,14 @@ func (r *NodeHealthReconciler) recordGPUFault(ctx context.Context, nh *platformv
 		// Clearing it here would restamp it below and record an observe-to-taint sample for a taint nobody applied.
 		if prevLatch == "" {
 			delete(nh.Annotations, annGPUFaultTaintedAt)
+			delete(nh.Annotations, annServingDisplacedAt)
 		}
 		delete(nh.Annotations, annGPUFaultClearedAt)
 		gpuFaultTransitionsTotal.WithLabelValues(d.healthy.Reason).Inc()
 		cfg.event(nh, corev1.EventTypeWarning, "GPUFaultObserved", "Observe", "node %s: %s", nh.Spec.NodeName, d.latch)
 	case prevLatch != "" && d.latch == "":
 		delete(nh.Annotations, annGPUFaultFingerprint)
+		delete(nh.Annotations, annServingDisplacedAt)
 		nh.Annotations[annGPUFaultClearedAt] = stamp(cfg.now())
 		gpuFaultTransitionsTotal.WithLabelValues("Cleared").Inc()
 		cfg.event(nh, corev1.EventTypeNormal, "GPUFaultCleared", "Clear", "node %s: %s (%s)", nh.Spec.NodeName,
@@ -333,8 +339,16 @@ func (r *NodeHealthReconciler) recordGPUFault(ctx context.Context, nh *platformv
 			return 0, err
 		}
 	}
+	servingWaiting := false
+	// Only once the taint exists, so the replacement engine cannot be scheduled back onto the faulted card.
+	if cfg.EvictServing && d.latch != "" && nh.Annotations[annGPUFaultTaintedAt] != "" {
+		var err error
+		if servingWaiting, err = r.displaceServing(ctx, nh, d.latch); err != nil {
+			return 0, err
+		}
+	}
 	waiting, err := r.reactivateDisplaced(ctx, nh)
-	if err != nil || !waiting {
+	if err != nil || !(waiting || servingWaiting) {
 		return 0, err
 	}
 	return displacedPodPoll, nil
@@ -376,6 +390,10 @@ func (r *NodeHealthReconciler) displaceGPUWork(ctx context.Context, nh *platform
 		}
 		owner := metav1.GetControllerOf(p)
 		if owner == nil || owner.Kind != ownerKindJob {
+			// With serving eviction on, a Deployment's Pod is displaceServing's, and reporting it here would say it was left.
+			if cfg.EvictServing && owner != nil && owner.Kind == ownerKindReplicaSet {
+				continue
+			}
 			cfg.event(nh, corev1.EventTypeWarning, "GPUFaultPodNotDisplaced", "Displace",
 				"pod %s/%s uses a GPU on the faulted node and has no Job owner, so no Kueue Workload to evict", p.Namespace, p.Name)
 			continue
