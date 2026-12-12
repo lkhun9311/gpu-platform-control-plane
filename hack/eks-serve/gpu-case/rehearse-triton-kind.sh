@@ -79,6 +79,11 @@ log "run 1: exit $rc after ${secs}s"
 want=$((18 * ${TRITON_ROUNDS:-4} * ${TRITON_SWEEPS:-1}))
 rows=$(grep -c '^[1-6]\.s[1-5] | \(vllm\|triton\) | [a-z0-9]* | [0-9]* | [0-9]' "$EX/as-committed/triton-table.txt")
 [[ "$rows" == "$want" ]] || die "run 1 scored $rows of $want rows"
+# An exit status of 0 is not the verdict: every reading must have been made, and every record the scorer reads present.
+! grep -q 'not read, a gate failed' "$EX/as-committed/triton-table.txt" || die "run 1 printed a reading withheld by a gate"
+! grep -q 'not recorded' "$EX/as-committed/triton-table.txt" || die "run 1 lacks a record: $(grep 'not recorded' "$EX/as-committed/triton-table.txt")"
+logs=$(ls "$EX"/as-committed/round*-s*-*-c*.prompts 2>/dev/null | wc -l)
+[[ "$logs" == "$want" ]] || die "run 1 kept $logs prompt logs for $want results"
 log "run 1: $want of $want rows, ready seconds: $(cat "$EX/as-committed/round1-ready-seconds.txt" | tr '\n' ' ')"
 
 k delete namespace gpu-case-engines --wait=true >>"$LOG" 2>&1 || die "clear the namespace between runs"
@@ -103,4 +108,4 @@ grep -q "VLLM_PORT 'tcp://" "$failed_dir/log.txt" || die "run 2 saved no log sho
 for f in pod.yaml describe.txt events.txt; do
   [[ -s "$failed_dir/$f" ]] || die "run 2 saved no $f"
 done
-log "PASS: run 1 completed both rounds; run 2 reproduced the VLLM_PORT exit and stopped in ${secs}s with the Pod saved"
+log "PASS: run 1 completed all ${TRITON_ROUNDS:-4} rounds and scored $want rows; run 2 reproduced the VLLM_PORT exit and stopped in ${secs}s with the Pod saved"

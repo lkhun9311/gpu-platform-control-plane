@@ -247,7 +247,7 @@ FIGURES = ("output_throughput", "duration", "mean_ttft_ms", "mean_tpot_ms", "mea
 def cell_problems(j, prompts, inp, outp, c, target=None):
     """(incomplete, token) problems of one result file, as lists of strings."""
     incomplete, tokens = [], []
-    if target and not j.get("stub") and j.get("model_id") != MODEL_IDS[target]:
+    if target and j.get("model_id") != MODEL_IDS[target]:
         incomplete.append(f"MODEL {j.get('model_id')!r} IS NOT THE {target} ARM'S {MODEL_IDS[target]!r}")
     if j.get("completed") != prompts or j.get("failed", 0):
         incomplete.append(f"INCOMPLETE: {j.get('completed')} of {prompts} completed, {j.get('failed')} failed")
@@ -269,23 +269,23 @@ def cell_problems(j, prompts, inp, outp, c, target=None):
         wrong_out = sum(1 for x in outs if x != outp)
         if wrong_in or wrong_out:
             tokens.append(f"TOKENS: {wrong_in} inputs not {inp}, {wrong_out} outputs not {outp}")
-    if not j.get("stub"):
-        # Output throughput is the client's total output over its duration; a value that is not is not this cell's.
-        tot, dur, tput = j.get("total_output_tokens"), j.get("duration"), j.get("output_throughput")
-        if tot != prompts * outp:
-            tokens.append(f"TOTAL OUTPUT {tot}, registered {prompts * outp}")
-        elif not dur or tput is None or abs(tput - tot / dur) > 1e-6 * max(1.0, tput):
-            tokens.append(f"OUTPUT THROUGHPUT {tput} IS NOT {tot} TOKENS OVER {dur} S")
-        # A NaN compares false with everything, so it would pass the check above; each figure is tested on its own.
-        bad = [k for k in FIGURES if not (isinstance(j.get(k), (int, float)) and math.isfinite(j[k]) and j[k] > 0)]
-        if bad:
-            tokens.append("NOT A FINITE POSITIVE NUMBER: " + ", ".join(bad))
-        # The mean E2E drives the output-length fit, so it must be the mean of the per-request latencies saved with it.
-        lat = j.get("latencies")
-        if not isinstance(lat, list) or len(lat) != prompts:
-            tokens.append("PER-REQUEST LATENCIES NOT RECORDED FOR EVERY REQUEST")
-        elif "mean_e2el_ms" not in bad and abs(1000.0 * statistics.fmean(lat) - j["mean_e2el_ms"]) > 1e-6 * j["mean_e2el_ms"]:
-            tokens.append(f"MEAN E2E {j['mean_e2el_ms']} MS IS NOT THE MEAN OF ITS {len(lat)} LATENCIES")
+    # Output throughput is the client's total output over its duration; a value that is not is not this cell's.
+    # The kind rehearsal's stub client writes the same fields, so these checks run there too.
+    tot, dur, tput = j.get("total_output_tokens"), j.get("duration"), j.get("output_throughput")
+    if tot != prompts * outp:
+        tokens.append(f"TOTAL OUTPUT {tot}, registered {prompts * outp}")
+    elif not dur or tput is None or abs(tput - tot / dur) > 1e-6 * max(1.0, tput):
+        tokens.append(f"OUTPUT THROUGHPUT {tput} IS NOT {tot} TOKENS OVER {dur} S")
+    # A NaN compares false with everything, so it would pass the check above; each figure is tested on its own.
+    bad = [k for k in FIGURES if not (isinstance(j.get(k), (int, float)) and math.isfinite(j[k]) and j[k] > 0)]
+    if bad:
+        tokens.append("NOT A FINITE POSITIVE NUMBER: " + ", ".join(bad))
+    # The mean E2E drives the output-length fit, so it must be the mean of the per-request latencies saved with it.
+    lat = j.get("latencies")
+    if not isinstance(lat, list) or len(lat) != prompts:
+        tokens.append("PER-REQUEST LATENCIES NOT RECORDED FOR EVERY REQUEST")
+    elif "mean_e2el_ms" not in bad and abs(1000.0 * statistics.fmean(lat) - j["mean_e2el_ms"]) > 1e-6 * j["mean_e2el_ms"]:
+        tokens.append(f"MEAN E2E {j['mean_e2el_ms']} MS IS NOT THE MEAN OF ITS {len(lat)} LATENCIES")
     return incomplete, tokens
 
 
@@ -328,7 +328,7 @@ def main(d, rounds, sweeps):
                         j = json.load(fh)
                     inc, tok = cell_problems(j, n, inp, outp, c, t)
                     stamp = j.get("date")
-                    if not j.get("stub") and stamp in stamps:
+                    if stamp in stamps:
                         inc.append(f"SAME RESULT DATE {stamp} AS {stamps[stamp]}")
                     stamps.setdefault(stamp, f"{label} {t} {shape} c{c}")
                     hashes = prompt_log(f[: -len(".json")] + ".prompts")
@@ -341,7 +341,7 @@ def main(d, rounds, sweeps):
                         differ.append(f"{label} {t} {shape} c{c}")
                     if j.get("stub"):
                         notes.append("stub")
-                    elif not one_chunk_per_token(j, outp, n):
+                    if not one_chunk_per_token(j, outp, n):
                         chunked[(shape, c)] = True
                         notes.append("G6: chunk count is not the token count")
                     j["_hashes"] = hashes
