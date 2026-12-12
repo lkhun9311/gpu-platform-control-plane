@@ -83,6 +83,10 @@ DIRECT_URL="http://stub.$SNS.svc:8090/v1/chat/completions"
 CAPSTUB="http://stubcap.$SNS.svc:8090"
 LONGSTUB="http://stublong.$SNS.svc:8090"
 LABEL=gwha.lkhun9311.github.io/study=$STUDY
+# This run's own id, carried by every cluster-scoped object it creates, so its teardown deletes only those.
+RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$$
+# Written before anything is created, so a caller that cuts this run short can still delete exactly what it made.
+echo "$RUN_ID" >"$OUT/run-id.txt" || exit 1
 TMPROOT=${TMPDIR:-/tmp}
 WORK=$(mktemp -d "$TMPROOT/gwha-XXXXXX") || exit 1
 
@@ -112,9 +116,9 @@ teardown() {
   elif [ "$TARGET" = kind ]; then
     ko_delete "$CLUSTER" "$KO_MARK" "$KCFG" >>"$LOG" 2>&1 || echo "teardown: kind delete refused or failed" >>"$LOG"
   else
-    # Only what this run created: its namespaces, its cluster-scoped objects by their study label.
+    # Only what this run created: its namespaces, and its cluster-scoped objects by this run's own label.
     for ns in $CREATED_NS; do k delete namespace "$ns" --wait=false >>"$LOG" 2>&1 || true; done
-    k delete gpuquotapolicies,clusterrole,clusterrolebinding -l "$LABEL" --ignore-not-found >>"$LOG" 2>&1 || true
+    k delete gpuquotapolicies,clusterrole,clusterrolebinding -l "$RUN_LABEL_KEY=$RUN_ID" --ignore-not-found >>"$LOG" 2>&1 || true
   fi
   rm -rf "$WORK"
 }
@@ -208,7 +212,7 @@ log "== namespaces, Redis, client"
 for ns in "$NS" "$SNS"; do
   k get namespace "$ns" >/dev/null 2>&1 && die "namespace $ns already exists and this run did not create it"
   run k create namespace "$ns" || die "namespace $ns"
-  run k label namespace "$ns" "$LABEL" || die "label $ns"
+  run k label namespace "$ns" "$LABEL" "gwha.lkhun9311.github.io/run=$RUN_ID" || die "label $ns"
   CREATED_NS="$CREATED_NS $ns"
 done
 k -n "$NS" create secret generic gateway-api-keys \
@@ -261,10 +265,10 @@ run k -n "$NS" cp "$WORK/loadgen" gwha-client:/tmp/loadgen || die "copy loadgen"
 run k -n "$NS" exec gwha-client -- sh -c 'chmod +x /tmp/loadgen && mkdir -p /tmp/runs' || die "loadgen executable"
 
 log "== tenants and stubs"
-cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "policies and stubs"
+cat >"$WORK/tenants.yaml" <<EOF
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: gwha-tenant-load, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+metadata: {name: gwha-tenant-load, labels: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}}
 spec:
   tenant: tenant-load
   targetNamespace: $SNS
@@ -274,7 +278,7 @@ spec:
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: gwha-tenant-rl, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+metadata: {name: gwha-tenant-rl, labels: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}}
 spec:
   tenant: tenant-rl
   targetNamespace: $SNS
@@ -284,7 +288,7 @@ spec:
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: gwha-tenant-cap, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+metadata: {name: gwha-tenant-cap, labels: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}}
 spec:
   tenant: tenant-cap
   targetNamespace: $SNS
@@ -293,7 +297,7 @@ spec:
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: gwha-tenant-grl, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+metadata: {name: gwha-tenant-grl, labels: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}}
 spec:
   tenant: tenant-grl
   targetNamespace: $SNS
@@ -303,7 +307,7 @@ spec:
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
-metadata: {name: gwha-tenant-gcap, labels: {gwha.lkhun9311.github.io/study: $STUDY}}
+metadata: {name: gwha-tenant-gcap, labels: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}}
 spec:
   tenant: tenant-gcap
   targetNamespace: $SNS
@@ -340,6 +344,8 @@ spec:
   replicas: 1
   port: 8090
 EOF
+why=$(claim_cluster_scoped "$WORK/tenants.yaml" "$RUN_ID") || die "$why"
+k apply -f "$WORK/tenants.yaml" >>"$LOG" 2>&1 || die "policies and stubs"
 for d in stub stubcap stublong; do
   for _ in $(seq 1 60); do k -n "$SNS" get deploy "$d" >/dev/null 2>&1 && break; sleep 3; done
   run k -n "$SNS" rollout status "deploy/$d" --timeout=240s || die "stub $d rollout"
@@ -414,7 +420,7 @@ CURRENT_ARM=""
 REPLICAS=0
 # apply_arm renders the arm's gateway, replaces whatever gateway runs, and returns once it serves.
 apply_arm() {
-  local arm=$1 base args dir="$WORK/render-$1"
+  local arm=$1 base args why dir="$WORK/render-$1"
   case "$arm" in
     asis) base=config/gateway; REPLICAS=1
       args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
@@ -431,7 +437,7 @@ kind: Kustomization
 namespace: $NS
 namePrefix: gwha-
 labels:
-- pairs: {gwha.lkhun9311.github.io/study: $STUDY}
+- pairs: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}
 resources:
 - $(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$PWD/$base" "$dir")
 patches:
@@ -453,6 +459,7 @@ EOF
   k -n "$NS" delete deploy gwha-gateway --ignore-not-found --wait=true >>"$LOG" 2>&1 || die "delete previous gateway"
   k -n "$NS" delete pdb gwha-gateway --ignore-not-found >>"$LOG" 2>&1 || true
   for _ in $(seq 1 90); do [ -z "$(k -n "$NS" get pods -l app.kubernetes.io/component=gateway -o name 2>>"$LOG")" ] && break; sleep 1; done
+  why=$(claim_cluster_scoped "$dir/rendered.yaml" "$RUN_ID") || die "$why"
   k apply --server-side -f "$dir/rendered.yaml" >>"$LOG" 2>&1 || die "apply $arm"
   run k -n "$NS" rollout status deploy/gwha-gateway --timeout=240s || die "rollout $arm"
   wait_ready "$REPLICAS"
@@ -509,8 +516,10 @@ podkill() {
   uid=$(k -n "$NS" get "$victim" -o jsonpath='{.metadata.uid}' 2>>"$LOG")
   b=$(pod_now); run k -n "$NS" delete "$victim" --grace-period=0 --force --wait=false && ok=true; a=$(pod_now)
   # The delete's acknowledgement is not the stop, so the event is valid only once the Pod with that uid is gone.
+  # A victim whose uid could not be read cannot be shown gone, and a read that failed keeps waiting.
+  [ -n "$uid" ] || ok=false
   for _ in $(seq 1 60); do
-    [ "$(k -n "$NS" get "$victim" -o jsonpath='{.metadata.uid}' 2>/dev/null)" = "$uid" ] || { gone=true; break; }
+    [ "$(pod_state "$victim" "$uid")" = gone ] && { gone=true; break; }
     sleep 0.5
   done
   [ "$gone" = true ] || ok=false

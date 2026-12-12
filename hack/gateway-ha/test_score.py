@@ -1008,5 +1008,94 @@ gated ramp-asis-r1 gw scenario
         self.assertFalse(gate["attempts"][0]["pods_stable"])
 
 
+class OwnershipHarnessTest(unittest.TestCase):
+    """lib.sh's pod_state and claim_cluster_scoped, driven through a fake kubectl that answers from files.
+
+    A kill counted on an API error dates a fault that never happened, and applying over an object another run made
+    adopts it, after which this run's teardown deletes it.
+    """
+
+    def run_lib(self, call, answers):
+        tmp = tempfile.mkdtemp(prefix="gwha-own-")
+        self.addCleanup(shutil.rmtree, tmp)
+        for fname, body in answers.items():
+            with open(os.path.join(tmp, fname), "w") as f:
+                f.write(body)
+        script = r"""
+set -u
+T=$1
+LOG=$T/log NS=gateway-ha
+# Each answer file holds an exit code on its first line and the output after it.
+answer() { local f=$T/$1; [ -e "$f" ] || { echo "Error from server (NotFound): $1 not found" >&2; return 1; }
+  tail -n +2 "$f"; return "$(head -1 "$f")"; }
+k() {
+  case "$*" in
+    *"create --dry-run=client"*) answer list ;;
+    *"get pod/gw-0"*) answer pod ;;
+    *"get ClusterRole/gwha-gateway"*) answer role ;;
+    *"get GPUQuotaPolicy/gwha-tenant-rl"*) answer policy ;;
+    *) return 1 ;;
+  esac
+}
+. "$2"
+eval "$3"
+"""
+        return subprocess.run(["bash", "-c", script, "own", tmp, os.path.join(HERE, "lib.sh"), call],
+                              capture_output=True, text=True)
+
+    def pod_state(self, answer):
+        return self.run_lib('pod_state pod/gw-0 u1', {"pod": answer} if answer is not None else {}).stdout.strip()
+
+    # Mutation that turns this red: treat any failed read as gone, as `[ "$(k get ...)" = "$uid" ] || gone` did.
+    def test_a_failed_read_is_not_a_disappearance(self):
+        self.assertEqual(self.pod_state("0\nu1"), "present")
+        self.assertEqual(self.pod_state("0\nu2"), "gone")
+        self.assertEqual(self.pod_state(None), "gone")
+        self.assertEqual(self.pod_state("1\nUnable to connect to the server: dial tcp: i/o timeout"), "unknown")
+
+    LIST = "0\n" + json.dumps({"kind": "List", "items": [
+        {"kind": "ClusterRole", "metadata": {"name": "gwha-gateway"}},
+        {"kind": "GPUQuotaPolicy", "metadata": {"name": "gwha-tenant-rl"}},
+        {"kind": "Deployment", "metadata": {"name": "gwha-gateway", "namespace": "gateway-ha"}}]})
+
+    def claim(self, **answers):
+        return self.run_lib("claim_cluster_scoped f.yaml run-1", {"list": self.LIST, **answers})
+
+    # Mutations that turn this red: accept an existing object whatever its run label, or treat a failed read as absent.
+    def test_only_absent_or_own_cluster_scoped_objects_are_claimed(self):
+        self.assertEqual(self.claim().returncode, 0, "absent objects must be claimable")
+        self.assertEqual(self.claim(role="0\nrun-1", policy="0\nrun-1").returncode, 0, "this run's own objects")
+        res = self.claim(policy="0\n")
+        self.assertNotEqual(res.returncode, 0, "an unlabelled policy made by someone else was adopted")
+        self.assertIn("did not create", res.stdout)
+        self.assertNotEqual(self.claim(role="0\nrun-0").returncode, 0, "another run's ClusterRole was adopted")
+        self.assertNotEqual(self.claim(role="1\nforbidden").returncode, 0, "an unreadable object was taken as absent")
+
+
+class RunnerOwnershipWiringTest(unittest.TestCase):
+    """rehearse-kind.sh must label what it creates with its run id and delete only by that label."""
+
+    def setUp(self):
+        self.src = open(os.path.join(HERE, "rehearse-kind.sh"), encoding="utf-8").read()
+
+    # Mutation that turns this red: delete the cluster-scoped objects by the study label, as the first runner did.
+    def test_teardown_deletes_cluster_scoped_objects_by_the_run_label_only(self):
+        deletes = [ln for ln in self.src.splitlines() if "k delete gpuquotapolicies,clusterrole,clusterrolebinding" in ln]
+        self.assertEqual(len(deletes), 1)
+        self.assertIn('-l "$RUN_LABEL_KEY=$RUN_ID"', deletes[0])
+
+    # Mutations that turn this red: drop the run label from a policy or from the kustomize labels, or skip a claim.
+    def test_every_cluster_scoped_object_carries_the_run_label_and_is_claimed_first(self):
+        policies = re.findall(r"metadata: \{name: gwha-tenant-[a-z]+, labels: \{([^}]*)\}\}", self.src)
+        self.assertEqual(len(policies), 5)
+        for labels in policies:
+            self.assertIn("gwha.lkhun9311.github.io/run: $RUN_ID", labels)
+        self.assertIn("- pairs: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}", self.src)
+        for f in ('"$WORK/tenants.yaml"', '"$dir/rendered.yaml"'):
+            claim = self.src.index("claim_cluster_scoped " + f)
+            self.assertLess(claim, self.src.index("apply", claim + 1), f"{f} applied before it was claimed")
+        self.assertIn('"gwha.lkhun9311.github.io/run=$RUN_ID"', self.src, "namespaces are not labelled with the run")
+
+
 if __name__ == "__main__":
     unittest.main()

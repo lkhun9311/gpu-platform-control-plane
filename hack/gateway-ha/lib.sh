@@ -107,3 +107,44 @@ gated() {
   "$@"
   pods_json "$target" | pod_summary >"$OUT/runs/$name.pods-after.json" || die "pod record $name"
 }
+
+# RUN_LABEL_KEY marks every cluster-scoped object one run creates with that run's own id.
+# The study label is shared by every run of the study, so deleting by it would remove another run's objects, or ones
+# an operator made by hand, on a cluster this run does not own.
+RUN_LABEL_KEY=gwha.lkhun9311.github.io/run
+
+# pod_state POD UID prints present while the Pod with that uid exists, gone once it does not, and unknown when the
+# API could not say.
+# A failed read is not a disappearance: a kill counted as done on an API error would date a fault that never happened.
+pod_state() {
+  local out rc
+  out=$(k -n "$NS" get "$1" -o jsonpath='{.metadata.uid}' 2>&1)
+  rc=$?
+  if [ "$rc" = 0 ]; then
+    if [ "$out" = "$2" ]; then echo present; else echo gone; fi
+  elif grep -q NotFound <<<"$out"; then
+    echo gone
+  else
+    echo "pod_state $1: $out" >>"$LOG"
+    echo unknown
+  fi
+}
+
+# claim_cluster_scoped FILE RUN_ID returns 0 when every cluster-scoped object in FILE is absent or already this run's.
+# Applying over an object another run or an operator made would adopt it, and the teardown would then delete it.
+claim_cluster_scoped() {
+  local f=$1 id=$2 list o owner rc
+  list=$(k create --dry-run=client -o json -f "$f" 2>>"$LOG" |
+    jq -r '(.items // [.])[] | select(.kind == "ClusterRole" or .kind == "ClusterRoleBinding" or .kind == "GPUQuotaPolicy")
+      | "\(.kind)/\(.metadata.name)"') || { echo "could not list the cluster-scoped objects in $f"; return 1; }
+  for o in $list; do
+    owner=$(k get "$o" -o "jsonpath={.metadata.labels.gwha\.lkhun9311\.github\.io/run}" 2>&1)
+    rc=$?
+    if [ "$rc" = 0 ]; then
+      [ "$owner" = "$id" ] || { echo "$o already exists and this run did not create it"; return 1; }
+    elif ! grep -q NotFound <<<"$owner"; then
+      echo "could not read $o: $owner"
+      return 1
+    fi
+  done
+}
