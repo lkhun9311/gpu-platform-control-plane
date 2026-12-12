@@ -236,12 +236,13 @@ drain() {
     busy="$(in_client python3 -c '
 import re, sys, urllib.request
 t = urllib.request.urlopen(sys.argv[1], timeout=5).read().decode()
-print(sum(float(m.group(1)) for m in re.finditer(r"^vllm:num_requests_(?:running|waiting)\{[^}]*\} (\S+)$", t, re.M)))' \
+values = [float(m.group(1)) for m in re.finditer(r"^vllm:num_requests_(?:running|waiting)(?:\{[^}]*\})?\s+(\S+)$", t, re.M)]
+print("none" if not values else "idle" if sum(values) == 0 else sum(values))' \
       "$(target direct)/metrics" 2>>"$OUT/run.log")" || busy=x
-    [[ "$busy" == 0.0 ]] && break
+    [[ "$busy" == idle ]] && break
     sleep 2
   done
-  [[ "$busy" == 0.0 ]] || log "the engine still held requests ($busy) after the drain timeout"
+  [[ "$busy" == idle ]] || log "the engine still held requests ($busy) after the drain timeout"
   sleep "$(cj 'c["ladder"]["drain_idle_s"]')"
 }
 
