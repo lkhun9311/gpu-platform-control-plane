@@ -708,7 +708,6 @@ deploy_canary() {
   (cd "$CLONE/config/model-release/serving" && kustomize edit add resource canary.yaml) >>"$LOG" 2>&1 || return 1
   run g add config/model-release/serving || return 1
   sha=$(gitops_push "feat: serve $(revision_of "$dir/canary.yaml") as the canary") || return 1
-  CANARY_SHA=$sha
   app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-canary" "$OUT/gitops/steps.tsv" >&2 || return 1
   k -n "$SERVING_NS" get inferencedeployment "$BASE-canary" -o jsonpath='{.metadata.generation}' 2>>"$LOG"
 }
@@ -739,13 +738,17 @@ remove_canary() {
     run g add config/model-release/serving/kustomization.yaml || return 1
     sha=$(gitops_push "chore: remove the canary now that stable serves its revision") || return 1
   else
-    [ -n "${CANARY_SHA:-}" ] || { log "  no canary commit to revert"; return 1; }
-    run g revert --no-edit "$CANARY_SHA" || return 1
+    # deploy_canary runs in a command substitution, so nothing it sets survives; the commit to revert is read from
+    # the repository instead, and only the canary commit at its head qualifies.
+    case "$(g log -1 --format=%s)" in
+      "feat: serve "*" as the canary") ;;
+      *) log "  the head is not a canary commit to revert: $(g log -1 --format=%s)"; return 1 ;;
+    esac
+    run g revert --no-edit HEAD || return 1
     run g push -q origin main || return 1
     run k -n argocd annotate application "$SERVING_APP" argocd.argoproj.io/refresh=normal --overwrite
     sha=$(g rev-parse HEAD)
   fi
-  CANARY_SHA=
   app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-remove-canary" "$OUT/gitops/steps.tsv" || return 1
   # A synced prune has only started the deletion; a canary committed again before the old object is gone would be
   # applied to the terminating one and never become Ready, as the first Argo CD rehearsal's roll-back showed.
