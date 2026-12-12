@@ -376,12 +376,12 @@ func (s *Server) singleGatewayFeature(targets []*BackendRef) string {
 	if !s.sharedStore || len(targets) == 0 {
 		return ""
 	}
-	if targets[0].Admission == AdmissionHoldCap {
+	// The shared-store guard must inspect the same candidates routing uses.
+	// Otherwise a terminating backend can hide a live backend's process-local policy, or stand in for the head.
+	live, _ := routingCandidates(targets)
+	if live[0].Admission == AdmissionHoldCap {
 		return singleGatewayHoldCap
 	}
-	// The shared-store guard must inspect the same candidates routing uses.
-	// Otherwise a terminating backend can hide a live backend's process-local policy.
-	live, _ := routingCandidates(targets)
 	switch routingPolicyFor(live) {
 	case platformv1.RoutingPolicyPrefixAffinity:
 		return singleGatewayPrefixAffinity
@@ -1135,6 +1135,8 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 	return ordered, dec
 }
 
+// routingCandidates splits targets into the backends that will keep serving and those being deleted, in order.
+// With none live, every target is a candidate, because draining Pods are then the only answer.
 func routingCandidates(targets []*BackendRef) (live, terminating []*BackendRef) {
 	live = make([]*BackendRef, 0, len(targets))
 	terminating = make([]*BackendRef, 0, len(targets))
