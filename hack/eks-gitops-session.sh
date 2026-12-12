@@ -781,8 +781,9 @@ if [[ "$TENANT_BOUNDARY" == yes ]]; then
   # The card's own waits: its node, its plugin, its scale-down, and five minutes of calls around them.
   [[ "$BOUNDARY_GPU" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + WAIT_GPU_NODE + WAIT_GPU_PLUGIN + WAIT_GPU_GONE + 300))
 fi
-# What gpu_up checks the card's deadline against: everything from its purchase to its verified scale-down.
-BOUNDARY_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + BOUNDARY_CONTRACT_BUDGET + BW_KILL + WAIT_GPU_GONE + 300))
+# What gpu_up checks the card's deadline against: everything from its purchase to its verified scale-down, the wait
+# for the contract's namespaces included.
+BOUNDARY_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + BOUNDARY_CONTRACT_BUDGET + BW_KILL + BW_NS + WAIT_GPU_GONE + 300))
 
 # --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
 #
