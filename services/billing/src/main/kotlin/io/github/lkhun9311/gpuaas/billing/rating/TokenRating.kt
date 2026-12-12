@@ -1,7 +1,9 @@
 package io.github.lkhun9311.gpuaas.billing.rating
 
+import io.micrometer.core.instrument.MeterRegistry
 import java.math.BigDecimal
 import java.time.Instant
+import org.slf4j.LoggerFactory
 
 /**
  * One metered row as the control API's ledger holds it: what happened, with no price attached.
@@ -89,7 +91,11 @@ class UnpricedModelException(model: String, version: Long) :
  * [needsEngineCount] decides whether the invoice may still be finalized with it.
  * A row with no accuracy, from a control API older than the field, becomes the same provisional zero line.
  */
-class TokenRater(private val version: Long, prices: Collection<TokenPrice>) {
+class TokenRater(
+    private val version: Long,
+    prices: Collection<TokenPrice>,
+    private val meterRegistry: MeterRegistry? = null,
+) {
     private val byModel = prices.associateBy { it.model }
 
     init {
@@ -102,12 +108,22 @@ class TokenRater(private val version: Long, prices: Collection<TokenPrice>) {
             "row ${row.entryId} has accuracy '${row.accuracy}', which the ledger never records"
         }
         if (row.outcome == Outcomes.REFUSED || row.accuracy !in Accuracies.ENGINE) {
+            if (row.accuracy == null && (row.inputTokens != 0L || row.outputTokens != 0L)) {
+                val reason = if (row.outcome == Outcomes.REFUSED) "refused_legacy" else "legacy_accuracy"
+                logger.warn(
+                    "Zeroing tokens on legacy row {} because accuracy is absent: inputTokens={}, outputTokens={}",
+                    row.entryId,
+                    row.inputTokens,
+                    row.outputTokens,
+                )
+                meterRegistry?.counter(ZEROED_TOKENS_COUNTER, "reason", reason)?.increment()
+            }
             // The gateway records tokens only beside an engine count and never on a refused row
-            // (internal/usage/ledgerread.go), so tokens here mean the row is not what this rule assumes, and it is not
-            // silently zeroed.
-            // A row with no accuracy at all comes from a control API older than the field, whose tokens are not known
-            // to be an engine count; it is zeroed and stays provisional through [needsEngineCount], so the run records
-            // the window INCOMPLETE instead of stopping before it can.
+            // (internal/usage/ledgerread.go), so tokens beside a stated accuracy are refused rather than zeroed.
+            // A row with no accuracy comes from a control API older than the field, whose tokens are not known to be an
+            // engine count.
+            // It is zeroed, warned about and counted above, and stays provisional through [needsEngineCount], so the run
+            // records the window INCOMPLETE instead of stopping before it can.
             require(row.accuracy == null || (row.inputTokens == 0L && row.outputTokens == 0L)) {
                 if (row.outcome == Outcomes.REFUSED) "refused row ${row.entryId} carries tokens" else "row ${row.entryId} carries tokens without an engine count"
             }
@@ -126,6 +142,11 @@ class TokenRater(private val version: Long, prices: Collection<TokenPrice>) {
             outcome = row.outcome,
             accuracy = row.accuracy,
         )
+    }
+
+    companion object {
+        const val ZEROED_TOKENS_COUNTER = "billing.rating.zeroed.tokens"
+        private val logger = LoggerFactory.getLogger(TokenRater::class.java)
     }
 }
 

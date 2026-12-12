@@ -42,6 +42,9 @@ class RateUsageJobTest : PostgresTest() {
     @Autowired
     lateinit var store: InvoiceStore
 
+    @Autowired
+    lateinit var meters: io.micrometer.core.instrument.MeterRegistry
+
     @BeforeEach
     fun seed() {
         seedPrices()
@@ -334,6 +337,28 @@ class RateUsageJobTest : PostgresTest() {
     }
 
     /**
+     * A row from before the accuracy field that carries tokens is zeroed, and the job's own rater must say so on the
+     * meter, because a counter only a unit test wires would leave production silent.
+     *
+     * Mutation that turns this red: build the job's rater without the registry.
+     */
+    @Test
+    fun `the job counts a legacy row whose tokens it zeroes`() {
+        val (from, to) = day(22)
+        val counted = rows(from, 5)
+        val legacy = counted[0].toBuilder().setEntryId("legacy-0").setAccuracy("").setOutcome("refused")
+            .setInputTokens(7).setOutputTokens(3).setEndedAt(FakeControlApi.ts(from.plusSeconds(9))).build()
+        fake.set("legacy", counted + legacy)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val before = meters.counter(TokenRater.ZEROED_TOKENS_COUNTER, "reason", "refused_legacy").count()
+
+        run(InvoiceKey("legacy", from, to))
+
+        assertThat(meters.counter(TokenRater.ZEROED_TOKENS_COUNTER, "reason", "refused_legacy").count() - before)
+            .isEqualTo(1.0)
+    }
+
+    /**
      * A stream cut short is priced on the engine's last running count, a lower bound, and a failed request whose
      * response carried nothing the meter could read is a zero line.
      * Both may be finalized, because each is what the ledger establishes, but neither silently: every line keeps its
@@ -378,21 +403,29 @@ class RateUsageJobTest : PostgresTest() {
     @Test
     fun `lines with no engine count are counted for every outcome and accuracy, a missing one included`() {
         val (from, to) = day(21)
-        val key = InvoiceKey("counting", from, to)
-        store.open(key, 1)
         val accuracies = listOf("engine_final", "engine_partial", "estimated", "unknown", null)
+        val mismatches = mutableListOf<String>()
+        var actualTotal = 0L
         var i = 0
         for (outcome in Outcomes.ALL) {
             for (accuracy in accuracies) {
+                val key = InvoiceKey("counting-${i++}", from, to)
+                store.open(key, 1)
                 jdbc.sql(
                     """
                     INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
                         output_tokens, input_usd, output_usd, ended_at, accuracy)
                     VALUES (?, ?, ?, ?, 'm', ?, 0, 0, 0, 0, ?, ?)""",
                 ).params(
-                    key.tenant, from.atOffset(ZoneOffset.UTC), to.atOffset(ZoneOffset.UTC), "c-${i++}", outcome,
+                    key.tenant, from.atOffset(ZoneOffset.UTC), to.atOffset(ZoneOffset.UTC), "c-$i", outcome,
                     from.plusSeconds(i.toLong()).atOffset(ZoneOffset.UTC), accuracy,
                 ).update()
+                val expectedForLine = if (needsEngineCount(outcome, accuracy)) 1L else 0L
+                val actualForLine = store.linesNeedingAnEngineCount(key)
+                actualTotal += actualForLine
+                if (actualForLine != expectedForLine) {
+                    mismatches += "outcome=$outcome, accuracy=$accuracy: expected $expectedForLine but was $actualForLine"
+                }
             }
         }
 
@@ -400,7 +433,8 @@ class RateUsageJobTest : PostgresTest() {
 
         // Refused never counts; engine counts never count; unknown on a failed request does not; the rest do.
         assertThat(expected).isEqualTo(11)
-        assertThat(store.linesNeedingAnEngineCount(key)).isEqualTo(expected)
+        assertThat(mismatches).isEmpty()
+        assertThat(actualTotal).isEqualTo(11)
     }
 
     /**

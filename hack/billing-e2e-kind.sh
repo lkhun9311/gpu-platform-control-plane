@@ -71,6 +71,14 @@ ADMIN=root
 READER=billing
 CNS=control-api
 BNS=billing
+billing_migrations() {
+  local migration version
+  for migration in services/billing/src/main/resources/db/migration/V*__*.sql; do
+    [ -e "$migration" ] || continue
+    version=${migration##*/V}
+    printf '%s\n' "${version%%__*}"
+  done
+}
 if [ "$TARGET" = eks ]; then
   # The names hack/eks-integration/run.sh gives its trace-bill stack.
   KCTX=${KCTX:-}
@@ -433,13 +441,17 @@ wait_job() {
 # rate rows can then be seeded into the tables Flyway made, rather than into a schema written by hand.
 job_from_cronjob billing-migrate '(.spec.template.spec.containers[0].env |= map(if .name == "BILLING_RUN_ENABLED" then .value = "false" else . end))' ||
   die "billing migrate Job"
+mapfile -t expected_migrations < <(billing_migrations)
+migration_versions=$(printf "'%s'," "${expected_migrations[@]}")
+migration_versions=${migration_versions%,}
+migration_count=${#expected_migrations[@]}
 migrated=""
 for _ in $(seq 1 60); do
-  migrated=$(bpsql "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1', '2')" 2>>"$LOG") || migrated=""
-  [ "$migrated" = 2 ] && break
+  migrated=$(bpsql "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ($migration_versions)" 2>>"$LOG") || migrated=""
+  [ "$migrated" = "$migration_count" ] && break
   sleep 5
 done
-[ "$migrated" = 2 ] || die "billing's Flyway migrations V1 and V2 did not both succeed"
+[ "$migrated" = "$migration_count" ] || die "billing's Flyway migrations did not all succeed: expected versions ${expected_migrations[*]}"
 log "billing schema migrated; the migrate Job ended as $(wait_job billing-migrate 30) (succeeded/failed)"
 k -n "$BNS" delete job billing-migrate --wait=true >>"$LOG" 2>&1 || die "delete the migrate Job"
 RATE_DATE=$(date -u -d yesterday +%Y-%m-%d)

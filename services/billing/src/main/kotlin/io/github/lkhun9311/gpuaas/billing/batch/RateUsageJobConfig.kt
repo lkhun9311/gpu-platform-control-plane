@@ -14,6 +14,7 @@ import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
 import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
 import io.github.lkhun9311.gpuaas.billing.rating.reconcile
+import io.micrometer.core.instrument.MeterRegistry
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -175,9 +176,13 @@ class RateUsageJobConfig(
 
     @Bean
     @StepScope
-    fun ratingProcessor(prices: TokenPriceSource, @Value("#{stepExecution}") step: StepExecution): ItemProcessor<MeteredRow, RatedLine> {
+    fun ratingProcessor(
+        prices: TokenPriceSource,
+        meterRegistry: MeterRegistry,
+        @Value("#{stepExecution}") step: StepExecution,
+    ): ItemProcessor<MeteredRow, RatedLine> {
         val version = RateParams.of(step.jobParameters).priceVersion
-        val rater = TokenRater(version, prices.prices(version))
+        val rater = TokenRater(version, prices.prices(version), meterRegistry)
         return ItemProcessor { rater.rate(it) }
     }
 

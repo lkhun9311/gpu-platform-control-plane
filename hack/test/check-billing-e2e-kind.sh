@@ -19,6 +19,41 @@ fail=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
+# Extracting the shipped function keeps this check independent of a cluster while exercising the production definition.
+extract_function() {
+  awk -v fn="$1" '
+    $0 ~ "^" fn "\\(\\) \\{" { inside = 1 }
+    inside { print }
+    inside && /^}/ { exit }
+  ' "$2"
+}
+migration_function=$TMP/billing-migrations.sh
+extract_function billing_migrations "$REPO/hack/billing-e2e-kind.sh" >"$migration_function"
+expected_migrations=$(cd "$REPO" && for f in services/billing/src/main/resources/db/migration/V*__*.sql; do
+  v=${f##*/V}
+  printf '%s\n' "${v%%__*}"
+done)
+migration_function_matches() {
+  actual_migrations=$(cd "$REPO" && source "$migration_function" && billing_migrations)
+  [ "$actual_migrations" = "$expected_migrations" ]
+}
+if migration_function_matches; then
+  ok "billing_migrations lists exactly the migration files' versions"
+else
+  bad "billing_migrations listed '$actual_migrations', expected '$expected_migrations'"
+fi
+cp "$migration_function" "$migration_function.saved"
+printf '%s\n' 'billing_migrations() {' '  printf '\''%s\n'\'' 1 2' '}' >"$migration_function"
+if migration_function_matches; then
+  bad "a billing_migrations function hard-coded to versions 1 and 2 passed the directory check"
+else
+  ok "the migration directory check rejects versions hard-coded to 1 and 2"
+fi
+mv "$migration_function.saved" "$migration_function"
+if ! migration_function_matches; then
+  bad "billing_migrations was not restored after the mutation"
+fi
+
 # --- the script's refusals.
 R=$TMP/repo
 mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/services/billing" "$TMP/bin"
