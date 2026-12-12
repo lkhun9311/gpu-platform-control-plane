@@ -117,10 +117,17 @@ cleanup() {
     return
   fi
   log "cleanup"
-  # No node may be left quarantined by this run: zero into both cards, then the operator clears them.
-  for n in $(gpu_nodes 2>/dev/null); do inject "$n" "$FIELD_XID" 0 >>"$LOG" 2>&1 || true; inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || true; done
-  k -n "$NS" delete inferencedeployment "$ENGINE" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
-  k delete namespace "$RUNNER_NS" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
+  # Only what this run made or changed is undone, each recorded under saved/ when it happened, so a run that stopped in
+  # its preflight leaves a cluster it found faulted, or another run's objects, as it found them.
+  # No node may be left quarantined by this run's injections: zero into both cards, then the operator clears them.
+  if [[ -e "$SAVED/injected" ]]; then
+    for n in $(gpu_nodes 2>/dev/null); do inject "$n" "$FIELD_XID" 0 >>"$LOG" 2>&1 || true; inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || true; done
+  fi
+  if [[ -e "$SAVED/engine-applied" ]]; then
+    # Waited for, so the restored GitOps engines below find their quota free.
+    kl --request-timeout=0 -n "$NS" delete inferencedeployment "$ENGINE" --ignore-not-found --wait=true --timeout=300s >>"$LOG" 2>&1 || true
+  fi
+  [[ ! -e "$SAVED/runner-ns-created" ]] || k delete namespace "$RUNNER_NS" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
   if [[ -s "$SAVED/key" ]]; then
     k -n "$SYS" patch secret gateway-api-keys --type json -p "[{\"op\":\"remove\",\"path\":\"/data/$(cat "$SAVED/key")\"}]" >>"$LOG" 2>&1 || true
   fi
@@ -135,6 +142,13 @@ PY
     fi
     if [[ -s "$SAVED/quota" ]]; then
       k patch gpuquotapolicy serve-a-quota --type merge -p "{\"spec\":{\"limits\":{\"gpuCount\":$(cat "$SAVED/quota")}}}" >>"$LOG" 2>&1 || true
+    fi
+    # The serving Application does not sync on its own, so the engines this run removed come back from their saved copy.
+    if [[ -s "$SAVED/gitops-engines.json" ]]; then
+      k create -f "$SAVED/gitops-engines.json" >>"$LOG" 2>&1 || log "cleanup: could not recreate $NS's GitOps engines; saved/gitops-engines.json holds them"
+    fi
+    if [[ -e "$SAVED/rbac-created" ]]; then
+      k delete clusterrolebinding,clusterrole failover-serving-eviction --ignore-not-found >>"$LOG" 2>&1 || true
     fi
     if [[ -e "$SAVED/exporter-created" ]]; then
       kubectl kustomize config/dcgm-exporter-fault | k delete --ignore-not-found -f - >>"$LOG" 2>&1 || true
@@ -195,6 +209,7 @@ sys.exit(0 if ok else 1)' && engine_pod >/dev/null
 inject() {
   local node=$1 field=$2 value=$3 pod
   pod=$(exporter_pod "$node") && [[ -n "$pod" ]] || { echo "no exporter Pod on $node"; return 1; }
+  touch "$SAVED/injected"
   case "$MODE" in
     fake) k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$OFFSET_S" -f "$OUT/empty.json" ;;
     dcgm) k -n "$SYS" exec "$pod" -c hostengine -- dcgmi test --inject --gpuid 0 -f "$field" -v "$value" --offset "$OFFSET_S" ;;
@@ -227,25 +242,28 @@ WATCH_PIDS=()
 start_watches() {
   local dir=$1 f
   WATCH_PIDS=()
-  kl get pods -A -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" pod >"$dir/pods.jsonl") &
+  # kubectl is started directly, not through kl, so $! is kubectl itself and stop_watches ends the right process.
+  kubectl --context "$CONTEXT" get pods -A -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" pod >"$dir/pods.jsonl") &
   WATCH_PIDS+=($!)
-  kl get nodes -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" node >"$dir/nodes.jsonl") &
+  kubectl --context "$CONTEXT" get nodes -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" node >"$dir/nodes.jsonl") &
   WATCH_PIDS+=($!)
-  kl -n "$NS" get endpointslices -l "kubernetes.io/service-name=$ENGINE" -w --output-watch-events -o json 2>>"$LOG" \
+  kubectl --context "$CONTEXT" -n "$NS" get endpointslices -l "kubernetes.io/service-name=$ENGINE" -w --output-watch-events -o json 2>>"$LOG" \
     > >(python3 -I "$HERE/watch.py" endpointslice >"$dir/endpoints.jsonl") &
   WATCH_PIDS+=($!)
-  kl get nodehealths -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" nodehealth >"$dir/nodehealths.jsonl") &
+  kubectl --context "$CONTEXT" get nodehealths -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" nodehealth >"$dir/nodehealths.jsonl") &
   WATCH_PIDS+=($!)
   # Each watch must have delivered its first objects before the repetition starts, or its silence would read as calm.
   for f in pods nodes endpoints nodehealths; do
-    wait_until 30 test "$(wc -l <"$dir/$f.jsonl" 2>/dev/null || echo 0)" -ge 2 || { echo "the $f watch delivered nothing in 30 s"; return 1; }
+    wait_until 30 has_lines "$dir/$f.jsonl" 2 || { echo "the $f watch delivered nothing in 30 s"; return 1; }
   done
 }
+# has_lines FILE N: read again on every call, so wait_until sees the file grow.
+has_lines() { [[ -f "$1" ]] && (($(wc -l <"$1") >= $2)); }
 stop_watches() {
   local p
   for p in "${WATCH_PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
   for p in "${WATCH_PIDS[@]}"; do wait "$p" 2>/dev/null; done
-  # watch.py writes its end line once its input closes, a moment after its kubectl is gone.
+  # watch.py writes its end line once its input closes, a moment after its kubectl is gone; the scorer checks for it.
   ((${#WATCH_PIDS[@]} == 0)) || sleep 2
   WATCH_PIDS=()
 }
@@ -334,6 +352,7 @@ prepare() {
   fi
   # The client, in a namespace of its own that the scorer leaves out of P6.
   k create namespace "$RUNNER_NS" >>"$LOG" 2>&1 || stop "namespace $RUNNER_NS exists or cannot be made"
+  touch "$SAVED/runner-ns-created"
   [[ "$TARGET" != eks ]] || prepare_eks
   node_uids >"$OUT/node-uids-start.json" || stop "read node UIDs"
   k -n "$RUNNER_NS" create configmap failover-client --from-file=load.py="$HERE/load.py" >>"$LOG" 2>&1 || stop "client ConfigMap"
@@ -361,6 +380,7 @@ EOF
   svc=$(k -n "$SYS" get svc -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}') && [[ -n "$svc" ]] || stop "no gateway Service"
   URL="http://$svc.$SYS.svc:8080/v1/chat/completions"
 
+  operator_can_move || stop "the operator's service account cannot move serving Pods"
   set_operator yes || stop "operator: $(set_operator yes 2>&1 | tail -1)"
   apply_engine || stop "the engine did not come up"
   # Both nodes must read clear before any repetition, or the first one would start quarantined.
@@ -378,6 +398,39 @@ EOF
   } >"$OUT/provenance.txt"
 }
 
+# operator_can_move: the operator's account may do everything displaceServing does, read back through the API server.
+operator_can_move() {
+  local sa verb
+  sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
+  for verb in "create pods/eviction" "get deployments.apps" "patch deployments.apps" "get replicasets.apps"; do
+    # shellcheck disable=SC2086 # the verb and resource are two words on purpose
+    [[ "$(k auth can-i $verb -A --as "system:serviceaccount:$SYS:$sa")" == yes ]] || { log "operator cannot $verb"; return 1; }
+  done
+}
+
+# grant_operator_moves: main's operator role predates serving eviction, and Argo, which would install this branch's role,
+# is off for the run, so the run binds the extra verbs itself and the cleanup removes them.
+grant_operator_moves() {
+  local sa
+  sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
+  touch "$SAVED/rbac-created"
+  k apply -f - >>"$LOG" 2>&1 <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: failover-serving-eviction}
+rules:
+  - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, patch]}
+  - {apiGroups: [apps], resources: [replicasets], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: failover-serving-eviction}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failover-serving-eviction}
+subjects: [{kind: ServiceAccount, name: $sa, namespace: $SYS}]
+EOF
+}
+
 prepare_eks() {
   local app phase dep gitops
   for app in gpu-platform-root gpu-platform-operator; do
@@ -390,6 +443,7 @@ prepare_eks() {
   dep=$(operator_dep) || stop "operator Deployment"
   echo "$dep" >"$SAVED/operator-name"
   k -n "$SYS" get "$dep" -o json >"$SAVED/operator-deploy.json" || stop "save the operator Deployment"
+  operator_can_move 2>/dev/null || grant_operator_moves || stop "grant the operator the serving eviction verbs"
   if k -n "$SYS" get ds dcgm-exporter >/dev/null 2>&1; then touch "$SAVED/exporter-replaced"; else touch "$SAVED/exporter-created"; fi
   kubectl kustomize config/dcgm-exporter-fault | k apply -f - >>"$LOG" 2>&1 || stop "apply the fault exporter"
   kl --request-timeout=0 -n "$SYS" rollout status ds/dcgm-exporter --timeout=600s >>"$LOG" 2>&1 || stop "fault exporter rollout"
@@ -399,6 +453,16 @@ prepare_eks() {
   # The GitOps engine holds serve-a's card; the serving Application has no automated sync, so the deletion stays.
   gitops=$(k -n "$NS" get inferencedeployment -o name) || stop "list serve-a engines"
   if [[ -n "$gitops" ]]; then
+    # Saved without what the server assigns, so the cleanup can create them again as they were declared.
+    k -n "$NS" get $gitops -o json | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+items = d["items"] if "items" in d else [d]
+for o in items:
+    o.pop("status", None)
+    for k in ("uid", "resourceVersion", "generation", "creationTimestamp", "managedFields", "finalizers", "deletionTimestamp"):
+        o["metadata"].pop(k, None)
+print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))' >"$SAVED/gitops-engines.json" || stop "save $gitops"
     log "removing $gitops from $NS"
     kl --request-timeout=0 -n "$NS" delete $gitops --wait=true --timeout=300s >>"$LOG" 2>&1 || stop "delete $gitops"
   fi
@@ -453,6 +517,7 @@ EOF
 }
 
 apply_engine() {
+  touch "$SAVED/engine-applied"
   engine_spec Recreate | k apply -f - >>"$LOG" 2>&1 || return 1
   wait_until 60 k -n "$NS" get deploy "$ENGINE" || return 1
   set_rollout Recreate
@@ -493,6 +558,7 @@ run_rep() {
     >"$dir/load.jsonl" 2>"$dir/load.err" &
   local load_pid=$!
   sleep "$STEADY_S"
+  clock_probe >"$dir/clock-before.json" || log "$tag: clock probe failed"
 
   case "$arm" in
     N) field="" value="" ;;
@@ -523,6 +589,7 @@ run_rep() {
     *) sleep "$QUIET_S" ;;
   esac
   window_end=$(now)
+  clock_probe >"$dir/clock-after.json" || log "$tag: clock probe failed"
   kl -n "$RUNNER_NS" exec client -- touch "$stopfile" >>"$LOG" 2>&1
   wait "$load_pid"
 
@@ -554,9 +621,22 @@ meta = {"arm": e["ARM"], "rep": int(e["REP"]), "mode": e["MODE"], "target": e["T
         "node_uids_end": json.load(open(os.path.join(d, "node-uids-end.json"))),
         "reading_token": "DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1", "expect_gpu": e["TARGET"] == "eks",
         "gpu": json.loads(e["GPU_JSON"] or "{}"), "return_probe": json.loads(e["PROBE"] or "null")}
+probes = [os.path.join(d, f) for f in ("clock-before.json", "clock-after.json")]
+if all(os.path.isfile(f) and os.path.getsize(f) for f in probes):
+    meta["clock"] = [json.load(open(f)) for f in probes]
 with open(os.path.join(d, "rep.json"), "w") as f:
     json.dump(meta, f, indent=1, sort_keys=True)
 PY
+}
+
+# clock_probe: the client Pod's clock against this host's, as offset = client - midpoint, within half the round trip.
+# load.py stamps on the client's clock; score.py moves those stamps onto this host's with these two probes.
+clock_probe() {
+  local a b c
+  a=$(now)
+  c=$(k -n "$RUNNER_NS" exec client -- python3 -c 'import time; print(repr(time.time()))') || return 1
+  b=$(now)
+  python3 -I -c 'import json,sys; a,b,c = map(float, sys.argv[1:4]); print(json.dumps({"offset_s": c - (a + b) / 2, "half_rtt_s": (b - a) / 2}))' "$a" "$b" "$c"
 }
 
 # gpu_evidence POD FAULTED OTHER before|after [previous-json]: the new engine's card and its own success counter.

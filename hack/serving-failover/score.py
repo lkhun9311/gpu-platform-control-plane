@@ -4,9 +4,11 @@
 Each repetition directory holds rep.json (what the runner did, with this host's clock), load.jsonl (load.py) and four
 watch streams stamped on this host by watch.py: pods.jsonl, nodes.jsonl, endpoints.jsonl and nodehealths.jsonl.
 Every time compared below is on this one host's clock.
+load.py stamps its requests on the client Pod's clock, so its times are moved onto this host's by the offset the runner
+measured before and after the load (rep.json "clock"), and that offset's uncertainty widens the handoff attribution.
 
 Verdicts per repetition: PASS, FAIL (with the rule that failed) or INVALID (with the validity rule).
-Per arm: PASS when three valid repetitions pass, FAIL when any valid repetition fails, otherwise UNJUDGED.
+Per arm: PASS when its registered number of valid repetitions pass (three; one for N and B), FAIL when any valid repetition fails, otherwise UNJUDGED.
 Usage: score.py DIR [--json OUT]; exit 0 only when every arm that ran is PASS.
 """
 
@@ -23,7 +25,11 @@ LATE_SEND_S = 1.0
 RETURN_BOUND_S = 120.0
 CLEAR_BOUND_S = 10.0
 QUIET_S = 120.0
-REPS = 3
+# The registered repetitions per arm: N and B are one-repetition negative controls, the others three.
+REPS = {"N": 1, "B": 1}
+REPS_DEFAULT = 3
+# How far apart the client's and this host's clocks may be known to be before a repetition cannot be scored.
+CLOCK_S = 1.0
 AUTOMATION = ("E", "S")
 
 
@@ -60,7 +66,31 @@ class Rep:
         with open(os.path.join(d, "rep.json"), encoding="utf-8") as f:
             self.meta = json.load(f)
         self.load = read_jsonl(os.path.join(d, "load.jsonl"))
+        self.clock_error = self._align_load()
         self.w = {k: read_jsonl(os.path.join(d, k + "s.jsonl")) for k in ("pod", "node", "endpoint", "nodehealth")}
+
+    def _align_load(self):
+        """Moves the load's client-clock times onto this host's clock; returns why that cannot be done, or None.
+
+        Each probe gives offset = client - host midpoint, known to within half its round trip.
+        The two probes bracket the load, so their disagreement is drift the load may have seen.
+        """
+        probes = self.meta.get("clock")
+        self.clock_u = 0.0
+        if not isinstance(probes, list) or len(probes) != 2:
+            return "V6 the client's clock was not measured before and after the load"
+        offs = [float(p["offset_s"]) for p in probes]
+        self.clock_u = max(float(p["half_rtt_s"]) for p in probes) + abs(offs[0] - offs[1])
+        if self.clock_u > CLOCK_S:
+            return f"V6 the client's clock is known only to within {self.clock_u:.3f} s, more than {CLOCK_S} s"
+        off = sum(offs) / 2
+        for r in self.load:
+            for k in ("sched", "sent", "t0"):
+                if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool):
+                    r[k] -= off
+            if "seq" in r and isinstance(r.get("end"), (int, float)):
+                r["end"] -= off
+        return None
 
     # -- validity -------------------------------------------------------------------------------------------------
 
@@ -70,6 +100,8 @@ class Rep:
             return "V5 a node was replaced or lost during the repetition: " + str(m["interrupted"])
         if m.get("node_uids_start") != m.get("node_uids_end"):
             return "V5 the GPU nodes at the end are not the nodes at the start"
+        if self.clock_error:
+            return self.clock_error
         if m["arm"] != "N" and str(m.get("stimulus_seen")) != str(m.get("value")):
             return f"V1 the injected value {m.get('value')} was never read back or exported (saw {m.get('stimulus_seen')})"
         starts = [r for r in self.load if r.get("start")]
@@ -223,7 +255,8 @@ class Rep:
         handoff = self.old_left_endpoints(old["name"], t0) or gone
         res["handoff_s"] = round(handoff - t0, 3)
         recs = sorted((r for r in self.load if "seq" in r), key=lambda r: r["seq"])
-        after = [r for r in recs if r["sent"] >= handoff]
+        # A send within the clock's uncertainty of the handoff may have reached the old engine, so it is not counted.
+        after = [r for r in recs if r["sent"] >= handoff + self.clock_u]
         first = next((r for r in after if r["ok"]), None)
         if first is None:
             return {**res, "verdict": "FAIL", "why": "P4 no request sent after the handoff succeeded"}
@@ -287,6 +320,8 @@ class Rep:
         if self.displaced_at(m["faulted"]) is not None:
             return {**res, "verdict": "FAIL", "why": "Q2 serving-displaced-at was written with serving eviction off"}
         recs = [r for r in self.load if "seq" in r and t0 <= r["sent"] <= m["t_window_end"]]
+        if not covers(recs, m["t_window_end"]):
+            return {**res, "verdict": "INVALID", "why": "V3 the load did not run to the end of the control window"}
         res["requests"], res["failed"] = len(recs), sum(1 for r in recs if not r["ok"])
         res["on_flagged_card_s"] = round(m["t_window_end"] - (taint or t0), 3)
         ret = self.score_return(res)
@@ -310,17 +345,24 @@ class Rep:
         if self.old_gone(m["old_pod"]["uid"]) is not None:
             return {**res, "verdict": "FAIL", "why": "N2 the engine was displaced with no fault"}
         recs = [r for r in self.load if "seq" in r and t0 <= r["sent"] <= end]
+        if not covers(recs, end):
+            return {**res, "verdict": "INVALID", "why": f"V3 the load did not run through the {QUIET_S:.0f} s quiet window"}
         res["requests"], res["failed"] = len(recs), sum(1 for r in recs if not r["ok"])
         if res["failed"]:
             return {**res, "verdict": "FAIL", "why": "N3 requests failed with no fault"}
         return {**res, "verdict": "PASS"}
 
 
-def arm_verdict(results):
+def covers(recs, until):
+    """Whether requests were scheduled up to the window's end, so a quiet window was watched and not merely waited out."""
+    return bool(recs) and max(r["sched"] for r in recs) >= until - 2 * LATE_SEND_S
+
+
+def arm_verdict(arm, results):
     valid = [r for r in results if r["verdict"] != "INVALID"]
     if any(r["verdict"] == "FAIL" for r in valid):
         return "FAIL"
-    if len(valid) >= REPS:
+    if len(valid) >= REPS.get(arm, REPS_DEFAULT):
         return "PASS"
     return "UNJUDGED"
 
@@ -341,7 +383,7 @@ def score_dir(root):
         r["dir"] = d
         rows.append(r)
         by_arm.setdefault(arm, []).append(r)
-    arms = {a: arm_verdict(rs) for a, rs in sorted(by_arm.items())}
+    arms = {a: arm_verdict(a, rs) for a, rs in sorted(by_arm.items())}
     label = "REHEARSAL" if mode != {"dcgm"} else "RESULT"
     overall = "PASS" if all(v == "PASS" for v in arms.values()) else "NOT PASS"
     return {"verdict": overall, "label": label, "arms": arms, "reps": rows}

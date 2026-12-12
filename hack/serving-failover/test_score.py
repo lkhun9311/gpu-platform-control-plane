@@ -65,7 +65,8 @@ def evict_rep(arm="E", rep=1):
     meta = {"arm": arm, "rep": rep, "mode": "dcgm", "faulted": FAULTED, "other": OTHER, "value": "79", "stimulus_seen": "79",
             "t_inj0": T0, "t_inj1": T0 + 0.2, "t_window_end": T0 + 200, "t_clear0": T0 + 299.0, "t_clear1": T0 + 299.2,
             "old_pod": dict(OLD), "engine_ns": "failover", "runner_ns": "failover-client", "node_uids_start": {"a": 1}, "node_uids_end": {"a": 1},
-            "return_probe": {"ok": True, "node": FAULTED, "elapsed_s": 20.0}}
+            "return_probe": {"ok": True, "node": FAULTED, "elapsed_s": 20.0},
+            "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}, {"offset_s": 0.0, "half_rtt_s": 0.1}]}
     return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5, fail)
 
 
@@ -269,9 +270,65 @@ class ScoreTest(unittest.TestCase):
 
     def test_arm_verdicts(self):
         p, f, i = {"verdict": "PASS"}, {"verdict": "FAIL"}, {"verdict": "INVALID"}
-        self.assertEqual(score.arm_verdict([p, p, p]), "PASS")
-        self.assertEqual(score.arm_verdict([p, p, i]), "UNJUDGED")
-        self.assertEqual(score.arm_verdict([p, f, i]), "FAIL")
+        self.assertEqual(score.arm_verdict("E", [p, p, p]), "PASS")
+        self.assertEqual(score.arm_verdict("E", [p, p, i]), "UNJUDGED")
+        self.assertEqual(score.arm_verdict("E", [p, f, i]), "FAIL")
+        # N and B are registered as one repetition each.
+        self.assertEqual(score.arm_verdict("N", [p]), "PASS")
+        self.assertEqual(score.arm_verdict("B", [i]), "UNJUDGED")
+
+    def test_the_registered_order_can_pass(self):
+        fixtures = [("N1", quiet_rep("N")), ("B1", quiet_rep("B"))]
+        for i in range(1, 4):
+            fixtures += [(f"C{i}", control_rep(i)), (f"E{i}", evict_rep("E", i)), (f"S{i}", surge_rep(i))]
+        for name, fx in fixtures:
+            write(self.tmp, name, fx)
+        out = score.score_dir(self.tmp)
+        self.assertEqual(out["verdict"], "PASS", out)
+
+    def test_quiet_load_that_stops_early_is_invalid(self):
+        def bend(m, rows, load):
+            load[:] = [r for r in load if r.get("start") or ("seq" in r and r["sched"] < T0 + 10)] + [load[-1]]
+            load[-1]["scheduled"] = load[-1]["records"] = len([r for r in load if "seq" in r])
+        r = self.bent(quiet_rep("N"), bend)
+        self.assertEqual(r["verdict"], "INVALID", r)
+
+    def test_control_load_that_stops_early_is_invalid(self):
+        def bend(m, rows, load):
+            load[:] = [r for r in load if r.get("start") or ("seq" in r and r["sched"] < T0 + 10)] + [load[-1]]
+            load[-1]["scheduled"] = load[-1]["records"] = len([r for r in load if "seq" in r])
+        r = self.bent(control_rep(), bend)
+        self.assertEqual(r["verdict"], "INVALID", r)
+
+    def test_v6_an_unmeasured_or_loose_clock_is_invalid(self):
+        r = self.bent(evict_rep(), lambda m, rows, load: m.pop("clock"))
+        self.assertEqual(r["verdict"], "INVALID", r)
+        self.assertIn("V6", r["why"])
+        r = self.bent(evict_rep(), lambda m, rows, load: m.update(clock=[{"offset_s": 0.0, "half_rtt_s": 1.5}] * 2))
+        self.assertIn("V6", r["why"])
+        r = self.bent(evict_rep(), lambda m, rows, load: m.update(clock=[{"offset_s": 0.0, "half_rtt_s": 0.1},
+                                                                       {"offset_s": 1.2, "half_rtt_s": 0.1}]))
+        self.assertIn("V6", r["why"])
+
+    def test_client_times_are_moved_onto_the_runner_clock(self):
+        # The client's clock runs 0.8 s ahead; shifted back, the same requests score as on one clock.
+        def bend(m, rows, load):
+            m["clock"] = [{"offset_s": 0.8, "half_rtt_s": 0.05}] * 2
+            for r in load:
+                for k in ("sched", "sent", "t0"):
+                    if isinstance(r.get(k), float):
+                        r[k] += 0.8
+                if isinstance(r.get("end"), float):
+                    r["end"] += 0.8
+        self.assertEqual(self.bent(evict_rep(), bend), self.one(evict_rep()))
+
+    def test_handoff_attribution_allows_for_the_clock(self):
+        # A request sent within the clock's uncertainty after the handoff is not counted as the new engine's.
+        def bend(m, rows, load):
+            m["clock"] = [{"offset_s": 0.0, "half_rtt_s": 0.9}] * 2
+        r = self.bent(evict_rep(), bend)
+        self.assertEqual(r["verdict"], "PASS", r)
+        self.assertGreaterEqual(r["serving_again_s"], self.one(evict_rep())["serving_again_s"])
 
     def test_score_dir_refuses_nothing_and_labels_a_rehearsal(self):
         self.assertEqual(score.score_dir(self.tmp)["verdict"], "REFUSED")
