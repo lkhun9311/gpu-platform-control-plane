@@ -287,6 +287,26 @@ class UsageGrpcTest : PostgresTest() {
         assertThat(got.associate { it.entryId to it.accuracy }).isEqualTo(rows.associate { it.entryId() to it.accuracy() })
     }
 
+    /**
+     * Each streamed row carries the trace id the ledger stored, so a billing run can follow the row to its request's trace.
+     *
+     * Mutation that turns this red: drop trace_id from the reader's SELECT or from toProto.
+     */
+    @Test
+    fun aStreamedRowCarriesTheTraceIdTheLedgerStored() {
+        val traces = listOf("4bf92f3577b34da6a3ce929d0e0e4736", "")
+        val rows = traces.mapIndexed { i, t ->
+            GatewayLedger.Row(i + 1L, UUID.randomUUID().toString(), "rid-tr-$i", tenant, "m", 200, "completed", "",
+                "engine_final", 10, 3, 0, null, "", T0.plusSeconds(i.toLong()).minusSeconds(1).toString(),
+                T0.plusSeconds(i.toLong()).toString(), t)
+        }
+        ledger.append("grpc-trace-$tenant", "L", rows)
+
+        val got = runBlocking { stub.streamUsageRecords(streamOf(tenant), basic("root")).toList() }
+
+        assertThat(got.associate { it.entryId to it.traceId }).isEqualTo(rows.associate { it.entryId() to it.traceId() })
+    }
+
     @Test
     fun aStreamCapShorterThanThePageCapIsRefusedAtStartup() {
         assertThatThrownBy { GrpcProperties(maxCallDuration = Duration.ofSeconds(10), maxStreamDuration = Duration.ofSeconds(5)) }

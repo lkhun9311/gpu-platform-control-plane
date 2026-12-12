@@ -26,7 +26,7 @@ public class JdbcUsageRecordReader implements UsageRecordReader {
         // The row comparison is what makes the cursor exact when several rows share an end time.
         return jdbc.sql("""
                 SELECT entry_id, source, request_id, model, status, outcome, accuracy, input_tokens, output_tokens,
-                    cost_usd, started_at, ended_at
+                    cost_usd, started_at, ended_at, trace_id
                 FROM usage_ledger
                 WHERE tenant_id = ? AND ended_at >= ? AND ended_at < ?
                     AND (CAST(? AS timestamptz) IS NULL OR (ended_at, entry_id) > (CAST(? AS timestamptz), ?))
@@ -36,7 +36,7 @@ public class JdbcUsageRecordReader implements UsageRecordReader {
                 .query((rs, i) -> new UsageRecord(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getInt(5), rs.getString(6), rs.getString(7), rs.getLong(8), rs.getLong(9),
                         rs.getBigDecimal(10), rs.getObject(11, OffsetDateTime.class),
-                        rs.getObject(12, OffsetDateTime.class)))
+                        rs.getObject(12, OffsetDateTime.class), rs.getString(13)))
                 .list();
     }
 }

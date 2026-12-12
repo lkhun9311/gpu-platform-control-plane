@@ -149,5 +149,6 @@ private fun LedgerRow.toProto(): UsageRecord {
         r.costUsd()?.let { costUsd = it.toPlainString() }
         startedAt = r.startedAt().toTimestamp()
         endedAt = r.endedAt().toTimestamp()
+        traceId = r.traceId()
     }
 }

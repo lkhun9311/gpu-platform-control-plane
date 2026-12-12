@@ -115,4 +115,7 @@ message UsageRecord {
   // Added after the other fields, so a server older than it sends nothing and a caller reads the empty string, which
   // it must treat as unknown rather than as exact.
   string accuracy = 12;
+  // The W3C trace id of the request's sampled span at the gateway, 32 lower-case hex digits, or empty when it had none.
+  // A reader that rates the row can follow it to the request's trace.
+  string trace_id = 13;
 }

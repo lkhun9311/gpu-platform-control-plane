@@ -110,6 +110,52 @@ class UsageLedgerTest extends PostgresTest {
         assertThat(ledger.append(source, "L", List.of(moved)).conflicts()).isEqualTo(1);
     }
 
+    /**
+     * The trace id the gateway recorded is stored, a page from an older gateway stores the empty id, and a replay that
+     * names another trace is a conflict, because the row would then point at a request it did not record.
+     *
+     * <p>Mutation that turns this red: drop trace_id from the INSERT or from sameAsStored.
+     */
+    @Test
+    void theTraceIdIsStoredAndPartOfARowsContent() throws Exception {
+        String source = "trace-" + UUID.randomUUID();
+        String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        GatewayLedger.Page page = new com.fasterxml.jackson.databind.ObjectMapper().readValue("""
+                {"ledgerId":"L","maxSeq":2,"records":[
+                {"seq":1,"entryId":"%s","requestId":"r1","tenant":"tr-t","model":"m","status":200,"outcome":"completed",
+                 "cutShort":"","accuracy":"engine_final","inputTokens":1,"outputTokens":2,"contentEvents":0,"costUSD":null,
+                 "priceSource":"","startedAt":"2026-12-04T09:59:59Z","endedAt":"2026-12-04T10:00:00Z","traceId":"%s"},
+                {"seq":2,"entryId":"%s","requestId":"r2","tenant":"tr-t","model":"m","status":200,"outcome":"completed",
+                 "cutShort":"","accuracy":"engine_final","inputTokens":1,"outputTokens":2,"contentEvents":0,"costUSD":null,
+                 "priceSource":"","startedAt":"2026-12-04T09:59:59Z","endedAt":"2026-12-04T10:00:00Z"}]}
+                """.formatted(UUID.randomUUID(), traceId, UUID.randomUUID()), GatewayLedger.Page.class);
+        assertThat(page.records().get(0).traceId()).isEqualTo(traceId);
+        assertThat(page.records().get(1).traceId()).isEmpty();
+        assertThat(ledger.append(source, "L", page.records()).inserted()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT trace_id FROM usage_ledger WHERE source = ? ORDER BY seq").param(source)
+                .query(String.class).list()).containsExactly(traceId, "");
+
+        GatewayLedger.Row first = page.records().get(0);
+        GatewayLedger.Row otherTrace = new GatewayLedger.Row(first.seq(), first.entryId(), first.requestId(),
+                first.tenant(), first.model(), first.status(), first.outcome(), first.cutShort(), first.accuracy(),
+                first.inputTokens(), first.outputTokens(), first.contentEvents(), first.costUSD(), first.priceSource(),
+                first.startedAt(), first.endedAt(), "0af7651916cd43dd8448eb211c80319c");
+        UsageLedger.Appended a = ledger.append(source, "L", List.of(first, otherTrace));
+        assertThat(a.duplicates()).isEqualTo(1);
+        assertThat(a.conflicts()).isEqualTo(1);
+    }
+
+    /** The database refuses a trace id that is not 32 lower-case hex digits, whatever code path writes it. */
+    @Test
+    void aMalformedTraceIdIsRefusedByTheTable() {
+        GatewayLedger.Row r = row(1, "trbad-t", 1, 1, T0);
+        GatewayLedger.Row bad = new GatewayLedger.Row(r.seq(), r.entryId(), r.requestId(), r.tenant(), r.model(),
+                r.status(), r.outcome(), r.cutShort(), r.accuracy(), r.inputTokens(), r.outputTokens(),
+                r.contentEvents(), r.costUSD(), r.priceSource(), r.startedAt(), r.endedAt(), "NOT-A-TRACE");
+        assertThatThrownBy(() -> ledger.append("trbad-" + UUID.randomUUID(), "L", List.of(bad)))
+                .hasMessageContaining("trace_id");
+    }
+
     /** A replay of a row with nanosecond times, as the gateway writes them, is a duplicate and not a conflict. */
     @Test
     void aNanosecondRowReplayedIsADuplicate() {

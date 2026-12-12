@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
@@ -199,6 +200,14 @@ func boundID(s string) string {
 func (u *usageTrace) identify(rid string) {
 	if u != nil {
 		u.rec.RequestID = boundID(rid)
+	}
+}
+
+// traceOf keeps the request span's trace id on the record when the span is sampled.
+// An unsampled trace is never exported, so recording its id would give the ledger a link nothing can follow.
+func (u *usageTrace) traceOf(sc trace.SpanContext) {
+	if u != nil && sc.HasTraceID() && sc.IsSampled() {
+		u.rec.TraceID = sc.TraceID().String()
 	}
 }
 

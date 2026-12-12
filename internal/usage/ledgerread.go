@@ -91,6 +91,10 @@ func ReadStore(ctx context.Context, s *Store, keep func(ExportedRecord) bool) (L
 // recordFields are the JSON names of every export record field, all of which a page must carry.
 var recordFields = jsonFieldNames(reflect.TypeFor[ExportedRecord]())
 
+// requiredRecordFields are the record fields a page must carry.
+// The trace id is left out of a record that has none, so its absence is a request without a trace, not a cut page.
+var requiredRecordFields = slices.DeleteFunc(slices.Clone(recordFields), func(n string) bool { return n == "traceId" })
+
 // nullableRecordFields may be null: a null cost is an unpriced record, which the export writes as null.
 var nullableRecordFields = map[string]bool{"costUSD": true}
 
@@ -180,7 +184,7 @@ func decodePage(raw json.RawMessage) (ExportPage, error) {
 		if err != nil {
 			return page, fmt.Errorf("record %d: %w", i, err)
 		}
-		if err := requireFields(rf, recordFields, nullableRecordFields); err != nil {
+		if err := requireFields(rf, requiredRecordFields, nullableRecordFields); err != nil {
 			return page, fmt.Errorf("record %d: %w", i, err)
 		}
 	}

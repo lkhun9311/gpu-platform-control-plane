@@ -134,6 +134,8 @@ type ExportedRecord struct {
 	PriceSource   string   `json:"priceSource"`
 	StartedAt     string   `json:"startedAt"`
 	EndedAt       string   `json:"endedAt"`
+	// TraceID is left out when empty, so a page of rows without traces reads as it did before version 3.
+	TraceID string `json:"traceId,omitempty"`
 }
 
 // ExportPage is what the export endpoint answers.
@@ -165,7 +167,7 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, entry_id, request_id, tenant, model, status, outcome, cut_short,
 		accuracy, input_tokens, output_tokens, content_events, cost_usd, price_source,
-		started_at_unix_nanos, ended_at_unix_nanos
+		started_at_unix_nanos, ended_at_unix_nanos, trace_id
 		FROM usage_records WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, limit)
 	if err != nil {
 		return page, fmt.Errorf("usage export: %w", err)
@@ -177,7 +179,7 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 		var started, ended int64
 		if err := rows.Scan(&r.Seq, &r.EntryID, &r.RequestID, &r.Tenant, &r.Model, &r.Status, &r.Outcome, &r.CutShort,
 			&r.Accuracy, &r.InputTokens, &r.OutputTokens, &r.ContentEvents, &cost, &r.PriceSource,
-			&started, &ended); err != nil {
+			&started, &ended, &r.TraceID); err != nil {
 			return page, fmt.Errorf("usage export row: %w", err)
 		}
 		if cost.Valid {
