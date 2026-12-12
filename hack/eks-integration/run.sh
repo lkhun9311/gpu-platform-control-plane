@@ -1195,12 +1195,20 @@ fresh_redis() {
   cx /tmp/loadgen -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
     -out /tmp/runs/hold-start.jsonl >>"$LOG" 2>&1 || true
   sleep 13
-  local key n
+  local key n f
+  # The check's rows are kept beside the drills', so a check that fails says what the gateway answered.
+  f="fresh-$(date -u +%H%M%S)"
+  run k -n "$NS_H" cp gwha-client:/tmp/runs/hold-start.jsonl "$OUT/runs/$f-hold.jsonl" || true
   for key in key-load key-rl; do
     cx /tmp/loadgen -url "$GW_URL" -key "$key" -model stub -rates 5 -step 2s -timeout 10s \
       -out "/tmp/runs/tenant-check.jsonl" >>"$LOG" 2>&1 || return 1
-    n=$(cx sh -c 'grep -c "\"outcome\":\"completed\"" /tmp/runs/tenant-check.jsonl' 2>>"$LOG")
-    [ "$n" = 10 ] || { log "redis: tenant $key completed ${n:-0} of 10 after the hold"; return 1; }
+    run k -n "$NS_H" cp gwha-client:/tmp/runs/tenant-check.jsonl "$OUT/runs/$f-$key.jsonl" || true
+    n=$(grep -c '"outcome":"completed"' "$OUT/runs/$f-$key.jsonl" 2>/dev/null)
+    if [ "$n" != 10 ]; then
+      log "redis: tenant $key completed ${n:-0} of 10 after the hold; answers: $(jq -r '"\(.status) \(.outcome) \(.code // "")"' \
+        "$OUT/runs/$f-$key.jsonl" 2>/dev/null | sort | uniq -c | tr -s ' \n' ' ')"
+      return 1
+    fi
   done
 }
 
