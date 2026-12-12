@@ -254,6 +254,9 @@ log "collector"
 # whole CPU taken on the node for whatever runs after it.
 trap release_collector EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
+# The collector now holds an account that can read the serving namespace, so it and its namespace run restricted.
+k label namespace "$COLLECTOR_NS" --overwrite pod-security.kubernetes.io/enforce=restricted >>"$OUT/run.log" 2>&1 ||
+  stop "label $COLLECTOR_NS restricted"
 # The sampler runs in the collector and reads the cell's state itself, so its account may only read what a sample
 # holds: the engine Pod and the InferenceDeployment in the serving namespace, and the gateway Pod in its own.
 cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "sampler account"
@@ -313,10 +316,23 @@ spec:
   serviceAccountName: holdcap-sampler
   restartPolicy: Never
   terminationGracePeriodSeconds: 1
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  volumes:
+    - name: study
+      emptyDir: {}
   containers:
     - name: collector
       image: $COLLECTOR_IMAGE
       command: ["sleep", "86400"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: study, mountPath: /study}
       resources:
         requests: {cpu: "1", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}

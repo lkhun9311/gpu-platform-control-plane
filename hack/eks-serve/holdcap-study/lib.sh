@@ -321,16 +321,24 @@ bounded() {
 # release_collector deletes the collector Pod and waits up to 90 s for it to be gone, and never fails.
 # It holds a whole CPU of the node, and on 2026-12-12 it kept running after the study stopped, into the phases that
 # shared that node; run.sh calls it on every exit, after any failed cell has copied its files off.
-# It also removes the sampler's Roles, so a stopped study leaves no grant behind.
+# It also removes the sampler's Roles and account, so a stopped study leaves no grant behind, and says so if it cannot.
 release_collector() {
   kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod collector --ignore-not-found \
     --wait=false >>"$OUT/run.log" 2>&1 || true
   timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
     --timeout=90s >>"$OUT/run.log" 2>&1 || true
-  # The sampler's read-only grants live in the namespaces it reads, which outlive the study's own namespace.
-  local ns
+  # The sampler's grants live in the serving and gateway namespaces, which the study never deletes, and its account in
+  # the study's own namespace, which the study leaves in place too.
+  # Deleting the account as well means a binding left behind names no one, so no later Pod in that namespace can use it.
+  # A failed deletion is said where the operator sees it, not only in run.log, since it leaves a read grant behind.
+  local ns left=""
   for ns in "$SERVE_NS" "$GW_NS"; do
     kubectl --context "$CONTEXT" --request-timeout=30s -n "$ns" delete rolebinding,role holdcap-sampler \
-      --ignore-not-found >>"$OUT/run.log" 2>&1 || true
+      --ignore-not-found >>"$OUT/run.log" 2>&1 || left+=" Role and RoleBinding holdcap-sampler in $ns;"
   done
+  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete serviceaccount holdcap-sampler \
+    --ignore-not-found >>"$OUT/run.log" 2>&1 || left+=" ServiceAccount holdcap-sampler in $COLLECTOR_NS;"
+  if [[ -n "$left" ]]; then
+    echo "WARNING: the study could not delete:$left delete them by hand" | tee -a "$OUT/run.log" "$OUT/RELEASE-INCOMPLETE" >&2
+  fi
 }

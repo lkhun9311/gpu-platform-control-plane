@@ -175,10 +175,12 @@ REPEATS="$(holdcap_repeats "$STUDY_ID")" || die "STUDY_ID=$STUDY_ID is not a reg
 CELLS=$((3 * $(holdcap_arms "$STUDY_ID" | wc -w)))
 export CONTEXT EXDIR STUDY_ID STUDY_REHEARSAL=1 WAIT_ENGINE=300
 export STUDY_DEADLINE=$(($(date +%s) + REPEATS * CELLS * $(holdcap_cell_budget "$STUDY_ID") + 2400 + 600))
-# STUDY_INJECT_EXEC_FAILURES=1 puts a kubectl in front of the runner's that fails every third exec or copy on a cell's
-# replay start, polls and export, as one API-server stream reset did on 2026-12-12 and ended a registered study.
+# STUDY_INJECT_EXEC_FAILURES=1 puts a kubectl in front of the runner's that fails every third call of each kind on a
+# cell's replay path (start, replay poll, sampler poll, copy, checksum), as one API-server stream reset did on
+# 2026-12-12 and ended a registered study.
 # Every second injected failure first runs the command, since a reset can come after the collector acted.
-# Two failures are never consecutive, so each retry the runner makes is exercised, and the samples must still be whole.
+# Every third, not every second: a copy and its checksum share one retry loop, and with every second call of each
+# failing, one file could lose all three attempts in a healthy run.
 if [[ -n "${STUDY_INJECT_EXEC_FAILURES:-}" ]]; then
   INJECT_DIR="$EXDIR/inject"
   mkdir -p "$INJECT_DIR/bin"
@@ -186,13 +188,27 @@ if [[ -n "${STUDY_INJECT_EXEC_FAILURES:-}" ]]; then
   sed -e "s|@REAL@|$(command -v kubectl)|; s|@DIR@|$INJECT_DIR|" >"$INJECT_DIR/bin/kubectl" <<'SHIM'
 #!/usr/bin/env bash
 args="$*"
-pattern=' (exec collector -- (sh -c cd /study && \{ mkdir started-|cat /study/replay-|test -e /study/sampler-|sha256sum /study/(raw|samples|sampler|replay)-)|cp collector:/study/(raw|samples|sampler|replay)-)'
-if [[ " $args" =~ $pattern ]]; then
-  n=$(($(cat @DIR@/count 2>/dev/null || echo 0) + 1))
-  echo "$n" >@DIR@/count
+kind=""
+case " $args" in
+*" exec collector -- sh -c cd /study && { mkdir started-"*) kind=start ;;
+*" exec collector -- cat /study/replay-"*) kind=replay-poll ;;
+*" exec collector -- test -e /study/sampler-"*) kind=sampler-poll ;;
+*" exec collector -- sha256sum /study/raw-"* | *" exec collector -- sha256sum /study/replay-"* | \
+  *" exec collector -- sha256sum /study/sample"*) kind=checksum ;;
+*" cp collector:/study/raw-"* | *" cp collector:/study/replay-"* | *" cp collector:/study/sample"*) kind=copy ;;
+esac
+if [[ -n "$kind" ]]; then
+  # Each kind keeps its own count, so every kind is hit however many calls of another kind a cell makes.
+  n=$(($(cat "@DIR@/count-$kind" 2>/dev/null || echo 0) + 1))
+  echo "$n" >"@DIR@/count-$kind"
   if ((n % 3 == 0)); then
-    ((n % 6 == 0)) && @REAL@ "$@" >/dev/null 2>&1
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $n $((n % 6 == 0 ? 1 : 0)) $args" >>@DIR@/injected.log
+    ran=0
+    if ((n % 6 == 0)); then
+      @REAL@ "$@" >/dev/null 2>&1
+      ran=1
+    fi
+    # The replay's start carries the study's API keys, which the log must not keep.
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $kind $n ran=$ran $(sed -E 's/(--api-keys )[^ ]+/\1<masked>/g' <<<"$args")" >>"@DIR@/injected.log"
     echo "error: error reading from error stream: next reader: read: connection reset by peer (injected)" >&2
     exit 1
   fi
@@ -201,7 +217,7 @@ exec @REAL@ "$@"
 SHIM
   chmod +x "$INJECT_DIR/bin/kubectl"
   export PATH="$INJECT_DIR/bin:$PATH"
-  log "injecting a reset into every third exec or copy on the cells' replay path"
+  log "injecting a reset into every third call of each kind on the cells' replay path"
 fi
 if ! "$HERE/run.sh"; then
   die "runner stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"

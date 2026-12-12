@@ -101,17 +101,108 @@ if grep -qE '^  serviceAccountName: holdcap-sampler$' "$SRC"; then
 else
 	bad "the collector does not run as holdcap-sampler"
 fi
-verbs=$(grep -oE 'verbs: \[[^]]*\]' "$SRC" | sort | uniq -c | tr -s ' ')
-if [[ "$verbs" == " 1 verbs: [get]
- 2 verbs: [list]" ]]; then
-	ok "the sampler's Roles grant list twice and get once, nothing else"
+# The whole of each Role is compared, not its verbs alone: one more resource such as secrets in the gateway's namespace
+# would hand the collector every tenant's API key while the verbs stayed the same.
+roles=$(awk '/^kind: Role$/{f=1} f&&/^---$|^EOF$/{f=0} f' "$SRC")
+want='kind: Role
+metadata:
+  name: holdcap-sampler
+  namespace: $SERVE_NS
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [platform.lkhun9311.github.io]
+    resources: [inferencedeployments]
+    resourceNames: [$SERVE_INFD]
+    verbs: [get]
+kind: Role
+metadata:
+  name: holdcap-sampler
+  namespace: $GW_NS
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]'
+if [[ "$roles" == "$want" ]]; then
+	ok "the sampler's two Roles are exactly: list Pods in each namespace, get the one InferenceDeployment"
 else
-	bad "the sampler's Roles grant: $verbs"
+	bad "the sampler's Roles differ from the registered grant: $(diff <(echo "$want") <(echo "$roles") | head -5)"
+fi
+if grep -qE '^kind: (ClusterRole|ClusterRoleBinding)$' "$SRC"; then
+	bad "run.sh creates a cluster-wide grant"
+else
+	ok "no cluster-wide grant"
 fi
 if grep -qE '^    resourceNames: \[\$SERVE_INFD\]$' "$SRC"; then
 	ok "get is limited to the study's own InferenceDeployment"
 else
 	bad "get is not limited by resourceNames"
+fi
+
+# The collector holds a read grant, so it runs as the restricted Pod Security profile requires, in a namespace that
+# enforces it.
+pod=$(awk '/^kind: Pod$/{f=1} f&&/^EOF$/{f=0} f' "$SRC")
+hard=1
+for line in '    runAsNonRoot: true' '    seccompProfile: {type: RuntimeDefault}' '        allowPrivilegeEscalation: false' \
+	'        capabilities: {drop: [ALL]}' '        - {name: study, mountPath: /study}'; do
+	grep -qxF -- "$line" <<<"$pod" || { hard=0; bad "the collector Pod lacks: $line"; }
+done
+((hard)) && ok "the collector runs non-root, without privilege escalation or capabilities, under RuntimeDefault seccomp"
+if grep -qF 'k label namespace "$COLLECTOR_NS" --overwrite pod-security.kubernetes.io/enforce=restricted' "$SRC"; then
+	ok "the study's namespace enforces the restricted profile"
+else
+	bad "the study's namespace does not enforce restricted"
+fi
+
+# The rehearsal's injected resets: a run shaped like a real one must see every kind of call fail at least once, and
+# every retry loop the runner has must still succeed, or the rehearsal would fail for its schedule, not for a defect.
+# The shim is taken from rehearse-kind.sh as written, with a stand-in for kubectl that succeeds.
+REH=${REH:-hack/eks-serve/holdcap-study/rehearse-kind.sh}
+shim_dir=$(mktemp -d)
+trap 'rm -rf "$shim_dir"' EXIT
+awk "/<<'SHIM'/{f=1;next} /^SHIM\$/{f=0} f" "$REH" | sed -e "s|@REAL@|/bin/true|; s|@DIR@|$shim_dir|" >"$shim_dir/kubectl"
+chmod +x "$shim_dir/kubectl"
+: >"$shim_dir/injected.log"
+call() { "$shim_dir/kubectl" --context c --request-timeout=30s -n holdcap-study "$@" >/dev/null 2>&1; }
+until_ok() { # MAX CMD...: the runner's retry loop, true when an attempt within MAX succeeds
+	local max=$1 i
+	shift
+	for ((i = 0; i < max; i++)); do call "$@" && return 0; done
+	return 1
+}
+sim_ok=1
+for cell in 851-Off 851-HoldCap 852-HoldCap 852-Off 853-HoldCap 853-Off; do
+	until_ok 3 exec collector -- sh -c "cd /study && { mkdir started-$cell 2>/dev/null || exit 0; } && x --api-keys premium-1=secret-p,standard-noisy=secret-s" || sim_ok=0
+	for ((i = 0; i < 84; i++)); do call exec collector -- cat "/study/replay-$cell.rc"; done
+	until_ok 15 exec collector -- test -e "/study/sampler-$cell.done" || sim_ok=0
+	for f in "raw-$cell.jsonl" "raw-$cell.jsonl.sender.json" "raw-$cell.jsonl.status.json" "replay-$cell.log" \
+		"samples-$cell.jsonl" "sampler-reads-$cell.tsv" "sampler-$cell.err"; do
+		copied=0
+		for ((a = 0; a < 3; a++)); do
+			call cp "collector:/study/$f" "/dev/null" && call exec collector -- sha256sum "/study/$f" && { copied=1; break; }
+		done
+		((copied)) || sim_ok=0
+	done
+done
+if ((sim_ok)); then
+	ok "under the injected schedule every start, poll and copy succeeds within the runner's retries"
+else
+	bad "the injected schedule defeats one of the runner's retry loops in a healthy run"
+fi
+missing=""
+for kind in 'mkdir started-' 'cat /study/replay-' 'test -e /study/sampler-' 'sha256sum /study/' 'cp collector:/study/'; do
+	grep -qF -- "$kind" "$shim_dir/injected.log" || missing+=" '$kind'"
+done
+if [[ -z "$missing" ]]; then
+	ok "every kind of call the rehearsal requires was injected in a run of six cells"
+else
+	bad "the schedule never injected:$missing"
+fi
+if grep -q 'secret-' "$shim_dir/injected.log"; then
+	bad "the injection log records the study's API keys"
+else
+	ok "the injection log masks the study's API keys"
 fi
 
 if ((failures)); then
