@@ -1178,7 +1178,8 @@ class GitopsHistory(unittest.TestCase):
         return out
 
     def steps(self, n=7, timeout_at=None):
-        return [{"step": str(i), "synced_s": "timeout" if i == timeout_at else "1.5"} for i in range(n)]
+        return [{"step": str(i), "sha": f"{i:040x}", "synced_s": "timeout" if i == timeout_at else "1.5"}
+                for i in range(n)]
 
     def test_the_rehearsal_history_passes(self):
         self.assertTrue(release.gitops_history(self.log(self.SUBJECTS), self.steps(), "rehearse")["passed"])
@@ -1205,11 +1206,11 @@ class GitopsHistory(unittest.TestCase):
         self.assertFalse(out["everyStepSynced"])
         self.assertFalse(out["passed"])
 
-    EKS = (["chore: seed the platform config from abc", "chore: enable gateway request diagnostics",
+    EKS = (["chore: seed the platform config from abc", "chore: configure the platform for the release cell",
             "feat: serve r1 as stable"]
            + ["feat: serve r2 as the canary", "feat: promote r2 to stable",
-              "chore: remove the canary now that stable serves its revision", "chore: reset stable to r1"] * 3
-           + ["feat: serve r3 as the canary", 'Revert "feat: serve r3 as the canary"'] * 3)
+              "chore: remove the canary now that stable serves its revision", "chore: reset stable to r1",
+              "feat: serve r3 as the canary", 'Revert "feat: serve r3 as the canary"'] * 3)
 
     def test_the_eks_cell_history_passes(self):
         out = release.gitops_history(self.log(self.EKS), self.steps(len(self.EKS)), "eks-cohost")
@@ -1220,6 +1221,25 @@ class GitopsHistory(unittest.TestCase):
         subjects = [s for i, s in enumerate(self.EKS) if i != 6]
         self.assertEqual(self.EKS[6], "chore: reset stable to r1")
         self.assertFalse(release.gitops_history(self.log(subjects), self.steps(len(subjects)), "eks-cohost")["passed"])
+
+    def test_a_history_with_one_receipt_fails(self):
+        # Receipts are matched to commits; one synced step does not stand for the twenty-three others.
+        steps = [r for r in self.steps(len(self.EKS)) if r["sha"] == f"{1:040x}"]
+        out = release.gitops_history(self.log(self.EKS), steps, "eks-cohost")
+        self.assertFalse(out["everyStepSynced"])
+        self.assertFalse(out["passed"])
+
+    def test_a_revert_that_leaves_another_tree_fails(self):
+        log = [entry + (f"tree{i}",) for i, entry in enumerate(self.log(self.EKS))]
+        # Make every revert restore the tree its canary started from, then break one.
+        for i, (_, _, s, _) in enumerate(log):
+            if s.startswith("Revert "):
+                log[i] = log[i][:3] + (log[i - 2][3],)
+        steps = self.steps(len(self.EKS))
+        self.assertTrue(release.gitops_history(log, steps, "eks-cohost")["passed"])
+        last = max(i for i, e in enumerate(log) if e[2].startswith("Revert "))
+        log[last] = log[last][:3] + ("other",)
+        self.assertFalse(release.gitops_history(log, steps, "eks-cohost")["passed"])
 
     def test_two_bad_rounds_are_not_three(self):
         subjects = self.EKS[:-2]

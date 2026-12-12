@@ -13,21 +13,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cohost_judge  # noqa: E402
 
 UUID = "GPU-1111"
+THRESHOLDS = {"ttftRatio": 1.25, "ttftSlackMs": 50.0, "ttftSloMs": 1000.0}
+GUARD = {"rule": "cohost-recreate", "passed": True, "failures": 0, "covered": True}
 
 
 def good_record():
-    return {"verdict": "promote", "reasons": [], "arms": {"stable": {"ttftP99Ms": 120.0}},
-            "thresholds": {"ttftSloMs": 1000.0},
-            "driver": {"action": "promote", "guard": {"rule": "cohost-recreate", "passed": True},
-                       "canaryStartGuard": {"rows": 40, "failures": 0}, "rollout": {"rolled": True}}}
+    return {"verdict": "promote", "reasons": [], "arms": {"stable": {"ttftP99Ms": 120.0}, "canary": {"ttftP99Ms": 125.0}},
+            "thresholds": dict(THRESHOLDS),
+            "driver": {"action": "promote", "guard": dict(GUARD), "recheck": "ok: recomputed verdict promote matches the record",
+                       "canaryStartGuard": dict(GUARD), "rollout": {"rolled": True}}}
 
 
 def bad_record():
     return {"verdict": "rollback",
             "reasons": [{"code": "canary-ttft-regression", "relative": True, "absolute": True}],
-            "arms": {"stable": {"ttftP99Ms": 130.0}}, "thresholds": {"ttftSloMs": 1000.0},
-            "driver": {"action": "remove-canary", "guard": {"rule": "cohost-recreate", "passed": True},
-                       "canaryStartGuard": {"rows": 40, "failures": 0}, "stableUntouched": True}}
+            "arms": {"stable": {"ttftP99Ms": 130.0}, "canary": {"ttftP99Ms": 900.0}}, "thresholds": dict(THRESHOLDS),
+            "driver": {"action": "remove-canary", "guard": dict(GUARD), "recheck": "ok: recomputed verdict rollback",
+                       "canaryStartGuard": dict(GUARD), "stableUntouched": True}}
+
+
+def reads():
+    roles = ["stable-alone"] + ["canary"] * 6 + ["stable"] * 3 + ["reset"] * 3
+    return [{"pod": f"p{i}", "role": r, "uuid": UUID, "kvTokens": 87376,
+             "memoryUsedMiB": 10200 if r in ("stable-alone", "reset") else 20500, "memoryTotalMiB": 23028}
+            for i, r in enumerate(roles)]
 
 
 class CohostJudge(unittest.TestCase):
@@ -35,10 +44,9 @@ class CohostJudge(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
         self.files = {
-            "memory.json": [{"pod": p, "uuid": UUID, "kvTokens": 87376, "memoryUsedMiB": 20500, "memoryTotalMiB": 23028}
-                            for p in ("stable-a", "canary-b")],
-            "restarts.json": {"counts": {"stable-a": 0, "canary-b": 0}, "oomKilled": []},
-            "baseline/summary.json": {"rows": 240},
+            "memory.json": reads(),
+            "restarts.json": {"counts": {"p0": 0, "p1": 0}, "oomKilled": []},
+            "baseline/summary.json": {"rows": 240, "ok": 240, "ttftP99Ms": 140.0},
             "gitops/check.json": {"passed": True},
         }
         for i in (1, 2, 3):
@@ -66,7 +74,7 @@ class CohostJudge(unittest.TestCase):
         self.assertEqual(self.verdict()["verdict"], "FAIL")
 
     def test_an_oom_fails_and_is_not_invalid(self):
-        self.files["restarts.json"] = {"counts": {"stable-a": 1}, "oomKilled": ["stable-a"]}
+        self.files["restarts.json"] = {"counts": {"p0": 1}, "oomKilled": ["p0"]}
         self.assertEqual(self.verdict()["verdict"], "FAIL")
 
     def test_a_missing_round_fails(self):
@@ -75,8 +83,10 @@ class CohostJudge(unittest.TestCase):
 
     def test_a_rollback_for_the_absolute_slo_alone_fails(self):
         # Both arms slowed by the shared card is not the regression the bad candidate is registered to show.
+        # Stable 900 ms and canary 1,050 ms: over the absolute SLO, inside 1.25 x 900 + 50 = 1,175 ms.
         rec = self.files["bad-2/release-record.json"]
         rec["reasons"][0]["relative"] = False
+        rec["arms"] = {"stable": {"ttftP99Ms": 900.0}, "canary": {"ttftP99Ms": 1050.0}}
         self.assertEqual(self.verdict()["verdict"], "FAIL")
 
     def test_a_slow_stable_fails_the_bad_round(self):
@@ -88,11 +98,61 @@ class CohostJudge(unittest.TestCase):
         self.assertEqual(self.verdict()["verdict"], "FAIL")
 
     def test_a_stable_failure_while_the_canary_started_fails(self):
-        self.files["good-1/release-record.json"]["driver"]["canaryStartGuard"]["failures"] = 1
+        start = self.files["good-1/release-record.json"]["driver"]["canaryStartGuard"]
+        start["failures"], start["passed"] = 1, False
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_a_start_guard_that_did_not_span_the_start_fails(self):
+        # No failures, but no stable answer after the canary was Ready: the guard stopped early.
+        start = self.files["bad-2/release-record.json"]["driver"]["canaryStartGuard"]
+        start["covered"], start["passed"] = False, False
         self.assertEqual(self.verdict()["verdict"], "FAIL")
 
     def test_the_stub_guard_rule_is_not_accepted(self):
         self.files["good-3/release-record.json"]["driver"]["guard"]["rule"] = "stable-continuous"
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_one_memory_read_is_not_the_inventory(self):
+        self.files["memory.json"] = reads()[:2]
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_a_read_with_one_engine_resident_fails(self):
+        self.files["memory.json"][3]["memoryUsedMiB"] = 10300
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_an_empty_restart_inventory_fails(self):
+        self.files["restarts.json"] = {}
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_a_baseline_that_failed_fails(self):
+        self.files["baseline/summary.json"] = {"rows": 240, "ok": 0, "ttftP99Ms": None}
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_a_baseline_with_most_requests_failed_fails(self):
+        # Its p99 exists, but over the few that answered.
+        self.files["baseline/summary.json"] = {"rows": 240, "ok": 100, "ttftP99Ms": 150.0}
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_a_relative_flag_the_arms_do_not_support_fails(self):
+        # The record says relative, but its own arms put the canary inside the bound.
+        self.files["bad-1/release-record.json"]["arms"]["canary"]["ttftP99Ms"] = 200.0
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_other_thresholds_fail(self):
+        self.files["bad-3/release-record.json"]["thresholds"]["ttftRatio"] = 1.1
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_an_unrechecked_verdict_fails(self):
+        self.files["good-2/release-record.json"]["driver"]["recheck"] = "FAIL verdict: the record has promote"
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_a_stopped_run_fails(self):
+        self.files["stopped.json"] = {"stopped": "good-2: the canary was not removed"}
+        self.assertEqual(self.verdict()["verdict"], "FAIL")
+
+    def test_an_oom_beside_a_node_event_still_fails(self):
+        self.files["external.json"] = {"events": ["node ip-x NotReady"]}
+        self.files["restarts.json"] = {"counts": {"p0": 1}, "oomKilled": ["p0"]}
         self.assertEqual(self.verdict()["verdict"], "FAIL")
 
     def test_an_external_event_makes_the_run_invalid(self):

@@ -326,21 +326,21 @@ GITOPS_SUBJECTS = {
     "prefix": [r"^chore: seed the platform config", r"^chore: pin operator and gateway images to digest"],
     # On EKS the seed already carries the digests ci.yml pinned on main, so the cell's own first change is the
     # gateway's diagnostics flag, and its stable is a commit like every later step.
-    "eks-prefix": [r"^chore: seed the platform config", r"^chore: enable gateway request diagnostics$",
+    "eks-prefix": [r"^chore: seed the platform config", r"^chore: configure the platform for the release cell$",
                    r"^feat: serve \S+ as stable$"],
     "promote": [r"^feat: serve \S+ as the canary$", r"^feat: promote \S+ to stable$", r"^chore: remove the canary"],
     "reset": [r"^chore: reset stable to \S+$"],
     "rollback": [r"^feat: serve \S+ as the canary$", r'^Revert "feat: serve \S+ as the canary"$'],
 }
-# The EKS cell runs three promotions, each followed by a reset to the old stable, then three roll-backs.
+# The EKS cell alternates three promotions, each followed by a reset to the old stable, with three roll-backs.
 GITOPS_MODES = {"rehearse": ["prefix", "promote", "rollback"], "release": ["prefix", "promote"],
-                "eks-cohost": ["eks-prefix"] + ["promote", "reset"] * 3 + ["rollback"] * 3}
+                "eks-cohost": ["eks-prefix"] + ["promote", "reset", "rollback"] * 3}
 
 
 def gitops_history(log, steps, mode):
     """Whether a SYNC=argocd run's repository holds exactly the release's commits, in order, each one synced.
 
-    log is (sha, parents, subject) per commit, oldest first; steps is one row per sync the run waited for.
+    log is (sha, parents, subject[, tree]) per commit, oldest first; steps is one row per sync the run waited for.
     A scenario that changed the cluster some other way, or a step whose commit Argo CD never synced, shows here as a
     missing or extra commit, or a timeout.
     """
@@ -348,10 +348,16 @@ def gitops_history(log, steps, mode):
     want = [w for kind in GITOPS_MODES.get(mode, []) for w in GITOPS_SUBJECTS[kind]]
     order = bool(want) and len(subjects) == len(want) and all(re.search(w, s) for w, s in zip(want, subjects))
     linear = bool(log) and log[0][1] == "" and all(log[i][1] == log[i - 1][0] for i in range(1, len(log)))
-    synced = bool(steps) and all(r.get("synced_s") not in (None, "", "timeout") for r in steps)
+    # Every commit after the seed must have been synced by at least one Application, matched by its SHA, so a run
+    # that waited on some steps and skipped others cannot pass on the receipts it does have.
+    done = {r.get("sha") for r in steps if r.get("synced_s") not in (None, "", "timeout", "-")}
+    synced = bool(log) and all(entry[0] in done for entry in log[1:])
     # The revert must undo the canary commit, which in a linear history is the one just before it.
+    # Where the log carries trees, the revert must also leave exactly the tree the canary commit started from.
     reverts = [i for i, s in enumerate(subjects) if s.startswith("Revert ")]
-    revert_ok = all(i > 0 and subjects[i] == f'Revert "{subjects[i - 1]}"' for i in reverts)
+    trees = [entry[3] if len(entry) > 3 else "" for entry in log]
+    revert_ok = all(i > 1 and subjects[i] == f'Revert "{subjects[i - 1]}"'
+                    and (not trees[i] or trees[i] == trees[i - 2]) for i in reverts)
     return {"subjects": subjects, "orderAsExpected": order, "linear": linear, "everyStepSynced": synced,
             "revertsUndoTheCanaryCommit": revert_ok, "steps": len(steps),
             "passed": order and linear and synced and revert_ok}
@@ -364,7 +370,7 @@ def cmd_expect_args(a):
 
 def cmd_gitops_check(a):
     with open(a.log, encoding="utf-8") as f:
-        log = [(line.rstrip("\n").split("\t") + ["", "", ""])[:3] for line in f if line.strip()]
+        log = [tuple((line.rstrip("\n").split("\t") + ["", "", "", ""])[:4]) for line in f if line.strip()]
     with open(a.steps, encoding="utf-8", newline="") as f:
         steps = list(csv.DictReader(f, delimiter="\t"))
     out = gitops_history(log, steps, a.mode)

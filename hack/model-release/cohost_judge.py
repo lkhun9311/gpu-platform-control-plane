@@ -2,6 +2,7 @@
 
 The registration is docs/superpowers/specs/2026-12-12-cohost-release-registration.md; this file is its rules in code,
 so a run directory can be re-scored by anyone, and a rule that is not here is not part of the verdict.
+Missing evidence fails a criterion; nothing passes because a file was absent.
 """
 
 import json
@@ -13,6 +14,17 @@ import sys
 KV_TOKENS_EXPECTED = (3 << 30) // 36864
 KV_TOLERANCE = 0.01
 ROUNDS = 3
+# The memory reads the cell takes: the stable alone, each canary beside it, each promoted stable beside its canary,
+# and each reset stable.
+EXPECTED_READS = {"stable-alone": 1, "canary": 2 * ROUNDS, "stable": ROUNDS, "reset": ROUNDS}
+# While two engines are resident the card must hold clearly more than the lone engine did.
+# 1.5 times is a floor one engine and its allocator's slack cannot reach, and two engines of one profile exceed.
+TWO_ENGINE_FLOOR = 1.5
+# The gate's registered thresholds (hack/model-release/gate.py DEFAULTS); a record judged under others is not this run.
+TTFT_RATIO = 1.25
+TTFT_SLACK_MS = 50.0
+TTFT_SLO_MS = 1000.0
+BASELINE_OK_FLOOR = 0.99
 
 
 def _read(path):
@@ -24,30 +36,59 @@ def _read(path):
 
 
 def memory_findings(records):
-    """E1: both engines on one card, each with the cache the profile sized, and nothing restarted on its own."""
-    out = []
-    if not records:
+    """E1: every expected read on one card, each with the cache the profile sized, two engines visibly resident."""
+    if not isinstance(records, list) or not records:
         return ["no engine memory record was written, so the fit was not observed"]
+    out = []
+    roles = {}
+    for r in records:
+        roles[r.get("role")] = roles.get(r.get("role"), 0) + 1
+    for role, n in EXPECTED_READS.items():
+        if roles.get(role, 0) != n:
+            out.append(f"{roles.get(role, 0)} memory reads of role {role}, the cell takes {n}")
     uuids = {r.get("uuid") for r in records}
-    if len(uuids) != 1 or None in uuids:
+    if len(uuids) != 1 or None in uuids or "" in uuids:
         out.append(f"the engines report GPUs {sorted(map(str, uuids))}, not one card")
     for r in records:
         kv = r.get("kvTokens")
         if not isinstance(kv, int) or abs(kv - KV_TOKENS_EXPECTED) > KV_TOLERANCE * KV_TOKENS_EXPECTED:
-            out.append(f"{r.get('pod')}: KV cache {kv} tokens, the profile sizes {KV_TOKENS_EXPECTED}")
+            out.append(f"{r.get('pod')} ({r.get('role')}): KV cache {kv} tokens, the profile sizes {KV_TOKENS_EXPECTED}")
         used, total = r.get("memoryUsedMiB"), r.get("memoryTotalMiB")
-        if not (isinstance(used, int) and isinstance(total, int) and used <= total):
-            out.append(f"{r.get('pod')}: card memory {used} of {total} MiB was not read")
+        if not (isinstance(used, int) and isinstance(total, int) and 0 < used <= total):
+            out.append(f"{r.get('pod')} ({r.get('role')}): card memory {used} of {total} MiB was not read")
+    alone = [r.get("memoryUsedMiB") for r in records if r.get("role") == "stable-alone"]
+    if alone and isinstance(alone[0], int):
+        for r in records:
+            used = r.get("memoryUsedMiB")
+            if r.get("role") in ("canary", "stable") and isinstance(used, int) and used < TWO_ENGINE_FLOOR * alone[0]:
+                out.append(f"{r.get('pod')} ({r.get('role')}): {used} MiB in use is not two engines beside {alone[0]}")
     return out
 
 
 def restart_findings(restarts):
     """An engine that restarted or was killed for memory is the fit failing, so it fails the cell and is not INVALID."""
-    if not isinstance(restarts, dict):
-        return ["no restart record was written"]
-    return [f"{pod}: {n} restarts{' (OOMKilled)' if pod in restarts.get('oomKilled', []) else ''}"
-            for pod, n in sorted(restarts.get("counts", {}).items()) if n] + \
-           [f"{pod}: OOMKilled" for pod in restarts.get("oomKilled", []) if not restarts.get("counts", {}).get(pod)]
+    if not isinstance(restarts, dict) or not restarts.get("counts"):
+        return ["no restart inventory was written, so a restart could not be ruled out"]
+    counts = restarts.get("counts", {})
+    oom = restarts.get("oomKilled", [])
+    return [f"{pod}: {n} restarts{' (OOMKilled)' if pod in oom else ''}" for pod, n in sorted(counts.items()) if n] + \
+           [f"{pod}: OOMKilled" for pod in oom if not counts.get(pod)]
+
+
+def baseline_findings(summary):
+    """E2: the lone engine answered the window's load, so its latency is a figure and not an empty quantile."""
+    if not isinstance(summary, dict) or not summary.get("rows"):
+        return ["no single-engine baseline was recorded"]
+    out = []
+    if summary.get("ok", 0) < BASELINE_OK_FLOOR * summary["rows"]:
+        out.append(f"the baseline answered {summary.get('ok')} of {summary['rows']} requests")
+    if not isinstance(summary.get("ttftP99Ms"), (int, float)):
+        out.append("the baseline has no first-content p99")
+    return out
+
+
+def _guard_ok(g):
+    return isinstance(g, dict) and g.get("rule") == "cohost-recreate" and g.get("passed") is True
 
 
 def round_findings(rec, kind):
@@ -59,25 +100,35 @@ def round_findings(rec, kind):
     want = "promote" if kind == "good" else "rollback"
     if rec.get("verdict") != want:
         out.append(f"verdict {rec.get('verdict')} {[r.get('code') for r in rec.get('reasons', [])]}, want {want}")
+    if not str(d.get("recheck", "")).startswith("ok:"):
+        out.append(f"the verdict was not recomputed from the rows: {str(d.get('recheck'))[:200]}")
+    t = rec.get("thresholds") or {}
+    if (t.get("ttftRatio"), t.get("ttftSlackMs"), t.get("ttftSloMs")) != (TTFT_RATIO, TTFT_SLACK_MS, TTFT_SLO_MS):
+        out.append(f"judged under thresholds {t}, not the registered ones")
     if d.get("action") != ("promote" if kind == "good" else "remove-canary"):
         out.append(f"action {d.get('action')}")
-    guard = d.get("guard") or {}
-    if not (guard.get("rule") == "cohost-recreate" and guard.get("passed") is True):
-        out.append(f"the action's guard did not pass the cohost-recreate rule: {json.dumps(guard, sort_keys=True)[:300]}")
-    start = d.get("canaryStartGuard") or {}
-    if not (start.get("rows", 0) > 0 and start.get("failures") == 0):
-        out.append(f"while the canary started, {start.get('failures')} of {start.get('rows')} stable requests failed")
+    if not _guard_ok(d.get("guard")):
+        out.append("the action's guard did not pass the cohost-recreate rule: "
+                   + json.dumps(d.get("guard"), sort_keys=True)[:300])
+    # The guard must span the start, with stable answers before and after it, not only report no failures.
+    if not _guard_ok(d.get("canaryStartGuard")):
+        out.append("the guard over the canary's start did not pass: "
+                   + json.dumps(d.get("canaryStartGuard"), sort_keys=True)[:300])
+    arms = rec.get("arms") or {}
+    stable = (arms.get("stable") or {}).get("ttftP99Ms")
+    canary = (arms.get("canary") or {}).get("ttftP99Ms")
     if kind == "good":
         if not (d.get("rollout") or {}).get("rolled"):
             out.append("the stable Deployment did not roll to the candidate")
     else:
-        reasons = [r for r in rec.get("reasons", []) if r.get("code") == "canary-ttft-regression"]
-        if not (reasons and reasons[0].get("relative") is True):
-            out.append("the roll-back was not for a canary slower than the stable beside it")
-        stable = ((rec.get("arms") or {}).get("stable") or {}).get("ttftP99Ms")
-        slo = (rec.get("thresholds") or {}).get("ttftSloMs")
-        if not (isinstance(stable, (int, float)) and isinstance(slo, (int, float)) and stable <= slo):
-            out.append(f"the stable arm's p99 {stable} ms was not within the {slo} ms SLO, so the card was not healthy")
+        # Recomputed from the arms, not read from the record's flag: the canary slower than the stable beside it.
+        if not (isinstance(stable, (int, float)) and isinstance(canary, (int, float))
+                and canary > stable * TTFT_RATIO + TTFT_SLACK_MS):
+            out.append(f"canary p99 {canary} ms is not above 1.25 x stable p99 {stable} ms + 50 ms")
+        if not any(r.get("code") == "canary-ttft-regression" for r in rec.get("reasons", [])):
+            out.append("the roll-back was not for canary-ttft-regression")
+        if not (isinstance(stable, (int, float)) and stable <= TTFT_SLO_MS):
+            out.append(f"the stable arm's p99 {stable} ms was not within the {TTFT_SLO_MS} ms SLO")
         if d.get("stableUntouched") is not True:
             out.append("the stable object changed during a roll-back")
     return out
@@ -85,23 +136,25 @@ def round_findings(rec, kind):
 
 def judge(run_dir):
     findings = {}
-    findings["E1-memory"] = memory_findings(_read(os.path.join(run_dir, "memory.json")) or []) + \
-        restart_findings(_read(os.path.join(run_dir, "restarts.json")))
-    baseline = _read(os.path.join(run_dir, "baseline", "summary.json"))
-    findings["E2-baseline"] = [] if isinstance(baseline, dict) and baseline.get("rows", 0) > 0 else \
-        ["no single-engine baseline was recorded"]
-    for kind in ("good", "bad"):
-        for i in range(1, ROUNDS + 1):
+    findings["E1-memory"] = memory_findings(_read(os.path.join(run_dir, "memory.json")))
+    findings["E1-restarts"] = restart_findings(_read(os.path.join(run_dir, "restarts.json")))
+    findings["E2-baseline"] = baseline_findings(_read(os.path.join(run_dir, "baseline", "summary.json")))
+    for i in range(1, ROUNDS + 1):
+        for kind in ("good", "bad"):
             name = f"{kind}-{i}"
             findings[name] = round_findings(_read(os.path.join(run_dir, name, "release-record.json")), kind)
     gitops = _read(os.path.join(run_dir, "gitops", "check.json"))
     findings["E5-gitops"] = [] if isinstance(gitops, dict) and gitops.get("passed") is True else \
         [f"the release history is not the registered one: {json.dumps(gitops, sort_keys=True)[:300]}"]
+    stopped = _read(os.path.join(run_dir, "stopped.json"))
+    findings["stopped"] = [stopped["stopped"]] if isinstance(stopped, dict) and stopped.get("stopped") else []
     external = _read(os.path.join(run_dir, "external.json"))
-    if isinstance(external, dict) and external.get("events"):
+    # A node that left Ready voids the run, unless an engine restarted or was OOMKilled.
+    # That is the sizing failing, and the registration counts it against the cell whatever else happened.
+    if isinstance(external, dict) and external.get("events") and not findings["E1-restarts"]:
         verdict = "INVALID"
     else:
-        verdict = "PASS" if not any(findings.values()) else "FAIL"
+        verdict = "FAIL" if any(findings.values()) else "PASS"
     return {"verdict": verdict, "findings": findings, "external": external,
             "kvTokensExpected": KV_TOKENS_EXPECTED, "rounds": ROUNDS}
 

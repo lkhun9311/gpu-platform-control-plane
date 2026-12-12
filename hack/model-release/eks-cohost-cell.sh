@@ -6,8 +6,10 @@
 # The registration is docs/superpowers/specs/2026-12-12-cohost-release-registration.md.
 # This script buys nothing and creates no cluster.
 # It runs against a cluster that already has Argo CD with the repository's root, operator and gateway Applications
-# synced from main (what hack/eks-gitops-session.sh leaves), and one node of the sharing group whose card the
-# time-slicing plugin advertises as two nvidia.com/gpu.
+# synced from main (what hack/eks-gitops-session.sh leaves), and one Ready node of the sharing group
+# (infra/aws/cluster gpu_shared, desired size 1).
+# The time-slicing device plugin that advertises its card as two nvidia.com/gpu is not in the root's tree, so the
+# cell deploys it through an Application of its own from the same repository.
 #
 # The repository Argo CD reads for the cell is a git server the cell runs inside the cluster, seeded with this commit's
 # config/: no run pushes to GitHub, so a release commit cannot land there.
@@ -26,6 +28,8 @@
 #   ROUNDS            good and bad rounds each (default 3; the history check registers 3)
 #   WAIT_S            how long an engine may take to become Ready (default 900: a cold start downloads 5.75 GiB)
 #   SYNC_TIMEOUT_S    how long Argo CD may take to sync one commit (default 300)
+#   CELL_DEADLINE     epoch seconds by which the cell must have finished, the session's teardown reserve already taken
+#                     off (required except under REHEARSAL); a round that might not finish in time is not started
 #   REHEARSAL=1       allows a kind context and stub references, takes the operator and gateway from CONTROLLER_REF
 #                     and GATEWAY_REF (image@sha256 references the cluster can pull), and skips the GPU reads
 #
@@ -55,6 +59,11 @@ REPO_URL=git://release-git.$GIT_NS.svc.cluster.local/release.git
 ROOT_APP=gpu-platform-root
 GW_APP=gpu-platform-gateway
 SERVING_APP=model-release-cohost
+SHARING_APP=model-release-timeslicing
+OPERATOR_APP=gpu-platform-operator
+CRDS_APP=gpu-platform-crds
+# The longest a round may take: three cold engine starts at the startup probe's bound, the window and the syncs.
+ROUND_BUDGET_S=${ROUND_BUDGET_S:-2700}
 SERVING_DIR=config/model-release/cohost
 GW_LOCAL=${GW_LOCAL:-18080}
 METRICS_LOCAL=${METRICS_LOCAL:-18081}
@@ -71,7 +80,8 @@ OUT=$(cd "$OUT" && pwd) || exit 2
 LOG=$OUT/log.txt
 CLONE=$OUT/gitops/work
 log() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$LOG" >&2; }
-run() { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
+# The tenant key is a credential, so the command line is logged with it replaced.
+run() { local line="+ $*"; [ -n "${KEY:-}" ] && line=${line//$KEY/<key>}; echo "$line" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k() { kubectl --context "$KCTX" --request-timeout=30s "$@"; }
 g() { git -C "$CLONE" "$@"; }
 now() { date +%s.%N; }
@@ -82,21 +92,37 @@ die() {
 }
 PF_PIDS=()
 GUARD_PID=
+# Each OWN_ or restore value is set only once this run has created or changed the thing, so a run refused at a
+# precondition leaves an earlier run's namespaces, Applications and engines alone.
+OWN_GIT=
+OWN_SHARING=
+OWN_SERVING=
+OWN_KEY=
 ROOT_AUTOMATED=
-GW_SOURCE=
+declare -A APP_SOURCES=()
+STOPPED=
 cleanup() {
   [ -n "$GUARD_PID" ] && kill "$GUARD_PID" 2>/dev/null
   if [ "${KEEP:-0}" != 1 ]; then
     # Deleting the serving Application prunes the engines through its finalizer; they hold the card otherwise.
-    k -n argocd delete application "$SERVING_APP" --ignore-not-found --wait=true --timeout=300s >>"$LOG" 2>&1
-    k -n "$SERVING_NS" delete inferencedeployment --all --ignore-not-found --wait=false >>"$LOG" 2>&1
+    if [ -n "$OWN_SERVING" ]; then
+      k -n argocd delete application "$SERVING_APP" --ignore-not-found --wait=true --timeout=300s >>"$LOG" 2>&1
+      k -n "$SERVING_NS" delete inferencedeployment --all --ignore-not-found --wait=false >>"$LOG" 2>&1
+    fi
+    [ -n "$OWN_SHARING" ] && k -n argocd delete application "$SHARING_APP" --ignore-not-found --wait=true --timeout=300s >>"$LOG" 2>&1
   fi
-  # The gateway Application goes back to its own source, and the root's automated sync back on, so the cluster ends
-  # as the session left it; the root would otherwise never put the gateway back on main.
-  [ -n "$GW_SOURCE" ] && k -n argocd patch application "$GW_APP" --type merge -p "{\"spec\":{\"source\":$GW_SOURCE}}" >>"$LOG" 2>&1
+  # The key is revoked, so a log or archive that ever carried it carries a dead one.
+  [ -n "$OWN_KEY" ] && k -n "$NS" patch secret gateway-api-keys --type json \
+    -p "[{\"op\":\"remove\",\"path\":\"/data/$KEY\"}]" >>"$LOG" 2>&1
+  # The moved Applications go back to their own sources, and the root's automated sync back on, so the cluster ends
+  # as the session left it; the root would otherwise never put them back on main.
+  local app
+  for app in "${!APP_SOURCES[@]}"; do
+    k -n argocd patch application "$app" --type merge -p "{\"spec\":{\"source\":${APP_SOURCES[$app]}}}" >>"$LOG" 2>&1
+  done
   [ -n "$ROOT_AUTOMATED" ] && k -n argocd patch application "$ROOT_APP" --type merge \
     -p "{\"spec\":{\"syncPolicy\":{\"automated\":$ROOT_AUTOMATED}}}" >>"$LOG" 2>&1
-  [ "${KEEP:-0}" != 1 ] && k delete namespace "$GIT_NS" --ignore-not-found --wait=false >>"$LOG" 2>&1
+  [ "${KEEP:-0}" != 1 ] && [ -n "$OWN_GIT" ] && k delete namespace "$GIT_NS" --ignore-not-found --wait=false >>"$LOG" 2>&1
   for p in "${PF_PIDS[@]}"; do kill "$p" 2>/dev/null; done
 }
 trap cleanup EXIT
@@ -123,9 +149,18 @@ IMAGE_ARGS=()
 if [ "$REHEARSAL" = 1 ]; then
   IMAGE_ARGS=(--image "${STUB_IMG:?REHEARSAL=1 needs STUB_IMG}")
   : "${CONTROLLER_REF:?REHEARSAL=1 needs CONTROLLER_REF}" "${GATEWAY_REF:?REHEARSAL=1 needs GATEWAY_REF}"
+  CELL_DEADLINE=${CELL_DEADLINE:-$(( $(date +%s) + 86400 ))}
 else
   [ "$(jq -r '.engine.profile' "$STABLE_REF")" = v0.27.1-a10g-cohost ] || die "r1 does not run the co-host profile"
+  # The operator runs the digest config/manager pins, which ci.yml wrote after building the commit before it.
+  # An operator built before the co-host profiles would refuse to render them, so the pin must postdate them.
+  pin_commit=$(git log -1 --format=%H -- config/manager/kustomization.yaml)
+  git show "$pin_commit:internal/controller/inference_engine.go" 2>/dev/null | grep -q 'VLLMProfileV0271A10GCohostSeqs2' \
+    || die "the operator pin (${pin_commit:0:12}) was built before the co-host profiles; merge them and let ci.yml pin a new digest first"
 fi
+[[ ${CELL_DEADLINE:-} =~ ^[0-9]+$ ]] || die "CELL_DEADLINE must be epoch seconds"
+[ $(( CELL_DEADLINE - $(date +%s) )) -ge $(( 1800 + ROUND_BUDGET_S )) ] \
+  || die "CELL_DEADLINE leaves less than setup and one round; nothing is started"
 cp "$PROMPT_FILE" "$OUT/prompt.txt" || die "copy the prompt"
 STABLE_BACKEND=$SERVING_NS/$BASE
 CANARY_BACKEND=$SERVING_NS/$BASE-canary
@@ -147,10 +182,11 @@ OPDEP=$(k -n "$NS" get deploy -l control-plane=controller-manager -o name 2>>"$L
 [ -z "$(k get ns "$SERVING_NS" "$GIT_NS" --ignore-not-found -o name 2>>"$LOG")" ] \
   || die "$SERVING_NS or $GIT_NS already exists; the cell starts from neither"
 if [ "$REHEARSAL" != 1 ]; then
-  # The co-host profiles require the sharing node; it must advertise the one card as two devices.
+  # The co-host profiles are placed only on the sharing node, so the run needs exactly one, Ready.
   SHARE_NODE=$(k get nodes -l platform.lkhun9311.github.io/gpu-sharing=true -o json 2>>"$LOG" \
-    | jq -r '[.items[] | select((.status.allocatable["nvidia.com/gpu"] // "0") == "2")] | if length == 1 then .[0].metadata.name else "" end')
-  [ -n "$SHARE_NODE" ] || die "there is not exactly one sharing node advertising nvidia.com/gpu 2"
+    | jq -r '[.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True"))]
+      | if length == 1 then .[0].metadata.name else "" end')
+  [ -n "$SHARE_NODE" ] || die "there is not exactly one Ready node of the sharing group"
   echo "$SHARE_NODE" >"$OUT/node.txt"
 fi
 
@@ -175,7 +211,7 @@ gitops_push() {
   g diff --cached --quiet && { log "  commit '$msg' would change nothing"; return 1; }
   run g commit -q -m "$msg" || return 1
   run g push -q origin main || return 1
-  for app in "$GW_APP" "$SERVING_APP"; do
+  for app in "$CRDS_APP" "$OPERATOR_APP" "$GW_APP" "$SHARING_APP" "$SERVING_APP"; do
     k -n argocd get application "$app" >/dev/null 2>&1 \
       && run k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
   done
@@ -216,12 +252,15 @@ log "== git server and the seed"
 # run, and only after no sync of it is running.
 [ "$(k -n argocd get application "$ROOT_APP" -o jsonpath='{.status.operationState.phase}' 2>>"$LOG")" != Running ] \
   || die "$ROOT_APP has a sync running"
-ROOT_AUTOMATED=$(k -n argocd get application "$ROOT_APP" -o json 2>>"$LOG" | jq -c '.spec.syncPolicy.automated // empty')
-[ -n "$ROOT_AUTOMATED" ] || die "$ROOT_APP has no automated sync to restore; the cluster is not as the session leaves it"
-GW_SOURCE=$(k -n argocd get application "$GW_APP" -o json 2>>"$LOG" | jq -c '.spec.source')
+root_automated=$(k -n argocd get application "$ROOT_APP" -o json 2>>"$LOG" | jq -c '.spec.syncPolicy.automated // empty')
+[ -n "$root_automated" ] || die "$ROOT_APP has no automated sync to restore; the cluster is not as the session leaves it"
+gw_source=$(k -n argocd get application "$GW_APP" -o json 2>>"$LOG" | jq -c '.spec.source')
+[ -n "$gw_source" ] && [ "$gw_source" != null ] || die "read $GW_APP's source"
 k -n argocd get application "$ROOT_APP" "$GW_APP" -o json >"$OUT/gitops/applications-before.json" 2>>"$LOG"
+ROOT_AUTOMATED=$root_automated
 run k -n argocd patch application "$ROOT_APP" --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]' \
   || die "turn off $ROOT_APP's automated sync"
+OWN_GIT=1
 cat <<EOF | k apply -f - >>"$LOG" 2>&1 || die "start the git server"
 apiVersion: v1
 kind: Namespace
@@ -268,8 +307,13 @@ spec:
   ports: [{name: git, port: 9418, targetPort: git}]
 EOF
 run k -n "$GIT_NS" rollout status deploy/release-git --timeout=300s || die "the git server did not start"
-k -n "$GIT_NS" port-forward svc/release-git "$GIT_LOCAL:9418" >>"$LOG" 2>&1 &
-PF_PIDS+=($!)
+# forward ARGS...: a port-forward restarted whenever it ends, because one ends for good when its Pod is replaced.
+forward() {
+  ( trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM
+    while :; do k port-forward "$@" >>"$OUT/port-forward.log" 2>&1 & wait $!; echo "$(date -u +%FT%TZ) forward $* ended" >>"$OUT/port-forward.log"; sleep 1; done ) &
+  PF_PIDS+=($!)
+}
+forward -n "$GIT_NS" svc/release-git "$GIT_LOCAL:9418"
 for _ in $(seq 1 30); do git ls-remote "git://127.0.0.1:$GIT_LOCAL/release.git" >/dev/null 2>&1 && break; sleep 1; done
 git ls-remote "git://127.0.0.1:$GIT_LOCAL/release.git" >/dev/null 2>&1 || die "the git server does not answer"
 run git init -q -b main "$CLONE" && run g remote add origin "git://127.0.0.1:$GIT_LOCAL/release.git" \
@@ -284,12 +328,15 @@ if [ "$REHEARSAL" = 1 ]; then
 fi
 # The cell's tenant, its quota and its namespace are part of the serving state, so the stable's commit adds an
 # engine to a tenant Argo CD already made.
+# The namespace opts into the operator's weight cache; it sets no Pod Security level, which would refuse the hostPath.
 # The rate limit is generous on purpose: a 429 inside a window would be refused as unattributed, not judged.
 cat >"$CLONE/$SERVING_DIR/tenant.yaml" <<EOF
 apiVersion: v1
 kind: Namespace
 metadata:
   name: $SERVING_NS
+  labels:
+    platform.lkhun9311.github.io/engine-weight-cache: hostPath
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
@@ -314,68 +361,126 @@ CDIG=$(pinned_digest "$CLONE/config/manager/kustomization.yaml") || die "read th
 GDIG=$(pinned_digest "$CLONE/config/gateway/kustomization.yaml") || die "read the gateway pin"
 printf 'image\tdigest\nseed\t%s\ncontroller\t%s\ngateway\t%s\n' "$SEED_SHA" "$CDIG" "$GDIG" >"$OUT/gitops/pins.tsv"
 
-log "== the gateway through Argo CD, from the cell's repository"
-# The gate reads every request's diagnostics entry, which the gateway keeps only when asked; this commit is the one
-# change to config/gateway the cell makes.
+log "== the platform through Argo CD, from the cell's repository"
+# One commit configures what the cell needs of the platform, and is the one change to the seed's platform config.
+# The gate reads every request's diagnostics entry, which the gateway keeps only when asked.
+# The Deployment has no args, so the patch adds the list; the check after the sync fails if it ever replaced one.
+# The operator gets a node directory for engine weights, which only a namespace labelled for it uses, so the cell's
+# thirteen engine starts download the 5.75 GiB of weights once rather than thirteen times.
+for f in config/gateway/kustomization.yaml config/manager/kustomization.yaml; do
+  grep -q '^patches:' "$CLONE/$f" && die "$f already carries patches; the cell's patch would need merging"
+done
 cat >>"$CLONE/config/gateway/kustomization.yaml" <<'YAML'
 patches:
 - target: {kind: Deployment, name: gateway}
   patch: |-
     - op: add
-      path: /spec/template/spec/containers/0/args/-
-      value: --diagnostics-requests=20000
+      path: /spec/template/spec/containers/0/args
+      value: ["--diagnostics-requests=20000"]
 YAML
-run g add config/gateway/kustomization.yaml && DIAG_SHA=$(gitops_push "chore: enable gateway request diagnostics") \
-  || die "diagnostics commit"
-run k -n argocd patch application "$GW_APP" --type merge \
-  -p "{\"spec\":{\"source\":{\"repoURL\":\"$REPO_URL\",\"targetRevision\":\"main\"}}}" || die "move the gateway Application"
-run k -n argocd annotate application "$GW_APP" argocd.argoproj.io/refresh=normal --overwrite
-app_synced "$GW_APP" "$DIAG_SHA" gateway-diagnostics || die "the gateway Application did not sync the diagnostics commit"
+cat >>"$CLONE/config/manager/kustomization.yaml" <<'YAML'
+patches:
+- target: {kind: Deployment, name: controller-manager}
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --engine-weight-cache-dir=/var/lib/gpu-platform/engine-weights
+YAML
+for d in config/gateway config/operator config/operator-webhook; do
+  kustomize build "$CLONE/$d" >"$OUT/gitops/rendered-${d//\//-}.yaml" 2>>"$LOG" || die "$d does not build with the cell's patch"
+done
+run g add config/gateway/kustomization.yaml config/manager/kustomization.yaml \
+  && DIAG_SHA=$(gitops_push "chore: configure the platform for the release cell") || die "platform commit"
+# The CRDs, the operator and the gateway all follow the cell's repository for the run, so a merge to main during it
+# cannot change the platform under a round.
+for app in "$CRDS_APP" "$OPERATOR_APP" "$GW_APP"; do
+  src=$(k -n argocd get application "$app" -o json 2>>"$LOG" | jq -c '.spec.source // empty') || src=
+  if [ -z "$src" ]; then
+    [ "$REHEARSAL" = 1 ] && { log "  no Application $app on this cluster; it stays as the rehearsal applied it"; continue; }
+    die "Argo CD has no Application $app"
+  fi
+  APP_SOURCES[$app]=$src
+  run k -n argocd patch application "$app" --type merge \
+    -p "{\"spec\":{\"source\":{\"repoURL\":\"$REPO_URL\",\"targetRevision\":\"main\"}}}" || die "move $app"
+  run k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
+  app_synced "$app" "$DIAG_SHA" "platform-$app" || die "$app did not sync the platform commit"
+done
 run k -n "$NS" rollout status deploy/gateway --timeout=300s || die "gateway rollout"
+run k -n "$NS" rollout status "$OPDEP" --timeout=300s || die "operator rollout"
 [ "$(running_digests "$NS" app.kubernetes.io/component=gateway)" = "$GDIG" ] \
   || die "the gateway runs $(running_digests "$NS" app.kubernetes.io/component=gateway), the pin is $GDIG"
-k -n "$NS" get deploy gateway -o json | jq -e '.spec.template.spec.containers[0].args | index("--diagnostics-requests=20000")' \
-  >/dev/null || die "the synced gateway does not keep diagnostics"
-# The operator stays on its own Application from main; the cell checks it runs the digest the seed pins.
+k -n "$NS" get deploy gateway -o json | jq -e '.spec.template.spec.containers[0].args == ["--diagnostics-requests=20000"]' \
+  >/dev/null || die "the synced gateway's arguments are not exactly the diagnostics flag"
 [ "$(running_digests "$NS" control-plane=controller-manager)" = "$CDIG" ] \
   || die "the operator runs $(running_digests "$NS" control-plane=controller-manager), the pin is $CDIG"
-log "  operator ${CDIG:0:19} and gateway ${GDIG:0:19} run the pins; gateway synced from ${DIAG_SHA:0:12}"
+if [ -n "${APP_SOURCES[$OPERATOR_APP]:-}" ]; then
+  k -n "$NS" get "$OPDEP" -o json | jq -e '.spec.template.spec.containers[0].args
+    | index("--engine-weight-cache-dir=/var/lib/gpu-platform/engine-weights")' >/dev/null \
+    || die "the synced operator does not carry the weight cache directory"
+fi
+log "  operator ${CDIG:0:19} and gateway ${GDIG:0:19} run the pins, synced from ${DIAG_SHA:0:12}"
 
-cat >"$OUT/gitops/serving-application.yaml" <<EOF
+# application_yaml NAME PATH NAMESPACE: an Application of the cell's repository.
+# Its finalizer makes deleting it at the end prune what it deployed, the engines that hold the card included.
+application_yaml() {
+  cat <<EOF
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: $SERVING_APP
+  name: $1
   namespace: argocd
-  # Deleting the Application at the end prunes the engines with it.
   finalizers: [resources-finalizer.argocd.argoproj.io]
 spec:
   project: default
   source:
     repoURL: $REPO_URL
     targetRevision: main
-    path: $SERVING_DIR
+    path: $2
   destination:
     server: https://kubernetes.default.svc
-    namespace: $SERVING_NS
+    namespace: $3
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
 EOF
+}
+
+if [ "$REHEARSAL" != 1 ]; then
+  log "== the time-slicing device plugin through Argo CD"
+  application_yaml "$SHARING_APP" config/nvidia-device-plugin-timeslicing "$NS" >"$OUT/gitops/timeslicing-application.yaml"
+  OWN_SHARING=1
+  run k apply -f "$OUT/gitops/timeslicing-application.yaml" || die "create the time-slicing Application"
+  app_synced "$SHARING_APP" "$DIAG_SHA" timeslicing || die "the time-slicing Application did not sync"
+  deadline=$(( $(date +%s) + 300 ))
+  until [ "$(k get node "$SHARE_NODE" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' 2>>"$LOG")" = 2 ]; do
+    [ "$(date +%s)" -ge "$deadline" ] && die "$SHARE_NODE does not advertise two nvidia.com/gpu after the time-slicing plugin synced"
+    sleep 5
+  done
+  k get node "$SHARE_NODE" -o json >"$OUT/node.json" 2>>"$LOG"
+  log "  $SHARE_NODE advertises nvidia.com/gpu 2"
+fi
+
+application_yaml "$SERVING_APP" "$SERVING_DIR" "$SERVING_NS" >"$OUT/gitops/serving-application.yaml"
+OWN_SERVING=1
 run k apply -f "$OUT/gitops/serving-application.yaml" || die "create the serving Application"
 app_synced "$SERVING_APP" "$DIAG_SHA" tenant || die "the serving Application did not sync the tenant"
+# The CRD and the admission webhook the cluster runs must take the stable's profile in the tenant's namespace before
+# any engine is committed, so a platform that cannot serve the cell stops here and not after a commit.
+"${REL[@]}" render --ref "$STABLE_REF" --ref-source "$REFS_DIR/r1.json" --role stable --base "$BASE" --namespace "$SERVING_NS" \
+  "${IMAGE_ARGS[@]}" --out "$OUT/gitops/dry-run.yaml" 2>>"$LOG" \
+  && run k apply --dry-run=server -f "$OUT/gitops/dry-run.yaml" || die "the cluster refuses the stable's InferenceDeployment"
 
 # The key is added to the gateway's secret, which no Application owns.
 KEY=$(python3 -I -c 'import secrets; print("rc-" + secrets.token_hex(16))')
+OWN_KEY=1
 run k -n "$NS" patch secret gateway-api-keys --type merge -p "{\"stringData\":{\"$KEY\":\"$TENANT\"}}" \
   || die "add the tenant's key"
 
 # The gateway's metrics port is not on its Service, so both forwards go to the Deployment.
 # A forward is a client path only: the gate reads the gateway's own first-content time from its diagnostics, so the
 # forward's latency is in no judged figure; a request the forward drops is still counted as failed.
-k -n "$NS" port-forward deploy/gateway "$GW_LOCAL:8080" "$METRICS_LOCAL:8081" >>"$LOG" 2>&1 &
-PF_PIDS+=($!)
+forward -n "$NS" deploy/gateway "$GW_LOCAL:8080" "$METRICS_LOCAL:8081"
 for _ in $(seq 1 30); do curl -s -o /dev/null "$METRICS_URL" && break; sleep 1; done
 curl -sf -o /dev/null "$METRICS_URL" || die "the gateway's metrics did not answer through the port-forward"
 
@@ -402,10 +507,15 @@ await_ready() {
   done
 }
 
+# await_gone NAME: the object and its Pods are gone, read from the API server; a failed read is not an absence.
 await_gone() {
-  local deadline=$(( $(date +%s) + WAIT_S ))
-  while k -n "$SERVING_NS" get inferencedeployment "$1" >/dev/null 2>&1 \
-      || [ -n "$(k -n "$SERVING_NS" get pods -l "app.kubernetes.io/instance=$1" -o name 2>/dev/null)" ]; do
+  local deadline=$(( $(date +%s) + WAIT_S )) obj pods
+  while :; do
+    if obj=$(k -n "$SERVING_NS" get inferencedeployment "$1" --ignore-not-found -o name 2>>"$LOG") \
+        && pods=$(k -n "$SERVING_NS" get pods -l "app.kubernetes.io/instance=$1" -o name 2>>"$LOG") \
+        && [ -z "$obj" ] && [ -z "$pods" ]; then
+      return 0
+    fi
     [ "$(date +%s)" -ge "$deadline" ] && return 1
     sleep 3
   done
@@ -497,7 +607,11 @@ engine_memory() {
 check_node() {
   [ "$REHEARSAL" = 1 ] && return 0
   local ready
-  ready=$(k get node "$SHARE_NODE" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>>"$LOG")
+  # A read that fails says nothing about the node, so it is kept apart from the events that make a run INVALID.
+  if ! ready=$(k get node "$SHARE_NODE" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>>"$LOG") || [ -z "$ready" ]; then
+    echo "{\"error\": \"node $SHARE_NODE not read at $(date -u +%FT%TZ)\"}" >>"$OUT/collection-errors.jsonl"
+    return 0
+  fi
   [ "$ready" = True ] || echo "{\"event\": \"node $SHARE_NODE Ready=$ready at $(date -u +%FT%TZ)\"}" >>"$OUT/external.jsonl"
 }
 
@@ -517,12 +631,18 @@ guard_stop() {
   sleep 5
   touch "$dir/$tag.stop"
   wait "$GUARD_PID"
+  guard_rc=$?
   GUARD_PID=
   run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/$tag-metrics-after.json"
   "${REL[@]}" guard-check --rule cohost-recreate --rows "$dir/$tag-rows.jsonl" --stable-backend "$STABLE_BACKEND" \
     --action-start "$started" --action-end "$ended" --metrics-before "$dir/$tag-metrics-before.json" \
     --metrics-after "$dir/$tag-metrics-after.json" --tenant "$TENANT" --model "$BASE" >"$dir/$tag.json" 2>>"$LOG"
-  [ -s "$dir/$tag.json" ] || echo null >"$dir/$tag.json"
+  [ -s "$dir/$tag.json" ] || echo '{"passed": false, "reason": "no guard summary"}' >"$dir/$tag.json"
+  # A guard that stopped on its own bound covered less than the action, so it cannot pass.
+  if [ "$guard_rc" != 0 ]; then
+    jq --argjson rc "$guard_rc" '. + {guardExit: $rc, passed: false}' "$dir/$tag.json" >"$dir/$tag.json.tmp" \
+      && mv "$dir/$tag.json.tmp" "$dir/$tag.json"
+  fi
 }
 
 # release_round NAME CREF: one canary of CREF beside the stable r1, judged, then promoted or reverted.
@@ -573,19 +693,26 @@ release_round() {
     # the canary is removed by a later commit, only once the stable serves the candidate.
     k -n "$SERVING_NS" get deploy "$BASE" -o json >"$dir/stable-before-deployment.json" 2>>"$LOG"
     pods_json "$BASE" "$dir/stable-before-pods.json"
+    promoted=0
     gen=$(commit_stable "$cref" "feat: promote $(jq -r .revision "$cref") to stable" "$name-promote") \
-      && await_ready "$BASE" "$gen" "$cref" "$dir/stable-wait.json"
+      && await_ready "$BASE" "$gen" "$cref" "$dir/stable-wait.json" && promoted=1
     k -n "$SERVING_NS" get deploy "$BASE" -o json >"$dir/stable-after-deployment.json" 2>>"$LOG"
     pods_json "$BASE" "$dir/stable-after-pods.json"
     "${REL[@]}" rollout-check --dep-before "$dir/stable-before-deployment.json" --dep-after "$dir/stable-after-deployment.json" \
       --pods-before "$dir/stable-before-pods.json" --pods-after "$dir/stable-after-pods.json" --ref "$cref" \
-      >"$dir/rollout.json" 2>>"$LOG"
+      >"$dir/rollout.json" 2>>"$LOG" || promoted=0
     rollout=$(jq -c . "$dir/rollout.json" 2>/dev/null || echo null)
     engine_memory "$BASE" stable
     note_restarts "$BASE-canary"
-    remove_canary promote "$name-remove-canary" && await_gone "$BASE-canary"
+    # The canary goes only once the stable serves the candidate; otherwise it may be the one engine still serving,
+    # so the run stops here with both left as they are for the evidence, and the rounds after it are not run.
+    if [ "$promoted" = 1 ]; then
+      remove_canary promote "$name-remove-canary" && await_gone "$BASE-canary" || STOPPED="$name: the canary was not removed"
+    else
+      STOPPED="$name: the stable did not become Ready on the candidate, or the roll-out check failed"
+    fi
   else
-    remove_canary rollback "$name-revert" && await_gone "$BASE-canary"
+    remove_canary rollback "$name-revert" && await_gone "$BASE-canary" || STOPPED="$name: the canary was not reverted"
     after=$(k -n "$SERVING_NS" get inferencedeployment "$BASE" -o json | jq -c '{generation: .metadata.generation, spec}')
     if [ "$before" = "$after" ]; then untouched=true; else untouched=false; fi
   fi
@@ -597,14 +724,18 @@ release_round() {
      '. + {driver: {action: $action, guard: $guard, canaryStartGuard: $start, rollout: $rollout,
                     stableUntouched: $untouched, recheck: $recheck}}' "$dir/record.json" >"$dir/release-record.json"
 
-  if [ "$action" = promote ]; then
+  if [ "$action" = promote ] && [ -z "$STOPPED" ]; then
     # The next round starts from r1 again; this restart has no canary beside it, so it is recorded and not judged.
     log "  reset the stable to r1"
     note_restarts "$BASE"
-    gen=$(commit_stable "$STABLE_REF" "chore: reset stable to $(jq -r .revision "$STABLE_REF")" "$name-reset") \
-      && await_ready "$BASE" "$gen" "$STABLE_REF" "$dir/reset-wait.json" \
-      || die "the stable did not return to r1, so the next round has no baseline"
+    if gen=$(commit_stable "$STABLE_REF" "chore: reset stable to $(jq -r .revision "$STABLE_REF")" "$name-reset") \
+        && await_ready "$BASE" "$gen" "$STABLE_REF" "$dir/reset-wait.json"; then
+      engine_memory "$BASE" reset
+    else
+      STOPPED="$name: the stable did not return to r1, so the next round has no baseline"
+    fi
   fi
+  [ -n "$STOPPED" ] && log "  STOPPED: $STOPPED"
 }
 
 log "== stable r1 and the single-engine baseline"
@@ -620,12 +751,31 @@ run "${REL[@]}" load --url "$URL" --diag-base "$GW" --key "$KEY" --model "$BASE"
   --window "$OUT/baseline/window.json" "${PAYLOAD[@]}" || die "the baseline load"
 python3 -I hack/model-release/cohost_judge.py --summarise-baseline "$OUT/baseline/rows.jsonl" >"$OUT/baseline/summary.json" \
   || die "summarise the baseline"
+# A second baseline at half the concurrency gives the lone engine the load one arm of a paired window has, so the
+# report can separate sharing the card from sharing the clients; it is reported, not judged.
+mkdir -p "$OUT/baseline-half"
+run "${REL[@]}" load --url "$URL" --diag-base "$GW" --key "$KEY" --model "$BASE" --run-id baseline-half \
+  --requests $(( REQUESTS / 2 )) --concurrency $(( (CONCURRENCY + 1) / 2 )) --timeout-s 120 \
+  --rows "$OUT/baseline-half/rows.jsonl" --window "$OUT/baseline-half/window.json" "${PAYLOAD[@]}"
+python3 -I hack/model-release/cohost_judge.py --summarise-baseline "$OUT/baseline-half/rows.jsonl" \
+  >"$OUT/baseline-half/summary.json" 2>>"$LOG"
 
-for i in $(seq 1 "$ROUNDS"); do release_round "good-$i" "$GOOD_REF"; done
-for i in $(seq 1 "$ROUNDS"); do release_round "bad-$i" "$BAD_REF"; done
+# Good and bad rounds alternate, so neither kind runs only on a fresher or a more worn card than the other.
+for i in $(seq 1 "$ROUNDS"); do
+  for kind in good bad; do
+    [ -n "$STOPPED" ] && break 2
+    if [ $(( CELL_DEADLINE - $(date +%s) )) -lt "$ROUND_BUDGET_S" ]; then
+      STOPPED="the deadline leaves less than one round before $kind-$i"
+      log "  STOPPED: $STOPPED"
+      break 2
+    fi
+    if [ "$kind" = good ]; then release_round "good-$i" "$GOOD_REF"; else release_round "bad-$i" "$BAD_REF"; fi
+  done
+done
 note_restarts "$BASE"
+[ -n "$STOPPED" ] && jq -n --arg why "$STOPPED" '{stopped: $why}' >"$OUT/stopped.json"
 
-g log --reverse --format='%H%x09%P%x09%s' >"$OUT/gitops/git-log.tsv"
+g log --reverse --format='%H%x09%P%x09%s%x09%T' >"$OUT/gitops/git-log.tsv"
 run g bundle create "$OUT/gitops/release-repo.bundle" --all
 "${REL[@]}" gitops-check --log "$OUT/gitops/git-log.tsv" --steps "$OUT/gitops/steps.tsv" --mode eks-cohost \
   >"$OUT/gitops/check.json" 2>>"$LOG"

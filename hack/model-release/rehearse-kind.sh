@@ -148,7 +148,8 @@ case "$SYNC" in
     ARGO_CHART=$(awk '/variable "argocd_chart_version"/ { f = 1 } f && /default[[:space:]]*=/ { gsub(/.*=[[:space:]]*"|".*/, ""); print; exit }' "$ARGO_VARS" 2>/dev/null)
     [[ $ARGO_CHART =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read argocd_chart_version's default from $ARGO_VARS (got '$ARGO_CHART')"
     [[ $SYNC_TIMEOUT_S =~ ^[1-9][0-9]*$ ]] || die "SYNC_TIMEOUT_S must be a positive whole number"
-    RUN_LABEL=model-release-run=$CLUSTER ;;
+    # Per invocation, not per cluster, so a run refused on a kept cluster of the same name removes only its own.
+    RUN_LABEL=model-release-run=$CLUSTER-$$-$(date +%s%N) ;;
   *) die "SYNC=$SYNC is neither apply nor argocd" ;;
 esac
 # Ownership is checked with docker inspect and docker rm, so kind must put its nodes on docker too.
