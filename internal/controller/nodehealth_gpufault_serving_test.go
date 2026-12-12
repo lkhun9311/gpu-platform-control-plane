@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"strings"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -412,5 +414,29 @@ func TestGPUFaultRecordsTheGraceOfARollItFindsUnrecorded(t *testing.T) {
 	g.reconcile()
 	if _, ok := g.pod("eng-pod"); ok {
 		t.Fatalf("not evicted after the recovered grace ran out")
+	}
+}
+
+// An eviction refused with a Conflict, which a disruption budget being updated also returns, is retried on the poll
+// rather than taken as done, because nothing else would bring the NodeHealth back while the reading stays the same.
+func TestGPUFaultEvictionConflictIsRetried(t *testing.T) {
+	conflicts := 0
+	funcs := &interceptor.Funcs{SubResourceCreate: func(ctx context.Context, c client.Client, sub string, obj client.Object,
+		subObj client.Object, opts ...client.SubResourceCreateOption) error {
+		if sub == "eviction" {
+			conflicts++
+			return apierrors.NewConflict(schema.GroupResource{Group: "policy", Resource: "poddisruptionbudgets"}, "pdb",
+				errors.New("the object has been modified"))
+		}
+		return c.SubResource(sub).Create(ctx, obj, subObj, opts...)
+	}}
+	g := servingRig(t, funcs, engine("eng", "gpu-1", false, "1")...)
+	g.scrape(faultAssessment(79, 0))
+	res := g.reconcileResult()
+	if conflicts == 0 {
+		t.Fatalf("no eviction was attempted")
+	}
+	if res.RequeueAfter == 0 {
+		t.Fatalf("an eviction refused with a Conflict is not retried")
 	}
 }

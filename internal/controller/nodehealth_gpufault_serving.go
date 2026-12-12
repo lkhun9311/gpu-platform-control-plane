@@ -216,7 +216,13 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 			cfg.event(nh, corev1.EventTypeWarning, "GPUFaultEvictionBlocked", "Displace",
 				"eviction of pod %s/%s from the faulted node was refused, likely by a disruption budget: %v", p.Namespace, p.Name, err)
 			continue
-		case apierrors.IsNotFound(err) || apierrors.IsConflict(err):
+		case apierrors.IsNotFound(err):
+			continue
+		case apierrors.IsConflict(err):
+			// A replaced Pod fails the UID precondition with a Conflict, but so does a disruption budget updated
+			// under the eviction, and nothing else would bring this NodeHealth back while the reading stays the same.
+			// The next pass lists the node again, so a Pod that is really gone is simply not found there.
+			waiting = true
 			continue
 		case err != nil:
 			return false, fmt.Errorf("evict pod %s/%s from faulted node: %w", p.Namespace, p.Name, err)
