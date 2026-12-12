@@ -475,11 +475,27 @@ real_phase() {
   real_spec >"$spec" || die "render B's real engine"
   model=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["model"]["name"])' "$spec") || die "read the real model name"
   port=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"].get("port", 8000))' "$spec") || die "read the real port"
+  # Kueue admits serve-a's engines on the gpu flavor, which places them on nodes labelled for training, and only the
+  # gpu group carries that label; the card's node is labelled for the real engine alone and unlabelled once it is gone,
+  # so no stub recreated later can be placed beside it.
+  if [ "$TB_REAL" = vllm ]; then
+    REAL_NODES=$(k get nodes -o json | python3 -c '
+import json, sys
+print(" ".join(n["metadata"]["name"] for n in json.load(sys.stdin)["items"]
+               if any(t.get("key") == "nvidia.com/gpu" for t in n["spec"].get("taints") or [])))')
+    [ -n "$REAL_NODES" ] || die "no GPU node to label"
+    # shellcheck disable=SC2086  # one name per word
+    k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
+  fi
   as_tenant serve-a create -f "$spec" >>"$LOG" 2>&1 || die "B's real engine"
-  for _ in $(seq 60); do k -n serve-a get deploy real-b >/dev/null 2>&1 && break; sleep 2; done
-  k -n serve-a rollout status deploy/real-b --timeout="${TB_REAL_READY_TIMEOUT:-1500}s" >>"$LOG" 2>&1 ||
-    die "B's real engine never became Ready"
-  pod=$(engine_pod serve-a real-b) || die "B's real engine Pod"
+  # The Deployment's progress deadline is shorter than a cold pull and model load, and rollout status gives up at it,
+  # so the wait is for a Ready Pod within this script's own bound.
+  local end=$((SECONDS + ${TB_REAL_READY_TIMEOUT:-1500}))
+  until pod=$(engine_pod serve-a real-b 2>/dev/null) &&
+    [ "$(k -n serve-a get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; do
+    ((SECONDS < end)) || die "B's real engine was not Ready within ${TB_REAL_READY_TIMEOUT:-1500} s"
+    sleep 10
+  done
   ip=$(cip serve-a "$pod")
   python3 - "$OUT/run.json" "$TB_REAL" "$model" "$KCFG" "$CTX" "$pod" <<'PY' || die "record the real engine"
 import json, subprocess, sys
@@ -509,6 +525,11 @@ PY
   rec real-standin-to-engine cpost train-a standin "http://$ip:$port/v1/chat/completions" "$model"
   # The real engine is deleted here, so the recreation phase's Pod lookups find only the stubs.
   as_tenant serve-a -n serve-a delete inferencedeployment real-b --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete B's real engine"
+  for _ in $(seq 60); do k -n serve-a get pod -l app.kubernetes.io/instance=real-b -o name 2>/dev/null | grep -q . || break; sleep 5; done
+  if [ -n "${REAL_NODES:-}" ]; then
+    # shellcheck disable=SC2086
+    k label node $REAL_NODES platform.lkhun9311.github.io/train- >>"$LOG" 2>&1 || die "unlabel the GPU node"
+  fi
 }
 
 RACE_ID=race-attacker-to-new-b-engine
