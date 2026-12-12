@@ -567,15 +567,29 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	// something.
 	for key := range q {
 		switch key {
-		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after":
+		case "tokens", "ttft-ms", "itl-ms", "ready-after-ms", "eos-after", "max-running":
+		// finish-reasons and max-running exist so a stub behind the gateway can saturate like an engine and end its
+		// streams as vLLM does, which the capacity study's scorer requires of every completed row.
+		case "finish-reasons":
+			if v := q.Get(key); v != "on" {
+				return fmt.Errorf("model path %q: finish-reasons is %q; the only value is on", modelPath, v)
+			}
+			p.finishReasons = true
+		// metrics lets an InferenceDeployment's stub serve /metrics, which only a flag could turn on before, and the
+		// operator passes no flags.
+		case "metrics":
+			if v := q.Get(key); v != "on" {
+				return fmt.Errorf("model path %q: metrics is %q; the only value is on", modelPath, v)
+			}
+			p.metrics = true
 		case "usage":
 			if v := q.Get(key); v != "request" {
 				return fmt.Errorf("model path %q: usage is %q; the only value is request", modelPath, v)
 			}
 			p.usageOnRequest = true
 		default:
-			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after and usage",
-				modelPath, key)
+			return fmt.Errorf("model path %q: unknown parameter %q; the stub accepts tokens, ttft-ms, itl-ms, ready-after-ms, eos-after, "+
+				"max-running, finish-reasons, metrics and usage", modelPath, key)
 		}
 	}
 	// intParam returns the named query parameter, or def when it is absent.
@@ -613,6 +627,16 @@ func (p *stubProfile) applyModelPath(modelPath string) error {
 	eosAfter, err := intParam("eos-after", p.eosAfter)
 	if err != nil {
 		return err
+	}
+	if q.Has("max-running") {
+		n, err := intParam("max-running", 0)
+		if err != nil {
+			return err
+		}
+		if n < 1 {
+			return fmt.Errorf("model path %q: max-running is %d; it must be at least 1", modelPath, n)
+		}
+		p.capacity = newStubCapacity(n)
 	}
 	p.tokens = tokens
 	p.ttft = time.Duration(ttftMs) * time.Millisecond
@@ -748,12 +772,17 @@ func stubServe(args []string) error {
 		profile.prefixCache = newStubPrefixCache(*kvTokens)
 		profile.prefill = &stubPrefill{perToken: time.Duration(*prefillUs) * time.Microsecond, isSerial: *serialPrefill}
 	}
-	profile.finishReasons = *finishReasons
+	// The flag adds to what a stub:// URI set, and never takes it away.
+	profile.finishReasons = profile.finishReasons || *finishReasons
 	profile.coalesceUpTo = *coalesceUpTo
 	if *maxRunning < 0 {
 		return fmt.Errorf("--stub-max-running %d is negative", *maxRunning)
 	}
 	if *maxRunning > 0 {
+		// Two capacities would leave one of them silently unused, so the stub refuses to pick.
+		if profile.capacity != nil {
+			return fmt.Errorf("--stub-max-running %d and a stub:// max-running both set a capacity", *maxRunning)
+		}
 		profile.capacity = newStubCapacity(*maxRunning)
 	}
 	if *requestLog != "" {
