@@ -443,7 +443,7 @@ apiVersion: platform.lkhun9311.github.io/v1
 kind: InferenceDeployment
 metadata: {name: $ENGINE, namespace: $NS}
 spec:
-  model: {name: $MODEL, storageUri: "stub://failover?ready-after-ms=15000&tokens=4"}
+  model: {name: $MODEL, storageUri: "stub://failover?ready-after-ms=15000&tokens=4&usage=request"}
   image: $STUB_IMAGE
   gpuCount: 1
   replicas: 1

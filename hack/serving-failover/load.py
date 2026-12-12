@@ -4,7 +4,9 @@
 Requests are sent on a fixed schedule, one every --interval-s, each on its own thread, so a slow or hung request
 does not delay the next send: a closed loop would send less while the engine is down and so count fewer failures.
 Every request ends in exactly one record, written when it ends, carrying its scheduled and actual send times.
-A request is ok only when the answer is HTTP 200 and the completion has at least one generated token.
+Requests stream and ask for the usage chunk, as clients of a chat engine do, so the stub and vLLM answer the same way.
+A request is ok only when the answer is HTTP 200, the stream ends with [DONE], and the usage counts at least one generated
+token; a stream cut by a dying engine therefore fails even when its status line said 200.
 It stops scheduling after --duration-s or when --stop-file exists, waits for every request in flight to end
 (each is bounded by --timeout-s), and writes {"end": true, "scheduled": N, "records": N} last.
 A run without that last line was cut short, and the scorer refuses it.
@@ -31,7 +33,8 @@ def emit(rec):
 
 
 def one(seq, sched, a):
-    body = json.dumps({"model": a.model, "max_tokens": 4, "temperature": 0,
+    body = json.dumps({"model": a.model, "max_tokens": 4, "temperature": 0, "stream": True,
+                       "stream_options": {"include_usage": True},
                        "messages": [{"role": "user", "content": "Reply with one word."}]}).encode()
     req = urllib.request.Request(a.url, data=body, method="POST", headers={
         "Content-Type": "application/json", "Authorization": "Bearer " + a.key})
@@ -40,9 +43,20 @@ def one(seq, sched, a):
         with urllib.request.urlopen(req, timeout=a.timeout_s) as resp:
             rec["status"] = resp.status
             rec["rid"] = resp.headers.get("X-Request-Id")
-            data = json.loads(resp.read().decode())
-            usage = data.get("usage") or {}
-            rec["tokens"] = int(usage.get("completion_tokens") or 0)
+            done = False
+            for raw in resp:
+                line = raw.decode().strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[len("data:"):].strip()
+                if payload == "[DONE]":
+                    done = True
+                    break
+                usage = json.loads(payload).get("usage") or {}
+                if usage.get("completion_tokens"):
+                    rec["tokens"] = int(usage["completion_tokens"])
+            if not done:
+                rec["error"] = "stream ended without [DONE]"
     except urllib.error.HTTPError as e:
         rec["status"] = e.code
         rec["rid"] = e.headers.get("X-Request-Id") if e.headers else None
