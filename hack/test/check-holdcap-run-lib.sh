@@ -486,6 +486,19 @@ else
   bad "release_collector left the sampler's Roles: $(grep holdcap-sampler "$work/kubectl-calls")"
 fi
 
+# The account goes too, so a binding left behind names no one; the stub fails every delete, which must be said aloud.
+if grep -q -- "-n holdcap-study delete serviceaccount holdcap-sampler" "$work/kubectl-calls"; then
+  ok "release_collector deletes the sampler's account"
+else
+  bad "release_collector leaves the sampler's account"
+fi
+if grep -q "WARNING: the study could not delete: Role and RoleBinding holdcap-sampler in serve-a;" "$OUT/RELEASE-INCOMPLETE" 2>/dev/null &&
+  grep -q "ServiceAccount holdcap-sampler in holdcap-study;" "$OUT/RELEASE-INCOMPLETE"; then
+  ok "a release that cannot delete the grants writes RELEASE-INCOMPLETE naming each"
+else
+  bad "failed deletions were not reported: $(cat "$OUT/RELEASE-INCOMPLETE" 2>/dev/null)"
+fi
+
 # The in-cluster sampler's files travel with the rows, through the same verified copy.
 CELL_DIR="$OUT/cells/852-Off"
 mkdir -p "$CELL_DIR"
