@@ -24,7 +24,8 @@
 #   PROMPT_FILE       the prompt every request sends (default hack/model-release/prompts/release-prompt.txt)
 #   MAX_TOKENS        the output length every request asks for (default 64)
 #   REQUESTS          the gate window's requests (default 240); CONCURRENCY its workers (default 8)
-#   GUARD_CONCURRENCY the workers that keep traffic on the model through every action (default CONCURRENCY)
+#   GUARD_CONCURRENCY the workers that keep traffic on the model through every action (default 2), each pausing
+#                     GUARD_PAUSE_S (default 0.1) between requests
 #   ROUNDS            good and bad rounds each (default 3; the history check registers 3)
 #   WAIT_S            how long an engine may take to become Ready (default 900: a cold start downloads 5.75 GiB)
 #   SYNC_TIMEOUT_S    how long Argo CD may take to sync one commit (default 300)
@@ -46,7 +47,12 @@ PROMPT_FILE=${PROMPT_FILE:-hack/model-release/prompts/release-prompt.txt}
 MAX_TOKENS=${MAX_TOKENS:-64}
 REQUESTS=${REQUESTS:-240}
 CONCURRENCY=${CONCURRENCY:-8}
-GUARD_CONCURRENCY=${GUARD_CONCURRENCY:-$CONCURRENCY}
+# The guard is paced by its pause, not by the engine's speed, so its rate has a ceiling the tenant's quota can hold
+# beside the window; unpaced, the kind rehearsal's guard sent 190 requests a second and the gateway refused 88% of
+# them with 429.
+GUARD_CONCURRENCY=${GUARD_CONCURRENCY:-2}
+GUARD_PAUSE_S=${GUARD_PAUSE_S:-0.1}
+QUOTA_RPM=12000
 ROUNDS=${ROUNDS:-3}
 WAIT_S=${WAIT_S:-900}
 SYNC_TIMEOUT_S=${SYNC_TIMEOUT_S:-300}
@@ -137,6 +143,10 @@ trap 'exit 143' TERM
 for setting in REQUESTS CONCURRENCY GUARD_CONCURRENCY ROUNDS WAIT_S MAX_TOKENS SYNC_TIMEOUT_S; do
   [[ ${!setting} =~ ^[1-9][0-9]*$ ]] || die "$setting must be a positive whole number, got '${!setting}'"
 done
+# The guard's ceiling stays within half the tenant's quota, so the window always has the other half and a 429 in
+# either is a fault rather than the cell's own traffic.
+awk -v c="$GUARD_CONCURRENCY" -v p="$GUARD_PAUSE_S" -v q="$QUOTA_RPM" 'BEGIN { exit !(p > 0 && c / p * 60 <= q / 2) }' \
+  || die "GUARD_CONCURRENCY=$GUARD_CONCURRENCY with GUARD_PAUSE_S=$GUARD_PAUSE_S can exceed half the quota of $QUOTA_RPM a minute"
 case "$KCTX" in
   kind-*) [ "$REHEARSAL" = 1 ] || die "KCTX=$KCTX is a kind cluster; the cell runs real engines, and REHEARSAL=1 is for testing the script" ;;
 esac
@@ -246,6 +256,10 @@ app_synced() {
     [ "$(date +%s)" -ge "$deadline" ] && break
     sleep 1
   done
+  # What Argo CD said at the end is the only record of why a step did not sync, so it is kept for every step.
+  printf '%s\n' "$facts" >"$OUT/gitops/application-$app-$step.json"
+  [ -n "$synced" ] || k -n "$SERVING_NS" get inferencedeployments,deployments,pods -o json \
+    >"$OUT/gitops/serving-$step.json" 2>>"$LOG" || true
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$step" "$app" "$sha" "$(g rev-parse "$sha^" 2>/dev/null || echo -)" \
     "$(g log -1 --format=%s "$sha" 2>/dev/null)" "${seen:--}" "${synced:-timeout}" "$sync" "$health" >>"$OUT/gitops/steps.tsv"
   [ -n "$synced" ] || { log "  $app did not sync ${sha:0:12} within ${SYNC_TIMEOUT_S}s: revision $rev, $sync, $health, operation $phase"; return 1; }
@@ -354,7 +368,7 @@ spec:
   limits:
     gpuCount: 2
   rateLimit:
-    requestsPerMinute: 12000
+    requestsPerMinute: $QUOTA_RPM
     burst: 600
 EOF
 printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n- tenant.yaml\n' \
@@ -631,7 +645,7 @@ guard_start() {
   rm -f "$dir/$tag.stop"
   run "${REL[@]}" scrape --url "$METRICS_URL" --out "$dir/$tag-metrics-before.json"
   "${REL[@]}" guard --url "$URL" --key "$KEY" --model "$BASE" --run-id "$(basename "$dir")-$tag" \
-    --concurrency "$GUARD_CONCURRENCY" --pause-s 0 --stop-file "$dir/$tag.stop" --max-s "$GUARD_MAX_S" \
+    --concurrency "$GUARD_CONCURRENCY" --pause-s "$GUARD_PAUSE_S" --stop-file "$dir/$tag.stop" --max-s "$GUARD_MAX_S" \
     --rows "$dir/$tag-rows.jsonl" "${PAYLOAD[@]}" >>"$LOG" 2>&1 &
   GUARD_PID=$!
   sleep 3
