@@ -544,6 +544,70 @@ class ScoreTest(unittest.TestCase):
         r = score.score(d)
         self.assertTrue(any(x.startswith("B_podkill: asis") for x in r["inconclusive"]), r["inconclusive"])
 
+    # The eligibility rule must reach every drill verdict it voids, E included, not only the list of reasons.
+    # Mutation that turns this red: append the reason to the list without making the verdicts inconclusive.
+    def test_an_ineligible_arm_makes_every_drill_verdict_inconclusive(self):
+        d = self.copy()
+        for rep in (1, 2, 3):
+            self._ramp_step_edit(d, f"ramp-tobe-r{rep}", 2, lambda x: x.update(ttft_ms=400.0))
+        r = score.score(d)
+        t = r["tests"]
+        self.assertEqual(t["B_podkill"]["comparison"]["failed"]["verdict"], "inconclusive")
+        self.assertEqual(t["B_podkill"]["comparison"]["recovery_s"]["verdict"], "inconclusive")
+        self.assertEqual(t["C_rolling"]["verdict"]["tobe"]["zero_downtime"], "inconclusive")
+        for k in ("D_rediskill", "E_capkill", "F_redisfreeze"):
+            self.assertEqual(t[k]["verdict"], "inconclusive", k)
+            self.assertTrue(any(x.startswith(k + ": tobe") for x in r["inconclusive"]), (k, r["inconclusive"]))
+
+    # A rerun of drills alone takes its eligibility from the scored run named for it, and says so.
+    # Mutations that turn this red: ignore --ramp-score, or accept one whose ramp was not conclusive.
+    def test_a_drill_only_rerun_takes_eligibility_from_the_named_ramp(self):
+        d = self.copy()
+        for f in os.listdir(os.path.join(d, "runs")):
+            if f.startswith("ramp-"):
+                os.remove(os.path.join(d, "runs", f))
+        alone = score.score(d)
+        self.assertEqual(alone["tests"]["D_rediskill"]["verdict"], "inconclusive")
+        ramp = os.path.join(self.root, "ramp-score.json")
+        with open(ramp, "w") as f:
+            json.dump(self.base, f)
+        borrowed = score.score(d, ramp)
+        self.assertEqual(borrowed["tests"]["D_rediskill"]["verdict"], "pass")
+        self.assertEqual(borrowed["drill_eligibility_from"]["medians"]["tobe"], R[3])
+        self.assertFalse(any(x.startswith("D_rediskill") for x in borrowed["inconclusive"]), borrowed["inconclusive"])
+        bad = dict(self.base, refusals=["ramp-asis-r1: missing ramp-asis-r1.jsonl"])
+        with open(ramp, "w") as f:
+            json.dump(bad, f)
+        with self.assertRaises(score.Refused):
+            score.score(d, ramp)
+
+    # Mutation that turns this red: rank the arms on the repetitions that did recover and drop the rest.
+    def test_an_unrecovered_pod_kill_makes_the_comparison_inconclusive_and_reaches_the_exit(self):
+        d = self.copy()
+        rows = load(d, "podkill-tobe-r1")
+        rows[-10].update(outcome="transport", status=0)
+        save(d, "podkill-tobe-r1", rows)
+        r = score.score(d)
+        for metric in ("failed", "recovery_s"):
+            self.assertEqual(r["tests"]["B_podkill"]["comparison"][metric]["verdict"], "inconclusive", metric)
+        self.assertTrue(any(x.startswith("B_podkill: repetitions not recovered") for x in r["inconclusive"]))
+        self.assertEqual(score.main(["score.py", d]), 1)
+
+    # Mutation that turns this red: score participation from whatever replicas each snapshot happens to hold.
+    def test_incomplete_replica_snapshots_are_refused(self):
+        d = self.copy()
+        m = json.load(open(os.path.join(d, "runs", "cap-tobe-r1.gw-metrics.json")))
+        del m["before"]["gw-c"]
+        with open(os.path.join(d, "runs", "cap-tobe-r1.gw-metrics.json"), "w") as f:
+            json.dump(m, f)
+        m = json.load(open(os.path.join(d, "runs", "ratelimit-tobe-r2.gw-metrics.json")))
+        m["after"]["gw-b"] = {}
+        with open(os.path.join(d, "runs", "ratelimit-tobe-r2.gw-metrics.json"), "w") as f:
+            json.dump(m, f)
+        r = score.score(d)
+        self.assertIn("refused", r["tests"]["H_cap"]["reps"]["cap-tobe-r1"])
+        self.assertIn("refused", r["tests"]["G_ratelimit"]["reps"]["ratelimit-tobe-r2"])
+
     # --- D, E, F ------------------------------------------------------------------------------------------------
 
     def _complete_at(self, d, name, at_s):
@@ -602,6 +666,14 @@ class ScoreTest(unittest.TestCase):
             self.assertFalse(x["pass"])
         self.assertNotEqual(r["tests"]["D_rediskill"]["verdict"], "pass")
         self.assertNotEqual(r["tests"]["F_redisfreeze"]["verdict"], "pass")
+
+    # A repetition the fault never reached is not a pass, even when it was safe and served again.
+    # Mutation that turns this red: compute pass from safety and availability alone.
+    def test_an_unexposed_repetition_is_not_a_pass(self):
+        out = score.verdicts(True, False, True)
+        self.assertFalse(out["pass"])
+        self.assertIn("inconclusive", out)
+        self.assertTrue(score.verdicts(True, True, True)["pass"])
 
     def test_the_other_gates_refusal_does_not_expose_the_cap(self):
         # The fault must be met by the gate under test: a cap-tenant run refused by the rate limit was not exposed.

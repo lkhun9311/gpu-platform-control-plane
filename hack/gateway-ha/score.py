@@ -4,9 +4,11 @@ The registration is docs/superpowers/specs/2026-12-12-gateway-ha-registration.md
 copied from it, and test_score.py checks the two agree.
 A rule the page does not state is not applied.
 
-    python3 -I hack/gateway-ha/score.py <run dir>
+    python3 -I hack/gateway-ha/score.py <run dir> [--ramp-score <score.json of the run whose ramp decides eligibility>]
 
 It writes <run dir>/score.json and prints the same as text.
+A run that made the drills but not the ramp, such as a rerun of one test, has no median max sustained RPS of its own,
+so its drills are inconclusive unless --ramp-score names the scored run whose ramp is to decide their eligibility.
 Exits 0 when every registered number was computed, whatever the verdicts; 1 when any is refused or inconclusive;
 2 on a usage error.
 A FAIL is a result, so it exits 0; a number the evidence cannot support is not, so it exits 1.
@@ -611,7 +613,8 @@ def verdicts(safety: bool, exposure: bool, availability: bool, why: str = "") ->
 
     An unexposed repetition is inconclusive rather than passed, because a fault the gate never met proves nothing.
     """
-    out = {"safety": safety, "exposure": exposure, "availability": availability, "pass": safety and availability}
+    out = {"safety": safety, "exposure": exposure, "availability": availability,
+           "pass": safety and availability and exposure}
     if not exposure:
         out["inconclusive"] = "the fault was not exercised" + (f": {why}" if why else "")
     return out
@@ -640,6 +643,15 @@ def participation(d: str, name: str, arm: str, tenant: str) -> dict:
     before, after = m.get("before"), m.get("after")
     if not isinstance(before, dict) or not isinstance(after, dict):
         raise Refused(f"{name}.gw-metrics.json has no before and after")
+    # A replica whose scrape failed is left out of a snapshot, and one missing from before would count its whole life.
+    # So both snapshots must hold the same expected replicas, each with its request counter.
+    if set(before) != set(after) or len(after) != REPLICAS[arm]:
+        raise Refused(f"{name}.gw-metrics.json has replicas {sorted(before)} before and {sorted(after)} after, "
+                      f"not the same {REPLICAS[arm]}")
+    for label, snap in (("before", before), ("after", after)):
+        for pod, series in snap.items():
+            if not isinstance(series, dict) or not any(k.startswith("gpuaas_gateway_requests_total{") for k in series):
+                raise Refused(f"{name}.gw-metrics.json: {pod} has no request counter {label} the run")
     needle = f'tenant="{tenant}"'
 
     def total(series: dict) -> float:
@@ -745,7 +757,24 @@ def score_cap(d: str, arm: str, rep: int) -> dict:
 # --- the run -------------------------------------------------------------------------------------------------------
 
 
-def score(d: str) -> dict:
+def ramp_medians(path: str) -> tuple[str, dict]:
+    """The median max sustained RPS per arm from another scored run of this study, and that run's name.
+
+    It is read only to decide drill eligibility, and only from a run whose ramp was scored with every registered
+    repetition, so an eligibility no ramp established cannot be borrowed.
+    """
+    res = read_json(path)
+    if res.get("study") != STUDY:
+        raise Refused(f"--ramp-score {path} is study {res.get('study')!r}, not {STUDY}")
+    ramp = res.get("tests", {}).get("A_ramp", {})
+    ms = ramp.get("max_sustained", {})
+    bad = [r for r in res.get("refusals", []) + res.get("inconclusive", []) if r.startswith(("ramp-", "A:"))]
+    if res.get("reps") != REPS or bad or set(ms) != set(TESTS["ramp"]):
+        raise Refused(f"--ramp-score {path} did not score the ramp with {REPS} conclusive repetitions per arm: {bad[:3]}")
+    return res.get("run"), {a: v.get("median") for a, v in ms.items()}
+
+
+def score(d: str, ramp_score: str | None = None) -> dict:
     manifest = read_json(os.path.join(d, "manifest.json"))
     if manifest.get("study") != STUDY:
         raise Refused(f"the run is study {manifest.get('study')!r}, not {STUDY}")
@@ -764,6 +793,15 @@ def score(d: str) -> dict:
     ramp = score_ramp(d, manifest, reps, out)
     out["tests"]["A_ramp"] = ramp
     medians = {a: v["median"] for a, v in ramp["max_sustained"].items()}
+    if ramp_score is not None:
+        source, medians = ramp_medians(ramp_score)
+        out["drill_eligibility_from"] = {"run": source, "medians": medians}
+    # An arm whose median max sustained RPS is under the registered floor has every drill verdict inconclusive, not
+    # only a line in the list, so no verdict reads pass beside the reason it cannot be one.
+    ineligible = {arm: f"{arm}'s median max sustained RPS is {m}, under {DRILL_MIN_MAX_SUSTAINED}, so a "
+                       f"{DRILL_RATE}/s drill may be near overload"
+                  for arm, m in ((a, medians.get(a)) for a in ("asis", "tobe"))
+                  if m is None or m < DRILL_MIN_MAX_SUSTAINED}
 
     def drills(test: str, scorer) -> dict:
         res: dict = {}
@@ -785,14 +823,13 @@ def score(d: str) -> dict:
         res = {}
         for test in tests:
             res.update(drills(test, lambda arm, rep, test=test: score_drill(d, test, arm, rep)))
-        test = tests[0]
-        for arm in TESTS[test]:
-            m = medians.get(arm)
-            if m is None or m < DRILL_MIN_MAX_SUSTAINED:
-                out["inconclusive"].append(f"{key}: {arm}'s median max sustained RPS is {m}, under "
-                                           f"{DRILL_MIN_MAX_SUSTAINED}, so a {DRILL_RATE}/s drill may be near overload")
         out["tests"][key] = {"reps": res}
     out["tests"]["E_capkill"] = {"reps": drills("capkill", lambda arm, rep: score_capkill(d, rep))}
+    for key, test in (("B_podkill", "podkill"), ("C_rolling", "rolling"), ("D_rediskill", "rediskill"),
+                      ("E_capkill", "capkill"), ("F_redisfreeze", "redisfreeze")):
+        for arm in TESTS[test]:
+            if arm in ineligible:
+                out["inconclusive"].append(f"{key}: {ineligible[arm]}")
     out["tests"]["G_ratelimit"] = {"reps": drills("ratelimit", lambda arm, rep: score_ratelimit(d, arm, rep))}
     out["tests"]["H_cap"] = {"reps": drills("cap", lambda arm, rep: score_cap(d, arm, rep))}
 
@@ -805,17 +842,26 @@ def score(d: str) -> dict:
 
     # B: failed requests and recovery time, lower is better.
     b = {}
+    unrecovered = {arm: sum(1 for v in ok("B_podkill", arm) if not v["recovered_in_window"]) for arm in TESTS["podkill"]}
     for metric in ("failed", "recovery_s"):
         vals = {arm: [v[metric] for v in ok("B_podkill", arm) if v[metric] is not None] for arm in TESTS["podkill"]}
         b[metric] = compare("asis", "tobe", vals, False, f"pod kill {metric}")
-    unrecovered = {arm: sum(1 for v in ok("B_podkill", arm) if not v["recovered_in_window"]) for arm in TESTS["podkill"]}
+        # A repetition still failing at the end of its window has no recovery time and a failed count cut by the
+        # window, so neither is a number to rank; dropping it would compare the arms on their better repetitions.
+        if any(unrecovered.values()):
+            b[metric] = {"verdict": "inconclusive",
+                         "why": f"pod kill {metric}: repetitions not recovered in the window {unrecovered}"}
+        elif any(arm in ineligible for arm in TESTS["podkill"]):
+            b[metric] = {"verdict": "inconclusive", "why": f"pod kill {metric}: {sorted(ineligible.values())}"}
+    if any(unrecovered.values()):
+        out["inconclusive"].append(f"B_podkill: repetitions not recovered in the window {unrecovered}")
     out["tests"]["B_podkill"].update({"comparison": b, "not_recovered_in_window": unrecovered})
     # C: zero-downtime is yes only on 0 errors in every registered repetition.
     c = {}
     for arm in TESTS["rolling"]:
         good = ok("C_rolling", arm)
         errs = [v["errors_after_warmup"] for v in good]
-        if len(good) < REPS:
+        if len(good) < REPS or arm in ineligible:
             c[arm] = {"zero_downtime": "inconclusive", "errors": errs}
         else:
             c[arm] = {"zero_downtime": "yes" if all(e == 0 for e in errs) else "no", "errors": errs}
@@ -824,7 +870,7 @@ def score(d: str) -> dict:
     for key, arm in (("D_rediskill", "tobe"), ("E_capkill", "tobe"), ("F_redisfreeze", "tobe")):
         good = ok(key, arm)
         # D and F run two tests each, one per admission gate, and every repetition of both must be conclusive.
-        verdict = "inconclusive" if len(good) < REPS * runs(key) else (
+        verdict = "inconclusive" if len(good) < REPS * runs(key) or arm in ineligible else (
             "pass" if all(v["pass"] for v in good) else "fail")
         out["tests"][key]["verdict"] = verdict
     # G and H: each arm passes or fails; the control must fail every repetition or the test is blind.
@@ -854,6 +900,9 @@ def render(res: dict) -> str:
     for arm, v in a["max_sustained"].items():
         lines.append(f"  {arm:7s} {v['per_rep']}  median {v['median']}  censored {v['censored']}")
     lines.append(f"  comparison: {a['comparison']['verdict']} ({a['comparison']['why']})")
+    if "drill_eligibility_from" in res:
+        e = res["drill_eligibility_from"]
+        lines.append(f"  drill eligibility from run {e['run']}: median max sustained RPS {json.dumps(e['medians'], sort_keys=True)}")
     for name, r in a["reps"].items():
         if "steps" not in r:
             continue
@@ -885,11 +934,15 @@ def render(res: dict) -> str:
 
 
 def main(argv: list[str]) -> int:
+    ramp_score = None
+    if len(argv) == 4 and argv[2] == "--ramp-score":
+        ramp_score = argv[3]
+        argv = argv[:2]
     if len(argv) != 2 or not os.path.isdir(argv[1]):
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        res = score(argv[1])
+        res = score(argv[1], ramp_score)
     except Refused as e:
         print(f"REFUSED: {e}")
         return 1
