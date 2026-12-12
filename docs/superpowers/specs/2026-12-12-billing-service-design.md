@@ -428,6 +428,7 @@ credentials required.
 | A missing accuracy is never read as exact | an empty accuracy read as `engine_final` | red: the uncounted-rows test |
 | Every line keeps its accuracy | the line insert writes `engine_final` for every line | red: the line-accuracy test and the uncounted-rows test |
 | A restart with the clock behind never stamps below an advertised watermark | the recorder starts without the kept floor; the export stops keeping it | red, each: the restart-with-backward-clock test |
+| Lines with no engine count are counted in SQL, a missing accuracy included | `=` instead of `IS NOT DISTINCT FROM` in the free-failure exclusion | red: the counting test (10 against 11, the failed line with no accuracy dropped) |
 | The control API streams each row's accuracy | accuracy dropped from `toProto`; dropped from the reader's mapping | red, each: the streamed-accuracy test |
 
 Each break was applied to the committed code, the whole suite run, and the file restored with `git checkout`.

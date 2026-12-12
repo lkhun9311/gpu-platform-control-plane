@@ -7,6 +7,8 @@ import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
 import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
 import io.github.lkhun9311.gpuaas.billing.rating.TokenPrice
 import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
+import io.github.lkhun9311.gpuaas.billing.rating.Outcomes
+import io.github.lkhun9311.gpuaas.billing.rating.needsEngineCount
 import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.UsageRecord
 import io.grpc.Status
@@ -362,6 +364,43 @@ class RateUsageJobTest : PostgresTest() {
             "SELECT accuracy, count(*) FROM invoice_lines WHERE tenant_id = 'qualified' GROUP BY accuracy ORDER BY accuracy",
         ).query { r, _ -> r.getString(1) to r.getLong(2) }.list()
         assertThat(byAccuracy).containsExactly("engine_final" to 20L, "engine_partial" to 1L, "unknown" to 1L)
+    }
+
+    /**
+     * The count of lines with no engine count follows [needsEngineCount] for every outcome and accuracy, a missing
+     * accuracy included, and is taken in the database rather than by reading every line back.
+     * A NULL accuracy is the case a plain SQL predicate gets wrong: `NOT (accuracy = 'unknown' AND ...)` is NULL for it,
+     * and the row would silently drop out of the count.
+     *
+     * Mutation that turns this red: compare accuracy with `=` in the free-failure exclusion, so a failed line with no
+     * accuracy is not counted.
+     */
+    @Test
+    fun `lines with no engine count are counted for every outcome and accuracy, a missing one included`() {
+        val (from, to) = day(21)
+        val key = InvoiceKey("counting", from, to)
+        store.open(key, 1)
+        val accuracies = listOf("engine_final", "engine_partial", "estimated", "unknown", null)
+        var i = 0
+        for (outcome in Outcomes.ALL) {
+            for (accuracy in accuracies) {
+                jdbc.sql(
+                    """
+                    INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
+                        output_tokens, input_usd, output_usd, ended_at, accuracy)
+                    VALUES (?, ?, ?, ?, 'm', ?, 0, 0, 0, 0, ?, ?)""",
+                ).params(
+                    key.tenant, from.atOffset(ZoneOffset.UTC), to.atOffset(ZoneOffset.UTC), "c-${i++}", outcome,
+                    from.plusSeconds(i.toLong()).atOffset(ZoneOffset.UTC), accuracy,
+                ).update()
+            }
+        }
+
+        val expected = Outcomes.ALL.sumOf { o -> accuracies.count { needsEngineCount(o, it) } }.toLong()
+
+        // Refused never counts; engine counts never count; unknown on a failed request does not; the rest do.
+        assertThat(expected).isEqualTo(11)
+        assertThat(store.linesNeedingAnEngineCount(key)).isEqualTo(expected)
     }
 
     /**

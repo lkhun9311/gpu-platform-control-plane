@@ -9,7 +9,6 @@ import io.github.lkhun9311.gpuaas.billing.rating.TokenPrice
 import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
 import io.github.lkhun9311.gpuaas.billing.rating.UnknownPriceVersionException
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
-import io.github.lkhun9311.gpuaas.billing.rating.needsEngineCount
 import java.math.BigDecimal
 import java.sql.ResultSet
 import java.time.Instant
@@ -171,12 +170,22 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
             .query { rs, _ -> AccuracySubtotal(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getBigDecimal(5)) }
             .list()
 
-    /** How many lines carry a zero the ledger does not establish, by [needsEngineCount]. */
+    /**
+     * How many lines carry a zero the ledger does not establish, by [needsEngineCount], counted in the database so a
+     * month of lines is never read back to be counted.
+     * A NULL accuracy must count, so the free-failure exclusion compares with IS NOT DISTINCT FROM: with `=` the whole
+     * NOT would be NULL for it and the line would drop out of the count.
+     * RateUsageJobTest checks this predicate against [needsEngineCount] for every outcome and accuracy.
+     */
     fun linesNeedingAnEngineCount(key: InvoiceKey): Long =
-        jdbc.sql("SELECT outcome, accuracy FROM invoice_lines WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
-            .params(key.tenant, utc(key.from), utc(key.to))
-            .query { rs, _ -> needsEngineCount(rs.getString(1), rs.getString(2)) }
-            .list().count { it }.toLong()
+        jdbc.sql(
+            """
+            SELECT count(*) FROM invoice_lines
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ?
+                AND outcome <> 'refused'
+                AND (accuracy IS NULL OR accuracy NOT IN ('engine_final', 'engine_partial'))
+                AND NOT (accuracy IS NOT DISTINCT FROM 'unknown' AND outcome = 'failed')""",
+        ).params(key.tenant, utc(key.from), utc(key.to)).query(Long::class.java).single()
 
     fun entryIds(key: InvoiceKey): List<String> =
         jdbc.sql("SELECT entry_id FROM invoice_lines WHERE tenant_id = ? AND window_from = ? AND window_to = ? ORDER BY entry_id")

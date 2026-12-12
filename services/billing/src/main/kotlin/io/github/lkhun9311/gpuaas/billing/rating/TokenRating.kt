@@ -133,6 +133,7 @@ class TokenRater(private val version: Long, prices: Collection<TokenPrice>) {
  * count at all; zero would be a plausible wrong number for either, in an invoice nothing can change once final.
  * A line with no accuracy came from a control API too old to send it, or was written before billing stored it; it is
  * never read as exact, nor as a free failure.
+ * InvoiceStore.linesNeedingAnEngineCount repeats this rule in SQL, and RateUsageJobTest holds the two together.
  */
 fun needsEngineCount(outcome: String, accuracy: String?): Boolean = when {
     outcome == Outcomes.REFUSED -> false
