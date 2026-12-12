@@ -282,6 +282,7 @@ readback() {
       awk '$1 == "GPU" && $2 == "0" {v = $3} END {if (v == "") exit 1; print v}' <<<"$out" ;;
   esac
 }
+readback_is() { [[ "$(readback "$1" "$2")" == "$3" ]]; }
 # card_uuid NODE: the UUID the node's exporter labels its card with.
 card_uuid() {
   local pod
@@ -394,7 +395,7 @@ set_rollout() {
 # Preparation, once.
 
 prepare() {
-  local n types
+  local n types capacity
   echo '{}' >"$OUT/empty.json"
   mapfile -t NODES < <(gpu_nodes)
   [[ ${#NODES[@]} == 2 ]] || stop "expected exactly two GPU nodes, found ${#NODES[@]}: ${NODES[*]}"
@@ -406,6 +407,11 @@ prepare() {
     types=$(k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.labels.node\.kubernetes\.io/instance-type}{"\n"}{end}' | sort -u)
     [[ $(wc -l <<<"$types") == 1 ]] || stop "the two GPU nodes are not one instance type: $types"
     echo "$types" >"$OUT/instance-type.txt"
+    # The paid study is allowed only on Spot capacity, so refuse before creating any cluster object.
+    for n in "${NODES[@]}"; do
+      capacity=$(k get node "$n" -o jsonpath='{.metadata.labels.eks\.amazonaws\.com/capacityType}') || stop "read capacity type for $n"
+      [[ "$capacity" == SPOT ]] || stop "$n has eks.amazonaws.com/capacityType=${capacity:-<missing>}, not SPOT"
+    done
     k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.eks\.amazonaws\.com/capacityType}{"\n"}{end}' >"$OUT/capacity.txt"
   fi
   # The client, in a namespace of its own that the scorer leaves out of P6.
@@ -447,6 +453,11 @@ EOF
     inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "baseline injection on $n"
   done
   for n in "${NODES[@]}"; do wait_until 60 untainted "$n" || stop "$n did not read clear"; done
+  # A quick benign round trip proves the computed offset works before a refusal can waste a whole cell.
+  inject "${NODES[0]}" "$FIELD_SBE" 1 >>"$LOG" 2>&1 || stop "offset $(fault_offset) preflight injection failed"
+  wait_until 60 readback_is "${NODES[0]}" "$FIELD_SBE" 1 || stop "offset $(fault_offset) preflight did not read back 1 within 60 s"
+  inject "${NODES[0]}" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "offset $(fault_offset) preflight clear injection failed"
+  wait_until 60 readback_is "${NODES[0]}" "$FIELD_SBE" 0 || stop "offset $(fault_offset) preflight did not read back 0 within 60 s"
   {
     echo "commit=$(git rev-parse HEAD)"
     echo "dirty=$(git status --porcelain -- cmd internal api hack/serving-failover | wc -l)"
