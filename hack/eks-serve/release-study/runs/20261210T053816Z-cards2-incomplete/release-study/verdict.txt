@@ -1,0 +1,18 @@
+verdict: incomplete (--expect gpu --cards 2)
+healthy: pass, restore pass
+ttft-regression: ttft, restore pass
+never-ready: never-ready, restore pass
+problem: incomplete: the GPU nodes at the run's end differ from its start, so a card was replaced
+problem: 461 of 2645 probes failed during the releases, the first in never-ready/candidate (status 502, causes [])
+service v1: {"probes":474,"ok":11,"firstOkAfterS":463.1,"longestUnservedS":463.1,"spanS":473.2,"endsServed":true}
+service healthy/candidate: {"probes":496,"ok":496,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":495.1,"endsServed":true}
+service healthy/restore: {"probes":254,"ok":254,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":253.1,"endsServed":true}
+service ttft-regression/candidate: {"probes":763,"ok":763,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":766.8,"endsServed":true}
+service ttft-regression/restore: {"probes":208,"ok":208,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":207.0,"endsServed":true}
+service never-ready/candidate: {"probes":914,"ok":453,"firstOkAfterS":0.0,"longestUnservedS":461.1,"spanS":913.5,"endsServed":true}
+service never-ready/restore: {"probes":10,"ok":10,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":9.0,"endsServed":true}
+service healthy: {"unservedFromPhaseStartS":0.0,"answered":true}
+service ttft-regression: {"unservedFromPhaseStartS":0.0,"answered":true}
+service never-ready: {"unservedFromPhaseStartS":0.0,"answered":true}
+service releasesFailedProbes: 461
+service releasesProbes: 2645

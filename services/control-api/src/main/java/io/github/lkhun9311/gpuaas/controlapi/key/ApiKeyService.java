@@ -1,9 +1,14 @@
 package io.github.lkhun9311.gpuaas.controlapi.key;
 
 import io.github.lkhun9311.gpuaas.controlapi.audit.AuditLog;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ApiKeyByHash;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.IssueKeyUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ListKeysUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.key.port.RevokeKeyUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
 import io.github.lkhun9311.gpuaas.controlapi.tenant.TenantService;
-import io.github.lkhun9311.gpuaas.controlapi.web.ApiException;
 import java.sql.Array;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -14,14 +19,17 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class ApiKeyService {
+/**
+ * The key use cases, behind the ports both front ends call.
+ * The SQL stays here, beside the rules it enforces, because there is one store and the tests run it for real.
+ */
+public class ApiKeyService implements IssueKeyUseCase, RevokeKeyUseCase, ListKeysUseCase, ResolveKeyUseCase {
 
     /**
      * The scopes a key may carry.
@@ -30,26 +38,11 @@ public class ApiKeyService {
      */
     public static final Set<String> SCOPES = Set.of("inference");
 
-    /** A key as listings show it; the secret is never in it. */
-    public record ApiKey(
-            UUID id,
-            String tenantId,
-            String keyPrefix,
-            List<String> scopes,
-            int version,
-            String status,
-            OffsetDateTime createdAt,
-            String createdBy,
-            OffsetDateTime revokedAt,
-            String revokedBy) {}
-
-    /** The answer to an issue: the only time the secret leaves this service. */
-    public record IssuedKey(ApiKey key, String secret, long snapshotVersion) {}
-
-    /** The answer to a revoke, with the key-set version the gateway must reach for the revoke to be in force. */
-    public record RevokedKey(ApiKey key, long snapshotVersion) {}
-
-    private static final RowMapper<ApiKey> ROW = (rs, i) -> new ApiKey(
+    /**
+     * The one mapping of an api_keys row, used by the key adapter too.
+     * It stays here, where the older key SQL is, until stage 2 moves that SQL into the adapter and this with it.
+     */
+    public static final RowMapper<ApiKey> ROW = (rs, i) -> new ApiKey(
             rs.getObject("id", UUID.class),
             rs.getString("tenant_id"),
             rs.getString("key_prefix"),
@@ -61,30 +54,34 @@ public class ApiKeyService {
             rs.getObject("revoked_at", OffsetDateTime.class),
             rs.getString("revoked_by"));
 
-    private static final String COLUMNS =
+    /** The columns {@link #ROW} reads. */
+    public static final String COLUMNS =
             "id, tenant_id, key_prefix, scopes, version, status, created_at, created_by, revoked_at, revoked_by";
 
     private final JdbcClient jdbc;
     private final TenantService tenants;
     private final AuditLog audit;
+    private final ApiKeyByHash byHash;
 
-    public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit) {
+    public ApiKeyService(JdbcClient jdbc, TenantService tenants, AuditLog audit, ApiKeyByHash byHash) {
         this.jdbc = jdbc;
         this.tenants = tenants;
         this.audit = audit;
+        this.byHash = byHash;
     }
 
+    @Override
     @Transactional
     public IssuedKey issue(Caller actor, String tenant, List<String> requested) {
         tenants.require(tenant);
         // JSON lets an array hold null, and the TreeSet below would throw on it as a 500 rather than refuse it.
         // contains(null) is not used because an immutable List.of from an in-process caller throws on it.
         if (requested != null && requested.stream().anyMatch(Objects::isNull)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "scopes must not contain null; allowed: " + SCOPES);
+            throw new UnknownScopeException("scopes must not contain null; allowed: " + SCOPES);
         }
         Set<String> scopes = new TreeSet<>(requested == null || requested.isEmpty() ? List.of("inference") : requested);
         if (!SCOPES.containsAll(scopes)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "unknown scope in " + scopes + "; allowed: " + SCOPES);
+            throw new UnknownScopeException("unknown scope in " + scopes + "; allowed: " + SCOPES);
         }
         String secret = KeyMaterial.mint();
         UUID id = UUID.randomUUID();
@@ -105,6 +102,7 @@ public class ApiKeyService {
      * Revoking a key that is already revoked answers its current state without a second audit entry, so a client
      * retrying a revoke whose answer it lost is not told it failed.
      */
+    @Override
     @Transactional
     public RevokedKey revoke(Caller actor, String tenant, UUID id) {
         int changed = jdbc.sql("""
@@ -121,6 +119,7 @@ public class ApiKeyService {
         return new RevokedKey(require(tenant, id), version);
     }
 
+    @Override
     public List<ApiKey> list(String tenant) {
         tenants.require(tenant);
         return jdbc.sql("SELECT " + COLUMNS + " FROM api_keys WHERE tenant_id = ? ORDER BY created_at, id")
@@ -135,7 +134,23 @@ public class ApiKeyService {
                 .params(id, tenant)
                 .query(ROW)
                 .optional()
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "no key " + id + " in tenant " + tenant));
+                .orElseThrow(() -> new KeyNotFoundException("no key " + id + " in tenant " + tenant));
+    }
+
+    /**
+     * Visibility is decided before revocation, so another tenant's revoked key is as absent as an unknown one.
+     * Only the SHA-256 is compared, as the gateway's Secret does, so the database never sees the secret.
+     */
+    @Override
+    public ApiKey resolve(Caller caller, String secret) {
+        ApiKey key = secret == null || secret.isEmpty() ? null : byHash.find(KeyMaterial.hash(secret)).orElse(null);
+        if (key == null || !Access.mayRead(caller, key.tenantId())) {
+            throw new KeyNotFoundException("no such key");
+        }
+        if (!"active".equals(key.status())) {
+            throw new KeyRevokedException("key " + key.id() + " is " + key.status());
+        }
+        return key;
     }
 
     private long bumpSnapshotVersion() {

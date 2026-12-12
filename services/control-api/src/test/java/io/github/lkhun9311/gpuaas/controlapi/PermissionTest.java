@@ -29,7 +29,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Every role is refused what it must not do, and a refused change leaves no key and no audit entry behind.
  *
- * <p>Mutation that turns this red: make {@code Access.canManageKeys} ignore the tenant, or let a viewer manage keys.
+ * <p>Mutation that turns this red: make {@code Access.canManageKeys} ignore the tenant, or let a viewer manage keys,
+ * or let {@code Access.canRead} answer for a usage-reader as {@code canReadUsage} does.
  */
 @AutoConfigureMockMvc
 class PermissionTest extends PostgresTest {
@@ -76,7 +77,18 @@ class PermissionTest extends PostgresTest {
                 Arguments.of("victor", get("/api/v1/usage/reconciliation").param("source", "gw")),
                 // A tenant-admin of another tenant cannot reach team-a's keys through team-a's path.
                 Arguments.of("bob", post("/api/v1/tenants/team-a/keys")),
-                Arguments.of("bob", post(someKey)));
+                Arguments.of("bob", post(someKey)),
+                // usage-reader (billing): every write is refused, and so is every read that is not usage.
+                Arguments.of("billing", post("/api/v1/tenants").content("{\"id\":\"t-z\",\"displayName\":\"z\"}")),
+                Arguments.of("billing", post("/api/v1/tenants/team-a/keys")),
+                Arguments.of("billing", post(someKey)),
+                Arguments.of("billing", post("/api/v1/key-snapshot/publish")),
+                Arguments.of("billing", post("/api/v1/usage/sources/gw/pull")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a/keys")),
+                Arguments.of("billing", get("/api/v1/tenants/team-a")),
+                Arguments.of("billing", get("/api/v1/audit")),
+                Arguments.of("billing", get("/api/v1/key-snapshot")),
+                Arguments.of("billing", get("/api/v1/usage/reconciliation").param("source", "gw")));
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -159,6 +171,23 @@ class PermissionTest extends PostgresTest {
         mvc.perform(post("/api/v1/tenants").with(httpBasic("root", "root-pw")).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"team-c\",\"displayName\":\"C\"}"))
                 .andExpect(status().isCreated());
+    }
+
+    /**
+     * The usage-reader reads every tenant's usage, and its tenant listing is empty, because it is bound to none.
+     *
+     * <p>Mutation that turns this red: let canReadUsage answer only what canRead answers.
+     */
+    @Test
+    void theUsageReaderReadsEveryTenantsUsageAndListsNoTenant() throws Exception {
+        for (String t : new String[] {"team-a", "team-b"}) {
+            mvc.perform(get("/api/v1/tenants/" + t + "/usage").with(httpBasic("billing", "billing-pw")))
+                    .andExpect(status().isOk());
+        }
+        String visible = mvc.perform(get("/api/v1/tenants").with(httpBasic("billing", "billing-pw")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(visible).size()).isZero();
     }
 
     private JsonNode issue(String user, String tenant) throws Exception {

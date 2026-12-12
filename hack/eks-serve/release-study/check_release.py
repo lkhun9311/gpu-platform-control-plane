@@ -60,8 +60,10 @@ TABLES = {
 # lib.sh's RELEASE_WAIT_S: a paid never-ready verdict must have watched the whole registered wait.
 WAIT_S = 900
 GPU_TYPES = ("g5.xlarge", "g5.2xlarge")
-# The node group hack/eks-gitops-session.sh sizes for two cards, on Spot, of the priced type.
+# The node group hack/eks-gitops-session.sh sizes for two cards, and for any On-Demand card, of the priced type.
 TWO_CARD_NODEGROUP = "gpu"
+# How the session may buy the cards (RELEASE_CAPACITY); a summary that names none predates the choice and was Spot.
+CAPACITIES = ("SPOT", "ON_DEMAND")
 # v1 must answer inside this ceiling before it may be saved, and every later release inside RATIO times v1's median.
 V1_CEILING_MS = 3000
 RATIO = 1.5
@@ -293,16 +295,23 @@ def check_nodes(summary, waits, expect, cards, problems):
                             "not an EKS g5.xlarge or g5.2xlarge")
         elif expect != "gpu" and not pid.startswith("kind://"):
             problems.append(f"incomplete: a {expect} must run on kind, and GPU node {n.get('name')} is {pid or 'unrecorded'}")
-    # The two-card claim names the hardware: two Spot cards of one type, both from the `gpu` node group the session
-    # sized and priced, so a mixed pair or a node from another group is not the run it registered.
+    # The two-card claim names the hardware: two cards of one type, both from the `gpu` node group the session sized
+    # and priced, bought as the summary says the session bought them, so a mixed pair, a node from another group or a
+    # card of the other purchase type is not the run it registered.
+    # An On-Demand card comes from the same group for one card too, so it is held to the same check.
+    capacity = summary.get("capacity", "SPOT")
+    if capacity not in CAPACITIES:
+        problems.append(f"incomplete: the summary's capacity {capacity!r} is not one of {list(CAPACITIES)}")
+        return
     if expect == "gpu" and cards == 2:
         types = sorted({str(n.get("instanceType")) for n in ns})
         if len(types) != 1:
             problems.append(f"incomplete: the two GPU nodes are of types {types}, not one type")
+    if expect == "gpu" and (cards == 2 or capacity == "ON_DEMAND"):
         for n in ns:
-            if n.get("nodegroup") != TWO_CARD_NODEGROUP or n.get("capacityType") != "SPOT":
+            if n.get("nodegroup") != TWO_CARD_NODEGROUP or n.get("capacityType") != capacity:
                 problems.append(f"incomplete: GPU node {n.get('name')} is {n.get('capacityType')} in node group "
-                                f"{n.get('nodegroup')}, not SPOT in {TWO_CARD_NODEGROUP}")
+                                f"{n.get('nodegroup')}, not {capacity} in {TWO_CARD_NODEGROUP}")
     names = {n.get("name") for n in ns}
     used = set()
     for w in waits:

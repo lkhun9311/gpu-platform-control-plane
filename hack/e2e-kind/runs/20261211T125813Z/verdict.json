@@ -1,0 +1,64 @@
+{
+ "verdict": "PASS",
+ "checks": [
+  {
+   "check": "steps",
+   "pass": true,
+   "detail": "15 steps, each exited 0"
+  },
+  {
+   "check": "evidence",
+   "pass": true,
+   "detail": "gitleaks clean, and no key or full key hash in 28 files"
+  },
+  {
+   "check": "issue",
+   "pass": true,
+   "detail": "hash in the Secret and in Postgres, plaintext 0 times in 1084 Secret bytes and 138772 database bytes"
+  },
+  {
+   "check": "serve",
+   "pass": true,
+   "detail": "60 of 60 streams 200 with [DONE] and engine usage"
+  },
+  {
+   "check": "ledger",
+   "pass": true,
+   "detail": "65 authenticated requests, 65 gateway rows, 65 Postgres rows, one each, same entry ids; stub served 60; 22 refused probes left no row; replay inserted 0 of 165"
+  },
+  {
+   "check": "revoke",
+   "pass": true,
+   "detail": "main key 401 after 242.3ms then 20 of 20 401; 100 rounds p50 70.5ms p99 130.1ms max 142.5ms"
+  },
+  {
+   "check": "engine-kill",
+   "pass": true,
+   "detail": "kill after 20 events; client got 42 events, no [DONE]; ledger cut_short (upstream_aborted), 42 events, accuracy estimated; replacement engine served 1"
+  }
+ ],
+ "numbers": {
+  "revokeToFirst401Ms": {
+   "n": 100,
+   "p50": 70.5,
+   "p90": 99.7,
+   "p99": 130.1,
+   "max": 142.5
+  },
+  "mainKeyRevokeToFirst401Ms": 242.3,
+  "kill": {
+   "firedAtEvent": 20,
+   "clientEvents": 42,
+   "clientDone": false,
+   "transportError": null,
+   "errorEvents": [
+    "{\"code\": \"upstream_aborted\", \"message\": \"the model server stopped before the response was complete\"}"
+   ],
+   "ledgerOutcome": "cut_short",
+   "ledgerCutShort": "upstream_aborted",
+   "ledgerAccuracy": "estimated",
+   "ledgerContentEvents": 42,
+   "ledgerOutputTokens": 0
+  }
+ }
+}

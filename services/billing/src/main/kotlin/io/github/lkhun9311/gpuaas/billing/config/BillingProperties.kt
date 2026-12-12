@@ -1,0 +1,60 @@
+package io.github.lkhun9311.gpuaas.billing.config
+
+import java.time.Duration
+import org.springframework.boot.context.properties.ConfigurationProperties
+
+enum class Role { ADMIN, TENANT_ADMIN, VIEWER }
+
+/**
+ * Every value here is a setting chosen for this service, not a measurement.
+ *
+ * @param users the REST accounts, with the control API's roles: an admin reads every tenant, anyone else only theirs
+ */
+@ConfigurationProperties("billing")
+data class BillingProperties(
+    val users: List<User> = emptyList(),
+    val controlApi: ControlApi,
+    val rating: Rating = Rating(),
+    val fx: Fx = Fx(),
+    val run: Run = Run(),
+) {
+    data class User(val name: String, val password: String, val role: Role, val tenant: String? = null)
+
+    /**
+     * @param user the control API account billing reads as; a USAGE_READER, which reads every tenant's usage and
+     *   nothing else
+     * @param streamDeadline the whole StreamUsageRecords call, from open to the last row
+     * @param callDeadline one GetTenantUsage call
+     */
+    data class ControlApi(
+        val target: String,
+        val user: String,
+        val password: String,
+        val streamDeadline: Duration = Duration.ofMinutes(5),
+        val callDeadline: Duration = Duration.ofSeconds(10),
+    )
+
+    /**
+     * @param chunkSize rows per committed chunk, which is also how far a restart may have to re-read
+     * @param settleAfter how long after a window ends before it may be rated, so rows the control API is still pulling
+     *   from the gateways are in the ledger by then; a row that arrives later shows up as a MISMATCH, not as a silent loss
+     */
+    data class Rating(val chunkSize: Int = 500, val settleAfter: Duration = Duration.ofHours(2))
+
+    /** @param maxRateAge how far back a stored rate may be carried forward to a date with none (weekends, holidays) */
+    data class Fx(val maxRateAge: Duration = Duration.ofDays(7))
+
+    /**
+     * What the CronJob's run rates: the previous whole UTC day for each tenant, at one price version.
+     *
+     * @param staleAfter how old a STARTED execution must be before it is taken to have no live runner; it must exceed
+     *   the CronJob Pod's activeDeadlineSeconds (see RateLauncher for why that is the condition relied on), which
+     *   StaleAfterDeadlineTest checks against the shipped manifest with a 5-minute margin
+     */
+    data class Run(
+        val enabled: Boolean = false,
+        val tenants: List<String> = emptyList(),
+        val priceVersion: Long = 0,
+        val staleAfter: Duration = Duration.ofMinutes(40),
+    )
+}

@@ -1,0 +1,2 @@
+Class <io.github.lkhun9311.gpuaas.controlapi.audit.AuditController> does not reside in a package 'io.github.lkhun9311.gpuaas.controlapi.*.web' in (AuditController.java:0)
+Class <io.github.lkhun9311.gpuaas.controlapi.tenant.TenantController> does not reside in a package 'io.github.lkhun9311.gpuaas.controlapi.*.web' in (TenantController.java:0)

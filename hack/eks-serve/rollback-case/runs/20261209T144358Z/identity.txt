@@ -1,0 +1,9 @@
+image: nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
+started=2026-12-09T14:43:58.846823193Z restarts=0
+cpuset=16-31 nproc_host=32
+triton 2.74.0
+W1209 14:44:09.723000 174 torch/_opaque_base.py:6] torch._opaque_base is deprecated, use torch._custom_class_base instead
+W1209 14:44:09.723000 174 torch/_library/opaque_object.py:288] register_opaque_type is deprecated, use register_custom_class instead
+W1209 14:44:09.723000 174 torch/_library/opaque_object.py:211] typ='value' is deprecated, use typ='constant' instead
+vllm 0.31.0+88641915.dev
+after: started=2026-12-09T14:43:58.846823193Z restarts=0

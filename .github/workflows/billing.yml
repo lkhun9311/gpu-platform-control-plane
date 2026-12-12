@@ -1,0 +1,56 @@
+name: Billing
+
+# Billing compiles its gRPC stubs from the control API's .proto, so a change to that file runs this suite too: its
+# ProtoContractTest is the check that a field billing reads was not removed or renumbered.
+on:
+  push:
+    paths:
+      - .github/workflows/billing.yml
+      - services/billing/**
+      - services/control-api/src/main/proto/**
+      # StaleAfterDeadlineTest reads the CronJob manifest, and SessionRecordingTest runs the session script's function.
+      - services/control-api/deploy/billing-kind.yaml
+      - hack/eks-gitops-session.sh
+      - hack/check-control-api-test-count.py
+  pull_request:
+    paths:
+      - .github/workflows/billing.yml
+      - services/billing/**
+      - services/control-api/src/main/proto/**
+      # StaleAfterDeadlineTest reads the CronJob manifest, and SessionRecordingTest runs the session script's function.
+      - services/control-api/deploy/billing-kind.yaml
+      - hack/eks-gitops-session.sh
+      - hack/check-control-api-test-count.py
+
+permissions: {}
+
+# A newer push to the same ref makes the older run's result moot, so it stops and frees the runner.
+concurrency:
+  group: billing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    permissions:
+      contents: read
+    name: Gradle test (Testcontainers Postgres, in-process gRPC)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Test
+        working-directory: services/billing
+        run: ./gradlew test --console=plain
+
+      # The control API's guard, pointed at billing's README and reports: the stated count must be the executed one.
+      - name: README test count matches the executed suite
+        run: python3 -I hack/check-control-api-test-count.py services/billing/README.md services/billing/build/test-results/test

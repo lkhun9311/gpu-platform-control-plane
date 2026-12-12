@@ -122,14 +122,20 @@ func (s *Server) RecordUsage(l *UsageLedger) {
 	activeUsage.Store(l)
 }
 
+// Usage is the ledger RecordUsage turned on, or nil.
+func (s *Server) Usage() *UsageLedger { return s.usage }
+
 // ObserveUsageWritten is the recorder's onWritten hook: it moves the usage series by a record the ledger inserted.
 // The cost is the record's own, fixed when it was written, so the series and the ledger agree on every price.
-func ObserveUsageWritten() func(usage.Record) {
+//
+// The OTLP counters of otlp, when it is not nil, move here too and not where the handler submits the record.
+// The recorder calls this once for each row its inserts created, so a record the queue dropped or the store refused
+// is never counted, a replayed record the ledger already held is not counted again, and the counters reconcile with
+// the ledger row for row.
+func ObserveUsageWritten(otlp *UsageMeter) func(usage.Record) {
 	return func(r usage.Record) {
-		model := ""
-		if r.Outcome != usage.OutcomeRefused {
-			model = r.Model
-		}
+		otlp.observe(r)
+		model := labelModel(r)
 		usageRequests.WithLabelValues(r.Tenant, model, r.Outcome, r.Accuracy).Inc()
 		if r.InputTokens > 0 {
 			usageTokens.WithLabelValues(r.Tenant, model, "input", r.Accuracy).Add(float64(r.InputTokens))

@@ -40,7 +40,10 @@
 #   STUDY             set to `holdcap` to run the hold-cap product transfer study on the card instead of the one
 #                     request and recovery; implies SERVE=yes and needs TTL_MINUTES of about 300; with
 #                     STUDY_ID=holdcap-product-repeat-2026-12-06 it runs the six cells three times and needs 590;
-#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions
+#                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions;
+#                     STUDY_ID=gpu-hours-saved-2026-12-12 runs the GPU-hours-saved study's nine cells on the same card
+#                     (docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md), only on g5.xlarge, with
+#                     MAX_SPOT_PRICE at most its registered 0.68 (the default for it) and TTL_MINUTES of exactly 320
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
@@ -59,6 +62,19 @@
 #                     the `gpu` group on Spot under the same price gate, where every release surges onto the second card
 #                     (engine.rollout Surge) and the claim is that no probe fails; never with any other study
 #   E2E_BUDGET        with STUDY=e2e, the seconds the harness may run before it is stopped (default 2100)
+#   TENANT_BOUNDARY   with STUDY=e2e, set to `yes` to run the tenant boundary suite after the harness, still buying nothing
+#                     but a second t3.large: two CPU workers, the VPC CNI enforcing NetworkPolicy in standard mode while
+#                     the baseline and the harness run, then switched to strict mode by a second apply of the cluster
+#                     root that may change only the vpc-cni add-on, then hack/tenant-boundary/run.sh and attacks.sh with
+#                     TB_PLATFORM=eks (hack/tenant-boundary/2026-12-09-eks/README.md); TTL_MINUTES of at least
+#                     (E2E_BUDGET + BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 5700) / 60
+#   BOUNDARY_LAB_BUDGET    with TENANT_BOUNDARY, the seconds run.sh may take (default 1200)
+#   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
+#   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
+#                     TARGET=existing) on this cluster's CPU nodes after the harness, and after the tenant boundary suite
+#                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
+#                     and adds (OTEL_BUDGET + 1900) / 60 to the TTL_MINUTES STUDY=e2e needs
+#   OTEL_BUDGET       with OTEL_LOAD, the seconds the run may take (default 1800)
 #   PREFIX_MAX_PRICE  with STUDY=prefixroute or gpucase, the most an On-Demand hour of one node may cost, or nothing is bought (default 1.40)
 #   MAX_SPOT_PRICE    with STUDY, the most an hour of the card may cost in any zone, or nothing is bought (default 1.00)
 #   SERVE             set to `yes` to buy one GPU and serve one request; needs TTL_MINUTES of about 180 and gh
@@ -193,6 +209,10 @@ esac
 # How many cards the serving path buys in $NODEGROUP; only the two-card release gate raises it.
 SERVE_CARDS=1
 RELEASE_CARDS="${RELEASE_CARDS:-}"
+# How the release gate's cards are bought, SPOT or ON_DEMAND; read only with STUDY=release, which defaults it to SPOT.
+RELEASE_CAPACITY="${RELEASE_CAPACITY:-}"
+# The On-Demand ceiling per card, an hour: g5.xlarge listed at $1.237 in ap-northeast-2 on 2026-12-10.
+RELEASE_OD_MAX_PRICE=1.40
 WAIT_GPU_NODE="${WAIT_GPU_NODE:-900}"
 WAIT_GPU_PLUGIN="${WAIT_GPU_PLUGIN:-600}"
 WAIT_GPU_GONE="${WAIT_GPU_GONE:-600}"
@@ -203,7 +223,12 @@ SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 30
 # The study replaces the request and the recovery with six cells of at most 25 minutes each and 15 minutes of
 # setup (docs/superpowers/specs/2026-10-15-holdcap-on-the-product-path-design.md); the deadline must cover them.
 STUDY="${STUDY:-}"
+# Whether the operator named a ceiling, so a study whose registration fixes one can default to it.
+MAX_SPOT_PRICE_SET="${MAX_SPOT_PRICE:+1}"
 MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
+# Set by every mode that checks its credential's expiry, so the account check below pins that credential into the
+# environment (restart_credential_pin) and terraform runs on the credential that was checked.
+CREDENTIAL_PIN=""
 case "$STUDY" in
   "") ;;
   # STUDY_ID picks the registered run; the repeat runs its six cells three times, so the deadline covers eighteen.
@@ -214,7 +239,23 @@ case "$STUDY" in
     . hack/eks-serve/holdcap-study/lib.sh || die "could not source hack/eks-serve/holdcap-study/lib.sh"
     HOLDCAP_REPEATS="$(holdcap_repeats "$HOLDCAP_STUDY_ID")" ||
       die "STUDY_ID=$HOLDCAP_STUDY_ID is not a registered run of the hold-cap study"
-    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + 6 * HOLDCAP_REPEATS * 1500 + WAIT_GPU_GONE + 300))
+    # Three blocks of the study's arms: six cells for the hold-cap runs, nine for the GPU-hours-saved study.
+    HOLDCAP_CELLS=$((3 * $(holdcap_arms "$HOLDCAP_STUDY_ID" | wc -w)))
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + HOLDCAP_CELLS * HOLDCAP_REPEATS * $(holdcap_cell_budget "$HOLDCAP_STUDY_ID") + WAIT_GPU_GONE + 300))
+    # A registration that fixes its card's price and TTL computed its worst-case bill from them, so neither may be raised.
+    # The type is fixed with them, since the price gate reads the type and a g5.2xlarge is priced differently.
+    study_spot="$(holdcap_max_spot "$HOLDCAP_STUDY_ID")"
+    if [[ -n "$study_spot" ]]; then
+      [[ -n "$MAX_SPOT_PRICE_SET" ]] || MAX_SPOT_PRICE="$study_spot"
+      awk -v p="$MAX_SPOT_PRICE" -v c="$study_spot" 'BEGIN { exit !(p ~ /^[0-9]+(\.[0-9]+)?$/ && p + 0 <= c + 0) }' ||
+        die "STUDY_ID=$HOLDCAP_STUDY_ID registers a Spot ceiling of \$$study_spot an hour; MAX_SPOT_PRICE=$MAX_SPOT_PRICE is above it or not a price"
+      [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
+        die "STUDY_ID=$HOLDCAP_STUDY_ID registers g5.xlarge; SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE was not priced by it"
+    fi
+    study_ttl="$(holdcap_max_ttl "$HOLDCAP_STUDY_ID")"
+    if [[ -n "$study_ttl" ]] && ((TTL_MINUTES > study_ttl)); then
+      die "STUDY_ID=$HOLDCAP_STUDY_ID computed its cost ceiling for TTL_MINUTES of at most $study_ttl; it is $TTL_MINUTES"
+    fi
     ;;
   # Two engines on two cards: the `gpu` group at two nodes, bought and released by the same gates TRAIN=ddp uses,
   # because gpu_single's max_size is 1. Node join, plugin, 900 s of setup, the engines' first start outside every
@@ -282,6 +323,17 @@ case "$STUDY" in
       *) die "STUDY=release: RELEASE_CARDS must be 1 or 2, not '$RELEASE_CARDS'" ;;
     esac
     export RELEASE_CARDS
+    # Spot is what the registration first chose; On-Demand is its amendment before attempt 3, which lost no card to the
+    # market (hack/eks-serve/release-study/README.md).
+    # gpu_single is Spot in the cluster root with no variable to change it, so On-Demand cards always come from the
+    # `gpu` group, which terraform then sizes for the card count and buys On-Demand.
+    RELEASE_CAPACITY="${RELEASE_CAPACITY:-SPOT}"
+    case "$RELEASE_CAPACITY" in
+      SPOT) ;;
+      ON_DEMAND) NODEGROUP=gpu ;;
+      *) die "STUDY=release: RELEASE_CAPACITY must be SPOT or ON_DEMAND, not '$RELEASE_CAPACITY'" ;;
+    esac
+    export RELEASE_CAPACITY
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
   e2e) ;;
@@ -289,6 +341,33 @@ case "$STUDY" in
 esac
 # A card count the session would ignore must not read as a two-card run.
 [[ "$STUDY" == release || -z "$RELEASE_CARDS" ]] || die "RELEASE_CARDS is read only with STUDY=release, not STUDY=${STUDY:-none}"
+# A purchase type the session would ignore must not read as an On-Demand run either.
+[[ "$STUDY" == release || -z "$RELEASE_CAPACITY" ]] ||
+  die "RELEASE_CAPACITY is read only with STUDY=release, not STUDY=${STUDY:-none}"
+
+# release_on_demand_gates WHEN: the On-Demand list price of the release card against its ceiling, and the On-Demand G and
+# VT quota's room for every card, each appended to the session's evidence under WHEN; prints one line, or why it refused.
+# The Spot price the serving path reads is not what an On-Demand card costs, so it is neither read nor written here.
+release_on_demand_gates() {
+  local when="$1" price quota vcpu
+  price="$(train_price_gate "$REGION" "$SERVE_INSTANCE_TYPE" "$RELEASE_OD_MAX_PRICE")" || {
+    printf '%s: refused: %s\n' "$when" "$price" >>"$EXDIR/on-demand-price.txt"
+    echo "$price"
+    return 1
+  }
+  printf '%s: %s\n' "$when" "$price" >>"$EXDIR/on-demand-price.txt"
+  vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
+    --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
+  [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || {
+    echo "could not read $SERVE_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"
+    return 1
+  }
+  quota="$(train_quota_gate "$REGION" $((vcpu * SERVE_CARDS)))" || {
+    echo "$quota"
+    return 1
+  }
+  echo "$price; $quota"
+}
 # Exported after the study chose its group, so the runbook's S2 compares the engine's node against the group bought.
 export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 if [[ "$SERVE" == yes ]]; then
@@ -305,6 +384,15 @@ if [[ "$SERVE" == yes ]]; then
     . hack/lib/restart-session.sh || die "could not source hack/lib/restart-session.sh"
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=$STUDY: $why"
     log "$why"
+    CREDENTIAL_PIN=yes
+  fi
+  # An On-Demand card dearer than its ceiling, or one the quota has no room for, is refused before the cluster bills;
+  # gpu_up reads both again at the purchase.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    # shellcheck source=hack/lib/train-session.sh
+    . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
+    why="$(release_on_demand_gates before-build)" || die "STUDY=release RELEASE_CAPACITY=ON_DEMAND: $why"
+    log "STUDY=release RELEASE_CAPACITY=ON_DEMAND: $why"
   fi
 fi
 
@@ -361,8 +449,9 @@ fi
 # Two cards come from the `gpu` group, which must then be sized for two, of the priced type, and on Spot, as the price
 # gate assumed: the group's own default is On-Demand.
 if [[ "$STUDY" == release ]]; then
-  if [[ "$RELEASE_CARDS" == 2 ]]; then
-    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT"
+  # On-Demand takes the `gpu` group for one card too, since gpu_single has no purchase-type variable.
+  if [[ "$RELEASE_CARDS" == 2 || "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    TF_TRAIN_VARS="-var=gpu_node_instance_type=$SERVE_INSTANCE_TYPE -var=gpu_max_nodes=$SERVE_CARDS -var=gpu_capacity_type=$RELEASE_CAPACITY"
   else
     TF_TRAIN_VARS="-var=gpu_single_node_instance_type=$SERVE_INSTANCE_TYPE"
   fi
@@ -483,6 +572,7 @@ case "$TRAIN" in
     # KILL_DESTROY_MINUTES, a bound the watchdog itself enforces.
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "$why"
     log "$why"
+    CREDENTIAL_PIN=yes
     why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
     log "$why"
     # Read before anything is built, and again at T4 and T5 before the nodes are bought: a cluster built for a session
@@ -529,6 +619,7 @@ if [[ "$STUDY" == prefixroute || "$STUDY" == gpucase ]]; then
     . hack/lib/restart-session.sh
     why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=gpucase: $why"
     log "$why"
+    CREDENTIAL_PIN=yes
     TRITON_CHECK_FILE="${TRITON_CHECK_FILE:-hack/prefix-route/2026-12-04-gpu-case/triton-frontend-runtime.txt}"
     # The pin is the one the paid phase runs, and the check script must test that same image.
     triton_pin="$(grep -o '^TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:[0-9a-f]*' hack/eks-serve/gpu-case/triton.sh 2>/dev/null | head -1 || true)"
@@ -553,6 +644,109 @@ fi
 # The most an hour of one GPU case node may cost on Spot in its dearest zone, or nothing is bought.
 GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 
+# --- TENANT_BOUNDARY=yes: what must hold before anything is built --------------------------------------------
+#
+# The suite runs after the end-to-end harness on the same cluster, so it is an addition to STUDY=e2e and refused alone.
+TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
+BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
+BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
+# Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
+# derived from the same numbers that bound the run.
+# Clearing: the policies' delete (120 s), the ClusterQueues' and the flavor's (120 s each), the namespaces' wait (300 s),
+# and up to 26 kubectl calls of 20 s each, the Argo CD and CRD reads among them.
+BW_CLEAR=1180
+BW_PLAN=600    # the strict-mode plan, its show and the guard, under timeout
+BW_APPLY=900   # its apply, under timeout
+BW_ROLLOUT=600 # the aws-node rollout
+BW_RESTART=300 # each of the CoreDNS and EBS CSI controller restarts
+BW_NS=300      # each wait for the suite's namespaces: after the lab, after the attacks, and before the volumes' release
+BW_KILL=120    # each script's grace between TERM and KILL when it overruns its budget
+BW_RELEASE=420 # the claim volumes' release (300 s) and the describe calls that find them
+BW_MISC=300    # the StorageClass, the ECR login, the describe-addon and describe-cluster answers
+BOUNDARY_WAITS=$((BW_CLEAR + BW_PLAN + BW_APPLY + BW_ROLLOUT + 2 * BW_RESTART + 3 * BW_NS + 2 * BW_KILL + BW_RELEASE + BW_MISC))
+case "$TENANT_BOUNDARY" in
+  "") ;;
+  yes)
+    [[ "$STUDY" == e2e ]] || die "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e"
+    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET; do
+      [[ "${!b}" =~ ^[1-9][0-9]*$ ]] || die "$b must be a whole number of seconds; it is '${!b}'"
+    done
+    for t in jq make docker kustomize; do
+      command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
+    done
+    # Both scripts select Namespaces from rendered manifests with PyYAML, and they find python3 on this same PATH.
+    yaml_err="$(python3 -c 'import yaml' 2>&1)" || die "TENANT_BOUNDARY=yes needs PyYAML for python3: ${yaml_err:0:200}"
+    # shellcheck source=hack/lib/boundary-gates.sh
+    . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
+    # The launch gate prices one worker type in one Region, so the session buys exactly that and nothing else.
+    # A TF_VAR_ in the environment would reach Terraform beside the pinned -var arguments, so none is accepted.
+    [[ "$REGION" == "$BOUNDARY_REGION" ]] || die "TENANT_BOUNDARY=yes runs only in $BOUNDARY_REGION, the Region its price gate reads; REGION is $REGION"
+    tf_env="$(compgen -e | grep -E '^TF_(VAR_|CLI_ARGS)' | paste -sd' ' || true)"
+    [[ -z "$tf_env" ]] || die "TENANT_BOUNDARY=yes refuses Terraform variables from the environment ($tf_env); the session pins its own"
+    # Terraform also loads these files from the root unasked, and .gitignore hides them from the clean-tree check, so a
+    # restart session's leftovers could add EFS or another worker to the priced configuration.
+    # Terraform also loads dot-prefixed ones, even a bare .auto.tfvars.
+    # find's -name matches a leading dot with *, on every Bash; compgen -G ignores dotglob on Bash 5.0 and 5.2.
+    # A failed listing of a directory that exists is fatal, because an unread directory is not one without variable files.
+    # An absent one holds none, and the apply that needs it fails on its own.
+    tf_files=""
+    [[ ! -e "$CLUSTER_DIR" ]] || tf_files="$(find "$CLUSTER_DIR" -mindepth 1 -maxdepth 1 ! -type d \( -name terraform.tfvars -o -name terraform.tfvars.json \
+      -o -name '*.auto.tfvars' -o -name '*.auto.tfvars.json' \) -print 2>&1 | sort | paste -sd' '; exit "${PIPESTATUS[0]}")" ||
+      die "TENANT_BOUNDARY=yes could not list $CLUSTER_DIR for variable files Terraform would load: $tf_files"
+    [[ -z "$tf_files" ]] || die "TENANT_BOUNDARY=yes refuses variable files Terraform would load unasked ($tf_files); move them aside"
+    # Earlier sessions reused EXDIR, and both scripts refuse a non-empty output directory, so an occupied one is refused
+    # here, before the cluster is bought, rather than after the harness.
+    if [[ -e "$EXDIR/boundary" ]] && [[ -n "$(ls -A "$EXDIR/boundary" 2>&1)" ]]; then
+      die "TENANT_BOUNDARY=yes needs an empty $EXDIR/boundary; it holds an earlier run's records"
+    fi
+    # Two workers, because every boundary Pod is pinned to one of two nodes; enforcement on from the start, in the
+    # agent's standard mode, so the baseline and the harness, whose namespaces carry no policy, run as they did.
+    # The watchdog's destroy plans with the same values.
+    TF_TRAIN_VARS="-var=cpu_node_count=2 -var=node_instance_type=$BOUNDARY_INSTANCE_TYPE -var=network_policy_enabled=true -var=network_policy_strict=false"
+    log "TENANT_BOUNDARY=yes: terraform variables for every apply and destroy: $TF_TRAIN_VARS"
+    ;;
+  *) die "TENANT_BOUNDARY must be yes or unset; it is '$TENANT_BOUNDARY'" ;;
+esac
+BOUNDARY_TOTAL=0
+[[ "$TENANT_BOUNDARY" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_WAITS))
+
+# --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
+#
+# The run pulls the images the end-to-end harness pushed, so it is an addition to STUDY=e2e and refused alone.
+OTEL_LOAD="${OTEL_LOAD:-}"
+OTEL_BUDGET="${OTEL_BUDGET:-1800}"
+# Every bounded phase the run adds besides the script, each the limit the code applies to it, as BOUNDARY_WAITS does.
+OW_CLEAR=1180 # the same clearing as BW_CLEAR, of whatever the harness or the suite left installed
+OW_KILL=120   # the script's grace between TERM and KILL when it overruns its budget
+OW_NS=300     # the wait for the namespaces the run labelled as its own
+OW_MISC=300   # the aws-node mode, the harness's record and the few kubectl calls of 20 s each around the run
+OTEL_WAITS=$((OW_CLEAR + OW_KILL + OW_NS + OW_MISC))
+OTEL_DIR="$EXDIR/otel"
+# The label hack/otel-load-kind.sh puts on the namespaces and policies it deletes at its end, read here to finish the
+# job when its budget cut it short.
+OTEL_OWN_LABEL=otel-load.lkhun9311.github.io/run
+case "$OTEL_LOAD" in
+  "") ;;
+  yes)
+    [[ "$STUDY" == e2e ]] || die "OTEL_LOAD=yes runs with the end-to-end harness's images, so it needs STUDY=e2e"
+    [[ "$OTEL_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "OTEL_BUDGET must be a whole number of seconds; it is '$OTEL_BUDGET'"
+    for t in jq kustomize python3; do
+      command -v "$t" >/dev/null 2>&1 || die "OTEL_LOAD=yes needs $t"
+    done
+    yaml_err="$(python3 -c 'import yaml' 2>&1)" || die "OTEL_LOAD=yes needs PyYAML for python3: ${yaml_err:0:200}"
+    # boundary_public_ips is the scan the record goes through before it may be archived.
+    # shellcheck source=hack/lib/boundary-gates.sh
+    . hack/lib/boundary-gates.sh || die "could not source hack/lib/boundary-gates.sh"
+    # The script writes into a directory that exists without asking, so an earlier run's files would read as this one's.
+    if [[ -e "$OTEL_DIR" ]] && [[ -n "$(ls -A "$OTEL_DIR" 2>&1)" ]]; then
+      die "OTEL_LOAD=yes needs an empty $OTEL_DIR; it holds an earlier run's records"
+    fi
+    ;;
+  *) die "OTEL_LOAD must be yes or unset; it is '$OTEL_LOAD'" ;;
+esac
+OTEL_TOTAL=0
+[[ "$OTEL_LOAD" != yes ]] || OTEL_TOTAL=$((OTEL_BUDGET + OTEL_WAITS))
+
 # --- STUDY=e2e: what must hold before anything is built ----------------------------------------------------
 #
 # The harness pushes its four images to <registry>/gpu-platform-e2e/{controller,gateway,benchharness,control-api}
@@ -566,13 +760,16 @@ if [[ "$STUDY" == e2e ]]; then
   [[ "$E2E_BUDGET" =~ ^[1-9][0-9]*$ ]] || die "E2E_BUDGET must be a whole number of seconds; it is '$E2E_BUDGET'"
   # About 25 minutes for the cluster, Argo CD and the baseline, then at most 15 for clearing it and 10 for releasing the
   # Postgres volume (e2e_clear_gitops and e2e_release_volumes).
-  if ((TTL_MINUTES * 60 < E2E_BUDGET + 3000)); then
-    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+  # TENANT_BOUNDARY=yes adds its suite and waits (BOUNDARY_TOTAL), so its refusal names the whole session's need.
+  # OTEL_LOAD=yes adds its run and waits (OTEL_TOTAL) the same way.
+  if ((TTL_MINUTES * 60 < E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000)); then
+    die "STUDY=e2e needs TTL_MINUTES of at least $(((E2E_BUDGET + BOUNDARY_TOTAL + OTEL_TOTAL + 3000 + 59) / 60)) for its waits; it is $TTL_MINUTES"
   fi
   # shellcheck source=hack/lib/restart-session.sh
   . hack/lib/restart-session.sh
   why="$(restart_credential_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)))" || die "STUDY=e2e: $why"
   log "$why"
+  CREDENTIAL_PIN=yes
   command -v docker >/dev/null 2>&1 || die "STUDY=e2e needs docker to build the harness's images"
   dirty="$(git status --porcelain -- . ':!hack/e2e-kind/runs' 2>&1)" || die "STUDY=e2e could not read the tree: ${dirty:0:200}"
   [[ -z "$dirty" ]] || die "STUDY=e2e: the working tree has uncommitted changes, and the harness runs only a commit"
@@ -632,11 +829,32 @@ fi
 for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
   [[ -z "${!v:-}" ]] || die "$v is set in the environment, and environment credentials take precedence over AWS_PROFILE=$AWS_PROFILE; unset it"
 done
+# The checked credential becomes the environment's here, after the refusal above has shown the environment held none of
+# its own, and before the account is read, so the account checked is the pinned credential's.
+# Everything after this line, the kill switch's destroy included, runs on it; restart_credential_pin says why.
+# The expiry is measured again on the credential exported, since minutes may have passed since the first check.
+if [[ -n "$CREDENTIAL_PIN" ]]; then
+  restart_credential_pin $((TTL_MINUTES + KILL_DESTROY_MINUTES)) || die "the credential to pin: $RESTART_CREDENTIAL_WHY"
+  log "$RESTART_CREDENTIAL_WHY"
+fi
 LAB_ACCOUNT=007635145730
 caller_account="$(aws sts get-caller-identity --query Account --output text 2>&1)" ||
   die "could not read the caller's account: $caller_account"
 [[ "$caller_account" == "$LAB_ACCOUNT" ]] ||
   die "the credentials are for account $caller_account; paid sessions run only in gpu-lab ($LAB_ACCOUNT)"
+
+# --- TENANT_BOUNDARY=yes: the registered price and schema gates, before anything is armed or billed -------------
+if [[ "$TENANT_BOUNDARY" == yes ]]; then
+  mkdir -p "$EXDIR/boundary" || die "could not make $EXDIR/boundary"
+  # The marker goes in before any output and leaves only when the final scan finds the record clean, so a session that
+  # stopped early, or a TTL that killed it, leaves a record that still says it was never scanned.
+  echo "not scanned for public addresses; see boundary_run in hack/eks-gitops-session.sh" >"$EXDIR/boundary/DO-NOT-ARCHIVE" ||
+    die "could not mark $EXDIR/boundary"
+  gate="$(boundary_price_gate "$EXDIR/boundary")" || die "TENANT_BOUNDARY=yes: $gate"
+  log "TENANT_BOUNDARY=yes: $gate"
+  gate="$(boundary_schema_gate "$EXDIR/boundary" "$REGION")" || die "TENANT_BOUNDARY=yes: $gate"
+  log "TENANT_BOUNDARY=yes: $gate"
+fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------
 #
@@ -681,9 +899,17 @@ rm -f "$KILL_PIDFILE" && [[ ! -e "$KILL_PIDFILE" ]] || die "could not remove the
 # This session's pid goes with it, so a session still running at the TTL is stopped before the destroy, rather than left
 # holding the state lock the destroy needs.
 # Under systemd-run the watchdog gets a scope of its own, or the unit's stop would kill it with the session.
+# The pinned credential cannot refresh, and the watchdog's TTL starts here, not at the pin, so the pin's margin is spent
+# by every call between the two.
+# Its expiry is measured again against the watchdog's own deadline before the watchdog is armed.
+if [[ -n "$CREDENTIAL_PIN" ]]; then
+  why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
+    <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
+    die "the pinned credential would not outlast the kill switch armed now: $why"
+fi
 mapfile -t KILL_SCOPE < <(killswitch_scope "$(basename "$EXDIR")")
 "${KILL_SCOPE[@]}" setsid nohup bash -c "$(killswitch_program "$KILL_PIDFILE" "$KILL_LOG" "$PWD" $((TTL_MINUTES * 60)) \
-  $((KILL_DESTROY_MINUTES * 60)) "$AWS_PROFILE" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
+  $((KILL_DESTROY_MINUTES * 60)) "${AWS_PROFILE:-}" "$REGION" "$CLUSTER_DIR" "$CLUSTER" "$TF_TRAIN_VARS" "$EXDIR" "" $$ \
   "$(lease_name "$LEASE_KEY")")" >/dev/null 2>&1 &
 # The watchdog reports its own pid, because `$!` here is the setsid process and not the watchdog.
 #
@@ -881,7 +1107,7 @@ release_step() {
   fi
   log "release gate: $1 ($runner)"
   if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 RELEASE_CARDS="$RELEASE_CARDS" \
-    REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
+    RELEASE_CAPACITY="$RELEASE_CAPACITY" REHEARSAL=0 WAIT_S="" CORRUPT_LKG="" bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
     ok "release gate $1: $(head -1 "$EXDIR/release-study/verdict.txt" 2>/dev/null || echo "finished, no verdict yet")"
     return 0
   fi
@@ -909,7 +1135,16 @@ gpu_up() {
 
   # The price is read at purchase, because the figures in the repository disagree with each other; a session
   # that cannot say what it paid does not buy.
-  if ! aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
+  # An On-Demand release card is priced from the list price into on-demand-price.txt, and no spot-price.txt is written,
+  # so the evidence never shows a Spot price for a card that was not bought on Spot.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == ON_DEMAND ]]; then
+    local od
+    od="$(release_on_demand_gates purchase)" || {
+      bad "$od; nothing is bought"
+      return 1
+    }
+    ok "$od"
+  elif ! aws ec2 describe-spot-price-history --region "$REGION" --instance-types "$SERVE_INSTANCE_TYPE" \
     --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output text >"$EXDIR/spot-price.txt" 2>&1 ||
     [[ ! -s "$EXDIR/spot-price.txt" ]]; then
@@ -918,7 +1153,7 @@ gpu_up() {
   fi
   # A study holds the card for hours, so its price is a gate, not a record. Every zone is judged, because the
   # node group chooses the zone and this script does not.
-  if [[ -n "$STUDY" ]]; then
+  if [[ -n "$STUDY" && "$RELEASE_CAPACITY" != ON_DEMAND ]]; then
     local dear
     dear="$(awk -v max="$MAX_SPOT_PRICE" 'NF == 2 && $2 + 0 > max + 0 {printf "%s %s; ", $1, $2}' "$EXDIR/spot-price.txt")"
     if [[ -n "$dear" ]]; then
@@ -936,6 +1171,19 @@ gpu_up() {
   if ((gpu_min * 60 < SERVE_BUDGET)); then
     bad "the watchdog fires in ${left_min} min, leaving the card ${gpu_min} min against the ${SERVE_BUDGET}s its steps may take; raise TTL_MINUTES"
     return 1
+  fi
+  # Only the release gate on Spot opts out of Capacity Rebalance, for the reason and with the cost
+  # hack/lib/capacity-rebalance.sh states; every other purchase keeps the setting EKS gave its group.
+  # It goes before the deadlines, so a refusal leaves nothing armed and buys nothing.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+    # shellcheck source=hack/lib/capacity-rebalance.sh
+    . hack/lib/capacity-rebalance.sh
+    local why
+    why="$(rebalance_off "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")" || {
+      bad "$why; no card is bought while the group may replace it on a rebalance recommendation"
+      return 1
+    }
+    ok "$why"
   fi
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
@@ -968,8 +1216,12 @@ gpu_up() {
     bad "could not scale $NODEGROUP up"
     return 1
   }
+  # Recorded, not judged: the cards are bought by now, and a value that came back on is for the evidence to show.
+  if [[ "$STUDY" == release && "$RELEASE_CAPACITY" == SPOT ]]; then
+    log "$(rebalance_read "$CLUSTER" "$NODEGROUP" "$EXDIR/capacity-rebalance.txt")"
+  fi
 
-  # Accepted is not arrived: a Spot refusal leaves the request standing with no node.
+  # Accepted is not arrived: a Spot refusal, or On-Demand capacity the zone lacks, leaves the request standing with no node.
   # Ready nodes, not the names listed, since a replaced Spot node can linger NotReady.
   # Every card asked for, since a surge with one card has nowhere to start the new engine.
   local deadline=$((SECONDS + WAIT_GPU_NODE)) nodes="" node
@@ -980,7 +1232,7 @@ gpu_up() {
     sleep 15
   done
   (($(grep -c . <<<"$nodes") == SERVE_CARDS)) ||
-    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (Spot capacity, or the bootstrap)"; return 1; }
+    { bad "$(grep -c . <<<"$nodes") of $SERVE_CARDS Ready $NODEGROUP node(s) within ${WAIT_GPU_NODE}s (capacity, or the bootstrap)"; return 1; }
   # The instances this session bought, by their own IDs, so the scale-down can follow each to terminated.
   # printf, not the pipeline's own output: jsonpath ends without a newline, and the next ID appended to the file
   # would be glued onto this one.
@@ -1027,6 +1279,55 @@ gpu_up() {
     return 1
   fi
   ok "S1: a Ready plugin on each of $(tr '\n' ' ' <<<"$nodes"), each advertising nvidia.com/gpu: 1, and no simulator runs"
+}
+
+# record_instance_time IDS...: what services/billing needs to rate this session's instance time, written beside the
+# rest of the evidence.
+# instances.tsv names each instance gpu-1, gpu-2, ... in ID order, never by its ID, so the file needs no redaction.
+# An interval is closed only for an instance EC2 itself reports terminated in the same read.
+# Its end is EC2's own termination time from StateTransitionReason when it states one ("transition-reason"); otherwise
+# it is the time of this read, which follows the termination, so an upper bound ("observed-after").
+# Any other instance, including one that could not be read, is written as an open interval: no end time and end_source
+# "open", which services/billing refuses to rate, so a still-running card is never billed as if it had stopped.
+# spot-price-history.json is describe-spot-price-history over the closed instances' whole span, as the CLI prints it.
+# Recorded, never judged: a failure here is logged and costs the session nothing but this record.
+record_instance_time() {
+  local tsv="$EXDIR/instances.tsv" n=0 i row type az life launch state reason end src first="" last="" types=""
+  printf 'label\tinstance_type\tavailability_zone\tlifecycle\tlaunch_time\tend_time\tend_source\n' >"$tsv"
+  for i in "$@"; do
+    n=$((n + 1))
+    row="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$i" \
+      --query 'Reservations[0].Instances[0].[InstanceType,Placement.AvailabilityZone,InstanceLifecycle,LaunchTime,State.Name,StateTransitionReason]' \
+      --output text 2>&1)" || {
+      log "instances.tsv: could not read gpu-$n, so it is recorded as an open interval"
+      printf 'gpu-%s\t-\t-\t-\t-\t\topen\n' "$n" >>"$tsv"
+      continue
+    }
+    IFS=$'\t' read -r type az life launch state reason <<<"$row"
+    [[ "$life" == spot ]] || life=on-demand
+    if [[ "$state" != terminated ]]; then
+      log "instances.tsv: gpu-$n is ${state:-in no state EC2 reported}, not terminated, so its interval is left open"
+      printf 'gpu-%s\t%s\t%s\t%s\t%s\t\topen\n' "$n" "$type" "$az" "$life" "$launch" >>"$tsv"
+      continue
+    fi
+    if [[ "$reason" =~ \(([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]{2}:[0-9]{2}:[0-9]{2})\ GMT\) ]]; then
+      end="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}+00:00"
+      src=transition-reason
+    else
+      end="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+      src=observed-after
+    fi
+    printf 'gpu-%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$type" "$az" "$life" "$launch" "$end" "$src" >>"$tsv"
+    [[ "$life" == spot ]] || continue
+    [[ -z "$first" || "$launch" < "$first" ]] && first="$launch"
+    [[ -z "$last" || "$end" > "$last" ]] && last="$end"
+    [[ " $types " == *" $type "* ]] || types="$types $type"
+  done
+  [[ -n "$first" ]] || return 0
+  # shellcheck disable=SC2086  # one argument per instance type
+  aws ec2 describe-spot-price-history --region "$REGION" --instance-types $types --product-descriptions "Linux/UNIX" \
+    --start-time "$first" --end-time "$last" --output json >"$EXDIR/spot-price-history.json" 2>&1 ||
+    log "spot-price-history.json: describe-spot-price-history failed ($(head -c 200 "$EXDIR/spot-price-history.json"))"
 }
 
 # Reached on every exit once the card or its deadline exists: from the normal path, and from the EXIT trap after
@@ -1093,6 +1394,8 @@ gpu_down() {
   desired="$(aws eks describe-nodegroup --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
     --query 'nodegroup.scalingConfig.desiredSize' --output text 2>&1)"
   printf 'desiredSize=%s instances=%s still-up=%s group-holds=%s unreadable=%s\n' "$desired" "${ids:-none}" "${left:-none}" "${asg_ids:-none}" "${unreadable:-none}" >"$EXDIR/gpu-down.txt"
+  # shellcheck disable=SC2086  # one argument per instance ID
+  [[ -n "$ids" ]] && record_instance_time $ids
   if [[ -n "$SCALED_UP" && ( "$desired" != 0 || -n "$left" || -n "$asg_ids" || -n "$unreadable" ) ]]; then
     bad "S6: $NODEGROUP at desiredSize=$desired, instances still up:${left:- none}, group holds:${asg_ids:- none}${unreadable:+, could not read $unreadable}; the GPU deadline stays armed"
     return 0
@@ -1418,6 +1721,7 @@ train_down() {
   DDP_COLLECTORS=()
   AR_COLLECTORS=()
   [[ -n "$SCALED_UP$GPU_ARMED" ]] || return 0
+  local ids
   if [[ -n "$SCALED_UP" ]]; then
     log "scaling $TRAIN_GROUP to 0"
     if why="$(paid_phase scale-down $(($(phase_mono) + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA)) \
@@ -1426,9 +1730,14 @@ train_down() {
       SCALED_UP=""
     else
       bad "S6: $why; the GPU deadline stays armed"
-      return 0
     fi
   fi
+  # Training and study runs end here rather than in gpu_down, so billing's instance record is written here too.
+  # It runs after a failed scale-down as well, where an instance still up is recorded as an open interval.
+  ids="$(sort -u "$GPU_INSTANCES_FILE" 2>/dev/null | sed '/^$/d' | tr '\n' ' ')"
+  # shellcheck disable=SC2086  # one argument per instance ID
+  [[ -n "$ids" ]] && record_instance_time $ids
+  [[ -z "$SCALED_UP" ]] || return 0
   # Removed only once the nodes are verifiably gone; a leftover schedule makes the next session refuse to arm.
   if paid_phase ttl-disarm $(($(phase_mono) + SESSION_CALL)) ttl_disarm 2>>"$EXDIR/session.log"; then
     rm -f "$GPU_TTL_FILE"
@@ -1630,7 +1939,7 @@ if [[ "$SERVE" == yes ]]; then
         log "study: holdcap, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
         if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
           hack/eks-serve/holdcap-study/run.sh >>"$EXDIR/session.log" 2>&1; then
-          ok "study: all $((6 * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
+          ok "study: all $((HOLDCAP_CELLS * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
         else
           bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
         fi
@@ -1674,39 +1983,104 @@ e2e_wait() {
   done
 }
 
+# e2e_clear_diagnostics: what a cascade that never finished leaves to explain it, read before the cluster is destroyed.
+# The status table alone cannot tell a root whose finalizer never ran from children stuck deleting their resources.
+# Argo CD records a refused deletion in the Application's conditions, and a stuck child shows as a deletionTimestamp
+# with its finalizer still set, so the Applications are kept whole along with the controller's own account.
+e2e_clear_diagnostics() {
+  kc -n argocd get applications -o yaml >"$E2E_DIR/clear-applications.yaml" 2>&1 || true
+  kc get namespaces -o wide >"$E2E_DIR/clear-namespaces.txt" 2>&1 || true
+  kc -n argocd get events --sort-by=.lastTimestamp >"$E2E_DIR/clear-argocd-events.txt" 2>&1 || true
+  # By label, because the controller's name carries the Helm release's prefix (argo-cd- on EKS).
+  kc -n argocd logs -l app.kubernetes.io/component=application-controller --since=15m --tail=-1 \
+    >"$E2E_DIR/clear-controller.log" 2>&1 || true
+}
+
 e2e_clear_gitops() {
   mkdir -p "$E2E_DIR"
-  kc -n argocd get applications -o name >"$E2E_DIR/applications-before.txt" 2>&1 || true
+  # The children are deleted from this list, so an error read into it would be deleted as a name.
+  kc -n argocd get applications -o name >"$E2E_DIR/applications-before.txt" 2>>"$E2E_DIR/clear.log" || return 1
   kc -n argocd delete application gpu-platform-root --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 ||
     return 1
-  # The root's finalizer deletes the children and each child's finalizer its resources; crds and kueue go at once.
-  e2e_wait 600 kc -n argocd get applications -o name || {
-    kc -n argocd get applications -o wide >>"$E2E_DIR/clear.log" 2>&1
+  # The root lists its own manifest, so its cascade finalizer never deletes a child.
+  # Argo CD's finalizeApplicationDeletion waits while any managed object carries a deletionTimestamp, and checks that
+  # before excluding the Application itself, so the deleting root waits on itself (v2.13.0 through master, read
+  # 2026-12-10); the first EKS e2e session timed out here with all 14 Applications listed.
+  # The finalizer is removed only once the deletion has begun, because self-heal skips a deleting Application but
+  # would restore the finalizer from root.yaml on a live one; other finalizers are kept.
+  local fins
+  fins="$(kc -n argocd get application gpu-platform-root -o json 2>>"$E2E_DIR/clear.log" |
+    jq -c '[.metadata.finalizers // [] | .[] | select(. != "resources-finalizer.argocd.argoproj.io")]')" || fins=""
+  if [[ -n "$fins" ]]; then
+    kc -n argocd patch application gpu-platform-root --type=merge \
+      -p "{\"metadata\":{\"finalizers\":$fins}}" >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  fi
+  e2e_wait 120 kc -n argocd get application gpu-platform-root --ignore-not-found -o name || {
+    e2e_clear_diagnostics
     return 1
   }
+  # Each child is deleted by name; its own finalizer deletes its resources, and crds and kueue carry none.
+  local app
+  while read -r app; do
+    [[ -z "$app" || "$app" == */gpu-platform-root ]] && continue
+    kc -n argocd delete "$app" --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  done <"$E2E_DIR/applications-before.txt"
+  e2e_wait 600 kc -n argocd get applications -o name || {
+    kc -n argocd get applications -o wide >>"$E2E_DIR/clear.log" 2>&1
+    e2e_clear_diagnostics
+    return 1
+  }
+  clear_kueue_and_operator "$E2E_DIR/clear.log" || return 1
+  kc get namespaces -o name >"$E2E_DIR/namespaces-after-clear.txt" 2>&1 || true
+}
+
+# clear_kueue_and_operator LOG: Kueue, its CRDs and webhooks, and the operator's namespace and webhooks, whoever
+# installed them; e2e_clear_gitops clears Argo CD's copy with it, and the boundary suite the harness's copy.
+clear_kueue_and_operator() {
+  local log="$1" o list
   # Kueue's webhooks and its visibility APIService first: a namespace whose APIService has no backend cannot finish
   # deleting, and a webhook with no backend refuses every Deployment the harness applies.
   # Each inventory must be read: a failed read is not an empty one, and would leave a stale object behind.
-  local o list
-  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations,apiservices -o name 2>>"$E2E_DIR/clear.log")" ||
+  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations,apiservices -o name 2>>"$log")" ||
     return 1
   for o in $(grep -E 'kueue' <<<"$list" || true); do
-    kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
+    kc delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
   done
   kc delete namespace kueue-system gpu-platform-control-plane-system --ignore-not-found --wait=false \
-    >>"$E2E_DIR/clear.log" 2>&1 || return 1
+    >>"$log" 2>&1 || return 1
   e2e_wait 300 kc get namespace kueue-system gpu-platform-control-plane-system --ignore-not-found -o name || return 1
-  list="$(kc get crd -o name 2>>"$E2E_DIR/clear.log")" || return 1
-  for o in $(grep -E '\.kueue\.x-k8s\.io$' <<<"$list" || true); do
-    kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
+  list="$(kc get crd -o name 2>>"$log")" || return 1
+  local crds kind objs ns name
+  crds="$(grep -E '\.kueue\.x-k8s\.io$' <<<"$list" || true)"
+  # Kueue is gone by now, so nothing will release its finalizers, such as resource-in-use on a ResourceFlavor.
+  # A CRD deletion waits for every object of its kind, and kubectl delete waits on that with no bound of its own.
+  # A run on 2026-12-10 sat at that wait for 4 h 16 min until the TTL kill switch destroyed the cluster.
+  # So the finalizers are stripped here, and the CRDs are deleted without waiting and then waited on with a bound.
+  for o in $crds; do
+    kind="${o#customresourcedefinition.apiextensions.k8s.io/}"
+    objs="$(kc get "$kind" -A --no-headers -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name \
+      2>>"$log")" || return 1
+    while read -r ns name; do
+      [[ -n "$name" ]] || continue
+      # custom-columns prints <none> for a cluster-scoped object's namespace.
+      [[ "$ns" == "<none>" ]] && ns=""
+      kc patch "$kind" "$name" ${ns:+-n "$ns"} --type=merge -p '{"metadata":{"finalizers":null}}' \
+        >>"$log" 2>&1 || return 1
+    done <<<"$objs"
+    kc delete "$o" --ignore-not-found --wait=false >>"$log" 2>&1 || return 1
   done
+  # A cluster already cleared has no Kueue CRDs, and kubectl get with no resource fails, so the wait is skipped.
+  # shellcheck disable=SC2086 # one argument per CRD name is intended.
+  [[ -z "$crds" ]] || e2e_wait 300 kc get --ignore-not-found -o name $crds || {
+    log "clear: Kueue CRDs were still present 300 s after their deletion"
+    return 1
+  }
   # Whatever the operator-webhook Application left behind would still call a Service that is gone.
-  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$E2E_DIR/clear.log")" ||
+  list="$(kc get validatingwebhookconfigurations,mutatingwebhookconfigurations -o name 2>>"$log")" ||
     return 1
   for o in $(grep -E 'gpu-platform' <<<"$list" || true); do
-    kc delete "$o" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || return 1
+    kc delete "$o" --ignore-not-found >>"$log" 2>&1 || return 1
   done
-  kc get namespaces -o name >"$E2E_DIR/namespaces-after-clear.txt" 2>&1 || true
 }
 
 # The harness's Postgres claim names no class, and the GitOps gp3 class is not default and left with its Application.
@@ -1724,17 +2098,22 @@ parameters: {type: gp3, encrypted: "true"}
 EOF
 }
 
-# e2e_record_volumes: every EBS volume a claim in control-api has been bound to, appended while the harness runs,
-# because the harness deletes the namespace on exit and the volume ID would go with the PersistentVolume.
-# It stops by itself after the harness's budget, so a session that dies meanwhile does not leave it polling.
-e2e_record_volumes() {
-  local end=$(($(date +%s) + E2E_BUDGET + 300))
+# record_claim_volumes RAW SECONDS NS...: every EBS volume a claim in the namespaces has been bound to, appended to RAW
+# every 10 s, because a harness deletes its namespaces on exit and the volume ID would go with the PersistentVolume.
+# It stops by itself after SECONDS, so a session that dies meanwhile does not leave it polling.
+record_claim_volumes() {
+  local raw="$1" end=$(($(date +%s) + $2)) ns
+  shift 2
   while (($(date +%s) < end)); do
-    kc get pv -o jsonpath='{range .items[?(@.spec.claimRef.namespace=="control-api")]}{.spec.csi.volumeHandle}{"\n"}{end}' \
-      >>"$E2E_VOLUMES.raw" 2>/dev/null || true
+    for ns in "$@"; do
+      kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace==\"$ns\")]}{.spec.csi.volumeHandle}{\"\\n\"}{end}" \
+        >>"$raw" 2>/dev/null || true
+    done
     sleep 10
   done
 }
+
+e2e_record_volumes() { record_claim_volumes "$E2E_VOLUMES.raw" $((E2E_BUDGET + 300)) control-api; }
 
 # e2e_volume_state ID: the volume's state, or `deleted` once EC2 no longer knows it, or nothing if EC2 could not answer.
 e2e_volume_state() {
@@ -1746,22 +2125,26 @@ e2e_volume_state() {
   fi
 }
 
-# e2e_release_volumes: the claim's volumes deleted before the cluster is, because a volume the CSI driver has not yet
-# deleted when its node goes is left detached, untagged by Terraform, and billing.
-e2e_release_volumes() {
-  local v state end
-  kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
-  e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
+# release_claim_volumes LABEL DIR SINCE NS...: waits until every volume recorded in DIR/volumes.txt.raw, or tagged
+# by the CSI driver for a claim in NS and created since SINCE, is deleted, and returns non-zero with a FAIL otherwise.
+# The volumes go before the cluster does, because one the CSI driver has not yet deleted when its node goes is left
+# detached, untagged by Terraform, and billing.
+# Every namespace NS must already be deleting; the caller deletes them, because only it knows which it created.
+release_claim_volumes() {
+  local label="$1" dir="$2" since="$3" v state end ns
+  shift 3
   # The CSI driver tags each volume with its claim's namespace, which finds one the watcher's 10s polls missed.
   # Only volumes created since the harness started count: the session refuses to start beside any other cluster, so
   # those are this run's, and an older one left by another cluster is not waited on here.
-  aws ec2 describe-volumes --region "$REGION" \
-    --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=control-api" \
-    --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$E2E_DIR/clear.log" |
-    awk -v since="$E2E_STARTED" '($2 "") >= (since "") {print $1}' >>"$E2E_VOLUMES.raw" || true
-  sort -u "$E2E_VOLUMES.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$E2E_VOLUMES" || true
-  if [[ ! -s "$E2E_VOLUMES" ]]; then
-    bad "e2e: no volume of the Postgres claim was recorded, so none can be shown deleted"
+  for ns in "$@"; do
+    aws ec2 describe-volumes --region "$REGION" \
+      --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$ns" \
+      --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$dir/clear.log" |
+      awk -v since="$since" '($2 "") >= (since "") {print $1}' >>"$dir/volumes.txt.raw" || true
+  done
+  sort -u "$dir/volumes.txt.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$dir/volumes.txt" || true
+  if [[ ! -s "$dir/volumes.txt" ]]; then
+    bad "$label: no volume of the claim in $* was recorded, so none can be shown deleted"
     return 1
   fi
   end=$(($(date +%s) + 300))
@@ -1770,14 +2153,20 @@ e2e_release_volumes() {
       state="$(e2e_volume_state "$v")"
       [[ "$state" == deleted ]] && break
       if (($(date +%s) >= end)); then
-        bad "e2e: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
+        bad "$label: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
         return 1
       fi
       sleep 10
     done
-    printf '%s\tdeleted\t%s\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$E2E_DIR/volumes-deleted.tsv"
-    ok "e2e: Postgres volume $v deleted"
-  done <"$E2E_VOLUMES"
+    printf '%s\tdeleted\t%s\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$dir/volumes-deleted.tsv"
+    ok "$label: volume $v of the claim in $* deleted"
+  done <"$dir/volumes.txt"
+}
+
+e2e_release_volumes() {
+  kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
+  e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
+  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" control-api || return 1
   kc delete storageclass "$E2E_SC" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || true
 }
 
@@ -1817,11 +2206,301 @@ e2e_run() {
   return 0
 }
 
+# --- TENANT_BOUNDARY=yes: the tenant boundary suite on this cluster, in strict mode --------------------------
+#
+# hack/tenant-boundary/2026-12-09-eks/README.md registers what this run may claim and when it is void.
+# The harness leaves Kueue, the operator and the gateway installed; the suite installs its own copies from config/,
+# so those go first, as e2e_clear_gitops clears Argo CD's for the harness.
+BOUNDARY_DIR="$EXDIR/boundary"
+BOUNDARY_SC=boundary-gp3
+# The label selectors of the runs that created namespaces (created-namespaces.txt in each script's output, one line per
+# namespace its own create request made, labelled with its run), which are the only namespaces the session waits on or
+# deletes: a namespace another invocation made under the same name carries no such label and is never touched.
+boundary_selectors() { cut -d' ' -f2 "$@" 2>/dev/null | grep -E '^tenant-boundary\.lkhun9311\.github\.io/run=[0-9TZ-]+$' | sort -u; }
+# kc cuts every request at 20 s, which would also cut the watches a rollout status or a delete --wait keeps open.
+kb() { kubectl --context "$CLUSTER" "$@"; }
+
+boundary_clear() { clear_installed_platform boundary "$BOUNDARY_DIR/clear.log"; }
+
+# clear_installed_platform LABEL LOG: the policies, Kueue's queues and flavor, Kueue and the operator, as the harness or
+# the boundary suite left them, so the next step can install its own copies; OTEL_LOAD=yes clears with it too.
+clear_installed_platform() {
+  local label="$1" clog="$2" apps
+  # Argo CD must own nothing here, or it would reconcile back what this clears; e2e_clear_gitops removed its
+  # applications, and a read that fails is not an empty list.
+  apps="$(kc -n argocd get applications -o name 2>>"$clog")" || return 1
+  [[ -z "$apps" ]] || { log "$label: Argo CD still holds $(paste -sd' ' <<<"$apps")"; return 1; }
+  # The operator still runs here, so it releases its own finalizers on the policies instead of their being stripped.
+  kb delete gpuquotapolicies --all --wait=true --timeout=120s >>"$clog" 2>&1 || return 1
+  # The harness applies ResourceFlavor gpu and never deletes it, and Kueue holds it with a resource-in-use finalizer.
+  # Only a running Kueue releases that, so the flavor and any ClusterQueue left go now, before Kueue is stopped and its
+  # CRDs are deleted around them.
+  local crds r
+  crds="$(kc get crd -o name 2>>"$clog")" || return 1
+  for r in clusterqueues resourceflavors; do
+    grep -qx "customresourcedefinition.apiextensions.k8s.io/$r.kueue.x-k8s.io" <<<"$crds" || continue
+    kb delete "$r" --all --wait=true --timeout=120s >>"$clog" 2>&1 || return 1
+  done
+  clear_kueue_and_operator "$clog"
+}
+
+# boundary_strict: the second apply of the cluster root, which may change only the vpc-cni add-on, and what strict
+# mode then needs before any boundary Pod starts.
+# The plan is read before it is applied, because a cluster-root apply that drifted anything else would change the
+# cluster the e2e harness has just passed on, in the middle of a session.
+boundary_strict() {
+  local plandir changed mode d rc=0
+  # The plan holds the prior state and the operator's API CIDR, so it lives outside the record and goes when this ends.
+  plandir="$(mktemp -d)" || return 1
+  boundary_strict_in "$plandir/strict.tfplan" || rc=$?
+  rm -rf "$plandir"
+  return "$rc"
+}
+boundary_strict_in() {
+  local plan="$1" changed mode d deadline=$((SECONDS + BW_PLAN - 120))
+  # Terraform stops cleanly on SIGINT, releasing its lock and saving what it changed, so each step is bounded that way.
+  # The plan and its inspection share one deadline inside BW_PLAN, so a stalled schema load stops this phase too.
+  # shellcheck disable=SC2086 # TF_TRAIN_VARS is a list of -var arguments, as at the first apply
+  timeout --signal=INT --kill-after=60 $((deadline - SECONDS)) terraform -chdir="$CLUSTER_DIR" plan -input=false -lock-timeout=5m -out="$plan" \
+    -var="region=$REGION" -var="cluster_name=$CLUSTER" -var="api_public_access_cidrs=[\"$EGRESS_CIDR\"]" \
+    ${TF_TRAIN_VARS/-var=network_policy_strict=false/-var=network_policy_strict=true} >>"$EXDIR/terraform.log" 2>&1 || return 1
+  ((deadline - SECONDS > 0)) || return 1
+  changed="$(timeout --signal=INT --kill-after=30 $((deadline - SECONDS)) terraform -chdir="$CLUSTER_DIR" show -json "$plan" 2>>"$EXDIR/terraform.log" |
+    jq -r '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.address) \(.change.actions | join(","))"')" ||
+    return 1
+  printf '%s\n' "$changed" >"$BOUNDARY_DIR/strict-plan-changes.txt"
+  if [[ "$changed" != 'module.eks.aws_eks_addon.this["vpc-cni"] update' ]]; then
+    log "boundary: the strict-mode plan changes more than the vpc-cni add-on, so it is not applied: $(paste -sd';' "$BOUNDARY_DIR/strict-plan-changes.txt")"
+    return 1
+  fi
+  timeout --signal=INT --kill-after=60 $((BW_APPLY - 60)) terraform -chdir="$CLUSTER_DIR" apply -input=false -lock-timeout=5m "$plan" \
+    >>"$EXDIR/terraform.log" 2>&1 || return 1
+  kb -n kube-system rollout status ds/aws-node --timeout="${BW_ROLLOUT}s" >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
+  mode="$(kc -n kube-system get ds aws-node \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="NETWORK_POLICY_ENFORCING_MODE")].value}' 2>>"$BOUNDARY_DIR/strict.log")" ||
+    return 1
+  if [[ "$mode" != strict ]]; then
+    log "boundary: after the apply aws-node runs NETWORK_POLICY_ENFORCING_MODE='$mode', not strict"
+    return 1
+  fi
+  # Strict mode denies CoreDNS too, so kube-system gets the allow-all policy the kind run's Calico implies, and the
+  # Pods that started in standard mode are restarted, so every one of them starts under strict mode with it in place.
+  (. hack/tenant-boundary/platform.sh && tb_enrol_yaml kube-system) | kc apply -f - >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
+  for d in coredns ebs-csi-controller; do
+    kc -n kube-system rollout restart "deploy/$d" >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
+  done
+  for d in coredns ebs-csi-controller; do
+    kb -n kube-system rollout status "deploy/$d" --timeout="${BW_RESTART}s" >>"$BOUNDARY_DIR/strict.log" 2>&1 || return 1
+  done
+  # The scripts read the add-on and the cluster from these files; they hold no AWS credential themselves.
+  # The cluster's answer is what they check their kubectl context against, so a stale alias cannot point them elsewhere.
+  aws eks describe-addon --region "$REGION" --cluster-name "$CLUSTER" --addon-name vpc-cni --output json \
+    >"$BOUNDARY_DIR/vpc-cni-addon.json" 2>>"$BOUNDARY_DIR/strict.log" || return 1
+  # Only the name, ARN and endpoint are kept: the full answer carries publicAccessCidrs, the operator's own address.
+  aws eks describe-cluster --region "$REGION" --name "$CLUSTER" --output json \
+    --query '{cluster: {name: cluster.name, endpoint: cluster.endpoint, arn: cluster.arn}}' \
+    >"$BOUNDARY_DIR/eks-cluster.json" 2>>"$BOUNDARY_DIR/strict.log"
+}
+
+# The suite's claims name no class; the GitOps gp3 class left with its Application and the harness's with its run.
+boundary_storage_class() {
+  cat <<EOF | kc apply -f - >>"$BOUNDARY_DIR/clear.log" 2>&1
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: $BOUNDARY_SC
+  annotations: {storageclass.kubernetes.io/is-default-class: "true"}
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+parameters: {type: gp3, encrypted: "true"}
+EOF
+}
+
+# boundary_suite NAME SECONDS SCRIPT [VAR=value...]: one script of the suite on this cluster, cut at SECONDS.
+boundary_suite() {
+  local name="$1" budget="$2" script="$3" rc=0
+  shift 3
+  log "boundary: $name, at most ${budget}s"
+  # STOP_AFTER and KEEP are the scripts' rehearsal switches: one exits 0 before any check, the other leaves the run's
+  # namespaces behind, so neither reaches a scored session from the caller's environment.
+  env -u STOP_AFTER -u KEEP TB_PLATFORM=eks TB_CONTEXT="$CLUSTER" TB_CONFIRM_CONTEXT="$CLUSTER" \
+    TB_ADDON_JSON="$BOUNDARY_DIR/vpc-cni-addon.json" TB_CLUSTER_JSON="$BOUNDARY_DIR/eks-cluster.json" \
+    KUSTOMIZE="$(command -v kustomize)" "$@" \
+    timeout --signal=TERM --kill-after="$BW_KILL" "$budget" bash "$script" "$BOUNDARY_DIR/$name" >"$BOUNDARY_DIR/$name.console" 2>&1 || rc=$?
+  # A PASS is the scorer's verdict file saying so, not only a zero exit.
+  local verdict
+  verdict="$(jq -r '.verdict // empty' "$BOUNDARY_DIR/$name/verdict.json" 2>/dev/null)"
+  if ((rc == 0)) && [[ "$verdict" == PASS ]]; then
+    ok "boundary: $name scored PASS ($(tail -1 "$BOUNDARY_DIR/$name.console"))"
+  elif ((rc == 0)); then
+    bad "boundary: $name exited 0 without a PASS verdict ('${verdict:-no verdict.json}'); see $BOUNDARY_DIR/$name"
+    rc=1
+  else
+    bad "boundary: $name exited $rc ($(tail -1 "$BOUNDARY_DIR/$name.console")); see $BOUNDARY_DIR/$name"
+  fi
+  # Each script deletes only what it made, with --wait=false, and the next one refuses while any of it is still there.
+  # A script cut at its budget may not have reached its own cleanup, so what it recorded is deleted here too.
+  local sel
+  sel="$(boundary_selectors "$BOUNDARY_DIR/$name/created-namespaces.txt" | head -1)"
+  if [[ -n "$sel" ]]; then
+    kc delete namespace -l "$sel" --wait=false >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
+    e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces $name made are still deleting"
+  fi
+  return "$rc"
+}
+
+boundary_run() {
+  local registry watcher started
+  mkdir -p "$BOUNDARY_DIR"
+  if ! { : >"$BOUNDARY_DIR/volumes.txt.raw" && : >"$BOUNDARY_DIR/volumes.txt" && : >"$BOUNDARY_DIR/volumes-deleted.tsv"; }; then
+    bad "boundary: could not empty the volume records in $BOUNDARY_DIR"
+    return 1
+  fi
+  log "boundary: clearing what the end-to-end harness installed"
+  boundary_clear || { bad "boundary: the harness's Kueue, operator or policies did not clear (see $BOUNDARY_DIR/clear.log)"; return 1; }
+  log "boundary: switching the VPC CNI to strict mode"
+  boundary_strict || { bad "boundary: strict mode was not applied and verified (see $BOUNDARY_DIR/strict.log and terraform.log)"; return 1; }
+  ok "boundary: the VPC CNI enforces NetworkPolicy in strict mode, and kube-system is enrolled"
+  boundary_storage_class || { bad "boundary: the default StorageClass $BOUNDARY_SC was not created"; return 1; }
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  # The password goes from the CLI to docker on a pipe and is written nowhere in the record.
+  aws ecr get-login-password --region "$REGION" 2>>"$BOUNDARY_DIR/clear.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
+    { bad "boundary: docker could not log in to $registry"; return 1; }
+  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 900)) serve-a train-a &
+  watcher=$!
+  started="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  # The lab first: it needs no image, and a strict mode that cuts off DNS shows there in minutes, not after the builds.
+  boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
+  boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
+    TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  local sel
+  for sel in $(boundary_selectors "$BOUNDARY_DIR"/*/created-namespaces.txt); do
+    e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces of $sel are still deleting"
+  done
+  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" serve-a train-a || true
+  kc delete storageclass "$BOUNDARY_SC" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  # The record is meant to be committed, so a public address anywhere in it stops it from passing as clean.
+  local found
+  if found="$(boundary_public_ips "$BOUNDARY_DIR")" && rm -f "$BOUNDARY_DIR/DO-NOT-ARCHIVE"; then
+    ok "boundary: no public IPv4 address in $BOUNDARY_DIR"
+  else
+    echo "a public IPv4 address, or a file the scan could not read: $found" >"$BOUNDARY_DIR/DO-NOT-ARCHIVE"
+    bad "boundary: $BOUNDARY_DIR holds a public IPv4 address or an unreadable file, so it must not be archived as is: $found"
+  fi
+  return 0
+}
+
+# --- OTEL_LOAD=yes: the OTel export check under load on this cluster ------------------------------------------
+#
+# hack/otel-load-kind.sh with TARGET=existing: 300 traced requests from a client Pod through the gateway, every trace
+# read back from Jaeger, and the ledger, the client and the exported usage counters compared.
+# It installs Kueue, the CRDs, the operator and the gateway itself and refuses a cluster that holds them, so what the
+# harness or the boundary suite left goes first, as boundary_clear clears the harness's.
+# It builds nothing: it pulls the controller, gateway and benchharness images the harness pushed for this commit.
+otel_run() {
+  local rec steps commit tag mode allow registry left rc=0 verdict found
+  mkdir -p "$OTEL_DIR"
+  # The harness names its record, and its images' tag, by the UTC time it started; record.txt is that one name.
+  rec="$(cat "$E2E_DIR/record.txt" 2>/dev/null || true)"
+  if [[ ! "$rec" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+    bad "otel: the harness left no single run record (record.txt holds '${rec:0:80}'), so no image of this commit can be named"
+    return 1
+  fi
+  # The cluster step is where the harness pushes its images, and steps.tsv says 0 only when it reached its end.
+  steps="hack/e2e-kind/runs/$rec/steps.tsv"
+  if ! grep -qxF $'cluster\t0' "$steps" 2>/dev/null; then
+    bad "otel: the harness did not finish pushing its images ($steps has no 'cluster 0'), so the run has none to pull"
+    return 1
+  fi
+  commit="$(jq -r '.commit // empty' "hack/e2e-kind/runs/$rec/run.json" 2>/dev/null ||
+    jq -r '.commit // empty' "hack/e2e-kind/runs/$rec/run.partial.json" 2>/dev/null || true)"
+  if [[ -z "$commit" || "$commit" != "$(git rev-parse HEAD)" ]]; then
+    bad "otel: the harness's images are of commit '${commit:-unread}', not HEAD $(git rev-parse HEAD)"
+    return 1
+  fi
+  tag="e2e-$rec"
+  # The kill switch destroys the cluster at KILL_AT whatever is running, so a run that cannot finish before it is not
+  # started.
+  left=$((KILL_AT - $(date +%s)))
+  if ((left < OTEL_TOTAL)); then
+    bad "otel: ${left}s are left before the kill switch, short of the ${OTEL_TOTAL}s the run and its waits may take"
+    return 1
+  fi
+  log "otel: clearing what the earlier steps installed"
+  clear_installed_platform otel "$OTEL_DIR/clear.log" ||
+    { bad "otel: the installed Kueue, operator or policies did not clear (see $OTEL_DIR/clear.log)"; return 1; }
+  # Strict mode denies every Pod no policy selects, so the run brings its own allow-all policies only when it is on.
+  if ! mode="$(kc -n kube-system get ds aws-node \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="NETWORK_POLICY_ENFORCING_MODE")].value}' \
+    2>>"$OTEL_DIR/clear.log")"; then
+    bad "otel: the VPC CNI's enforcing mode could not be read, so the run cannot tell whether it needs allow-all policies"
+    return 1
+  fi
+  allow=no
+  [[ "$mode" == strict ]] && allow=yes
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  printf 'harness_record=%s\nimage_tag=%s\nimage_commit=%s\nvpc_cni_mode=%s\nnetpol_allow_all=%s\n' \
+    "$rec" "$tag" "$commit" "${mode:-unset}" "$allow" >"$OTEL_DIR/inputs.txt"
+  log "otel: the run, at most ${OTEL_BUDGET}s (images $tag, VPC CNI mode '${mode:-unset}')"
+  # Every setting the script reads from the environment is pinned or removed, so the session runs its defaults:
+  # N=300 at C=16, and KEEP, which would leave the run's namespaces behind, never reaches it.
+  env -u KEEP -u N -u C -u STUB_URI -u EXPORT_INTERVAL_MS -u LOAD_TIMEOUT -u JAEGER_WAIT -u CLUSTER \
+    TARGET=existing KUBE_CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGE_PREFIX="$registry/gpu-platform-e2e" \
+    IMAGE_TAG="$tag" IMAGE_COMMIT="$commit" NETPOL_ALLOW_ALL="$allow" OUT="$OTEL_DIR/run" \
+    KUSTOMIZE="$(command -v kustomize)" \
+    timeout --signal=TERM --kill-after="$OW_KILL" "$OTEL_BUDGET" bash hack/otel-load-kind.sh >"$OTEL_DIR/console.log" 2>&1 ||
+    rc=$?
+  # A PASS is the scorer's verdict file saying so, not only a zero exit.
+  verdict="$(jq -r '.verdict // empty' "$OTEL_DIR/run/verdict.json" 2>/dev/null || true)"
+  if ((rc == 0)) && [[ "$verdict" == PASS ]]; then
+    ok "otel: scored PASS ($(grep -m1 '^client:' "$OTEL_DIR/console.log" || true))"
+  elif ((rc == 0)); then
+    bad "otel: exited 0 without a PASS verdict ('${verdict:-no verdict.json}'); see $OTEL_DIR/run"
+  else
+    bad "otel: exited $rc with verdict '${verdict:-none}' ($(tail -1 "$OTEL_DIR/console.log")); see $OTEL_DIR/run"
+  fi
+  # The script deletes what it labelled in its own exit trap, which a KILL after its grace never reaches.
+  kb delete gpuquotapolicies -l "$OTEL_OWN_LABEL" --ignore-not-found --wait=true --timeout=120s \
+    >>"$OTEL_DIR/clear.log" 2>&1 || true
+  kc delete namespace -l "$OTEL_OWN_LABEL" --wait=false >>"$OTEL_DIR/clear.log" 2>&1 || true
+  e2e_wait "$OW_NS" kc get namespace -l "$OTEL_OWN_LABEL" -o name || log "otel: the run's namespaces are still deleting"
+  # The record is meant to be committed, so a public address anywhere in it stops it from passing as clean.
+  if found="$(boundary_public_ips "$OTEL_DIR")" && rm -f "$OTEL_DIR/DO-NOT-ARCHIVE"; then
+    ok "otel: no public IPv4 address in $OTEL_DIR"
+  else
+    echo "a public IPv4 address, or a file the scan could not read: $found" >"$OTEL_DIR/DO-NOT-ARCHIVE"
+    bad "otel: $OTEL_DIR holds a public IPv4 address or an unreadable file, so it must not be archived as is: $found"
+  fi
+  return 0
+}
+
 if [[ "$STUDY" == e2e ]]; then
   if ((failures > 0)); then
     bad "the GitOps baseline failed ($failures check(s)), so the end-to-end harness is not run"
   else
-    e2e_run || true
+    # The boundary suite follows whatever the harness scored: it installs its own copies, so a harness failure does
+    # not void it, while a baseline failure means the cluster itself is in doubt and neither runs.
+    # e2e_run returns 1 only when it stopped before the harness, with Argo CD's applications or the GitOps Kueue
+    # possibly still in place, and the suite would then clear what Argo reconciles back; a harness that ran and failed
+    # returns 0.
+    e2e_handoff=0
+    e2e_run || e2e_handoff=1
+    if [[ "$TENANT_BOUNDARY" == yes ]] && ((e2e_handoff == 0)); then
+      boundary_run || true
+    elif [[ "$TENANT_BOUNDARY" == yes ]]; then
+      bad "boundary: not run, because the handoff from the GitOps install to the harness did not complete"
+    fi
+    # The OTel run comes last, whatever the harness and the suite scored, because it clears and installs its own copies.
+    # It needs the same handoff, since Argo CD would otherwise reconcile back what it clears.
+    if [[ "$OTEL_LOAD" == yes ]] && ((e2e_handoff == 0)); then
+      otel_run || true
+    elif [[ "$OTEL_LOAD" == yes ]]; then
+      bad "otel: not run, because the handoff from the GitOps install to the harness did not complete"
+    fi
   fi
 fi
 

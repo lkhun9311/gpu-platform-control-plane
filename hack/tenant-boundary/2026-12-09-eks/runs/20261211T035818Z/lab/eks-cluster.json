@@ -1,0 +1,7 @@
+{
+    "cluster": {
+        "name": "gpu-platform",
+        "endpoint": "https://<cluster-endpoint>.ap-northeast-2.eks.amazonaws.com",
+        "arn": "arn:aws:eks:ap-northeast-2:<account>:cluster/gpu-platform"
+    }
+}

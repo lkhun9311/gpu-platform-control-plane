@@ -1,0 +1,8 @@
+# The serving state an Argo CD Application would sync: the stable arm of each released model.
+# A promotion changes stable.yaml and nothing else; the canary is never written here, because it lives only for one
+# release window and a synced canary would be put back by self-heal after the gate removed it.
+# No Application points here yet (docs/superpowers/specs/2026-12-11-model-release-pipeline-design.md says why).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - stable.yaml

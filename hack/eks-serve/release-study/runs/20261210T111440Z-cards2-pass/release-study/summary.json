@@ -1,0 +1,1256 @@
+{
+  "v1": {
+    "applied": true,
+    "generation": 1,
+    "model": "qwen25-release",
+    "wait": {
+      "wantGeneration": 1,
+      "readError": false,
+      "observedGeneration": 1,
+      "phase": "Ready",
+      "renderedArgs": [
+        "Qwen/Qwen2.5-3B-Instruct",
+        "--dtype=half",
+        "--max-model-len=16384",
+        "--max-num-seqs=64",
+        "--gpu-memory-utilization=0.90",
+        "--no-enable-prefix-caching",
+        "--max-num-batched-tokens=512",
+        "--scheduling-policy=priority",
+        "--no-async-scheduling",
+        "--port=8000",
+        "--served-model-name=qwen25-release",
+        "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+      ],
+      "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+      "renderedStrategy": {
+        "rollingUpdate": {
+          "maxSurge": 1,
+          "maxUnavailable": 0
+        },
+        "type": "RollingUpdate"
+      },
+      "renderedNew": true,
+      "replicasConverged": true,
+      "infdStatus": {
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-10T11:41:17Z",
+            "message": "all replicas ready",
+            "observedGeneration": 1,
+            "reason": "MinimumReplicasAvailable",
+            "status": "True",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-10T11:41:17Z",
+            "message": "every serving Pod runs the rendered engine",
+            "observedGeneration": 1,
+            "reason": "RenderedEngineInForce",
+            "status": "True",
+            "type": "EngineInForce"
+          }
+        ],
+        "observedGeneration": 1,
+        "phase": "Ready",
+        "readyReplicas": 1
+      },
+      "deploymentStatus": {
+        "availableReplicas": 1,
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-10T11:41:17Z",
+            "lastUpdateTime": "2026-12-10T11:41:17Z",
+            "message": "Deployment has minimum availability.",
+            "reason": "MinimumReplicasAvailable",
+            "status": "True",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-10T11:33:27Z",
+            "lastUpdateTime": "2026-12-10T11:41:17Z",
+            "message": "ReplicaSet \"release-5ffd995cbc\" has successfully progressed.",
+            "reason": "NewReplicaSetAvailable",
+            "status": "True",
+            "type": "Progressing"
+          }
+        ],
+        "observedGeneration": 1,
+        "readyReplicas": 1,
+        "replicas": 1,
+        "terminatingReplicas": 0,
+        "updatedReplicas": 1
+      },
+      "ready": true,
+      "result": "ready",
+      "newPodRestarts": 0,
+      "newPodReadySeen": true,
+      "engineNodes": [
+        "node-a"
+      ]
+    },
+    "smoke": {
+      "pass": true,
+      "model": "qwen25-release",
+      "ttft_bound_ms": 3000.0,
+      "runId": "93e2c6621bc54ff98085eba90f13e6c7",
+      "requested": 3,
+      "budget_s": 150.0,
+      "elapsed_s": 5.54,
+      "causes": [],
+      "requests": [
+        {
+          "status": 200,
+          "ttft_ms": 1129.0,
+          "chunks": 17,
+          "done": true,
+          "causes": [],
+          "reasons": [],
+          "models": [
+            "qwen25-release"
+          ]
+        },
+        {
+          "status": 200,
+          "ttft_ms": 1133.5,
+          "chunks": 17,
+          "done": true,
+          "causes": [],
+          "reasons": [],
+          "models": [
+            "qwen25-release"
+          ]
+        },
+        {
+          "status": 200,
+          "ttft_ms": 1135.8,
+          "chunks": 17,
+          "done": true,
+          "causes": [],
+          "reasons": [],
+          "models": [
+            "qwen25-release"
+          ]
+        }
+      ],
+      "warmupRequested": 1,
+      "warmup": [
+        {
+          "status": 200,
+          "ttft_ms": 1137.6,
+          "chunks": 17,
+          "done": true,
+          "causes": [],
+          "reasons": [],
+          "models": [
+            "qwen25-release"
+          ]
+        }
+      ],
+      "maxTokens": 16,
+      "promptFile": "/scripts/prompt.txt",
+      "promptChars": 40000
+    },
+    "smokeExit": 0
+  },
+  "ttftBoundMs": 1701,
+  "node": {
+    "name": "node-a",
+    "providerID": "aws:///ap-northeast-2c/i-redacted1",
+    "instanceType": "g5.xlarge",
+    "nodegroup": "gpu"
+  },
+  "corruptLastKnownGood": false,
+  "cards": 2,
+  "capacity": "ON_DEMAND",
+  "nodesStart": [
+    {
+      "name": "node-a",
+      "providerID": "aws:///ap-northeast-2c/i-redacted1",
+      "instanceType": "g5.xlarge",
+      "nodegroup": "gpu",
+      "capacityType": "ON_DEMAND"
+    },
+    {
+      "name": "node-b",
+      "providerID": "aws:///ap-northeast-2d/i-redacted2",
+      "instanceType": "g5.xlarge",
+      "nodegroup": "gpu",
+      "capacityType": "ON_DEMAND"
+    }
+  ],
+  "nodesEnd": [
+    {
+      "name": "node-a",
+      "providerID": "aws:///ap-northeast-2c/i-redacted1",
+      "instanceType": "g5.xlarge",
+      "nodegroup": "gpu",
+      "capacityType": "ON_DEMAND"
+    },
+    {
+      "name": "node-b",
+      "providerID": "aws:///ap-northeast-2d/i-redacted2",
+      "instanceType": "g5.xlarge",
+      "nodegroup": "gpu",
+      "capacityType": "ON_DEMAND"
+    }
+  ],
+  "probeSha256": "5329b8ff9a929ce70be3878b3d5886da1054431b51d0340745d792c75cd0ab9e",
+  "candidates": [
+    {
+      "candidate": "healthy",
+      "run": {
+        "applied": true,
+        "generation": 2,
+        "model": "qwen25-release",
+        "wait": {
+          "wantGeneration": 2,
+          "readError": false,
+          "observedGeneration": 2,
+          "phase": "Ready",
+          "renderedArgs": [
+            "Qwen/Qwen2.5-3B-Instruct",
+            "--dtype=half",
+            "--max-model-len=16384",
+            "--max-num-seqs=64",
+            "--gpu-memory-utilization=0.90",
+            "--no-enable-prefix-caching",
+            "--max-num-batched-tokens=512",
+            "--scheduling-policy=priority",
+            "--no-async-scheduling",
+            "--port=8000",
+            "--served-model-name=qwen25-release",
+            "--revision=82f42baa094a9600e39ccd80d34058aeeb3abbc1",
+            "--tokenizer-revision=82f42baa094a9600e39ccd80d34058aeeb3abbc1"
+          ],
+          "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+          "renderedStrategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "renderedNew": true,
+          "replicasConverged": true,
+          "infdStatus": {
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:49:01Z",
+                "message": "all replicas ready",
+                "observedGeneration": 2,
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:49:32Z",
+                "message": "every serving Pod runs the rendered engine",
+                "observedGeneration": 2,
+                "reason": "RenderedEngineInForce",
+                "status": "True",
+                "type": "EngineInForce"
+              }
+            ],
+            "observedGeneration": 2,
+            "phase": "Ready",
+            "readyReplicas": 1
+          },
+          "deploymentStatus": {
+            "availableReplicas": 1,
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:41:17Z",
+                "lastUpdateTime": "2026-12-10T11:41:17Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:33:27Z",
+                "lastUpdateTime": "2026-12-10T11:49:00Z",
+                "message": "ReplicaSet \"release-6894b8c4dc\" has successfully progressed.",
+                "reason": "NewReplicaSetAvailable",
+                "status": "True",
+                "type": "Progressing"
+              }
+            ],
+            "observedGeneration": 2,
+            "readyReplicas": 1,
+            "replicas": 1,
+            "terminatingReplicas": 0,
+            "updatedReplicas": 1
+          },
+          "ready": true,
+          "result": "ready",
+          "newPodRestarts": 0,
+          "newPodReadySeen": true,
+          "engineNodes": [
+            "node-b"
+          ]
+        },
+        "smoke": {
+          "pass": true,
+          "model": "qwen25-release",
+          "ttft_bound_ms": 1701.0,
+          "runId": "45e4cf8d4de24496b2f7b44e675f0554",
+          "requested": 3,
+          "budget_s": 150.0,
+          "elapsed_s": 5.55,
+          "causes": [],
+          "requests": [
+            {
+              "status": 200,
+              "ttft_ms": 1131.1,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1141.1,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1139.9,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "warmupRequested": 1,
+          "warmup": [
+            {
+              "status": 200,
+              "ttft_ms": 1140.8,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "maxTokens": 16,
+          "promptFile": "/scripts/prompt.txt",
+          "promptChars": 40000
+        },
+        "smokeExit": 0
+      },
+      "restore": {
+        "applied": true,
+        "generation": 3,
+        "model": "qwen25-release",
+        "wait": {
+          "wantGeneration": 3,
+          "readError": false,
+          "observedGeneration": 3,
+          "phase": "Ready",
+          "renderedArgs": [
+            "Qwen/Qwen2.5-3B-Instruct",
+            "--dtype=half",
+            "--max-model-len=16384",
+            "--max-num-seqs=64",
+            "--gpu-memory-utilization=0.90",
+            "--no-enable-prefix-caching",
+            "--max-num-batched-tokens=512",
+            "--scheduling-policy=priority",
+            "--no-async-scheduling",
+            "--port=8000",
+            "--served-model-name=qwen25-release",
+            "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+            "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+          ],
+          "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+          "renderedStrategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "renderedNew": true,
+          "replicasConverged": true,
+          "infdStatus": {
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:52:28Z",
+                "message": "all replicas ready",
+                "observedGeneration": 3,
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:52:59Z",
+                "message": "every serving Pod runs the rendered engine",
+                "observedGeneration": 3,
+                "reason": "RenderedEngineInForce",
+                "status": "True",
+                "type": "EngineInForce"
+              }
+            ],
+            "observedGeneration": 3,
+            "phase": "Ready",
+            "readyReplicas": 1
+          },
+          "deploymentStatus": {
+            "availableReplicas": 1,
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:41:17Z",
+                "lastUpdateTime": "2026-12-10T11:41:17Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:33:27Z",
+                "lastUpdateTime": "2026-12-10T11:52:27Z",
+                "message": "ReplicaSet \"release-5ffd995cbc\" has successfully progressed.",
+                "reason": "NewReplicaSetAvailable",
+                "status": "True",
+                "type": "Progressing"
+              }
+            ],
+            "observedGeneration": 3,
+            "readyReplicas": 1,
+            "replicas": 1,
+            "terminatingReplicas": 0,
+            "updatedReplicas": 1
+          },
+          "ready": true,
+          "result": "ready",
+          "newPodRestarts": 0,
+          "newPodReadySeen": true,
+          "engineNodes": [
+            "node-a"
+          ]
+        },
+        "smoke": {
+          "pass": true,
+          "model": "qwen25-release",
+          "ttft_bound_ms": 1701.0,
+          "runId": "63a9128124444883a34f4ead1f908f0b",
+          "requested": 3,
+          "budget_s": 150.0,
+          "elapsed_s": 5.56,
+          "causes": [],
+          "requests": [
+            {
+              "status": 200,
+              "ttft_ms": 1131.3,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1134.5,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1129.6,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "warmupRequested": 1,
+          "warmup": [
+            {
+              "status": 200,
+              "ttft_ms": 1137.4,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "maxTokens": 16,
+          "promptFile": "/scripts/prompt.txt",
+          "promptChars": 40000
+        },
+        "smokeExit": 0
+      }
+    },
+    {
+      "candidate": "ttft-regression",
+      "run": {
+        "applied": true,
+        "generation": 4,
+        "model": "qwen25-release",
+        "wait": {
+          "wantGeneration": 4,
+          "readError": false,
+          "observedGeneration": 4,
+          "phase": "Ready",
+          "renderedArgs": [
+            "Qwen/Qwen2.5-7B-Instruct",
+            "--dtype=half",
+            "--max-model-len=16384",
+            "--max-num-seqs=64",
+            "--gpu-memory-utilization=0.90",
+            "--no-enable-prefix-caching",
+            "--max-num-batched-tokens=512",
+            "--scheduling-policy=priority",
+            "--no-async-scheduling",
+            "--port=8000",
+            "--served-model-name=qwen25-release",
+            "--revision=a09a35458c702b33eeacc393d103063234e8bc28",
+            "--tokenizer-revision=a09a35458c702b33eeacc393d103063234e8bc28"
+          ],
+          "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+          "renderedStrategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "renderedNew": true,
+          "replicasConverged": true,
+          "infdStatus": {
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:59:01Z",
+                "message": "all replicas ready",
+                "observedGeneration": 4,
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:59:32Z",
+                "message": "every serving Pod runs the rendered engine",
+                "observedGeneration": 4,
+                "reason": "RenderedEngineInForce",
+                "status": "True",
+                "type": "EngineInForce"
+              }
+            ],
+            "observedGeneration": 4,
+            "phase": "Ready",
+            "readyReplicas": 1
+          },
+          "deploymentStatus": {
+            "availableReplicas": 1,
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:41:17Z",
+                "lastUpdateTime": "2026-12-10T11:41:17Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:33:27Z",
+                "lastUpdateTime": "2026-12-10T11:59:01Z",
+                "message": "ReplicaSet \"release-7d4f9fbd8c\" has successfully progressed.",
+                "reason": "NewReplicaSetAvailable",
+                "status": "True",
+                "type": "Progressing"
+              }
+            ],
+            "observedGeneration": 4,
+            "readyReplicas": 1,
+            "replicas": 1,
+            "terminatingReplicas": 0,
+            "updatedReplicas": 1
+          },
+          "ready": true,
+          "result": "ready",
+          "newPodRestarts": 0,
+          "newPodReadySeen": true,
+          "engineNodes": [
+            "node-b"
+          ]
+        },
+        "smoke": {
+          "pass": false,
+          "model": "qwen25-release",
+          "ttft_bound_ms": 1701.0,
+          "runId": "82344764e8e3479d8458b0705b33a99e",
+          "requested": 3,
+          "budget_s": 150.0,
+          "elapsed_s": 12.94,
+          "causes": [],
+          "requests": [
+            {
+              "status": 200,
+              "ttft_ms": 2694.3,
+              "chunks": 17,
+              "done": true,
+              "causes": [
+                "ttft"
+              ],
+              "reasons": [
+                "TTFT 2694.3 ms over the 1701.0 ms bound"
+              ],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 2706.2,
+              "chunks": 17,
+              "done": true,
+              "causes": [
+                "ttft"
+              ],
+              "reasons": [
+                "TTFT 2706.2 ms over the 1701.0 ms bound"
+              ],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 2712.2,
+              "chunks": 17,
+              "done": true,
+              "causes": [
+                "ttft"
+              ],
+              "reasons": [
+                "TTFT 2712.2 ms over the 1701.0 ms bound"
+              ],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "warmupRequested": 1,
+          "warmup": [
+            {
+              "status": 200,
+              "ttft_ms": 2696.6,
+              "chunks": 17,
+              "done": true,
+              "causes": [
+                "ttft"
+              ],
+              "reasons": [
+                "TTFT 2696.6 ms over the 1701.0 ms bound"
+              ],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "maxTokens": 16,
+          "promptFile": "/scripts/prompt.txt",
+          "promptChars": 40000
+        },
+        "smokeExit": 1
+      },
+      "restore": {
+        "applied": true,
+        "generation": 5,
+        "model": "qwen25-release",
+        "wait": {
+          "wantGeneration": 5,
+          "readError": false,
+          "observedGeneration": 5,
+          "phase": "Ready",
+          "renderedArgs": [
+            "Qwen/Qwen2.5-3B-Instruct",
+            "--dtype=half",
+            "--max-model-len=16384",
+            "--max-num-seqs=64",
+            "--gpu-memory-utilization=0.90",
+            "--no-enable-prefix-caching",
+            "--max-num-batched-tokens=512",
+            "--scheduling-policy=priority",
+            "--no-async-scheduling",
+            "--port=8000",
+            "--served-model-name=qwen25-release",
+            "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+            "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+          ],
+          "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+          "renderedStrategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "renderedNew": true,
+          "replicasConverged": true,
+          "infdStatus": {
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T12:02:33Z",
+                "message": "all replicas ready",
+                "observedGeneration": 5,
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T12:03:04Z",
+                "message": "every serving Pod runs the rendered engine",
+                "observedGeneration": 5,
+                "reason": "RenderedEngineInForce",
+                "status": "True",
+                "type": "EngineInForce"
+              }
+            ],
+            "observedGeneration": 5,
+            "phase": "Ready",
+            "readyReplicas": 1
+          },
+          "deploymentStatus": {
+            "availableReplicas": 1,
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:41:17Z",
+                "lastUpdateTime": "2026-12-10T11:41:17Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T11:33:27Z",
+                "lastUpdateTime": "2026-12-10T12:02:33Z",
+                "message": "ReplicaSet \"release-5ffd995cbc\" has successfully progressed.",
+                "reason": "NewReplicaSetAvailable",
+                "status": "True",
+                "type": "Progressing"
+              }
+            ],
+            "observedGeneration": 5,
+            "readyReplicas": 1,
+            "replicas": 1,
+            "terminatingReplicas": 0,
+            "updatedReplicas": 1
+          },
+          "ready": true,
+          "result": "ready",
+          "newPodRestarts": 0,
+          "newPodReadySeen": true,
+          "engineNodes": [
+            "node-a"
+          ]
+        },
+        "smoke": {
+          "pass": true,
+          "model": "qwen25-release",
+          "ttft_bound_ms": 1701.0,
+          "runId": "f91c81caf6e44c88aabb827f5b384f76",
+          "requested": 3,
+          "budget_s": 150.0,
+          "elapsed_s": 5.56,
+          "causes": [],
+          "requests": [
+            {
+              "status": 200,
+              "ttft_ms": 1132.0,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1130.8,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1131.4,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "warmupRequested": 1,
+          "warmup": [
+            {
+              "status": 200,
+              "ttft_ms": 1143.9,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "maxTokens": 16,
+          "promptFile": "/scripts/prompt.txt",
+          "promptChars": 40000
+        },
+        "smokeExit": 0
+      }
+    },
+    {
+      "candidate": "never-ready",
+      "run": {
+        "applied": true,
+        "generation": 6,
+        "model": "qwen25-release",
+        "wait": {
+          "wantGeneration": 6,
+          "readError": false,
+          "observedGeneration": 6,
+          "phase": "Degraded",
+          "renderedArgs": [
+            "Qwen/Qwen2.5-3B-Instruct",
+            "--dtype=half",
+            "--max-model-len=16384",
+            "--max-num-seqs=64",
+            "--gpu-memory-utilization=0.90",
+            "--no-enable-prefix-caching",
+            "--max-num-batched-tokens=512",
+            "--scheduling-policy=priority",
+            "--no-async-scheduling",
+            "--port=8000",
+            "--served-model-name=qwen25-release",
+            "--revision=0000000000000000000000000000000000000000",
+            "--tokenizer-revision=0000000000000000000000000000000000000000"
+          ],
+          "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+          "renderedStrategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "renderedNew": true,
+          "replicasConverged": false,
+          "infdStatus": {
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T12:03:16Z",
+                "message": "deployment rollout failed",
+                "observedGeneration": 6,
+                "reason": "ProgressDeadlineExceeded",
+                "status": "False",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T12:03:16Z",
+                "message": "the rendered engine is not yet the only one serving",
+                "observedGeneration": 6,
+                "reason": "RenderedEngineRolloutInProgress",
+                "status": "False",
+                "type": "EngineInForce"
+              }
+            ],
+            "observedGeneration": 6,
+            "phase": "Degraded",
+            "readyReplicas": 1
+          },
+          "deploymentStatus": {
+            "availableReplicas": 1,
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:41:17Z",
+                "lastUpdateTime": "2026-12-10T11:41:17Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T12:13:17Z",
+                "lastUpdateTime": "2026-12-10T12:13:17Z",
+                "message": "ReplicaSet \"release-84df5bf79\" has timed out progressing.",
+                "reason": "ProgressDeadlineExceeded",
+                "status": "False",
+                "type": "Progressing"
+              }
+            ],
+            "observedGeneration": 6,
+            "readyReplicas": 1,
+            "replicas": 2,
+            "terminatingReplicas": 0,
+            "unavailableReplicas": 1,
+            "updatedReplicas": 1
+          },
+          "ready": false,
+          "newPodStartedUnready": true,
+          "newPodRestarts": 7,
+          "newPodReadySeen": false,
+          "engineNodes": [
+            "node-b"
+          ],
+          "result": "timeout",
+          "waitedSeconds": 900
+        },
+        "smoke": {
+          "pass": true,
+          "model": "qwen25-release",
+          "ttft_bound_ms": 1701.0,
+          "runId": "70c9d3730977417fbd338132de07a6a7",
+          "requested": 3,
+          "budget_s": 150.0,
+          "elapsed_s": 5.55,
+          "causes": [],
+          "requests": [
+            {
+              "status": 200,
+              "ttft_ms": 1130.0,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1130.5,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1130.1,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "warmupRequested": 1,
+          "warmup": [
+            {
+              "status": 200,
+              "ttft_ms": 1137.4,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "maxTokens": 16,
+          "promptFile": "/scripts/prompt.txt",
+          "promptChars": 40000
+        },
+        "smokeExit": 0
+      },
+      "restore": {
+        "applied": true,
+        "generation": 7,
+        "model": "qwen25-release",
+        "wait": {
+          "wantGeneration": 7,
+          "readError": false,
+          "observedGeneration": 7,
+          "phase": "Ready",
+          "renderedArgs": [
+            "Qwen/Qwen2.5-3B-Instruct",
+            "--dtype=half",
+            "--max-model-len=16384",
+            "--max-num-seqs=64",
+            "--gpu-memory-utilization=0.90",
+            "--no-enable-prefix-caching",
+            "--max-num-batched-tokens=512",
+            "--scheduling-policy=priority",
+            "--no-async-scheduling",
+            "--port=8000",
+            "--served-model-name=qwen25-release",
+            "--revision=aa8e72537993ba99e69dfaafa59ed015b17504d1",
+            "--tokenizer-revision=aa8e72537993ba99e69dfaafa59ed015b17504d1"
+          ],
+          "renderedImage": "vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967",
+          "renderedStrategy": {
+            "rollingUpdate": {
+              "maxSurge": 1,
+              "maxUnavailable": 0
+            },
+            "type": "RollingUpdate"
+          },
+          "renderedNew": true,
+          "replicasConverged": true,
+          "infdStatus": {
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T12:18:26Z",
+                "message": "all replicas ready",
+                "observedGeneration": 7,
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T12:18:26Z",
+                "message": "every serving Pod runs the rendered engine",
+                "observedGeneration": 7,
+                "reason": "RenderedEngineInForce",
+                "status": "True",
+                "type": "EngineInForce"
+              }
+            ],
+            "observedGeneration": 7,
+            "phase": "Ready",
+            "readyReplicas": 1
+          },
+          "deploymentStatus": {
+            "availableReplicas": 1,
+            "conditions": [
+              {
+                "lastTransitionTime": "2026-12-10T11:41:17Z",
+                "lastUpdateTime": "2026-12-10T11:41:17Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+              },
+              {
+                "lastTransitionTime": "2026-12-10T12:18:26Z",
+                "lastUpdateTime": "2026-12-10T12:18:26Z",
+                "message": "ReplicaSet \"release-5ffd995cbc\" has successfully progressed.",
+                "reason": "NewReplicaSetAvailable",
+                "status": "True",
+                "type": "Progressing"
+              }
+            ],
+            "observedGeneration": 7,
+            "readyReplicas": 1,
+            "replicas": 1,
+            "terminatingReplicas": 0,
+            "updatedReplicas": 1
+          },
+          "ready": true,
+          "result": "ready",
+          "newPodRestarts": 0,
+          "newPodReadySeen": true,
+          "engineNodes": [
+            "node-a"
+          ]
+        },
+        "smoke": {
+          "pass": true,
+          "model": "qwen25-release",
+          "ttft_bound_ms": 1701.0,
+          "runId": "f2b5077026e141619426fc8646b1dcc1",
+          "requested": 3,
+          "budget_s": 150.0,
+          "elapsed_s": 5.53,
+          "causes": [],
+          "requests": [
+            {
+              "status": 200,
+              "ttft_ms": 1131.1,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1130.4,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            },
+            {
+              "status": 200,
+              "ttft_ms": 1129.8,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "warmupRequested": 1,
+          "warmup": [
+            {
+              "status": 200,
+              "ttft_ms": 1137.1,
+              "chunks": 17,
+              "done": true,
+              "causes": [],
+              "reasons": [],
+              "models": [
+                "qwen25-release"
+              ]
+            }
+          ],
+          "maxTokens": 16,
+          "promptFile": "/scripts/prompt.txt",
+          "promptChars": 40000
+        },
+        "smokeExit": 0
+      }
+    }
+  ],
+  "verdict": "pass",
+  "judgement": {
+    "expect": "gpu",
+    "verdict": "pass",
+    "ttftBoundMs": 1701,
+    "problems": [],
+    "rows": [
+      {
+        "candidate": "healthy",
+        "result": "pass",
+        "restore": "pass"
+      },
+      {
+        "candidate": "ttft-regression",
+        "result": "ttft",
+        "restore": "pass"
+      },
+      {
+        "candidate": "never-ready",
+        "result": "never-ready",
+        "restore": "pass"
+      }
+    ],
+    "service": {
+      "v1": {
+        "probes": 484,
+        "ok": 11,
+        "firstOkAfterS": 473.1,
+        "longestUnservedS": 473.1,
+        "spanS": 483.2,
+        "endsServed": true
+      },
+      "healthy/candidate": {
+        "probes": 497,
+        "ok": 497,
+        "firstOkAfterS": 0.0,
+        "longestUnservedS": 0.0,
+        "spanS": 496.1,
+        "endsServed": true
+      },
+      "healthy/restore": {
+        "probes": 203,
+        "ok": 203,
+        "firstOkAfterS": 0.0,
+        "longestUnservedS": 0.0,
+        "spanS": 202.1,
+        "endsServed": true
+      },
+      "ttft-regression/candidate": {
+        "probes": 398,
+        "ok": 398,
+        "firstOkAfterS": 0.0,
+        "longestUnservedS": 0.0,
+        "spanS": 401.8,
+        "endsServed": true
+      },
+      "ttft-regression/restore": {
+        "probes": 203,
+        "ok": 203,
+        "firstOkAfterS": 0.0,
+        "longestUnservedS": 0.0,
+        "spanS": 202.2,
+        "endsServed": true
+      },
+      "never-ready/candidate": {
+        "probes": 909,
+        "ok": 909,
+        "firstOkAfterS": 0.0,
+        "longestUnservedS": 0.0,
+        "spanS": 908.3,
+        "endsServed": true
+      },
+      "never-ready/restore": {
+        "probes": 11,
+        "ok": 11,
+        "firstOkAfterS": 0.0,
+        "longestUnservedS": 0.0,
+        "spanS": 10.0,
+        "endsServed": true
+      },
+      "healthy": {
+        "unservedFromPhaseStartS": 0.0,
+        "answered": true
+      },
+      "ttft-regression": {
+        "unservedFromPhaseStartS": 0.0,
+        "answered": true
+      },
+      "never-ready": {
+        "unservedFromPhaseStartS": 0.0,
+        "answered": true
+      },
+      "releasesFailedProbes": 0,
+      "releasesProbes": 2221
+    }
+  }
+}

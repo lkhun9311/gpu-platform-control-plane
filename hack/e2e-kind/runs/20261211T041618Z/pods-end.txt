@@ -1,0 +1,25 @@
+NAMESPACE                           NAME                                                           READY   STATUS    RESTARTS   AGE     IP            NODE                                             NOMINATED NODE   READINESS GATES
+argocd                              argo-cd-argocd-application-controller-0                        1/1     Running   0          21m     10.x.x.1   node-1    <none>           <none>
+argocd                              argo-cd-argocd-applicationset-controller-6dc58c5644-v75vj      1/1     Running   0          21m     10.x.x.2   node-2   <none>           <none>
+argocd                              argo-cd-argocd-dex-server-59ff845f96-sphm4                     1/1     Running   0          21m     10.x.x.3    node-1    <none>           <none>
+argocd                              argo-cd-argocd-notifications-controller-557877dc4c-hrh87       1/1     Running   0          21m     10.x.x.4    node-2   <none>           <none>
+argocd                              argo-cd-argocd-redis-5f8648658c-rqfp5                          1/1     Running   0          21m     10.x.x.5   node-2   <none>           <none>
+argocd                              argo-cd-argocd-repo-server-9c65c9fbc-n789v                     1/1     Running   0          21m     10.x.x.6   node-1    <none>           <none>
+argocd                              argo-cd-argocd-server-c6c4cd8bf-m8sbn                          1/1     Running   0          21m     10.x.x.7   node-2   <none>           <none>
+control-api                         control-api-866c75dbc9-wrlxq                                   1/1     Running   0          97s     10.x.x.25   node-1    <none>           <none>
+control-api                         postgres-5f59f66fcc-4ctp5                                      1/1     Running   0          97s     10.x.x.17   node-1    <none>           <none>
+e2e-ns                              e2e-fast-7dd7c9dc86-jzrdt                                      1/1     Running   0          110s    10.x.x.11    node-1    <none>           <none>
+e2e-ns                              e2e-slow-6489f5769c-2d2dz                                      1/1     Running   0          26s     10.x.x.30   node-2   <none>           <none>
+gpu-platform-control-plane-system   gateway-67fb877ccd-hb976                                       1/1     Running   0          2m13s   10.x.x.26   node-1    <none>           <none>
+gpu-platform-control-plane-system   gpu-platform-control-plane-controller-manager-7d5858f4-qqwz7   1/1     Running   0          2m34s   10.x.x.20   node-1    <none>           <none>
+kube-system                         aws-node-26mlm                                                 2/2     Running   0          23m     10.x.x.13    node-1    <none>           <none>
+kube-system                         aws-node-lr2r5                                                 2/2     Running   0          23m     10.x.x.12   node-2   <none>           <none>
+kube-system                         coredns-c9b8d9647-jbzlk                                        1/1     Running   0          23m     10.x.x.31     node-1    <none>           <none>
+kube-system                         coredns-c9b8d9647-lkgg5                                        1/1     Running   0          23m     10.x.x.32   node-1    <none>           <none>
+kube-system                         ebs-csi-controller-6cf9f647df-9wqsq                            6/6     Running   0          23m     10.x.x.24    node-2   <none>           <none>
+kube-system                         ebs-csi-controller-6cf9f647df-whxnc                            6/6     Running   0          23m     10.x.x.33   node-1    <none>           <none>
+kube-system                         ebs-csi-node-kj9fk                                             3/3     Running   0          23m     10.x.x.18    node-2   <none>           <none>
+kube-system                         ebs-csi-node-knmv9                                             3/3     Running   0          23m     10.x.x.19   node-1    <none>           <none>
+kube-system                         kube-proxy-7plf4                                               1/1     Running   0          23m     10.x.x.12   node-2   <none>           <none>
+kube-system                         kube-proxy-rhs8x                                               1/1     Running   0          23m     10.x.x.13    node-1    <none>           <none>
+kueue-system                        kueue-controller-manager-7bbd68d487-x8v7z                      1/1     Running   0          2m57s   10.x.x.27    node-2   <none>           <none>

@@ -429,8 +429,10 @@ class TheRehearsalRuns(unittest.TestCase):
 class TheNodeChecks(unittest.TestCase):
     """check_nodes on recorded node lists alone, so these run without a rehearsal fixture."""
 
-    def problems(self, nodes, cards=2, expect="gpu"):
+    def problems(self, nodes, cards=2, expect="gpu", capacity=None):
         s = {"nodesStart": nodes, "nodesEnd": copy.deepcopy(nodes)}
+        if capacity is not None:
+            s["capacity"] = capacity
         waits = [{"engineNodes": [n["name"] for n in nodes]}]
         out = []
         cr.check_nodes(s, waits, expect, cards, out)
@@ -458,6 +460,28 @@ class TheNodeChecks(unittest.TestCase):
     def test_a_card_from_another_group(self):
         p = self.problems([self.node("a"), self.node("b", group="gpu_single")])
         self.assertTrue(any("not SPOT in gpu" in q for q in p), p)
+
+    # The amendment before attempt 3 buys On-Demand, and the summary says so; two On-Demand cards are then the run.
+    # Mutation that turns this red: keep SPOT as the only capacity the two-card check accepts.
+    def test_two_on_demand_cards_when_the_summary_says_on_demand(self):
+        nodes = [self.node("a", capacity="ON_DEMAND"), self.node("b", capacity="ON_DEMAND")]
+        self.assertEqual(self.problems(nodes, capacity="ON_DEMAND"), [])
+
+    # Mutation that turns this red: compare the cards' capacity with SPOT whatever the summary says.
+    def test_a_spot_card_in_an_on_demand_run(self):
+        p = self.problems([self.node("a", capacity="ON_DEMAND"), self.node("b")], capacity="ON_DEMAND")
+        self.assertTrue(any("not ON_DEMAND in gpu" in q for q in p), p)
+
+    # One On-Demand card comes from the `gpu` group too, since gpu_single is Spot only.
+    # Mutation that turns this red: check the group and capacity for two cards only.
+    def test_one_on_demand_card_from_the_spot_group(self):
+        p = self.problems([self.node("a", group="gpu_single")], cards=1, capacity="ON_DEMAND")
+        self.assertTrue(any("not ON_DEMAND in gpu" in q for q in p), p)
+
+    # Mutation that turns this red: accept any capacity the summary names.
+    def test_a_capacity_that_is_not_one(self):
+        p = self.problems([self.node("a"), self.node("b")], capacity="RESERVED")
+        self.assertTrue(any("is not one of" in q for q in p), p)
 
     def test_a_rehearsal_on_kind_needs_no_eks_labels(self):
         kind = [{"name": n, "providerID": f"kind://docker/relgpu/{n}", "instanceType": "g5.xlarge"} for n in "ab"]

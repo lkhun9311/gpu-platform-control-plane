@@ -1,0 +1,99 @@
+name: Model release
+
+# The model release pipeline on CPU stubs: a canary beside the stable InferenceDeployment, a RoundRobin split
+# through the gateway, a gate on the gateway's own records, then promote or roll back.
+# A promotion is uploaded as a patch to config/model-release/serving/stable.yaml; nothing is pushed.
+# What it does not claim is docs/superpowers/specs/2026-12-11-model-release-pipeline-design.md.
+
+on:
+  pull_request:
+    paths:
+      - hack/model-release/**
+      - config/model-release/**
+      - hack/test/check-model-release-cluster.sh
+      - .github/workflows/model-release.yml
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: rehearse (promote r2, then roll back r3) or release (one candidate against the committed stable)
+        required: true
+        default: rehearse
+        type: choice
+        options:
+          - rehearse
+          - release
+      candidate:
+        description: model reference file for mode release
+        required: false
+        default: config/model-release/models/stub-chat/r2.json
+
+permissions: {}
+
+concurrency:
+  group: model-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+
+jobs:
+  # The gate's table, the references' digests and cluster ownership, with no cluster.
+  unit:
+    if: github.event_name == 'pull_request'
+    name: Gate, references and cluster ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Gate and pipeline tests
+        run: python3 -I -B -m unittest discover -s hack/model-release -t hack/model-release -p 'test_*.py' -v
+      - name: Every committed reference matches its files
+        run: python3 -I hack/model-release/release.py verify-ref config/model-release/models/*/*.json
+      - name: Cluster ownership with a kind stand-in
+        run: bash hack/test/check-model-release-cluster.sh
+
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    name: Release on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install kind
+        run: |
+          curl -fsSLo ./kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          chmod +x ./kind
+          sudo mv ./kind /usr/local/bin/kind
+      - name: Run the release
+        env:
+          MODE: ${{ inputs.mode }}
+          CANDIDATE: ${{ inputs.candidate }}
+          OUT: ${{ runner.temp }}/model-release
+        run: |
+          set +e
+          hack/model-release/rehearse-kind.sh
+          status=$?
+          jq . "$OUT/summary.json" >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: model-release-${{ inputs.mode }}
+          path: |
+            ${{ runner.temp }}/model-release
+            !${{ runner.temp }}/model-release/kubeconfig.*

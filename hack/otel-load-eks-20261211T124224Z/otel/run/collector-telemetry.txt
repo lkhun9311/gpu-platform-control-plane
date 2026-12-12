@@ -1,0 +1,123 @@
+# HELP otelcol_exporter_queue_batch_send_size Number of units in the batch [Development]
+# TYPE otelcol_exporter_queue_batch_send_size histogram
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="10"} 1
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="25"} 3
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="50"} 3
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="75"} 4
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="100"} 4
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="250"} 5
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="500"} 5
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="750"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="1000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="2000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="3000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="4000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="5000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="6000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="7000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="8000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="9000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="10000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="20000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="30000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="50000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="100000"} 10
+otelcol_exporter_queue_batch_send_size_bucket{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version="",le="+Inf"} 10
+otelcol_exporter_queue_batch_send_size_sum{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 2818
+otelcol_exporter_queue_batch_send_size_count{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 10
+# HELP otelcol_exporter_queue_capacity Fixed capacity of the retry queue (in batches). [Alpha]
+# TYPE otelcol_exporter_queue_capacity gauge
+otelcol_exporter_queue_capacity{data_type="traces",exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 1000
+# HELP otelcol_exporter_queue_size Current size of the retry queue (in batches). [Alpha]
+# TYPE otelcol_exporter_queue_size gauge
+otelcol_exporter_queue_size{data_type="traces",exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 0
+# HELP otelcol_exporter_send_failed_metric_points_total Number of metric points in failed attempts to send to destination. [Alpha]
+# TYPE otelcol_exporter_send_failed_metric_points_total counter
+otelcol_exporter_send_failed_metric_points_total{exporter="debug",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 0
+otelcol_exporter_send_failed_metric_points_total{exporter="file/usage",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 0
+# HELP otelcol_exporter_send_failed_spans_total Number of spans in failed attempts to send to destination. [Alpha]
+# TYPE otelcol_exporter_send_failed_spans_total counter
+otelcol_exporter_send_failed_spans_total{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 0
+# HELP otelcol_exporter_sent_metric_points_total Number of metric points successfully sent to destination. [Alpha]
+# TYPE otelcol_exporter_sent_metric_points_total counter
+otelcol_exporter_sent_metric_points_total{exporter="debug",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 42
+otelcol_exporter_sent_metric_points_total{exporter="file/usage",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 42
+# HELP otelcol_exporter_sent_spans_total Number of spans successfully sent to destination. [Alpha]
+# TYPE otelcol_exporter_sent_spans_total counter
+otelcol_exporter_sent_spans_total{exporter="otlp",otel_scope_name="go.opentelemetry.io/collector/exporter/exporterhelper",otel_scope_schema_url="",otel_scope_version=""} 2818
+# HELP otelcol_process_cpu_seconds_total Total CPU user and system time in seconds [Alpha]
+# TYPE otelcol_process_cpu_seconds_total counter
+otelcol_process_cpu_seconds_total{otel_scope_name="go.opentelemetry.io/collector/service",otel_scope_schema_url="",otel_scope_version=""} 0.25
+# HELP otelcol_process_memory_rss_bytes Total physical memory (resident set size) [Alpha]
+# TYPE otelcol_process_memory_rss_bytes gauge
+otelcol_process_memory_rss_bytes{otel_scope_name="go.opentelemetry.io/collector/service",otel_scope_schema_url="",otel_scope_version=""} 8.8809472e+07
+# HELP otelcol_process_runtime_heap_alloc_bytes Bytes of allocated heap objects (see 'go doc runtime.MemStats.HeapAlloc') [Alpha]
+# TYPE otelcol_process_runtime_heap_alloc_bytes gauge
+otelcol_process_runtime_heap_alloc_bytes{otel_scope_name="go.opentelemetry.io/collector/service",otel_scope_schema_url="",otel_scope_version=""} 1.3195056e+07
+# HELP otelcol_process_runtime_total_alloc_bytes_total Cumulative bytes allocated for heap objects (see 'go doc runtime.MemStats.TotalAlloc') [Alpha]
+# TYPE otelcol_process_runtime_total_alloc_bytes_total counter
+otelcol_process_runtime_total_alloc_bytes_total{otel_scope_name="go.opentelemetry.io/collector/service",otel_scope_schema_url="",otel_scope_version=""} 1.8372656e+07
+# HELP otelcol_process_runtime_total_sys_memory_bytes Total bytes of memory obtained from the OS (see 'go doc runtime.MemStats.Sys') [Alpha]
+# TYPE otelcol_process_runtime_total_sys_memory_bytes gauge
+otelcol_process_runtime_total_sys_memory_bytes{otel_scope_name="go.opentelemetry.io/collector/service",otel_scope_schema_url="",otel_scope_version=""} 2.2632712e+07
+# HELP otelcol_process_uptime_seconds_total Uptime of the process [Alpha]
+# TYPE otelcol_process_uptime_seconds_total counter
+otelcol_process_uptime_seconds_total{otel_scope_name="go.opentelemetry.io/collector/service",otel_scope_schema_url="",otel_scope_version=""} 104.032020093
+# HELP otelcol_processor_batch_batch_send_size Number of units in the batch [Development]
+# TYPE otelcol_processor_batch_batch_send_size histogram
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="10"} 8
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="25"} 10
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="50"} 10
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="75"} 11
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="100"} 11
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="250"} 12
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="500"} 12
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="750"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="1000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="2000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="3000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="4000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="5000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="6000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="7000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="8000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="9000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="10000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="20000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="30000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="50000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="100000"} 17
+otelcol_processor_batch_batch_send_size_bucket{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch",le="+Inf"} 17
+otelcol_processor_batch_batch_send_size_sum{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch"} 2860
+otelcol_processor_batch_batch_send_size_count{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch"} 17
+# HELP otelcol_processor_batch_metadata_cardinality Number of distinct metadata value combinations being processed [Development]
+# TYPE otelcol_processor_batch_metadata_cardinality gauge
+otelcol_processor_batch_metadata_cardinality{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch"} 2
+# HELP otelcol_processor_batch_timeout_trigger_send_total Number of times the batch was sent due to a timeout trigger [Development]
+# TYPE otelcol_processor_batch_timeout_trigger_send_total counter
+otelcol_processor_batch_timeout_trigger_send_total{otel_scope_name="go.opentelemetry.io/collector/processor/batchprocessor",otel_scope_schema_url="",otel_scope_version="",processor="batch"} 17
+# HELP otelcol_receiver_accepted_metric_points_total Number of metric points successfully pushed into the pipeline. [Alpha]
+# TYPE otelcol_receiver_accepted_metric_points_total counter
+otelcol_receiver_accepted_metric_points_total{otel_scope_name="go.opentelemetry.io/collector/receiver/receiverhelper",otel_scope_schema_url="",otel_scope_version="",receiver="otlp",transport="grpc"} 42
+# HELP otelcol_receiver_accepted_spans_total Number of spans successfully pushed into the pipeline. [Alpha]
+# TYPE otelcol_receiver_accepted_spans_total counter
+otelcol_receiver_accepted_spans_total{otel_scope_name="go.opentelemetry.io/collector/receiver/receiverhelper",otel_scope_schema_url="",otel_scope_version="",receiver="otlp",transport="grpc"} 2818
+# HELP otelcol_receiver_failed_metric_points_total The number of metric points that failed to be processed by the receiver due to internal errors. [Alpha]
+# TYPE otelcol_receiver_failed_metric_points_total counter
+otelcol_receiver_failed_metric_points_total{otel_scope_name="go.opentelemetry.io/collector/receiver/receiverhelper",otel_scope_schema_url="",otel_scope_version="",receiver="otlp",transport="grpc"} 0
+# HELP otelcol_receiver_failed_spans_total The number of spans that failed to be processed by the receiver due to internal errors. [Alpha]
+# TYPE otelcol_receiver_failed_spans_total counter
+otelcol_receiver_failed_spans_total{otel_scope_name="go.opentelemetry.io/collector/receiver/receiverhelper",otel_scope_schema_url="",otel_scope_version="",receiver="otlp",transport="grpc"} 0
+# HELP otelcol_receiver_refused_metric_points_total Number of metric points that could not be pushed into the pipeline. [Alpha]
+# TYPE otelcol_receiver_refused_metric_points_total counter
+otelcol_receiver_refused_metric_points_total{otel_scope_name="go.opentelemetry.io/collector/receiver/receiverhelper",otel_scope_schema_url="",otel_scope_version="",receiver="otlp",transport="grpc"} 0
+# HELP otelcol_receiver_refused_spans_total Number of spans that could not be pushed into the pipeline. [Alpha]
+# TYPE otelcol_receiver_refused_spans_total counter
+otelcol_receiver_refused_spans_total{otel_scope_name="go.opentelemetry.io/collector/receiver/receiverhelper",otel_scope_schema_url="",otel_scope_version="",receiver="otlp",transport="grpc"} 0
+# HELP promhttp_metric_handler_errors_total Total number of internal errors encountered by the promhttp metric handler.
+# TYPE promhttp_metric_handler_errors_total counter
+promhttp_metric_handler_errors_total{cause="encoding"} 0
+promhttp_metric_handler_errors_total{cause="gathering"} 0
+# HELP target_info Target metadata
+# TYPE target_info gauge
+target_info{service_instance_id="7462be1f-beb3-4884-9edd-2698aefbd9a4",service_name="otelcol",service_version="0.140.1"} 1

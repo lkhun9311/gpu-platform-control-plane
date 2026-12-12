@@ -47,7 +47,7 @@ public class TenantService {
     }
 
     public Tenant require(String id) {
-        return find(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "no tenant " + id));
+        return find(id).orElseThrow(() -> new TenantNotFoundException("no tenant " + id));
     }
 
     public List<Tenant> list() {

@@ -1,0 +1,17 @@
+billing:
+  users:
+    - {name: root, password: "{noop}root-pw", role: ADMIN}
+    - {name: alice, password: "{noop}alice-pw", role: TENANT_ADMIN, tenant: team-a}
+    - {name: bob, password: "{noop}bob-pw", role: VIEWER, tenant: team-b}
+  control-api:
+    # Unused: the tests replace the channel with an in-process one (FakeControlApi).
+    target: dns:///unused.invalid:9090
+    user: billing
+    password: billing-pw
+    # Short, so the stalled-stream test ends in seconds; long enough for every other test's in-process stream.
+    stream-deadline: 3s
+    call-deadline: 3s
+  rating:
+    chunk-size: 100
+    # The test windows are in the past, so nothing waits to settle.
+    settle-after: 0s

@@ -29,6 +29,8 @@ docs/superpowers/*
 !/infra/**/README.md
 # The control API's README holds its measured results and how they were measured.
 !/services/control-api/README.md
+# Billing's README states its test count, which CI's count guard reads from a clean checkout.
+!/services/billing/README.md
 !/hack/m6-kind-e2e.md
 !/hack/m1-m4-kind-e2e.md
 !/hack/ledger-first-projection.md
@@ -38,11 +40,18 @@ docs/superpowers/*
 !/hack/chaos-fr002-serving-pod-killed.md
 # A paid session's record is evidence a reader must be able to check, so it is published with its files.
 !/hack/holdcap-conformance/runs/*/README.md
+!/hack/tenant-boundary/*/runs/*/README.md
+# The OTel load check's EKS sessions say what was redacted and what was left out beside their files.
+!/hack/otel-load-eks-*/README.md
+# A probe's registration is written before its run and is what the run is judged against.
+!/hack/mig-probe/README.md
 # How to run the end-to-end check, on kind or an existing cluster; the results page links it.
 !/hack/e2e-kind/README.md
 !/hack/eks-serve/runs/*/README.md
 !/hack/eks-serve/holdcap-study/runs/*/README.md
 !/hack/prefix-route/*/README.md
+# The rollback harness's CPU runs say which harness ran, on which image, and what a CPU stub cannot show.
+!/hack/eks-serve/rollback-case/runs/*/README.md
 # The GPU release gate's registration, committed before its paid run so the run cannot move what it claims.
 !/hack/eks-serve/release-study/README.md
 # The kind rehearsal of the restart runner says what it substituted and what it does not show beside its evidence.
@@ -55,6 +64,8 @@ docs/superpowers/*
 !/hack/gateway-shared-ratelimit/*/README.md
 # The DCGM diagnostic's records, free and paid, say what was read and what only a card can show.
 !/hack/dcgm-diag/*/README.md
+# The model release pipeline's kind rehearsals say which commit ran, what failed, and what the figures come from.
+!/hack/model-release/runs/*/README.md
 !/hack/chaos-fr002b-backend-fallback.md
 !/hack/argocd-kind.md
 !/hack/serving-release.md
@@ -116,6 +127,8 @@ terraform.rc
 .idea/
 *.iml
 out/
+# The OTel load client's raw responses are what its verdict is scored from, so the EKS archives keep them.
+!/hack/otel-load-eks-*/otel/run/client-raw/out/
 
 # VSCode
 .vscode/

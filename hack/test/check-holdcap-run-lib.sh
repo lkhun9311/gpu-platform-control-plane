@@ -152,6 +152,23 @@ if [[ "$(holdcap_repeats holdcap-product-repeat-2026-12-06)" == 3 &&
 else
   bad "repetition layout: $(holdcap_repeats holdcap-product-repeat-2026-12-06) $(repetition_dir /o 2 3) $(collector_name 851-Off 2 3)"
 fi
+# The hold-cap runs get what the runner hard-coded before the GPU-hours-saved study, and that study its registered arms.
+if [[ "$(holdcap_arms holdcap-product-split-2026-12-07-r4)" == "Off HoldCap" &&
+  "$(holdcap_cell_budget holdcap-product-repeat-2026-12-06)" == 1500 &&
+  "$(holdcap_scorer holdcap-product-split-2026-12-07-r4)" == score.py &&
+  -z "$(holdcap_max_spot holdcap-product-split-2026-12-07-r4)$(holdcap_max_ttl holdcap-product-split-2026-12-07-r4)" &&
+  "$(arm_mode Off) $(arm_mode HoldCap) $(arm_trace Off 2) $(arm_trace HoldCap 3)" == "Off HoldCap trace-off-2.jsonl trace-off-3.jsonl" &&
+  "$(holdcap_repeats gpu-hours-saved-2026-12-12)" == 1 &&
+  "$(holdcap_arms gpu-hours-saved-2026-12-12)" == "Shared DedicatedPremium DedicatedContender" &&
+  "$(arm_mode Shared) $(arm_mode DedicatedPremium) $(arm_mode DedicatedContender)" == "HoldCap Off Off" &&
+  "$(arm_trace DedicatedPremium 1) $(arm_trace DedicatedContender 2) $(arm_trace Shared 3)" == "trace-premium-1.jsonl trace-contender-2.jsonl trace-off-3.jsonl" &&
+  "$(holdcap_cell_budget gpu-hours-saved-2026-12-12) $(holdcap_scorer gpu-hours-saved-2026-12-12)" == "1200 score_saved.py" &&
+  "$(holdcap_max_spot gpu-hours-saved-2026-12-12) $(holdcap_max_ttl gpu-hours-saved-2026-12-12)" == "0.68 320" ]] &&
+  ! arm_mode Dedicated >/dev/null 2>&1 && [[ -z "$(holdcap_arms no-such-study)" ]]; then
+  ok "the hold-cap runs keep their arms and budget, and the saved study gets its registered ones"
+else
+  bad "study parameters: $(holdcap_arms gpu-hours-saved-2026-12-12) / $(holdcap_cell_budget gpu-hours-saved-2026-12-12) / $(arm_mode DedicatedPremium)"
+fi
 if ! holdcap_repeats no-such-study >/dev/null 2>&1; then
   ok "a study the runner does not know has no repetition count"
 else
@@ -258,7 +275,7 @@ else
 fi
 # The runner's stop must quote that wait; a grep, because the cell loop is not a function the check can call.
 run_sh="$(cat hack/eks-serve/holdcap-study/run.sh)"
-if [[ "$run_sh" == *'no fresh engine in mode $arm within its wait budget of ${ENGINE_WAIT}s'* && "$run_sh" != *'within ${WAIT_ENGINE}s'* ]]; then
+if [[ "$run_sh" == *'no fresh engine in mode $mode within its wait budget of ${ENGINE_WAIT}s'* && "$run_sh" != *'within ${WAIT_ENGINE}s'* ]]; then
   ok "the cell's stop quotes the wait budget set_arm applied"
 else
   bad "the cell's stop does not quote ENGINE_WAIT, or still quotes WAIT_ENGINE as the wait"

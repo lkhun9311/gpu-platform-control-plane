@@ -215,13 +215,22 @@ restart_clean_tree_refusal() {
 #
 # The scale-down at the end and the fencing in the middle are AWS calls, so a credential that dies first leaves nodes
 # billing with nothing able to stop them but the deadlines.
+# This only measures; restart_credential_pin is what makes the session's terraform and kill switch use what it measured.
 restart_credential_refusal() {
-  local need="$1" raw exp left
+  local need="$1" raw
   raw="$(aws configure export-credentials --format process 2>&1)" || {
     echo "the CLI could not export the active credential: ${raw:0:200}"
     return 1
   }
-  exp="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("Expiration", ""))' "$raw" 2>&1)" || {
+  restart_credential_expiry_refusal "$need" <<<"$raw"
+}
+
+# restart_credential_expiry_refusal MINUTES: the credential JSON on stdin, as export-credentials prints it, outlives
+# MINUTES.
+# The JSON comes on stdin, never as an argument, because an argument is readable by every user in the process list.
+restart_credential_expiry_refusal() {
+  local need="$1" exp left
+  exp="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("Expiration", ""))' 2>/dev/null)" || {
     echo "the exported credential is not JSON"
     return 1
   }
@@ -242,6 +251,57 @@ print(int((e - datetime.datetime.now(datetime.timezone.utc)).total_seconds() // 
     return 1
   fi
   echo "the credential expires in $left minutes, at least the $need the session needs"
+}
+
+# restart_credential_pin MINUTES: measures the active credential as restart_credential_refusal does, and then exports
+# that same credential into this shell, so terraform, aws, kubectl's exec plugin and the kill switch all inherit it.
+# It sets RESTART_CREDENTIAL_WHY to what it found and returns non-zero without exporting anything when it refuses.
+#
+# It must run in the session's own shell, not in $(...), or the export would end with the subshell.
+# On 2026-12-10 the check passed on a 12-hour role credential the CLI held in its cache, and both terraform destroys
+# then failed at once: given an sso_session profile, terraform's SDK refreshes the SSO token itself and never reads the
+# CLI's role cache, so the gate had measured a credential terraform does not use, and the kill switch, running the same
+# terraform, would have failed the same way.
+# Exporting is the fix rather than measuring what terraform would resolve, because no command reports that: each SDK
+# resolves a profile by its own rules, and only a static credential in the environment is one they all use as it is.
+# AWS_PROFILE goes, because an SDK given a profile by name may prefer it to the environment's keys; with no profile
+# left, the exported credential is the only one any tool can find.
+# What is exported comes from the same read the expiry was measured on, so a credential re-issued in between cannot be
+# the one exported.
+# The process format is read rather than the env format, because it is the one the expiry is measured on, and its
+# fields are parsed rather than evaluated as shell.
+# The cost is that nothing refreshes the credential during the session, which is why its expiry must cover the
+# watchdog's destroy too.
+restart_credential_pin() {
+  local need="$1" raw fields
+  local -a f
+  RESTART_CREDENTIAL_WHY=""
+  raw="$(aws configure export-credentials --format process 2>&1)" || {
+    RESTART_CREDENTIAL_WHY="the CLI could not export the active credential: ${raw:0:200}"
+    return 1
+  }
+  RESTART_CREDENTIAL_WHY="$(restart_credential_expiry_refusal "$need" <<<"$raw")" || return 1
+  fields="$(python3 -c '
+import json, sys
+c = json.load(sys.stdin)
+for k in ("AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"):
+    v = str(c.get(k) or "")
+    if "\n" in v:
+        sys.exit(1)
+    print(v)' <<<"$raw" 2>/dev/null)" || {
+    RESTART_CREDENTIAL_WHY="the exported credential's fields could not be read"
+    return 1
+  }
+  mapfile -t f <<<"$fields"
+  # A role credential always carries a session token; one without is not the kind this check was written for.
+  if [[ ${#f[@]} -ne 4 || -z "${f[0]}" || -z "${f[1]}" || -z "${f[2]}" ]]; then
+    RESTART_CREDENTIAL_WHY="the exported credential lacks a key ID, secret or session token, so it cannot be pinned"
+    return 1
+  fi
+  export AWS_ACCESS_KEY_ID="${f[0]}" AWS_SECRET_ACCESS_KEY="${f[1]}" AWS_SESSION_TOKEN="${f[2]}" \
+    AWS_CREDENTIAL_EXPIRATION="${f[3]}"
+  unset AWS_PROFILE AWS_DEFAULT_PROFILE
+  RESTART_CREDENTIAL_WHY="$RESTART_CREDENTIAL_WHY; that credential is now the session's, in its environment and no profile"
 }
 
 # restart_render_volume FS_ID NS: the static PersistentVolume naming the file system and the claim bound to it.

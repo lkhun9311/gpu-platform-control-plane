@@ -1,0 +1,117 @@
+16:55:34Z  [session] API endpoint will admit this machine's address only (/32)
+16:55:34Z  [session] STUDY=gpucase: 2 x g5.xlarge on Spot
+16:55:35Z  [session] the credential expires in 499 minutes, at least the 385 the session needs
+16:55:35Z  [session] cluster gpu-platform does not exist
+16:55:36Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+16:55:45Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261209T165534Z-20261209T165542Z, reaped from 2026-12-09T23:35:42Z if nothing tears down first
+16:55:45Z  [session] TTL kill switch armed: PID 473099, fires in 345m, log ~/workspace/temp/wt-2x2/ex/eks-session-20261209T165534Z/ttl-kill-switch.log
+16:55:45Z  [session] terraform init (cluster)
+16:56:12Z  [session] terraform apply (cluster) -- this is where the billing starts
+17:08:25Z  [session] cluster up in 733s
+17:08:30Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+17:09:46Z  [session] runbook: apply
+2026-12-09T17:09:46.305Z  context: gpu-platform
+2026-12-09T17:09:46.784Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-09T17:10:43.685Z  root resolved revision: 6166607aff4efe2199f04b5fccc0bc59862a1dfe (targetRevision is the mutable branch main)
+2026-12-09T17:10:43.687Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-09T17:11:46.964Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+17:11:46Z  [session] runbook: seed-key
+2026-12-09T17:11:46.990Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+17:11:47Z  [session] runbook: verify
+2026-12-09T17:11:47.758Z  context: gpu-platform
+2026-12-09T17:11:48.140Z  probing gateway-665b898f78-9xxm6 through a port-forward (the image is distroless, so exec cannot help)
+2026-12-09T17:11:48.671Z     forwarding 127.0.0.1:43127 -> 8080 and 127.0.0.1:33311 -> 8081
+2026-12-09T17:11:49.145Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+   ok   P1: g5.xlarge Spot at most $0.6379 an hour over every zone, ceiling $0.80 (ap-northeast-2a $0.6083, ap-northeast-2c $0.6379, ap-northeast-2d $0.6223)
+   ok   P2: the Spot G and VT quota is 64.0 vCPU, 0 in use (none), 8 more fit
+   ok   P4: the collector requests 250m: node-c.ap-northeast-2.compute.internal 910m unrequested
+17:11:51Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu goes to desiredSize=0 at 2026-12-09T21:56:53Z (in 285m), schedule gpu-ttl-gpu-platform-gpu-20261209171153
+   ok   GPU deadline armed for 285 min: gpu-ttl-gpu-platform-gpu-20261209171153
+17:11:55Z  [session] scaling gpu to 2 -- the nodes start billing here
+{
+    "update": {
+        "id": "7c5f2e78-956a-32f8-837d-c8a7ba7d528b",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "2"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "2"
+            }
+        ],
+        "createdAt": "2026-12-10T02:11:55.589000+09:00",
+        "errors": []
+    }
+}
+   ok   P3: node-a.ap-northeast-2.compute.internal i-redacted1;node-b.ap-northeast-2.compute.internal i-redacted2
+17:13:15Z  [session] study: gpucase, until 21:56:55Z less a 10 min margin
+2026-12-09T17:13:15Z  routing2x2: eight cells of the routing 2x2
+2026-12-09T19:16:37Z  routing2x2: the eight cells ran
+gpu case: routing2x2: verdict: H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs; 
+verdict: H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs
+H1 tail identity shared-942 at 512: different requests set PendingPrefill's and PrefixAffinity's full p99 (predicted different)
+H2 full p99, primary, shared-942 at 512: NOT SUPPORTED, PendingPrefill within the 240.1 ms spread of repeated runs  2470.3 against 2610.1 ms
+H2 full p99, secondary, shared-942 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  1865.7 against 1972.2 ms
+H2 full p99, secondary, shared-945 at 512: PendingPrefill within the 240.1 ms spread of repeated runs  2368.1 against 2349.2 ms
+H2 full p99, secondary, shared-945 at 2048: PendingPrefill within the 240.1 ms spread of repeated runs  1855.4 against 1995.2 ms
+H3 hit ratio shared-942 at 512: HELD  PendingPrefill 0.7926 against PrefixAffinity 0.8191 (at most 0.05 lower)
+H3 hit ratio shared-942 at 2048: HELD  PendingPrefill 0.7822 against PrefixAffinity 0.8191 (at most 0.05 lower)
+H3 hit ratio shared-945 at 512: HELD  PendingPrefill 0.7872 against PrefixAffinity 0.8215 (at most 0.05 lower)
+H3 hit ratio shared-945 at 2048: HELD  PendingPrefill 0.7924 against PrefixAffinity 0.8215 (at most 0.05 lower)
+H4 budget shared-942 PrefixAffinity: the full p99 at 2048 against 512 is lower  1972.2 against 2610.1 ms
+H4 budget shared-942 PendingPrefill: the full p99 at 2048 against 512 is lower  1865.7 against 2470.3 ms
+H4 budget shared-945 PrefixAffinity: the full p99 at 2048 against 512 is lower  1995.2 against 2349.2 ms
+H4 budget shared-945 PendingPrefill: the full p99 at 2048 against 512 is lower  1855.4 against 2368.1 ms
+H5 interaction shared-942 (reported, not judged): PrefixAffinity less PendingPrefill full p99 +139.9 ms at 512, +106.6 ms at 2048, difference +33.3 ms
+H5 interaction shared-945 (reported, not judged): PrefixAffinity less PendingPrefill full p99 -18.8 ms at 512, +139.8 ms at 2048, difference -158.6 ms
+capacity bar: 393232 tokens within 5%
+cell | block | policy | budget | n | H | p50 ms | p99 ms | p99 without compulsory misses ms | goodput req/s | pending header rows | routing reasons
+cell | shared-942 | PendingPrefill | 512 | 482 | 0.7926 | 80.8 | 2470.3 | 1280.2 | 0.793 | 482 of 482 | prefix_escape 11, prefix_match 394, prefix_none 77
+cell | shared-942 | PendingPrefill | 2048 | 482 | 0.7822 | 79.9 | 1865.7 | 1059.1 | 0.804 | 482 of 482 | prefix_escape 15, prefix_match 390, prefix_none 77
+cell | shared-942 | PrefixAffinity | 512 | 482 | 0.8191 | 82.3 | 2610.1 | 914.4 | 0.793 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-942 | PrefixAffinity | 2048 | 482 | 0.8191 | 81.1 | 1972.2 | 977.0 | 0.801 | 0 of 482 | prefix_match 405, prefix_none 77
+cell | shared-945 | PendingPrefill | 512 | 483 | 0.7872 | 81.6 | 2368.1 | 1313.6 | 0.795 | 483 of 483 | prefix_escape 16, prefix_match 391, prefix_none 76
+cell | shared-945 | PendingPrefill | 2048 | 483 | 0.7924 | 80.7 | 1855.4 | 1063.0 | 0.802 | 483 of 483 | prefix_escape 10, prefix_match 397, prefix_none 76
+cell | shared-945 | PrefixAffinity | 512 | 483 | 0.8215 | 82.1 | 2349.2 | 1103.8 | 0.795 | 0 of 483 | prefix_match 407, prefix_none 76
+cell | shared-945 | PrefixAffinity | 2048 | 483 | 0.8215 | 81.1 | 1995.2 | 980.1 | 0.800 | 0 of 483 | prefix_match 407, prefix_none 76
+block | budget | p99 PendingPrefill less PrefixAffinity ms | tails | H less | p50 less ms | p99 without compulsory misses less ms | goodput less req/s
+block | shared-942 | 512 | -139.9 | different | -0.0265 | -1.5 | +365.8 | +0.000
+block | shared-942 | 2048 | -106.6 | different | -0.0369 | -1.2 | +82.2 | +0.003
+block | shared-945 | 512 | +18.8 | different | -0.0342 | -0.5 | +209.8 | +0.000
+block | shared-945 | 2048 | -139.8 | different | -0.0291 | -0.4 | +82.8 | +0.002
+tail | block | policy | budget | p99 rank of n | above p99, tied | index ttft-ms backend offset-s compulsory, slowest first
+tail | shared-942 | PendingPrefill | 512 | 478 of 482 | 4, 1 | 12 3393.5 prefix-route/qwen-b 8.15 yes; 6 3170.4 prefix-route/qwen-b 3.88 yes; 16 3053.7 prefix-route/qwen-b 11.14 yes; 7 2634.7 prefix-route/qwen-a 4.57 yes; 4 2470.3 prefix-route/qwen-a 3.41 yes
+tail | shared-942 | PendingPrefill | 2048 | 478 of 482 | 4, 1 | 6 2390.0 prefix-route/qwen-b 3.88 yes; 4 2052.4 prefix-route/qwen-a 3.41 yes; 12 1888.1 prefix-route/qwen-a 8.15 yes; 7 1870.5 prefix-route/qwen-a 4.57 yes; 13 1865.7 prefix-route/qwen-b 8.80 yes
+tail | shared-942 | PrefixAffinity | 512 | 478 of 482 | 4, 1 | 15 3553.1 prefix-route/qwen-b 10.69 yes; 6 3156.1 prefix-route/qwen-a 3.88 yes; 12 2885.2 prefix-route/qwen-a 8.15 yes; 13 2786.9 prefix-route/qwen-b 8.80 yes; 7 2610.1 prefix-route/qwen-b 4.57 yes
+tail | shared-942 | PrefixAffinity | 2048 | 478 of 482 | 4, 1 | 12 3565.1 prefix-route/qwen-b 8.15 yes; 11 2659.7 prefix-route/qwen-b 8.11 yes; 16 2476.0 prefix-route/qwen-a 11.14 yes; 6 2398.4 prefix-route/qwen-a 3.88 yes; 22 1972.2 prefix-route/qwen-b 17.83 yes
+tail | shared-945 | PendingPrefill | 512 | 479 of 483 | 4, 1 | 14 3227.2 prefix-route/qwen-b 13.29 yes; 15 2628.2 prefix-route/qwen-a 13.52 yes; 24 2576.5 prefix-route/qwen-a 25.66 yes; 22 2390.3 prefix-route/qwen-b 24.69 yes; 8 2368.1 prefix-route/qwen-a 9.35 yes
+tail | shared-945 | PendingPrefill | 2048 | 479 of 483 | 4, 1 | 15 2864.0 prefix-route/qwen-b 13.52 yes; 14 2127.8 prefix-route/qwen-b 13.29 yes; 22 2083.2 prefix-route/qwen-b 24.69 yes; 24 1978.2 prefix-route/qwen-a 25.66 yes; 38 1855.4 prefix-route/qwen-b 42.18 yes
+tail | shared-945 | PrefixAffinity | 512 | 479 of 483 | 4, 1 | 15 3104.3 prefix-route/qwen-a 13.52 yes; 14 2701.6 prefix-route/qwen-b 13.29 yes; 24 2644.3 prefix-route/qwen-a 25.66 yes; 77 2361.0 prefix-route/qwen-b 100.20 yes; 25 2349.2 prefix-route/qwen-a 25.96 no
+tail | shared-945 | PrefixAffinity | 2048 | 479 of 483 | 4, 1 | 77 2087.1 prefix-route/qwen-b 100.20 yes; 15 2077.2 prefix-route/qwen-a 13.52 yes; 14 2069.5 prefix-route/qwen-b 13.29 yes; 24 2006.1 prefix-route/qwen-a 25.66 yes; 22 1995.2 prefix-route/qwen-a 24.69 yes
+   ok   gpu case: gpu case: routing2x2: verdict: H2 primary (shared-942 at 512): PendingPrefill within the 240.1 ms spread of repeated runs; H3 held in 4 of 4 pairs; 
+19:16:38Z  [session] scaling gpu to 0
+   ok   S6 (GPU half): gpu scaled to 0 and i-redacted2 i-redacted1 terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu-20261209171153
+19:24:23Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+19:36:08Z  [session] session lease removed
+19:36:08Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+19:36:08Z  [session] evidence in ~/workspace/temp/wt-2x2/ex/eks-session-20261209T165534Z

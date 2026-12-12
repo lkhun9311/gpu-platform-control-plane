@@ -1,0 +1,108 @@
+{
+  "started": "2026-12-11T04:38:08Z",
+  "git_head": "f687769b91ab47f1f573e6396e9effd5caa9427a",
+  "dirty_paths": 0,
+  "platform": "eks",
+  "cluster": "gpu-platform",
+  "cni": "aws-vpc-cni",
+  "probe_digest": "sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e",
+  "kueue": "v0.18.3",
+  "kueue_config_deviation": "none",
+  "kueue_config_sha256": "65632147cf8e9f9c7dbfc3ba4f7894a14d7bbbf09d9d8074b21d54a1e4091a27",
+  "runner_sha256": "6abc74c60e59616cd012bf53f9a6195ce6374a4f7602842b0fa1a2509cab6e59",
+  "scorer_sha256": "8898dd9d55561c6b66d09f8890824eae00d646b2acb61f4a22579cd4eb58543e",
+  "kubectl": "Client Version: v1.36.2",
+  "images": {
+    "controller": "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller@sha256:7e86434f1b77818f1312915e4ea78b6e4a6b29f7b25baad4a8b73f83527d39df",
+    "gateway": "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway@sha256:faa1812429500a02164061e9eac69abe683602ecf4731565bb919da94bfd4e7a",
+    "stub_engine": "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness@sha256:8ac1b45ea2bdd1fa325446199238855637a224b3a37d0d142fbbbac8a65a9054"
+  },
+  "node_facts": {
+    "node-2": {
+      "zone": "ap-northeast-2a",
+      "instance_type": "t3.large",
+      "nodegroup": "cpu",
+      "kubelet": "v1.35.11-eks-ea69a9e",
+      "os_image": "Amazon Linux 2023.12.20261209"
+    },
+    "node-1": {
+      "zone": "ap-northeast-2a",
+      "instance_type": "t3.large",
+      "nodegroup": "cpu",
+      "kubelet": "v1.35.11-eks-ea69a9e",
+      "os_image": "Amazon Linux 2023.12.20261209"
+    }
+  },
+  "workers": [
+    "node-2",
+    "node-1"
+  ],
+  "cni_facts": {
+    "vpc_cni_image": "602401143452.dkr.ecr.ap-northeast-2.amazonaws.com/amazon-k8s-cni:v1.22.4-eksbuild.3",
+    "vpc_cni_addon_version": "v1.22.4-eksbuild.3",
+    "addon_status": "ACTIVE",
+    "addon_configuration": {
+      "enableNetworkPolicy": "true",
+      "env": {
+        "NETWORK_POLICY_ENFORCING_MODE": "strict"
+      }
+    },
+    "addon_cluster_name": "gpu-platform",
+    "cluster_name": "gpu-platform",
+    "cluster_endpoint": "https://<cluster-endpoint>.ap-northeast-2.eks.amazonaws.com",
+    "context_server": "https://<cluster-endpoint>.ap-northeast-2.eks.amazonaws.com",
+    "enforcing_mode": "strict",
+    "network_policy_agent_image": "602401143452.dkr.ecr.ap-northeast-2.amazonaws.com/amazon/aws-network-policy-agent:v1.4.0-eksbuild.1",
+    "network_policy_agent_args": [
+      "--enable-ipv6=false",
+      "--enable-network-policy=true",
+      "--enable-cloudwatch-logs=false",
+      "--enable-policy-event-logs=false",
+      "--log-file=/var/log/aws-routed-eni/network-policy-agent.log",
+      "--metrics-bind-addr=:8162",
+      "--health-probe-bind-addr=:8163",
+      "--conntrack-cache-cleanup-period=300",
+      "--conntrack-cache-table-size=524288",
+      "--log-level=debug"
+    ],
+    "aws_node_rollout": {
+      "desired": 2,
+      "updated": 2,
+      "ready": 2,
+      "generation_observed": true
+    }
+  },
+  "placement": {
+    "attacker": "node-1",
+    "peer": "node-2",
+    "gateway-probe": "node-1",
+    "private-b": "node-2",
+    "shared-b": "node-2",
+    "shared-a": "node-2"
+  },
+  "running_images": {
+    "controller": [
+      "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller@sha256:7e86434f1b77818f1312915e4ea78b6e4a6b29f7b25baad4a8b73f83527d39df"
+    ],
+    "gateway": [
+      "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway@sha256:faa1812429500a02164061e9eac69abe683602ecf4731565bb919da94bfd4e7a"
+    ],
+    "stub_engine": {
+      "shared-a": [
+        "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness@sha256:8ac1b45ea2bdd1fa325446199238855637a224b3a37d0d142fbbbac8a65a9054"
+      ],
+      "shared-b": [
+        "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness@sha256:8ac1b45ea2bdd1fa325446199238855637a224b3a37d0d142fbbbac8a65a9054"
+      ],
+      "private-b": [
+        "<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness@sha256:8ac1b45ea2bdd1fa325446199238855637a224b3a37d0d142fbbbac8a65a9054"
+      ]
+    }
+  },
+  "enrolled_namespaces": [
+    "kube-system",
+    "kueue-system",
+    "gpu-platform-control-plane-system",
+    "tb-strict-open"
+  ]
+}

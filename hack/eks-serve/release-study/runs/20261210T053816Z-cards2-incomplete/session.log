@@ -1,0 +1,134 @@
+05:38:16Z  [session] API endpoint will admit this machine's address only (/32)
+05:38:17Z  [session] the credential expires in 719 minutes, at least the 292 the session needs
+05:38:17Z  [session] terraform variables for every apply and destroy: -var=gpu_node_instance_type=g5.xlarge -var=gpu_max_nodes=2 -var=gpu_capacity_type=SPOT
+05:38:17Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+05:38:23Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261210T053816Z-20261210T053821Z, reaped from 2026-12-10T10:45:21Z if nothing tears down first
+05:38:24Z  [session] TTL kill switch armed: PID 3431350, fires in 252m, log <checkout>/ex/eks-session-20261210T053816Z/ttl-kill-switch.log
+05:38:24Z  [session] terraform init (cluster)
+05:38:46Z  [session] terraform apply (cluster) -- this is where the billing starts
+05:51:07Z  [session] cluster up in 741s
+05:51:12Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+05:52:26Z  [session] runbook: apply
+2026-12-10T05:52:26.685Z  context: gpu-platform
+2026-12-10T05:52:27.258Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-10T05:53:17.807Z  root resolved revision: 001e2d0f286d30ca7de809f3a82a258b83c599a9 (targetRevision is the mutable branch main)
+2026-12-10T05:53:17.808Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-10T05:54:21.746Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+05:54:21Z  [session] runbook: seed-key
+2026-12-10T05:54:21.101Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+05:54:21Z  [session] runbook: verify
+2026-12-10T05:54:21.850Z  context: gpu-platform
+2026-12-10T05:54:22.213Z  probing gateway-7c5d75857c-mvb2b through a port-forward (the image is distroless, so exec cannot help)
+2026-12-10T05:54:22.741Z     forwarding 127.0.0.1:33069 -> 8080 and 127.0.0.1:43353 -> 8081
+2026-12-10T05:54:23.193Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+05:54:23Z  [session] runbook: serve-sync
+2026-12-10T05:54:23.228Z  context: gpu-platform
+   ok   added a key for serve-a to gateway-api-keys (recorded in serve-key.txt)
+   ok   gpu-platform-serving synced at 001e2d0f286d30ca7de809f3a82a258b83c599a9
+   ok   runbook serve-sync
+05:54:33Z  [session] runbook: serve-rehearse
+2026-12-10T05:54:33.250Z  context: gpu-platform
+   ok   the engine Pod was created: qwen25-3b-holdcap-746c4f5556-bhst5
+2026-12-10T05:54:40.348Z     phase=Pending used=1 scheduling: 0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector. no new claims to deallocate, preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.
+   ok   Pending for node affinity, as a cluster with no GPU node must leave it
+   ok   charged against gpuquota-serve-a-quota (requests.nvidia.com/gpu used=1, and this is the namespace's one engine Pod)
+   ok   status reports Off while no engine is ready
+   ok   serve-a's key was accepted and no backend answered: 502 bad_gateway
+   ok   runbook serve-rehearse
+05:54:42Z  [session] release gate: prepare (hack/eks-serve/release-study/run.sh)
+2026-12-10T05:54:42.155Z  prepare on gpu-platform; tooling at 001e2d0f286d30ca7de809f3a82a258b83c599a9, 0 of its files modified
+2026-12-10T05:54:44.553Z  removing the GitOps engine qwen25-3b-holdcap, which holds serve-a's one GPU
+2026-12-10T05:54:45.296Z  raising serve-a's GPU quota to 2 for the surge
+2026-12-10T05:54:50.530Z  client Pod
+2026-12-10T05:55:01.796Z  prepared: gateway http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions, client Ready
+   ok   release gate prepare: finished, no verdict yet
+   ok   Spot price at most $1.00 an hour in every zone (ap-northeast-2a 0.606700;ap-northeast-2d 0.623400;ap-northeast-2c 0.640000;)
+05:55:04Z  [session] the bootstrap root's state was not read (its error is in terraform.log), so ttl_arm reads the TTL role from IAM
+TTL armed: gpu-platform/gpu goes to desiredSize=0 at 2026-12-10T09:40:05Z (in 225m), schedule gpu-ttl-gpu-platform-gpu-20261210055505
+   ok   GPU deadline armed for 225 min: gpu-ttl-gpu-platform-gpu-20261210055505
+05:55:07Z  [session] scaling gpu to 2 -- the card(s) start billing here
+{
+    "update": {
+        "id": "bb6fecd8-8328-3223-94bd-d50c79f23a39",
+        "status": "InProgress",
+        "type": "ConfigUpdate",
+        "params": [
+            {
+                "type": "MinSize",
+                "value": "0"
+            },
+            {
+                "type": "MaxSize",
+                "value": "2"
+            },
+            {
+                "type": "DesiredSize",
+                "value": "2"
+            }
+        ],
+        "createdAt": "2026-12-10T14:55:07.695000+09:00",
+        "errors": []
+    }
+}
+   ok   GPU node joined: node-a (i-redacted1)
+   ok   GPU node joined: node-b (i-redacted2)
+   ok   S1: a Ready plugin on each of node-a node-b , each advertising nvidia.com/gpu: 1, and no simulator runs
+05:57:11Z  [session] study: release, until 09:40:07Z less a 10 min margin
+05:57:11Z  [session] release gate: run (<checkout>/ex/eks-session-20261210T053816Z/release-study/tooling/hack/eks-serve/release-study/run.sh)
+2026-12-10T05:57:11.331Z  run: wait 900 s, smoke 150 s, v1 ceiling 3000 ms, rehearsal 0, corrupt_lkg 0
+2026-12-10T05:57:12.609Z  == v1
+2026-12-10T06:05:03.544Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1133.5,"causes":[]},{"status":200,"ttft_ms":1134.2,"causes":[]},{"status":200,"ttft_ms":1130.7,"causes":[]}]
+2026-12-10T06:05:04.646Z  v1 passed; every later release is held to 1701 ms
+2026-12-10T06:05:05.106Z    v1 served three probes in a row
+2026-12-10T06:05:05.468Z  == candidate healthy
+2026-12-10T06:13:20.909Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1129.7,"causes":[]},{"status":200,"ttft_ms":1133.4,"causes":[]},{"status":200,"ttft_ms":1131.3,"causes":[]}]
+2026-12-10T06:13:21.261Z    restoring last known good (qwen25-release)
+2026-12-10T06:17:34.470Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1132.7,"causes":[]},{"status":200,"ttft_ms":1133.4,"causes":[]},{"status":200,"ttft_ms":1131.2,"causes":[]}]
+2026-12-10T06:17:34.969Z    healthy/restore served three probes in a row
+2026-12-10T06:17:35.343Z  == candidate ttft-regression
+2026-12-10T06:30:22.704Z    ready pass, smoke exit 1: [{"status":200,"ttft_ms":2693.7,"causes":["ttft"]},{"status":200,"ttft_ms":2689.1,"causes":["ttft"]},{"status":200,"ttft_ms":2688.0,"causes":["ttft"]}]
+2026-12-10T06:30:23.686Z    restoring last known good (qwen25-release)
+2026-12-10T06:33:50.220Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1132.9,"causes":[]},{"status":200,"ttft_ms":1133.4,"causes":[]},{"status":200,"ttft_ms":1128.8,"causes":[]}]
+2026-12-10T06:33:50.691Z    ttft-regression/restore served three probes in a row
+2026-12-10T06:33:51.472Z  == candidate never-ready
+2026-12-10T06:49:04.986Z    ready fail, smoke exit 0: [{"status":200,"ttft_ms":1130.9,"causes":[]},{"status":200,"ttft_ms":1134.0,"causes":[]},{"status":200,"ttft_ms":1135.9,"causes":[]}]
+2026-12-10T06:49:05.355Z    restoring last known good (qwen25-release)
+2026-12-10T06:49:15.703Z    ready pass, smoke exit 0: [{"status":200,"ttft_ms":1134.0,"causes":[]},{"status":200,"ttft_ms":1132.1,"causes":[]},{"status":200,"ttft_ms":1136.1,"causes":[]}]
+2026-12-10T06:49:16.204Z    never-ready/restore served three probes in a row
+2026-12-10T06:49:19.517Z  == score
+verdict: incomplete (--expect gpu --cards 2)
+healthy: pass, restore pass
+ttft-regression: ttft, restore pass
+never-ready: never-ready, restore pass
+problem: incomplete: the GPU nodes at the run's end differ from its start, so a card was replaced
+problem: 461 of 2645 probes failed during the releases, the first in never-ready/candidate (status 502, causes [])
+service v1: {"probes":474,"ok":11,"firstOkAfterS":463.1,"longestUnservedS":463.1,"spanS":473.2,"endsServed":true}
+service healthy/candidate: {"probes":496,"ok":496,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":495.1,"endsServed":true}
+service healthy/restore: {"probes":254,"ok":254,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":253.1,"endsServed":true}
+service ttft-regression/candidate: {"probes":763,"ok":763,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":766.8,"endsServed":true}
+service ttft-regression/restore: {"probes":208,"ok":208,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":207.0,"endsServed":true}
+service never-ready/candidate: {"probes":914,"ok":453,"firstOkAfterS":0.0,"longestUnservedS":461.1,"spanS":913.5,"endsServed":true}
+service never-ready/restore: {"probes":10,"ok":10,"firstOkAfterS":0.0,"longestUnservedS":0.0,"spanS":9.0,"endsServed":true}
+service healthy: {"unservedFromPhaseStartS":0.0,"answered":true}
+service ttft-regression: {"unservedFromPhaseStartS":0.0,"answered":true}
+service never-ready: {"unservedFromPhaseStartS":0.0,"answered":true}
+service releasesFailedProbes: 461
+service releasesProbes: 2645
+   FAIL release gate run: verdict: incomplete (--expect gpu --cards 2)
+06:49:19Z  [session] scaling gpu to 0
+   ok   S6 (GPU half): gpu at desiredSize 0 and instance(s) i-redacted1 i-redacted3 i-redacted4 i-redacted2  terminated
+TTL disarmed: gpu-ttl-gpu-platform-gpu-20261210055505
+06:57:30Z  [session] destroy: argo-bootstrap, then cluster
+06:57:30Z  [session] warning: argo destroy returned non-zero; the cluster destroy below removes it anyway
+06:57:30Z  [session] cluster destroy failed; looking for interfaces the VPC CNI left detached, which hold subnets and security groups
+06:57:31Z  [session] the CNI sweep found no detached aws-K8S interface in vpc-redacted1
+   FAIL CLUSTER DESTROY FAILED -- the kill switch at PID 3431350 will retry at TTL. Do not walk away.

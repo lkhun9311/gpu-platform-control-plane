@@ -1,0 +1,551 @@
+2026-12-11T12:26:54.189Z	info	service@v0.140.0/service.go:224	Starting otelcol...	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "Version": "0.140.1", "NumCPU": 2}
+2026-12-11T12:26:54.189Z	info	extensions/extensions.go:40	Starting extensions...	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}}
+2026-12-11T12:26:54.217Z	info	otlpreceiver@v0.140.0/otlp.go:120	Starting GRPC server	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "otlp", "otelcol.component.kind": "receiver", "endpoint": "[::]:4317"}
+2026-12-11T12:26:54.217Z	info	service@v0.140.0/service.go:247	Everything is ready. Begin running and processing data.	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}}
+2026-12-11T12:26:54.224Z	warn	grpc@v1.76.0/clientconn.go:1407	[core] [Channel #1 SubChannel #2] grpc: addrConn.createTransport failed to connect to {Addr: "jaeger:4317", ServerName: "jaeger:4317", }. Err: connection error: desc = "transport: Error while dialing: dial tcp 172.20.243.217:4317: connect: connection refused"	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "grpc_log": true}
+2026-12-11T12:28:05.039Z	info	Metrics	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics", "resource metrics": 1, "metrics": 3, "data points": 6}
+2026-12-11T12:28:05.039Z	info	ResourceMetrics #0
+Resource SchemaURL: https://opentelemetry.io/schemas/1.43.0
+Resource attributes:
+     -> service.instance.id: Str(00a8e99353a0131fc0c85d7b39b71736)
+     -> service.name: Str(gpuaas-gateway)
+     -> telemetry.sdk.language: Str(go)
+     -> telemetry.sdk.name: Str(opentelemetry)
+     -> telemetry.sdk.version: Str(1.47.0)
+ScopeMetrics #0
+ScopeMetrics SchemaURL: 
+InstrumentationScope github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage 
+Metric #0
+Descriptor:
+     -> Name: gpuaas.usage.requests
+     -> Description: Requests inserted into the usage ledger, by tenant, model, outcome and accuracy.
+     -> Unit: {request}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:04.987181622 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:04.987181622 +0000 UTC
+Value: 1
+Metric #1
+Descriptor:
+     -> Name: gpuaas.usage.input_tokens
+     -> Description: Engine-counted input tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:04.987265742 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:04.987265742 +0000 UTC
+Value: 1
+Metric #2
+Descriptor:
+     -> Name: gpuaas.usage.output_tokens
+     -> Description: Engine-counted output tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:04.987268743 +0000 UTC
+Value: 16
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:04.987268743 +0000 UTC
+Value: 16
+	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics"}
+2026-12-11T12:28:10.054Z	info	Metrics	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics", "resource metrics": 1, "metrics": 3, "data points": 6}
+2026-12-11T12:28:10.054Z	info	ResourceMetrics #0
+Resource SchemaURL: https://opentelemetry.io/schemas/1.43.0
+Resource attributes:
+     -> service.instance.id: Str(00a8e99353a0131fc0c85d7b39b71736)
+     -> service.name: Str(gpuaas-gateway)
+     -> telemetry.sdk.language: Str(go)
+     -> telemetry.sdk.name: Str(opentelemetry)
+     -> telemetry.sdk.version: Str(1.47.0)
+ScopeMetrics #0
+ScopeMetrics SchemaURL: 
+InstrumentationScope github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage 
+Metric #0
+Descriptor:
+     -> Name: gpuaas.usage.requests
+     -> Description: Requests inserted into the usage ledger, by tenant, model, outcome and accuracy.
+     -> Unit: {request}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:09.98642103 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:09.98642103 +0000 UTC
+Value: 1
+Metric #1
+Descriptor:
+     -> Name: gpuaas.usage.input_tokens
+     -> Description: Engine-counted input tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:09.986434308 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:09.986434308 +0000 UTC
+Value: 1
+Metric #2
+Descriptor:
+     -> Name: gpuaas.usage.output_tokens
+     -> Description: Engine-counted output tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:09.986436138 +0000 UTC
+Value: 16
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:09.986436138 +0000 UTC
+Value: 16
+	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics"}
+2026-12-11T12:28:15.069Z	info	Metrics	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics", "resource metrics": 1, "metrics": 3, "data points": 6}
+2026-12-11T12:28:15.069Z	info	ResourceMetrics #0
+Resource SchemaURL: https://opentelemetry.io/schemas/1.43.0
+Resource attributes:
+     -> service.instance.id: Str(00a8e99353a0131fc0c85d7b39b71736)
+     -> service.name: Str(gpuaas-gateway)
+     -> telemetry.sdk.language: Str(go)
+     -> telemetry.sdk.name: Str(opentelemetry)
+     -> telemetry.sdk.version: Str(1.47.0)
+ScopeMetrics #0
+ScopeMetrics SchemaURL: 
+InstrumentationScope github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage 
+Metric #0
+Descriptor:
+     -> Name: gpuaas.usage.requests
+     -> Description: Requests inserted into the usage ledger, by tenant, model, outcome and accuracy.
+     -> Unit: {request}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:14.986623649 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:14.986623649 +0000 UTC
+Value: 1
+Metric #1
+Descriptor:
+     -> Name: gpuaas.usage.input_tokens
+     -> Description: Engine-counted input tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:14.986633789 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:14.986633789 +0000 UTC
+Value: 1
+Metric #2
+Descriptor:
+     -> Name: gpuaas.usage.output_tokens
+     -> Description: Engine-counted output tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:14.98663649 +0000 UTC
+Value: 16
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:14.98663649 +0000 UTC
+Value: 16
+	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics"}
+2026-12-11T12:28:20.085Z	info	Metrics	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics", "resource metrics": 1, "metrics": 3, "data points": 6}
+2026-12-11T12:28:20.085Z	info	ResourceMetrics #0
+Resource SchemaURL: https://opentelemetry.io/schemas/1.43.0
+Resource attributes:
+     -> service.instance.id: Str(00a8e99353a0131fc0c85d7b39b71736)
+     -> service.name: Str(gpuaas-gateway)
+     -> telemetry.sdk.language: Str(go)
+     -> telemetry.sdk.name: Str(opentelemetry)
+     -> telemetry.sdk.version: Str(1.47.0)
+ScopeMetrics #0
+ScopeMetrics SchemaURL: 
+InstrumentationScope github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage 
+Metric #0
+Descriptor:
+     -> Name: gpuaas.usage.requests
+     -> Description: Requests inserted into the usage ledger, by tenant, model, outcome and accuracy.
+     -> Unit: {request}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:19.986415654 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:19.986415654 +0000 UTC
+Value: 1
+Metric #1
+Descriptor:
+     -> Name: gpuaas.usage.input_tokens
+     -> Description: Engine-counted input tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:19.986426961 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:19.986426961 +0000 UTC
+Value: 1
+Metric #2
+Descriptor:
+     -> Name: gpuaas.usage.output_tokens
+     -> Description: Engine-counted output tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:19.986429496 +0000 UTC
+Value: 16
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:19.986429496 +0000 UTC
+Value: 16
+	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics"}
+2026-12-11T12:28:25.101Z	info	Metrics	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics", "resource metrics": 1, "metrics": 3, "data points": 6}
+2026-12-11T12:28:25.101Z	info	ResourceMetrics #0
+Resource SchemaURL: https://opentelemetry.io/schemas/1.43.0
+Resource attributes:
+     -> service.instance.id: Str(00a8e99353a0131fc0c85d7b39b71736)
+     -> service.name: Str(gpuaas-gateway)
+     -> telemetry.sdk.language: Str(go)
+     -> telemetry.sdk.name: Str(opentelemetry)
+     -> telemetry.sdk.version: Str(1.47.0)
+ScopeMetrics #0
+ScopeMetrics SchemaURL: 
+InstrumentationScope github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage 
+Metric #0
+Descriptor:
+     -> Name: gpuaas.usage.requests
+     -> Description: Requests inserted into the usage ledger, by tenant, model, outcome and accuracy.
+     -> Unit: {request}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:24.986398056 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:24.986398056 +0000 UTC
+Value: 1
+Metric #1
+Descriptor:
+     -> Name: gpuaas.usage.input_tokens
+     -> Description: Engine-counted input tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:24.986408579 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:24.986408579 +0000 UTC
+Value: 1
+Metric #2
+Descriptor:
+     -> Name: gpuaas.usage.output_tokens
+     -> Description: Engine-counted output tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:24.986411046 +0000 UTC
+Value: 16
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:24.986411046 +0000 UTC
+Value: 16
+	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics"}
+2026-12-11T12:28:30.117Z	info	Metrics	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics", "resource metrics": 1, "metrics": 3, "data points": 6}
+2026-12-11T12:28:30.117Z	info	ResourceMetrics #0
+Resource SchemaURL: https://opentelemetry.io/schemas/1.43.0
+Resource attributes:
+     -> service.instance.id: Str(00a8e99353a0131fc0c85d7b39b71736)
+     -> service.name: Str(gpuaas-gateway)
+     -> telemetry.sdk.language: Str(go)
+     -> telemetry.sdk.name: Str(opentelemetry)
+     -> telemetry.sdk.version: Str(1.47.0)
+ScopeMetrics #0
+ScopeMetrics SchemaURL: 
+InstrumentationScope github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/gateway/usage 
+Metric #0
+Descriptor:
+     -> Name: gpuaas.usage.requests
+     -> Description: Requests inserted into the usage ledger, by tenant, model, outcome and accuracy.
+     -> Unit: {request}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:29.986379164 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986312619 +0000 UTC
+Timestamp: 2026-12-11 12:28:29.986379164 +0000 UTC
+Value: 1
+Metric #1
+Descriptor:
+     -> Name: gpuaas.usage.input_tokens
+     -> Description: Engine-counted input tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:29.986411308 +0000 UTC
+Value: 1
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986320843 +0000 UTC
+Timestamp: 2026-12-11 12:28:29.986411308 +0000 UTC
+Value: 1
+Metric #2
+Descriptor:
+     -> Name: gpuaas.usage.output_tokens
+     -> Description: Engine-counted output tokens of the records inserted into the usage ledger.
+     -> Unit: {token}
+     -> DataType: Sum
+     -> IsMonotonic: true
+     -> AggregationTemporality: Cumulative
+NumberDataPoints #0
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-a)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-a)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:29.98641592 +0000 UTC
+Value: 16
+NumberDataPoints #1
+Data point attributes:
+     -> accuracy: Str(engine_final)
+     -> model: Str(model-otel-b)
+     -> outcome: Str(completed)
+     -> tenant: Str(otel-b)
+StartTimestamp: 2026-12-11 12:27:39.986324292 +0000 UTC
+Timestamp: 2026-12-11 12:28:29.98641592 +0000 UTC
+Value: 16
+	{"resource": {"service.instance.id": "dc3bd820-8791-4035-b43a-68198c7102fd", "service.name": "otelcol", "service.version": "0.140.1"}, "otelcol.component.id": "debug", "otelcol.component.kind": "exporter", "otelcol.signal": "metrics"}

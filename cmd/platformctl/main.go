@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command platformctl reads and writes the operations ledger from a shell.
+// Command platformctl reads and writes the operations ledger, and reads the GPU meter's and the gateway's usage
+// ledgers, from a shell.
 //
 // It exists because the ledger's whole claim is evidence that outlives the cluster that produced it, and a
 // record that needs Go written against it to be read is not evidence anyone can check.
@@ -46,6 +47,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/clock"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -54,18 +56,29 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 3 || os.Args[1] != "workload-runs" {
+	if len(os.Args) >= 2 && os.Args[1] == "gpu-usage" {
+		if err := gpuUsage(os.Args[2:], os.Stdout, clock.RealClock{}); err != nil {
+			fmt.Fprintf(os.Stderr, "platformctl: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) < 3 {
 		usage()
 		os.Exit(2)
 	}
 	var err error
-	switch os.Args[2] {
-	case "project":
+	switch os.Args[1] + " " + os.Args[2] {
+	case "workload-runs project":
 		err = project(os.Args[3:])
-	case "list":
+	case "workload-runs list":
 		err = list(os.Args[3:])
-	case "get":
+	case "workload-runs get":
 		err = get(os.Args[3:])
+	case "usage invoice":
+		err = invoice(os.Stdout, os.Args[3:])
+	case "usage reconcile":
+		err = reconcile(os.Stdout, os.Args[3:])
 	default:
 		usage()
 		os.Exit(2)
@@ -77,7 +90,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `platformctl reads and writes the operations ledger.
+	fmt.Fprint(os.Stderr, `platformctl reads and writes the operations ledger and reads the GPU meter's and the gateway's usage ledgers.
 
   platformctl workload-runs project -ledger PATH [-namespace NS]
         read WorkloadRuns from the cluster in the current kubecontext and record them
@@ -92,8 +105,13 @@ func usage() {
         the same, by object UID. Kubernetes reuses names, so a namespace/name can match more than one
         recorded run; that is refused rather than guessed, and the refusal names the UIDs to pass here.
 
+  platformctl gpu-usage -ledger PATH -from RFC3339 -to RFC3339 [-tenant TENANT]
+        print each tenant's GPU-seconds in [from, to) from the operator's GPU meter ledger,
+        with exact, provisional and list-time-estimated time kept in separate columns
+
 -ledger has no default on purpose: a default would create or read a database nobody named.
-`)
+
+`+usageCommandsHelp)
 }
 
 // project reads the cluster and records what it finds.

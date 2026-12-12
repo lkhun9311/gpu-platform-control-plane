@@ -118,6 +118,8 @@ mkdir -p "$dir/bin"
 cat >"$dir/bin/terraform" <<'EOF'
 #!/usr/bin/env bash
 echo "terraform $*"
+# The environment the destroy runs in, so a check can see which credential and profile it was handed.
+[[ -n "${TF_ENV_FILE:-}" ]] && env >"$TF_ENV_FILE"
 [[ "${TF_HANGS:-}" == 1 ]] && exec sleep 300
 # Ignores TERM as a terraform busy shutting down gracefully would, so only the KILL after the grace ends it.
 [[ "${TF_HANGS:-}" == term ]] && { trap '' TERM; exec sleep 300; }
@@ -193,6 +195,38 @@ for state in gone held unreadable; do
 done
 if grep -q '"$(lease_name "$LEASE_KEY")")" >/dev/null 2>&1 &' hack/eks-gitops-session.sh; then ok "the session gives its watchdog its lease"; else
   bad "the session does not pass its lease to the watchdog"
+fi
+# A session that pinned its checked credential passes no profile, and the destroy must then run on that credential with no
+# profile beside it: given an sso_session profile, terraform's SDK refreshes the SSO token itself and never reads the
+# credential the session checked, which is how both destroys of 2026-12-10 failed at once.
+# A profile still in the watchdog's environment is removed too, since only the empty argument says the session pinned.
+# Mutation that turns it red: set AWS_PROFILE="$PROFILE" on the destroy again, which hands terraform an empty profile.
+pinned() {
+  bash -c '. hack/lib/session-teardown.sh; killswitch_program "$1/ttl.pid" "$1/kill.log" "$1" 0 3 "$2" ap-northeast-2 infra/aws/cluster gpu-platform "" "$1" 1' _ "$dir" "$1"
+}
+: >"$dir/kill.log"
+rm -f "$dir/tf.env"
+TF_ENV_FILE="$dir/tf.env" AWS_PROFILE=gpu-lab AWS_ACCESS_KEY_ID=ASIASTUBPINNED AWS_SECRET_ACCESS_KEY=stub-secret \
+  AWS_SESSION_TOKEN=stub-token PATH="$dir/bin:$PATH" bash -c "$(pinned "")"
+if grep -qx 'AWS_ACCESS_KEY_ID=ASIASTUBPINNED' "$dir/tf.env" 2>/dev/null && grep -qx 'AWS_SESSION_TOKEN=stub-token' "$dir/tf.env" &&
+  ! grep -q '^AWS_PROFILE=' "$dir/tf.env" && ! grep -q '^AWS_DEFAULT_PROFILE=' "$dir/tf.env"; then
+  ok "with no profile the destroy runs on the inherited credential, with no profile set"
+else
+  bad "with no profile the destroy's environment: $(grep '^AWS_' "$dir/tf.env" 2>&1 | sed 's/=.*//' | paste -sd' ') profile=[$(grep '^AWS_PROFILE=' "$dir/tf.env" 2>&1)]"
+fi
+rm -f "$dir/tf.env"
+TF_ENV_FILE="$dir/tf.env" PATH="$dir/bin:$PATH" bash -c "$(pinned gpu-lab)"
+if grep -qx 'AWS_PROFILE=gpu-lab' "$dir/tf.env" 2>/dev/null; then
+  ok "a session that names a profile still has its destroy run with it"
+else
+  bad "the destroy of a session naming gpu-lab ran with: $(grep '^AWS_PROFILE' "$dir/tf.env" 2>&1)"
+fi
+rm -f "$dir/tf.env"
+# The session passes the profile it still holds, which is none once it has pinned the credential.
+if grep -A1 'killswitch_program "\$KILL_PIDFILE"' hack/eks-gitops-session.sh | grep -q '(KILL_DESTROY_MINUTES \* 60)) "\${AWS_PROFILE:-}" "\$REGION"'; then
+  ok "the session hands its watchdog the profile it holds, empty once pinned"
+else
+  bad "the session's watchdog is not given \${AWS_PROFILE:-}"
 fi
 # The allowance is counted on CLOCK_BOOTTIME, never on bash's SECONDS, which follows the wall clock: a step back once let
 # a destroy run 100 minutes against its 40 (gpt-6-astra's third attack before the corelimit run).

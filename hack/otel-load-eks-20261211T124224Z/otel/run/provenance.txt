@@ -1,0 +1,14 @@
+commit=152a98e9a06f52289dba3759e4d684bb8fc1e7c0
+dirty_tracked_files=0
+run_id=6866901d
+n=300 c=16 export_interval_ms=5000
+stub=stub://profile?tokens=16&ttft-ms=5&itl-ms=2&usage=request
+tenants=otel-a otel-b
+target=existing
+context=gpu-platform
+server_version=v1.35.9-eks-91f89a9
+images=<account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/controller:e2e-20261211T125813Z <account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/gateway:e2e-20261211T125813Z <account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-e2e/benchharness:e2e-20261211T125813Z
+image_commit=152a98e9a06f52289dba3759e4d684bb8fc1e7c0
+netpol_allow_all=no
+node=node-a instance_type=t3.large nodegroup=cpu taints=none
+ledger_settled_max_seq=302 at_unix_ns=1796994258755954042

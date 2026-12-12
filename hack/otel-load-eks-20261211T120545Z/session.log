@@ -1,0 +1,47 @@
+12:05:45Z  [session] API endpoint will admit this machine's address only (/32)
+12:05:46Z  [session] the credential expires in 719 minutes, at least the 190 the session needs
+12:05:47Z  [session] the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced
+12:05:51Z  [session] the credential expires in 719 minutes, at least the 190 the session needs; that credential is now the session's, in its environment and no profile
+12:05:55Z  [session] session lease armed: /gpu-platform/session-lease/eks-session-20261211T120545Z-20261211T120552Z, reaped from 2026-12-11T15:30:52Z if nothing tears down first
+12:05:55Z  [session] TTL kill switch armed: PID 819088, fires in 150m, log <repo>/ex/eks-session-20261211T120545Z/ttl-kill-switch.log
+12:05:55Z  [session] terraform init (cluster)
+12:06:23Z  [session] terraform apply (cluster) -- this is where the billing starts
+12:18:00Z  [session] cluster up in 697s
+12:18:04Z  [session] terraform init + apply (argo-bootstrap): the pinned argo-cd chart, installed by its own root
+   ok   Argo CD installed by its own Terraform root
+12:19:25Z  [session] runbook: apply
+2026-12-11T12:19:25.762Z  context: gpu-platform
+2026-12-11T12:19:25.629Z  applying config/argocd/root.yaml -- the step that was missing
+   ok   all 13 Applications this repository declares exist, 13 of them created by this run
+2026-12-11T12:20:16.434Z  root resolved revision: 001e2d0f286d30ca7de809f3a82a258b83c599a9 (targetRevision is the mutable branch main)
+2026-12-11T12:20:16.436Z  waiting for the automated Applications to reach Synced/Healthy
+   ok   every automated Application is Synced/Healthy, and every declared Application is still present
+2026-12-11T12:21:30.208Z  not waited on because they carry no automated syncPolicy, by design: gpu-platform-device-plugin gpu-platform-observability gpu-platform-samples gpu-platform-serving gpu-platform-training 
+   ok   runbook apply
+12:21:30Z  [session] runbook: seed-key
+2026-12-11T12:21:30.235Z  context: gpu-platform
+   ok   created gateway-api-keys with one key for tenant-a (recorded in seeded-key.txt)
+   ok   runbook seed-key
+12:21:31Z  [session] runbook: verify
+2026-12-11T12:21:31.845Z  context: gpu-platform
+2026-12-11T12:21:31.490Z  probing gateway-7c5d75857c-lfzfx through a port-forward (the image is distroless, so exec cannot help)
+2026-12-11T12:21:32.190Z     forwarding 127.0.0.1:38599 -> 8080 and 127.0.0.1:35667 -> 8081
+2026-12-11T12:21:32.509Z     readyz=200  bad-key request=401  real-key request=403
+   ok   a bad key is refused with 401
+   ok   a key from the Secret is accepted and refused by tenant policy (403): authentication reached the key store. Not proof of serving
+   ok   runbook verify
+12:21:32Z  [session] e2e: clearing what Argo CD deployed
+   ok   e2e: Argo CD's applications, the GitOps Kueue and the operator namespace removed
+12:22:30Z  [session] e2e: harness, at most 2100s
+   ok   e2e: the harness scored PASS (20261211T122230Z )
+   ok   e2e: volume vol-redacted1 of the claim in control-api deleted
+12:26:01Z  [session] otel: clearing what the earlier steps installed
+12:26:41Z  [session] otel: the run, at most 1800s (images e2e-20261211T122230Z, VPC CNI mode 'standard')
+   FAIL otel: exited 1 with verdict 'FAIL' (2026-12-11T12:28:33.197Z deleting what this run labelled otel-load.lkhun9311.github.io/run=88c1a95e on gpu-platform); see <repo>/ex/eks-session-20261211T120545Z/otel/run
+   ok   otel: no public IPv4 address in <repo>/ex/eks-session-20261211T120545Z/otel
+12:29:28Z  [session] destroy: argo-bootstrap, then cluster
+   ok   nothing of this session's that charges remains: no EKS cluster, instance, NAT gateway, EIP, volume, ASG, load balancer, cluster log group, GPU deadline schedule or EFS file system
+12:41:13Z  [session] session lease removed
+12:41:13Z  [session] kill switch disarmed: destroy returned zero, every residue query was answered, and none found this session's resources
+12:41:13Z  [session] evidence in <repo>/ex/eks-session-20261211T120545Z
+12:41:13Z  [session] 1 check(s) failed

@@ -1,0 +1,8 @@
+# The jar is built outside the image with ./gradlew bootJar, so the image build needs no network and no Gradle cache.
+FROM eclipse-temurin:21-jre
+RUN useradd --system --uid 65532 billing
+COPY build/libs/billing-0.1.0.jar /app/billing.jar
+USER 65532
+EXPOSE 8080
+# The root filesystem is read-only in the CronJob, so the JVM keeps no perf data file and writes temp files to /tmp only.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:-UsePerfData", "-Djava.io.tmpdir=/tmp", "-jar", "/app/billing.jar"]

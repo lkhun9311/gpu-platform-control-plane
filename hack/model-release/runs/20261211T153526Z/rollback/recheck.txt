@@ -1,0 +1,1 @@
+ok: recomputed verdict rollback matches the record

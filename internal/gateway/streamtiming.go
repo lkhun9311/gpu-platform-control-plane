@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -199,8 +198,7 @@ func (t *streamTiming) start(code int, h http.Header) {
 	if ce := h.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
 		return
 	}
-	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
-	t.active = err == nil && mt == "text/event-stream"
+	t.active = isEventStream(h)
 }
 
 // written scans bytes that the client's connection accepted.

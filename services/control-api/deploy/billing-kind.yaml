@@ -1,0 +1,160 @@
+# Billing (services/billing) beside the control API on the kind rehearsal cluster, applied after kind.yaml.
+# It rates the control API's usage into invoices, reading it over the control API's gRPC port, and owns its own Postgres.
+#
+# It is a file of its own, in a namespace of its own, because hack/control-api-kind.sh kills the control API and its
+# Postgres and then requires the control-api namespace to hold no Pod at all; a billing Pod there would fail that check.
+# The script fills billing:TAG and creates the two Secrets (billing-db: password; billing-control-api: user, password).
+# The control API account in billing-control-api must have the USAGE_READER role, which reads every tenant's usage and
+# nothing else; an admin account would work too, but could also issue and revoke keys and create tenants.
+# In the control API's account list (control-api.users) it is one entry, with no tenant:
+#   - {name: billing, password: "{bcrypt}<hash of the password in billing-control-api>", role: USAGE_READER}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: billing
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: billing-postgres
+  namespace: billing
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-postgres
+  namespace: billing
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: billing-postgres}
+  template:
+    metadata:
+      labels: {app: billing-postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_DB, value: billing}
+            - {name: POSTGRES_USER, value: billing}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: billing-db, key: password}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, billing, -d, billing]
+            periodSeconds: 2
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: billing-postgres}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-postgres
+  namespace: billing
+spec:
+  selector: {app: billing-postgres}
+  ports:
+    - {port: 5432, targetPort: 5432}
+---
+# Rates the previous whole UTC day for each tenant once a day, as a run-to-completion Job.
+# Every number below is a setting chosen here, not a measurement.
+# It is created suspended, so a rehearsal runs it on purpose (kubectl create job --from=cronjob/billing-rate) and a cluster
+# left running does not start billing on its own.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: billing-rate
+  namespace: billing
+spec:
+  # After midnight UTC plus the job's settle-after (2h), so the day it rates has closed and settled.
+  schedule: "30 2 * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  # A second run while one is still going would race it for the same JobInstances; the JobRepository would refuse one,
+  # but Forbid keeps it from starting at all.
+  concurrencyPolicy: Forbid
+  # A run missed by more than this (the controller was down) is skipped; the next day's run does not rate the missed day,
+  # so a missed day is rated by hand, as a Job built from this template with an explicit window:
+  #   kubectl --context kind-control-api -n billing create job billing-rate-20261201 --from=cronjob/billing-rate \
+  #     --dry-run=client -o json \
+  #   | jq '.spec.template.spec.containers[0].args = ["--from=2026-12-01T00:00:00Z", "--to=2026-12-02T00:00:00Z"]' \
+  #   | kubectl --context kind-control-api apply -f -
+  # Add "--tenant=<name>" to the args for one tenant only.
+  # Built from the template, the Job keeps the Pod's activeDeadlineSeconds, which the stale-execution release relies on.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # A failed attempt is retried by a new Pod, which restarts the failed JobInstance from its cursor.
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app: billing-rate}
+        spec:
+          restartPolicy: Never
+          # The kubelet enforces this on the node itself, so a runner on a node cut off from the control plane still dies
+          # within it; billing's stale-execution release (RateLauncher, stale-after 40m) relies on exactly that.
+          # StaleAfterDeadlineTest fails unless stale-after exceeds this by 5 minutes.
+          activeDeadlineSeconds: 1800
+          # Billing talks to Postgres and to the control API only; it needs no Kubernetes API.
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: billing
+              image: billing:TAG
+              imagePullPolicy: Never
+              env:
+                - {name: BILLING_RUN_ENABLED, value: "true"}
+                # No HTTP port in a run: it rates, exits, and its exit code is the Job's result.
+                - {name: SPRING_MAIN_WEB_APPLICATION_TYPE, value: none}
+                - {name: BILLING_RUN_TENANTS, value: "load,probe"}
+                - {name: BILLING_RUN_PRICE_VERSION, value: "1"}
+                - {name: BILLING_DB_URL, value: "jdbc:postgresql://billing-postgres:5432/billing"}
+                - {name: BILLING_DB_USER, value: billing}
+                - name: BILLING_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: billing-db, key: password}
+                - {name: BILLING_CONTROL_API_TARGET, value: "dns:///control-api.control-api.svc:9090"}
+                # The control API's usage-reader account; see the header for its entry in the control API's account list.
+                - name: BILLING_CONTROL_API_USER
+                  valueFrom:
+                    secretKeyRef: {name: billing-control-api, key: user}
+                - name: BILLING_CONTROL_API_PASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: billing-control-api, key: password}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 250m, memory: 384Mi}
+                limits: {memory: 512Mi}
+              volumeMounts:
+                # The one writable path: the JVM's and Netty's temp files.
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}

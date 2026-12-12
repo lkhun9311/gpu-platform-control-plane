@@ -1,0 +1,7 @@
+Forwarding from 127.0.0.1:43127 -> 8080
+Forwarding from [::1]:43127 -> 8080
+Forwarding from 127.0.0.1:33311 -> 8081
+Forwarding from [::1]:33311 -> 8081
+Handling connection for 33311
+Handling connection for 43127
+Handling connection for 43127

@@ -347,3 +347,101 @@ About $0.6 in all.
 Fixed in f8afb35c: `run.sh prepare` now creates every release with a server-side dry run against the cluster before the session buys a card, so a CRD that does not know a field refuses the run while only the cluster is billing.
 The two-card kind rehearsal from that commit scored `pass` under `--expect rehearsal --cards 2` on 2026-12-09.
 The next attempt waits until `engine.rollout` is in the operator and CRD that `main` deploys.
+
+### Attempt 2, 2026-12-10: every candidate judged as registered, verdict incomplete
+
+Evidence: [`runs/20261210T053816Z-cards2-incomplete/`](runs/20261210T053816Z-cards2-incomplete/), with the account, the four instance ids, the four GPU node names (`node-a` to `node-d`), the VPC id and the home path replaced.
+It ran from `main` at `001e2d0f`, whose CRD and operator know `engine.rollout`.
+The server-side dry run accepted all four releases at 05:54:47Z, and the `gpu` group was scaled to two cards at 05:55:07Z.
+
+| Release | Judged | Restore |
+|---|---|---|
+| healthy | pass | pass |
+| ttft-regression | `ttft`, smoke TTFT about 2.69 s against about 1.13 s | pass |
+| never-ready | `never-ready` | pass |
+
+`check_release.py` scored the run `incomplete` (`release-study/verdict.txt`), for two reasons, and no PASS is claimed.
+
+- The GPU nodes at the end differ from those at the start.
+  The card in 2a was reclaimed by Spot at 06:18:45Z (`Server.SpotInstanceTermination`); its replacement had launched at 06:18:22Z.
+  The card in 2d was terminated at 06:39:03Z as `User initiated`, after a replacement had launched at 06:36:42Z, which is how the managed node group's Capacity Rebalance replaces a Spot node; that cause is inferred, not read from AWS.
+- 461 of the 2,645 probes taken during the releases failed with HTTP 502, all in one window from 06:38:32Z to 06:46:12Z inside the never-ready release (`release-study/probe.jsonl`).
+  The serving engine was on the 2d node just before that release (`ttft-regression/restore/evidence.json`, `engineNodes`), and serving came back when it started again on a new node.
+  Before the window, the never-ready engine had started beside the serving one and the serving one kept answering, as `Surge` should.
+
+The session's own destroy failed at 06:57:30Z: terraform could not refresh the SSO token, while the CLI's re-issued role credential that the pre-flight had measured was still valid.
+The cards had already been scaled to 0 at 06:49:19Z.
+The same destroys, run by hand on the exported credential, finished at 07:10:32Z with 97 resources destroyed, and no cluster, instance, NAT gateway, VPC, address, volume or load balancer of the session was left.
+
+Cost, estimated and not billed: four cards for 114.7 minutes in all at most $0.6234 an hour, about $1.19; the cluster from 05:38Z to 07:10:32Z, 1.54 h × $0.364, about $0.56; NAT not measured.
+About $1.75 in all.
+
+Fixed in d93dcf7c, before the next attempt:
+- The session exports the credential its pre-flight measured and removes the profile, so terraform and the kill switch run on that credential rather than refreshing an SSO token.
+- Before buying the release gate's Spot cards, and for no other purchase, the session turns Capacity Rebalance off on the node group's Auto Scaling group and refuses to buy unless it reads back off.
+  A Spot interruption still takes a node, and would make a Spot attempt `incomplete` the same way.
+  AWS documents Capacity Rebalance as what lets a managed node group drain a Spot node correctly, so the opt-out is narrowed to the release gate on Spot (`hack/lib/capacity-rebalance.sh`), and the next attempt does not use it: it buys On-Demand, under the amendment below.
+
+### Amendment before attempt 3, 2026-12-10
+
+Made before attempt 3 is launched, and before any of its cards are bought.
+
+- Attempt 3 buys On-Demand g5.xlarge cards (`RELEASE_CAPACITY=ON_DEMAND`), not Spot.
+  The claim above needs both cards to stay through every release, and attempt 2 lost both to replacement: one to a Spot reclamation, one to a replacement that matches Capacity Rebalance.
+  An On-Demand card is not reclaimed by the market and is not rebalanced.
+- With `RELEASE_CAPACITY=ON_DEMAND` the session sizes the `gpu` group with `-var=gpu_capacity_type=ON_DEMAND` in place of `SPOT`, and the cards' price gate reads the On-Demand list price from the Pricing API against a ceiling of $1.40 an hour per card, with the On-Demand G and VT quota's room for both cards, before the cluster is built and again at the purchase (`hack/eks-gitops-session.sh`, `release_on_demand_gates`).
+  The price it read goes to `on-demand-price.txt` in the session's evidence, and no `spot-price.txt` is written.
+  The score holds both cards to `ON_DEMAND` in the `gpu` group, from the capacity the summary records (`check_release.py`).
+- Cost, recomputed from g5.xlarge at $1.237 an hour On-Demand in ap-northeast-2 (read from the Pricing API on 2026-12-10), on the inputs and budget of the cost table above, which are unchanged (11,490 s of card budget):
+  cards about $2.97 (2 × 1.2 h × $1.237), cluster about $0.73, NAT about $3.87, **about $7.57 expected**.
+  Worst case on the same terms: cards 2 × 3.6 h × $1.237 = $8.91, or 2 × 4.03 h × $1.237 = $9.97 if bought at once; cluster $1.78; NAT $4.77; **about $15.46, or $16.52 with the cards bought at once: estimates, not caps.**
+  A session that gets only one card: the cluster's time, about $0.35, and that card for 0.42 h at $1.237, about $0.52.
+- The launch command:
+
+```
+systemd-run --user --unit=release-gate-gpu2 -p KillMode=process --same-dir -E PATH="$PATH" -E HOME="$HOME" env AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=release RELEASE_CARDS=2 RELEASE_CAPACITY=ON_DEMAND TTL_MINUTES=252 bash hack/eks-gitops-session.sh
+```
+
+For attempt 3, "both Spot" in the first paragraph of the claim and `SPOT` in its item 5 read "both On-Demand" and `ON_DEMAND`.
+Nothing else in the registration changes: the releases, the bound, the waits, the stop rules, the scorer's rules other than the purchase type, and the rest of what a PASS would and would not claim are as written above.
+
+### Attempt 3, 2026-12-10: pass on On-Demand cards
+
+Evidence: [`runs/20261210T111440Z-cards2-pass/`](runs/20261210T111440Z-cards2-pass/), with the account, the two instance ids, the two GPU node names (`node-a`, `node-b`), the home path and the other instance-level identifiers replaced.
+It ran from the tooling at `8fc450e8` (`release-study/tooling-commit.txt`) with `RELEASE_CAPACITY=ON_DEMAND`.
+The price gate read g5.xlarge On-Demand in ap-northeast-2 at $1.237 an hour against the $1.40 ceiling, before the cluster was built and again at the purchase (`on-demand-price.txt`).
+The cluster was up at 11:27:10Z, the `gpu` group was scaled to two cards at 11:31:19Z, and the gate ran from 11:33:24Z to 12:18:38Z.
+
+The summary records `capacity` as `ON_DEMAND` and `cards` as 2.
+The two GPU nodes at the end are the two at the start, unchanged (`release-study/nodes-start.json` and `nodes-end.json` are identical).
+
+| Release | Judged | Restore |
+|---|---|---|
+| healthy | pass | pass |
+| ttft-regression | `ttft`, smoke TTFT about 2.69 s against the bound | pass |
+| never-ready | `never-ready` | pass |
+
+`check_release.py` scored the run `pass` (`release-study/verdict.txt`).
+The bound is `ttftBoundMs` 1701.
+v1 served at about 1.13 s, and the healthy release and every restore served at about 1.13 s.
+The ttft-regression candidate served at 2,694 ms to 2,712 ms, the three smoke probes each carrying the cause `ttft`.
+
+The probes taken during the three releases (candidate and restore phases) were 2,221 (`releasesProbes`), and none failed (`releasesFailedProbes` 0).
+The service was answering at the start of every release phase (`unservedFromPhaseStartS` 0.0 for all three).
+The first v1 row (`service v1`: 484 probes, first OK after 473.1 s) is the initial deployment, not a release.
+The scorer does not count it among the release probes, so it is not in the 2,221, and it is not a failure.
+
+Re-derived on the archived copies after the redaction, not taken from the archive's own verdict:
+
+```
+python3 -I check_release.py --expect gpu --cards 2 --probe <archived probe.jsonl> <archived summary.json>
+```
+
+It printed `"verdict": "pass"`, `"releasesFailedProbes": 0` and `"releasesProbes": 2221`, and its service rows match `release-study/verdict.txt`.
+
+Teardown: the cards were scaled to 0 at 12:18:38Z, the destroy returned zero, and the session's residue queries were all answered and found no resource of the session (`session.log`, 12:38:01Z).
+The session was running from 11:14:40Z to 12:38:01Z.
+
+Cost: not yet in the billing data.
+The session's three billing files read `none`, which is no figure, so none is stated here.
+The amendment's estimate above is the only number, and it is an estimate made before the run.

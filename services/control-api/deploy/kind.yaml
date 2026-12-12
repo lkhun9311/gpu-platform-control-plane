@@ -129,6 +129,7 @@ spec:
             - {name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "file:/etc/control-api/"}
           ports:
             - {name: http, containerPort: 8080}
+            - {name: grpc, containerPort: 9090}
           readinessProbe:
             httpGet: {path: /actuator/health/readiness, port: http}
             periodSeconds: 2
@@ -151,3 +152,5 @@ spec:
   selector: {app: control-api}
   ports:
     - {name: http, port: 8080, targetPort: http, nodePort: 30581}
+    # The rehearsal reaches nothing over gRPC, so its nodePort is left for the cluster to pick.
+    - {name: grpc, port: 9090, targetPort: grpc}

@@ -169,3 +169,6 @@ docs/features/nixl_connector_usage.md	a document in vllm-project/vllm at v0.34.0
 docs/architecture/disaggregation/pd-disaggregation.md	a document in llm-d/llm-d at v1.0.0, not this repository; the #719 design says "at llm-d v1.0.0" on the same line
 external_kv_transfer	a source label of vLLM's vllm:prompt_tokens_by_source counter at v0.34.0 (vllm/v1/metrics/stats.py); the #719 design gates on it as vLLM's
 LBHNC	the KV cache layout vLLM's NixlConnector requests for non-MLA models at v0.34.0 (nixl/connector.py get_required_kvcache_layout); the #719 design names it as vLLM's
+docs/operations.md	a document in llm-d/llm-d-router, not this repository; the 2026-12-11 lab roadmap cites it as llm-d's fail-open contract
+source_file_dependencies	a key of vLLM's Buildkite step definitions (.buildkite/test_areas/misc.yaml); the 2026-12-11 lab roadmap names it as vLLM CI's
+test/e2e/disruption_test.go	a file in llm-d/llm-d-router, not this repository; the 2026-12-11 lab roadmap cites it as llm-d's e2e
