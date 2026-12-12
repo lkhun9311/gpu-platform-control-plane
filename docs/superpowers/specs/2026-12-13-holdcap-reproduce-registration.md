@@ -2,8 +2,9 @@
 
 Written 2026-12-12, before any card was bought for it and before the 2026-12-12 capacity session's rows were read.
 Amended the same day, still before any run, after a review of the finished cell: the arms are named by mode so their order is mixed, a HoldCap cell's own misses refute without its Off cell, and the runner checks more of each cell before buying the next.
-Status: **registered, not run, not approved.**
-No paid session is approved for it; it is written so it can run unattended inside one combined paid session if the owner approves one.
+Amended again on 2026-12-13, still before any run, after the 2026-12-12 capacity session: the cell is now sampled inside the cluster, every file comes off the collector by a verified copy, and the void and stop rules that follow from both are written out below.
+Status: **registered, not run.**
+It runs only as one phase of the combined paid session the owner approved on 2026-12-12, and adds no cell to it.
 Every rule below is fixed before the run; the scorer, `hack/eks-serve/holdcap-study/score_reproduce.py`, applies them to the raw rows and nothing else.
 
 **Study ID:** `holdcap-reproduce-2026-12-13` (`internal/bench/study.go`, `StudyHoldCapReproduce`); every raw row and sender record is stamped with it.
@@ -18,6 +19,13 @@ Two weaknesses remain:
 
 This study asks, on a new instance in a new session, with the definitions and runner fixed since: does the shared card under HoldCap stay inside a line fitted to **other** data, and does it stay at most half of the same card's Off?
 It replays the same three frozen traces as every earlier session, so it tests another execution of an established workload, not unseen traffic.
+
+## Relation to the 2026-12-12 capacity study
+
+This is a separate study with its own verdict.
+It does not complete, resume or re-score the [2026-12-12 capacity study](2026-12-12-holdcap-capacity-registration.md), which stopped in block 853 and stays **inconclusive** as its registration requires: its stop rules forbid a rerun of a failed cell and a second session under its approval.
+None of this study's rows are pooled with that study's, and the capacity rule is not applied to them.
+That session's scored rows informed only the measurement path below, not any line, arm or prediction here; the lines were fixed on 2026-12-12 before its rows were read.
 
 ## Arms and order
 
@@ -46,9 +54,24 @@ Per block:
 
 R1 and R2 read only the HoldCap cell, so a valid HoldCap cell that misses either refutes the block whether or not its Off cell is usable; only R3 needs the Off cell.
 
+## How a cell is measured
+
+On 2026-12-12 the capacity session's sampler read each tick's state from the operator's machine through the API server.
+There 78 of 1,153 gateway-mode reads (each a `kubectl exec`) failed for their whole 4 s window and `get` reads took up to 21 s, which voided 7 of its 15 complete cells with no fault in what was measured, and one reset during a copy stopped the study.
+So from this amendment on:
+
+- **The sampler runs inside the collector Pod** (`benchharness holdcap-sample`), started in the same call that starts the replay, under a ServiceAccount that may only list Pods in the serving and gateway namespaces and get this study's InferenceDeployment.
+  Every 5 s from the start of the previous tick (at least 1 s after its end) it reads, at once, the engine Pod, the gateway Pod, the InferenceDeployment's admission status and the gateway's mode metrics, each bounded at 4 s.
+  It stamps each sample with the collector's clock, which is the clock the replay's rows carry, and stops one tick after the replay's exit file appears, or 300 s before the cell's end.
+- **A read that fails is written as unreadable (`-`)**, as before, and counts against validity; a sample is never dropped for a failed read.
+- **Every file comes off the collector by a verified copy:** rows, sender record, status, replay log, samples and read timings are each kept only when their sha256 equals the one the collector computes for its own file, with up to three attempts inside the cell's deadline; a copy that never matches is deleted, so no partial file is kept.
+- **Calls that a reset could end are safe to repeat and are repeated:** the replay start (which makes a marker the first time, so a repeat launches nothing), the polls for the replay's end and the sampler's end, and each engine and gateway metrics page (three attempts, kept only from a read that exited 0 with content).
+
 ## Validity
 
 Each cell must pass every check `score.py`'s `Cell` applies, with its engine mode as its arm, exactly as in the capacity study, including the capacity study's statement on HoldCap's own hold refusals of contender rows (counted as not served).
+For the samples those checks are, unchanged: at least one sample inside the replay; no interval over 15 s, counting the replay's own start and end as edges; every sample inside the replay showing the arm's status mode, backend mode and process mode `off`; a status observed for the current generation; the engine and gateway Pods' UIDs and restart counts unchanged across the replay's samples; and the sampled engine being the cell's own.
+So a cell is **void** if any of these fails, including through an unreadable sample, if any file it needs is missing or unreadable, or if `cell_check.py` refuses it for any other check its scorer applies.
 A block is void if its HoldCap cell is missing, unscorable or invalid; if only its Off cell is, or R3's denominator is unusable, the block is void unless R1 or R2 failed.
 
 ## Verdict
@@ -77,6 +100,8 @@ GPU utilisation is not recorded: the runner scrapes no DCGM exporter.
 - **During, before a cell's replay:** the runner stops the cell if the engine lands on another node than the study's, if either warm-up does not return the engine's full token count with one end of stream, or if the engine's arguments are not the measured set (HoldCap with the 384 cap, Off with none).
 - **During, after a cell:** a change in the frozen identity stops the study, and so does a cell its study's own validity checks void (`cell_check.py`), since no later cell can then make the run count; a valid cell that misses a line is an outcome and stops nothing.
 - Every call into the collector is bounded by what its cell has left, less 120 s for the failure export.
+- A file that no attempt copies whole, a replay that cannot be started in three attempts, a metrics page no attempt reads, or a sampler that has not written its end within 15 polls of the replay's end (about 30 s) fails the cell, and a failed cell stops the study; what was measured is copied off first, by the same verified copy.
+- When the study ends, by finishing or by a stop, the runner deletes the collector Pod and the sampler's Roles, and waits for the Pod to be gone, so nothing of it keeps a CPU after this phase.
 - No cell is rerun, reordered or dropped after the fact.
 
 ## Cost
