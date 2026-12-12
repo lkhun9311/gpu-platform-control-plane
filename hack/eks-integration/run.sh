@@ -1281,74 +1281,8 @@ budget_of() {
 fn_of() {
   case "$1" in trace-bill) echo phase_trace_bill ;; ha) echo phase_ha ;; linger) echo phase_linger ;; redis) echo phase_redis ;; gitops) echo phase_gitops ;; canary) echo phase_canary ;; esac
 }
-# kill_tree PID ends PID and every process under it, children first, so a command a stopped phase was running cannot go
-# on acting on the cluster or hold the phase's output pipe open past its budget.
-kill_tree() {
-  local c
-  for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
-  kill "$1" 2>/dev/null
-}
-
 log "integration $RUN_ID on $CONTEXT ($TARGET), phases: $PHASES; deadline $(date -u -d "@$DEADLINE" +%H:%M:%SZ)"
-: >"$OUT/phases.tsv"
-overall=0
-for p in $PHASES; do
-  need=$(budget_of "$p")
-  left=$(budget_left)
-  if ((left < need)); then
-    skip "$p" "${left}s left before the deadline's teardown reserve, under the phase's budget of ${need}s"
-    printf '%s\tskipped\t0\n' "$p" >>"$OUT/phases.tsv"
-    # A phase asked for and not run is not a pass, so the session reports it rather than "every phase run passed".
-    overall=1
-    continue
-  fi
-  started=$(date +%s)
-  log "phase $p: budget ${need}s, ${left}s left"
-  mkdir -p "$OUT/$p"
-  # A phase with no budget only records why it is not run, so it runs here, outside the monitor that would stop it at
-  # once and report that as a failure.
-  if [ "$need" = 0 ]; then
-    why=$("$(fn_of "$p")" 2>>"$LOG")
-    rc=$?
-  else
-  # Each phase is bounded by its own budget, so one that hangs cannot eat the phases after it or the teardown.
-  why=$( (
-    trap - EXIT
-    timeout_at=$((started + need))
-    "$(fn_of "$p")" &
-    pid=$!
-    while kill -0 "$pid" 2>/dev/null; do
-      if (($(date +%s) >= timeout_at)); then
-        kill_tree "$pid"
-        # A loadgen started in the client Pod is not a child of this shell, so it is ended there.
-        k -n "$NS_H" exec gwha-client -- sh -c 'for q in /proc/[0-9]*; do case "$(tr "\0" " " <"$q/cmdline" 2>/dev/null)" in /tmp/loadgen*) kill "${q#/proc/}" ;; esac; done' \
-          >/dev/null 2>&1 || true
-        echo "the phase ran past its budget of ${need}s and was stopped"
-        exit 1
-      fi
-      sleep 5
-    done
-    wait "$pid"
-  ) 2>>"$LOG")
-  rc=$?
-  fi
-  took=$(($(date +%s) - started))
-  if [ "$rc" = 0 ]; then
-    log "phase $p: done in ${took}s"
-    printf '%s\tdone\t%s\n' "$p" "$took" >>"$OUT/phases.tsv"
-  else
-    overall=1
-    log "phase $p: FAILED after ${took}s: ${why:-see run.log}"
-    printf 'FAILED: %s\n' "${why:-see run.log}" >>"$OUT/$p/verdict.txt"
-    printf '%s\tfailed\t%s\n' "$p" "$took" >>"$OUT/phases.tsv"
-  fi
-done
-
+run_phases
 cleanup
-if ! seal_archive "$OUT"; then
-  log "the archive still carries identifiers after redaction (IDENTIFIERS-LEFT.txt); it must not be committed"
-  exit 1
-fi
-# After sealing nothing may be written into the archive, so the last line goes to the console only.
-printf '%s  [eksint] record: %s\n' "$(date -u +%H:%M:%SZ)" "$OUT" >&3
+finish_run || exit 1
 exit "$overall"
