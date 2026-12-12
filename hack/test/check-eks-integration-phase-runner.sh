@@ -59,9 +59,21 @@ k() {
  "spec":{},"status":{"allocatable":{"cpu":"1930m","memory":"7000Mi"},"conditions":[{"type":"Ready","status":"True"}]}}]}
 J
       ;;
-    *"get pods -A -o json"*) cat <<'J'
+    *"get pods -A -o json"*)
+      # The shell opened the snapshot's file before this ran, so a snapshot inside the archive is visible here.
+      find "$OUT" -name '*.json' >"$TMP/snapshots-in-archive"
+      cat <<'J'
 {"items":[{"metadata":{"namespace":"study","name":"collector"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
  "containers":[{"resources":{"requests":{"cpu":"1","memory":"1Gi"}}}]},"status":{"phase":"Running"}},
+ {"metadata":{"namespace":"study","name":"init-heavy"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ "overhead":{"cpu":"50m"},
+ "initContainers":[{"name":"side","restartPolicy":"Always","resources":{"requests":{"cpu":"100m"}}},
+  {"name":"prep","resources":{"requests":{"cpu":"400m"}}}],
+ "containers":[{"resources":{"requests":{"cpu":"200m"}}}]},"status":{"phase":"Running"}},
+ {"metadata":{"namespace":"study","name":"app-heavy"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ "initContainers":[{"name":"side","restartPolicy":"Always","resources":{"requests":{"cpu":"100m"}}},
+  {"name":"prep","resources":{"requests":{"cpu":"50m"}}}],
+ "containers":[{"resources":{"requests":{"cpu":"300m"}}}]},"status":{"phase":"Running"}},
  {"metadata":{"namespace":"done","name":"job"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
  "containers":[{"resources":{"requests":{"cpu":"500m"}}}]},"status":{"phase":"Succeeded"}}]}
 J
@@ -85,9 +97,14 @@ for f in pods.txt describe-pods.txt events.txt nodes.txt what.txt; do
 done
 grep -q 'Insufficient cpu' "$OUT/stall/verdict.txt" && ok "the verdict names the scheduler's complaint" ||
   bad "the verdict does not name the scheduler's complaint: $(cat "$OUT/stall/verdict.txt" 2>/dev/null)"
-grep -q 'cpu requested 1000m of allocatable 1930m' "$S/nodes.txt" &&
-  ok "the node view counts the running Pod's request and not the finished one's" ||
+# The init-heavy Pod reserves what the scheduler counts: its init step with the sidecar beside it (500m) exceeds its
+# containers with the sidecar (300m), plus its overhead (50m), so 550m.
+# The app-heavy Pod's containers run beside its sidecar, so 400m, more than its init step's 150m.
+grep -q 'cpu requested 1950m of allocatable 1930m' "$S/nodes.txt" &&
+  ok "the node view counts effective requests of running Pods and not the finished one's" ||
   bad "the node view is: $(tr '\n' ';' <"$S/nodes.txt" 2>/dev/null)"
+[ -s "$TMP/snapshots-in-archive" ] && bad "the whole-cluster snapshot was written inside the archive: $(head -1 "$TMP/snapshots-in-archive")" ||
+  ok "the whole-cluster snapshot is kept outside the archive"
 grep -q 'conditions: Ready=True' "$S/nodes.txt" && ok "the node view carries the node's conditions" ||
   bad "the node view carries no conditions"
 

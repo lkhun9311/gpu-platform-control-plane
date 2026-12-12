@@ -88,8 +88,12 @@ stall_diag() {
   k -n "$ns" describe pods >"$d/describe-pods.txt" 2>&1
   k -n "$ns" get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1
   # The node view is computed rather than taken from `describe nodes`, which would add every other tenant's Pods.
-  if k get nodes -o json >"$d/.nodes.json" 2>>"$d/nodes.txt" && k get pods -A -o json >"$d/.pods.json" 2>>"$d/nodes.txt"; then
-    python3 -I - "$d/.nodes.json" "$d/.pods.json" >>"$d/nodes.txt" 2>&1 <<'PY'
+  # The whole-cluster snapshots it reads stay outside the archive, because a phase stopped mid-way leaves them behind
+  # and they carry every workload's full spec.
+  local snap
+  snap=$(mktemp -d "${WORK:-${TMPDIR:-/tmp}}/stall-XXXXXX") || return 1
+  if k get nodes -o json >"$snap/nodes.json" 2>>"$d/nodes.txt" && k get pods -A -o json >"$snap/pods.json" 2>>"$d/nodes.txt"; then
+    python3 -I - "$snap/nodes.json" "$snap/pods.json" >>"$d/nodes.txt" 2>&1 <<'PY'
 import json, sys
 
 def cpu_m(v):
@@ -103,6 +107,30 @@ def mem_mi(v):
             return int(float(v[: -len(suf)]) * mul)
     return int(float(v) / 1048576)
 
+def req(ctr):
+    r = ctr.get("resources", {}).get("requests", {})
+    return cpu_m(r.get("cpu", "0")), mem_mi(r.get("memory", "0"))
+
+# effective follows the scheduler's arithmetic, not a sum of the app containers.
+# Sidecars (restartable init containers) run beside everything after them, an ordinary init step reserves itself plus
+# the sidecars started before it, and the Pod reserves the larger of that peak and its containers with the sidecars,
+# plus its overhead.
+def effective(spec):
+    out = []
+    for i in (0, 1):
+        side = peak = 0
+        for ctr in spec.get("initContainers", []):
+            if ctr.get("restartPolicy") == "Always":
+                side += req(ctr)[i]
+                peak = max(peak, side)
+            else:
+                peak = max(peak, req(ctr)[i] + side)
+        app = sum(req(ctr)[i] for ctr in spec.get("containers", [])) + side
+        over = spec.get("overhead", {})
+        extra = cpu_m(over.get("cpu", "0")) if i == 0 else mem_mi(over.get("memory", "0"))
+        out.append(max(app, peak) + extra)
+    return out
+
 nodes = json.load(open(sys.argv[1]))["items"]
 pods = json.load(open(sys.argv[2]))["items"]
 used = {}
@@ -111,11 +139,7 @@ for p in pods:
     # A finished Pod holds no resources, so counting it would invent a shortage.
     if not node or p.get("status", {}).get("phase") in ("Succeeded", "Failed"):
         continue
-    c = m = 0
-    for ctr in p["spec"].get("containers", []):
-        r = ctr.get("resources", {}).get("requests", {})
-        c += cpu_m(r.get("cpu", "0"))
-        m += mem_mi(r.get("memory", "0"))
+    c, m = effective(p["spec"])
     u = used.setdefault(node, [0, 0, []])
     u[0] += c
     u[1] += m
@@ -136,7 +160,7 @@ for n in nodes:
     print("  cpu requests: %s" % (", ".join(sorted(u[2])) or "none"))
 PY
   fi
-  rm -f "$d/.nodes.json" "$d/.pods.json"
+  rm -rf "$snap"
   why=$(grep -E 'FailedScheduling|Failed|BackOff|ErrImagePull' "$d/events.txt" 2>/dev/null | tail -1 | sed -E 's/ +/ /g' | cut -c1-300)
   echo "${what%% --timeout*} failed; ${why:-no warning event}; diagnostics in ${d#"$OUT"/}"
 }
