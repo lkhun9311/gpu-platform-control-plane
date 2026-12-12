@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "attempts": [
+    {
+      "host_ms": 1797032242827.142,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 0
+    }
+  ],
+  "pods": {
+    "gwha-gateway-764cfb6d8b-47r56": {
+      "uid": "4ea73790-a299-40d1-931b-a0e00f330f86",
+      "container": "containerd://8580325ea16c50ad4dc70a25f355c3d2831b0dac752a58dd42347bd65ada2452",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    }
+  }
+}

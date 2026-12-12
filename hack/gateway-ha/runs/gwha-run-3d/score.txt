@@ -1,0 +1,129 @@
+study gateway-ha-2026-12-12  run gwha-run-3d  commit 6a61e8bdceecd6d2abdf91a1fd79bcaac1f47c84  target kind  reps 3
+
+A. throughput ramp: max sustained RPS per repetition
+  comparison: inconclusive (max sustained RPS: 0 conclusive asis repetitions, under 2)
+
+B_podkill
+  podkill-asis-r1: {"refused": "podkill-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-asis-r2: {"refused": "podkill-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-asis-r3: {"refused": "podkill-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-tobe-r1: {"refused": "podkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-tobe-r2: {"refused": "podkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-tobe-r3: {"refused": "podkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  comparison: {"failed": {"verdict": "inconclusive", "why": "pod kill failed: 0 conclusive asis and 0 tobe repetitions, under 2"}, "recovery_s": {"verdict": "inconclusive", "why": "pod kill recovery_s: 0 conclusive asis and 0 tobe repetitions, under 2"}}
+  not_recovered_in_window: {"asis": 0, "tobe": 0}
+
+C_rolling
+  rolling-asis-r1: {"refused": "rolling-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-asis-r2: {"refused": "rolling-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-asis-r3: {"refused": "rolling-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-tobe-r1: {"refused": "rolling-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-tobe-r2: {"refused": "rolling-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-tobe-r3: {"refused": "rolling-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: {"asis": {"errors": [], "zero_downtime": "inconclusive"}, "tobe": {"errors": [], "zero_downtime": "inconclusive"}}
+
+D_rediskill
+  rediskill-tobe-r1: {"after_n": 6991, "availability": true, "baseline_errors": 0, "baseline_n": 1509, "completed_while_down": 0, "down": {"completed": 0, "n": 1044, "refused_by_gate": 1044}, "exposure": true, "failed": 1277, "failed_by": {"http_5xx:rate_limit_unavailable": 1277}, "outage_s": 11.231, "pass": true, "recovered_in_window": true, "recovery_s": 13.0, "refusals": {"rate_limit_unavailable": 1277}, "safety": true}
+  rediskill-tobe-r2: {"after_n": 6990, "availability": true, "baseline_errors": 0, "baseline_n": 1510, "completed_while_down": 0, "down": {"completed": 0, "n": 1043, "refused_by_gate": 1043}, "exposure": true, "failed": 1311, "failed_by": {"http_5xx:rate_limit_unavailable": 1311}, "outage_s": 11.774, "pass": true, "recovered_in_window": true, "recovery_s": 14.0, "refusals": {"rate_limit_unavailable": 1311}, "safety": true}
+  rediskill-tobe-r3: {"after_n": 6990, "availability": true, "baseline_errors": 0, "baseline_n": 1510, "completed_while_down": 0, "down": {"completed": 0, "n": 1044, "refused_by_gate": 1044}, "exposure": true, "failed": 1412, "failed_by": {"http_5xx:rate_limit_unavailable": 1412}, "outage_s": 11.818, "pass": true, "recovered_in_window": true, "recovery_s": 15.0, "refusals": {"rate_limit_unavailable": 1412}, "safety": true}
+  rediskillcap-tobe-r1: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 1045, "refused_by_gate": 1045}, "exposure": true, "failed": 2209, "failed_by": {"http_5xx:inflight_recovering": 1000, "http_5xx:inflight_unavailable": 1209}, "hold": {"completed": 0, "n": 914, "refused_by_gate": 914}, "outage_s": 11.231, "pass": true, "recovered_in_window": true, "recovery_s": 23.0, "refusals": {"inflight_recovering": 1000, "inflight_unavailable": 1209}, "safety": true}
+  rediskillcap-tobe-r2: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 1043, "refused_by_gate": 1043}, "exposure": true, "failed": 2278, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 1277}, "hold": {"completed": 0, "n": 912, "refused_by_gate": 912}, "outage_s": 11.774, "pass": true, "recovered_in_window": true, "recovery_s": 23.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 1277}, "safety": true}
+  rediskillcap-tobe-r3: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 1043, "refused_by_gate": 1043}, "exposure": true, "failed": 2330, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 1329}, "hold": {"completed": 0, "n": 912, "refused_by_gate": 912}, "outage_s": 11.818, "pass": true, "recovered_in_window": true, "recovery_s": 24.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 1329}, "safety": true}
+  verdict: "pass"
+
+E_capkill
+  capkill-tobe-r1: {"refused": "capkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  capkill-tobe-r2: {"refused": "capkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  capkill-tobe-r3: {"refused": "capkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: "inconclusive"
+
+F_redisfreeze
+  redisfreeze-tobe-r1: {"refused": "redisfreeze-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreeze-tobe-r2: {"refused": "redisfreeze-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreeze-tobe-r3: {"refused": "redisfreeze-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreezecap-tobe-r1: {"refused": "redisfreezecap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreezecap-tobe-r2: {"refused": "redisfreezecap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreezecap-tobe-r3: {"refused": "redisfreezecap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: "inconclusive"
+
+G_ratelimit
+  ratelimit-asis-r1: {"refused": "ratelimit-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-asis-r2: {"refused": "ratelimit-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-asis-r3: {"refused": "ratelimit-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-tobe-r1: {"refused": "ratelimit-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-tobe-r2: {"refused": "ratelimit-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-tobe-r3: {"refused": "ratelimit-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-control-r1: {"refused": "ratelimit-control-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-control-r2: {"refused": "ratelimit-control-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-control-r3: {"refused": "ratelimit-control-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: {"asis": "inconclusive", "control": "inconclusive", "tobe": "inconclusive"}
+
+H_cap
+  cap-asis-r1: {"refused": "cap-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-asis-r2: {"refused": "cap-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-asis-r3: {"refused": "cap-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-tobe-r1: {"refused": "cap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-tobe-r2: {"refused": "cap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-tobe-r3: {"refused": "cap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-control-r1: {"refused": "cap-control-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-control-r2: {"refused": "cap-control-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-control-r3: {"refused": "cap-control-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: {"asis": "inconclusive", "control": "inconclusive", "tobe": "inconclusive"}
+
+REFUSED: ramp-asis-r1: ramp-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-asis-r2: ramp-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-asis-r3: ramp-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-tobe-r1: ramp-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-tobe-r2: ramp-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-tobe-r3: ramp-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-direct-r1: ramp-direct-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-direct-r2: ramp-direct-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-direct-r3: ramp-direct-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-asis-r1: podkill-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-asis-r2: podkill-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-asis-r3: podkill-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-tobe-r1: podkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-tobe-r2: podkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-tobe-r3: podkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-asis-r1: rolling-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-asis-r2: rolling-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-asis-r3: rolling-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-tobe-r1: rolling-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-tobe-r2: rolling-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-tobe-r3: rolling-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreeze-tobe-r1: redisfreeze-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreeze-tobe-r2: redisfreeze-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreeze-tobe-r3: redisfreeze-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreezecap-tobe-r1: redisfreezecap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreezecap-tobe-r2: redisfreezecap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreezecap-tobe-r3: redisfreezecap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: capkill-tobe-r1: capkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: capkill-tobe-r2: capkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: capkill-tobe-r3: capkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-asis-r1: ratelimit-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-asis-r2: ratelimit-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-asis-r3: ratelimit-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-tobe-r1: ratelimit-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-tobe-r2: ratelimit-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-tobe-r3: ratelimit-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-control-r1: ratelimit-control-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-control-r2: ratelimit-control-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-control-r3: ratelimit-control-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-asis-r1: cap-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-asis-r2: cap-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-asis-r3: cap-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-tobe-r1: cap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-tobe-r2: cap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-tobe-r3: cap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-control-r1: cap-control-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-control-r2: cap-control-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-control-r3: cap-control-r3: no health gate record, so the arm may have been unhealthy when the run began
+INCONCLUSIVE: A: max sustained RPS: 0 conclusive asis repetitions, under 2
+INCONCLUSIVE: B_podkill: asis's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: B_podkill: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: C_rolling: asis's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: C_rolling: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: D_rediskill: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: F_redisfreeze: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: G_ratelimit: the control's verdict is inconclusive, not fail, so the test is not shown able to see over-admission
+INCONCLUSIVE: H_cap: the control's verdict is inconclusive, not fail, so the test is not shown able to see over-admission

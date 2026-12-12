@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "attempts": [
+    {
+      "host_ms": 1797032058877.603,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 1
+    },
+    {
+      "host_ms": 1797032068103.994,
+      "pods_ok": true,
+      "endpoints_before": "1",
+      "endpoints_after": "1",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 0
+    }
+  ],
+  "pods": {
+    "gwha-gateway-65cbbcc776-brqsw": {
+      "uid": "8c9afa53-26f9-429e-97f4-8413c5ce5711",
+      "container": "containerd://f0c062061810aeaf33a9d2e918f12f05ef17ea979cc70d0b962ea7fc6f172363",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    }
+  }
+}
