@@ -2251,6 +2251,18 @@ e2e_run() {
 #
 # docs/superpowers/specs/2026-12-12-gateway-ha-registration.md registers what it may claim and when it is void.
 # The runner creates its own two namespaces and labelled policies and removes them; it refuses namespaces that exist.
+# gateway_ha_clear RUN_ID_FILE deletes the namespaces and cluster-scoped objects that carry the recorded run's label.
+# It deletes nothing when the file is missing or does not hold an id the runner writes.
+gateway_ha_clear() {
+  local id sel
+  id="$(cat "$1" 2>/dev/null)" || return 1
+  [[ "$id" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || return 1
+  sel="gwha.lkhun9311.github.io/run=$id"
+  kc delete namespace -l "$sel" --ignore-not-found --wait=false || true
+  kc delete gpuquotapolicies,clusterrole,clusterrolebinding -l "$sel" --ignore-not-found || true
+  e2e_wait 300 kc get namespace -l "$sel" -o name || log "gateway-ha: its namespaces are still deleting"
+}
+
 gateway_ha_run() {
   local registry rc=0 status
   mkdir -p "$GATEWAY_HA_DIR"
@@ -2266,18 +2278,16 @@ gateway_ha_run() {
     timeout --signal=TERM --kill-after=120 "$GATEWAY_HA_BUDGET" bash hack/gateway-ha/rehearse-kind.sh "$GATEWAY_HA_DIR" \
     >"$EXDIR/gateway-ha.console" 2>&1 || rc=$?
   # The scorer exits 0 only when every registered number was computed; a FAIL among them is still a 0.
-  status="$(jq -r '[.refusals | length, .inconclusive | length] | @tsv' "$GATEWAY_HA_DIR/score.json" 2>/dev/null)"
+  # Each length is parenthesised, because a pipe binds looser than the comma and would read .inconclusive off a number.
+  status="$(jq -r '[(.refusals | length), (.inconclusive | length)] | @tsv' "$GATEWAY_HA_DIR/score.json" 2>/dev/null)"
   if ((rc == 0)); then
     ok "gateway-ha: every registered number computed; see $GATEWAY_HA_DIR/score.txt"
   else
     bad "gateway-ha: the runner exited $rc (refusals and inconclusive: ${status:-no score.json}); see $GATEWAY_HA_DIR/log.txt"
   fi
-  # A runner cut at its budget may not have reached its own cleanup, so its labelled objects are deleted here too.
-  kc delete namespace gateway-ha gateway-ha-serving --ignore-not-found --wait=false >>"$EXDIR/gateway-ha-login.log" 2>&1 || true
-  kc delete gpuquotapolicies,clusterrole,clusterrolebinding -l gwha.lkhun9311.github.io/study=gateway-ha-2026-12-12 \
-    --ignore-not-found >>"$EXDIR/gateway-ha-login.log" 2>&1 || true
-  e2e_wait 300 kc get namespace -l gwha.lkhun9311.github.io/study=gateway-ha-2026-12-12 -o name ||
-    log "gateway-ha: its namespaces are still deleting"
+  # A runner cut at its budget may not have reached its own cleanup, so what it created is deleted here too.
+  # Only by the run id it recorded before creating anything: a namespace or policy it did not make carries no such label.
+  gateway_ha_clear "$GATEWAY_HA_DIR/run-id.txt" >>"$EXDIR/gateway-ha-login.log" 2>&1 || log "gateway-ha: nothing of its own to delete"
   return "$rc"
 }
 
