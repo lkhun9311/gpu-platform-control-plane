@@ -116,10 +116,19 @@ func TestAccountsShowQueueDropsAsAShortfall(t *testing.T) {
 	}
 }
 
+// recordOnly records every span without sampling it, so OnEnd sees spans the batch processor will never export.
+// NeverSample would not do: its spans do not record, and no processor is called for them at all.
+type recordOnly struct{}
+
+func (recordOnly) ShouldSample(sdktrace.SamplingParameters) sdktrace.SamplingResult {
+	return sdktrace.SamplingResult{Decision: sdktrace.RecordOnly}
+}
+func (recordOnly) Description() string { return "recordOnly" }
+
 // Unsampled spans never reach the batch processor, so counting them as ended would report a drop that did not happen.
 func TestAccountsSkipUnsampledSpans(t *testing.T) {
 	a := &spanAccounts{}
-	tp := newAccountedProvider(&fakeExporter{}, a, nil, sdktrace.WithSampler(sdktrace.NeverSample()))
+	tp := newAccountedProvider(&fakeExporter{}, a, nil, sdktrace.WithSampler(recordOnly{}))
 	endSpans(tp, 3)
 	flush(t, tp)
 	if got := a.counts(); got != (SpanCounts{}) {
