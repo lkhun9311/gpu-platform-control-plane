@@ -746,7 +746,10 @@ remove_canary() {
     sha=$(g rev-parse HEAD)
   fi
   CANARY_SHA=
-  app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-remove-canary" "$OUT/gitops/steps.tsv"
+  app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-remove-canary" "$OUT/gitops/steps.tsv" || return 1
+  # A synced prune has only started the deletion; a canary committed again before the old object is gone would be
+  # applied to the terminating one and never become Ready, as the first Argo CD rehearsal's roll-back showed.
+  await_gone "$BASE-canary"
 }
 
 # revision_of FILE: the model-release revision annotation of a rendered InferenceDeployment.
