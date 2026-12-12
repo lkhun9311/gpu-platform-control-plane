@@ -223,8 +223,8 @@ else
 fi
 # The reproduction study's two shared arms per block, their order, scorer and the limits its cost section was computed for.
 if [[ "$(holdcap_repeats holdcap-reproduce-2026-12-13)" == 1 &&
-  "$(holdcap_arms holdcap-reproduce-2026-12-13)" == "Shared SharedOff" &&
-  "$(holdcap_registered_order holdcap-reproduce-2026-12-13)" == "SharedOff Shared SharedOff Shared SharedOff Shared " &&
+  "$(holdcap_arms holdcap-reproduce-2026-12-13)" == "Off HoldCap" &&
+  "$(holdcap_registered_order holdcap-reproduce-2026-12-13)" == "Off HoldCap HoldCap Off HoldCap Off " &&
   "$(holdcap_cell_budget holdcap-reproduce-2026-12-13) $(holdcap_scorer holdcap-reproduce-2026-12-13)" == "1200 score_reproduce.py" &&
   "$(holdcap_max_spot holdcap-reproduce-2026-12-13) $(holdcap_max_ttl holdcap-reproduce-2026-12-13)" == "0.68 260" ]]; then
   ok "the reproduction study gets its registered arms, order, scorer and limits"
@@ -413,6 +413,50 @@ if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; 
   ok "run.sh releases the collector on every exit, a stop included"
 else
   bad "run.sh does not release the collector on exit"
+fi
+
+# The warm-up is judged by the engine's own token count, as the study's served definition is, because a stream that falls
+# behind sends two tokens in one event and a whole answer then shows fewer content frames than tokens.
+stream() { # $1 content events, $2 completion tokens in the usage chunk ("" for none), $3 DONE lines
+  local i
+  for ((i = 0; i < $1; i++)); do printf 'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'; done
+  [[ -n "$2" ]] && printf 'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":%s}}\n\n' "$2"
+  for ((i = 0; i < $3; i++)); do printf 'data: [DONE]\n\n'; done
+}
+if out="$(stream 63 64 1 | warmup_served 64)"; then
+  ok "a warm-up whose 64 tokens arrived in 63 events is complete"
+else
+  bad "a merged-frame warm-up was refused: $out"
+fi
+for c in "64 63 1:one token short" "64 - 1:no usage chunk" "64 64 0:no DONE" "64 64 2:two DONE lines"; do
+  read -r ev tok dn <<<"${c%%:*}"
+  [[ "$tok" == - ]] && tok=""
+  if out="$(stream "$ev" "$tok" "$dn" | warmup_served 64)"; then
+    bad "a warm-up with ${c#*:} was accepted"
+  else
+    ok "a warm-up with ${c#*:} is refused: $out"
+  fi
+done
+
+# Every collector call is bounded by what its phase has left, so a stalled exec cannot carry a cell past its end.
+start=$(date +%s)
+CELL_END=$((start + 125)) bounded sleep 30
+rc=$?
+if [[ "$rc" == 124 ]] && (($(date +%s) - start <= 8)); then
+  ok "a stalled collector call ends 120 s before its cell's end, here after 5 s"
+else
+  bad "a stalled collector call returned $rc after $(($(date +%s) - start)) s"
+fi
+got="$(CELL_END="" STUDY_DEADLINE=$(($(date +%s) + 1000)) TEARDOWN_RESERVE=600 collector_budget)"
+if ((got >= 278 && got <= 280)); then
+  ok "outside a cell the bound is the study deadline less its teardown reserve and 120 s: $got s"
+else
+  bad "outside a cell the bound was $got s, not 280"
+fi
+if grep -q '^in_collector() { bounded kubectl' hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh bounds every collector exec"
+else
+  bad "run.sh's in_collector is not bounded"
 fi
 
 if ((fails)); then

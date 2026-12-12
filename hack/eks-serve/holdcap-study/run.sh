@@ -65,7 +65,8 @@ stop() {
   printf '%s\n' "$*" >"$OUT/STOPPED"
   exit 1
 }
-in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+# Every exec is bounded by what its phase has left (lib.sh, bounded), since a stalled stream outlives --request-timeout.
+in_collector() { bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" exec collector -- "$@"; }
 
 # The arm order the registration fixes: sha256("<seed>/<arm>") ascending.
 order() {
@@ -296,7 +297,7 @@ out = sys.argv[1]
 for name, chars, tokens in (("premium", 200, 64), ("contender", 40000, 16)):
     prompt = open(f"{out}/.prompt-{chars}.txt").read().rstrip("\n")
     body = {"model": "Qwen/Qwen2.5-3B-Instruct", "stream": True, "max_tokens": tokens, "min_tokens": tokens,
-            "messages": [{"role": "user", "content": prompt}]}
+            "stream_options": {"include_usage": True}, "messages": [{"role": "user", "content": prompt}]}
     json.dump(body, open(f"{out}/warmup-{name}.json", "w"))
 PY
 
@@ -349,9 +350,9 @@ if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300
 fi
 k -n "$COLLECTOR_NS" get pod collector -o json >"$OUT/collector-pod.json"
 in_collector mkdir -p /study
-k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
+bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
 for f in "${TRACES[@]}" "$OUT"/warmup-{premium,contender}.json; do
-  k -n "$COLLECTOR_NS" cp "$f" "collector:/study/$(basename "$f")" >>"$OUT/run.log" 2>&1 || stop "copy $(basename "$f")"
+  bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" cp "$f" "collector:/study/$(basename "$f")" >>"$OUT/run.log" 2>&1 || stop "copy $(basename "$f")"
 done
 in_collector chmod +x /study/benchharness
 [[ "$(in_collector sha256sum /study/benchharness | cut -d' ' -f1)" == "$(cat "$OUT/benchharness.sha256")" ]] || stop "the harness in the collector is not the one built"
@@ -493,6 +494,14 @@ for seed in "${SEEDS[@]}"; do
     # Engine load time varied widely between the cells of 2026-12-07, and nothing recorded it per cell.
     log "cell $name: engine $E_POD ready on $E_NODE $((ENGINE_READY_AT - (CELL_END - CELL_BUDGET)))s after the cell start (when the readiness poll first saw it)"
     PREV_ENGINE_UID="$E_UID"
+    # An instance ID does not name the physical card, so the card's own UUID is recorded where the engine container can
+    # read it; a stub engine cannot, and its cell goes on without it.
+    if bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$SERVE_NS" exec "$E_POD" -- \
+      nvidia-smi --query-gpu=uuid,name,driver_version --format=csv,noheader >"$D/gpu.txt" 2>>"$OUT/run.log"; then
+      log "cell $name: card $(tr '\n' ' ' <"$D/gpu.txt")"
+    else
+      log "cell $name: the card's UUID could not be read from the engine container"
+    fi
     modes=""
     for _ in $(seq 1 30); do
       modes="$(backend_modes "$GW_IP")"
@@ -502,6 +511,14 @@ for seed in "${SEEDS[@]}"; do
     [[ "$modes" == "$([[ $mode == HoldCap ]] && echo hold-cap || echo gateway) off" ]] || cell_failed "the gateway reports '$modes' for the backend"
     args="$(k -n "$SERVE_NS" logs "$E_POD" 2>/dev/null | grep -m1 'non-default args' || true)"
     [[ -n "$args" ]] || cell_failed "the engine logged no non-default args"
+    # Each cell's engine is the one measured, not only the first engine serve-ready checked and the runner discarded:
+    # HoldCap with the 384 cap and Off with none, every other argument as measured.
+    # A stub engine prints no vLLM arguments, so a rehearsal records the line and skips the comparison.
+    printf '%s\n' "$args" >"$D/engine-args.txt"
+    if [[ -z "${STUDY_REHEARSAL:-}" ]] && ! python3 "$REPO/hack/holdcap-conformance/check-engine-args.py" "$D/engine-args.txt" \
+      "$([[ $mode == HoldCap ]] && echo 384 || echo 0)" Qwen/Qwen2.5-3B-Instruct >"$D/engine-args-check.txt" 2>&1; then
+      cell_failed "the engine's arguments are not the measured set: $(tr '\n' ' ' <"$D/engine-args-check.txt")"
+    fi
     [[ "$(k get gpuquotapolicy -o json | python3 -c '
 import json, sys
 items = json.load(sys.stdin)["items"]
@@ -520,9 +537,10 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
       in_collector wget -qO "/study/warmup-$CN-$w.out" -T 60 --header "Authorization: Bearer $key" \
         --header "Content-Type: application/json" --post-file "/study/warmup-$w.json" "$GW_URL/v1/chat/completions" ||
         cell_failed "the $w warm-up request failed"
-      frames="$(in_collector sh -c "grep -c '\"content\":\"[^\"]' /study/warmup-$CN-$w.out; grep -c 'data: \[DONE\]' /study/warmup-$CN-$w.out" | tr '\n' ' ')"
-      read -r n done_n <<<"$frames"
-      [[ "$done_n" == 1 && "$n" -ge "$want" ]] || cell_failed "the $w warm-up did not complete in full ($frames)"
+      # The engine's usage count decides, as in the scorer; counting content events refused whole answers whose tokens
+      # the stream had merged.
+      why="$(in_collector cat "/study/warmup-$CN-$w.out" | warmup_served "$want")" ||
+        cell_failed "the $w warm-up did not complete in full ($why)"
     done
     engine_idle "$E_IP" 120 || cell_failed "the engine was not idle before the replay"
     metrics_of "$E_IP:8000" >"$D/metrics-engine-before.prom" || cell_failed "engine metrics before"
@@ -540,7 +558,7 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
       --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" --study "$STUDY_ID" \
       "${trace_args[@]}" ||
       cell_failed "derive manifest"
-    k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$CN.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
+    bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$CN.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
 
     # Samples every 5 s until the replay returns, in the background; each is one JSON line.
     # Each tick's reads are timed in sampler-reads.tsv, so a long interval can be traced to the read that made it.
@@ -590,6 +608,11 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
     if ! same_identity "$OUT/identity-start.json" "$D/identity-after.json"; then
       stop "the frozen identity changed after cell $name"
+    fi
+    # A cell its study's own checks void cannot count, so the run stops here rather than buying the cells after it; a
+    # valid cell that misses a registered line is an outcome and goes on.
+    if ! why="$(python3 "$HERE/cell_check.py" "$RD" "$name" 2>&1)"; then
+      stop "cell $name is invalid by its study's own checks: $(tr '\n' ';' <<<"$why")"
     fi
   done
 done

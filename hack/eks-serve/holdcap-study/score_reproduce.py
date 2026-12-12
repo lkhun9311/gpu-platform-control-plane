@@ -24,9 +24,12 @@ from score import CONTENDER, PREMIUM, Unscorable, nearest_rank  # noqa: E402
 
 STUDY = score.REPRODUCE
 SEEDS = (851, 852, 853)
-ARMS = {"Shared": "HoldCap", "SharedOff": "Off"}
-# sha256("<seed>/<arm>") ascending, as every hold-cap study fixed its order; lib.sh's holdcap_registered_order states it.
-ORDER = {seed: ("SharedOff", "Shared") for seed in SEEDS}
+# The arms are named by their engine mode, as the product study's were, so sha256("<seed>/<arm>") ascending runs Off
+# first in one block and HoldCap first in two, and position within a block cannot stand in for the arm.
+# combined.py shows them as Shared and SharedOff, the capacity study's names for the same two cells.
+ARMS = {"HoldCap": "HoldCap", "Off": "Off"}
+# lib.sh's holdcap_registered_order states the same order for the runner.
+ORDER = {851: ("Off", "HoldCap"), 852: ("HoldCap", "Off"), 853: ("HoldCap", "Off")}
 # The exploratory tolerance combined.py derives from the 2026-12-11 session and the five product sessions, registered
 # here as a number so a later archive cannot move it.
 TOLERANCE_MS = 541.7
@@ -46,24 +49,37 @@ def premium(c: score.Cell) -> tuple[float, float]:
     return nearest_rank(values, 0.99), sum(not math.isinf(v) for v in values) / len(values)
 
 
-def block(seed: int, shared: score.Cell, off: score.Cell) -> tuple[str, list[str]]:
-    """("ok" | "failed" | VOID, lines) for one block whose two cells are valid."""
+def absolute(seed: int, shared: score.Cell) -> tuple[bool, float, list[str]]:
+    """(R1 and R2 both hold, the HoldCap premium p99, their lines), read from the HoldCap cell alone."""
     hc_p99, _ = premium(shared)
-    off_p99, off_served = premium(off)
     tenants = [score_saved.Tenant(shared.rows, t) for t in (PREMIUM, CONTENDER)]
     slo = all(t.ok for t in tenants)
     lines = [f"block {seed} {'ok ' if slo else 'BAD'} R1 shared card meets the 2026-12-11 SLO: "
              + "; ".join(f"{t.tenant} {t.detail}" for t in tenants),
              f"block {seed} {'ok ' if hc_p99 <= TOLERANCE_MS else 'BAD'} R2 shared premium TTFT p99 "
              f"{hc_p99:.1f} ms (tolerance {TOLERANCE_MS})"]
+    return slo and hc_p99 <= TOLERANCE_MS, hc_p99, lines
+
+
+def block(seed: int, shared: score.Cell, off: score.Cell | None) -> tuple[str, list[str]]:
+    """("ok" | "failed" | VOID, lines) for one block whose HoldCap cell is valid; off is None when it is not.
+
+    R1 and R2 read only the HoldCap cell, so a miss there refutes whether or not the Off cell is usable; only R3, which
+    divides by the Off cell, needs it.
+    """
+    held, hc_p99, lines = absolute(seed, shared)
+    if off is None:
+        return ("failed" if not held else VOID), lines + [f"block {seed} R3 unusable: the Off cell is not valid"]
+    off_p99, off_served = premium(off)
     # A denominator with failures read as infinite, or with premium requests not served, would make any finite shared
     # p99 look like an improvement, so the relative line refuses it instead.
     if not (math.isfinite(off_p99) and off_p99 > 0 and off_served >= score_saved.PREMIUM_SERVED_MIN):
-        return VOID, lines + [f"block {seed} R3 unusable: SharedOff premium p99 {off_p99} ms, served {off_served:.4f}"]
+        return ("failed" if not held else VOID), lines + [
+            f"block {seed} R3 unusable: SharedOff premium p99 {off_p99} ms, served {off_served:.4f}"]
     ratio = hc_p99 / off_p99
     lines.append(f"block {seed} {'ok ' if ratio <= RELATIVE_MAX else 'BAD'} R3 Shared / SharedOff premium p99 "
                  f"{hc_p99:.1f} / {off_p99:.1f} ms = {ratio:.3f} (at most {RELATIVE_MAX})")
-    return ("ok" if slo and hc_p99 <= TOLERANCE_MS and ratio <= RELATIVE_MAX else "failed"), lines
+    return ("ok" if held and ratio <= RELATIVE_MAX else "failed"), lines
 
 
 def judge(run: str, traces: str, identity_start: dict, report: list[str] | None = None) -> tuple[str, list[str]]:
@@ -88,14 +104,15 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
                 problems[name] = "invalid: " + "; ".join(bad)
     lines, outcomes = [], []
     for seed in SEEDS:
-        names = [f"{seed}-{arm}" for arm in ("Shared", "SharedOff")]
+        names = [f"{seed}-{arm}" for arm in ("HoldCap", "Off")]
         broken = [f"{n} {problems[n]}" for n in names if n in problems]
-        if broken:
+        lines += [f"block {seed} void: {b}" for b in broken]
+        # Without a valid HoldCap cell no line can be read; without a valid Off cell only R3 cannot.
+        if names[0] in problems:
             outcomes.append(VOID)
-            lines += [f"block {seed} void: {b}" for b in broken]
             continue
         try:
-            got, block_lines = block(seed, built[names[0]], built[names[1]])
+            got, block_lines = block(seed, built[names[0]], None if names[1] in problems else built[names[1]])
         except Unscorable as exc:
             got, block_lines = VOID, [f"block {seed} void: {exc}"]
         outcomes.append(got)
@@ -111,6 +128,14 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
                     preempted = "unreadable"
                 report.append(f"{name}: {score_capacity.engine_figures(c)}; {preempted} preemption(s), "
                               f"{c.refusals()} refusal(s)")
+        # The earlier product study judged what HoldCap costs the contender; this study does not, so it reports it
+        # beside the verdict, where a reader can weigh it against the premium margin.
+        for seed in SEEDS:
+            hc, off = built.get(f"{seed}-HoldCap"), built.get(f"{seed}-Off")
+            if hc is not None and off is not None:
+                report.append(f"block {seed} contender cost (reported, not judged): HoldCap "
+                              f"{score_saved.Tenant(hc.rows, CONTENDER).detail} against Off "
+                              f"{score_saved.Tenant(off.rows, CONTENDER).detail}")
         report.append("GPU utilisation: not recorded; the study's runner scrapes no DCGM exporter")
     why = []
     if extra:
