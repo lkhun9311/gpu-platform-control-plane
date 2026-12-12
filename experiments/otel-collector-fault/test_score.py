@@ -14,7 +14,9 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score  # noqa: E402
 
-CONTRACT = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "contract.json")))
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONTRACT = json.load(open(os.path.join(HERE, "contract.json")))
+REDUCED = json.load(open(os.path.join(HERE, "contract-reduced.json")))
 OPS = CONTRACT["trace"]["operations"]
 NS = score.NS
 # The client Pod's uptime and the host clock at the first block's start; each block is 1000 s after the last.
@@ -22,9 +24,9 @@ UP0_CS = 100_000
 HOST0 = 1_800_000_000 * NS
 
 
-def build(out, mutate=None):
+def build(out, mutate=None, contract=CONTRACT):
     """Writes a passing BLOCKS run into out; mutate(state) may change the state before it is written."""
-    run = CONTRACT["run"]
+    run = contract["run"]
     kinds = run["blocks"].split()
     rate, block_s = run["pace_rps"], run["block_s"]
     st = {"kinds": kinds, "rows": [], "blocks": [], "settings": dict(run), "verdict": None, "jaeger_restarts": "0"}
@@ -119,11 +121,11 @@ def write(out, st):
 
 
 class ScoreTest(unittest.TestCase):
-    def run_case(self, mutate=None):
+    def run_case(self, mutate=None, fixture_contract=CONTRACT, score_contract=CONTRACT):
         out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, out)
-        build(out, mutate)
-        return score.score(out, CONTRACT)
+        build(out, mutate, fixture_contract)
+        return score.score(out, score_contract)
 
     def assertFlagged(self, v, verdict, needle):
         self.assertEqual(v["verdict"], verdict, v["invalid"] + v["fail"] + v["notes"])
@@ -136,6 +138,22 @@ class ScoreTest(unittest.TestCase):
         fault = [b for b in v["blocks"] if b["kind"] != "control"]
         self.assertTrue(all(b["spans_missing"] == 2700 and b["gateway_spans"]["inferred_drop"] == 900 for b in fault))
         self.assertTrue(all(b["spans_missing_not_covered_by_gateway_counters"] == 0 for b in fault))
+
+    def test_reduced_contract_changes_only_the_registered_reduction(self):
+        full = json.loads(json.dumps(CONTRACT))
+        reduced = json.loads(json.dumps(REDUCED))
+        self.assertEqual(reduced["contract"], full["contract"] + "-reduced")
+        self.assertEqual(reduced["run"]["blocks"], "control graceful abrupt")
+        reduced["contract"] = full["contract"]
+        reduced["run"]["blocks"] = full["run"]["blocks"]
+        self.assertEqual(reduced, full)
+
+    def test_three_blocks_pass_only_the_reduced_registration(self):
+        reduced = self.run_case(fixture_contract=REDUCED, score_contract=REDUCED)
+        self.assertEqual(reduced["verdict"], "PASS", reduced["invalid"] + reduced["fail"])
+        full = self.run_case(fixture_contract=REDUCED, score_contract=CONTRACT)
+        self.assertEqual(full["verdict"], "REHEARSAL-PASS")
+        self.assertTrue(any("not the registered cell" in note for note in full["notes"]))
 
     def test_a1_a_control_span_missing_fails(self):
         def m(st):
@@ -232,6 +250,22 @@ class ScoreTest(unittest.TestCase):
         def m(st):
             st["blocks"][1]["stamps"] = [(n, v + 70 * NS if n == "collector_gone" else v) for n, v in st["blocks"][1]["stamps"]]
         self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1")
+
+    def test_a2_a_fault_after_the_follower_wait_bound_fails(self):
+        def m(st):
+            blk = st["blocks"][1]
+            launch = dict(blk["stamps"])["launch"]
+            late = launch + (CONTRACT["run"]["fault_at_s"] + CONTRACT["gates"]["max_follow_wait_s"]) * NS + 1
+            blk["stamps"] = [(n, late if n == "fault_start" else v) for n, v in blk["stamps"]]
+        self.assertFlagged(self.run_case(m), "FAIL", "more than 15 s after")
+
+    def test_a2_a_fault_whose_hold_exceeds_the_block_fails(self):
+        def m(st):
+            blk = st["blocks"][1]
+            launch = dict(blk["stamps"])["launch"]
+            start = launch + (CONTRACT["run"]["block_s"] - CONTRACT["run"]["fault_hold_s"]) * NS + 1
+            blk["stamps"] = [(n, start if n == "fault_start" else v) for n, v in blk["stamps"]]
+        self.assertFlagged(self.run_case(m), "FAIL", "do not fit inside")
 
     def test_a3_a_refused_request_in_a_fault_block_fails(self):
         def m(st):

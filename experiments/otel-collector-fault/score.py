@@ -23,6 +23,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NS = 1_000_000_000
+COLLECTOR_LOG_PATTERN = r'^(?:Timestamp: |\d{4}-\d{2}-\d{2}T\S+\t(?:debug|info|warn|error)\t)'
 
 
 def read_kv(path):
@@ -122,6 +123,9 @@ def score(out, contract):
     expected_ops = c["trace"]["operations"]
     settings = read_kv(os.path.join(out, "blocks.txt"))
     reg = c["run"]
+    fault_at_s = int(settings.get("fault_at_s", reg["fault_at_s"]))
+    fault_hold_s = int(settings.get("fault_hold_s", reg["fault_hold_s"]))
+    block_s = int(settings.get("block_s", reg["block_s"]))
     registered = (settings.get("blocks") == reg["blocks"] and
                   all(str(reg[k]) == settings.get(k) for k in
                       ("pace_rps", "block_s", "fault_at_s", "fault_hold_s", "settle_s", "concurrency",
@@ -195,6 +199,18 @@ def score(out, contract):
         if fs is None or gone is None or rs is None:
             fail.append("A2 block %d (%s): the fault was not applied (stamps %s)" % (b, kind, sorted(stamps)))
             continue
+        launch = stamp_ns(stamps, "launch")
+        if launch is None:
+            fail.append("A2 block %d (%s): the block launch was not stamped" % (b, kind))
+        else:
+            max_start = launch + (fault_at_s + g["max_follow_wait_s"]) * NS
+            if fs > max_start:
+                fail.append("A2 block %d (%s): the fault started more than %d s after its %d s schedule"
+                            % (b, kind, g["max_follow_wait_s"], fault_at_s))
+            block_end = launch + block_s * NS
+            if fs + fault_hold_s * NS > block_end:
+                fail.append("A2 block %d (%s): the fault and its %d s hold do not fit inside the %d s block"
+                            % (b, kind, fault_hold_s, block_s))
         # The old collector's own log says which fault it met: a graceful stop ends in its shutdown, a SIGKILL never
         # reaches one.
         # A failed kubectl logs writes its error into the same file, so only collector output makes the capture valid.
@@ -210,8 +226,7 @@ def score(out, contract):
         else:
             old_log = open(lp).read()
             capture_error = any(line.startswith(("Error from server", "error:")) for line in old_log.splitlines())
-            collector_output = (re.search(r'^\d{4}-\d\d-\d\dT\S+\t(debug|info|warn|error)\t', old_log, re.MULTILINE)
-                                or re.search(r'^Timestamp: ', old_log, re.MULTILINE))
+            collector_output = re.search(COLLECTOR_LOG_PATTERN, old_log, re.MULTILINE)
             if capture_error or not collector_output:
                 fail.append("A2 block %d (%s): the log of the old collector is not a clean capture of its output, so the fault it met is unknown"
                             % (b, kind))

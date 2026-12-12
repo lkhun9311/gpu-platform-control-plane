@@ -33,7 +33,7 @@ A trace is complete when Jaeger holds all nine registered gateway operations for
 | Gate | Holds when |
 |---|---|
 | A1 control | every request of every control block answered 200 with usage, every trace complete, and the block's counters show no errored or dropped span |
-| A2 fault applied | every fault block stamps the fault, the collector gone for ≥ 30 s, a new collector Pod (new UID); the old collector's log ends in `Shutdown complete.` for graceful and not for abrupt, which also stamps its SIGKILL |
+| A2 fault applied | every fault block stamps the fault no later than its 30 s schedule plus the 15 s log-follower wait bound, and the fault plus its 90 s hold fits within the block; the collector is gone for ≥ 30 s and a new collector Pod (new UID) replaces it; the old collector's tab-separated zap log ends in `Shutdown complete.` for graceful and not for abrupt, which also stamps its SIGKILL |
 | A3 serving bounded | every request of every fault block answered; end-to-end p99 of requests meant to start in the fault window ≤ 1.5 × the pooled control p99 + 50 ms |
 | A4 detected | in every fault block with a missing span, the block's own `export_error` or inferred drop (ended − exported − export_error) is > 0 |
 | A5 associated | every incomplete trace of a fault block is meant to start inside its fault window |

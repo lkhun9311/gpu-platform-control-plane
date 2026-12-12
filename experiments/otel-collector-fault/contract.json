@@ -36,6 +36,7 @@
     "max_lag_ms": 100,
     "max_lagged_fraction": 0.01,
     "max_restore_to_ready_s": 60,
+    "max_follow_wait_s": 15,
     "min_down_s": 30,
     "min_recovery_s": 30,
     "min_recovery_requests": 200

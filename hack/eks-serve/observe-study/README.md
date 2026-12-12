@@ -71,6 +71,16 @@ Expected rather than worst: about 6.5 h of card and 7.5 h of cluster.
 At 0.62 USD/h for the g5.xlarge Spot card and 0.31 USD/h for EKS with two t3.large, that is about 4.0 + 2.3 = 6.3 USD,
 about 8,900 KRW at 1,400 KRW/USD; the worst case is about 8.0 USD, 11,200 KRW.
 
+## Reduced registered variant
+
+Set `OBSERVE_VARIANT=reduced` to run the separately registered reduced cell under the lower paid-session cost cap.
+It drops the ladder's second repetition, so its report makes no agreement-between-repetitions claim.
+It drops six of the nine collector fault blocks, leaving one control, one graceful fault and one abrupt fault block.
+It keeps the ladder grid, 900 s holds, sub-windows, overload and recovery cycle, and the complete observability timeline.
+It also keeps every collector fault kind, the pacing and timing settings, and all scorer gates.
+The reduced defaults make `SERVE_BUDGET` 19,400 s and require `TTL_MINUTES` of at least 384 after the cluster allowance.
+Its evidence is scored only against the `-reduced` ladder and collector fault contracts and is never reported as the full cell.
+
 ## Rehearsal
 
 `flock ~/workspace/temp/tmp-disk/kind.lock hack/eks-serve/observe-study/rehearse-kind.sh` runs prepare and run on a

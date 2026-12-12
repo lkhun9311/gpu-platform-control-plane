@@ -328,8 +328,11 @@ def report(c, out):
     invalid = [f"r{r}-{p}-{v['rate_rps']:g}: {'; '.join(v['invalid_reasons'])}" for r, p, v in hs if not v["valid"]]
     nxt = next_step(c, out)
     complete = nxt["kind"] == "done" and not invalid
-    rep = {"contract": c["contract"], "complete": complete, "invalid": invalid, "paths": paths, "paired": pairs,
-           "repetitions_are": "within one session on one engine, not independent sessions"}
+    rep = {"contract": c["contract"], "complete": complete, "invalid": invalid, "paths": paths, "paired": pairs}
+    if lad["repetitions"] == 1:
+        rep["repetitions"] = 1
+    else:
+        rep["repetitions_are"] = "within one session on one engine, not independent sessions"
     dump(rep, os.path.join(out, "report.json"))
     return rep
 

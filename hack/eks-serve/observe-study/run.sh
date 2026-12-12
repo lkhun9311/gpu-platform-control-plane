@@ -16,6 +16,7 @@
 #   EXDIR             the session's evidence directory (required); the run writes under $EXDIR/observe-study
 #   STUDY_DEADLINE    epoch seconds by which the session must begin its teardown (required for run)
 #   TEARDOWN_RESERVE  seconds kept free before STUDY_DEADLINE (default 600)
+#   OBSERVE_CONTRACT  registered ladder contract, full by default or the reduced registration
 #   REHEARSAL         1 only from rehearse-kind.sh: the stand-in engine, the contract with time scaled by REHEARSAL_SCALE,
 #                     and uncommitted files allowed
 #   REHEARSAL_SCALE   rehearsal only: the time scale (default 0.1)
@@ -29,6 +30,11 @@ SUB="${1:-}"
 : "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}"
 REHEARSAL="${REHEARSAL:-0}"
 TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-600}"
+OBSERVE_CONTRACT="${OBSERVE_CONTRACT:-experiments/gateway-sustained-capacity/contract.json}"
+case "$OBSERVE_CONTRACT" in
+  experiments/gateway-sustained-capacity/contract.json | experiments/gateway-sustained-capacity/contract-reduced.json) ;;
+  *) echo "OBSERVE_CONTRACT must name a registered full or reduced contract, not '$OBSERVE_CONTRACT'" >&2; exit 1 ;;
+esac
 SERVE_NS=serve-a
 TENANT=serve-a
 NAME=observe
@@ -42,7 +48,8 @@ KEYFILE="$EXDIR/observe-key.txt"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)" || exit 1
 TOOLING=(hack/eks-serve/observe-study/run.sh hack/eks-serve/observe-study/engine.yaml
-  experiments/gateway-sustained-capacity/contract.json experiments/gateway-sustained-capacity/ladder.py
+  experiments/gateway-sustained-capacity/contract.json experiments/gateway-sustained-capacity/contract-reduced.json
+  experiments/gateway-sustained-capacity/ladder.py
   experiments/gpu-observability-timeline/timeline.py experiments/gpu-observability-timeline/sampler.py
   experiments/a10g-capacity/kit/analysis.py config/dcgm-exporter)
 CLEAN=("${TOOLING[@]}" hack/eks-serve/observe-study/README.md cmd/capacityrun internal/bench)
@@ -108,7 +115,7 @@ prepare() {
   mkdir -p "$PIN/bin"
   (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$PIN/bin/capacityrun" ./cmd/capacityrun) >>"$OUT/run.log" 2>&1 ||
     stop "build capacityrun"
-  C="$PIN/experiments/gateway-sustained-capacity/contract.json"
+  C="$PIN/$OBSERVE_CONTRACT"
   if [[ "$REHEARSAL" == 1 ]]; then
     python3 -I "$PIN/experiments/gateway-sustained-capacity/ladder.py" scaled "$C" "${REHEARSAL_SCALE:-0.1}" >"$PIN/contract.json" ||
       stop "scale the contract"

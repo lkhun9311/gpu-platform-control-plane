@@ -10,6 +10,8 @@ import ladder
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 A10G = os.path.join(HERE, "..", "a10g-capacity", "kit", "contract.json")
+FULL = os.path.join(HERE, "contract.json")
+REDUCED = os.path.join(HERE, "contract-reduced.json")
 
 
 def contract():
@@ -200,6 +202,32 @@ class DriverTest(Base):
         self.assertEqual(r["paths"]["r1-direct"]["result"], "6 req/s held, 7 did not")
         self.assertEqual(r["paths"]["r2-gateway"]["result"], "not run")
         self.assertFalse(r["complete"])
+
+    def test_one_repetition_finishes_without_planning_rep_two(self):
+        self.c["ladder"]["repetitions"] = 1
+        for p in ("direct", "gateway"):
+            self.put(1, p, 6, True)
+            self.put(1, p, 7, False)
+            os.makedirs(os.path.join(self.tmp, "cycles", f"r1-{p}"))
+            ladder.dump({}, os.path.join(self.tmp, "cycles", f"r1-{p}", "verdict.json"))
+        self.assertEqual(ladder.next_step(self.c, self.tmp)["kind"], "done")
+        report = ladder.report(self.c, self.tmp)
+        self.assertEqual(report["repetitions"], 1)
+        self.assertNotIn("repetitions_are", report)
+        self.assertFalse(any(key.startswith("r2-") for key in report["paths"]))
+
+
+class ContractTest(unittest.TestCase):
+    def test_reduced_contract_changes_only_the_registered_reduction(self):
+        full = ladder.load(FULL)
+        reduced = ladder.load(REDUCED)
+        self.assertEqual(reduced["contract"], full["contract"] + "-reduced")
+        self.assertEqual(reduced["ladder"]["repetitions"], 1)
+        self.assertEqual(reduced["ladder"]["budget_s"], 8000)
+        reduced["contract"] = full["contract"]
+        reduced["ladder"]["repetitions"] = full["ladder"]["repetitions"]
+        reduced["ladder"]["budget_s"] = full["ladder"]["budget_s"]
+        self.assertEqual(reduced, full)
 
 
 class CycleTest(Base):
