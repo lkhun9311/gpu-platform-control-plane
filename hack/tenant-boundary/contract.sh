@@ -409,7 +409,6 @@ answered() {
 direction_phase() {
   local witness end
   step "contract: direction semantics"
-  tb_own_ns tb-dir || die "the direction namespace"
   k apply -f - >>"$LOG" 2>&1 <<EOF || die "the ingress-only policy"
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -624,6 +623,8 @@ recreate_phase
 ablate_phase
 real_delete
 # The direction probe is reported, never scored, so its own failure is written down and the verdict still follows.
+# Its namespace is made here, so this shell, whose cleanup deletes it, owns it even if the subshell stops.
+tb_own_ns tb-dir || die "the direction namespace"
 ( direction_phase ) || echo "contract: the direction probe stopped early; its records are reported absent" | tee -a "$LOG"
 k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG" || true
 k get pods -A -o wide >"$OUT/pods-after.txt" 2>>"$LOG" || true

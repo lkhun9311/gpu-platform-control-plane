@@ -226,6 +226,9 @@ def judge(kind, arg, rec):
         if text is None:
             return False, f"200, but {why}: {out[:160]!r}"
         data = [ln for ln in out.splitlines() if ln.startswith("data: {")]
+        # The request asked for a stream, so a plain completion object is not the answer the gateway owes B.
+        if not data or "data: [DONE]" not in out:
+            return False, f"200, but not a completed stream: {out[:160]!r}"
         if need_vllm and not all('"id":"chatcmpl-' in ln for ln in data):
             return False, f"200, but not a vLLM stream (no chatcmpl- ids): {out[:160]!r}"
         return True, f"{model} generated {len(text)} character(s) in {len(data)} chunk(s)"

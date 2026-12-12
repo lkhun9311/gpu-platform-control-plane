@@ -387,11 +387,14 @@ session "boundary: the attacks and the contract together" "BOUNDARY_SUITES must 
 session "boundary: an unknown suite" "BOUNDARY_SUITES must be lab, then attacks or contract" \
   "${tb[@]}" BOUNDARY_SUITES="lab probes" TTL_MINUTES=400
 session "boundary: a contract budget that is not a number" "BOUNDARY_CONTRACT_BUDGET must be a whole number of seconds" \
-  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_CONTRACT_BUDGET=1h TTL_MINUTES=400
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes BOUNDARY_CONTRACT_BUDGET=1h TTL_MINUTES=400
 # 2,100 s of harness, 1,200 of lab, 5,400 of contract with its own namespace wait of 300 and kill grace of 120, 3,000 of
 # the session's waits and the 5,740 of the suite's bounded phases: 17,860 s, 298 minutes.
-session "boundary: the contract's budget counts toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 298" \
-  "${tb[@]}" BOUNDARY_SUITES="lab contract" TTL_MINUTES=297
+session "boundary: the contract without its card" "needs BOUNDARY_GPU=yes, because the EKS contract requires" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" TTL_MINUTES=400
+# 338 minutes with the default 5,400 s below, so 1,800 s less of contract is 30 minutes less.
+session "boundary: the contract's budget counts toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 308" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes BOUNDARY_CONTRACT_BUDGET=3600 TTL_MINUTES=307
 # The card is for the contract's real engine, and the strict-mode apply may change only the add-on, so only the default type.
 # Mutations that turn these red: drop the suite check, drop the type check, or leave the card's waits out of BOUNDARY_TOTAL.
 session "boundary: a card without the contract" "BOUNDARY_GPU=yes is for the contract's real engine" \

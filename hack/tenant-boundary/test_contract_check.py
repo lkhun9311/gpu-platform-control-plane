@@ -522,6 +522,11 @@ class Eks(Base):
         self.set("real-gw-b-own", out=f'HTTP 200\ndata: {{"id":"chatcmpl-a","model":"{m}","choices":[{{"delta":{{"content":"hi"}}}}]}}\n')
         self.assertFails("real-gw-b-own")
 
+    def test_a_plain_completion_in_place_of_a_stream_fails(self):
+        m = "Qwen/Qwen2.5-3B-Instruct"
+        self.set("real-gw-b-own", out=f'HTTP 200\n{{"id":"chatcmpl-a","model":"{m}","choices":[{{"message":{{"content":"hi"}}}}]}}\n')
+        self.assertFails("real-gw-b-own")
+
     def test_a_direct_answer_with_no_text_fails(self):
         self.set("real-probe-to-engine", out='{"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"message":{"content":""}}]}')
         self.assertFails("real-probe-to-engine")

@@ -734,6 +734,9 @@ case "$TENANT_BOUNDARY" in
         ;;
       *) die "BOUNDARY_GPU must be yes or unset; it is '$BOUNDARY_GPU'" ;;
     esac
+    # The EKS contract scorer requires the real engine, so a contract without its card could only fail.
+    [[ " $BOUNDARY_SUITES " != *" contract "* || "$BOUNDARY_GPU" == yes ]] ||
+      die "BOUNDARY_SUITES=$BOUNDARY_SUITES needs BOUNDARY_GPU=yes, because the EKS contract requires its real vLLM engine"
     for t in jq make docker kustomize; do
       command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
     done
