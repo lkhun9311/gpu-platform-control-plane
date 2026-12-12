@@ -864,6 +864,9 @@ for cell in $CELLS; do
     if [ "$cell" = engine-cut ]; then
       for _ in $(seq 1 30); do k -n "$ENGINE_NS" get pods -l "$esel" -o name 2>/dev/null | grep -qv "$pod" && break; sleep 2; done
       k -n "$ENGINE_NS" rollout status "deploy/$LONG_DEPLOY" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "engine back after the cut"
+      # A wait by selector also names the Pod still terminating and then waits for a Ready it never reports.
+      # So the cut Pod must be gone before the selector is read.
+      k -n "$ENGINE_NS" wait --for=delete "pod/$pod" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "cut engine Pod $pod gone"
       k -n "$ENGINE_NS" wait --for=condition=Ready pod -l "$esel" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "engine Ready after the cut"
     fi
     cell_close
