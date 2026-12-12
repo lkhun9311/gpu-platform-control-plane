@@ -158,7 +158,8 @@ spec:
       image: $CLIENT_IMAGE
       command: ["sleep", "100000"]
       resources:
-        requests: {cpu: "1", memory: 512Mi}
+        # The request is what the CPU node has left beside the GitOps stack; the limit lets the sender burst.
+        requests: {cpu: 250m, memory: 256Mi}
         limits: {cpu: "2", memory: 1Gi}
       volumeMounts:
         - {name: work, mountPath: /work}
