@@ -30,6 +30,9 @@ STUDY_REHEARSAL="${STUDY_REHEARSAL:-}"
 STUDY_ID=pooled-vs-dedicated-2026-12-12
 DIAG="$REPO/hack/eks-serve/holdcap-study/diagnostic"
 COLLECTOR_NS=pool-study-collector
+# The CPU request is the one the session's P4 gate checks before it buys the GPUs, from the same file.
+# shellcheck source=hack/eks-serve/prefix-route-study/collector.env
+. "$REPO/hack/eks-serve/prefix-route-study/collector.env"
 COLLECTOR_IMAGE="busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
 SEEDS=(851 852 853)
 ARMS="Dedicated2 Pooled2"
@@ -259,8 +262,8 @@ wait_fresh() {
   return 1
 }
 
-# sample_tick records each engine's and the gateway's live Pod every 5 s, so the scorer-side checks can show the Pods
-# that answered were the ones the cell started with.
+# sample_tick records each engine's and the gateway's live Pod every 5 s, so score_pool.py can show the Pods that
+# answered were the ones the cell started with, with no gap over 15 s across the replay.
 sample_tick() {
   local t e1 e2 gw
   t="$(date +%s%N)"
@@ -271,27 +274,6 @@ sample_tick() {
 print(json.dumps({"t": int(t), "engine1UID": a[1], "engine1Restarts": a[3], "engine2UID": b[1], "engine2Restarts": b[3],
                   "gatewayUID": g[1], "gatewayRestarts": g[3]}))' "$t" "$e1" "$e2" "$gw" >>"$D/samples.jsonl"
 }
-# samples_ok succeeds when the samples cover the replay with no gap over 15 s and every Pod and restart count is the
-# cell's own throughout.
-samples_ok() {
-  python3 -c '
-import json, sys
-rows = [json.loads(l) for l in open(sys.argv[1])]
-want = {"engine1UID": sys.argv[2], "engine2UID": sys.argv[3], "gatewayUID": sys.argv[4]}
-if len(rows) < 2:
-    sys.exit("fewer than two samples")
-gaps = [b["t"] - a["t"] for a, b in zip(rows, rows[1:])]
-if max(gaps) > 15_000_000_000:
-    sys.exit(f"a sample gap of {max(gaps) / 1e9:.1f} s")
-for r in rows:
-    for k, v in want.items():
-        if r[k] != v:
-            sys.exit(f"{k} was {r[k]} at {r[\"t\"]}, not {v}")
-    if r["engine1Restarts"] != "0" or r["engine2Restarts"] != "0" or r["gatewayRestarts"] != "0":
-        sys.exit(f"a restart was counted at {r[\"t\"]}")
-' "$@"
-}
-
 fail_cell() {
   local why=$1 e
   python3 -c 'import json,sys; json.dump({"cell": sys.argv[1], "outcome": "failed: " + sys.argv[2]}, open(sys.argv[3], "w"), indent=1)' \
@@ -366,7 +348,7 @@ spec:
       image: $COLLECTOR_IMAGE
       command: ["sleep", "86400"]
       resources:
-        requests: {cpu: "1", memory: 1Gi}
+        requests: {cpu: "${COLLECTOR_CPU_M}m", memory: 1Gi}
         limits: {cpu: "1", memory: 1Gi}
 EOF
 if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
@@ -502,17 +484,17 @@ for seed in "${SEEDS[@]}"; do
     done
     [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] ||
       fail_cell "the copied raw rows differ from the collector's"
-    why="$(samples_ok "$D/samples.jsonl" "$U1" "$U2" "$GU" 2>&1)" || fail_cell "samples: $why"
     [[ "$(fallbacks "$D/metrics-gateway-before.prom")" == "$(fallbacks "$D/metrics-gateway-after.prom")" ]] ||
       fail_cell "the gateway fell back to another backend during the replay"
     identity >"$D/identity-after.json" || fail_cell "identity after"
     cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
-    # The rows' own checks, the scorer's, before the next cell's engines are paid for.
+    # The scorer's checks of the rows and samples, before the next cell's engines are paid for; the cell is not yet
+    # marked complete, so this one call does not require it.
     why="$(python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import score_pool as sp
-sp.Cell(sys.argv[2], int(sys.argv[3]), sys.argv[4], sp.DEFAULT_DIAGNOSTIC)' "$HERE" "$OUT" "$seed" "$arm" 2>&1)" ||
+sp.Cell(sys.argv[2], int(sys.argv[3]), sys.argv[4], sp.DEFAULT_DIAGNOSTIC, require_complete=False)' "$HERE" "$OUT" "$seed" "$arm" 2>&1)" ||
       fail_cell "the rows fail the scorer's checks: $(tail -1 <<<"$why")"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' \
       "$D/cell.json" "$(date +%s%N)"

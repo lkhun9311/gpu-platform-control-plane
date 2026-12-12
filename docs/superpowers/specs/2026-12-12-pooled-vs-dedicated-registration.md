@@ -75,13 +75,16 @@ If E1 and E2 both hold, the result is a trade-off with a direction, which is wha
 The scorer refuses a cell, and the study is incomplete, when:
 - the block's trace does not hash to the diagnostic's frozen sum;
 - the rows are not one per trace request, or a row is stamped with another study or arm, another trace, or another tenant than the trace gives it;
-- an answered row was routed under a policy other than `LeastQueue`, or reached a backend its arm does not give its tenant (tested for both tenants in both directions, and broken on purpose once each).
+- an answered row was routed under a policy other than `LeastQueue`, or reached a backend its arm does not give its tenant (tested for both tenants in both directions, and broken on purpose once each);
+- a row lacks its replay timing, or was dispatched more than 50 ms after its scheduled instant;
+- the samples leave a gap over 15 s across the replay, its start and last return counted as edges, or show a Pod other than the cell's own or a restart;
+- the runner did not mark the cell complete, or wrote `STOPPED` for the run.
 
 The runner must also check, per cell, before and after the replay, and stop the study at the first failure:
 - each engine's `non-default args` line is the `v0.27.1-a10g` profile's, vLLM 0.27.1;
 - the arm's engines are on two different GPU nodes, and only the arm's engines exist in the study namespaces;
 - each tenant resolves to exactly one policy, with the registered tier and namespace;
-- no gateway fallback, the engine and gateway Pods unchanged through the replay, sampler gaps at most 15 s, every row dispatched within 50 ms;
+- no gateway fallback, and every check of the scorer above, run on the cell before it is marked complete;
 - the Argo revisions, gateway and operator images and gateway arguments equal the first cell's.
 
 Stopping: one attempt; a Spot reclaim makes the session incomplete and is never replaced with On-Demand; no capacity at purchase stops the session before a card bills.

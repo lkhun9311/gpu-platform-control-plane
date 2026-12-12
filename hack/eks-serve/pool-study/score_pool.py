@@ -3,11 +3,13 @@
 
   python3 -I hack/eks-serve/pool-study/score_pool.py <run dir> [<diagnostic dir>]
 
-It reads <run dir>/study-id.txt and <run dir>/cells/<seed>-<arm>/raw.jsonl for the six registered cells.
+It reads <run dir>/study-id.txt and, for each of the six registered cells, <run dir>/cells/<seed>-<arm>/raw.jsonl,
+samples.jsonl and cell.json; a STOPPED file in <run dir> makes the study incomplete whatever rows exist.
 The tenants, the served definition, the SLO figures and the traces are the GPU-hours-saved study's (score_saved.py), so a
 number here means what it meant there.
-It judges the rows only: the trace, the stamps, the population and which backend each tenant reached.
-What the rows cannot show, the engines' arguments, the nodes and the gateway's build, is the runner's to check.
+It judges the rows and the samples: the trace, the stamps, the population, each row's dispatch within 50 ms, which
+backend each tenant reached, and samples every 15 s or less across the replay showing the cell's own Pods, unrestarted.
+What these cannot show, the engines' arguments, the nodes and the gateway's build, is the runner's to check.
 
 The first line is the verdict; the comparison is descriptive, a count of blocks in each direction with no p-value,
 because three blocks of one run each give no interval and no exchangeable null.
@@ -15,6 +17,7 @@ Exit status: 0 when all six cells were scored, 2 when any was missing or failed 
 """
 import collections
 import hashlib
+import json
 import math
 import os
 import sys
@@ -24,7 +27,7 @@ HOLDCAP = os.path.join(HERE, "..", "holdcap-study")
 sys.path.insert(0, HOLDCAP)
 import score  # noqa: E402
 import score_saved as saved  # noqa: E402
-from score import CONTENDER, PREMIUM, Unscorable  # noqa: E402
+from score import CONTENDER, DISPATCH_MAX_NS, PREMIUM, SAMPLE_GAP_NS, Unscorable, scheduled  # noqa: E402
 
 STUDY = "pooled-vs-dedicated-2026-12-12"
 SEEDS = (851, 852, 853)
@@ -77,6 +80,12 @@ def check_rows(rows: list[dict], trace: list[dict], checksum: str, arm: str) -> 
             raise Unscorable(f"row {i} names trace {r.get('traceChecksum')}, not the frozen {checksum}")
         if r.get("tenant") != tenant_of[i]:
             raise Unscorable(f"row {i} is tenant {r.get('tenant')}, the trace says {tenant_of[i]}")
+        if not r.get("replayOriginUnixNanos") or not r.get("sendUnixNanos") or not r.get("returnedUnixNanos"):
+            raise Unscorable(f"row {i} lacks its replay timing")
+        # A late dispatch would let the sender's own delay, not the topology, shape the latencies compared.
+        late = r["sendUnixNanos"] - scheduled(r)
+        if late > DISPATCH_MAX_NS:
+            raise Unscorable(f"row {i} was dispatched {late / 1e6:.1f} ms after its scheduled instant, over 50 ms")
         # A row the gateway answered carries its routing decision; one it never answered has none to check.
         if r.get("httpStatus") == 200:
             if r.get("routingPolicy") != POLICY:
@@ -85,11 +94,38 @@ def check_rows(rows: list[dict], trace: list[dict], checksum: str, arm: str) -> 
                 raise Unscorable(f"row {i} ({r['tenant']}) reached {r.get('routedBackend')!r}, which {arm} does not give it")
 
 
+def check_samples(samples: list[dict], rows: list[dict], meta: dict) -> None:
+    """Raises Unscorable unless the samples cover the replay, its start and last return included as edges, with no gap
+    over 15 s, and every sample in it shows the cell's own engine and gateway Pods with no restart."""
+    start = min(r["replayOriginUnixNanos"] for r in rows)
+    end = max(r["returnedUnixNanos"] for r in rows)
+    inside = sorted((x for x in samples if start <= x["t"] <= end), key=lambda x: x["t"])
+    edges = [start] + [x["t"] for x in inside] + [end]
+    worst = max(b - a for a, b in zip(edges, edges[1:]))
+    if worst > SAMPLE_GAP_NS:
+        raise Unscorable(f"a {worst / 1e9:.1f} s gap between samples during the replay")
+    for x in inside:
+        for pod in ("engine1", "engine2", "gateway"):
+            if x.get(f"{pod}UID") != meta.get(f"{pod}UID"):
+                raise Unscorable(f"the {pod} Pod at {x['t']} was {x.get(f'{pod}UID')}, not the cell's {meta.get(f'{pod}UID')}")
+            if str(x.get(f"{pod}Restarts")) != "0":
+                raise Unscorable(f"the {pod} Pod had restarted at {x['t']}")
+
+
 class Cell:
-    def __init__(self, run: str, seed: int, arm: str, diagnostic: str):
+    """One cell's checked rows; require_complete is False only for the runner's own check before it marks the cell."""
+
+    def __init__(self, run: str, seed: int, arm: str, diagnostic: str, require_complete: bool = True):
         trace, checksum = frozen_trace(diagnostic, seed)
-        rows = score.read_jsonl(os.path.join(run, "cells", f"{seed}-{arm}", "raw.jsonl"))
+        d = os.path.join(run, "cells", f"{seed}-{arm}")
+        rows = score.read_jsonl(os.path.join(d, "raw.jsonl"))
+        with open(os.path.join(d, "cell.json")) as f:
+            meta = json.load(f)
+        # A cell the runner failed after its rows were exported still has six complete-looking files of rows.
+        if require_complete and meta.get("outcome") != "complete":
+            raise Unscorable(f"the runner recorded outcome {meta.get('outcome')!r}")
         check_rows(rows, trace, checksum, arm)
+        check_samples(score.read_jsonl(os.path.join(d, "samples.jsonl")), rows, meta)
         self.premium = saved.Tenant(rows, PREMIUM)
         self.contender = saved.Tenant(rows, CONTENDER)
         # How each tenant's answered requests spread over the backends, which is what pooling changes.
@@ -117,6 +153,10 @@ def score_run(run: str, diagnostic: str = DEFAULT_DIAGNOSTIC) -> tuple[int, list
                 missing.append(f"study-id.txt does not name {STUDY}")
     except OSError as e:
         missing.append(f"study-id.txt: {e}")
+    # The runner writes STOPPED on any failed check, including ones after the last cell's rows were exported.
+    if os.path.exists(os.path.join(run, "STOPPED")):
+        with open(os.path.join(run, "STOPPED")) as f:
+            missing.append(f"the runner stopped: {f.read().strip()}")
     for seed in SEEDS:
         if order(seed) != ORDER[seed]:
             missing.append(f"block {seed}: the computed order {order(seed)} is not the registered {ORDER[seed]}")
