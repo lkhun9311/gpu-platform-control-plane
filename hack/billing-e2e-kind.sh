@@ -728,7 +728,7 @@ for cell in $CELLS; do
     load
     cell_close
     wait_caught "$CAUGHT_UP_WAIT"
-    rate "billing-rate-$cell"
+    rate "br-$RUN_ID-$cell"
     archive
     ;;
   dup-id)
@@ -736,7 +736,7 @@ for cell in $CELLS; do
     load
     cell_close
     wait_caught "$CAUGHT_UP_WAIT"
-    rate billing-rate-dup-id
+    rate br-$RUN_ID-dup-id
     archive
     ;;
   api-restart)
@@ -771,7 +771,7 @@ for cell in $CELLS; do
     fact restarts_after "${restarts:-null}"
     cell_close
     wait_caught "$CAUGHT_UP_WAIT"
-    rate billing-rate-api-restart
+    rate br-$RUN_ID-api-restart
     archive
     ;;
   ingest-lag)
@@ -781,13 +781,13 @@ for cell in $CELLS; do
     cell_close
     wait_caught 20
     fact caught_at_first_launch "$CAUGHT"
-    rate billing-rate-ingest-lag-1
+    rate br-$RUN_ID-ingest-lag-1
     mkdir -p "$CD/first"
     cp "$CD/job.json" "$CD/first/job.json"
     archive "$CD/first"
     restore_usage_service || die "put back gateway-usage"
     wait_caught "$CAUGHT_UP_WAIT"
-    rate billing-rate-ingest-lag-2
+    rate br-$RUN_ID-ingest-lag-2
     archive
     ;;
   batch-kill)
@@ -800,15 +800,15 @@ for cell in $CELLS; do
     BK='(.spec.activeDeadlineSeconds = 120) | (.spec.template.spec.activeDeadlineSeconds = 120)
       | (.spec.template.spec.containers[0].env += [{"name": "BILLING_CHUNK_SIZE", "value": "1"},
                                                    {"name": "BILLING_RUN_STALE_AFTER", "value": "150s"}])'
-    rate billing-rate-batch-kill-1 "$BK" nowait
+    rate br-$RUN_ID-batch-kill-1 "$BK" nowait
     landed=""
     for _ in $(seq 1 1200); do
       row=$(bpsql "SELECT s.status || ' ' || s.commit_count || ' ' || s.read_count FROM batch_step_execution s
         WHERE s.step_name = 'rateUsage' AND s.job_execution_id = (SELECT max(job_execution_id) FROM batch_job_execution)" 2>>"$LOG") || row=""
-      st=$(k -n "$BNS" get job billing-rate-batch-kill-1 -o jsonpath='{.status.succeeded}/{.status.failed}' 2>>"$LOG")
+      st=$(k -n "$BNS" get job br-$RUN_ID-batch-kill-1 -o jsonpath='{.status.succeeded}/{.status.failed}' 2>>"$LOG")
       case $st in 1/* | */[1-9]*) break ;; esac
       if [ "${row%% *}" = STARTED ] && [ "$(cut -d' ' -f2 <<<"$row")" -ge 1 ]; then
-        pod=$(k -n "$BNS" get pods -l job-name=billing-rate-batch-kill-1 -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+        pod=$(k -n "$BNS" get pods -l job-name=br-$RUN_ID-batch-kill-1 -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
         how=$(kill_container "$pod" "$BNS") && landed=$row
         break
       fi
@@ -817,13 +817,13 @@ for cell in $CELLS; do
     log "batch-kill: kill at rateUsage '$landed' (${how:-none})"
     fact killed_at "\"${landed:-none}\""
     fact how "\"${how:-none}\""
-    job_record billing-rate-batch-kill-1 "$(wait_job billing-rate-batch-kill-1 300)"
+    job_record br-$RUN_ID-batch-kill-1 "$(wait_job br-$RUN_ID-batch-kill-1 300)"
     mkdir -p "$CD/first"
     cp "$CD/job.json" "$CD/first/job.json"
     archive "$CD/first"
     # The relaunch waits out the stale-after from the dead execution's creation, so RateLauncher may release it.
     sleep 160
-    rate billing-rate-batch-kill-2 "$BK"
+    rate br-$RUN_ID-batch-kill-2 "$BK"
     archive
     ;;
   engine-cut | client-cancel)
@@ -849,7 +849,7 @@ for cell in $CELLS; do
     fi
     cell_close
     wait_caught "$CAUGHT_UP_WAIT"
-    rate "billing-rate-$cell"
+    rate "br-$RUN_ID-$cell"
     archive
     ;;
   gw-replaced)
@@ -872,7 +872,7 @@ for cell in $CELLS; do
     cell_close
     fact ledger_after "$(jq -c .ledgerId "$CD/gateway-records-file.json")"
     wait_caught "$CAUGHT_UP_WAIT"
-    rate billing-rate-gw-replaced
+    rate br-$RUN_ID-gw-replaced
     archive
     ;;
   gw-killed)
@@ -906,7 +906,7 @@ for cell in $CELLS; do
     cell_close
     fact ledger_after "$(jq -c .ledgerId "$CD/gateway-records-file.json")"
     wait_caught "$CAUGHT_UP_WAIT"
-    rate billing-rate-gw-killed
+    rate br-$RUN_ID-gw-killed
     archive
     ;;
   esac
