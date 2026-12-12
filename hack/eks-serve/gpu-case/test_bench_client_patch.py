@@ -194,7 +194,8 @@ class PatchedClientTest(unittest.TestCase):
         self.assertIn("Never received a valid chunk", out.error)
 
     def test_prompt_log_records_hash_and_client_count(self):
-        log = os.path.join(self.work, "prompts.log")
+        # The directory does not exist yet, as /tmp/bench does not in a fresh client Pod until the run ends.
+        log = os.path.join(self.work, "bench", "prompts.log")
         os.environ["GPUCASE_PROMPT_LOG"] = log
         try:
             self.call(stream(4, {"prompt_tokens": 1024, "completion_tokens": 4}))

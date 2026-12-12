@@ -41,21 +41,21 @@ def write_resolved(d, r, t, cfg):
         f.write(f"(EngineCore pid=7) {si.HOOK_MARK}{json.dumps(cfg)}\n")
 
 
-def write_phase(d, gap_pct=-1.0, e2e_gap=lambda out: 3.0 + 0.3 * out):
+def write_phase(d, gap_pct=-1.0, e2e_gap=lambda out: 3.0 + 0.3 * out, rounds=ROUNDS, sweeps=SWEEPS):
     """A complete phase in which Triton's output throughput is gap_pct below vLLM's in every cell, with a little noise.
 
     e2e_gap(output tokens) is Triton's extra mean E2E latency, in ms, in the output-length series.
     """
     with open(os.path.join(d, "pinned-image.txt"), "w") as f:
         f.write(PIN + "\n")
-    for r in range(1, ROUNDS + 1):
+    for r in range(1, rounds + 1):
         with open(os.path.join(d, f"round{r}-image-ids.txt"), "w") as f:
             f.write(f"vllm {PIN}\ntriton {PIN}\n")
         for t in si.TARGETS:
             with open(os.path.join(d, f"round{r}-{t}-engine-config.txt"), "w") as f:
                 f.write(f"(EngineCore pid={100 + r}) INFO 12-13 04:00:0{r} [core.py:133] {CONFIG}\n")
             write_resolved(d, r, t, resolved())
-    for i, (label, prefix, _) in enumerate(si.sweeps_of(ROUNDS, SWEEPS)):
+    for i, (label, prefix, _) in enumerate(si.sweeps_of(rounds, sweeps)):
         noise = 0.02 if i % 2 else -0.02
         for shape, (inp, outp, prompts) in si.SHAPES.items():
             for c, n in prompts.items():
@@ -89,10 +89,10 @@ def edit(d, name, **changes):
         json.dump(j, f)
 
 
-def score(d):
+def score(d, rounds=ROUNDS, sweeps=SWEEPS):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = si.main(d, ROUNDS, SWEEPS)
+        code = si.main(d, rounds, sweeps)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -166,6 +166,37 @@ class ScoreTest(unittest.TestCase):
         _, out, _ = score(self.d)
         self.assertIn("output-length series: left out 2.s1, whose prompts were not the same at the three lengths", out)
         self.assertRegex(line_of(out, "output-length series, concurrency 1"), r"b = \+0\.300 ms/token")
+
+    def test_sweeps_are_averaged_within_their_round(self):
+        # Two rounds of two sweeps: the interval has one degree of freedom, as two deployments give, not three.
+        shutil.rmtree(self.d)
+        self.d = tempfile.mkdtemp()
+        write_phase(self.d, rounds=2, sweeps=2)
+        # Sweep 1 of round 1 and sweep 2 of round 2 are 1 pp further down, so the round means are -1.49 and -1.51.
+        # Over rounds, t at 1 degree of freedom gives +-0.127; over the four sweeps it would be about +-0.92.
+        for name in ("round1-s1", "round2-s2"):
+            tput = 500.0 * (1.0 - 2.0 / 100.0)
+            edit(self.d, f"{name}-triton-i1024o128-c16.json", output_throughput=tput, duration=200 * 128 / tput)
+        code, out, _ = score(self.d, 2, 2)
+        self.assertEqual(code, 0, out)
+        self.assertIn("| -1.500% (-1.627 to -1.373) |", line_of(out, "i1024o128 | 16 (primary) |"))
+        self.assertEqual(si.round_means([("1.s1", 1.0), ("1.s2", 3.0), ("2.s1", 5.0)]), [2.0, 5.0])
+
+    def test_more_sweeps_than_the_t_table_reaches(self):
+        # Four rounds of four sweeps is sixteen sweeps but four replicates, so the interval needs t at 3 degrees.
+        shutil.rmtree(self.d)
+        self.d = tempfile.mkdtemp()
+        write_phase(self.d, rounds=4, sweeps=4)
+        code, out, _ = score(self.d, 4, 4)
+        self.assertEqual(code, 0)
+        self.assertIn("-1.000%", line_of(out, "i1024o128 | 16 (primary) |"))
+
+    def test_a_cell_with_every_request_failed_is_refused_not_divided(self):
+        edit(self.d, "round2-s1-vllm-i1024o128-c4.json", completed=0, failed=200, output_throughput=0.0,
+             total_output_tokens=0, duration=1.0)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 2)
+        self.assertIn("INCOMPLETE: 0 of 200 completed", out)
 
     def test_missing_cell(self):
         os.remove(os.path.join(self.d, "round2-s1-triton-i256o512-c4.json"))

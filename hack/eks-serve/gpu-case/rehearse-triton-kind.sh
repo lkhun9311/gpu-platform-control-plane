@@ -59,9 +59,13 @@ echo "$STUB_IMAGE" >"$EX/stub-image.txt"
 NODES="$CLUSTER-worker $CLUSTER-worker2"
 
 # run_phase SCRIPT OUT: runs one copy of the phase against the stubs and prints its exit status and seconds taken.
+# triton.sh starts a round only when its whole budget remains, so the deadline is the runner's own budget for every
+# round, read from it; a shorter one stops the rehearsal before the stubs are ever measured.
+triton_const() { sed -nE "s/^$1=([0-9]+)$/\1/p" "$HERE/triton.sh"; }
+PHASE_BUDGET=$((${TRITON_ROUNDS:-4} * ($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * ${TRITON_SWEEPS:-1}) + 600))
 run_phase() {
   local t0=$SECONDS rc
-  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + 1800 * ${TRITON_ROUNDS:-4} * ${TRITON_SWEEPS:-1})) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
+  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + PHASE_BUDGET)) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
     bash "$1" >>"$LOG" 2>&1
   rc=$?
   echo "$rc $((SECONDS - t0))"

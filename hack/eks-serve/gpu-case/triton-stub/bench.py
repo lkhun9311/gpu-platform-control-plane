@@ -46,6 +46,8 @@ def one(url, model, tokens, input_len, i):
         return None, "", str(e)
     log = os.environ.get("GPUCASE_PROMPT_LOG")
     if log:
+        # As in bench-client-patch.py: the result directory does not exist until the run ends.
+        os.makedirs(os.path.dirname(log) or ".", exist_ok=True)
         with open(log, "a") as handle:
             handle.write(hashlib.sha256(prompt.encode()).hexdigest() + " %d\n" % input_len)
     # The same rule as bench-client-patch.py, so the rehearsal stops where a real client would.

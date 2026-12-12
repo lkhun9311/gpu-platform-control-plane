@@ -99,6 +99,18 @@ def sweeps_of(rounds, sweeps):
     return out
 
 
+def round_means(pairs):
+    """The mean of each round's values, in round order, from (sweep label, value) pairs.
+
+    Sweeps within a round share one deployment of both engines, so they are not independent; the round is the replicate,
+    and an interval over sweeps would count one deployment several times.
+    """
+    by = {}
+    for label, x in pairs:
+        by.setdefault(int(label.split(".")[0]), []).append(x)
+    return [statistics.fmean(by[r]) for r in sorted(by)]
+
+
 def interval(xs):
     """(mean, low, high) with a 95% t interval; low and high are None for fewer than two values."""
     m = statistics.fmean(xs)
@@ -111,7 +123,7 @@ def interval(xs):
 def fmt(xs, unit=""):
     m, lo, hi = interval(xs)
     if lo is None:
-        return f"{m:+.3f}{unit} (one sweep, no interval)"
+        return f"{m:+.3f}{unit} (one round, no interval)"
     return f"{m:+.3f}{unit} ({lo:+.3f} to {hi:+.3f})"
 
 
@@ -119,7 +131,7 @@ def verdict(xs):
     """The registered reading of per-sweep percentage differences in output throughput."""
     m, lo, hi = interval(xs)
     if lo is None:
-        return "inconclusive (one sweep)"
+        return "inconclusive (one round)"
     inside = -EQUIV_PP < lo and hi < EQUIV_PP
     if lo > 0 or hi < 0:
         tail = f", less than {EQUIV_PP} pp" if inside else ""
@@ -301,6 +313,9 @@ def main(d, rounds, sweeps):
                         chunked[(shape, c)] = True
                         notes.append("G6: not one chunk per token")
                     j["_hashes"] = hashes
+                    # An incomplete cell is reported and refused, but its figures are not compared: a cell with every
+                    # request failed has no throughput to divide by.
+                    j["_incomplete"] = bool(inc)
                     rows[t] = j
                     print(f"{label} | {t} | {shape} | {c} | {j.get('completed')} | {j.get('failed')} | "
                           f"{j.get('output_throughput', float('nan')):.2f} | {j.get('mean_ttft_ms', float('nan')):.2f} | "
@@ -322,7 +337,7 @@ def main(d, rounds, sweeps):
 
     g5 = []
     print()
-    print("shape | concurrency | Triton output tok/s against vLLM, % (95% t over sweeps) | reading | "
+    print("shape | concurrency | Triton output tok/s against vLLM, % (95% t over rounds) | reading | "
           "TTFT diff ms | TPOT diff ms | E2E diff ms | identical texts")
     for shape, (_, _, prompts) in SHAPES.items():
         for c in prompts:
@@ -330,13 +345,13 @@ def main(d, rounds, sweeps):
             same = total = 0
             for label, _, _ in sw:
                 rows = results.get((label, shape, c))
-                if not rows:
+                if not rows or rows["vllm"]["_incomplete"] or rows["triton"]["_incomplete"]:
                     continue
                 v, t = rows["vllm"], rows["triton"]
-                pct.append(100.0 * (t["output_throughput"] / v["output_throughput"] - 1.0))
-                dttft.append(t["mean_ttft_ms"] - v["mean_ttft_ms"])
-                dtpot.append(t["mean_tpot_ms"] - v["mean_tpot_ms"])
-                de2e.append(t["mean_e2el_ms"] - v["mean_e2el_ms"])
+                pct.append((label, 100.0 * (t["output_throughput"] / v["output_throughput"] - 1.0)))
+                dttft.append((label, t["mean_ttft_ms"] - v["mean_ttft_ms"]))
+                dtpot.append((label, t["mean_tpot_ms"] - v["mean_tpot_ms"]))
+                de2e.append((label, t["mean_e2el_ms"] - v["mean_e2el_ms"]))
                 vt, tt = v.get("generated_texts") or [], t.get("generated_texts") or []
                 k = sum(1 for x, y in zip(vt, tt) if x == y)
                 same, total = same + k, total + len(vt)
@@ -344,6 +359,7 @@ def main(d, rounds, sweeps):
                     g5.append(f"G5: {label} {shape}: {k} of {len(vt)} texts identical at concurrency 1")
             if not pct:
                 continue
+            pct, dttft, dtpot, de2e = (round_means(x) for x in (pct, dttft, dtpot, de2e))
             tag = " (primary)" if (shape, c) == PRIMARY else ""
             timing = ("withheld, G6" if chunked.get((shape, c)) else f"{fmt(dttft)} | {fmt(dtpot)}").split(" | ")
             if len(timing) == 1:
@@ -387,7 +403,7 @@ def series_summary(results, sw):
         ys, hashes = [], []
         for s in SERIES:
             rows = results.get((label, s, 1))
-            if not rows:
+            if not rows or rows["vllm"]["_incomplete"] or rows["triton"]["_incomplete"]:
                 break
             ys.append(rows["triton"]["mean_e2el_ms"] - rows["vllm"]["mean_e2el_ms"])
             hashes.append(rows["vllm"]["_hashes"])
@@ -399,14 +415,15 @@ def series_summary(results, sw):
         mx, my = statistics.fmean(xs), statistics.fmean(ys)
         b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
         a = my - b * mx
-        b_list.append(b)
-        a_list.append(a)
-        resid.append(ys[1] - (a + b * xs[1]))
+        b_list.append((label, b))
+        a_list.append((label, a))
+        resid.append((label, ys[1] - (a + b * xs[1])))
     if mixed:
         print(f"output-length series: left out {', '.join(mixed)}, whose prompts were not the same at the three lengths")
     if not b_list:
         print("output-length series: not scored, no sweep has all its cells with the same prompts")
         return
+    a_list, b_list, resid = round_means(a_list), round_means(b_list), round_means(resid)
     print(f"output-length series, concurrency 1, 32 prompts of 1,024 tokens: extra E2E = a + b x output tokens; "
           f"b = {fmt(b_list, ' ms/token')}, a = {fmt(a_list, ' ms')}, residual at 256 = {fmt(resid, ' ms')}")
     for name, xs_ in (("per-output-token", b_list), ("per-request", a_list)):

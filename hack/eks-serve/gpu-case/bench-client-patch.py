@@ -92,6 +92,9 @@ def _gpu_case_log_prompt(request_func_input):
     path = os.environ.get("GPUCASE_PROMPT_LOG")
     if path:
         digest = hashlib.sha256(str(request_func_input.prompt).encode()).hexdigest()
+        # The client makes --result-dir only after the benchmark returns, and the log lives there, so a fresh client
+        # Pod has no directory for the first request's line.
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "a") as handle:
             handle.write(f"{digest} {request_func_input.prompt_len}\n")
 '''
