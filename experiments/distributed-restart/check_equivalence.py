@@ -113,6 +113,57 @@ def main() -> int:
     r.append(dict(find(r, attempt=2, rank=0, event="step", step=20), loss=1.0))
     expect("one step recorded with two losses", judge(r, base), "curve", "two losses")
 
+    # A restore is evidence only for the components it names: one absent from both records, or records with none,
+    # must be refused rather than compared as equal.
+    r = resumed()
+    for x in r:
+        if x.get("event") in ("checkpoint", "restored"):
+            x["components"].pop("optimizer", None)
+    expect("the optimizer named by neither save nor restore", judge(r, base), "restore", "optimizer")
+    r = resumed()
+    for x in r:
+        if x.get("event") in ("checkpoint", "restored"):
+            x["components"] = {}
+    expect("saves and restores naming no component", judge(r, base), "restore", "model")
+    r = resumed()
+    for x in r:
+        if x.get("event") in ("checkpoint", "restored"):
+            x["components"]["model"] = ""
+    expect("an empty model digest on both sides", judge(r, base), "restore", "model")
+    cuda = eq.restore_problems(resumed(), WORLD, cuda=True)
+    print(f"{'ok  ' if cuda and 'cuda_rng' in cuda[0] else 'FAIL'} a CUDA run's restore without the CUDA RNG: {cuda[:1]}")
+    if not (cuda and "cuda_rng" in cuda[0]):
+        FAILURES.append("cuda rng required")
+
+    # The RNG control: shown only by attempt 1 matching and attempt 2 then differing in a finite loss.
+    def control(recs: list[dict]) -> list[str]:
+        return eq.control_problems(recs, eq.curve(base, 1)[0])
+
+    def expect_control(name: str, recs: list[dict], want_refused: bool, text: str = "") -> None:
+        got = control(recs)
+        ok = bool(got) == want_refused and (not text or any(text in p for p in got))
+        print(f"{'ok  ' if ok else 'FAIL'} control, {name}: {got[:1] or 'accepted'}")
+        if not ok:
+            FAILURES.append(f"control {name}")
+
+    r = resumed()
+    find(r, attempt=2, rank=0, event="step", step=20)["loss"] += 0.01
+    expect_control("attempt 2 diverged after a matching attempt 1", r, False)
+    expect_control("every loss equal", resumed(), True, "blind")
+    r = resumed()
+    find(r, attempt=1, rank=0, event="step", step=3)["loss"] = float("nan")
+    expect_control("an attempt-1 NaN and attempt 2 equal", r, True, "not a finite number")
+    r = [x for x in resumed() if not (x.get("event") == "step" and x["attempt"] == 1 and x["rank"] == 1 and x["step"] == 4)]
+    r[0:0] = [{"attempt": 1, "rank": 1, "event": "step", "step": 4, "loss": None, "digest": None}]
+    expect_control("an attempt-1 loss missing and attempt 2 equal", r, True)
+    r = resumed()
+    find(r, attempt=1, rank=0, event="step", step=3)["loss"] += 0.5
+    find(r, attempt=2, rank=0, event="step", step=20)["loss"] += 0.01
+    expect_control("attempt 1 already off the baseline", r, True, "attempt 1")
+    r = resumed()
+    find(r, attempt=2, rank=0, event="step", step=20)["loss"] = float("inf")
+    expect_control("attempt 2 differing only by an infinite loss", r, True, "not a finite number")
+
     # The learning check and the baselines' identity.
     problems = eq.learning_problems(base, STEPS, WORLD)
     print(f"{'ok  ' if not problems else 'FAIL'} a baseline that learned 2 nats passes: {problems or 'nothing flagged'}")

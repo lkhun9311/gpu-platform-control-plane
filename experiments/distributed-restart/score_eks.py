@@ -1011,14 +1011,19 @@ class Case:
         found = {
             "curve": equivalence.compare_curve(self.records, base_curve),
             "final": equivalence.compare_finals(self.records, 2, self.steps, WORLD, base_finals),
-            "restore": equivalence.restore_problems(self.records, WORLD),
+            # A CUDA rank's checkpoint holds its CUDA generator too, so its restore must show that one as well.
+            "restore": equivalence.restore_problems(self.records, WORLD, cuda=any(
+                r.get("event") == "start" and str(r.get("device", "")).startswith("cuda") for r in self.records)),
         }
         self.figures["differences"] = {k: len(v) for k, v in found.items()}
         if self.kind == "no-rng-control":
             # The control is shown only by a resume that was valid and then diverged, and diverged for the RNG alone:
             # a crash, a lost log or another component's difference would not show the comparison can see the RNG.
-            if not found["curve"]:
-                failed("resuming without the RNG left every loss equal to the baseline's, so the comparison is blind to it")
+            # Attempt 1 must equal the baseline and attempt 2 differ from it in a finite loss: a missing or non-finite loss
+            # is a broken record, and counted as a difference it would pass a control that never diverged.
+            control = equivalence.control_problems(self.records, base_curve)
+            if control:
+                failed(f"the control does not show the comparison sees the RNG: {control[0]}")
             rng = [p for p in found["restore"] if "rng" in p]
             other = [p for p in found["restore"] if not re.search(r"\['(cuda_)?rng'(, '(cuda_)?rng')?\]", p)]
             if not rng or other:

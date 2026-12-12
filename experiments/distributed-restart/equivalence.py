@@ -91,7 +91,12 @@ def compare_finals(records: list[dict], attempt: int, steps: int, world: int, ba
     return problems
 
 
-def restore_problems(records: list[dict], world: int) -> list[str]:
+# What every checkpoint holds, and so what every save and restore record must name with a digest.
+# A component named by neither record would otherwise compare as equal, and a restore with no evidence would pass.
+REQUIRED_COMPONENTS = ("model", "optimizer", "scheduler", "sampler", "rng")
+
+
+def restore_problems(records: list[dict], world: int, cuda: bool = False) -> list[str]:
     """Each rank of attempt 2 restored, component by component, what its own save of that step recorded.
 
     The save is attempt 1's record of the same rank and step: a rank given another rank's state, or one that kept a
@@ -114,10 +119,35 @@ def restore_problems(records: list[dict], world: int) -> list[str]:
             # the restore cannot be checked against a save nobody recorded, and that is said rather than passed.
             problems.append(f"rank {rank} restored step {step}, whose save attempt 1 never recorded")
             continue
+        required = REQUIRED_COMPONENTS + (("cuda_rng",) if cuda else ())
+        absent = [n for n in required for side in (want, got) if not (isinstance(side.get(n), str) and side.get(n))]
+        if absent:
+            problems.append(f"rank {rank} restored step {step} without a digest of {sorted(set(absent))} on both its save "
+                            f"and its restore record, so those components are not shown restored")
+            continue
         names = sorted(set(want) | set(got))
         bad = [n for n in names if want.get(n) != got.get(n)]
         if bad:
             problems.append(f"rank {rank} restored step {step} with {bad} differing from what it saved")
+    return problems
+
+
+def control_problems(records: list[dict], baseline: dict[tuple[int, int], float]) -> list[str]:
+    """Why a run resumed without its RNG does not show that the comparison sees the RNG; empty when it does.
+
+    It does when every record is well formed, attempt 1 equals the baseline wherever it stepped, and attempt 2 then
+    differs from it in at least one finite loss.
+    A missing or non-finite loss is a broken record, not a divergence, so it refuses the control instead of passing it.
+    """
+    problems = []
+    for a in (1, 2):
+        got, bad = curve(records, a)
+        problems += [f"attempt {a}: {p}" for p in bad]
+        differ = [(k, s) for (k, s), loss in got.items() if baseline.get((k, s)) is None or loss != baseline[(k, s)]]
+        if a == 1 and differ:
+            problems.append(f"attempt 1 already differs from the baseline at {sorted(differ)[:3]}, before any resume")
+        if a == 2 and not differ and not problems:
+            problems.append("resuming without the RNG left every loss equal to the baseline's, so the comparison is blind to it")
     return problems
 
 
