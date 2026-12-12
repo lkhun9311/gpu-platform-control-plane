@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -389,5 +390,40 @@ func TestAProbeCompletesOnAPlain200AndIsNeverReplayed(t *testing.T) {
 	second := send(context.Background(), client, srv.URL, "", body, 5*time.Second, true)
 	if second.Outcome != outcomeTransport || dials.Load() != 1 || second.Attempts != 1 {
 		t.Fatalf("second probe %+v after %d dial(s); a replay would complete it on a second connection", second.Row, dials.Load())
+	}
+}
+
+// ignore_eos reaches the request body only when asked, so runs made without the flag send the body they always sent.
+// Mutation that turns this red: set ignore_eos whatever the flag says.
+func TestIgnoreEOSIsSentOnlyWhenAsked(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		var mu sync.Mutex
+		var bodies []map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var b map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			mu.Lock()
+			bodies = append(bodies, b)
+			mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		args := []string{"-url", srv.URL, "-model", "m", "-rates", "20", "-step", "100ms", "-out", filepath.Join(t.TempDir(), "r.jsonl")}
+		if want {
+			args = append(args, "-ignore-eos")
+		}
+		if rc := run(args, io.Discard, io.Discard); rc != 0 {
+			t.Fatalf("exit %d", rc)
+		}
+		srv.Close()
+		mu.Lock()
+		if len(bodies) == 0 {
+			t.Fatal("no request reached the server")
+		}
+		for _, b := range bodies {
+			if got, ok := b["ignore_eos"]; ok != want || (want && got != true) {
+				t.Fatalf("with -ignore-eos %v the body carried ignore_eos %v (present %v)", want, got, ok)
+			}
+		}
+		mu.Unlock()
 	}
 }

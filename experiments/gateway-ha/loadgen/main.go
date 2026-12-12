@@ -114,6 +114,8 @@ type Meta struct {
 	StepsRun     int     `json:"steps_run"`
 	StoppedWhy   string  `json:"stopped_why,omitempty"`
 	MaxTokens    int     `json:"max_tokens"`
+	IgnoreEOS    bool    `json:"ignore_eos,omitempty"`
+	Probe        bool    `json:"probe,omitempty"`
 	TimeoutS     float64 `json:"timeout_s"`
 	Interrupted  bool    `json:"interrupted"`
 	RowsWritten  int     `json:"rows_written"`
@@ -155,6 +157,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	step := fs.Duration("step", 30*time.Second, "how long each step sends for")
 	timeout := fs.Duration("timeout", 30*time.Second, "deadline for one request, stream included")
 	maxTokens := fs.Int("max-tokens", 16, "max_tokens in the request body")
+	ignoreEOS := fs.Bool("ignore-eos", false,
+		"ask the engine to ignore its end-of-sequence token, so a real model's stream runs to max_tokens and its length is "+
+			"set by the run rather than by what the model chose to answer")
 	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
 	probe := fs.Bool("probe", false,
 		"count a 200 read whole as completed rather than parse a stream, for a -url the engine never sees, such as "+
@@ -212,12 +217,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}()
 
 	client := newClient(*maxIdle, *fresh, (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext)
-	body, _ := json.Marshal(map[string]any{
+	req := map[string]any{
 		"model": *model, "stream": true, "max_tokens": *maxTokens,
 		"messages": []map[string]string{{"role": "user", "content": "hello"}},
-	})
+	}
+	// Only when asked, so every earlier run's request body stays byte for byte what it was.
+	if *ignoreEOS {
+		req["ignore_eos"] = true
+	}
+	body, _ := json.Marshal(req)
 
 	meta := Meta{URL: *url, Model: *model, Rates: rs, StepSeconds: step.Seconds(), MaxTokens: *maxTokens,
+		IgnoreEOS: *ignoreEOS, Probe: *probe,
 		TimeoutS: timeout.Seconds()}
 	start := time.Now()
 	meta.StartUnixMs = unixMs(start)
