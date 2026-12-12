@@ -151,6 +151,21 @@ class Runner(unittest.TestCase):
         rep = src[src.index("run_rep() {"):src.index("clock_probe() {")]
         self.assertLess(rep.index('inject "$faulted" "$field" 0'), rep.index('[[ -z "$load_stuck" ]]'))
 
+    def test_the_injected_sample_outlives_every_repetition(self):
+        # DCGM's own samples overtake an injected one once its offset passes, which would end the fault mid-measurement.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        consts = "".join(x + "\n" for x in src.splitlines() if x.split("=")[0] in
+                         ("STEADY_S", "SUSTAIN_S", "MOVE_BOUND_S", "QUIET_S", "LOAD_TIMEOUT_S"))
+        fns = "".join(src[src.index(name + "() {"):].split("\n}\n")[0] + "\n}\n" for name in ("rep_budget", "fault_offset"))
+        for window in ("300", "1200"):
+            script = consts + f"CTRL_WINDOW={window}\n" + fns + 'o=$(fault_offset); for a in C N B E S; do ' \
+                '(( o > $(rep_budget $a) )) || { echo "short for $a"; exit 1; }; done; echo "$o"'
+            r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, (window, r.stdout, r.stderr))
+        self.assertNotIn("OFFSET_S=900", src)
+        self.assertIn("--offset \"$(fault_offset)\"", src)
+
     def test_the_runner_restores_argo_through_the_helper(self):
         with open(os.path.join(HERE, "run.sh")) as f:
             src = f.read()

@@ -55,9 +55,6 @@ MOVE_BOUND_S=900
 QUIET_S=130
 LOAD_INTERVAL_S=0.5
 LOAD_TIMEOUT_S=30
-# A sample injected 900 s ahead stays DCGM's newest against its own polling for longer than any repetition, and a later
-# injection at the same offset is newer still, so the clear supersedes the fault (docs/superpowers/specs/2026-10-27-gpu-fault-reaction-design.md).
-OFFSET_S=900
 FIELD_XID=230
 FIELD_SBE=310
 
@@ -270,8 +267,8 @@ inject() {
   pod=$(exporter_pod "$node") && [[ -n "$pod" ]] || { echo "no exporter Pod on $node"; return 1; }
   touch "$SAVED/injected"
   case "$MODE" in
-    fake) k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$OFFSET_S" -f "$OUT/empty.json" ;;
-    dcgm) k -n "$SYS" exec "$pod" -c hostengine -- dcgmi test --inject --gpuid 0 -f "$field" -v "$value" --offset "$OFFSET_S" ;;
+    fake) k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$(fault_offset)" -f "$OUT/empty.json" ;;
+    dcgm) k -n "$SYS" exec "$pod" -c hostengine -- dcgmi test --inject --gpuid 0 -f "$field" -v "$value" --offset "$(fault_offset)" ;;
   esac
 }
 readback() {
@@ -613,6 +610,19 @@ apply_engine() {
 # ---------------------------------------------------------------------------------------------------------------------
 # One repetition.
 
+# fault_offset: how far ahead each sample is injected, longer than the longest repetition by a margin.
+# DCGM's own polling overtakes an injected sample once its timestamp passes, which would end the fault mid-measurement,
+# so the offset follows the budgets, CTRL_WINDOW included, instead of a fixed number.
+# A later injection at the same offset is newer still, so the clear supersedes the fault
+# (docs/superpowers/specs/2026-10-27-gpu-fault-reaction-design.md).
+fault_offset() {
+  local a b max=0
+  for a in C N E; do
+    b=$(rep_budget "$a")
+    ((b <= max)) || max=$b
+  done
+  echo $((max + 300))
+}
 rep_budget() {
   case "$1" in
     C) echo $((STEADY_S + CTRL_WINDOW + 200)) ;;
