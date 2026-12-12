@@ -200,6 +200,38 @@ else
   bad "a 700-minute credential was refused for a 590-minute session: $(grep -m1 FATAL <<<"$out")"
 fi
 
+# INTEGRATION=yes adds its 5,400 s default to the card and to the TTL, so the capacity study then needs exactly 650.
+out="$(EXTRA_ENV=INTEGRATION=yes session 650 $capacity)"
+if passed "$out"; then
+  ok "the capacity study with the integration phases passes its gates at 650 minutes, and stops at the stub"
+else
+  bad "the capacity study with the integration phases was refused at 650 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=yes session 640 $capacity)"
+if grep -q "needs TTL_MINUTES of at least 650" <<<"$out"; then
+  ok "the integration phases refuse a TTL without their budget"
+else
+  bad "the integration phases did not ask for 650 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=yes session 660 $capacity)"
+if grep -q "computed its cost ceiling for TTL_MINUTES of at most 650" <<<"$out"; then
+  ok "the integration phases raise the ceiling by their budget and no further"
+else
+  bad "the integration phases accepted 660 minutes: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=yes session 590 holdcap-product-repeat-2026-12-06)"
+if grep -q "INTEGRATION=yes is planned only after STUDY_ID=$capacity" <<<"$out"; then
+  ok "the integration phases refuse a study they were not planned after"
+else
+  bad "the integration phases accepted another study: $(grep -m1 FATAL <<<"$out")"
+fi
+out="$(EXTRA_ENV=INTEGRATION=maybe session 560 $capacity)"
+if grep -q "INTEGRATION must be yes or no" <<<"$out"; then
+  ok "an INTEGRATION value other than yes or no is refused"
+else
+  bad "INTEGRATION=maybe was accepted: $(grep -m1 FATAL <<<"$out")"
+fi
+
 if ((fails)); then
   echo "$fails check(s) failed"
   exit 1
