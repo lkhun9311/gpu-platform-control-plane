@@ -20,6 +20,8 @@ So every figure below is the gateway's own capacity and failure behaviour on tha
 - **Runs:** the registered run, [gwha-run-2](../../hack/gateway-ha/runs/gwha-run-2/README.md), made every test; test D was inconclusive there and was rerun alone, after a harness fix, as [gwha-run-3d](../../hack/gateway-ha/runs/gwha-run-3d/README.md).
   The registration's amendment 3 records that change.
   Test D's figures below come from the rerun, and every other figure from the registered run, unchanged.
+- **Code measured:** both runs used the loadgen and gateway as they were before `16851a3f`.
+  That commit later split their step wait and lease watch into helpers to meet the lint bounds, with no intended change in behaviour, and left the scorer and the runner untouched.
 
 Every figure on this page was read from the scorer's output, `score.txt` and `score.json`, in those two directories.
 Both were rescored at this branch's head, from the archived files plus the registered run's rows, and the output was byte-identical.
