@@ -51,9 +51,11 @@ Open WebUI, unmodified, passed 23 of 23 checks through the gateway against these
 - **In `shared-942` the full p99 does not establish a difference between the policies.** With 482 requests the nearest-rank p99 is the 478th, so five requests sit at or above it.
   They are the same five in both arms, indexes 13, 17, 12, 16 and 6: compulsory misses scheduled 3.9s to 12.1s into the trace, each sent to the same replica by both policies.
   The p99 is index 6 in both arms, so 3,165.0 against 3,142.6 ms is one request measured twice.
-  The trace sends 20 requests in its first 15s, 19 of them the first of their group, and all 19 went to the same replica under both policies, because a request with no cached prefix falls back to the shorter queue.
+  The trace sends 20 requests in its first 15s, 19 of them the first of their group, and each of the 19 went to the same backend under both policies (10 to `qwen-a` and 9 to `qwen-b` in each arm), because a request with no cached prefix falls back to the shorter queue.
   Across the three runs of this block the gap has changed sign: +9.8 ms on 2026-10-28, −3.0 ms on 2026-12-06 and +22.4 ms here.
   These rows neither show nor refute a shorter full p99, which is why P5 was registered as unreliable for this block.
+  That the same requests set both tails is a diagnostic of why the two numbers are close, not a reason the difference cannot be read: it is a small observed difference whose uncertainty one run cannot give.
+  The registered scorer's wording "not comparable" for this case is kept as it ran, and this paragraph is how to read it.
   Leaving out the first 15s gives 1,490.5 against 2,132.1 ms; that cut was chosen after seeing these rows, so it is exploratory and not a result.
 - **In `shared-941` the full p99 fell, from 2,058.5 to 1,384.4 ms**, and the slowest requests differ between the arms, so the comparison is a real one; it is one run.
 - **Goodput did not pay for it.** Requests with a TTFT of at most 2,000 ms per second of trace were 1% to 2% more, not fewer.
@@ -76,9 +78,12 @@ Three sessions ran these four cells: 2026-10-28 (run 2), 2026-12-06 and this one
 - In every session `PrefixAffinity` had the lower median and the lower p99 without compulsory misses in both blocks.
 - In `shared-941` its full p99 was lower in all three sessions, by 674.1 to 965.1 ms, while one policy's full p99 ranged over 240.1 ms (`LeastQueue`) and 70.0 ms (`PrefixAffinity`) across them.
   In this session its five slowest rows were all compulsory misses, and four of `LeastQueue`'s five were repeat requests ([`routing-verdict-rescored.txt`](routing-verdict-rescored.txt), the tail lines).
-- In `shared-942` the full p99 was within 22.4 ms between the policies in every session, because the same compulsory misses set it.
+- In `shared-942` the full p99 was within 22.4 ms between the policies in every session, and the same compulsory misses set it in both arms.
+  That is an observation about these two policies on this trace, not a limit on routing: `RoundRobin` in the 2026-10-28 session gave 2,577.0 ms on the same trace.
 - This is not a registered result and gives no interval.
-  The comparison was chosen after the rows were seen, `LeastQueue` ran before `PrefixAffinity` in every session, and the gateway build differed between sessions, so neither arm order nor build is separated from the policy.
+  The comparison was chosen after the rows were seen, and `LeastQueue` ran before `PrefixAffinity` in every session, so arm order is not separated from the policy.
+  The gateway build was the same for both policies within a session and differed between sessions, so the three sessions are three settings, not three repetitions of one.
+  In the 2026-10-28 session's `shared-943` block, which is not in this table, `PrefixAffinity` ran first and its full p99 was still lower, 1,655.7 against 2,044.0 ms; that is one block of another trace, not a test of order on these two.
   The 2026-12-06 session's verdict stayed incomplete because of sampler gaps in one cell; its request rows, which this table reads, are complete.
 
 ## What this does not show

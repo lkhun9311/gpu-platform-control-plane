@@ -20,7 +20,7 @@ When two tenants share one GPU and one model engine, how much does a heavy tenan
 | Alone on the engine | 174 ms | 1.0x | 23,275 / 23,275 |
 | Sharing with one tenant | 3,998 ms | **23.0x** | 23,274 / 23,275 |
 
-Total output throughput stayed level, 589.2 against 589.3 tokens a second: the cost lands on the victim's latency, not on the card's output.
+Total output throughput stayed level at this offered load, 589.2 against 589.3 tokens a second: the cost lands on the victim's latency, not on the card's output at this load; the run measured no capacity.
 
 ## What this does not show
 

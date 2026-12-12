@@ -15,6 +15,7 @@ engine's 64 output tokens, TTFT is first content less the scheduled send time, a
 and quantiles are nearest rank.
 A compulsory miss is the first row of its prefix group in the frozen trace, which no policy can serve from cache.
 """
+import hashlib
 import math
 import os
 import sys
@@ -28,6 +29,7 @@ import score as study  # noqa: E402
 SESSIONS = ("2026-10-28-run2", "2026-12-06-gpu-case", "2026-12-08-gpu-case")
 BLOCKS = ("shared-941", "shared-942")
 ARMS = ("LeastQueue", "PrefixAffinity")
+FROZEN = study.frozen_checksums()
 
 
 def compulsory(trace_path: str) -> set[int]:
@@ -38,10 +40,18 @@ def compulsory(trace_path: str) -> set[int]:
 
 
 def cell_stats(study_dir: str, block: str, arm: str) -> dict:
+    trace_path = os.path.join(study_dir, "traces", f"{block}.jsonl")
+    # A session whose trace is not the frozen one replayed a different load, and its row would not be the same cell.
+    with open(trace_path, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    if digest != FROZEN[block]:
+        raise ValueError(f"{trace_path}: sha256 {digest} is not the frozen {FROZEN[block]}")
+    trace = study.read_jsonl(trace_path)
     rows = study.read_jsonl(os.path.join(study_dir, "cells", f"{block}-{arm}", "raw.jsonl"))
-    cold = compulsory(os.path.join(study_dir, "traces", f"{block}.jsonl"))
-    if not rows:
-        raise ValueError(f"{study_dir} {block}-{arm}: no rows")
+    # One row per trace request, or a quantile would be over a different population than the published one.
+    if sorted(r["index"] for r in rows) != [t["index"] for t in trace]:
+        raise ValueError(f"{study_dir} {block}-{arm}: rows are not one per trace request")
+    cold = compulsory(trace_path)
     every = [study.ttft_ms(r) for r in rows]
     warm = [study.ttft_ms(r) for r in rows if r["index"] not in cold]
     return {"n": len(rows), "p50": study.nearest_rank(every, 0.50), "p99": study.nearest_rank(every, 0.99),

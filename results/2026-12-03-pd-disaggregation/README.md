@@ -1,4 +1,4 @@
-# Prefill/decode disaggregation on one 4 x A10G node, one model and one prompt shape: shorter decode stalls, lower goodput at the registered SLO, KV moved over TCP loopback
+# Prefill/decode disaggregation on one 4 x A10G node, one model and one prompt shape: a shorter p99 of each request's worst decode gap, lower goodput at the registered SLO throughout block A and mixed in block B, KV moved over TCP loopback
 
 ## What was asked
 
