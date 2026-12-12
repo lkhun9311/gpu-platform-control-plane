@@ -1,0 +1,2 @@
+NAMESPACE                           NAME                         READY   STATUS    RESTARTS   AGE   IP             NODE                                             NOMINATED NODE   READINESS GATES
+gpu-platform-control-plane-system   nvidia-device-plugin-pj5wm   1/1     Running   0          12s   10.0.113.225   node-a   <none>           <none>
