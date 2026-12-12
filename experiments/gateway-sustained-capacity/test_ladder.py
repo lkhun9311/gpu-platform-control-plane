@@ -239,6 +239,8 @@ class ScaledTest(unittest.TestCase):
         s = ladder.scaled(c, 0.1)
         self.assertAlmostEqual(s["ladder"]["grid_rps"][0] * s["ladder"]["hold_s"], c["ladder"]["grid_rps"][0] * c["ladder"]["hold_s"])
         self.assertNotEqual(s["contract"], c["contract"])
+        tl, stl = c["timeline"], s["timeline"]
+        self.assertAlmostEqual(stl["rates_rps"]["burst"] * stl["phase_s"], tl["rates_rps"]["burst"] * tl["phase_s"])
 
 
 if __name__ == "__main__":

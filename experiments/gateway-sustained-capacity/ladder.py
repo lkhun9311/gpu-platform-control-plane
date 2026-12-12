@@ -355,6 +355,10 @@ def scaled(c, s):
     o["baseline_min_rps"] = round(o["baseline_min_rps"] / s, 6)
     for k in ("baseline_s", "overload_s", "recovery_s", "stage_warmup_s"):
         o[k] = whole(o[k])
+    tl = c["timeline"]
+    tl["warmup_s"], tl["phase_s"] = whole(tl["warmup_s"]), whole(tl["phase_s"])
+    tl["warmup_rps"] = round(tl["warmup_rps"] / s, 6)
+    tl["rates_rps"] = {k: round(v / s, 6) for k, v in tl["rates_rps"].items()}
     rc = c["recovery"]
     rc["window_s"] *= s
     rc["p90_slack_ms"] *= s

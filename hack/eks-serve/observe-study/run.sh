@@ -269,7 +269,7 @@ cell_timeline() {
       i=$((i + 1))
       rate="$(cj "c['timeline']['rates_rps']['$name']")"
       t0="$(pod_now)"
-      if [[ "$rate" == 0 ]]; then
+      if [[ "$(cj "c['timeline']['rates_rps']['$name'] == 0")" == True ]]; then
         sleep "$(cj 'c["timeline"]["phase_s"]')"
       else
         seed=$(($(cj 'c["timeline"]["seed_base"]') + 10 * k + i))
