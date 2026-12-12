@@ -187,6 +187,13 @@ const (
 )
 
 // RedisInflightConfig is the Redis in-flight store, built from the rate limit store's connection settings.
+//
+// The recovery hold detects lost data only when Redis loses all of it at once, which it notices by the hold key
+// being missing.
+// A Redis that restores a snapshot, or evicts some keys under memory pressure, can keep the hold key while losing
+// reservations, and the store would then admit over the cap without refusing first.
+// So the Redis must run with no persistence (save "" and appendonly no) and maxmemory-policy noeviction;
+// CheckServer refuses a Redis that says otherwise.
 type RedisInflightConfig struct {
 	Addr      string
 	Password  string
@@ -215,11 +222,35 @@ func (c RedisInflightConfig) Validate() error {
 	return nil
 }
 
+// inflightTTLMismatch is what both scripts answer when the lease TTL recorded in Redis is not the caller's.
+// Every replica must use one TTL: the recovery hold is as long as the TTL of whichever replica found Redis empty, so a
+// replica with a longer TTL could still be waiting to re-assert its leases when a shorter hold ended.
+const inflightTTLMismatch = -3
+
+// ttlFenceLua records the lease TTL the first caller after Redis started used, and refuses any other.
+// The record never expires, like the hold key, so it is lost only with everything else.
+const ttlFenceLua = `
+local fixed = redis.call('GET', KEYS[3])
+if fixed == false then
+  redis.call('SET', KEYS[3], ARGV[TTL])
+elseif fixed ~= ARGV[TTL] then
+  return MISMATCH
+end
+`
+
+// expireByLongestLua sets the set's expiry from its latest reservation rather than from this caller's TTL.
+// So a call can never shorten the life of the set under a reservation that outlives it.
+const expireByLongestLua = `
+local top = redis.call('ZRANGE', KEYS[1], -1, -1, 'WITHSCORES')
+redis.call('PEXPIREAT', KEYS[1], math.ceil(tonumber(top[2]) / 1000) + 1000)
+`
+
 // acquireScript reserves one slot, or says why not, in one step no other command can interleave with.
 //
-// KEYS[1] is the tenant's sorted set, KEYS[2] the hold key; ARGV[1] is the reservation id, ARGV[2] the cap and
-// ARGV[3] the lease TTL in microseconds.
-// It returns {1, n} admitted with n now held, {0, n} full, {-1, wait} recovering, and {-2, 0} for an id already held.
+// KEYS[1] is the tenant's sorted set, KEYS[2] the hold key and KEYS[3] the TTL record; ARGV[1] is the reservation
+// id, ARGV[2] the cap and ARGV[3] the lease TTL in microseconds.
+// It returns {1, n} admitted with n now held, {0, n} full, {-1, wait} recovering, {-2, 0} for an id already held,
+// and {-3, recorded} when Redis records another lease TTL.
 //
 // The hold key is what makes a Redis that lost its data refuse instead of over-admit.
 // It never expires, so it is missing only on a Redis that has never been used or has lost everything.
@@ -227,7 +258,7 @@ func (c RedisInflightConfig) Validate() error {
 // Within that TTL every live holder either re-asserts its lease (renewScript) or reaches its own deadline and stops.
 // Expired reservations are removed before counting, so a dead replica's slots come back after one TTL.
 // Numbers are formatted with %.0f because Redis would otherwise pass a microsecond timestamp as 1.7e+15.
-var acquireScript = redis.NewScript(`
+var acquireScript = redis.NewScript(strings.NewReplacer("TTL", "3", "MISMATCH", "{-3, tonumber(fixed)}").Replace(ttlFenceLua) + `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
 local ttl = tonumber(ARGV[3])
@@ -248,18 +279,19 @@ if n >= tonumber(ARGV[2]) then
   return {0, n}
 end
 redis.call('ZADD', KEYS[1], string.format('%.0f', now + ttl), ARGV[1])
-redis.call('PEXPIRE', KEYS[1], math.ceil(ttl / 1000) + 1000)
+` + expireByLongestLua + `
 return {1, n + 1}
 `)
 
 // renewScript extends a held reservation, or reports it lost.
 //
 // KEYS and ARGV[1] are acquireScript's; ARGV[2] is the lease TTL in microseconds.
-// It returns 1 when the reservation is held until now plus the TTL, and 0 when it is not held.
+// It returns 1 when the reservation is held until now plus the TTL, 0 when it is not held, and -3 when Redis
+// records another lease TTL.
 // Outside a hold, a reservation that is missing or past its expiry is lost: its slot may already be someone else's.
 // Inside a hold no new reservation is admitted, so re-adding a missing one cannot take a slot from anyone, and that
 // is how the reservations a restarted Redis forgot come back.
-var renewScript = redis.NewScript(`
+var renewScript = redis.NewScript(strings.NewReplacer("TTL", "2", "MISMATCH", "-3").Replace(ttlFenceLua) + `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000000 + tonumber(t[2])
 local ttl = tonumber(ARGV[2])
@@ -273,7 +305,7 @@ if (score == nil or score <= now) and now >= hold then
   return 0
 end
 redis.call('ZADD', KEYS[1], string.format('%.0f', now + ttl), ARGV[1])
-redis.call('PEXPIRE', KEYS[1], math.ceil(ttl / 1000) + 1000)
+` + expireByLongestLua + `
 return 1
 `)
 
@@ -310,7 +342,45 @@ func newRedisInflight(cfg RedisInflightConfig) (*redisInflight, error) {
 func (r *redisInflight) Close() error { return r.client.Close() }
 
 func (r *redisInflight) keys(tenant string) []string {
-	return []string{r.prefix + "t:" + tenant, r.prefix + "hold"}
+	return []string{r.prefix + "t:" + tenant, r.prefix + "hold", r.prefix + "ttl"}
+}
+
+// CheckServer refuses a Redis whose configuration would let the recovery hold miss lost data, and a Redis that
+// records another lease TTL than this replica's.
+// What it cannot read it returns as a warning rather than an error.
+// Redis may not be up yet when a gateway starts, and a managed Redis may refuse CONFIG; the caller says so loudly and
+// starts, since every request is still refused while Redis does not answer.
+func (r *redisInflight) CheckServer(ctx context.Context) (warning string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*r.timeout)
+	defer cancel()
+	want := map[string]string{"maxmemory-policy": "noeviction", "appendonly": "no", "save": ""}
+	var unread []string
+	for _, name := range []string{"maxmemory-policy", "appendonly", "save"} {
+		got, cerr := r.client.ConfigGet(ctx, name).Result()
+		v, ok := got[name]
+		if cerr != nil || !ok {
+			unread = append(unread, name)
+			continue
+		}
+		if v != want[name] {
+			return "", fmt.Errorf("the redis in-flight store needs %s %q, and Redis has %q: "+
+				"a Redis that restores or evicts part of its data can keep the hold key and lose reservations", name, want[name], v)
+		}
+	}
+	fixed, gerr := r.client.Get(ctx, r.prefix+"ttl").Result()
+	switch {
+	case errors.Is(gerr, redis.Nil):
+	case gerr != nil:
+		unread = append(unread, "the recorded lease TTL")
+	case fixed != strconv.FormatInt(r.ttl.Microseconds(), 10):
+		return "", fmt.Errorf("redis records an in-flight lease TTL of %sus and this gateway's is %s; every replica must use one TTL",
+			fixed, r.ttl)
+	}
+	if len(unread) > 0 {
+		return fmt.Sprintf("could not read %s from Redis; the in-flight cap assumes no persistence, maxmemory-policy "+
+			"noeviction and one lease TTL across replicas", strings.Join(unread, ", ")), nil
+	}
+	return "", nil
 }
 
 // Acquire reserves a slot under an id this replica mints, never the caller's X-Request-Id.
@@ -336,6 +406,9 @@ func (r *redisInflight) Acquire(ctx context.Context, tenant string, limit int) (
 		return nil, 0, 0, fmt.Errorf("in-flight acquire script returned %d values, want 2", len(res))
 	}
 	switch res[0] {
+	case inflightTTLMismatch:
+		inflightRedisErrors.WithLabelValues("acquire").Inc()
+		return nil, 0, 0, fmt.Errorf("redis records an in-flight lease TTL of %dus and this gateway's is %s", res[1], r.ttl)
 	case 1:
 		l := &redisLease{r: r, key: keys, member: member, lost: make(chan struct{}), done: make(chan struct{}), exited: make(chan struct{})}
 		go l.renew(log.FromContext(ctx).WithValues("tenant", tenant), sent.Add(r.ttl-r.timeout))
@@ -398,13 +471,21 @@ func (l *redisLease) renew(lg logr.Logger, deadline time.Time) {
 			return
 		}
 		sent := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), l.r.timeout)
+		// The call may not outlive the deadline, and a reply that lands after it extends nothing.
+		// Redis may by then have handed the slot to someone else, so a late yes cannot show the lease was held throughout.
+		ctx, cancel := context.WithDeadline(context.Background(), minTime(sent.Add(l.r.timeout), deadline))
 		ok, err := renewScript.Run(ctx, l.r.client, l.key, l.member, strconv.FormatInt(l.r.ttl.Microseconds(), 10)).Int64()
 		cancel()
 		switch {
+		case !time.Now().Before(deadline):
+			l.lose(lg, "expired")
+			return
 		case err != nil:
 			inflightRedisErrors.WithLabelValues("renew").Inc()
-		case ok == 0:
+		case ok == inflightTTLMismatch:
+			l.lose(lg, "ttl_mismatch")
+			return
+		case ok != 1:
 			l.lose(lg, "revoked")
 			return
 		default:
@@ -412,6 +493,13 @@ func (l *redisLease) renew(lg logr.Logger, deadline time.Time) {
 		}
 		timer.Reset(max(0, min(every, time.Until(deadline))))
 	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 func (l *redisLease) lose(lg logr.Logger, reason string) {

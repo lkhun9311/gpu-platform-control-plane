@@ -261,6 +261,15 @@ func (s *Server) InitInflightLimiter(limits InflightLimits, shared *RedisInfligh
 	if err != nil {
 		return nil, err
 	}
+	// A Redis configured so the recovery hold could miss lost data stops the gateway, because its cap would not hold.
+	warning, err := r.CheckServer(context.Background())
+	if err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	if warning != "" {
+		log.Log.WithName("inflight").Error(errors.New(warning), "the Redis in-flight store's configuration is unchecked")
+	}
 	s.inflight = r
 	return r.Close, nil
 }

@@ -228,7 +228,9 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 	ctx := context.Background()
 
 	BeforeAll(func() {
+		// Configured as the store requires, so CheckServer accepts it as it accepts the study's Redis.
 		c, err := testcontainers.Run(ctx, redisTestImage,
+			testcontainers.WithCmd("redis-server", "--save", "", "--appendonly", "no"),
 			testcontainers.WithExposedPorts("6379/tcp"),
 			testcontainers.WithWaitStrategy(wait.ForListeningPort("6379/tcp").WithStartupTimeout(60*time.Second)))
 		Expect(err).NotTo(HaveOccurred(), "these specs need Docker to start Redis; they fail rather than skip without it")
@@ -371,6 +373,105 @@ var _ = Describe("the Redis in-flight store against a real Redis", Ordered, func
 		p.cut.Store(true)
 		_, _, _, err := store(p.addr(), prefix, 2*time.Second).Acquire(ctx, "t", 1)
 		Expect(err).To(HaveOccurred())
+	})
+
+	// A replica's call must never shorten the set's life under a reservation that lasts longer than its own.
+	// Mutation that turns this red: expire the set by the caller's TTL (PEXPIRE ttl) instead of by its latest score.
+	It("keeps the tenant set alive until its latest reservation expires", func() {
+		prefix := uniquePrefix()
+		warm(prefix)
+		now, err := admin.Time(ctx).Result()
+		Expect(err).NotTo(HaveOccurred())
+		// A reservation 60 s out stands for one whose holder's deadline lies far beyond this caller's TTL.
+		Expect(admin.ZAdd(ctx, prefix+"t:t", redis.Z{Score: float64(now.Add(60 * time.Second).UnixMicro()), Member: "far"}).Err()).
+			To(Succeed())
+		l, out, _, err := store(redisAddr, prefix, 2*time.Second).Acquire(ctx, "t", 5)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(inflightAdmitted))
+		DeferCleanup(l.Release)
+		left, err := admin.PTTL(ctx, prefix+"t:t").Result()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(left).To(BeNumerically(">", 55*time.Second), "the set would expire under the far reservation")
+	})
+
+	// One TTL across replicas, because the recovery hold is as long as the TTL of whichever replica found Redis empty.
+	// Mutations that turn this red: drop the TTL record from the acquire script, or from CheckServer.
+	It("refuses a replica whose lease TTL differs from the one Redis records", func() {
+		prefix := uniquePrefix()
+		warm(prefix)
+		first := store(redisAddr, prefix, 2*time.Second)
+		l, out, _, err := first.Acquire(ctx, "t", 5)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(inflightAdmitted))
+		DeferCleanup(l.Release)
+		other := store(redisAddr, prefix, 3*time.Second)
+		_, _, _, err = other.Acquire(ctx, "t", 5)
+		Expect(err).To(MatchError(ContainSubstring("lease TTL")))
+		_, err = other.CheckServer(ctx)
+		Expect(err).To(MatchError(ContainSubstring("one TTL")))
+		_, err = first.CheckServer(ctx)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	// A reply that lands after the holder's deadline must not keep a lease Redis may already have given away.
+	// The first renewal fails, so the second starts close to the deadline, and Redis answers it late.
+	// Mutations that turn this red: bound the renewal by the call timeout alone, or accept a reply after the deadline.
+	It("does not let a late renewal reply extend a lease past its deadline", func() {
+		prefix := uniquePrefix()
+		warm(prefix)
+		p := newSwitchProxy(redisAddr)
+		r, err := newRedisInflight(RedisInflightConfig{Addr: p.addr(), KeyPrefix: prefix, Timeout: 220 * time.Millisecond,
+			LeaseTTL: time.Second})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(r.Close)
+		l, out, _, err := r.Acquire(ctx, "t", 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(inflightAdmitted))
+		DeferCleanup(l.Release)
+		// The deadline is 780 ms after the acquire, with renewals due at about 333 and 666 ms.
+		p.cut.Store(true)
+		p.dropAll()
+		time.Sleep(500 * time.Millisecond)
+		p.cut.Store(false)
+		// A pooled connection made now, without delay, leaves the late renewal one delayed round trip.
+		Expect(r.client.Ping(ctx).Err()).To(Succeed())
+		// Loaded beforehand, so the renewal is one EVALSHA rather than a NOSCRIPT answer and a second call.
+		Expect(renewScript.Load(ctx, admin).Err()).To(Succeed())
+		p.delay.Store(int64(150 * time.Millisecond))
+		Eventually(l.Lost(), 600*time.Millisecond).Should(BeClosed(), "a renewal answered after the deadline kept the lease")
+	})
+
+	// The recovery hold sees only a Redis that lost everything, so one that can restore or evict part of its data is refused.
+	// Mutation that turns this red: skip the configuration in CheckServer.
+	It("refuses a Redis that persists or evicts, and accepts one that does neither", func() {
+		orig, err := admin.ConfigGet(ctx, "*").Result()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			for _, k := range []string{"save", "appendonly", "maxmemory-policy"} {
+				Expect(admin.ConfigSet(ctx, k, orig[k]).Err()).To(Succeed())
+			}
+		})
+		r := store(redisAddr, uniquePrefix(), 2*time.Second)
+		set := func(save, aof, policy string) {
+			Expect(admin.ConfigSet(ctx, "save", save).Err()).To(Succeed())
+			Expect(admin.ConfigSet(ctx, "appendonly", aof).Err()).To(Succeed())
+			Expect(admin.ConfigSet(ctx, "maxmemory-policy", policy).Err()).To(Succeed())
+		}
+		set("", "no", "noeviction")
+		warning, err := r.CheckServer(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warning).To(BeEmpty())
+		for _, bad := range [][3]string{{"3600 1", "no", "noeviction"}, {"", "yes", "noeviction"}, {"", "no", "allkeys-lru"}} {
+			set(bad[0], bad[1], bad[2])
+			_, err = r.CheckServer(ctx)
+			Expect(err).To(HaveOccurred(), "accepted save %q appendonly %q policy %q", bad[0], bad[1], bad[2])
+		}
+		// A Redis that cannot be reached is a warning, not a refusal, since every request is refused while it is down.
+		cut := newSwitchProxy(redisAddr)
+		cut.cut.Store(true)
+		warning, err = store(cut.addr(), uniquePrefix(), 2*time.Second).CheckServer(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warning).To(ContainSubstring("could not read"))
 	})
 
 	It("refuses a TTL the renewal cadence could not keep", func() {
