@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: billing
+  datasource:
+    url: ${BILLING_DB_URL:jdbc:postgresql://localhost:5432/billing}
+    username: ${BILLING_DB_USER:billing}
+    password: ${BILLING_DB_PASSWORD:}
+    hikari:
+      connection-timeout: 3000
+  flyway:
+    locations: classpath:db/migration
+  batch:
+    # Flyway creates the JobRepository tables (V2__spring_batch.sql), so Boot initialises nothing.
+    jdbc:
+      initialize-schema: never
+    # Jobs are launched by RateCommand or by a test, never by Boot at startup.
+    job:
+      enabled: false
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+# Every value below is a setting, not a measurement; see BillingProperties.
+billing:
+  control-api:
+    target: ${BILLING_CONTROL_API_TARGET:dns:///control-api.control-api.svc:9090}
+    # A control API account with the USAGE_READER role: every tenant's usage, and nothing else.
+    user: ${BILLING_CONTROL_API_USER:billing}
+    password: ${BILLING_CONTROL_API_PASSWORD:}
+    stream-deadline: ${BILLING_STREAM_DEADLINE:5m}
+    call-deadline: ${BILLING_CALL_DEADLINE:10s}
+  rating:
+    chunk-size: ${BILLING_CHUNK_SIZE:500}
+    settle-after: ${BILLING_SETTLE_AFTER:2h}
+  fx:
+    max-rate-age: ${BILLING_FX_MAX_RATE_AGE:7d}
+  run:
+    enabled: ${BILLING_RUN_ENABLED:false}
+    tenants: ${BILLING_RUN_TENANTS:}
+    price-version: ${BILLING_RUN_PRICE_VERSION:0}
+    # Above the CronJob Pod's activeDeadlineSeconds (1800 s), so a STARTED execution this old has no live runner.
+    # StaleAfterDeadlineTest reads both and fails unless this exceeds that by 5 minutes.
+    stale-after: ${BILLING_RUN_STALE_AFTER:40m}

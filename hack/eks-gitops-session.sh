@@ -1281,6 +1281,55 @@ gpu_up() {
   ok "S1: a Ready plugin on each of $(tr '\n' ' ' <<<"$nodes"), each advertising nvidia.com/gpu: 1, and no simulator runs"
 }
 
+# record_instance_time IDS...: what services/billing needs to rate this session's instance time, written beside the
+# rest of the evidence.
+# instances.tsv names each instance gpu-1, gpu-2, ... in ID order, never by its ID, so the file needs no redaction.
+# An interval is closed only for an instance EC2 itself reports terminated in the same read.
+# Its end is EC2's own termination time from StateTransitionReason when it states one ("transition-reason"); otherwise
+# it is the time of this read, which follows the termination, so an upper bound ("observed-after").
+# Any other instance, including one that could not be read, is written as an open interval: no end time and end_source
+# "open", which services/billing refuses to rate, so a still-running card is never billed as if it had stopped.
+# spot-price-history.json is describe-spot-price-history over the closed instances' whole span, as the CLI prints it.
+# Recorded, never judged: a failure here is logged and costs the session nothing but this record.
+record_instance_time() {
+  local tsv="$EXDIR/instances.tsv" n=0 i row type az life launch state reason end src first="" last="" types=""
+  printf 'label\tinstance_type\tavailability_zone\tlifecycle\tlaunch_time\tend_time\tend_source\n' >"$tsv"
+  for i in "$@"; do
+    n=$((n + 1))
+    row="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$i" \
+      --query 'Reservations[0].Instances[0].[InstanceType,Placement.AvailabilityZone,InstanceLifecycle,LaunchTime,State.Name,StateTransitionReason]' \
+      --output text 2>&1)" || {
+      log "instances.tsv: could not read gpu-$n, so it is recorded as an open interval"
+      printf 'gpu-%s\t-\t-\t-\t-\t\topen\n' "$n" >>"$tsv"
+      continue
+    }
+    IFS=$'\t' read -r type az life launch state reason <<<"$row"
+    [[ "$life" == spot ]] || life=on-demand
+    if [[ "$state" != terminated ]]; then
+      log "instances.tsv: gpu-$n is ${state:-in no state EC2 reported}, not terminated, so its interval is left open"
+      printf 'gpu-%s\t%s\t%s\t%s\t%s\t\topen\n' "$n" "$type" "$az" "$life" "$launch" >>"$tsv"
+      continue
+    fi
+    if [[ "$reason" =~ \(([0-9]{4}-[0-9]{2}-[0-9]{2})\ ([0-9]{2}:[0-9]{2}:[0-9]{2})\ GMT\) ]]; then
+      end="${BASH_REMATCH[1]}T${BASH_REMATCH[2]}+00:00"
+      src=transition-reason
+    else
+      end="$(date -u +%Y-%m-%dT%H:%M:%S+00:00)"
+      src=observed-after
+    fi
+    printf 'gpu-%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$type" "$az" "$life" "$launch" "$end" "$src" >>"$tsv"
+    [[ "$life" == spot ]] || continue
+    [[ -z "$first" || "$launch" < "$first" ]] && first="$launch"
+    [[ -z "$last" || "$end" > "$last" ]] && last="$end"
+    [[ " $types " == *" $type "* ]] || types="$types $type"
+  done
+  [[ -n "$first" ]] || return 0
+  # shellcheck disable=SC2086  # one argument per instance type
+  aws ec2 describe-spot-price-history --region "$REGION" --instance-types $types --product-descriptions "Linux/UNIX" \
+    --start-time "$first" --end-time "$last" --output json >"$EXDIR/spot-price-history.json" 2>&1 ||
+    log "spot-price-history.json: describe-spot-price-history failed ($(head -c 200 "$EXDIR/spot-price-history.json"))"
+}
+
 # Reached on every exit once the card or its deadline exists: from the normal path, and from the EXIT trap after
 # an error or a signal. Errexit is off inside, because a cleanup that stops at its first failed command is the
 # one that leaves the card billing.
@@ -1345,6 +1394,8 @@ gpu_down() {
   desired="$(aws eks describe-nodegroup --cluster-name "$CLUSTER" --nodegroup-name "$NODEGROUP" \
     --query 'nodegroup.scalingConfig.desiredSize' --output text 2>&1)"
   printf 'desiredSize=%s instances=%s still-up=%s group-holds=%s unreadable=%s\n' "$desired" "${ids:-none}" "${left:-none}" "${asg_ids:-none}" "${unreadable:-none}" >"$EXDIR/gpu-down.txt"
+  # shellcheck disable=SC2086  # one argument per instance ID
+  [[ -n "$ids" ]] && record_instance_time $ids
   if [[ -n "$SCALED_UP" && ( "$desired" != 0 || -n "$left" || -n "$asg_ids" || -n "$unreadable" ) ]]; then
     bad "S6: $NODEGROUP at desiredSize=$desired, instances still up:${left:- none}, group holds:${asg_ids:- none}${unreadable:+, could not read $unreadable}; the GPU deadline stays armed"
     return 0
@@ -1670,6 +1721,7 @@ train_down() {
   DDP_COLLECTORS=()
   AR_COLLECTORS=()
   [[ -n "$SCALED_UP$GPU_ARMED" ]] || return 0
+  local ids
   if [[ -n "$SCALED_UP" ]]; then
     log "scaling $TRAIN_GROUP to 0"
     if why="$(paid_phase scale-down $(($(phase_mono) + WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA)) \
@@ -1678,9 +1730,14 @@ train_down() {
       SCALED_UP=""
     else
       bad "S6: $why; the GPU deadline stays armed"
-      return 0
     fi
   fi
+  # Training and study runs end here rather than in gpu_down, so billing's instance record is written here too.
+  # It runs after a failed scale-down as well, where an instance still up is recorded as an open interval.
+  ids="$(sort -u "$GPU_INSTANCES_FILE" 2>/dev/null | sed '/^$/d' | tr '\n' ' ')"
+  # shellcheck disable=SC2086  # one argument per instance ID
+  [[ -n "$ids" ]] && record_instance_time $ids
+  [[ -z "$SCALED_UP" ]] || return 0
   # Removed only once the nodes are verifiably gone; a leftover schedule makes the next session refuse to arm.
   if paid_phase ttl-disarm $(($(phase_mono) + SESSION_CALL)) ttl_disarm 2>>"$EXDIR/session.log"; then
     rm -f "$GPU_TTL_FILE"

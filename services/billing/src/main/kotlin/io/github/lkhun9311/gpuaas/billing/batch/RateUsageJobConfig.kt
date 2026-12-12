@@ -1,0 +1,234 @@
+package io.github.lkhun9311.gpuaas.billing.batch
+
+import io.github.lkhun9311.gpuaas.billing.config.BillingProperties
+import io.github.lkhun9311.gpuaas.billing.controlapi.ControlApiUsage
+import io.github.lkhun9311.gpuaas.billing.fx.FxRates
+import io.github.lkhun9311.gpuaas.billing.fx.Krw
+import io.github.lkhun9311.gpuaas.billing.persistence.InvoiceStore
+import io.github.lkhun9311.gpuaas.billing.rating.InvoiceKey
+import io.github.lkhun9311.gpuaas.billing.rating.MeteredRow
+import io.github.lkhun9311.gpuaas.billing.rating.Money
+import io.github.lkhun9311.gpuaas.billing.rating.RatedLine
+import io.github.lkhun9311.gpuaas.billing.rating.ReconcileStatus
+import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
+import io.github.lkhun9311.gpuaas.billing.rating.TokenRater
+import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
+import io.github.lkhun9311.gpuaas.billing.rating.reconcile
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import org.springframework.batch.core.ExitStatus
+import org.springframework.batch.core.Job
+import org.springframework.batch.core.JobParameters
+import org.springframework.batch.core.JobParametersBuilder
+import org.springframework.batch.core.JobParametersInvalidException
+import org.springframework.batch.core.JobParametersValidator
+import org.springframework.batch.core.Step
+import org.springframework.batch.core.StepExecution
+import org.springframework.batch.core.configuration.annotation.StepScope
+import org.springframework.batch.core.job.builder.JobBuilder
+import org.springframework.batch.core.repository.JobRepository
+import org.springframework.batch.core.step.builder.StepBuilder
+import org.springframework.batch.item.ItemProcessor
+import org.springframework.batch.item.ItemStreamReader
+import org.springframework.batch.item.ItemWriter
+import org.springframework.batch.repeat.RepeatStatus
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
+
+/** The job's identifying parameters; together they name one JobInstance, and so one invoice attempt. */
+data class RateParams(val key: InvoiceKey, val priceVersion: Long) {
+    fun toJobParameters(): JobParameters = JobParametersBuilder()
+        .addString(TENANT, key.tenant)
+        .addString(FROM, key.from.toString())
+        .addString(TO, key.to.toString())
+        .addLong(PRICE_VERSION, priceVersion)
+        .toJobParameters()
+
+    companion object {
+        const val TENANT = "tenant"
+        const val FROM = "windowFrom"
+        const val TO = "windowTo"
+        const val PRICE_VERSION = "priceVersion"
+
+        fun of(p: JobParameters): RateParams {
+            val tenant = p.getString(TENANT) ?: throw JobParametersInvalidException("$TENANT is required")
+            val from = p.getString(FROM) ?: throw JobParametersInvalidException("$FROM is required")
+            val to = p.getString(TO) ?: throw JobParametersInvalidException("$TO is required")
+            val version = p.getLong(PRICE_VERSION) ?: throw JobParametersInvalidException("$PRICE_VERSION is required")
+            return try {
+                RateParams(InvoiceKey(tenant, Instant.parse(from), Instant.parse(to)), version)
+            } catch (e: RuntimeException) {
+                throw JobParametersInvalidException("invalid window or tenant: ${e.message}")
+            }
+        }
+    }
+}
+
+class InvoiceMismatchException(key: InvoiceKey, billed: UsageTotals, metered: UsageTotals) :
+    RuntimeException("invoice $key does not reconcile: billed $billed, metered $metered")
+
+class InvoiceNotOpenException(message: String) : RuntimeException(message)
+
+class NoFxRateException(message: String) : RuntimeException(message)
+
+/** The control API could not vouch that its ledger held the whole window, so the invoice stays open. */
+class LedgerIncompleteException(message: String) : RuntimeException(message)
+
+/**
+ * rateUsageJob: open the invoice, rate the window's rows into lines, reconcile the lines with the ledger's totals.
+ *
+ * What a run with the same parameters does, which the JobRepository in billing's database decides:
+ * - after COMPLETED, the launch is refused (JobInstanceAlreadyCompleteException) and nothing is read or written;
+ * - after FAILED in the rate step, it restarts that step from the cursor of its last committed chunk;
+ * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, or no exchange rate), it re-rates the whole
+ *   window, because a late row is the likeliest cause and only a fresh read can add it; the upsert makes the re-rating
+ *   write each line once;
+ * - after a runner died between finalizing the invoice and recording COMPLETED, the released execution's restart finds
+ *   the invoice final at the same price version and ends COMPLETED without touching it.
+ */
+@Configuration
+class RateUsageJobConfig(
+    private val jobs: JobRepository,
+    private val tx: PlatformTransactionManager,
+    private val props: BillingProperties,
+) {
+
+    @Bean
+    fun clock(): Clock = Clock.systemUTC()
+
+    @Bean
+    fun rateParamsValidator(clock: Clock): JobParametersValidator = JobParametersValidator { p ->
+        val params = RateParams.of(p ?: throw JobParametersInvalidException("no parameters"))
+        val settled = clock.instant().minus(props.rating.settleAfter)
+        if (params.key.to.isAfter(settled)) {
+            throw JobParametersInvalidException(
+                "window ${params.key} has not settled: it may be rated from ${params.key.to.plus(props.rating.settleAfter)}",
+            )
+        }
+        // The control API refuses a longer window, so asking for one would only fail later, mid-job.
+        if (Duration.between(params.key.from, params.key.to) > MAX_WINDOW) {
+            throw JobParametersInvalidException("window ${params.key} is longer than $MAX_WINDOW")
+        }
+    }
+
+    @Bean
+    fun rateUsageJob(rateParamsValidator: JobParametersValidator, openInvoice: Step, rateUsage: Step, reconcileInvoice: Step): Job =
+        JobBuilder(JOB, jobs)
+            .validator(rateParamsValidator)
+            .start(openInvoice)
+            .on(ALREADY_FINAL).end()
+            // Named, because the catch-all below would otherwise carry a refused invoice on into rating.
+            .from(openInvoice).on(ExitStatus.FAILED.exitCode).fail()
+            .from(openInvoice).on("*").to(rateUsage)
+            .next(reconcileInvoice)
+            .end()
+            .build()
+
+    @Bean
+    fun openInvoice(store: InvoiceStore, prices: TokenPriceSource): Step = StepBuilder("openInvoice", jobs)
+        .tasklet({ contribution, chunk ->
+            val p = RateParams.of(chunk.stepContext.stepExecution.jobParameters)
+            // Refused here, before any row is read, rather than discovered at the first unpriced row.
+            check(prices.prices(p.priceVersion).isNotEmpty()) { "price table version ${p.priceVersion} lists no model" }
+            val inv = store.open(p.key, p.priceVersion)
+            if (inv.priceVersion != p.priceVersion) {
+                throw InvoiceNotOpenException("invoice ${p.key} is rated with price version ${inv.priceVersion}, not ${p.priceVersion}")
+            }
+            if (inv.final) {
+                // Final at this price version means an earlier attempt finished the work and died before Batch recorded
+                // it; the job ends COMPLETED and the invoice, which the database would refuse to change anyway, is left.
+                contribution.exitStatus = ExitStatus(ALREADY_FINAL)
+            }
+            RepeatStatus.FINISHED
+        }, tx)
+        // Every attempt checks again that the invoice is still open and on the same price version.
+        .allowStartIfComplete(true)
+        .build()
+
+    @Bean
+    fun rateUsage(
+        reader: ItemStreamReader<MeteredRow>,
+        processor: ItemProcessor<MeteredRow, RatedLine>,
+        writer: ItemWriter<RatedLine>,
+    ): Step = StepBuilder("rateUsage", jobs)
+        .chunk<MeteredRow, RatedLine>(props.rating.chunkSize, tx)
+        .reader(reader)
+        .processor(processor)
+        .writer(writer)
+        // Re-run after a completed rating, so a restart after MISMATCH reads the window again (see the class comment).
+        .allowStartIfComplete(true)
+        .build()
+
+    @Bean
+    @StepScope
+    fun usageRowReader(usage: ControlApiUsage, @Value("#{stepExecution}") step: StepExecution): ItemStreamReader<MeteredRow> =
+        UsageRowReader(usage, RateParams.of(step.jobParameters).key)
+
+    @Bean
+    @StepScope
+    fun ratingProcessor(prices: TokenPriceSource, @Value("#{stepExecution}") step: StepExecution): ItemProcessor<MeteredRow, RatedLine> {
+        val version = RateParams.of(step.jobParameters).priceVersion
+        val rater = TokenRater(version, prices.prices(version))
+        return ItemProcessor { rater.rate(it) }
+    }
+
+    @Bean
+    @StepScope
+    fun invoiceLineWriter(store: InvoiceStore, @Value("#{stepExecution}") step: StepExecution): ItemWriter<RatedLine> {
+        val key = RateParams.of(step.jobParameters).key
+        return ItemWriter { chunk -> store.upsertLines(key, chunk.items) }
+    }
+
+    @Bean
+    fun reconcileInvoice(store: InvoiceStore, usage: ControlApiUsage, fx: FxRates): Step = StepBuilder("reconcileInvoice", jobs)
+        .tasklet({ _, chunk ->
+            val key = RateParams.of(chunk.stepContext.stepExecution.jobParameters).key
+            val billed = store.billedTotals(key)
+            val answer = usage.totals(key)
+            val metered = answer.totals
+            val incomplete = when (val through = answer.ingestedThrough) {
+                null -> "the control API reports no ingested-through time, so its ledger may lack rows of any age"
+                else -> if (through.isBefore(key.to)) "the control API's ledger is complete only through $through, before the window's end ${key.to}" else null
+            }
+            if (incomplete != null) {
+                // Recorded on its own, as a MISMATCH is, and the invoice stays OPEN: the job fails without a terminal
+                // state, so a later launch with the same parameters re-rates the window once the ledger has caught up.
+                TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.recordIncomplete(key, billed, metered, incomplete)
+                    store.setStatus(key, ReconcileStatus.OPEN)
+                }
+                throw LedgerIncompleteException("invoice $key left open: $incomplete")
+            }
+            val outcome = reconcile(billed, metered)
+            // Committed on its own, because the exception below rolls back this step's transaction and the record of a
+            // MISMATCH must survive it.
+            TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                store.recordReconciliation(key, outcome, billed, metered)
+                store.setStatus(key, outcome)
+            }
+            if (outcome == ReconcileStatus.MISMATCH) {
+                throw InvoiceMismatchException(key, billed, metered)
+            }
+            val exact = store.exactAmount(key)
+            val payable = Money.payable(exact)
+            val date = Krw.rateDateFor(key.to)
+            val rate = fx.latestOnOrBefore(date) ?: throw NoFxRateException("no USD/KRW rate stored on or before $date")
+            if (Duration.between(rate.rateDate.atStartOfDay(), date.atStartOfDay()) > props.fx.maxRateAge) {
+                throw NoFxRateException("the latest USD/KRW rate on or before $date is from ${rate.rateDate}, older than ${props.fx.maxRateAge}")
+            }
+            store.finalize(key, billed, exact, payable, rate.id, Krw.display(payable, rate))
+            RepeatStatus.FINISHED
+        }, tx)
+        .build()
+
+    companion object {
+        const val JOB = "rateUsageJob"
+        const val ALREADY_FINAL = "ALREADY_FINAL"
+        val MAX_WINDOW: Duration = Duration.ofDays(31)
+    }
+}

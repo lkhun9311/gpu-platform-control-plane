@@ -29,6 +29,8 @@ docs/superpowers/*
 !/infra/**/README.md
 # The control API's README holds its measured results and how they were measured.
 !/services/control-api/README.md
+# Billing's README states its test count, which CI's count guard reads from a clean checkout.
+!/services/billing/README.md
 !/hack/m6-kind-e2e.md
 !/hack/m1-m4-kind-e2e.md
 !/hack/ledger-first-projection.md
