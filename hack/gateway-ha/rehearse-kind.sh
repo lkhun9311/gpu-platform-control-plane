@@ -607,7 +607,9 @@ redis_stop_and_back() {
 # A SHUTDOWN NOSAVE was answered again within a second because the container restarted at once, so in two of three
 # repetitions test D's fault window held 4 requests and the scorer rightly called it not exercised.
 # Scaling the Deployment to zero holds the outage for as long as the test needs, and Redis keeps no data either way.
-# The stop counts only once a PING has failed after the Pod is gone, as in redis_stop_and_back.
+# The stop is proven by the Pod's deletion, not by a PING.
+# With no Pod, kubectl exec waits up to a minute for one to run, and that wait once stretched a 10s hold to 70s.
+# So every PING here gives up after a second.
 redis_down_for() {
   local hold=$1 b a sb sa last failed=0 n stopped=false
   shift
@@ -615,16 +617,16 @@ redis_down_for() {
   run k -n "$NS" scale deploy/gateway-redis --replicas=0 || die "redis scale to 0"
   run k -n "$NS" wait --for=delete pod -l app=gwha-redis --timeout=60s || die "redis Pod did not go away"
   sa=$(pod_now)
-  redis PING 2>>"$LOG" | grep -q PONG || { failed=1; stopped=true; }
+  stopped=true
   sleep "$hold"
   last=$(pod_now)
   run k -n "$NS" scale deploy/gateway-redis --replicas=1 || die "redis scale to 1"
   for _ in $(seq 1 600); do
     b=$(pod_now)
-    if redis PING 2>>"$LOG" | grep -q PONG; then
+    if k -n "$NS" exec --pod-running-timeout=1s deploy/gateway-redis -- redis-cli PING 2>>"$LOG" | grep -q PONG; then
       a=$(pod_now)
       for n in "$@"; do
-        event "$n" redis_stop "$sb" "$sa" "$stopped" "held down ${hold}s, failed pings $failed"
+        event "$n" redis_stop "$sb" "$sa" "$stopped" "Pod deleted, held down ${hold}s, failed pings after scale-up $failed"
         event "$n" redis_back "$last" "$a" true
       done
       return 0
