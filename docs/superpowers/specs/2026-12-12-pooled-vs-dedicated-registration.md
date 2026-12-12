@@ -119,7 +119,7 @@ It cannot say:
 
 1. **Built:** `hack/eks-serve/pool-study/run.sh` with its engines in `hack/eks-serve/pool-study/study.yaml`: the cell loop of section 2, the runner's checks of section 5, and the scorer's row checks run after each cell so a failing cell stops before the next is paid for.
 2. **Built:** the `pool` phase in `hack/eks-serve/gpu-case/run.sh` and its GPU budget in `hack/eks-gitops-session.sh`; `hack/test/check-train-session-refusals.sh` pins the phase name and the 265-minute minimum for the phase alone.
-3. **Not run:** a kind rehearsal of the runner against stub engines, from the committed tree, under the one-cluster lock.
+3. **Run:** a kind rehearsal of the runner against stub engines from the clean tree at 807ea632: six cells complete, each tenant on its own engine under `Dedicated2` and both tenants on both engines under `Pooled2`, the scorer's verdict produced; the vLLM argument checks and Argo identity run only on EKS.
 4. The owner approves this registration and the spend.
 5. `go test ./internal/bench/` and `bash hack/python-ci.sh` pass at the commit that runs.
 6. The Spot gate reads at most $0.80 and two g5.xlarge can be bought.
