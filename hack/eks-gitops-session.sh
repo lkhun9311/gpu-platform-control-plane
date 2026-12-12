@@ -283,6 +283,7 @@ case "$INTEGRATION_ONLY" in
     ;;
   *) die "INTEGRATION_ONLY must be yes or no, not '$INTEGRATION_ONLY'" ;;
 esac
+[[ -z "$INTEGRATION_AFTER" || "$INTEGRATION" == yes ]] || die "INTEGRATION_AFTER requires INTEGRATION=yes"
 case "$INTEGRATION" in
   no) INTEGRATION_BUDGET=0 ;;
   yes)
@@ -478,8 +479,12 @@ export SERVE_INSTANCE_TYPE SERVE_NODEGROUP="$NODEGROUP"
 if [[ "$SERVE" == yes ]]; then
   # The build, the baseline and the destroy are measured at 25 minutes for the whole 2026-09-25 cycle; an hour
   # is allowed for them here, on top of the card's budget.
+  serve_ttl_min=$(((SERVE_BUDGET + 3600 + 59) / 60))
   if ((TTL_MINUTES * 60 < SERVE_BUDGET + 3600)); then
-    die "SERVE=yes needs TTL_MINUTES of at least $(((SERVE_BUDGET + 3600 + 59) / 60)) for its waits; it is $TTL_MINUTES"
+    die "SERVE=yes needs TTL_MINUTES of at least $serve_ttl_min for its waits; it is $TTL_MINUTES"
+  fi
+  if [[ "$INTEGRATION_ONLY" == yes ]] && ((TTL_MINUTES > serve_ttl_min + 30)); then
+    die "INTEGRATION_ONLY TTL_MINUTES ceiling is $((serve_ttl_min + 30)); it is $TTL_MINUTES (minimum $serve_ttl_min plus 30 minutes)"
   fi
   # A study holds the card for hours, and the watchdog's destroy runs on this machine with this credential, so one
   # that expires first leaves the cluster and its NAT gateway billing with only the AWS-side GPU deadline to stop the
@@ -2158,7 +2163,7 @@ integration_prepare_gate() {
   fi
 }
 integration_run() {
-  local mode allow rc=0 run_id after_budget after_rc last_line
+  local mode allow rc=0 run_id after_budget after_rc last_line run_deadline run_budget
   local keep_env=()
   # The VPC CNI in strict mode denies every Pod no policy selects, so the phases bring their own allow-all policies.
   mode="$(kubectl --context "$CLUSTER" -n kube-system get daemonset aws-node \
@@ -2166,14 +2171,21 @@ integration_run() {
     2>>"$INTEGRATION_DIR/clear.log")" || mode=unread
   allow=yes
   [[ "$mode" == standard ]] && allow=no
-  log "integration: phases until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin (VPC CNI mode '${mode:-unset}')"
+  run_deadline=$GPU_DEADLINE
+  run_budget=$INTEGRATION_BUDGET
+  # The after-command needs its reservation intact even when the phases consume their full timeout.
+  if [[ -n "$INTEGRATION_AFTER" ]]; then
+    run_deadline=$((GPU_DEADLINE - INTEGRATION_AFTER_BUDGET))
+    run_budget=$((INTEGRATION_BUDGET - INTEGRATION_AFTER_BUDGET))
+  fi
+  log "integration: phases until $(date -u -d "@$run_deadline" +%H:%M:%SZ) less a 10 min margin (VPC CNI mode '${mode:-unset}')"
   # Only phases that passed the kind rehearsal are run on the paid card; gitops and canary are added once theirs pass.
   [[ -n "$INTEGRATION_AFTER" ]] && keep_env=(KEEP=1)
   env -u KEEP -u N -u C -u MAX_TOKENS -u HA_RATE -u GITOPS_DRILL -u CLIENT_CPU -u CLIENT_CPU_LIMIT -u CLIENT_WAIT_S \
     "${keep_env[@]}" PHASES="$INTEGRATION_PHASES" TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" \
     IMAGES_ENV="$INTEGRATION_DIR/images.env" \
-    DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 NETPOL_ALLOW_ALL="$allow" \
-    timeout --signal=TERM --kill-after=120 "$INTEGRATION_BUDGET" bash hack/eks-integration/run.sh "$INTEGRATION_DIR/run" \
+    DEADLINE="$run_deadline" TEARDOWN_RESERVE=600 NETPOL_ALLOW_ALL="$allow" \
+    timeout --signal=TERM --kill-after=120 "$run_budget" bash hack/eks-integration/run.sh "$INTEGRATION_DIR/run" \
     >"$INTEGRATION_DIR/console.log" 2>&1 || rc=$?
   if ((rc == 0)); then
     ok "integration: every phase run passed; $(tr '\n' ';' <"$INTEGRATION_DIR/run/phases.tsv" 2>/dev/null)"

@@ -252,6 +252,12 @@ if grep -q "INTEGRATION_ONLY=yes requires INTEGRATION=yes" <<<"$out"; then
 else
   bad "INTEGRATION_ONLY ran without INTEGRATION=yes: $(grep -m1 FATAL <<<"$out")"
 fi
+out="$(EXTRA_ENV=INTEGRATION_AFTER=true session 560 $capacity)"
+if grep -q "INTEGRATION_AFTER requires INTEGRATION=yes" <<<"$out"; then
+  ok "INTEGRATION_AFTER refuses to run without INTEGRATION=yes"
+else
+  bad "INTEGRATION_AFTER was ignored without INTEGRATION=yes: $(grep -m1 FATAL <<<"$out")"
+fi
 
 integration_only_env='INTEGRATION=yes INTEGRATION_ONLY=yes INTEGRATION_BUDGET=10200 INTEGRATION_AFTER=true INTEGRATION_AFTER_BUDGET=3600'
 INTEGRATION_PHASES='trace-bill ha redis'
@@ -268,6 +274,21 @@ if [[ -n "$integration_only_ttl" ]]; then
     ok "INTEGRATION_ONLY passes every gate at its exact TTL minimum"
   else
     bad "INTEGRATION_ONLY was refused at its exact TTL minimum: $(grep -m1 FATAL <<<"$out")"
+  fi
+fi
+if [[ -n "$integration_only_ttl" ]]; then
+  integration_only_ceiling=$((integration_only_ttl + 30))
+  out="$(EXTRA_ENV="$integration_only_env" session "$integration_only_ceiling" $capacity)"
+  if passed "$out"; then
+    ok "INTEGRATION_ONLY accepts 30 minutes of slack above its TTL minimum"
+  else
+    bad "INTEGRATION_ONLY refused its TTL minimum plus 30 minutes: $(grep -m1 FATAL <<<"$out")"
+  fi
+  out="$(EXTRA_ENV="$integration_only_env" session "$((integration_only_ceiling + 1))" $capacity)"
+  if grep -q "INTEGRATION_ONLY TTL_MINUTES ceiling is $integration_only_ceiling; it is $((integration_only_ceiling + 1))" <<<"$out"; then
+    ok "INTEGRATION_ONLY refuses 31 minutes of slack above its TTL minimum"
+  else
+    bad "INTEGRATION_ONLY accepted its TTL minimum plus 31 minutes: $(grep -m1 FATAL <<<"$out")"
   fi
 fi
 # Skipping the cells must shrink the card's time, so the same integration after the study asks for more minutes.

@@ -33,6 +33,7 @@ apply_runner="$repo/hack/eks-integration/run.sh"
   printf '%s\n' '#!/usr/bin/env bash'
   printf '%s\n' 'set -eu'
   printf '%s\n' 'mkdir -p "$1"'
+  printf '%s\n' 'printf "%s\\n" "$DEADLINE" >"$1/deadline.txt"'
   printf '%s\n' 'printf "stub-run-id\\n" >"$1/run-id.txt"'
   printf '%s\n' 'printf "stub-phase\\tpassed\\n" >"$1/phases.tsv"'
 } >"$apply_runner"
@@ -45,7 +46,7 @@ EXDIR="$repo/ex"
 INTEGRATION_DIR="$EXDIR/integration"
 CLUSTER=stub
 GPU_DEADLINE=$(($(date +%s) + 3600))
-INTEGRATION_BUDGET=30
+INTEGRATION_BUDGET=60
 INTEGRATION_AFTER_BUDGET=30
 INTEGRATION_PHASES=stub-phase
 failures=0
@@ -64,12 +65,22 @@ if ((case_a_status == 0)) && grep -qx case-a-marker "$case_a_output"; then
 else
   test_bad "integration_run stopped before the empty-after marker with status $case_a_status"
 fi
+if grep -qx "$GPU_DEADLINE" "$INTEGRATION_DIR/run/deadline.txt"; then
+  test_ok "run.sh receives GPU_DEADLINE when INTEGRATION_AFTER is empty"
+else
+  test_bad "run.sh received the wrong deadline without INTEGRATION_AFTER"
+fi
 
 INTEGRATION_AFTER='echo hook-ran "$EKSINT_RUN"'
 if (cd "$repo" && integration_run) && grep -qx 'hook-ran stub-run-id' "$INTEGRATION_DIR/after.log"; then
   test_ok "INTEGRATION_AFTER receives the integration run id"
 else
   test_bad "INTEGRATION_AFTER did not record the integration run id"
+fi
+if grep -qx "$((GPU_DEADLINE - INTEGRATION_AFTER_BUDGET))" "$INTEGRATION_DIR/run/deadline.txt"; then
+  test_ok "run.sh leaves INTEGRATION_AFTER_BUDGET before GPU_DEADLINE"
+else
+  test_bad "run.sh did not leave INTEGRATION_AFTER_BUDGET before GPU_DEADLINE"
 fi
 
 run_gate_case() {
