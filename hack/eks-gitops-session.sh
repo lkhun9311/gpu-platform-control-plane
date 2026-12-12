@@ -2168,21 +2168,22 @@ integration_run() {
   else
     bad "integration: run.sh exited $rc; $(tr '\n' ';' <"$INTEGRATION_DIR/run/phases.tsv" 2>/dev/null || echo 'no phases record')"
   fi
-  [[ -n "$INTEGRATION_AFTER" ]] || return
+  # A bare return would carry the failed test out, and the session runs under set -e.
+  [[ -n "$INTEGRATION_AFTER" ]] || return 0
   if [[ ! -s "$INTEGRATION_DIR/run/run-id.txt" ]]; then
     bad "integration: run-id.txt is missing or empty, so INTEGRATION_AFTER is not run"
-    return
+    return 0
   fi
   run_id="$(<"$INTEGRATION_DIR/run/run-id.txt")"
   if [[ -z "$run_id" ]]; then
     bad "integration: run-id.txt is missing or empty, so INTEGRATION_AFTER is not run"
-    return
+    return 0
   fi
   after_budget=$((GPU_DEADLINE - 600 - $(date +%s)))
   ((after_budget > INTEGRATION_AFTER_BUDGET)) && after_budget=$INTEGRATION_AFTER_BUDGET
   if ((after_budget <= 0)); then
     bad "integration: no time remains before the teardown reserve, so INTEGRATION_AFTER is not run"
-    return
+    return 0
   fi
   log "integration: running INTEGRATION_AFTER for at most ${after_budget}s against $run_id"
   after_rc=0
@@ -2205,7 +2206,11 @@ if [[ "$SERVE" == yes ]]; then
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   if ((failures == 0)) && [[ "$INTEGRATION" == yes ]]; then
-    integration_prepare || true
+    # A study session keeps its cells when the phases cannot be prepared, but an integration-only session would then
+    # buy a card for nothing, so there the failure is counted and no card is bought.
+    if ! integration_prepare && [[ "$INTEGRATION_ONLY" == yes ]]; then
+      bad "integration: the phases could not be prepared, and INTEGRATION_ONLY=yes has nothing else to run"
+    fi
   fi
   if ((failures > 0)); then
     # The GitOps baseline is the ground the serving claim stands on; a failure there buys no card.
