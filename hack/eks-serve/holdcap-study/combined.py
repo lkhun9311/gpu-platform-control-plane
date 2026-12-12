@@ -25,7 +25,7 @@ import score  # noqa: E402
 import score_capacity  # noqa: E402
 import score_reproduce  # noqa: E402
 import score_saved  # noqa: E402
-from score import PREMIUM, nearest_rank  # noqa: E402
+from score import PREMIUM, Unscorable, nearest_rank  # noqa: E402
 
 # The studies registered under the 600 ms / 25 s SLO; for every other study the SLO line is only reported.
 SLO_STUDIES = (score.SAVED, score.CAPACITY, score.REPRODUCE)
@@ -107,11 +107,34 @@ def fmt(v, spec: str, unit: str = "") -> str:
     return "-" if v is None else format(v, spec) + unit
 
 
-def read_session(path: str, traces: str) -> dict:
+def session_of(path: str) -> str:
+    """The session directory a path names, whether it is the session or the study directory inside it."""
+    path = os.path.realpath(path)
+    return os.path.dirname(path) if os.path.basename(path) == "holdcap-study" else path
+
+
+def read_sessions(path: str, traces: str) -> list[dict]:
+    """One entry per registered run in a session: the study directory, or each repeat-<k> beneath it.
+
+    The repeat study writes three repetitions under one study directory, each scored on its own, so each keeps its
+    own verdict here too and none is pooled with another.
+    """
     run = diagnose.study_dir(path)
+    reps = sorted(d for d in os.listdir(run) if d.startswith("repeat-") and os.path.isdir(os.path.join(run, d)))
+    if not reps:
+        return [read_session(path, traces)]
+    return [read_session(path, traces, os.path.join(run, d), d) for d in reps]
+
+
+def read_session(path: str, traces: str, run: str | None = None, repetition: str | None = None) -> dict:
+    run = run or diagnose.study_dir(path)
     study = diagnose.read(os.path.join(run, "study-id.txt")).strip() or score.STUDY
     fn = scorer(study)
-    out = {"name": os.path.basename(os.path.normpath(path)), "path": path, "run": run, "study": study, "cells": []}
+    # The session, not the path given, is the identity: two study directories both named holdcap-study are two
+    # sessions, and a session's repetitions are one.
+    session = session_of(path)
+    name = os.path.basename(session) + (f"/{repetition}" if repetition else "")
+    out = {"name": name, "session": session, "path": session, "run": run, "study": study, "cells": []}
     if fn is None:
         out["verdict"] = f"refused: study {study!r} has no registered scorer here"
         return out
@@ -126,9 +149,14 @@ def read_session(path: str, traces: str) -> dict:
         seed, _, arm = name.partition("-")
         label, rung = arm_label(study, arm)
         rows = diagnose.cell_rows(run, name) if rec.get("outcome") == "complete" else None
+        outcome, figures = rec.get("outcome", "no record"), None
+        # A cell its scorer voids for a missing field is shown as unreadable here, and the rest of the table stands.
+        try:
+            figures = cell_figures(rows, study) if rows else None
+        except Unscorable as exc:
+            outcome = f"complete, unreadable: {exc}"
         out["cells"].append({"block": int(seed), "arm": label, "rung": rung, "name": name,
-                             "outcome": rec.get("outcome", "no record"),
-                             "figures": cell_figures(rows, study) if rows else None})
+                             "outcome": outcome, "figures": figures})
     return out
 
 
@@ -159,7 +187,7 @@ def spread_table(sessions: list[dict], per_block: bool = False) -> list[str]:
     for s in sessions:
         for c in s["cells"]:
             key = (c["arm"], c["rung"], c["block"]) if per_block else (c["arm"], c["rung"])
-            groups.setdefault(key, []).append((s["name"], c["figures"]))
+            groups.setdefault(key, []).append((s["session"], c["figures"]))
     head = "| Arm | Rung |" + (" Block |" if per_block else "")
     lines = [head + " Cells present | Complete | Sessions | Premium TTFT p99, min to max | Contender p95, min to max "
              "| Complete cells meeting the SLO |",
@@ -204,13 +232,13 @@ def next_line(sessions: list[dict]) -> list[str]:
         line = base[2] + allowance
         out.append(f"exploratory tolerance: {base[2]:.1f} ms (the highest 1x Shared p99 of {HELD_OUT_STUDY}, block "
                    f"{base[1]}) + {allowance:.1f} ms ({ALLOWANCE_RANGES} x the largest per-block HoldCap range across "
-                   f"{max(len(v) for v in ranges.values())} bound-Off sessions, block {max(widths, key=widths.get)}) "
+                   f"{max(len(v) for v in ranges.values())} bound-Off runs, block {max(widths, key=widths.get)}) "
                    f"= {line:.1f} ms")
     # The relative line and the validation read only the capacity sessions, which the tolerance was not fitted to.
     # The relative line also reads only the capacity sessions' own SharedOff, so it is printed even when the
     # tolerance is refused.
     for s in sessions:
-        if s["study"] != score.CAPACITY:
+        if s["study"] not in (score.CAPACITY, score.REPRODUCE):
             continue
         by = {(c["block"], c["arm"]): c["figures"] for c in s["cells"] if c["rung"] == "1x"}
         for b in score.SEEDS:
@@ -247,7 +275,7 @@ def main(argv: list[str]) -> int:
         if not os.path.isdir(diagnose.study_dir(path)):
             print(f"{path}: not a session or study directory")
             return 2
-        sessions.append(read_session(path, traces))
+        sessions += read_sessions(path, traces)
     print("## Registered verdicts, each from its study's own scorer\n")
     print("| Session | Study | Verdict |\n|---|---|---|")
     for s in sessions:
@@ -263,10 +291,10 @@ def main(argv: list[str]) -> int:
     for s in sessions:
         print("\n".join(f"- {s['name']}: {line}" for line in s.get("lateness", [])))
     print("\n## GPU time (reported, not judged)\n")
-    for s in sessions:
+    for s in {s["session"]: s for s in sessions}.values():
         lines, fine = gpu_time.account(s["path"])
         ok = ok and (fine or not os.path.exists(os.path.join(s["path"], "session.log")))
-        print(f"- {s['name']}: " + "; ".join(lines))
+        print(f"- {os.path.basename(s['session'])}: " + "; ".join(lines))
     print("\n## Exploratory lines for later sessions (derivation fixed 2026-12-12; no verdict reads them)\n")
     print("\n".join(f"- {line}" for line in next_line(sessions)))
     return 0 if ok else 1
