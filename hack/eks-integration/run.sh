@@ -99,6 +99,7 @@ exec 3>&1
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/eksint-XXXXXX") || exit 1
 chmod 700 "$WORK"
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)-$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \n')
+RUN_ID=$(tr "[:upper:]" "[:lower:]" <<<"$RUN_ID") # Kubernetes names must be lowercase RFC 1123, and the id names a GPUQuotaPolicy.
 echo "$RUN_ID" >"$OUT/run-id.txt"
 
 # Names this run uses; every namespace is created by own_ns and refused if it exists.
