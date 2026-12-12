@@ -973,6 +973,24 @@ precheck() {
   [ "$n" -gt 0 ] && [ "$bad" = 0 ]
 }
 
+# precheck_after_recovery retries the precheck while the only refusal is inflight_recovering.
+# A gateway that finds Redis empty refuses every request for one lease TTL (10s by default) until live reservations are re-asserted.
+# The drill's Redis is always fresh, so the first precheck lands inside that hold; any other refusal still fails at once.
+precheck_after_recovery() {
+  local attempt other
+  for attempt in 1 2 3 4; do
+    precheck && return 0
+    [ "$PROFILE" = ha ] && [ -s "$OUT/load/precheck.jsonl" ] || return 1
+    cp "$OUT/load/precheck.jsonl" "$OUT/load/precheck-attempt$attempt.jsonl" || return 1
+    other=$(jq -s '[.[] | select(.outcome != "completed" and .code != "inflight_recovering")] | length' \
+      "$OUT/load/precheck.jsonl" 2>>"$LOG") || return 1
+    [ "$other" = 0 ] || return 1
+    log "precheck: attempt $attempt refused only as inflight_recovering; waiting 15s for the recovery hold to end"
+    sleep 15
+  done
+  return 1
+}
+
 STEPS_TOTAL=$((1 + 2 * REPS))
 STEPS_DONE=0
 drill() {
@@ -985,7 +1003,7 @@ drill() {
   t0=$(now)
   converge A "$sha" "$X" "$t0" application-created || return
   STEPS_DONE=1
-  precheck || die "requests through the gateway did not complete before any rollout (load/precheck.jsonl)"
+  precheck_after_recovery || die "requests through the gateway did not complete before any rollout (load/precheck.jsonl)"
 
   # One round trip keeps the names B and revert, so the single profile's run reads as it always has.
   for r in $(seq 1 "$REPS"); do
