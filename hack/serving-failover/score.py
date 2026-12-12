@@ -49,6 +49,8 @@ def read_jsonl(path):
 
 def watch_covers(rows, kind, t_from, t_to):
     """Reports why a watch stream does not cover [t_from, t_to], or None when it does."""
+    if any(r.get("watch") == kind and "truncated" in r for r in rows):
+        return f"{kind} watch was truncated mid-event, so an event may be missing"
     starts = [r["start"] for r in rows if r.get("watch") == kind and "start" in r]
     ends = [r["end"] for r in rows if r.get("watch") == kind and "end" in r]
     if len(starts) != 1 or len(ends) != 1:
@@ -167,8 +169,13 @@ class Rep:
         return state
 
     def ready_engine_at(self, t):
-        ready = [(u, s["node"]) for u, s in self.pod_states(t).items() if s["ready"] and not s["deleting"]]
-        return ready[0] if len(ready) == 1 else None
+        """The UID and node of the only engine Pod at t, when it is Ready and not terminating; None otherwise.
+        A second Pod counts even before it is Ready, because a replacement already starting is not the fault's doing."""
+        states = self.pod_states(t)
+        if len(states) != 1:
+            return None
+        (u, s), = states.items()
+        return (u, s["node"]) if s["ready"] and not s["deleting"] else None
 
     def tainted_at(self, node, t):
         last = None

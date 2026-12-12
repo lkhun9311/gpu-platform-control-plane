@@ -69,7 +69,11 @@ def main():
             rec["t"] = time.time()
             out.write(json.dumps(rec, sort_keys=True) + "\n")
             out.flush()
-    out.write(json.dumps({"watch": kind, "end": time.time()}) + "\n")
+    # Left-over text is an event cut off by kubectl's exit, so the stream is marked truncated and given no clean end.
+    if buf.strip():
+        out.write(json.dumps({"watch": kind, "truncated": time.time(), "bytes": len(buf.strip())}) + "\n")
+    else:
+        out.write(json.dumps({"watch": kind, "end": time.time()}) + "\n")
     out.flush()
 
 

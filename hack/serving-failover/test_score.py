@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -268,6 +269,25 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual((r["verdict"], r["failed"]), ("PASS", base["failed"] + 1), r)
         for sent_after in (False, True):
             self.assertRule(self.bent(surge_rep(), in_flight(sent_after)), "FAIL", "P7")
+
+    def test_v2_a_second_engine_pod_started_in_the_baseline_is_invalid(self):
+        # A replacement already starting before the fault would be credited as the failover it did not cause.
+        def b(m, rows, load):
+            for r in rows["pod"]:
+                if r["uid"] == "u-new" and r["type"] == "ADDED":
+                    r["t"] = T0 - 20
+            rows["pod"].sort(key=lambda r: r["t"])
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
+
+    def test_a_truncated_watch_is_not_a_clean_end(self):
+        # An event cut off mid-object may be the deletion or the taint the verdict turns on.
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch.py"), "pod"],
+                           input='{"type": "ADDED", "object": {"metadata": {"name": "a"', capture_output=True, text=True,
+                           timeout=30)
+        rows = [json.loads(x) for x in r.stdout.splitlines()]
+        self.assertFalse(any("end" in x for x in rows), rows)
+        self.assertTrue(any("truncated" in x for x in rows), rows)
+        self.assertIn("truncated", score.watch_covers(rows + [{"watch": "pod", "end": T0 + 9999}], "pod", 0, 1))
 
     def test_v2_an_unsteady_baseline_that_recovers_is_invalid(self):
         # The engine loses readiness and a node is tainted between -20 s and -10 s, both back before the injection.
