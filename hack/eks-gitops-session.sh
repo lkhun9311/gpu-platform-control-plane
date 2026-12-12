@@ -176,7 +176,9 @@ mkdir -p "$EXDIR"
 # written, the session died for want of a kill switch, and the watchdog it had just started lived on, due to destroy
 # whatever cluster existed TTL_MINUTES later (found 2026-10-22 by hack/test/check-train-session-refusals.sh).
 EXDIR="$(cd "$EXDIR" && pwd)" || exit 1
-log() { printf '%s  [session] %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log"; }
+log() {
+  printf '%s  [session] %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log"
+}
 die() { printf '%s  [session] FATAL: %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$EXDIR/session.log" >&2; exit 1; }
 
 # The teardown's checks and the kill switch's program, sourced before anything can need them.
@@ -187,7 +189,9 @@ die() { printf '%s  [session] FATAL: %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a
 . hack/lib/session-lease.sh || die "could not source hack/lib/session-lease.sh"
 
 failures=0
-ok() { printf '   ok   %s\n' "$*" | tee -a "$EXDIR/session.log"; }
+ok() {
+  printf '   ok   %s\n' "$*" | tee -a "$EXDIR/session.log"
+}
 bad() {
   printf '   FAIL %s\n' "$*" | tee -a "$EXDIR/session.log" >&2
   failures=$((failures + 1))
@@ -2145,6 +2149,14 @@ integration_prepare() {
     return 1
   fi
 }
+integration_prepare_gate() {
+  if ((failures == 0)) && [[ "$INTEGRATION" == yes ]]; then
+    # A study session keeps its cells when the phases cannot be prepared, but an integration-only session would buy a card for nothing.
+    if ! integration_prepare && [[ "$INTEGRATION_ONLY" == yes ]]; then
+      bad "integration: the phases could not be prepared, and INTEGRATION_ONLY=yes has nothing else to run"
+    fi
+  fi
+}
 integration_run() {
   local mode allow rc=0 run_id after_budget after_rc last_line
   local keep_env=()
@@ -2205,13 +2217,7 @@ if [[ "$SERVE" == yes ]]; then
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
-  if ((failures == 0)) && [[ "$INTEGRATION" == yes ]]; then
-    # A study session keeps its cells when the phases cannot be prepared, but an integration-only session would then
-    # buy a card for nothing, so there the failure is counted and no card is bought.
-    if ! integration_prepare && [[ "$INTEGRATION_ONLY" == yes ]]; then
-      bad "integration: the phases could not be prepared, and INTEGRATION_ONLY=yes has nothing else to run"
-    fi
-  fi
+  integration_prepare_gate
   if ((failures > 0)); then
     # The GitOps baseline is the ground the serving claim stands on; a failure there buys no card.
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and nothing is served"
