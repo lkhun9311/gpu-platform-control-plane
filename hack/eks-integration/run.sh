@@ -1192,7 +1192,20 @@ fresh_redis() {
   kill_loadgens
   run k -n "$NS_H" rollout restart deploy/gateway-redis || return 1
   kwait "$NS_H" rollout status deploy/gateway-redis --timeout=120s || return 1
-  local key n f attempt code status hold_file hold_started=0
+  local key n f attempt code status hold_file hold_started=0 redis_pods_ready=0
+  # Rollout status can return before the old Pod exits, so wait until exec can only select the new Redis.
+  for n in $(seq 1 60); do
+    if [ "$(k -n "$NS_H" get pods -l app=gwha-redis -o json 2>>"$LOG" | jq -r \
+      '.items as $pods | ($pods | length) == 1 and all($pods[]; .metadata.deletionTimestamp == null)' 2>>"$LOG")" = true ]; then
+      redis_pods_ready=1
+      break
+    fi
+    [ "$n" = 60 ] || sleep 1
+  done
+  if [ "$redis_pods_ready" != 1 ]; then
+    log "redis: the old Redis Pod was still present after 60 s"
+    return 1
+  fi
   # The check's rows are kept beside the drills', so a check that fails says what the gateway answered.
   f="fresh-$(date -u +%H%M%S)"
   # The gateways reach a replaced Redis only after their connections recover, so the hold is started by a request
@@ -1209,7 +1222,8 @@ fresh_redis() {
       code=$(cx sed -n 's/.*"code":"\([^"]*\)".*/\1/p' /tmp/runs/hold-start.jsonl 2>>"$LOG" | head -n 1) || code=""
       status=$(cx sed -n 's/.*"status":\([0-9]*\).*/\1/p' /tmp/runs/hold-start.jsonl 2>>"$LOG" | head -n 1) || status=""
     fi
-    if [ "$code" = inflight_recovering ]; then
+    # A stale pooled connection can report the old Redis hold, so trust recovery only when the new Redis has a hold key.
+    if [ "$code" = inflight_recovering ] && redis_cli --scan --pattern '*hold' 2>>"$LOG" | grep -q .; then
       hold_started=1
       break
     fi
