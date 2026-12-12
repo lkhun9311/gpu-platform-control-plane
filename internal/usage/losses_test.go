@@ -232,19 +232,19 @@ func TestEveryCountedLossHoldsTheWatermark(t *testing.T) {
 	}
 }
 
-// A loss row that cannot be written leaves the watermark where it was and fails the page, so no reader is told the
-// span is complete.
+// A loss row that cannot be written leaves the watermark where it was and fails the page, so the failure is seen by
+// the reader rather than only by a watermark that stops moving.
+// The file still reads, as on a disk that refuses writes, so only the loss write fails.
 // Mutation that turns this red: serve the page when recording the losses failed.
 func TestAnUnwritableLossFailsThePageAndHoldsTheWatermark(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "usage.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := openTemp(t)
 	r := NewRecorder(s, 8, nil, nil)
 	t.Cleanup(r.Close)
 	held := parseRFC(t, *exportPage(t, s, r).Watermark)
+	if _, err := s.db.Exec(`CREATE TRIGGER refuse_loss BEFORE INSERT ON ledger_losses BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
 	r.AddLost(1)
-	_ = s.Close()
 	rr := httptest.NewRecorder()
 	RecorderExportHandler(s, r).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
 	if rr.Code == http.StatusOK {
