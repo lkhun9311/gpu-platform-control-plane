@@ -133,9 +133,13 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
         for seed in SEEDS:
             hc, off = built.get(f"{seed}-HoldCap"), built.get(f"{seed}-Off")
             if hc is not None and off is not None:
-                report.append(f"block {seed} contender cost (reported, not judged): HoldCap "
-                              f"{score_saved.Tenant(hc.rows, CONTENDER).detail} against Off "
-                              f"{score_saved.Tenant(off.rows, CONTENDER).detail}")
+                # A row this report cannot read leaves the verdict standing; the report says so instead.
+                try:
+                    report.append(f"block {seed} contender cost (reported, not judged): HoldCap "
+                                  f"{score_saved.Tenant(hc.rows, CONTENDER).detail} against Off "
+                                  f"{score_saved.Tenant(off.rows, CONTENDER).detail}")
+                except Unscorable as exc:
+                    report.append(f"block {seed} contender cost (reported, not judged): unreadable, {exc}")
         report.append("GPU utilisation: not recorded; the study's runner scrapes no DCGM exporter")
     why = []
     if extra:

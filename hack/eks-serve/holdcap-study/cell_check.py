@@ -15,6 +15,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import derive_traces  # noqa: E402
+import scale_traces  # noqa: E402
 import score  # noqa: E402
 import score_capacity  # noqa: E402
 import score_reproduce  # noqa: E402
@@ -28,31 +30,54 @@ BUILDERS = {score.SAVED: score_saved.cell, score.CAPACITY: score_capacity.cell, 
 
 def check(run: str, name: str, diagnostic: str = score.DEFAULT_TRACES) -> list[str]:
     """The reasons the cell is invalid, or an empty list."""
+    # A run without study-id.txt is the product study's first run, as score.py reads it.
+    study = score.STUDY
     try:
-        study = score.read_text(os.path.join(run, "study-id.txt"))
+        if os.path.exists(os.path.join(run, "study-id.txt")):
+            study = score.read_text(os.path.join(run, "study-id.txt"))
         identity_start = score.read_json(os.path.join(run, "identity-start.json"))
     except Unscorable as exc:
         return [f"the run's records cannot be read: {exc}"]
     seed_text, _, arm = name.partition("-")
     if not seed_text.isdigit() or not arm:
         return [f"{name!r} is not a <block>-<arm> cell name"]
-    # The derived traces the runner wrote and checked against their frozen sums sit beside the frozen ones here, as the
-    # scorers lay them out.
     traces = tempfile.mkdtemp(prefix="cell-check-traces-")
     try:
-        for src in (diagnostic, os.path.join(run, "traces")):
-            if os.path.isdir(src):
-                for f in os.listdir(src):
-                    if f.startswith("trace-") and f.endswith(".jsonl"):
-                        shutil.copy(os.path.join(src, f), traces)
+        problems = prepare_traces(diagnostic, traces, study)
+        if problems:
+            return [f"the registered traces cannot be derived: {p}" for p in problems]
         build = BUILDERS.get(study)
         try:
             c = build(run, int(seed_text), arm, traces) if build else score.Cell(run, int(seed_text), arm, traces, study)
-            return list(c.validity(identity_start))
+            why = list(c.validity(identity_start))
+            # The product study also voids a block whose Off cell lost premium requests or contender completions, or
+            # whose Off denominators are not finite; that is the Off cell's own state, so it is checked here.
+            if study in score.STUDIES and arm == "Off":
+                why += score.off_validity(c)
+            return why
         except (Unscorable, KeyError, OSError) as exc:
             return [f"unscorable: {exc}"]
     finally:
         shutil.rmtree(traces, ignore_errors=True)
+
+
+def prepare_traces(diagnostic: str, traces: str, study: str) -> list[str]:
+    """Lays out the traces a study's cells replay, as its scorer does, and returns any derivation problem.
+
+    The derived traces are derived again from the frozen ones and checked against their frozen sums, never read from a
+    run directory, so a run that dropped or altered its copies is judged as its scorer judges it.
+    A directory that already holds a derived trace, as a test's synthetic one does, is used as it is.
+    """
+    for f in os.listdir(diagnostic):
+        if f.startswith("trace-") and f.endswith(".jsonl"):
+            shutil.copy(os.path.join(diagnostic, f), traces)
+    have = set(os.listdir(traces))
+    problems = []
+    if study in (score.SAVED, score.CAPACITY) and "trace-premium-1.jsonl" not in have:
+        problems += derive_traces.derive(diagnostic, traces, derive_traces.read_sums(derive_traces.FROZEN_SUMS))
+    if study == score.CAPACITY and "trace-off-1-x150.jsonl" not in have:
+        problems += scale_traces.derive(diagnostic, traces, scale_traces.read_sums(scale_traces.FROZEN_SUMS))
+    return problems
 
 
 def main(argv: list[str]) -> int:

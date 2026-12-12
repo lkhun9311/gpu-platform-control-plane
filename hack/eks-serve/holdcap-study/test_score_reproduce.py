@@ -106,6 +106,17 @@ class ReproduceTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("block 851 contender cost (reported, not judged): HoldCap "), lines[0])
         self.assertIn(" against Off ", lines[0])
 
+    def test_an_unreadable_contender_report_leaves_the_verdict(self):
+        def drop(r, k):
+            if r["tenant"] == score.CONTENDER:
+                r.pop("contentGapsMicros", None)
+        self.r.edit_rows("852-Off", drop)
+        report = []
+        verdict, lines = self.r.judge(report)
+        self.assertEqual(verdict, "reproduced", lines)
+        self.assertTrue(any(line.startswith("block 852 contender cost (reported, not judged): unreadable")
+                            for line in report), report)
+
     def test_a_shared_p99_over_the_tolerance_is_not_reproduced(self):
         self.r.edit_rows("852-HoldCap", slow_premium(560, 10))
         verdict, text = self.verdict()
