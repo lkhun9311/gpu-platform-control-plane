@@ -262,6 +262,11 @@ restart_prep_seconds() {
   echo $((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + WAIT_QUAL_RUN + RESTART_WARM_BUDGET + RESTART_SIGNAL_BUDGET))
 }
 
+# restart_shutdown_reserve: the scale-down wait and the calls around it that must remain after realtrain's last case.
+restart_shutdown_reserve() {
+  echo $((WAIT_GPU_GONE + 300))
+}
+
 # restart_gpu_budget: the seconds from the GPU purchase to its verified end, the sum of the enforced limits of the
 # preparation, every case's slot and the scale-down.
 #
@@ -274,8 +279,7 @@ restart_gpu_budget() {
     total=$((total + $(restart_slot_seconds "$case" "$prev")))
     prev="$case"
   done
-  # The scale-down's wait for every instance to end, and 300 s for the calls around it.
-  total=$((total + WAIT_GPU_GONE + 300))
+  total=$((total + $(restart_shutdown_reserve)))
   # The cap bounds realtrain's total while the smaller value wins if its enforced shares ever fall below the cap.
   if [[ "${RESTART_STAGE:-}" == realtrain && "$total" -gt "$RESTART_REALTRAIN_GPU_CAP" ]]; then
     echo "$RESTART_REALTRAIN_GPU_CAP"
@@ -1654,12 +1658,12 @@ EOF
   echo "$pod"
 }
 
-# restart_deadline_ok SECONDS: the GPU deadline leaves at least SECONDS, or nothing more may start.
+# restart_deadline_ok SECONDS [STEP]: the GPU deadline leaves at least SECONDS, or nothing more may start.
 #
 # The EventBridge deadline fires once; a case, or a replacement the group launches on its own, started after it would
 # run with no deadline of AWS's at all, so what may not finish before it is not started.
 restart_deadline_ok() {
-  local need="$1" left
+  local need="$1" step="${2:-next step}" left
   left="$(ttl_remaining_minutes "$RESTART_CLUSTER" "$RESTART_GROUP" 2>&1)" || {
     echo "could not read the GPU deadline: ${left:0:200}"
     return 1
@@ -1669,7 +1673,7 @@ restart_deadline_ok() {
     return 1
   }
   if ((left * 60 < need)); then
-    echo "the GPU deadline is $left min away and the next step needs $((need / 60)) min; nothing more starts"
+    echo "the GPU deadline is $left min away and the $step needs $((need / 60)) min; nothing more starts"
     return 1
   fi
   echo "the GPU deadline is $left min away"
@@ -2232,11 +2236,18 @@ restart_run() {
     # launches on its own after it would run with none (A20, B7).
     # Each step of the loop runs in a paid phase, a cgroup killed whole at its deadline, so no call, credential helper or
     # descendant inside it can hold the slot past it (docs/superpowers/specs/2026-11-05-paid-phase-supervisor-design.md).
-    out="$(paid_phase deadline-ok "$pre_dl" restart_deadline_ok "$slot")" || {
+    # Realtrain's deadline is its capped GPU budget, so its shutdown reserve must remain after every admitted slot.
+    rc=0
+    if [[ "${RESTART_STAGE:-}" == realtrain ]]; then
+      out="$(paid_phase deadline-ok "$pre_dl" restart_deadline_ok $((slot + $(restart_shutdown_reserve))) "next case slot plus the shutdown reserve")" || rc=$?
+    else
+      out="$(paid_phase deadline-ok "$pre_dl" restart_deadline_ok "$slot")" || rc=$?
+    fi
+    if ((rc != 0)); then
       stop="$out"
       restart_notrun "$case" "$stop"
       continue
-    }
+    fi
     # terminate-wait runs with no spare: the group at two, so attempt 2 can only start on a replacement.
     # The slot's deadline check above comes first: after the one-shot deadline has fired, any desired size above zero is
     # a purchase with no deadline behind it (codex review of 830f64af).

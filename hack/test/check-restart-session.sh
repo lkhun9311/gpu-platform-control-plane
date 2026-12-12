@@ -1356,6 +1356,37 @@ runner() {
   lib "$1" "REAL_CASE=$2; $RUNNER_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"; echo "rc=$?"'
 }
 
+# The realtrain deadline must leave its scale-down reserve after a whole case slot, while earlier stages still need only the slot.
+ADMISSION_PRELUDE='WAIT_GPU_GONE=600 RESTART_REQUALIFY_BUDGET=3 RESTART_REPLENISH_BUDGET=3 RESTART_WARM_BUDGET=1
+restart_cases() { printf "%s\n" reference no-rng-control; }
+restart_slot_seconds() { echo 600; }
+restart_pre_seconds() { echo 3; }
+ttl_remaining_minutes() { echo "$STUB_MINUTES"; }
+restart_wait_group() { :; }
+restart_prepare_nodes() { :; }
+restart_run_case() { echo "ran:$1"; }
+restart_verdict() { echo ACCEPTED; }'
+out="$(lib admission-realtrain-slot-only "RESTART_STAGE=realtrain STUB_MINUTES=10; $ADMISSION_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"')"
+first_notrun="$(cat "$work/out/admission-realtrain-slot-only/reference/NOTRUN" 2>/dev/null || echo '<missing>')"
+later_notrun="$(cat "$work/out/admission-realtrain-slot-only/no-rng-control/NOTRUN" 2>/dev/null || echo '<missing>')"
+if [[ "$first_notrun" == *"shutdown reserve"* && "$later_notrun" == "$first_notrun" && "$out" != *"ran:"* ]]; then
+  ok "realtrain refuses a slot-only remainder and records its shutdown reserve refusal for every later case"
+else
+  bad "realtrain with only its next slot remaining: first='$first_notrun'; later='$later_notrun'; output='$(tr '\n' '|' <<<"$out")'"
+fi
+out="$(lib admission-realtrain-boundary "RESTART_STAGE=realtrain STUB_MINUTES=25; $ADMISSION_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"')"
+if [[ "$out" == *"ran:reference"* && ! -e "$work/out/admission-realtrain-boundary/reference/NOTRUN" ]]; then
+  ok "realtrain admits a case when the remainder equals its slot plus the shutdown reserve"
+else
+  bad "realtrain at its slot-plus-reserve boundary: $(tr '\n' '|' <<<"$out")"
+fi
+out="$(lib admission-smoke-slot-only "RESTART_STAGE=smoke STUB_MINUTES=10; $ADMISSION_PRELUDE"$'\n''restart_run "$RESTART_OUT/warmed.txt"')"
+if [[ "$out" == *"ran:reference"* && ! -e "$work/out/admission-smoke-slot-only/reference/NOTRUN" ]]; then
+  ok "a non-realtrain stage still admits a case when only its slot remains"
+else
+  bad "a non-realtrain stage at its slot boundary: $(tr '\n' '|' <<<"$out")"
+fi
+
 # A scheduler query that hangs between cases ends with the share before the submission, and nothing starts after it
 # (sixth attack, 2: restart_deadline_ok's queries ran under no deadline at all).
 mkdir -p "$work/rules/sched-hang"
