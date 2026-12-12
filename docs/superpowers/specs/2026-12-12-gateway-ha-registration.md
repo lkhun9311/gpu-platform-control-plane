@@ -2,6 +2,9 @@
 
 Date: 2026-12-12. Study ID: `gateway-ha-2026-12-12`.
 Status: registered before any measurement of this study has run, and amended twice (amendments 1 and 2), each after an unscored kind rehearsal and before any scored run.
+The registered run, three repetitions of every test on kind (`hack/gateway-ha/runs/gwha-run-2`), ran on 2026-12-11 and 2026-12-12 and was scored; test D was inconclusive there because its fault was not exercised.
+Amendment 3, made after that run was scored, changed how test D stops Redis, and test D alone was rerun on kind (`hack/gateway-ha/runs/gwha-run-3d`).
+The EKS run (`GATEWAY_HA=yes`) has not been made.
 Scorer: `hack/gateway-ha/score.py`, which holds every constant below and is checked against this page by `hack/gateway-ha/test_score.py`.
 Runner: `hack/gateway-ha/rehearse-kind.sh` (kind, `TARGET=kind`, the default) and the same script with `TARGET=existing` (an existing cluster with CPU nodes only, used by `GATEWAY_HA=yes` in `hack/eks-gitops-session.sh`).
 
@@ -174,6 +177,28 @@ Each change below gives its reason; the numbers quoted from that run were re-der
 
 Every other setting, rule and threshold is unchanged.
 
+## Post-run amendment 3 (2026-12-12): test D holds Redis down for 10 s, and D alone was rerun
+
+Made after the registered run (`gwha-run-2`, harness commit `488328d3` before the branch was rebased) was scored.
+Unlike amendments 1 and 2, this one comes after a scored result and changes how one test's fault is produced; it changes no threshold, rule or scorer constant.
+
+- **What happened.** Test D stopped Redis with `SHUTDOWN NOSAVE`, and its container restarted at once.
+  From the stamp before the stop to the stamp after the first successful `PING`, Redis was gone for 0.488, 1.583 and 0.485 s in repetitions 1 to 3.
+  In repetitions 1 and 3 each load's fault window held 4 requests, under the 20 the exposure rule needs, so the scorer reported those four runs as "the fault was not exercised" and test D as inconclusive.
+  Repetition 2's window held 108 requests per load, all refused by the gate under test, and it passed.
+- **What was changed.** Test D now holds Redis down by scaling its Deployment to zero, waiting for the Pod to be deleted, holding for 10 s, and scaling it back to one; Redis comes back empty, as before, because it keeps no data.
+  The stop is proven to have taken effect by the Pod's deletion rather than by a failed `PING`, because with no Pod each `PING` through `kubectl exec` waited up to a minute for one to start, and that wait once stretched a 10 s hold to 70 s.
+  Each `PING` after the scale-up now gives up after one second, and the stamp of Redis answering again is unchanged in meaning.
+  The changes are in `hack/gateway-ha/rehearse-kind.sh` only (`REDIS_DOWN_S` and `redis_down_for`), plus a switch, `ONLY=rediskill`, that runs test D alone.
+  Test E still stops Redis with `SHUTDOWN NOSAVE`; its exposure rule needs a stream that spans the restart, not a long outage, and it was exposed in every repetition.
+- **What was rerun.** Test D alone, three repetitions on the to-be arm, on a new kind cluster (`gwha-run-3d`, harness commit `6a61e8bd` before the rebase).
+  The scorer, the gateway and the loadgen are the same as in the registered run; only the runner differs.
+- **What is reported.** Test D's figures come from `gwha-run-3d`.
+  Every other test's figures come from `gwha-run-2`, unchanged; the rerun made no other test.
+  Scored alone, the rerun cannot meet the rule that a drill counts only when its arm's median max sustained RPS is at least 200, because it has no ramp, so its scorer lists test D among the inconclusive for that reason.
+  The rule is read from the registered run instead, where to-be's median was 6000.
+  The registered run's test D is kept on the record as inconclusive, beside the rerun.
+
 ## Tests, metrics and rules
 
 "Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]` or without a content frame, or one with an error frame or a frame that is not JSON.
@@ -234,6 +259,7 @@ The drills run at 100 rps; if an arm's median max sustained RPS (test A) is belo
 
 Two loads at once, each 100 rps for 90 s: `tenant-grl` (rate limit only) and `tenant-gcap` (in-flight cap only), amendment 2.
 At 20 s Redis is stopped with `SHUTDOWN NOSAVE`, and its container restarts empty.
+Amendment 3 replaced that stop with a 10 s hold at zero replicas, after which Redis also starts empty.
 
 - **Refusals:** 503s with `rate_limit_unavailable`, `inflight_unavailable` or `inflight_recovering`, counted separately from other errors.
 - **Safety, fail-closed:** completed requests sent while Redis was certainly down, from the stamp after the stop to the stamp before the last failed `PING`, must be 0 in both loads.
