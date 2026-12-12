@@ -126,7 +126,7 @@ func main() {
 
 func parseRates(s string) ([]float64, error) {
 	var out []float64
-	for _, f := range strings.Split(s, ",") {
+	for f := range strings.SplitSeq(s, ",") {
 		r, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
 		if err != nil || r <= 0 {
 			return nil, fmt.Errorf("rate %q is not a positive number", f)
@@ -157,7 +157,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	maxTokens := fs.Int("max-tokens", 16, "max_tokens in the request body")
 	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
 	fresh := fs.Bool("fresh-conns", false,
-		"open a new connection for every request, so a Service spreads requests over its endpoints rather than its few idle connections")
+		"open a new connection for every request, "+
+			"so a Service spreads requests over its endpoints rather than its few idle connections")
 	collapse := fs.Float64("stop-below-completed", 0,
 		"stop the ramp after a step whose completed fraction is below this; 0 never stops early")
 	var slo stopRule
@@ -174,7 +175,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	rs, err := parseRates(*rates)
 	if *url == "" || *model == "" || *out == "" || err != nil || *step <= 0 || *timeout <= 0 {
-		_, _ = fmt.Fprintln(stderr, "loadgen: -url, -model, -out, -rates (positive numbers), a positive -step and -timeout are required", err)
+		_, _ = fmt.Fprintln(stderr,
+			"loadgen: -url, -model, -out, -rates (positive numbers), a positive -step and -timeout are required", err)
 		return 2
 	}
 
@@ -212,7 +214,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		"messages": []map[string]string{{"role": "user", "content": "hello"}},
 	})
 
-	meta := Meta{URL: *url, Model: *model, Rates: rs, StepSeconds: step.Seconds(), MaxTokens: *maxTokens, TimeoutS: timeout.Seconds()}
+	meta := Meta{URL: *url, Model: *model, Rates: rs, StepSeconds: step.Seconds(), MaxTokens: *maxTokens,
+		TimeoutS: timeout.Seconds()}
 	start := time.Now()
 	meta.StartUnixMs = unixMs(start)
 	var wg sync.WaitGroup
@@ -228,16 +231,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		var stepWG sync.WaitGroup
 		for i := range n {
 			at := stepStart.Add(time.Duration(i) * interval)
-			if d := time.Until(at); d > 0 {
-				t := time.NewTimer(d)
-				select {
-				case <-ctx.Done():
-					t.Stop()
-				case <-t.C:
-				}
-			}
-			if ctx.Err() != nil {
-				rows <- Row{Step: si, Rate: rate, Seq: i, SchedUnix: unixMs(at), SentUnix: -1, LagMs: -1, TTFBMs: -1, TTFTMs: -1, LatencyMs: -1, Outcome: outcomeNotStarted}
+			if !waitUntil(ctx, at) {
+				rows <- Row{Step: si, Rate: rate, Seq: i, SchedUnix: unixMs(at), SentUnix: -1, LagMs: -1, TTFBMs: -1,
+					TTFTMs: -1, LatencyMs: -1, Outcome: outcomeNotStarted}
 				continue
 			}
 			wg.Add(1)
@@ -274,12 +270,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			frac := float64(completed) / float64(max(finished, 1))
 			why := slo.broken(&tally)
 			mu.Unlock()
-			if *collapse > 0 && frac < *collapse {
-				meta.StoppedWhy = fmt.Sprintf("step %d at %g/s completed %.4f of its requests, below %g", si, rate, frac, *collapse)
-				break
-			}
-			if why != "" {
-				meta.StoppedWhy = fmt.Sprintf("step %d at %g/s: %s", si, rate, why)
+			if meta.StoppedWhy = stopReason(si, rate, frac, *collapse, why); meta.StoppedWhy != "" {
 				break
 			}
 		}
@@ -298,11 +289,38 @@ func run(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "loadgen: writing meta:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "steps_run=%d rows=%d stopped=%q interrupted=%t\n", meta.StepsRun, written, meta.StoppedWhy, meta.Interrupted)
+	_, _ = fmt.Fprintf(stdout, "steps_run=%d rows=%d stopped=%q interrupted=%t\n",
+		meta.StepsRun, written, meta.StoppedWhy, meta.Interrupted)
 	if meta.Interrupted {
 		return 130
 	}
 	return 0
+}
+
+// waitUntil sleeps until at, and reports whether the run may still send.
+// A request whose slot comes after a cancel is recorded as not started rather than sent late.
+func waitUntil(ctx context.Context, at time.Time) bool {
+	if d := time.Until(at); d > 0 {
+		t := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+		case <-t.C:
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// stopReason names why the ramp stops after step si, or is empty when it goes on.
+// The collapse rule is read first, so a step that both collapsed and broke the SLO is reported as collapsed, as before.
+func stopReason(si int, rate, frac, collapse float64, sloBroken string) string {
+	if collapse > 0 && frac < collapse {
+		return fmt.Sprintf("step %d at %g/s completed %.4f of its requests, below %g", si, rate, frac, collapse)
+	}
+	if sloBroken != "" {
+		return fmt.Sprintf("step %d at %g/s: %s", si, rate, sloBroken)
+	}
+	return ""
 }
 
 type sent struct {
@@ -331,7 +349,8 @@ func newClient(maxIdle int, fresh bool, dial func(context.Context, string, strin
 // send makes one request and classifies it.
 // The result is named so the deferred stamp of the latency and the reuse lands in what is returned.
 func send(ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration) (r sent) {
-	r = sent{Row: Row{TTFBMs: -1, TTFTMs: -1}}
+	r = sent{}
+	r.TTFBMs, r.TTFTMs = -1, -1
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// The trace callbacks run on the transport's goroutines, so what they record is read under mu.
@@ -346,7 +365,8 @@ func send(ctx context.Context, client *http.Client, url, key string, body []byte
 			mu.Unlock()
 		},
 	}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(reqCtx, trace), http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(reqCtx, trace), http.MethodPost, url,
+		bytes.NewReader(body))
 	if err != nil {
 		r.sentAt = time.Now()
 		r.SentUnix, r.Outcome, r.Err, r.LatencyMs = unixMs(r.sentAt), outcomeTransport, err.Error(), 0

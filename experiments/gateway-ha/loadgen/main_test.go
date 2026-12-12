@@ -82,7 +82,8 @@ func TestOutcomes(t *testing.T) {
 	}))
 	defer srv.Close()
 	out := filepath.Join(t.TempDir(), "rows.jsonl")
-	if rc := run([]string{"-url", srv.URL, "-model", "m", "-rates", "50", "-step", "100ms", "-out", out}, io.Discard, io.Discard); rc != 0 {
+	args := []string{"-url", srv.URL, "-model", "m", "-rates", "50", "-step", "100ms", "-out", out}
+	if rc := run(args, io.Discard, io.Discard); rc != 0 {
 		t.Fatalf("exit %d", rc)
 	}
 	rows := readRows(t, out)
@@ -120,7 +121,8 @@ func TestOpenLoopDoesNotWaitForAnswers(t *testing.T) {
 	defer srv.Close()
 	out := filepath.Join(t.TempDir(), "rows.jsonl")
 	start := time.Now()
-	if rc := run([]string{"-url", srv.URL, "-model", "m", "-rates", "100,200", "-step", "500ms", "-out", out}, io.Discard, io.Discard); rc != 0 {
+	args := []string{"-url", srv.URL, "-model", "m", "-rates", "100,200", "-step", "500ms", "-out", out}
+	if rc := run(args, io.Discard, io.Discard); rc != 0 {
 		t.Fatalf("exit %d", rc)
 	}
 	if el := time.Since(start); el > 2*time.Second {
@@ -143,7 +145,8 @@ func TestOpenLoopDoesNotWaitForAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(b, &meta); err != nil || meta.StepsRun != 2 || meta.RowsWritten != 150 || meta.RowsExpected != 150 {
+	if err := json.Unmarshal(b, &meta); err != nil ||
+		meta.StepsRun != 2 || meta.RowsWritten != 150 || meta.RowsExpected != 150 {
 		t.Fatalf("meta %+v, err %v", meta, err)
 	}
 }
@@ -316,12 +319,14 @@ func TestADialTimeoutIsATimeout(t *testing.T) {
 // Any error frame fails the request, whatever its message, and so does a malformed frame or a stream with no content.
 // Mutation that turns this red: decide success from the error's message text.
 func TestTheStreamOracleRefusesEveryBrokenShape(t *testing.T) {
+	const content = `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"
+	const done = "data: [DONE]\n\n"
 	for name, body := range map[string]string{
-		"error with no message":  `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n" + `data: {"error":{"code":"boom"}}` + "\n\n" + "data: [DONE]\n\n",
-		"error with empty text":  `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n" + `data: {"error":{"message":""}}` + "\n\n" + "data: [DONE]\n\n",
-		"malformed frame":        `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n" + "data: {not json\n\n" + "data: [DONE]\n\n",
-		"done with no content":   "data: [DONE]\n\n",
-		"content without [DONE]": `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n",
+		"error with no message":  content + `data: {"error":{"code":"boom"}}` + "\n\n" + done,
+		"error with empty text":  content + `data: {"error":{"message":""}}` + "\n\n" + done,
+		"malformed frame":        content + "data: {not json\n\n" + done,
+		"done with no content":   done,
+		"content without [DONE]": content,
 	} {
 		st, err := readStream(strings.NewReader(body), func() {})
 		if err != nil || st.complete() {
@@ -347,7 +352,8 @@ func TestFreshConnsDialsPerRequest(t *testing.T) {
 	})
 	body := []byte(`{"model":"m","stream":true}`)
 	for range 3 {
-		if r := send(context.Background(), client, srv.URL, "", body, 5*time.Second); r.Outcome != outcomeCompleted || r.Reused {
+		r := send(context.Background(), client, srv.URL, "", body, 5*time.Second)
+		if r.Outcome != outcomeCompleted || r.Reused {
 			t.Fatalf("request %+v", r.Row)
 		}
 	}

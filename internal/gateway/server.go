@@ -301,6 +301,27 @@ func (s *Server) acquireInflight(ctx context.Context, w http.ResponseWriter, ten
 	return lease, true
 }
 
+// watchLeaseLoss ends the attempt when its reservation can no longer be shown held, as the idle bound does.
+// The slot may already be another request's, so serving on would put the tenant over its cap.
+// The flag records that the loss is what ended the attempt, and stop ends the watch when the request does.
+func watchLeaseLoss(lease InflightLease, cancelAttempt context.CancelFunc) (lost *atomic.Bool, stop func()) {
+	lost = new(atomic.Bool)
+	ch := lease.Lost()
+	if ch == nil {
+		return lost, func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			lost.Store(true)
+			cancelAttempt()
+		case <-done:
+		}
+	}()
+	return lost, func() { close(done) }
+}
+
 // rateLimiter is the installed store, or nil when none was.
 // It returns a nil interface rather than one holding a nil *bucketRegistry, so the caller's nil check means what it says.
 func (s *Server) rateLimiter() RateLimiter {
@@ -936,21 +957,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		cancelAttempt()
 	})
 	defer idle.stop()
-	// A reservation that can no longer be shown held ends the attempt, as the idle bound does.
-	// The slot may already be another request's, so serving on would put the tenant over its cap.
-	var leaseLost atomic.Bool
-	if lost := lease.Lost(); lost != nil {
-		stopWatch := make(chan struct{})
-		defer close(stopWatch)
-		go func() {
-			select {
-			case <-lost:
-				leaseLost.Store(true)
-				cancelAttempt()
-			case <-stopWatch:
-			}
-		}()
-	}
+	leaseLost, stopLeaseWatch := watchLeaseLoss(lease, cancelAttempt)
+	defer stopLeaseWatch()
 	tw := &eventTailWriter{ResponseWriter: w}
 	rec := &statusRecorder{ResponseWriter: ut.clientWriter(tw), code: http.StatusOK, onFirstBody: onFirstBody, onBody: onBody, onActivity: idle.touch,
 		stream: newStreamTiming(entry, tenant, meta.Model)}
@@ -1000,7 +1008,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				rec.code = code
 			}
 		}, func(i int) { routed.move(targets[i]) })
-	}, clientCtx, &idleExpired, &leaseLost)
+	}, clientCtx, &idleExpired, leaseLost)
 	ut.endStream()
 	endEventStreamWithError(tw, rec, cut)
 	defer abortIfCutShort(cut)

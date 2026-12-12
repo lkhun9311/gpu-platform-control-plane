@@ -60,7 +60,7 @@ func ParseInflightLimits(s string) (InflightLimits, error) {
 		return out, nil
 	}
 	seenDefault := false
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		name, val, ok := strings.Cut(strings.TrimSpace(part), "=")
 		name = strings.TrimSpace(name)
 		if !ok || name == "" {
