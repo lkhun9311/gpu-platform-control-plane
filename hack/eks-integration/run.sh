@@ -84,6 +84,9 @@ HA_RATE=${HA_RATE:-20}
 # A rehearsal sets a request no node can hold to force the timeout the EKS run hit, and checks what it leaves behind.
 CLIENT_CPU=${CLIENT_CPU:-250m}
 CLIENT_WAIT_S=${CLIENT_WAIT_S:-300}
+# CLIENT_CPU_LIMIT, when set, caps the client Pod, so a kind rehearsal can show the loadgens keep up on no more than the
+# request, a floor the EKS Pod is guaranteed under contention; the paid run leaves it unset, so the Pod may use more.
+CLIENT_CPU_LIMIT=${CLIENT_CPU_LIMIT:-}
 abort() { echo "run.sh: $*" >&2; exit 2; }
 case "$TARGET" in
   eks) NETPOL_ALLOW_ALL=${NETPOL_ALLOW_ALL:-yes} ;;
@@ -819,7 +822,8 @@ ha_stack_create() {
   CGO_ENABLED=0 go build -buildvcs=false -o "$WORK/loadgen" ./experiments/gateway-ha/loadgen >>"$LOG" 2>&1 || { echo "could not build the loadgen"; return 1; }
   own_ns "$NS_H" >>"$LOG" || return 1
   k -n "$NS_H" create secret generic gateway-api-keys --from-literal=key-load="$TENANT" >>"$LOG" 2>&1 || return 1
-  local redis_ref=$REDIS_IMG@$REDIS_DIGEST
+  local redis_ref=$REDIS_IMG@$REDIS_DIGEST client_limit=""
+  [ -z "$CLIENT_CPU_LIMIT" ] || client_limit=", limits: {cpu: $CLIENT_CPU_LIMIT}"
   k apply -f - >>"$LOG" 2>&1 <<EOF || return 1
 apiVersion: apps/v1
 kind: Deployment
@@ -859,7 +863,7 @@ spec:
       # The loadgens send at most a few dozen requests a second, and a request is a reservation, not a cap.
       # A whole core is the likeliest reason this Pod never became Ready on EKS, where a study's collector already held
       # a core of one t3.large, so the Pod asks for what the loadgens use.
-      resources: {requests: {cpu: $CLIENT_CPU, memory: 256Mi}}
+      resources: {requests: {cpu: $CLIENT_CPU, memory: 256Mi}$client_limit}
 EOF
   kwait "$NS_H" rollout status deploy/gateway-redis --timeout=300s || return 1
   kwait "$NS_H" wait --for=condition=Ready pod/gwha-client --timeout="${CLIENT_WAIT_S}s" || return 1
@@ -888,6 +892,20 @@ phase_ha() {
   jq -n --arg engine "$([ "$TARGET" = eks ] && echo vllm || echo stub)" --argjson rate "$HA_RATE" \
     '{engine: $engine, drill_rate: $rate, arms: {tobe: 3, asis: 1}}' >"$D/settings.json"
   python3 -I "$HERE/judge_ha.py" "$D" >"$D/verdict.txt" 2>&1
+  local jrc=$?
+  client_kept_up "$D" || return 1
+  return "$jrc"
+}
+
+# client_kept_up D: the phase's loadgens sent at their registered rates, read from their own rows, or the phase fails.
+# The client Pod asks for 250m rather than a core, and a starved client sends fewer requests into a fault window, so a
+# verdict stands only beside the evidence that the client was not what set the pace.
+client_kept_up() {
+  local d=$1 line rc
+  line=$(python3 -I "$HERE/client_keeps_up.py" "$d/runs" "$d/client-keepup.json" 2>&1)
+  rc=$?
+  printf 'client: %s\n' "$line" >>"$d/verdict.txt"
+  [ "$rc" = 0 ] || { echo "$line, so the verdict is void"; return 1; }
 }
 
 REPLICAS=0
@@ -1059,6 +1077,7 @@ PY
   cx() { k -n "$NS_C" exec client -- "$@"; }
   python3 -I "$HERE/judge_linger.py" "$D" >"$D/verdict.txt" 2>&1
   local jrc=$?
+  client_kept_up "$D" || return 1
   [ "$rc" = 0 ] || { echo "a unit or an arm failed to run; see run.log and $D/verdict.txt"; return 1; }
   # The judge's own exit is the phase's, so a FAIL or INCONCLUSIVE is never recorded as done.
   [ "$jrc" = 0 ] || { echo "judged $(head -c 200 "$D/verdict.txt")"; return 1; }
@@ -1159,6 +1178,7 @@ EOF
   cx() { k -n "$NS_C" exec client -- "$@"; }
   python3 -I "$HERE/judge_redis.py" "$D" >"$D/verdict.txt" 2>&1
   local jrc=$?
+  client_kept_up "$D" || return 1
   [ "$rc" = 0 ] || { echo "a drill failed to run; see run.log and $D/verdict.txt"; return 1; }
   [ "$jrc" = 0 ] || { echo "judged $(head -c 200 "$D/verdict.txt")"; return 1; }
 }

@@ -270,6 +270,12 @@ Both archived runs were rescored from their row files with amendments 5 and 7 to
 The D, E and F verdicts are the ones `score-rescored.json` already records: `gwha-run-2` D inconclusive (the fault was not exercised), E pass, F pass; `gwha-run-3d` D pass, E and F inconclusive (not rerun).
 Every scored repetition admitted no request in its fault window and held no unresolved request there.
 
+## Pre-run amendment 8 (2026-12-12): the EKS phases void a verdict whose client fell behind
+
+On EKS the client Pod asks for 250m rather than a core, and each integration phase that drives this page's drills fails, verdict void, unless every loadgen run kept its send lag p99 within this page's 20 ms bound and every step reached 0.98 of its rate.
+The rule and its reasons are in `2026-12-12-eks-gateway-linger-redis-registration.md`, under the client Pod.
+The kind runs this page scores are not changed.
+
 ## Tests, metrics and rules
 
 "Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]` or without a content frame, or one with an error frame or a frame that is not JSON.

@@ -476,7 +476,7 @@ scorer-tests: ## Run the study scorers' own tests, which pin what each published
 	python3 -m unittest experiments/mlops-lineage/test_score.py
 	python3 -m unittest hack/serving-release/test_check_summary.py hack/serving-release/test_smoke.py
 	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py
-	python3 -m unittest hack/eks-integration/test_judge_trace.py hack/eks-integration/test_judge_ha.py hack/eks-integration/test_judge_linger.py hack/eks-integration/test_judge_redis.py
+	python3 -m unittest hack/eks-integration/test_judge_trace.py hack/eks-integration/test_judge_ha.py hack/eks-integration/test_judge_linger.py hack/eks-integration/test_judge_redis.py hack/eks-integration/test_client_keeps_up.py
 	python3 -m unittest hack/eks-serve/gpu-case/test_score_routing.py hack/eks-serve/gpu-case/test_score_triton_isolate.py \
 		hack/eks-serve/gpu-case/test_bench_client_patch.py hack/eks-serve/gpu-case/test_score_triton.py
 	@# W2's split rules, parser, metrics and gate need no third-party package, so they run here with the rest.

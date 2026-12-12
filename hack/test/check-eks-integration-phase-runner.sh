@@ -84,6 +84,12 @@ J
 # Every wait in run.sh goes through kwait, so a timeout anywhere in a phase is diagnosed, not only the one checked here.
 bare=$(grep -nE '(^|[^a-z_])run k -n [^ ]+ (wait --for|rollout status)' "$REPO/hack/eks-integration/run.sh")
 [ -z "$bare" ] && ok "run.sh has no wait outside kwait" || bad "run.sh waits outside kwait: $(tr '\n' ';' <<<"$bare")"
+# A phase whose loadgens fell behind their rates has no verdict, so each load phase ends on the client check.
+for ph in phase_ha phase_linger phase_redis; do
+  body=$(awk -v f="$ph() {" '$0 == f {on = 1} on {print} on && /^}/ {exit}' "$REPO/hack/eks-integration/run.sh")
+  grep -q 'client_kept_up "$D" || return 1' <<<"$body" && ok "$ph fails when its client did not keep up" ||
+    bad "$ph does not fail when its client did not keep up"
+done
 budget_of() { echo 60; }
 fn_of() { echo phase_stall; }
 phase_stall() { kwait ns wait --for=condition=Ready pod/stuck --timeout=1s || return 1; echo "not reached"; }

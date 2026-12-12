@@ -82,6 +82,20 @@ Amendment 7 ends each certainly-faulted window 1 s early, because a request sent
 - **INCONCLUSIVE** when any repetition was refused, its fault was not exercised, or a fault window held an unresolved request.
 - **PASS** when every repetition of all four tests was exposed, safe and available.
 
+## The client Pod, in all three gateway phases (ha, linger, redis)
+
+The loadgens run in one client Pod that asks the scheduler for 250m of CPU and 256Mi, with no limit.
+It once asked for a whole core, and on EKS that request is the likeliest reason the Pod was never placed: the hold-cap study's collector still held a core of one t3.large, and the run had no events to say otherwise.
+The session now deletes the study's namespace, after archiving it, before any phase starts, but a smaller request is kept as well, because a request is a reservation and the loadgens use little.
+A smaller request must not let the client set the pace, because a client that sends late puts fewer requests into a fault window and changes the result it measures.
+So each phase reads its own loadgen rows (`hack/eks-integration/client_keeps_up.py`) before its verdict can stand:
+
+- every run's send lag p99 (send minus scheduled time, over the requests sent) is at most 20 ms, the gateway HA registration's client lag bound;
+- every step's achieved rate, its requests sent over the time they took to send, is at least 0.98 of its registered rate.
+
+A phase whose client fails either rule fails, with its verdict void, whatever the judge said; the per-run figures are in `client-keepup.json` beside the verdict.
+The kind rehearsal runs the client capped at 250m (`CLIENT_CPU_LIMIT`), the CPU the EKS Pod is guaranteed under contention, so a pass there is a lower bound on what the client can do with its request; the paid run sets no cap.
+
 ## What a result here can and cannot claim
 
 If the linger phase passes, it supports: "On EKS, under long streams to vLLM on an A10G and a keep-alive client, 8 rollout restarts of three gateway replicas with the gateway's 5 s shutdown linger failed no request, while the paired rollouts without it failed requests in k of 8 (exact one-sided sign test p = x)."
