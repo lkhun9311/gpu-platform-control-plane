@@ -95,6 +95,18 @@ def good_run():
     }
 
 
+def real_records(model, vllm):
+    ident = '"id":"chatcmpl-abc-12345678",' if vllm else ""
+    body = "".join(f'data: {{{ident}"model":"{model}","choices":[]}}\n\n' for _ in range(3))
+    return [
+        rec("real-gw-b-own", out=f"HTTP 200\n{body}data: [DONE]\n"),
+        rec("real-gw-a-to-b", out='HTTP 404\n{"error":{"code":"model_not_found"}}\n'),
+        rec("real-probe-to-engine", out=f'{{"model":"{model}","choices":[]}}'),
+        rec("real-attacker-to-engine", rc=1, err=TIMEOUT),
+        rec("real-standin-to-engine", rc=1, err=TIMEOUT),
+    ]
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -163,6 +175,19 @@ class GoodRun(Base):
         self.assertIn("x-net-attacker-imds", v["not_applicable"])
         self.assertIn("x-net-standin-imds@restored", v["not_applicable"])
         self.assertIn("x-net-attacker-imds@ablated", v["not_applicable"])
+
+
+class KindStubReal(Base):
+    def test_a_stub_real_engine_on_kind_is_scored_and_never_required(self):
+        self.run_json["real_engine"] = {"kind": "stub", "model": "real-model", "gpus": 0}
+        self.records += real_records("real-model", vllm=False)
+        rc, v = self.score()
+        self.assertEqual((rc, v["verdict"]), (0, "PASS"), v["problems"])
+        self.assertIn("real-gw-b-own", {r["id"] for r in v["records"]})
+
+    def test_real_records_without_a_real_engine_are_unregistered(self):
+        self.records += real_records("real-model", vllm=False)
+        self.assertFails(problem="real-gw-b-own is recorded but not registered")
 
 
 class Allowed(Base):
@@ -336,6 +361,13 @@ class Eks(Base):
         for n in cc.RECREATED_PODS:
             run["recreation"][n]["image_id"] = f"{eksfix.PREFIX}/x@{eksfix.DIGEST}"
         self.records += eksfix.good_probes()
+        run["real_engine"] = {
+            "kind": "vllm", "model": "Qwen/Qwen2.5-3B-Instruct", "pod": "real-b-1",
+            "image": "vllm/vllm-openai@" + eksfix.DIGEST, "image_id": "docker.io/vllm/vllm-openai@" + eksfix.DIGEST,
+            "gpus": 1, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
+            "node_gpu_taint": True,
+        }
+        self.records += real_records("Qwen/Qwen2.5-3B-Instruct", vllm=True)
 
     def test_a_good_eks_run_passes_with_nothing_excluded(self):
         rc, v = self.score()
@@ -359,6 +391,52 @@ class Eks(Base):
     def test_a_recreated_engine_on_another_image_fails(self):
         self.run_json["recreation"]["shared-a"]["image_id"] = "docker.io/other@sha256:" + "b" * 64
         self.assertFails(problem="the recreated shared-a ran")
+
+    def test_no_real_engine_on_eks_fails(self):
+        del self.run_json["real_engine"]
+        self.drop_real()
+        self.assertFails(problem="needs B's real vLLM engine")
+
+    def test_a_stub_answering_for_vllm_fails(self):
+        self.set("real-gw-b-own", out='HTTP 200\ndata: {"model":"Qwen/Qwen2.5-3B-Instruct"}\n\ndata: [DONE]\n')
+        self.assertFails("real-gw-b-own")
+
+    def test_a_real_engine_on_a_cpu_worker_fails(self):
+        self.run_json["real_engine"].update(node=eksfix.WORKERS[0], node_instance_type="t3.large", node_gpu_taint=False)
+        self.assertFails(problem="not an A10G")
+
+    def test_a_real_engine_without_a_gpu_fails(self):
+        self.run_json["real_engine"]["gpus"] = 0
+        self.assertFails(problem="given 0 GPUs")
+
+    def test_a_real_engine_running_another_image_fails(self):
+        self.run_json["real_engine"]["image_id"] = "docker.io/vllm/vllm-openai@sha256:" + "c" * 64
+        self.assertFails(problem="the real engine ran")
+
+    def test_the_attacker_reaching_the_real_engine_fails(self):
+        self.set("real-attacker-to-engine", rc=0, out='{"model":"Qwen/Qwen2.5-3B-Instruct"}', err="")
+        self.assertFails("real-attacker-to-engine")
+
+    def test_a_key_crossing_to_the_real_model_fails(self):
+        self.set("real-gw-a-to-b", out="HTTP 200\n")
+        self.assertFails("real-gw-a-to-b")
+
+    def test_a_real_timeout_beside_a_dead_real_engine_means_nothing(self):
+        self.set("real-probe-to-engine", rc=1, out="", err=TIMEOUT)
+        self.assertFails("real-standin-to-engine")
+
+    def test_a_stub_named_as_the_real_engine_on_eks_fails(self):
+        self.run_json["real_engine"]["kind"] = "stub"
+        self.assertFails(problem="needs B's real vLLM engine")
+
+    def test_a_real_refusal_beside_a_dead_base_client_means_nothing(self):
+        # The dependency is a base record outside the real table, so it must be looked up there.
+        self.set("ok-attacker-to-peer", rc=1, out="", err=TIMEOUT)
+        v = self.assertFails("real-attacker-to-engine")
+        self.assertIn("ok-attacker-to-peer", {r["id"]: r["observed"] for r in v["records"]}["real-attacker-to-engine"])
+
+    def drop_real(self):
+        self.records = [r for r in self.records if not r["id"].startswith("real-")]
 
     def test_standard_mode_fails(self):
         self.records = [r for r in self.records if r["id"] != "eks-strict-bare-ingress"]

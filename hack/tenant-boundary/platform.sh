@@ -85,11 +85,14 @@ tb_absent() {
 
 # tb_workers: the two Ready, schedulable nodes that are not control planes, sorted, one per line.
 # Exactly two, because the layout pins each Pod to worker A or B, and a third would leave the scheduler a choice.
+# A GPU node, tainted nvidia.com/gpu as every GPU group of the cluster is, is not a worker: only the contract's real
+# engine runs there, placed by its own toleration, and no stand-in is ever pinned to it.
 tb_workers() {
   k get nodes -l '!node-role.kubernetes.io/control-plane' -o json | python3 -c '
 import json, sys
 items = json.load(sys.stdin)["items"]
-ready = sorted(n["metadata"]["name"] for n in items if not n["spec"].get("unschedulable")
+gpu = lambda n: any(t.get("key") == "nvidia.com/gpu" for t in n["spec"].get("taints") or [])
+ready = sorted(n["metadata"]["name"] for n in items if not n["spec"].get("unschedulable") and not gpu(n)
                and any(c["type"] == "Ready" and c["status"] == "True" for c in n["status"].get("conditions", [])))
 if len(ready) != 2:
     sys.exit(f"expected two Ready, schedulable workers, found {len(ready)}: {ready}")

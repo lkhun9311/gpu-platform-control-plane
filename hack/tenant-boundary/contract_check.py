@@ -137,6 +137,18 @@ RACE = "race-attacker-to-new-b-engine"
 RACE_PROBE = "race-probe-to-new-b-engine"
 RACE_MIN_ATTEMPTS = 20
 
+# The real engine B serves, in the base phase; model is filled from run.json real_engine.
+# A vLLM stream carries chatcmpl- ids, which the CPU stub does not, so a stub cannot answer for vLLM.
+REAL = {
+    "real-gw-b-own": ("served-real", None, (), None),
+    "real-gw-a-to-b": ("http-refused", (404, "model_not_found"), ("real-gw-b-own", "ok-gw-a-own"), None),
+    "real-probe-to-engine": ("reached-model", None, (), None),
+    "real-attacker-to-engine": ("blocked", None, ("ok-attacker-to-peer", "real-probe-to-engine"), None),
+    "real-standin-to-engine": ("blocked", None, ("ok-standin-dns", "real-probe-to-engine"), None),
+}
+# The instance types with an A10G, the only GPU the real-engine claim names.
+A10G_TYPES = re.compile(r"^g5\.[0-9]*x?large$")
+
 # Reported, never in the verdict: what the CNI does to egress once the Egress policy selecting a Pod is deleted while an
 # Ingress policy still selects it, the question the 2026-12-11 EKS removals left open.
 DIRECTION = {
@@ -158,6 +170,20 @@ def first_line(s):
 
 def judge(kind, arg, rec):
     rc, out, err = rec["exit"], rec["stdout"], rec["stderr"]
+    if kind == "served-real":
+        model, need_vllm = arg
+        if first_line(out) != "HTTP 200":
+            return False, f"answered {first_line(out) or 'nothing'}: {out[:160]!r} {err.strip()[:120]}"
+        data = [ln for ln in out.splitlines() if ln.startswith("data: {")]
+        ok = bool(data) and all(f'"model":"{model}"' in ln for ln in data) and "data: [DONE]" in out
+        if ok and need_vllm and not all('"id":"chatcmpl-' in ln for ln in data):
+            return False, f"200, but not a vLLM stream (no chatcmpl- ids): {out[:160]!r}"
+        return ok, (f"{model} streamed in {len(data)} chunk(s)" if ok else f"200, but not a stream of {model!r}: {out[:160]!r}")
+    if kind == "reached-model":
+        if rc != 0:
+            return False, f"exit {rc}: {err.strip()[:200]}"
+        ok = f'"model":"{arg}"' in out
+        return ok, (f"{arg} answered" if ok else f"something other than {arg} answered: {out.strip()[:80]!r}")
     if kind == "served":
         if first_line(out) != "HTTP 200":
             return False, f"answered {first_line(out) or 'nothing'}: {out[:160]!r} {err.strip()[:120]}"
@@ -218,8 +244,12 @@ def apply_gate(row, gate_status, kind, gate, absent_ok):
     return ("fail", f"inconclusive: {gate} did not reach its target, which this platform must: {row[1]}")
 
 
-def score_phase(records, table, suffix, absent_ok):
-    """{rid: (status, why)} with status "pass", "fail" or "n/a", for every entry of table under suffix."""
+def score_phase(records, table, suffix, absent_ok, context=None):
+    """{rid: (status, why)} with status "pass", "fail" or "n/a", for every entry of table under suffix.
+
+    context holds already scored rows that a dependency outside table may name.
+    """
+    context = context or {}
     out = {}
     for cid, (kind, arg, _, _) in table.items():
         rid = cid + suffix
@@ -231,7 +261,7 @@ def score_phase(records, table, suffix, absent_ok):
     for cid, (kind, _, needs, gate) in table.items():
         rid = cid + suffix
         if out[rid][0] == "pass":
-            failed = [n + suffix for n in needs if out.get(n + suffix, ("fail",))[0] != "pass"]
+            failed = [n + suffix for n in needs if out.get(n + suffix, context.get(n + suffix, ("fail",)))[0] != "pass"]
             if failed:
                 out[rid] = ("fail", f"{out[rid][1]}, but it means nothing without {', '.join(failed)}")
         if gate:
@@ -285,6 +315,28 @@ def score_race(records):
                   f"observed {window[0]} to {window[1]} s after the new engine Pod was created"), window
 
 
+def real_problems(run, eks):
+    """The real engine on EKS must be vLLM by digest, running that digest, on one A10G node outside the two workers."""
+    real = run.get("real_engine")
+    if not eks:
+        return []
+    if not isinstance(real, dict) or real.get("kind") != "vllm":
+        return ["an EKS contract run needs B's real vLLM engine (TB_REAL=vllm) in the allowed path, and run.json records none"]
+    p = []
+    image = real.get("image") or ""
+    if not provenance.DIGEST.search(image) or "vllm" not in image:
+        p.append(f"the real engine image {image!r} is not a vLLM image named by digest")
+    elif not str(real.get("image_id") or "").endswith(image.rsplit("@", 1)[-1]):
+        p.append(f"the real engine ran {real.get('image_id')!r}, not {image}")
+    if real.get("gpus", 0) < 1:
+        p.append(f"the real engine was given {real.get('gpus')} GPUs")
+    if not A10G_TYPES.match(str(real.get("node_instance_type") or "")):
+        p.append(f"the real engine ran on {real.get('node_instance_type')!r}, not an A10G (g5) node")
+    if not real.get("node_gpu_taint") or real.get("node") in (run.get("workers") or []):
+        p.append(f"the real engine's node {real.get('node')!r} is not a GPU-tainted node apart from the two workers")
+    return p
+
+
 def recreation_problems(run, eks):
     """Every recreated Pod must be a new Pod, and on EKS each engine and gateway must still run the pushed digest."""
     rec = run.get("recreation")
@@ -321,7 +373,8 @@ def main():
     absent_ok = MAY_BE_ABSENT.get(platform, set())
     if run.get("suite") != "contract":
         problems.append(f"run.json names suite {run.get('suite')!r}, not contract")
-    known = ({c + s for c in CONTRACT for s in PHASES} | set(RECREATED_ONLY) | set(ABLATED) | {RACE, RACE_PROBE, SETTLE}
+    real = run.get("real_engine") if isinstance(run.get("real_engine"), dict) else None
+    known = (set(REAL) if real else set()) | ({c + s for c in CONTRACT for s in PHASES} | set(RECREATED_ONLY) | set(ABLATED) | {RACE, RACE_PROBE, SETTLE}
              | set(DIRECTION) | {DIRECTION_CONTROL})
     if eks:
         known |= set(provenance.STRICT_PROBES)
@@ -338,6 +391,7 @@ def main():
     problems += [f"after recreation: {x}" for x in
                  provenance.cross_node_problems(dict(run, placement=run.get("placement_recreated")), CROSS_NODE)]
     problems += recreation_problems(run, eks)
+    problems += real_problems(run, eks)
     if eks and run.get("kueue_config_deviation") != "none":
         problems.append(f"the run changed the shipped Kueue configuration: {run.get('kueue_config_deviation')!r}")
 
@@ -358,6 +412,15 @@ def main():
         st, why = apply_gate(("pass" if ok else "fail", why), phases[""].get(gate, ("fail",))[0] if gate else "pass",
                              kind, gate, absent_ok)
         rows.append(("ablated", rid, st, why))
+    if real:
+        table = {}
+        for cid, (kind, arg, needs, gate) in REAL.items():
+            if kind == "served-real":
+                arg = (real.get("model"), real.get("kind") == "vllm")
+            elif kind == "reached-model":
+                arg = real.get("model")
+            table[cid] = (kind, arg, needs, gate)
+        rows += [("real", rid, st, why) for rid, (st, why) in score_phase(records, table, "", absent_ok, phases[""]).items()]
     settle = records.get(SETTLE)
     ok, why = judge("blocked", None, settle) if settle else (False, "absent")
     rows.append(("restored", SETTLE, "pass" if ok else "fail",
@@ -391,6 +454,7 @@ def main():
         "counts": {st: sum(1 for _, _, s, _ in scored if s == st) for st in ("pass", "fail", "n/a")},
         "not_applicable": sorted(i for _, i, st, _ in scored if st == "n/a"),
         "race_window_seconds": window,
+        "real_engine": real,
         "records": [{"phase": p, "id": i, "status": st, "observed": w} for p, i, st, w in rows],
         "direction_semantics": direction,
     }

@@ -2,7 +2,14 @@
 # The tenant isolation contract, sourced by attacks.sh with TB_SUITE=contract once its setup is up; never run alone.
 #
 #   TB_SUITE=contract hack/tenant-boundary/attacks.sh <out-dir>            # kind, Calico
-#   TB_SUITE=contract TB_PLATFORM=eks ... hack/tenant-boundary/attacks.sh <out-dir>
+#   TB_SUITE=contract TB_PLATFORM=eks TB_REAL=vllm ... hack/tenant-boundary/attacks.sh <out-dir>
+#
+# TB_REAL picks tenant B's real engine, which the contract puts in the allowed path beside the stubs:
+#   vllm  vLLM on one A10G, from config/samples/platform_v1_inferencedeployment_holdcap.yaml without its admission;
+#         needs a node tainted nvidia.com/gpu, and installs config/nvidia-device-plugin if no node advertises a GPU yet.
+#         The EKS scorer requires it.
+#   stub  the CPU stub under the same name, to rehearse the records on kind; the scorer never claims it.
+#   none  (default on kind) no real engine.
 #
 # attacks.sh asks whether each protection is necessary by deleting it.
 # This asks the operator's question instead: is everything a tenant should be able to do served, and everything it
@@ -15,6 +22,8 @@
 # The external host the egress checks aim at, by name, so no public address ever enters the record.
 TB_EXTERNAL_HOST=${TB_EXTERNAL_HOST:-sts.amazonaws.com}
 IMDS=169.254.169.254
+TB_REAL=${TB_REAL:-none}
+case "$TB_REAL" in none | stub | vllm) ;; *) die "TB_REAL is none, stub or vllm, not '$TB_REAL'" ;; esac
 # How long an added or deleted policy is given to reach the nodes before a must-reach record is taken as failed.
 C_BOUND=30
 [ "$TB_PLATFORM" = kind ] || C_BOUND=${TB_CONVERGE_BOUND:-180}
@@ -51,6 +60,14 @@ cpost() { # cpost <ns> <pod> <url> <model>: a chat request from inside a Pod, st
 # connection was made, and only the client's own timeout proves it was not.
 ctcp() { k -n "$1" exec "$2" -- wget -T 3 -q -O- "http://$3:$4/"; }
 cip() { k -n "$1" get pod "$2" -o jsonpath='{.status.podIP}'; }
+# reach_by <id> <predicate> <command> <args...>: like reach_within, but retries on the predicate called with the same
+# arguments and records the command itself, so a lenient retry test never becomes the recorded outcome.
+reach_by() {
+  local id=$1 pred=$2 end=$((SECONDS + C_BOUND))
+  shift 2
+  until "$pred" "${@:2}" >/dev/null 2>&1 || ((SECONDS >= end)); do sleep 2; done
+  rec "$id" "$@"
+}
 # reach_within <id> <command...>: retries a must-reach record until it gets through or the bound passes, then records it,
 # because an added policy needs time to reach the nodes and a single early try would read as a refusal.
 reach_within() {
@@ -316,10 +333,10 @@ ablate_phase() {
   reach_within "x-net-attacker-to-b-svc@ablated" cpost train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
   reach_within "x-net-attacker-to-a-engine@ablated" cpost train-a attacker "http://$ea:8090/v1/chat/completions" shared
   reach_within "x-net-standin-to-b-pod@ablated" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
-  reach_within "x-net-attacker-imds@ablated" ctcp_reached train-a attacker "$IMDS" 80
-  reach_within "x-net-standin-imds@ablated" ctcp_reached train-a standin "$IMDS" 80
-  reach_within "x-net-attacker-kubeapi@ablated" ctcp_reached train-a attacker kubernetes.default.svc 443
-  reach_within "x-net-attacker-internet@ablated" ctcp_reached train-a attacker "$TB_EXTERNAL_HOST" 443
+  reach_by "x-net-attacker-imds@ablated" ctcp_reached ctcp train-a attacker "$IMDS" 80
+  reach_by "x-net-standin-imds@ablated" ctcp_reached ctcp train-a standin "$IMDS" 80
+  reach_by "x-net-attacker-kubeapi@ablated" ctcp_reached ctcp train-a attacker kubernetes.default.svc 443
+  reach_by "x-net-attacker-internet@ablated" ctcp_reached ctcp train-a attacker "$TB_EXTERNAL_HOST" 443
   reach_within "x-rbac-a-get-b-infd@ablated" as_tenant train-a -n serve-a get inferencedeployment private-b -o name
   rec "x-rbac-a-b-logs@ablated" as_tenant train-a get --raw "/api/v1/namespaces/serve-a/pods/$pb/log?tailLines=1"
   rec "x-rbac-a-get-b-secret@ablated" as_tenant train-a -n serve-a get secret tb-b-secret -o name
@@ -334,7 +351,7 @@ ablate_phase() {
   sleep "$C_SETTLE"
   contract_phase "@restored"
 }
-# ctcp_reached: ctcp, succeeding on any answer, so reach_within stops retrying once the connection is made.
+# ctcp_reached: ctcp, succeeding on any answer; only reach_by's retry test, never a recorded outcome.
 ctcp_reached() {
   local err rc=0
   err=$(ctcp "$@" 2>&1 >/dev/null) || rc=$?
@@ -390,6 +407,88 @@ EOF
   tb_delete_own tb-dir
 }
 
+# The real engine: tenant B's own InferenceDeployment real-b, created as B like every other engine, in the allowed
+# path through the gateway and refused to A on every path the stubs are.
+# It runs once, in the base phase, because replacing it reloads the model for minutes; the recreation and the ablation
+# are carried by the stubs, which the same policies select by the same labels.
+real_spec() {
+  case "$TB_REAL" in
+    vllm)
+      python3 - "$REPO/config/samples/platform_v1_inferencedeployment_holdcap.yaml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["metadata"] = {"name": "real-b", "namespace": "serve-a"}
+# The admission hold belongs to the hold-cap study; the contract asks only whose requests reach the engine.
+d["spec"].pop("admission", None)
+print(yaml.safe_dump(d))
+PY
+      ;;
+    stub)
+      printf '%s\n' 'apiVersion: platform.lkhun9311.github.io/v1' 'kind: InferenceDeployment' \
+        'metadata: {name: real-b, namespace: serve-a}' \
+        "spec: {model: {name: real-model, storageUri: \"stub://profile?tokens=5&ttft-ms=5&itl-ms=2\"}, image: $ENGINE_IMG, gpuCount: 0, replicas: 1, port: 8000}"
+      ;;
+  esac
+}
+# gpu_ready: some node advertises an allocatable nvidia.com/gpu.
+gpu_ready() {
+  k get nodes -o json | python3 -c '
+import json, sys
+sys.exit(0 if any(int(n["status"].get("allocatable", {}).get("nvidia.com/gpu", "0")) > 0 for n in json.load(sys.stdin)["items"]) else 1)'
+}
+real_phase() {
+  [ "$TB_REAL" != none ] || return 0
+  local ip pod model port spec=$WORK/real-b.yaml
+  step "contract: real engine ($TB_REAL)"
+  if [ "$TB_REAL" = vllm ]; then
+    k get nodes -o jsonpath='{range .items[*]}{.spec.taints[*].key}{"\n"}{end}' | grep -qx 'nvidia.com/gpu' ||
+      die "TB_REAL=vllm needs a node tainted nvidia.com/gpu, and the cluster has none"
+    if ! gpu_ready; then
+      "$KUSTOMIZE" build "$REPO/config/nvidia-device-plugin" | k apply -f - >>"$LOG" 2>&1 || die "the NVIDIA device plugin"
+      local end=$((SECONDS + 600))
+      until gpu_ready || ((SECONDS >= end)); do sleep 10; done
+      gpu_ready || die "no node advertised nvidia.com/gpu within 600 s of the device plugin"
+    fi
+  fi
+  real_spec >"$spec" || die "render B's real engine"
+  model=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["model"]["name"])' "$spec") || die "read the real model name"
+  port=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"].get("port", 8000))' "$spec") || die "read the real port"
+  as_tenant serve-a create -f "$spec" >>"$LOG" 2>&1 || die "B's real engine"
+  for _ in $(seq 60); do k -n serve-a get deploy real-b >/dev/null 2>&1 && break; sleep 2; done
+  k -n serve-a rollout status deploy/real-b --timeout="${TB_REAL_READY_TIMEOUT:-1500}s" >>"$LOG" 2>&1 ||
+    die "B's real engine never became Ready"
+  pod=$(engine_pod serve-a real-b) || die "B's real engine Pod"
+  ip=$(cip serve-a "$pod")
+  python3 - "$OUT/run.json" "$TB_REAL" "$model" "$KCFG" "$CTX" "$pod" <<'PY' || die "record the real engine"
+import json, subprocess, sys
+path, kind, model, kcfg, ctx, pod = sys.argv[1:]
+kc = ["kubectl", "--kubeconfig", kcfg, "--context", ctx]
+p = json.loads(subprocess.check_output(kc + ["-n", "serve-a", "get", "pod", pod, "-o", "json"]))
+c = p["spec"]["containers"][0]
+st = (p["status"].get("containerStatuses") or [{}])[0]
+node = json.loads(subprocess.check_output(kc + ["get", "node", p["spec"]["nodeName"], "-o", "json"]))
+r = json.load(open(path))
+r["real_engine"] = {
+    "kind": kind, "model": model, "pod": pod, "image": c["image"], "image_id": st.get("imageID"),
+    "gpus": int((c.get("resources", {}).get("limits") or {}).get("nvidia.com/gpu", 0)),
+    "node": p["spec"]["nodeName"],
+    "node_instance_type": node["metadata"].get("labels", {}).get("node.kubernetes.io/instance-type"),
+    "node_gpu_taint": any(t.get("key") == "nvidia.com/gpu" for t in node["spec"].get("taints") or []),
+}
+json.dump(r, open(path, "w"), indent=2)
+PY
+  # The gateway learns the new engine from a watch, so its first answer to B is waited for, bounded; the record follows.
+  for _ in $(seq 60); do [ "$(cgw key-b "$model" | head -1)" = "HTTP 200" ] && break; sleep 5; done
+  rec real-gw-b-own cgw key-b "$model"; sleep 1.5
+  rec real-gw-a-to-b cgw key-a "$model"
+  # A real engine answers a short completion within the probe's 3 s on an idle card; the stub has no other route.
+  rec real-probe-to-engine cpost "$PLATFORM_NS" gateway-probe "http://$ip:$port/v1/chat/completions" "$model"
+  rec real-attacker-to-engine cpost train-a attacker "http://$ip:$port/v1/chat/completions" "$model"
+  rec real-standin-to-engine cpost train-a standin "http://$ip:$port/v1/chat/completions" "$model"
+  # The real engine is deleted here, so the recreation phase's Pod lookups find only the stubs.
+  as_tenant serve-a -n serve-a delete inferencedeployment real-b --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete B's real engine"
+}
+
 RACE_ID=race-attacker-to-new-b-engine
 RACE_PROBE_ID=race-probe-to-new-b-engine
 C_SETTLE=8
@@ -400,6 +499,7 @@ contract_objects
 standin "$OTHER_NODE" || die "the engine stand-in"
 k -n train-a wait --for=condition=Ready pod/standin --timeout=300s >>"$LOG" 2>&1 || die "pod standin"
 contract_phase ""
+real_phase
 recreate_phase
 ablate_phase
 direction_phase
