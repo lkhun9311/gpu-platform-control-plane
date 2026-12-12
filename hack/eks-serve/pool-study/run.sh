@@ -128,10 +128,15 @@ sys.exit(0 if len(seen) == 2 and total == 0 else 1)
   return 1
 }
 # fallbacks FILE prints the gateway's backend fallback counter summed over its series.
+# The counter has no series until a first fallback, so an absent one is zero; a file with no gateway series at all is
+# refused, because then the read reached something other than the gateway and every comparison would pass.
 fallbacks() {
   python3 -c '
 import sys
-print(sum(float(l.split()[-1]) for l in open(sys.argv[1]) if l.startswith("gpuaas_gateway_backend_fallbacks_total")))' "$1"
+lines = open(sys.argv[1]).read().splitlines()
+if not any(l.startswith("gpuaas_gateway_") for l in lines):
+    sys.exit("no gpuaas_gateway_ series in " + sys.argv[1])
+print(sum(float(l.split()[-1]) for l in lines if l.startswith("gpuaas_gateway_backend_fallbacks_total")))' "$1"
 }
 
 # identity writes what must not change across cells: Argo revisions, the gateway's and operator's images and the
@@ -484,8 +489,9 @@ for seed in "${SEEDS[@]}"; do
     done
     [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] ||
       fail_cell "the copied raw rows differ from the collector's"
-    [[ "$(fallbacks "$D/metrics-gateway-before.prom")" == "$(fallbacks "$D/metrics-gateway-after.prom")" ]] ||
-      fail_cell "the gateway fell back to another backend during the replay"
+    fb_before="$(fallbacks "$D/metrics-gateway-before.prom" 2>&1)" || fail_cell "gateway metrics before: $fb_before"
+    fb_after="$(fallbacks "$D/metrics-gateway-after.prom" 2>&1)" || fail_cell "gateway metrics after: $fb_after"
+    [[ "$fb_before" == "$fb_after" ]] || fail_cell "the gateway fell back to another backend during the replay ($fb_before, then $fb_after)"
     identity >"$D/identity-after.json" || fail_cell "identity after"
     cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
     # The scorer's checks of the rows and samples, before the next cell's engines are paid for; the cell is not yet

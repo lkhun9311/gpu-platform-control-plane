@@ -261,6 +261,30 @@ class EmbeddedProgramsTest(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(out, ["prefix-study-premium", "old-noisy"])
 
+    def test_the_fallback_read_refuses_a_file_that_is_not_the_gateways(self):
+        import subprocess
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "run.sh")) as f:
+            text = f.read()
+        program = re.search(r"fallbacks\(\) \{\n  python3 -c '(.*?)'", text, re.S).group(1)
+        d = tempfile.mkdtemp()
+        try:
+            cases = {"engine.prom": ("vllm:num_requests_running 0\n", None),
+                     "none.prom": ("gpuaas_gateway_requests_total{tenant=\"a\"} 4\n", "0"),
+                     "two.prom": ('gpuaas_gateway_backend_fallbacks_total{tenant="a",model="m"} 2\n'
+                                  'gpuaas_gateway_backend_fallbacks_total{tenant="b",model="m"} 1\n', "3.0")}
+            for name, (body, want) in cases.items():
+                path = os.path.join(d, name)
+                with open(path, "w") as f:
+                    f.write(body)
+                r = subprocess.run([sys.executable, "-c", program, path], capture_output=True, text=True)
+                if want is None:
+                    self.assertNotEqual(r.returncode, 0, name)
+                else:
+                    self.assertEqual((r.returncode, r.stdout.strip()), (0, want), name)
+        finally:
+            shutil.rmtree(d)
+
     def test_the_collector_requests_the_cpu_the_purchase_gate_checked(self):
         # The session's P4 gate reads COLLECTOR_CPU_M before buying GPUs; a larger request here would leave it Pending.
         here = os.path.dirname(os.path.abspath(__file__))
