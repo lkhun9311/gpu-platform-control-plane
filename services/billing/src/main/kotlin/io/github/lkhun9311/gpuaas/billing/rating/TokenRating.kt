@@ -87,6 +87,7 @@ class UnpricedModelException(model: String, version: Long) :
  * its line.
  * An estimated or unknown row carries no token count, so it becomes a zero line that keeps its accuracy, and
  * [needsEngineCount] decides whether the invoice may still be finalized with it.
+ * A row with no accuracy, from a control API older than the field, becomes the same provisional zero line.
  */
 class TokenRater(private val version: Long, prices: Collection<TokenPrice>) {
     private val byModel = prices.associateBy { it.model }
@@ -104,7 +105,10 @@ class TokenRater(private val version: Long, prices: Collection<TokenPrice>) {
             // The gateway records tokens only beside an engine count and never on a refused row
             // (internal/usage/ledgerread.go), so tokens here mean the row is not what this rule assumes, and it is not
             // silently zeroed.
-            require(row.inputTokens == 0L && row.outputTokens == 0L) {
+            // A row with no accuracy at all comes from a control API older than the field, whose tokens are not known
+            // to be an engine count; it is zeroed and stays provisional through [needsEngineCount], so the run records
+            // the window INCOMPLETE instead of stopping before it can.
+            require(row.accuracy == null || (row.inputTokens == 0L && row.outputTokens == 0L)) {
                 if (row.outcome == Outcomes.REFUSED) "refused row ${row.entryId} carries tokens" else "row ${row.entryId} carries tokens without an engine count"
             }
             val zero = BigDecimal.ZERO.setScale(Money.LINE_SCALE)
