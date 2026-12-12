@@ -211,8 +211,16 @@ fi
 log "== namespaces, Redis, client"
 for ns in "$NS" "$SNS"; do
   k get namespace "$ns" >/dev/null 2>&1 && die "namespace $ns already exists and this run did not create it"
-  run k create namespace "$ns" || die "namespace $ns"
-  run k label namespace "$ns" "$LABEL" "gwha.lkhun9311.github.io/run=$RUN_ID" || die "label $ns"
+  # The namespace is created with its ownership labels in one request, so no interruption can leave one unlabelled,
+  # which neither this teardown nor the session's clear would remove and which would block every later run.
+  # create, not apply, so a namespace made since the check above is refused rather than adopted.
+  cat <<EOF | k create -f - >>"$LOG" 2>&1 || die "namespace $ns"
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $ns
+  labels: {gwha.lkhun9311.github.io/study: $STUDY, gwha.lkhun9311.github.io/run: $RUN_ID}
+EOF
   CREATED_NS="$CREATED_NS $ns"
 done
 k -n "$NS" create secret generic gateway-api-keys \

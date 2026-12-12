@@ -1172,7 +1172,17 @@ class RunnerOwnershipWiringTest(unittest.TestCase):
         for f in ('"$WORK/tenants.yaml"', '"$dir/rendered.yaml"'):
             claim = self.src.index("claim_cluster_scoped " + f)
             self.assertLess(claim, self.src.index("apply", claim + 1), f"{f} applied before it was claimed")
-        self.assertIn('"gwha.lkhun9311.github.io/run=$RUN_ID"', self.src, "namespaces are not labelled with the run")
+
+    # Mutation that turns this red: create the namespace and label it in a second command, as the first runner did.
+    def test_a_namespace_is_created_with_its_run_label_in_one_request(self):
+        loop = self.src[self.src.index('for ns in "$NS" "$SNS"; do'):]
+        loop = loop[:loop.index("\ndone\n")]
+        self.assertNotIn("k create namespace", loop)
+        self.assertNotIn("k label namespace", loop)
+        self.assertRegex(loop, r"k create -f - .*\|\| die \"namespace \$ns\"")
+        manifest = loop[loop.index("kind: Namespace"):loop.index("\nEOF")]
+        self.assertIn("gwha.lkhun9311.github.io/run: $RUN_ID", manifest)
+        self.assertIn("gwha.lkhun9311.github.io/study: $STUDY", manifest)
 
 
 if __name__ == "__main__":
