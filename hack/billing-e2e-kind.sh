@@ -226,7 +226,9 @@ API=http://control-api.$CNS.svc:8080
 GW=http://$GW_DEPLOY.$NS.svc:8080/v1/chat/completions
 # The harness reads the gateway's ledger through a Service of its own, so cutting gateway-usage, the control API's
 # path, leaves the harness able to see what the control API cannot.
-READ_SVC=gateway-ledger-read
+# Named by the run, and created rather than applied, so the harness never adopts and later deletes a Service of the
+# same name that someone else made.
+READ_SVC=ledger-read-$RUN_ID
 LEDGER=http://$READ_SVC.$NS.svc:8081
 SERVING_NS=$ENGINE_NS
 NAME=$ENGINE_DEPLOY
@@ -470,7 +472,7 @@ fi
 GW_SEL=$(k -n "$NS" get deploy "$GW_DEPLOY" -o json |
   jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")') && [ -n "$GW_SEL" ] ||
   die "read the gateway's selector"
-k apply -f - >>"$LOG" 2>&1 <<EOF || die "the harness's ledger Service"
+k create -f - >>"$LOG" 2>&1 <<EOF || die "the harness's ledger Service (create refuses a name that exists)"
 apiVersion: v1
 kind: Service
 metadata: {name: $READ_SVC, namespace: $NS, labels: {eksint.lkhun9311.github.io/run: "${EKSINT_RUN:-kind}"}}
