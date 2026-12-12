@@ -128,8 +128,12 @@ cleanup() {
   # Only what this run made or changed is undone, each recorded under saved/ when it happened, so a run that stopped in
   # its preflight leaves a cluster it found faulted, or another run's objects, as it found them.
   # No node may be left quarantined by this run's injections: zero into both cards, then the operator clears them.
+  # The clear is confirmed before the fault path is turned off below, because a latched taint outlives an operator that
+  # no longer reads the fault source.
+  local quarantined=""
   if [[ -e "$SAVED/injected" ]]; then
     for n in $(gpu_nodes 2>/dev/null); do inject "$n" "$FIELD_XID" 0 >>"$LOG" 2>&1 || true; inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || true; done
+    quarantined=$(clear_quarantine)
   fi
   if [[ -e "$SAVED/engine-applied" ]]; then
     # Waited for, so the restored GitOps engines below find their quota free.
@@ -140,7 +144,7 @@ cleanup() {
     k -n "$SYS" patch secret gateway-api-keys --type json -p "[{\"op\":\"remove\",\"path\":\"/data/$(cat "$SAVED/key")\"}]" >>"$LOG" 2>&1 || true
   fi
   if [[ "$TARGET" == eks ]]; then
-    if [[ -s "$SAVED/operator-deploy.json" ]]; then
+    if [[ -z "$quarantined" && -s "$SAVED/operator-deploy.json" ]]; then
       python3 -I - "$SAVED/operator-deploy.json" >"$SAVED/operator-restore.json" <<'PY' && k -n "$SYS" patch "$(cat "$SAVED/operator-name")" --type json -p "$(cat "$SAVED/operator-restore.json")" >>"$LOG" 2>&1 || log "cleanup: could not restore the operator"
 import json, sys
 c = json.load(open(sys.argv[1]))["spec"]["template"]["spec"]["containers"][0]
@@ -155,14 +159,20 @@ PY
     if [[ -s "$SAVED/gitops-engines.json" ]]; then
       k create -f "$SAVED/gitops-engines.json" >>"$LOG" 2>&1 || log "cleanup: could not recreate $NS's GitOps engines; saved/gitops-engines.json holds them"
     fi
-    if [[ -s "$SAVED/nodehealths-created" ]]; then
+    if [[ -n "$quarantined" ]]; then
+      # The operator flags, the exporter overlay, the NodeHealths and Argo stay as the study set them, so the latch can
+      # still clear; saved/ holds every original for the hand restore.
+      log "cleanup INCOMPLETE: $quarantined still carry the gpu-fault taint; the fault path is left on"
+      echo "$quarantined" >"$OUT/CLEANUP-INCOMPLETE"
+    fi
+    if [[ -z "$quarantined" && -s "$SAVED/nodehealths-created" ]]; then
       # shellcheck disable=SC2046 # one name per line, none with spaces
       k delete nodehealth $(cat "$SAVED/nodehealths-created") --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
     fi
     if [[ -e "$SAVED/rbac-created" ]]; then
       k delete clusterrolebinding,clusterrole failover-serving-eviction --ignore-not-found >>"$LOG" 2>&1 || true
     fi
-    if [[ -e "$SAVED/exporter-touched" ]]; then
+    if [[ -z "$quarantined" && -e "$SAVED/exporter-touched" ]]; then
       # Back to exactly what was there: the overlay's objects removed, then the saved ones created as they were.
       k delete -f "$SAVED/exporter-fault.yaml" --ignore-not-found --wait=true >>"$LOG" 2>&1 || true
       if [[ -s "$SAVED/exporter-before.json" ]] && grep -q '"metadata"' "$SAVED/exporter-before.json"; then
@@ -170,12 +180,13 @@ PY
       fi
     fi
     for app in gpu-platform-operator gpu-platform-root; do
-      [[ -e "$SAVED/argo-$app" ]] || continue
+      [[ -z "$quarantined" && -e "$SAVED/argo-$app" ]] || continue
       bash "$HERE/argo-auto.sh" restore "$CONTEXT" "$app" "$SAVED/argo-$app" >>"$LOG" 2>&1 ||
         log "cleanup: could not restore $app's automated sync; saved/argo-$app holds it"
     done
   fi
   log "cleanup done (exit $rc)"
+  [[ -z "$quarantined" ]] || exit 1
 }
 trap cleanup EXIT
 
@@ -201,6 +212,27 @@ other_node() { gpu_nodes | grep -vx "$1"; }
 exporter_pod() { k -n "$SYS" get pods -l "$EXPORTER_SELECTOR" --field-selector "spec.nodeName=$1,status.phase=Running" -o jsonpath='{.items[0].metadata.name}'; }
 tainted() { k get node "$1" -o jsonpath='{.spec.taints[*].key}' | tr ' ' '\n' | grep -qx platform.lkhun9311.github.io/gpu-fault; }
 untainted() { ! tainted "$1"; }
+# clear_quarantine: the GPU nodes still tainted after up to 180 s, one per line, empty when all cleared.
+# A read that fails counts as still tainted, so a cleanup that could not see the nodes never reports them clear.
+# It is not capped by the deadline, because it runs inside the reserve the deadline keeps for the cleanup.
+clear_quarantine() {
+  local n nodes keys end left
+  end=$(($(date +%s) + 180))
+  while :; do
+    left=""
+    if ! nodes=$(gpu_nodes 2>>"$LOG") || [[ -z "$nodes" ]]; then
+      left="(the GPU nodes could not be listed)"
+    else
+      for n in $nodes; do
+        if ! keys=$(k get node "$n" -o jsonpath='{.spec.taints[*].key}' 2>>"$LOG"); then left+="$n "; continue; fi
+        ! tr ' ' '\n' <<<"$keys" | grep -qx platform.lkhun9311.github.io/gpu-fault || left+="$n "
+      done
+    fi
+    [[ -n "$left" && $(date +%s) -lt $end ]] || break
+    sleep 3
+  done
+  echo "${left% }"
+}
 
 # engine_pod prints "name uid node" of the one Ready, not terminating engine Pod, or fails.
 engine_pod() {
@@ -768,6 +800,8 @@ print(json.dumps({"ok": ok, "node": sys.argv[2], "phase": sys.argv[1], "elapsed_
 
 log "serving failover: target $TARGET, arms $ARMS, out $OUT"
 prepare
+# Made here and not by the first repetition, so a study whose every repetition was skipped is still scored as unrun.
+mkdir -p "$OUT/reps"
 for tag in $ARMS; do
   need=$(rep_budget "${tag:0:1}")
   if (($(date +%s) + need + TEARDOWN_RESERVE > DEADLINE)); then

@@ -120,6 +120,24 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.argo("restore").returncode, 0)
         self.assertEqual([c for c in self.calls() if "patch application" in c], [])
 
+    def test_cleanup_confirms_the_clear_before_turning_the_fault_path_off(self):
+        # A latched fault outlives an operator that no longer reads it, so the restore waits for the taint to go.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        body = src[src.index("cleanup() {"):src.index("trap cleanup EXIT")]
+        self.assertIn("clear_quarantine", body)
+        self.assertLess(body.index("clear_quarantine"), body.index('operator-deploy.json" ]]'))
+        # Each step that turns part of the fault path off is guarded, not only the exit code.
+        for marker in ('operator-deploy.json" ]]', 'exporter-touched" ]]', 'nodehealths-created" ]]', 'argo-$app" ]]'):
+            line = next(x for x in body.splitlines() if marker in x)
+            self.assertIn('-z "$quarantined" &&', line, line)
+        self.assertIn('[[ -z "$quarantined" ]] || exit 1', body)
+
+    def test_the_repetitions_directory_exists_before_any_repetition(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertLess(src.index('mkdir -p "$OUT/reps"'), src.index("for tag in $ARMS; do"))
+
     def test_the_runner_restores_argo_through_the_helper(self):
         with open(os.path.join(HERE, "run.sh")) as f:
             src = f.read()
