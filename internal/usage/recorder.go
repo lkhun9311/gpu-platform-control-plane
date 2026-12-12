@@ -145,12 +145,16 @@ type Recorder struct {
 	unknownAge int64
 	// reported is the latest watermark handed out, as a wall-clock time, so a stamp after a backward clock step is not
 	// placed below it.
+	// It starts at the floor the ledger file kept, so the same holds across a restart.
 	reported time.Time
+	// floorUnknown is set when that floor could not be read, and then no watermark is reported.
+	floorUnknown bool
 }
 
 // NewRecorder starts the writer over an in-memory queue; buffer is how many records may wait for it.
 func NewRecorder(store *Store, buffer int, onWritten func(Record), onError func(error)) *Recorder {
 	r := newRecorder(store.Append, buffer, onWritten, onError)
+	r.startAtFloor(store)
 	r.start()
 	return r
 }
@@ -159,6 +163,7 @@ func NewRecorder(store *Store, buffer int, onWritten func(Record), onError func(
 // A damaged segment tail found at open is counted lost here, so the count is in the process that found it.
 func NewSpooledRecorder(store *Store, sp *Spool, onWritten func(Record), onError func(error)) *Recorder {
 	r := newSpooledRecorder(store.Append, sp, onWritten, onError)
+	r.startAtFloor(store)
 	r.start()
 	return r
 }
@@ -181,6 +186,21 @@ func newSpooledRecorder(appendFn func([]Record) ([]bool, error), sp *Spool, onWr
 		r.settle(n, n, nil, nil)
 	}, onError)
 	return r
+}
+
+// startAtFloor sets the stamp floor to the highest watermark the ledger file has advertised, before any record is taken.
+// A previous process may have advertised a time this process's clock has not reached, and a reader keeps that mark.
+// A floor that cannot be read leaves the recorder unable to vouch for a watermark at all, rather than guessing one.
+func (r *Recorder) startAtFloor(store *Store) {
+	floor, err := store.WatermarkFloor(context.Background())
+	if err != nil {
+		r.floorUnknown = true
+		if r.onError != nil {
+			r.onError(err)
+		}
+		return
+	}
+	r.reported = floor
 }
 
 func (r *Recorder) start() {
@@ -495,7 +515,7 @@ func (r *Recorder) untrack(rec Record) {
 func (r *Recorder) Watermark() (time.Time, bool) {
 	r.acct.Lock()
 	defer r.acct.Unlock()
-	if r.closed || r.abandoned || r.unknownAge > 0 {
+	if r.closed || r.abandoned || r.unknownAge > 0 || r.floorUnknown {
 		return time.Time{}, false
 	}
 	w := r.clock().Round(0)

@@ -427,6 +427,7 @@ credentials required.
 | Rows with no engine count keep the invoice OPEN | `needsEngineCount` always false | red: the uncounted-rows test |
 | A missing accuracy is never read as exact | an empty accuracy read as `engine_final` | red: the uncounted-rows test |
 | Every line keeps its accuracy | the line insert writes `engine_final` for every line | red: the line-accuracy test and the uncounted-rows test |
+| A restart with the clock behind never stamps below an advertised watermark | the recorder starts without the kept floor; the export stops keeping it | red, each: the restart-with-backward-clock test |
 | The control API streams each row's accuracy | accuracy dropped from `toProto`; dropped from the reader's mapping | red, each: the streamed-accuracy test |
 
 Each break was applied to the committed code, the whole suite run, and the file restored with `git checkout`.
@@ -440,8 +441,12 @@ Each break was applied to the committed code, the whole suite run, and the file 
   `gpuaas_gateway_usage_records_lost_total`.
   A request still being served is not covered and need not be: its record is stamped when it ends, after the watermark.
   It assumes one gateway clock: every `ended_at` and the watermark come from it, and a stamp is never placed below a
-  watermark already reported, so a clock stepped back within a process does not break it; a clock stepped back across
-  a restart is absorbed by the control API keeping the larger mark.
+  watermark already advertised.
+  The highest advertised watermark is kept in the ledger file before the page carrying it is sent, and a restarted
+  recorder starts from it, so a clock stepped back across a restart does not place a record below a mark the control
+  API holds; the cost is one small write to the ledger file per page that carries a watermark.
+- A replaced ledger file (a new volume) starts with no floor, while the control API keeps the larger mark for that
+  source; a gateway whose new file comes up with its clock behind the old mark can still stamp a record below it.
 - A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process
   restarts, and records a previous process left hold back any watermark until they are written, so a damaged or
   backlogged spool keeps every invoice after it OPEN.

@@ -78,6 +78,38 @@ func (s *Store) ensureIdentity() error {
 	return nil
 }
 
+// watermarkFloorSchema keeps the highest watermark the export has advertised from this file.
+// It is additive and outside the versioned schema, as the identity table is, so an older binary ignores it.
+// It lives in the ledger file because a reader's cursor and mark belong to that file: a replaced file starts both again.
+const watermarkFloorSchema = `CREATE TABLE IF NOT EXISTS watermark_floor (
+	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+	unix_nanos INTEGER NOT NULL
+) STRICT`
+
+// WatermarkFloor is the highest watermark ever advertised from this file, or the zero time when none was.
+// A recorder starts from it, so a process whose clock is behind its predecessor's never stamps a record below a
+// watermark a reader already holds.
+func (s *Store) WatermarkFloor(ctx context.Context) (time.Time, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT unix_nanos FROM watermark_floor WHERE id = 1`).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read usage ledger %s watermark floor: %w", s.path, err)
+	}
+	return time.Unix(0, n).UTC(), nil
+}
+
+// raiseWatermarkFloor records w as advertised, keeping the larger of it and what is already there.
+func (s *Store) raiseWatermarkFloor(ctx context.Context, w time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO watermark_floor (id, unix_nanos) VALUES (1, ?)
+		ON CONFLICT (id) DO UPDATE SET unix_nanos = max(unix_nanos, excluded.unix_nanos)`, w.UnixNano()); err != nil {
+		return fmt.Errorf("record usage ledger %s watermark floor: %w", s.path, err)
+	}
+	return nil
+}
+
 // ID is the ledger file's identity.
 func (s *Store) ID() string { return s.id }
 
@@ -193,6 +225,14 @@ func ExportHandler(s *Store, watermark func() (time.Time, bool)) http.Handler {
 		defer cancel()
 		// Read before the snapshot, so every record settled by then is in it.
 		wm, wok := watermark()
+		if wok {
+			// Kept before it is sent, so a restarted process starts at or above every watermark a reader holds.
+			// A watermark that cannot be kept is not sent: the request fails, and the reader's mark stays put.
+			if err := s.raiseWatermarkFloor(ctx, wm); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		page, err := s.After(ctx, after, limit)
 		if wok {
 			v := wm.UTC().Format(time.RFC3339Nano)

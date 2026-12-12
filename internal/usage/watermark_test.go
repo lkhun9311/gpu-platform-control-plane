@@ -135,3 +135,67 @@ func TestExportPageCarriesTheWatermark(t *testing.T) {
 		}
 	}
 }
+
+// exportedWatermark serves one export page with wm and returns the watermark it advertised.
+func exportedWatermark(t *testing.T, s *Store, wm func() (time.Time, bool)) time.Time {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	ExportHandler(s, wm).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body)
+	}
+	var page ExportPage
+	if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Watermark == nil {
+		t.Fatal("the page advertised no watermark")
+	}
+	w, err := time.Parse(time.RFC3339Nano, *page.Watermark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// A gateway restarted with its clock behind a watermark it already advertised must not stamp a record below it.
+// The control API keeps the larger mark, so such a record would end before a time a reader was told is complete, and
+// an invoice finalized on that mark would miss it.
+// Mutation that turns this red: start the recorder without the floor the ledger file kept, or stop keeping it there.
+func TestARestartWithTheClockBehindNeverStampsBelowAnAdvertisedWatermark(t *testing.T) {
+	s := openTemp(t)
+	ahead := t0.Add(time.Hour)
+	r1 := NewRecorder(s, 8, nil, nil)
+	// The writer never reads the clock, so replacing it before the first Submit races with nothing.
+	r1.now = func() time.Time { return ahead }
+	advertised := exportedWatermark(t, s, r1.Watermark)
+	if !advertised.Equal(ahead) {
+		t.Fatalf("the first process advertised %v, want %v", advertised, ahead)
+	}
+	r1.Close()
+
+	r2 := NewRecorder(s, 8, nil, nil)
+	r2.now = func() time.Time { return t0 }
+	after := rec("after-restart", "t", OutcomeCompleted, 1, 1, time.Time{})
+	// rec derives StartedAt from the end it is given, so a record left for the recorder to stamp needs its own.
+	after.StartedAt = t0.Add(-time.Minute)
+	if !r2.Submit(after) {
+		t.Fatal("the restarted recorder refused the record")
+	}
+	r2.Close()
+
+	page, err := s.After(t.Context(), 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Records) != 1 {
+		t.Fatalf("the ledger holds %d records, want 1", len(page.Records))
+	}
+	ended, err := time.Parse(time.RFC3339Nano, page.Records[0].EndedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Before(advertised) {
+		t.Fatalf("a record stamped after the restart ended at %v, below the watermark %v already advertised", ended, advertised)
+	}
+}
