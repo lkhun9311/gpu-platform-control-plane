@@ -85,6 +85,15 @@ A gated record whose outcome is the breach (a tenant reaching the metadata servi
 
 ## Run
 
+Unattended, as one paid session (two t3.large workers and one g5.xlarge Spot card, everything torn down at the end):
+
+```
+AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes STUDY=e2e TENANT_BOUNDARY=yes BOUNDARY_SUITES=contract BOUNDARY_GPU=yes \
+  TTL_MINUTES=300 hack/eks-gitops-session.sh
+```
+
+The contract alone, on a cluster someone else built:
+
 ```
 TB_SUITE=contract TB_REAL=vllm TB_PLATFORM=eks TB_CONTEXT=<ctx> TB_CONFIRM_CONTEXT=<ctx> TB_ADDON_JSON=<describe-addon> \
   TB_CLUSTER_JSON=<describe-cluster> TB_IMAGE_PREFIX=<registry>/gpu-platform-e2e TB_STORAGE_CLASS=<class> \
@@ -92,6 +101,6 @@ TB_SUITE=contract TB_REAL=vllm TB_PLATFORM=eks TB_CONTEXT=<ctx> TB_CONFIRM_CONTE
 python3 hack/tenant-boundary/contract_check.py <EXDIR>/boundary/contract
 ```
 
-The cluster must already be in strict mode with `kube-system` enrolled, as `hack/eks-gitops-session.sh`'s `boundary_strict` leaves it, and hold two t3.large workers and one `g5` node; the session's `BOUNDARY_SUITES=contract` passes the same variables but its STUDY=e2e cluster has no GPU node, so it does not yet satisfy `TB_REAL=vllm`.
+The cluster must already be in strict mode with `kube-system` enrolled, as `hack/eks-gitops-session.sh`'s `boundary_strict` leaves it, and hold two t3.large workers and one `g5` node; the session's `BOUNDARY_SUITES=contract BOUNDARY_GPU=yes` passes the same variables, after buying one g5.xlarge in `gpu_single` through the price gate and GPU deadline SERVE uses and putting the device plugin in `kube-system`.
 
 On kind: `TB_SUITE=contract TB_REAL=stub KUSTOMIZE=<path> hack/tenant-boundary/attacks.sh <empty dir>`.

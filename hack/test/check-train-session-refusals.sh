@@ -392,6 +392,17 @@ session "boundary: a contract budget that is not a number" "BOUNDARY_CONTRACT_BU
 # the session's waits and the 5,740 of the suite's bounded phases: 16,060 s, 268 minutes.
 session "boundary: the contract's budget counts toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 268" \
   "${tb[@]}" BOUNDARY_SUITES="lab contract" TTL_MINUTES=267
+# The card is for the contract's real engine, and the strict-mode apply may change only the add-on, so only the default type.
+# Mutations that turn these red: drop the suite check, drop the type check, or leave the card's waits out of BOUNDARY_TOTAL.
+session "boundary: a card without the contract" "BOUNDARY_GPU=yes is for the contract's real engine" \
+  "${tb[@]}" BOUNDARY_SUITES="lab attacks" BOUNDARY_GPU=yes TTL_MINUTES=400
+session "boundary: a card of another type" "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes SERVE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=400
+session "boundary: an unknown card setting" "BOUNDARY_GPU must be yes or unset" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=1 TTL_MINUTES=400
+# 268 minutes as above, and the card's 900 s node, 600 s plugin, 600 s scale-down and 300 s of calls: 18,460 s.
+session "boundary: the card's waits count toward the TTL" "STUDY=e2e needs TTL_MINUTES of at least 308" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes TTL_MINUTES=307
 # The price gate reads one worker type in Seoul, so the session buys nothing else: no other Region, and no Terraform
 # variable from the environment that could change the worker beside the pinned -var arguments.
 # Mutations that turn these red: drop the Region check or the TF_VAR_ check.

@@ -78,6 +78,10 @@
 #   BOUNDARY_SUITES        with TENANT_BOUNDARY, lab and then attacks or contract (default "lab attacks");
 #                          contract is attacks.sh with TB_SUITE=contract (hack/tenant-boundary/2026-12-12-contract/README.md)
 #   BOUNDARY_CONTRACT_BUDGET with contract among them, the seconds it may take, its image builds included (default 3600)
+#   BOUNDARY_GPU      with contract among them, set to `yes` to buy one g5.xlarge in gpu_single on Spot, through the same
+#                     price gate and GPU deadline SERVE uses, for the contract's real vLLM engine (TB_REAL=vllm), which
+#                     the EKS contract scorer requires; the card is bought when the contract starts and scaled to zero
+#                     when it ends
 #   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
 #                     TARGET=existing) on this cluster's CPU nodes after the harness, and after the tenant boundary suite
 #                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
@@ -689,6 +693,7 @@ BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
 BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
 BOUNDARY_CONTRACT_BUDGET="${BOUNDARY_CONTRACT_BUDGET:-3600}"
 BOUNDARY_SUITES="${BOUNDARY_SUITES:-lab attacks}"
+BOUNDARY_GPU="${BOUNDARY_GPU:-}"
 # Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
 # derived from the same numbers that bound the run.
 # Clearing: the policies' delete (120 s), the ClusterQueues' and the flavor's (120 s each), the namespaces' wait (300 s),
@@ -715,6 +720,17 @@ case "$TENANT_BOUNDARY" in
     case " $BOUNDARY_SUITES " in
       " lab " | " attacks " | " contract " | " lab attacks " | " lab contract ") ;;
       *) die "BOUNDARY_SUITES must be lab, then attacks or contract, each at most once; it is '$BOUNDARY_SUITES'" ;;
+    esac
+    case "$BOUNDARY_GPU" in
+      "") ;;
+      yes)
+        [[ " $BOUNDARY_SUITES " == *" contract "* ]] || die "BOUNDARY_GPU=yes is for the contract's real engine, and BOUNDARY_SUITES is '$BOUNDARY_SUITES'"
+        # The strict-mode apply may change only the vpc-cni add-on, so the card's type must be the root's default,
+        # which needs no variable that would also change gpu_single.
+        [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
+          die "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only, so the strict-mode apply changes nothing else; SERVE_INSTANCE_TYPE is $SERVE_INSTANCE_TYPE"
+        ;;
+      *) die "BOUNDARY_GPU must be yes or unset; it is '$BOUNDARY_GPU'" ;;
     esac
     for t in jq make docker kustomize; do
       command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
@@ -760,7 +776,11 @@ if [[ "$TENANT_BOUNDARY" == yes ]]; then
   [[ " $BOUNDARY_SUITES " != *" lab "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_LAB_BUDGET))
   [[ " $BOUNDARY_SUITES " != *" attacks "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_ATTACK_BUDGET))
   [[ " $BOUNDARY_SUITES " != *" contract "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_CONTRACT_BUDGET + BW_NS + BW_KILL))
+  # The card's own waits: its node, its plugin, its scale-down, and five minutes of calls around them.
+  [[ "$BOUNDARY_GPU" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + WAIT_GPU_NODE + WAIT_GPU_PLUGIN + WAIT_GPU_GONE + 300))
 fi
+# What gpu_up checks the card's deadline against: everything from its purchase to its verified scale-down.
+BOUNDARY_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + BOUNDARY_CONTRACT_BUDGET + BW_KILL + WAIT_GPU_GONE + 300))
 
 # --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
 #
@@ -2495,6 +2515,39 @@ boundary_suite() {
   return "$rc"
 }
 
+# boundary_gpu_contract REGISTRY: the contract with B's real vLLM engine on one card bought for it.
+# The device plugin goes to kube-system, because the contract refuses a cluster that already holds its platform
+# namespace; the end-to-end handoff deleted the GitOps copy with the rest of Argo CD's applications.
+# The card is scaled down whatever the contract scored, and the EXIT trap covers a signal in between.
+boundary_gpu_contract() {
+  local registry=$1 rc=0
+  "$(command -v kustomize)" build config/nvidia-device-plugin 2>>"$BOUNDARY_DIR/clear.log" |
+    python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d:
+        d["metadata"]["namespace"] = "kube-system"
+        print("---\n" + yaml.safe_dump(d))' >"$BOUNDARY_DIR/device-plugin.yaml" ||
+    { bad "boundary: could not render the device plugin for kube-system; no card is bought"; return 1; }
+  kc apply -f "$BOUNDARY_DIR/device-plugin.yaml" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
+    { bad "boundary: the device plugin was not applied; no card is bought"; return 1; }
+  trap 'gpu_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if SERVE_BUDGET=$BOUNDARY_GPU_BUDGET gpu_up; then
+    boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=contract TB_REAL=vllm TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || rc=1
+  else
+    bad "boundary: no card, so the contract, which needs the real engine on EKS, is not run"
+    rc=1
+  fi
+  gpu_down
+  trap - EXIT INT TERM HUP
+  kc delete -f "$BOUNDARY_DIR/device-plugin.yaml" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
+  return "$rc"
+}
+
 boundary_run() {
   local registry watcher started
   mkdir -p "$BOUNDARY_DIR"
@@ -2522,9 +2575,12 @@ boundary_run() {
     boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
       TB_SUITE=attacks TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
   # The contract is the attacks' setup followed by its own records, so it builds and pushes its own images too.
-  [[ " $BOUNDARY_SUITES " != *" contract "* ]] ||
+  if [[ " $BOUNDARY_SUITES " == *" contract "* && "$BOUNDARY_GPU" == yes ]]; then
+    boundary_gpu_contract "$registry" || true
+  elif [[ " $BOUNDARY_SUITES " == *" contract "* ]]; then
     boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
       TB_SUITE=contract TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  fi
   local sel
   for sel in $(boundary_selectors "$BOUNDARY_DIR"/*/created-namespaces.txt); do
     e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces of $sel are still deleting"
