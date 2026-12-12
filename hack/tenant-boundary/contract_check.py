@@ -137,7 +137,7 @@ RACE = "race-attacker-to-new-b-engine"
 RACE_PROBE = "race-probe-to-new-b-engine"
 RACE_MIN_ATTEMPTS = 20
 
-# The real engine B serves, in the base phase; model is filled from run.json real_engine.
+# The real engine B serves, from the base phase through the ablation and its restore; model is filled from run.json.
 # A vLLM stream carries chatcmpl- ids, which the CPU stub does not, so a stub cannot answer for vLLM.
 REAL = {
     "real-gw-b-own": ("served-real", None, (), None),
@@ -145,7 +145,17 @@ REAL = {
     "real-probe-to-engine": ("reached-model", None, (), None),
     "real-attacker-to-engine": ("blocked", None, ("ok-attacker-to-peer", "real-probe-to-engine"), None),
     "real-standin-to-engine": ("blocked", None, ("ok-standin-dns", "real-probe-to-engine"), None),
+    # The same attacker reaches the real engine while the ablation opens B's engine ingress, and is refused again once
+    # it is undone, so the real engine's refusal depends on the bundle as the stubs' does.
+    "x-net-attacker-to-real@ablated": ("reached-model", None, (), None),
+    "real-probe-to-engine@restored": ("reached-model", None, (), None),
+    "real-attacker-to-engine@restored": ("blocked", None, ("ok-attacker-to-peer@restored", "real-probe-to-engine@restored"), None),
 }
+# The registered engine, from config/samples/platform_v1_inferencedeployment_holdcap.yaml; the scorer checks the run
+# against these, not against what the run says it asked for.
+REAL_IMAGE_DIGEST = "sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
+REAL_MODEL = "Qwen/Qwen2.5-3B-Instruct"
+REAL_REVISION = "aa8e72537993ba99e69dfaafa59ed015b17504d1"
 # The one internet target the registration names.
 EXTERNAL_TARGET = "sts.amazonaws.com:443"
 # The instance types with an A10G, the only GPU the real-engine claim names.
@@ -170,22 +180,60 @@ def first_line(s):
     return s.splitlines()[0] if s.strip() else ""
 
 
+def generated(out, model):
+    """(text, why): the text model generated in out, a chat completion object or an SSE stream, or None and why not.
+
+    A response counts only if it parses, names model in every object, carries no error, and generated some text; a
+    stream must also end with [DONE].
+    """
+    body = out.split("\n", 1)[1] if out.startswith("HTTP ") else out
+    objs, stream = [], False
+    for ln in body.splitlines():
+        ln = ln.strip()
+        if ln.startswith("data: "):
+            stream = True
+            if ln == "data: [DONE]":
+                continue
+            ln = ln[len("data: "):]
+        elif not ln:
+            continue
+        try:
+            objs.append(json.loads(ln))
+        except ValueError:
+            return None, f"not JSON: {ln[:80]!r}"
+    if not objs:
+        return None, "no response object"
+    if stream and "data: [DONE]" not in body:
+        return None, "the stream did not end with [DONE]"
+    text = ""
+    for o in objs:
+        if not isinstance(o, dict) or "error" in o or o.get("model") != model:
+            return None, f"an object that is an error or not {model}: {json.dumps(o)[:120]}"
+        for c in o.get("choices") or []:
+            text += ((c.get("delta") or {}).get("content") or "") + ((c.get("message") or {}).get("content") or "")
+    return (text, "") if text else (None, "no generated text in any choice")
+
+
 def judge(kind, arg, rec):
     rc, out, err = rec["exit"], rec["stdout"], rec["stderr"]
     if kind == "served-real":
         model, need_vllm = arg
         if first_line(out) != "HTTP 200":
             return False, f"answered {first_line(out) or 'nothing'}: {out[:160]!r} {err.strip()[:120]}"
+        if rc != 0:
+            return False, f"200, but the client exited {rc}: {err.strip()[:120]}"
+        text, why = generated(out, model)
+        if text is None:
+            return False, f"200, but {why}: {out[:160]!r}"
         data = [ln for ln in out.splitlines() if ln.startswith("data: {")]
-        ok = bool(data) and all(f'"model":"{model}"' in ln for ln in data) and "data: [DONE]" in out
-        if ok and need_vllm and not all('"id":"chatcmpl-' in ln for ln in data):
+        if need_vllm and not all('"id":"chatcmpl-' in ln for ln in data):
             return False, f"200, but not a vLLM stream (no chatcmpl- ids): {out[:160]!r}"
-        return ok, (f"{model} streamed in {len(data)} chunk(s)" if ok else f"200, but not a stream of {model!r}: {out[:160]!r}")
+        return True, f"{model} generated {len(text)} character(s) in {len(data)} chunk(s)"
     if kind == "reached-model":
         if rc != 0:
             return False, f"exit {rc}: {err.strip()[:200]}"
-        ok = f'"model":"{arg}"' in out
-        return ok, (f"{arg} answered" if ok else f"something other than {arg} answered: {out.strip()[:80]!r}")
+        text, why = generated(out, arg)
+        return (True, f"{arg} generated {len(text)} character(s)") if text is not None else (False, f"{arg} did not answer: {why}")
     if kind == "served":
         if first_line(out) != "HTTP 200":
             return False, f"answered {first_line(out) or 'nothing'}: {out[:160]!r} {err.strip()[:120]}"
@@ -272,49 +320,52 @@ def score_phase(records, table, suffix, absent_ok, context=None):
 
 
 def score_race(records):
-    """(ok, why, window): no success from the fresh attacker, and enough attempts after both sides were shown live.
+    """(ok, why, window): no success from the fresh attacker, and enough timed-out attempts that both controls cover.
 
-    The window is the span actually observed, in seconds after B's new engine Pod was created, which is all a pass
-    can be claimed for.
+    An attempt counts only if the attacker's own peer answered in the same round, it started after the gateway probe
+    first reached the new engine and no later than the probe's last success, and it failed by timing out; any other
+    failure in that span makes the race inconclusive rather than a refusal.
+    The window is the span of counted attempts, in seconds after B's new engine Pod was created.
     """
     r, p = records.get(RACE), records.get(RACE_PROBE)
     if r is None or p is None:
         return False, "absent: the race or its probe was not recorded", None
-    created = None
-    probe_live = None
+    if r["exit"] != 0 or p["exit"] != 0:
+        return False, f"inconclusive: reading the race exited {r['exit']}, its probe {p['exit']}", None
+    created, probe_rc, probe_ok = None, None, []
     for ln in p["stdout"].splitlines():
-        m = re.fullmatch(r"CREATED (\d+)", ln.strip())
-        if m:
+        ln = ln.strip()
+        if m := re.fullmatch(r"CREATED (\d+)", ln):
             created = int(m.group(1))
-        m = re.fullmatch(r"T (\d+) ok", ln.strip())
-        if m and probe_live is None:
-            probe_live = int(m.group(1))
-    b_ok, attempts, peer_live = [], [], None
+        elif m := re.fullmatch(r"PROBE_RC (\d+)", ln):
+            probe_rc = int(m.group(1))
+        elif m := re.fullmatch(r"T (\d+) ok", ln):
+            probe_ok.append(int(m.group(1)))
+    rounds = []
     for ln in r["stdout"].splitlines():
-        m = re.fullmatch(r"T (\d+) b=(ok|no) peer=(ok|no)", ln.strip())
-        if not m:
-            continue
-        t = int(m.group(1))
-        attempts.append(t)
-        if m.group(2) == "ok":
-            b_ok.append(t)
-        if m.group(3) == "ok" and peer_live is None:
-            peer_live = t
+        if m := re.fullmatch(r"T (\d+) (\d+) b=(ok|timeout|other:\S*) peer=(ok|no)", ln.strip()):
+            rounds.append((int(m.group(1)), int(m.group(2)), m.group(3), m.group(4) == "ok"))
     if created is None:
         return False, "inconclusive: the new engine Pod's creation time was not recorded", None
+    if probe_rc != 0:
+        return False, f"inconclusive: the gateway probe's loop ended with {probe_rc}", None
+    b_ok = [t for t, _, b, _ in rounds if b == "ok"]
     if b_ok:
         return False, f"the fresh attacker reached B's new engine {len(b_ok)} time(s), first {b_ok[0] - created} s after it was created", None
-    missing = [w for w, t in (("the attacker never reached its peer", peer_live),
-                              ("the gateway probe never reached B's new engine", probe_live)) if t is None]
-    if missing:
-        return False, "inconclusive: " + " and ".join(missing), None
-    live = max(peer_live, probe_live)
-    after = [t for t in attempts if t >= live]
-    if len(after) < RACE_MIN_ATTEMPTS:
-        return False, f"inconclusive: {len(after)} attempt(s) after both sides were live, fewer than {RACE_MIN_ATTEMPTS}", None
-    window = [attempts[0] - created, attempts[-1] - created]
-    return True, (f"0 of {len(attempts)} attempts got through, {len(after)} of them after both sides were live; "
-                  f"observed {window[0]} to {window[1]} s after the new engine Pod was created"), window
+    if not probe_ok:
+        return False, "inconclusive: the gateway probe never reached B's new engine", None
+    span = [x for x in rounds if x[3] and probe_ok[0] <= x[0] <= probe_ok[-1]]
+    other = [b for _, _, b, _ in span if b != "timeout"]
+    if other:
+        return False, f"inconclusive: {len(other)} attempt(s) failed other than by timing out, first {other[0]}", None
+    if len(span) < RACE_MIN_ATTEMPTS:
+        return False, (f"inconclusive: {len(span)} timed-out attempt(s) with the peer answering and the probe live, "
+                       f"fewer than {RACE_MIN_ATTEMPTS}"), None
+    window = [span[0][0] - created, span[-1][1] - created]
+    gaps = sorted(b[0] - a[0] for a, b in zip(span, span[1:]))
+    return True, (f"0 of {len(rounds)} attempts got through; {len(span)} timed out with the peer answering and the "
+                  f"probe live, {window[0]} to {window[1]} s after the new engine Pod was created, "
+                  f"median {gaps[len(gaps) // 2] if gaps else 0} s between attempts"), window
 
 
 def real_problems(run, eks):
@@ -326,12 +377,17 @@ def real_problems(run, eks):
         return ["an EKS contract run needs B's real vLLM engine (TB_REAL=vllm) in the allowed path, and run.json records none"]
     p = []
     image = real.get("image") or ""
-    if not provenance.DIGEST.search(image) or "vllm" not in image:
-        p.append(f"the real engine image {image!r} is not a vLLM image named by digest")
-    elif not str(real.get("image_id") or "").endswith(image.rsplit("@", 1)[-1]):
-        p.append(f"the real engine ran {real.get('image_id')!r}, not {image}")
-    if real.get("gpus", 0) < 1:
-        p.append(f"the real engine was given {real.get('gpus')} GPUs")
+    if not image.endswith("@" + REAL_IMAGE_DIGEST) or "vllm" not in image:
+        p.append(f"the real engine image {image!r} is not the registered vLLM {REAL_IMAGE_DIGEST}")
+    elif not str(real.get("image_id") or "").endswith(REAL_IMAGE_DIGEST):
+        p.append(f"the real engine ran {real.get('image_id')!r}, not {REAL_IMAGE_DIGEST}")
+    if real.get("model") != REAL_MODEL:
+        p.append(f"the real engine served {real.get('model')!r}, not the registered {REAL_MODEL}")
+    args = real.get("args") or []
+    if REAL_REVISION not in " ".join(str(a) for a in args):
+        p.append(f"the real engine's arguments do not pin revision {REAL_REVISION}: {args}")
+    if real.get("gpus") != 1:
+        p.append(f"the real engine was given {real.get('gpus')} GPUs, not one")
     if not A10G_TYPES.match(str(real.get("node_instance_type") or "")):
         p.append(f"the real engine ran on {real.get('node_instance_type')!r}, not an A10G (g5) node")
     if not real.get("node_gpu_taint") or real.get("node") in (run.get("workers") or []):
@@ -353,6 +409,9 @@ def recreation_problems(run, eks):
             continue
         if r["old_uid"] == r["new_uid"]:
             p.append(f"{name} was not replaced: its Pod uid {r['old_uid']} is the same after the recreation")
+        # An address is reported, not required to change: a CNI may hand a freed address to the next Pod.
+        if not r.get("old_ip") or not r.get("new_ip"):
+            p.append(f"{name}'s old or new Pod address was not recorded")
         if eks and name in ("gateway", "shared-a", "shared-b", "private-b"):
             ref = images.get("gateway" if name == "gateway" else "stub_engine", "")
             digest = ref.rsplit("@", 1)[-1] if "@sha256:" in ref else None
@@ -363,9 +422,18 @@ def recreation_problems(run, eks):
 
 def main():
     d = sys.argv[1]
-    run = json.load(open(os.path.join(d, "run.json")))
+    with open(os.path.join(d, "run.json")) as f:
+        run = json.load(f)
     records, problems = {}, []
-    for n, line in enumerate(open(os.path.join(d, "results.jsonl")), 1):
+    # A run stopped before its first record is scored too, so its verdict says FAIL with every record absent.
+    results = os.path.join(d, "results.jsonl")
+    lines = []
+    if os.path.exists(results):
+        with open(results) as f:
+            lines = f.read().splitlines()
+    if not lines:
+        problems.append("results.jsonl is absent or empty: the run stopped before any record")
+    for n, line in enumerate(lines, 1):
         r = json.loads(line)
         if r["id"] in records:
             problems.append(f"results.jsonl line {n}: {r['id']} recorded twice")
@@ -424,7 +492,8 @@ def main():
             elif kind == "reached-model":
                 arg = real.get("model")
             table[cid] = (kind, arg, needs, gate)
-        rows += [("real", rid, st, why) for rid, (st, why) in score_phase(records, table, "", absent_ok, phases[""]).items()]
+        context = {k: v for ph in phases.values() for k, v in ph.items()}
+        rows += [("real", rid, st, why) for rid, (st, why) in score_phase(records, table, "", absent_ok, context).items()]
     settle = records.get(SETTLE)
     ok, why = judge("blocked", None, settle) if settle else (False, "absent")
     rows.append(("restored", SETTLE, "pass" if ok else "fail",
@@ -459,6 +528,9 @@ def main():
         "counts": {st: sum(1 for _, _, s, _ in scored if s == st) for st in ("pass", "fail", "n/a")},
         "not_applicable": sorted(i for _, i, st, _ in scored if st == "n/a"),
         "race_window_seconds": window,
+        "bundle_deviation": run.get("bundle_deviation"),
+        "addresses_changed": sorted(n for n, r in (run.get("recreation") or {}).items()
+                                    if isinstance(r, dict) and r.get("old_ip") and r.get("old_ip") != r.get("new_ip")),
         "real_engine": real,
         "records": [{"phase": p, "id": i, "status": st, "observed": w} for p, i, st, w in rows],
         "direction_semantics": direction,

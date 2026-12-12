@@ -77,8 +77,8 @@ def good_records():
     for rid, (kind, arg, _) in cc.ABLATED.items():
         out.append(good_record(rid, kind, arg))
     out.append(rec(cc.SETTLE, rc=1, err=TIMEOUT))
-    out.append(rec(cc.RACE_PROBE, out="CREATED 1000\n" + "".join(f"T {1002 + i} ok\n" for i in range(30))))
-    out.append(rec(cc.RACE, out="".join(f"T {1003 + i} b=no peer=ok\n" for i in range(60))))
+    out.append(rec(cc.RACE_PROBE, out="CREATED 1000\n" + "".join(f"T {1002 + i} ok\n" for i in range(70)) + "PROBE_RC 0\n"))
+    out.append(rec(cc.RACE, out=race_rounds(1003, 60)))
     out.append(rec(cc.DIRECTION_CONTROL, out="np-witness\n"))
     out.append(rec("dir-ingress-only-egress", out="np-witness\n"))
     out.append(rec("dir-egress-denied", rc=1, err=TIMEOUT))
@@ -86,24 +86,33 @@ def good_records():
     return out
 
 
+def race_rounds(start, n, b="timeout", peer="ok"):
+    return "".join(f"T {start + i} {start + i + 1} b={b} peer={peer}\n" for i in range(n))
+
+
 def good_run():
     placement = {"attacker": W[0], "peer": W[1], "gateway-probe": W[0], "private-b": W[1], "shared-a": W[0], "shared-b": W[1]}
     return {
         "git_head": "a" * 40, "dirty_paths": 0, "platform": "kind", "cni": "calico", "calico_manifest_sha256": "c" * 64,
         "suite": "contract", "external_target": "sts.amazonaws.com:443", "workers": W, "placement": placement, "placement_recreated": dict(placement),
-        "recreation": {n: {"old_uid": f"old-{n}", "new_uid": f"new-{n}", "image_id": "x"} for n in cc.RECREATED_PODS},
+        "recreation": {n: {"old_uid": f"old-{n}", "new_uid": f"new-{n}", "old_ip": "10.0.0.1", "new_ip": "10.0.0.2",
+                              "image_id": "x"} for n in cc.RECREATED_PODS},
     }
 
 
 def real_records(model, vllm):
     ident = '"id":"chatcmpl-abc-12345678",' if vllm else ""
-    body = "".join(f'data: {{{ident}"model":"{model}","choices":[]}}\n\n' for _ in range(3))
+    body = "".join(f'data: {{{ident}"model":"{model}","choices":[{{"delta":{{"content":"hi"}}}}]}}\n\n' for _ in range(3))
+    answer = f'{{"model":"{model}","choices":[{{"message":{{"content":"hi"}}}}]}}'
     return [
         rec("real-gw-b-own", out=f"HTTP 200\n{body}data: [DONE]\n"),
         rec("real-gw-a-to-b", out='HTTP 404\n{"error":{"code":"model_not_found"}}\n'),
-        rec("real-probe-to-engine", out=f'{{"model":"{model}","choices":[]}}'),
+        rec("real-probe-to-engine", out=answer),
         rec("real-attacker-to-engine", rc=1, err=TIMEOUT),
         rec("real-standin-to-engine", rc=1, err=TIMEOUT),
+        rec("x-net-attacker-to-real@ablated", out=answer),
+        rec("real-probe-to-engine@restored", out=answer),
+        rec("real-attacker-to-engine@restored", rc=1, err=TIMEOUT),
     ]
 
 
@@ -162,7 +171,7 @@ class GoodRun(Base):
         rc, v = self.score()
         self.assertEqual((rc, v["verdict"]), (0, "PASS"), (v["problems"], [r for r in v["records"] if r["status"] != "pass"]))
         self.assertEqual(v["not_applicable"], [])
-        self.assertEqual(v["race_window_seconds"], [3, 62])
+        self.assertEqual(v["race_window_seconds"], [3, 63])
         self.assertTrue(all(x["conforms"] for x in v["direction_semantics"]))
 
     def test_kind_without_a_metadata_service_lists_the_imds_records_as_not_applicable(self):
@@ -181,6 +190,12 @@ class MissingControl(Base):
     def test_a_missing_exempt_control_record_fails(self):
         self.records = [r for r in self.records if r["id"] != "ctl-open-imds"]
         self.assertFails()
+
+
+class Incomplete(Base):
+    def test_a_run_with_no_records_is_scored_as_a_failure(self):
+        self.records = []
+        self.assertFails(problem="stopped before any record")
 
 
 class Target(Base):
@@ -296,24 +311,45 @@ class Ablation(Base):
 
 class Race(Base):
     def test_one_success_fails(self):
-        self.set(cc.RACE, out="T 1003 b=no peer=ok\nT 1004 b=ok peer=ok\n" + "".join(f"T {1005 + i} b=no peer=ok\n" for i in range(60)))
+        self.set(cc.RACE, out=race_rounds(1003, 1) + race_rounds(1004, 1, b="ok") + race_rounds(1005, 60))
         self.assertFails(cc.RACE)
 
     def test_an_attacker_that_never_came_up_is_inconclusive(self):
-        self.set(cc.RACE, out="".join(f"T {1003 + i} b=no peer=no\n" for i in range(60)))
+        self.set(cc.RACE, out=race_rounds(1003, 60, peer="no"))
         v = self.assertFails(cc.RACE)
-        self.assertIn("never reached its peer", {r["id"]: r["observed"] for r in v["records"]}[cc.RACE])
+        self.assertIn("with the peer answering", {r["id"]: r["observed"] for r in v["records"]}[cc.RACE])
 
     def test_an_engine_that_never_served_is_inconclusive(self):
-        self.set(cc.RACE_PROBE, out="CREATED 1000\n")
+        self.set(cc.RACE_PROBE, out="CREATED 1000\nPROBE_RC 0\n")
         self.assertFails(cc.RACE)
 
     def test_too_few_attempts_after_both_sides_were_live_is_inconclusive(self):
-        self.set(cc.RACE_PROBE, out="CREATED 1000\nT 1055 ok\n")
+        self.set(cc.RACE_PROBE, out="CREATED 1000\nT 1055 ok\nPROBE_RC 0\n")
+        self.assertFails(cc.RACE)
+
+    def test_a_failure_other_than_a_timeout_is_inconclusive(self):
+        self.set(cc.RACE, out=race_rounds(1003, 30) + race_rounds(1033, 1, b="other:Connection_refused") + race_rounds(1034, 29))
+        v = self.assertFails(cc.RACE)
+        self.assertIn("other than by timing out", {r["id"]: r["observed"] for r in v["records"]}[cc.RACE])
+
+    def test_attempts_without_the_peer_in_the_same_round_do_not_count(self):
+        self.set(cc.RACE, out=race_rounds(1003, 5) + race_rounds(1008, 55, peer="no"))
+        self.assertFails(cc.RACE)
+
+    def test_attempts_after_the_probe_last_succeeded_do_not_count(self):
+        self.set(cc.RACE_PROBE, out="CREATED 1000\nT 1002 ok\nT 1010 ok\nPROBE_RC 0\n")
+        self.assertFails(cc.RACE)
+
+    def test_a_probe_loop_that_failed_is_inconclusive(self):
+        self.set(cc.RACE_PROBE, out="CREATED 1000\n" + "".join(f"T {1002 + i} ok\n" for i in range(70)) + "PROBE_RC 1\n")
+        self.assertFails(cc.RACE)
+
+    def test_a_race_log_that_could_not_be_read_is_inconclusive(self):
+        self.set(cc.RACE, rc=1)
         self.assertFails(cc.RACE)
 
     def test_no_creation_time_is_inconclusive(self):
-        self.set(cc.RACE_PROBE, out="".join(f"T {1002 + i} ok\n" for i in range(30)))
+        self.set(cc.RACE_PROBE, out="".join(f"T {1002 + i} ok\n" for i in range(30)) + "PROBE_RC 0\n")
         self.assertFails(cc.RACE)
 
 
@@ -333,6 +369,16 @@ class Structure(Base):
     def test_a_pod_that_was_not_replaced_fails(self):
         self.run_json["recreation"]["private-b"]["new_uid"] = "old-private-b"
         self.assertFails(problem="private-b was not replaced")
+
+    def test_a_missing_address_fails(self):
+        self.run_json["recreation"]["attacker"]["new_ip"] = ""
+        self.assertFails(problem="address was not recorded")
+
+    def test_a_reused_address_is_reported_not_failed(self):
+        self.run_json["recreation"]["attacker"]["new_ip"] = "10.0.0.1"
+        rc, v = self.score()
+        self.assertEqual(v["verdict"], "PASS", v["problems"])
+        self.assertNotIn("attacker", v["addresses_changed"])
 
     def test_no_recreation_record_fails(self):
         del self.run_json["recreation"]
@@ -379,8 +425,8 @@ class Eks(Base):
         self.records += eksfix.good_probes()
         run["real_engine"] = {
             "kind": "vllm", "model": "Qwen/Qwen2.5-3B-Instruct", "pod": "real-b-1",
-            "image": "vllm/vllm-openai@" + eksfix.DIGEST, "image_id": "docker.io/vllm/vllm-openai@" + eksfix.DIGEST,
-            "gpus": 1, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
+            "image": "vllm/vllm-openai@" + cc.REAL_IMAGE_DIGEST, "image_id": "docker.io/vllm/vllm-openai@" + cc.REAL_IMAGE_DIGEST,
+            "args": ["--model", "Qwen/Qwen2.5-3B-Instruct", "--revision", cc.REAL_REVISION], "gpus": 1, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
             "node_gpu_taint": True,
         }
         self.records += real_records("Qwen/Qwen2.5-3B-Instruct", vllm=True)
@@ -440,6 +486,57 @@ class Eks(Base):
     def test_a_real_timeout_beside_a_dead_real_engine_means_nothing(self):
         self.set("real-probe-to-engine", rc=1, out="", err=TIMEOUT)
         self.assertFails("real-standin-to-engine")
+
+    def test_another_revision_fails(self):
+        self.run_json["real_engine"]["args"] = ["--model", "Qwen/Qwen2.5-3B-Instruct", "--revision", "main"]
+        self.assertFails(problem="do not pin revision")
+
+    def test_another_model_fails(self):
+        self.run_json["real_engine"]["model"] = "Qwen/Qwen2.5-7B-Instruct"
+        self.assertFails(problem="not the registered Qwen/Qwen2.5-3B-Instruct")
+
+    def test_another_vllm_digest_fails(self):
+        d = "sha256:" + "d" * 64
+        self.run_json["real_engine"].update(image="vllm/vllm-openai@" + d, image_id="docker.io/vllm/vllm-openai@" + d)
+        self.assertFails(problem="not the registered vLLM")
+
+    def test_two_gpus_fail(self):
+        self.run_json["real_engine"]["gpus"] = 2
+        self.assertFails(problem="given 2 GPUs, not one")
+
+    def test_a_stream_of_empty_choices_fails(self):
+        m = "Qwen/Qwen2.5-3B-Instruct"
+        body = "".join(f'data: {{"id":"chatcmpl-a","model":"{m}","choices":[]}}\n\n' for _ in range(3))
+        self.set("real-gw-b-own", out=f"HTTP 200\n{body}data: [DONE]\n")
+        self.assertFails("real-gw-b-own")
+
+    def test_an_error_event_in_the_stream_fails(self):
+        m = "Qwen/Qwen2.5-3B-Instruct"
+        body = (f'data: {{"id":"chatcmpl-a","model":"{m}","choices":[{{"delta":{{"content":"hi"}}}}]}}\n\n'
+                f'data: {{"id":"chatcmpl-a","model":"{m}","error":{{"message":"oom"}}}}\n\n')
+        self.set("real-gw-b-own", out=f"HTTP 200\n{body}data: [DONE]\n")
+        self.assertFails("real-gw-b-own")
+
+    def test_a_truncated_stream_fails(self):
+        m = "Qwen/Qwen2.5-3B-Instruct"
+        self.set("real-gw-b-own", out=f'HTTP 200\ndata: {{"id":"chatcmpl-a","model":"{m}","choices":[{{"delta":{{"content":"hi"}}}}]}}\n')
+        self.assertFails("real-gw-b-own")
+
+    def test_a_direct_answer_with_no_text_fails(self):
+        self.set("real-probe-to-engine", out='{"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"message":{"content":""}}]}')
+        self.assertFails("real-probe-to-engine")
+
+    def test_the_real_engine_closed_under_the_ablation_fails(self):
+        self.set("x-net-attacker-to-real@ablated", rc=1, out="", err=TIMEOUT)
+        self.assertFails("x-net-attacker-to-real@ablated")
+
+    def test_the_real_engine_open_after_the_restore_fails(self):
+        self.set("real-attacker-to-engine@restored", rc=0, out='{"model":"Qwen/Qwen2.5-3B-Instruct","choices":[]}', err="")
+        self.assertFails("real-attacker-to-engine@restored")
+
+    def test_a_restored_refusal_beside_a_dead_restored_peer_means_nothing(self):
+        self.set("ok-attacker-to-peer@restored", rc=1, out="", err=TIMEOUT)
+        self.assertFails("real-attacker-to-engine@restored")
 
     def test_a_stub_named_as_the_real_engine_on_eks_fails(self):
         self.run_json["real_engine"]["kind"] = "stub"

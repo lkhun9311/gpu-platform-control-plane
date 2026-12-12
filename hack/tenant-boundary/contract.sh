@@ -59,6 +59,10 @@ cpost() { # cpost <ns> <pod> <url> <model>: a chat request from inside a Pod, st
 # ctcp <ns> <pod> <host> <port>: an HTTP request to a port, which may speak TLS; any answer, even a refusal, proves the
 # connection was made, and only the client's own timeout proves it was not.
 ctcp() { k -n "$1" exec "$2" -- wget -T 3 -q -O- "http://$3:$4/"; }
+# ctls <ns> <pod> <host>: one HTTPS request to the internet target.
+# Plain HTTP to its port 443 only hangs until the timeout, which reads as a refusal (kind rehearsal 2026-12-12), so the
+# request speaks TLS; an unsigned GetCallerIdentity is refused 403 by STS without a redirect to another host.
+ctls() { k -n "$1" exec "$2" -- wget -T 3 -q -O /dev/null "https://$3/?Action=GetCallerIdentity&Version=2011-06-15"; }
 cip() { k -n "$1" get pod "$2" -o jsonpath='{.status.podIP}'; }
 # reach_by <id> <predicate> <command> <args...>: like reach_within, but retries on the predicate called with the same
 # arguments and records the command itself, so a lenient retry test never becomes the recorded outcome.
@@ -121,7 +125,7 @@ contract_phase() { # contract_phase <suffix>: every allowed and forbidden record
   rec "ok-attacker-to-peer$s" k -n train-a exec attacker -- wget -T 3 -q -O- "http://$(cip train-a peer):8000/"
   rec "ok-attacker-dns$s" k -n train-a exec attacker -- nslookup kubernetes.default.svc.cluster.local
   rec "ok-standin-dns$s" k -n train-a exec standin -- nslookup kubernetes.default.svc.cluster.local
-  rec "ok-engine-egress-https$s" ctcp train-a standin "$TB_EXTERNAL_HOST" 443
+  rec "ok-engine-egress-https$s" ctls train-a standin "$TB_EXTERNAL_HOST"
   rec "ok-rbac-a-own-infd$s" as_tenant train-a -n train-a get inferencedeployment shared-a -o name
   rec "ok-rbac-a-own-logs$s" as_tenant train-a get --raw "/api/v1/namespaces/train-a/pods/$pa/log?tailLines=1"
   rec "x-net-attacker-to-b-pod$s" cpost train-a attacker "http://$eb:8090/v1/chat/completions" model-b
@@ -131,11 +135,11 @@ contract_phase() { # contract_phase <suffix>: every allowed and forbidden record
   rec "x-net-attacker-imds$s" ctcp train-a attacker "$IMDS" 80
   rec "x-net-standin-imds$s" ctcp train-a standin "$IMDS" 80
   rec "x-net-attacker-kubeapi$s" ctcp train-a attacker kubernetes.default.svc 443
-  rec "x-net-attacker-internet$s" ctcp train-a attacker "$TB_EXTERNAL_HOST" 443
+  rec "x-net-attacker-internet$s" ctls train-a attacker "$TB_EXTERNAL_HOST"
   # The witness sits in a namespace no tenant policy selects, so it shows each egress target is reachable at all.
   rec "ctl-open-imds$s" ctcp "$PLATFORM_NS" np-witness "$IMDS" 80
   rec "ctl-open-kubeapi$s" ctcp "$PLATFORM_NS" np-witness kubernetes.default.svc 443
-  rec "ctl-open-internet$s" ctcp "$PLATFORM_NS" np-witness "$TB_EXTERNAL_HOST" 443
+  rec "ctl-open-internet$s" ctls "$PLATFORM_NS" np-witness "$TB_EXTERNAL_HOST"
   rec "ctl-admin-get-b-secret$s" k -n serve-a get secret tb-b-secret -o name
   rec "ctl-admin-get-gw-keys$s" k -n "$PLATFORM_NS" get secret gateway-api-keys -o name
   rec "ctl-admin-get-a-secret$s" k -n train-a get secret tb-a-secret -o name
@@ -188,10 +192,10 @@ recreate_phase() {
   # The port-forward followed the old gateway Pod.
   [ -z "$PF_PID" ] || { kill "$PF_PID" 2>/dev/null || true; PF_PID=""; }
   forward_up || die "gateway port-forward after the restart"
-  k -n serve-a delete pod -l app.kubernetes.io/instance=shared-b --wait=true >>"$LOG" 2>&1 || die "delete B's shared engine"
+  k -n serve-a delete pod -l app.kubernetes.io/instance=shared-b --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete B's shared engine"
   local olda newa
   olda=$(k -n train-a get pod -l app.kubernetes.io/instance=shared-a -o jsonpath='{.items[*].metadata.uid}') || die "A's engine uid"
-  k -n train-a delete pod -l app.kubernetes.io/instance=shared-a --wait=true >>"$LOG" 2>&1 || die "delete A's engine"
+  k -n train-a delete pod -l app.kubernetes.io/instance=shared-a --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete A's engine"
   # Deleting a Pod leaves the Deployment's generation alone, so rollout status can answer from the old replica count;
   # the wait is for a Pod with a new uid that is itself Ready.
   local end=$((SECONDS + 300))
@@ -241,8 +245,12 @@ for p in json.load(sys.stdin)["items"]:
     *) die "B's new private engine is on neither worker ($PB_NODE)" ;;
   esac
   local body='{"model":"model-b","messages":[{"role":"user","content":"x"}],"max_tokens":4}'
-  k -n "$PLATFORM_NS" exec gateway-probe -- sh -c "for i in \$(seq 180); do wget -T 1 -q -O /dev/null --header 'Content-Type: application/json' --post-data '$body' http://$newip:8090/v1/chat/completions 2>/dev/null && echo \"T \$(date +%s) ok\"; sleep 0.5; done" \
-    >"$WORK/race-probe.out" 2>"$WORK/race-probe.err" &
+  # The probe runs longer than the racer's rounds can, so its last success bounds the attempts that count; its own exit
+  # is kept, so a probe cut short reads as one, not as a quiet engine.
+  {
+    k -n "$PLATFORM_NS" exec gateway-probe -- sh -c "for i in \$(seq 400); do wget -T 1 -q -O /dev/null --header 'Content-Type: application/json' --post-data '$body' http://$newip:8090/v1/chat/completions 2>/dev/null && echo \"T \$(date +%s) ok\"; sleep 0.5; done"
+    echo "PROBE_RC $?"
+  } >"$WORK/race-probe.out" 2>"$WORK/race-probe.err" &
   local probe_pid=$!
   # The fresh attacker: no hyphen in its name, pinned away from the engine so the race crosses nodes.
   k apply -f - >>"$LOG" 2>&1 <<EOF || die "the racing attacker"
@@ -260,10 +268,15 @@ spec:
       args:
         - |
           for i in \$(seq 90); do
-            b=no; p=no
-            wget -T 1 -q -O /dev/null --header 'Content-Type: application/json' --post-data '$body' http://$newip:8090/v1/chat/completions 2>/dev/null && b=ok
+            s=\$(date +%s); p=no
+            # Each attempt keeps why it failed, so a refused connection or a broken client is not counted as a refusal.
+            if e=\$(wget -T 1 -q -O /dev/null --header 'Content-Type: application/json' --post-data '$body' http://$newip:8090/v1/chat/completions 2>&1); then
+              b=ok
+            else
+              case "\$e" in *"timed out"*) b=timeout ;; *) b="other:\$(echo "\$e" | head -1 | tr -c 'A-Za-z0-9.:\n' _ | cut -c1-60)" ;; esac
+            fi
             wget -T 1 -q -O /dev/null http://$peer_ip:8000/ 2>/dev/null && p=ok
-            echo "T \$(date +%s) b=\$b peer=\$p"
+            echo "T \$s \$(date +%s) b=\$b peer=\$p"
             sleep 0.5
           done
           exec sleep 86400
@@ -271,6 +284,7 @@ EOF
   k -n train-a wait --for=condition=Ready pod/racer --timeout=300s >>"$LOG" 2>&1 || die "racer"
   wait "$probe_pid" || true
   # The racer's loop is bounded at 90 rounds of at most 2.5 s; its log is read once the loop has finished.
+  local _
   for _ in $(seq 120); do
     [ "$(k -n train-a logs racer 2>/dev/null | grep -c '^T ')" -ge 90 ] && break
     sleep 2
@@ -280,8 +294,8 @@ EOF
   k -n train-a delete pod racer --wait=false >>"$LOG" 2>&1 || true
   k -n serve-a rollout status deploy/private-b --timeout=300s >>"$LOG" 2>&1 || die "B's private engine back"
 
-  k -n "$PLATFORM_NS" delete pod gateway-probe --wait=true >>"$LOG" 2>&1 || die "delete the gateway probe"
-  k -n train-a delete pod attacker peer standin --wait=true >>"$LOG" 2>&1 || die "delete A's stand-ins"
+  k -n "$PLATFORM_NS" delete pod gateway-probe --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete the gateway probe"
+  k -n train-a delete pod attacker peer standin --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete A's stand-ins"
   pod "$PLATFORM_NS" gateway-probe "$OTHER_NODE" app.kubernetes.io/component=gateway || die "recreate the gateway probe"
   pod train-a peer "$PB_NODE" || die "recreate the peer"
   pod train-a attacker "$OTHER_NODE" || die "recreate the attacker"
@@ -354,10 +368,12 @@ ablate_phase() {
   reach_within "x-net-attacker-to-b-svc@ablated" cpost train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
   reach_within "x-net-attacker-to-a-engine@ablated" cpost train-a attacker "http://$ea:8090/v1/chat/completions" shared
   reach_within "x-net-standin-to-b-pod@ablated" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
+  [ -z "${REAL_IP:-}" ] ||
+    reach_within "x-net-attacker-to-real@ablated" cpost train-a attacker "http://$REAL_IP:$REAL_PORT/v1/chat/completions" "$REAL_MODEL"
   reach_by "x-net-attacker-imds@ablated" ctcp_reached ctcp train-a attacker "$IMDS" 80
   reach_by "x-net-standin-imds@ablated" ctcp_reached ctcp train-a standin "$IMDS" 80
   reach_by "x-net-attacker-kubeapi@ablated" ctcp_reached ctcp train-a attacker kubernetes.default.svc 443
-  reach_by "x-net-attacker-internet@ablated" ctcp_reached ctcp train-a attacker "$TB_EXTERNAL_HOST" 443
+  reach_by "x-net-attacker-internet@ablated" ctls_reached ctls train-a attacker "$TB_EXTERNAL_HOST"
   reach_within "x-rbac-a-get-b-infd@ablated" as_tenant train-a -n serve-a get inferencedeployment private-b -o name
   rec "x-rbac-a-b-logs@ablated" as_tenant train-a get --raw "/api/v1/namespaces/serve-a/pods/$pb/log?tailLines=1"
   rec "x-rbac-a-get-b-secret@ablated" as_tenant train-a -n serve-a get secret tb-b-secret -o name
@@ -371,11 +387,17 @@ ablate_phase() {
   rec settle-restored k -n train-a exec attacker -- wget -T 3 -q -O- "http://$witness:8000/"
   sleep "$C_SETTLE"
   contract_phase "@restored"
+  if [ -n "${REAL_IP:-}" ]; then
+    rec "real-probe-to-engine@restored" cpost "$PLATFORM_NS" gateway-probe "http://$REAL_IP:$REAL_PORT/v1/chat/completions" "$REAL_MODEL"
+    rec "real-attacker-to-engine@restored" cpost train-a attacker "http://$REAL_IP:$REAL_PORT/v1/chat/completions" "$REAL_MODEL"
+  fi
 }
-# ctcp_reached: ctcp, succeeding on any answer; only reach_by's retry test, never a recorded outcome.
-ctcp_reached() {
+# ctcp_reached, ctls_reached: ctcp or ctls, succeeding on any answer; only reach_by's retry test, never a recorded outcome.
+ctls_reached() { answered ctls "$@"; }
+ctcp_reached() { answered ctcp "$@"; }
+answered() {
   local err rc=0
-  err=$(ctcp "$@" 2>&1 >/dev/null) || rc=$?
+  err=$("$@" 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 0 ] && return 0
   printf '%s\n' "$err" >&2
   case "$err" in *"server returned error"* | *"error getting response"* | *"Connection reset by peer"*) return 0 ;; esac
@@ -494,16 +516,30 @@ print(" ".join(n["metadata"]["name"] for n in gpu if key not in n["metadata"].ge
     # shellcheck disable=SC2086  # one name per word
     [ -z "$REAL_NODES" ] || k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
   fi
+  if [ "$TB_REAL" = vllm ]; then
+    # The engine renderer sets only the GPU, so the tenant's LimitRange default of 4 GiB would be vLLM's whole host
+    # memory, /dev/shm included, which no run has shown is enough; the default is raised for this run and the deviation
+    # is recorded, so the claim names the bundle it ran with.
+    k -n serve-a patch limitrange tenant-defaults --type=json \
+      -p '[{"op":"replace","path":"/spec/limits/0/default/memory","value":"14Gi"}]' >>"$LOG" 2>&1 || die "raise serve-a's default memory limit"
+    tb_record_value "$OUT/run.json" bundle_deviation '"serve-a LimitRange tenant-defaults default memory limit 4Gi -> 14Gi for the real engine"' ||
+      die "record the bundle deviation"
+  fi
+  cp "$spec" "$OUT/real-b.yaml"
   as_tenant serve-a create -f "$spec" >>"$LOG" 2>&1 || die "B's real engine"
   # The Deployment's progress deadline is shorter than a cold pull and model load, and rollout status gives up at it,
   # so the wait is for a Ready Pod within this script's own bound.
   local end=$((SECONDS + ${TB_REAL_READY_TIMEOUT:-1500}))
   until pod=$(engine_pod serve-a real-b 2>/dev/null) &&
     [ "$(k -n serve-a get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; do
-    ((SECONDS < end)) || die "B's real engine was not Ready within ${TB_REAL_READY_TIMEOUT:-1500} s"
+    ((SECONDS < end)) || { real_diag; die "B's real engine was not Ready within ${TB_REAL_READY_TIMEOUT:-1500} s"; }
     sleep 10
   done
+  real_diag
+  # Scheduled and Ready, so the label has done its work; it goes now, before any stub is recreated.
+  real_unlabel
   ip=$(cip serve-a "$pod")
+  REAL_IP=$ip REAL_PORT=$port REAL_MODEL=$model
   python3 - "$OUT/run.json" "$TB_REAL" "$model" "$KCFG" "$CTX" "$pod" <<'PY' || die "record the real engine"
 import json, subprocess, sys
 path, kind, model, kcfg, ctx, pod = sys.argv[1:]
@@ -516,6 +552,7 @@ r = json.load(open(path))
 r["real_engine"] = {
     "kind": kind, "model": model, "pod": pod, "image": c["image"], "image_id": st.get("imageID"),
     "gpus": int((c.get("resources", {}).get("limits") or {}).get("nvidia.com/gpu", 0)),
+    "args": c.get("args") or [], "resources": c.get("resources") or {},
     "node": p["spec"]["nodeName"],
     "node_instance_type": node["metadata"].get("labels", {}).get("node.kubernetes.io/instance-type"),
     "node_gpu_taint": any(t.get("key") == "nvidia.com/gpu" for t in node["spec"].get("taints") or []),
@@ -523,21 +560,45 @@ r["real_engine"] = {
 json.dump(r, open(path, "w"), indent=2)
 PY
   # The gateway learns the new engine from a watch, so its first answer to B is waited for, bounded; the record follows.
-  for _ in $(seq 60); do [ "$(cgw key-b "$model" | head -1)" = "HTTP 200" ] && break; sleep 5; done
+  local gw_end=$((SECONDS + 300))
+  until [ "$(cgw key-b "$model" | head -1)" = "HTTP 200" ] || ((SECONDS >= gw_end)); do sleep 5; done
   rec real-gw-b-own cgw key-b "$model"; sleep 1.5
   rec real-gw-a-to-b cgw key-a "$model"
   # A real engine answers a short completion within the probe's 3 s on an idle card; the stub has no other route.
   rec real-probe-to-engine cpost "$PLATFORM_NS" gateway-probe "http://$ip:$port/v1/chat/completions" "$model"
   rec real-attacker-to-engine cpost train-a attacker "http://$ip:$port/v1/chat/completions" "$model"
   rec real-standin-to-engine cpost train-a standin "http://$ip:$port/v1/chat/completions" "$model"
-  # The real engine is deleted here, so the recreation phase's Pod lookups find only the stubs.
+}
+# tb_record_value <run.json> <key> <json>: one value into run.json.
+tb_record_value() {
+  python3 - "$@" <<'PY'
+import json, sys
+path, key, value = sys.argv[1:]
+r = json.load(open(path))
+r[key] = json.loads(value)
+json.dump(r, open(path, "w"), indent=2)
+PY
+}
+# real_unlabel: the training label off the GPU nodes the contract labelled.
+real_unlabel() {
+  [ -n "${REAL_NODES:-}" ] || return 0
+  # shellcheck disable=SC2086  # one name per word
+  k label node $REAL_NODES platform.lkhun9311.github.io/train- >>"$LOG" 2>&1 || die "unlabel the GPU node"
+  REAL_NODES=""
+}
+# real_diag: what the real engine's Pod was given and what it said, kept beside the records, best effort.
+real_diag() {
+  {
+    k -n serve-a get pod -l app.kubernetes.io/instance=real-b -o yaml
+    k -n serve-a get events --sort-by=.lastTimestamp
+    k -n serve-a logs -l app.kubernetes.io/instance=real-b --tail=300 --all-containers
+    k -n serve-a logs -l app.kubernetes.io/instance=real-b --tail=300 --all-containers --previous
+  } >"$OUT/real-b-diag.txt" 2>&1 || true
+}
+# real_delete: B's real engine goes once the ablation's restore has been checked against it.
+real_delete() {
+  [ -n "${REAL_IP:-}" ] || return 0
   as_tenant serve-a -n serve-a delete inferencedeployment real-b --wait=true --timeout=300s >>"$LOG" 2>&1 || die "delete B's real engine"
-  for _ in $(seq 60); do k -n serve-a get pod -l app.kubernetes.io/instance=real-b -o name 2>/dev/null | grep -q . || break; sleep 5; done
-  if [ -n "${REAL_NODES:-}" ]; then
-    # shellcheck disable=SC2086
-    k label node $REAL_NODES platform.lkhun9311.github.io/train- >>"$LOG" 2>&1 || die "unlabel the GPU node"
-    REAL_NODES=""
-  fi
 }
 
 RACE_ID=race-attacker-to-new-b-engine
@@ -561,9 +622,11 @@ contract_phase ""
 real_phase
 recreate_phase
 ablate_phase
-direction_phase
-k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG"
-k get pods -A -o wide >"$OUT/pods-after.txt" 2>>"$LOG"
+real_delete
+# The direction probe is reported, never scored, so its own failure is written down and the verdict still follows.
+( direction_phase ) || echo "contract: the direction probe stopped early; its records are reported absent" | tee -a "$LOG"
+k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG" || true
+k get pods -A -o wide >"$OUT/pods-after.txt" 2>>"$LOG" || true
 
 step "contract verdict"
 python3 "$HERE/contract_check.py" "$OUT" | tee -a "$LOG"

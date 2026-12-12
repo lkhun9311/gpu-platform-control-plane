@@ -77,7 +77,7 @@
 #   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
 #   BOUNDARY_SUITES        with TENANT_BOUNDARY, lab and then attacks or contract (default "lab attacks");
 #                          contract is attacks.sh with TB_SUITE=contract (hack/tenant-boundary/2026-12-12-contract/README.md)
-#   BOUNDARY_CONTRACT_BUDGET with contract among them, the seconds it may take, its image builds included (default 3600)
+#   BOUNDARY_CONTRACT_BUDGET with contract among them, the seconds it may take, its image builds and the real engine's load included (default 5400)
 #   BOUNDARY_GPU      with contract among them, set to `yes` to buy one g5.xlarge in gpu_single on Spot, through the same
 #                     price gate and GPU deadline SERVE uses, for the contract's real vLLM engine (TB_REAL=vllm), which
 #                     the EKS contract scorer requires; the card is bought when the contract starts and scaled to zero
@@ -691,7 +691,7 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
 BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
 BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
-BOUNDARY_CONTRACT_BUDGET="${BOUNDARY_CONTRACT_BUDGET:-3600}"
+BOUNDARY_CONTRACT_BUDGET="${BOUNDARY_CONTRACT_BUDGET:-5400}"
 BOUNDARY_SUITES="${BOUNDARY_SUITES:-lab attacks}"
 BOUNDARY_GPU="${BOUNDARY_GPU:-}"
 # Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
