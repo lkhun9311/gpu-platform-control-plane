@@ -21,7 +21,7 @@
 # BLOCKS replaces the one burst with paced blocks of PACE_RPS for BLOCK_S each, each followed by quiet until the
 # gateway's span counters stop moving (at most SETTLE_S).
 # A graceful block scales the collector to zero FAULT_AT_S into the block, so it gets SIGTERM and its own shutdown
-# flush; an abrupt block also force-deletes its Pod with no grace at once.
+# flush; an abrupt block first SIGKILLs the collector process from the reader sidecar before the scale-down.
 # Both hold it at zero until FAULT_HOLD_S after the fault began, scale it back and wait for it, stamping each step;
 # a control block leaves it alone.
 # N is then the blocks' total, and the cell's verdict, cell-verdict.json from experiments/otel-collector-fault/score.py,
@@ -702,7 +702,7 @@ scrape_collector() {
     sleep 5
   done
 }
-# The outage: the collector scaled to zero (and with abrupt, its Pod force-deleted at once), held there, scaled back;
+# The outage: the collector scaled to zero (after abrupt first SIGKILLs it from the reader sidecar), held there, scaled back;
 # every step stamped in host nanoseconds.
 fault_block() {
   local d=$1 started=$2 kind=$3 at end
@@ -715,6 +715,18 @@ fault_block() {
   # The old collector's own log to its end, so whether a graceful stop finished its shutdown is read, not assumed.
   k -n tracing logs -f -l app=otel-collector -c collector --tail=20 >"$d/collector-old.log" 2>&1 &
   local follow=$!
+  # Wait for recognizable output so the follower cannot attach to a restarted collector after the abrupt fault.
+  at=$(( $(nsnow) + 15000000000 ))
+  while ! grep -Eq '^(Timestamp: |[0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+[[:space:]]+(debug|info|warn|error)[[:space:]])' \
+      "$d/collector-old.log" 2>/dev/null && [ "$(nsnow)" -lt "$at" ]; do
+    sleep 0.2
+  done
+  if grep -Eq '^(Timestamp: |[0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+[[:space:]]+(debug|info|warn|error)[[:space:]])' \
+      "$d/collector-old.log" 2>/dev/null; then
+    echo "follow_attached $(nsnow)" >>"$d/fault.tsv"
+  else
+    echo "follow_unattached $(nsnow)" >>"$d/fault.tsv"
+  fi
   echo "fault_start $(nsnow)" >>"$d/fault.tsv"
   # The abrupt fault is SIGKILL from the reader, before any scale-down, so no shutdown of the collector's own begins.
   # The container the kubelet restarts meanwhile holds nothing from before, and the scale-down removes it.

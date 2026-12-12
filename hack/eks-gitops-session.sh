@@ -528,8 +528,8 @@ case "$STUDY" in
     SERVE=yes
     [[ "$NODEGROUP" == gpu_single ]] ||
       die "STUDY=observe buys the one gpu_single card the price gate prices; NODEGROUP=$NODEGROUP would scale another group"
-    [[ -z "${REHEARSAL:-}${REHEARSAL_SCALE:-}${ENGINE_FILE:-}" ]] ||
-      die "STUDY=observe refuses REHEARSAL, REHEARSAL_SCALE and ENGINE_FILE: they belong to the kind rehearsal"
+    [[ -z "${REHEARSAL:-}${REHEARSAL_SCALE:-}${ENGINE_FILE:-}${ENGINE_WAIT_S:-}" ]] ||
+      die "STUDY=observe refuses REHEARSAL, REHEARSAL_SCALE, ENGINE_FILE and ENGINE_WAIT_S: they belong to the kind rehearsal"
     SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + OBSERVE_BUDGET + OTEL_FAULT_BUDGET + OTEL_FAULT_WAITS + WAIT_GPU_GONE + 300))
     ;;
   # The control-plane end-to-end harness on the CPU node; it buys nothing, so it has no GPU budget.
