@@ -1,0 +1,163 @@
+{
+  "arms": {
+    "canary": {
+      "backend": "serving/stub-chat-canary",
+      "errorCodes": {},
+      "errorRate": 0.0,
+      "errors": 0,
+      "rows": 120,
+      "ttftP50Ms": 5.316,
+      "ttftP99Ms": 6.222,
+      "ttftSamples": 120
+    },
+    "stable": {
+      "backend": "serving/stub-chat",
+      "errorCodes": {},
+      "errorRate": 0.0,
+      "errors": 0,
+      "rows": 120,
+      "ttftP50Ms": 5.291,
+      "ttftP99Ms": 5.767,
+      "ttftSamples": 120
+    }
+  },
+  "decidedAt": 1797003410.351522,
+  "inputs": {
+    "after": {
+      "path": "metrics-after.json",
+      "sha256": "8489baa3ba22536dac43887e29e99153604b3927ced71c07b597e265caed4fe0"
+    },
+    "before": {
+      "path": "metrics-before.json",
+      "sha256": "b484990603b6c7565a771acf47e59cc0a21581fa9b5c61027ec4787746ddda28"
+    },
+    "canaryBackend": "serving/stub-chat-canary",
+    "refs": {
+      "canary": {
+        "manifestSha256": "0ad2392eedecf2b6264e72f7ff7917745198a61151f45c71a95e1b03867e3795",
+        "name": "stub-chat",
+        "path": "config/model-release/models/stub-chat/r2.json",
+        "revision": "r2",
+        "sha256": "739cdfbaddaa2b87800c1cea1a4c58c19c8b938f75f9c12824d9af7942e45628",
+        "storageUri": "stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"
+      },
+      "stable": {
+        "manifestSha256": "482d6b3692aff303a8c4ce570f271af00d697801821deb839fddba95bcc3be64",
+        "name": "stub-chat",
+        "path": "config/model-release/models/stub-chat/r1.json",
+        "revision": "r1",
+        "sha256": "e0757b3c0289b53c1a6dcad470281f7d3d9492e737f8b7c998ffdb6f9798274e",
+        "storageUri": "stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"
+      }
+    },
+    "rows": {
+      "path": "rows.jsonl",
+      "sha256": "1c340b082321f119d2a707479d1d19d3f7b3c2fae1fab8219de1fda3938239f3"
+    },
+    "stableBackend": "serving/stub-chat",
+    "window": {
+      "path": "window.json",
+      "sha256": "2e65d7def6eb3771c1c41aa14424065ae9fd3da428c31e1b7d15fd38e1360ba1"
+    }
+  },
+  "metrics": {
+    "after": {
+      "at": 1797003410.3115664,
+      "fallbacksTotal": null,
+      "present": true,
+      "requestsTotal": 243.0,
+      "sha256": "79b12b6626843040487b6738173633e5032cf8c433985828ccb0898ddc65e20b",
+      "upstreamErrorsTotal": null
+    },
+    "before": {
+      "at": 1797003409.4723468,
+      "fallbacksTotal": null,
+      "present": true,
+      "requestsTotal": 3.0,
+      "sha256": "9cfe50e2984569053249b0a38dcf56a017cfdce038a72c66db290bfc92a879df",
+      "upstreamErrorsTotal": null
+    },
+    "delta": {
+      "fallbacksTotal": 0.0,
+      "requestsTotal": 240.0,
+      "upstreamErrorsTotal": 0.0
+    }
+  },
+  "model": "stub-chat",
+  "reasons": [],
+  "rowCount": 240,
+  "schema": "model-release-record/v1",
+  "tenant": "tenant-a",
+  "thresholds": {
+    "maxErrorRate": 0.01,
+    "maxStalenessS": 300.0,
+    "minSamplesPerArm": 100,
+    "ttftRatio": 1.25,
+    "ttftSlackMs": 50.0,
+    "ttftSloMs": 1000.0
+  },
+  "verdict": "promote",
+  "window": {
+    "concurrency": 4,
+    "end": 1797003410.2388554,
+    "requests": 240,
+    "start": 1797003409.5100124
+  },
+  "driver": {
+    "action": "promote",
+    "actionReason": "verdict promote, recheck matched",
+    "expected": "promote",
+    "stableUntouched": null,
+    "guard": {
+      "actionEnd": 1797003417.1566708,
+      "actionStart": 1797003413.4516845,
+      "covered": false,
+      "failedIds": [
+        "promote-g000081",
+        "promote-g000083"
+      ],
+      "failures": 2,
+      "otherRoutedFailures": 0,
+      "rows": 84,
+      "stableFailures": 2,
+      "stableOkAtOrAfterEnd": 0,
+      "stableOkAtOrBeforeStart": 27,
+      "stableRows": 42,
+      "unroutedFailures": 0
+    },
+    "guardExit": "0",
+    "rollout": {
+      "argsAfter": [
+        "--model",
+        "stub-chat",
+        "--model-path",
+        "stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"
+      ],
+      "argsBefore": [
+        "--model",
+        "stub-chat",
+        "--model-path",
+        "stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"
+      ],
+      "beforeTemplateHashes": [
+        "5b967fd9f6"
+      ],
+      "converged": true,
+      "generationAdvanced": true,
+      "generationAfter": 2,
+      "generationBefore": 1,
+      "newReadyTemplateHashes": [
+        "cdf564dd9"
+      ],
+      "rendersCandidate": true,
+      "rolled": true,
+      "templateChanged": true
+    },
+    "recheck": "ok: recomputed verdict promote matches the record",
+    "refSources": {
+      "stable": "config/model-release/models/stub-chat/r1.json",
+      "candidate": "config/model-release/models/stub-chat/r2.json"
+    },
+    "passed": false
+  }
+}

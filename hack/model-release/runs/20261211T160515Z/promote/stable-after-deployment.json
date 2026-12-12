@@ -1,0 +1,146 @@
+{
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+        "annotations": {
+            "deployment.kubernetes.io/revision": "2"
+        },
+        "creationTimestamp": "2026-12-11T16:07:18Z",
+        "generation": 2,
+        "labels": {
+            "app.kubernetes.io/instance": "stub-chat",
+            "app.kubernetes.io/managed-by": "gpu-platform-control-plane",
+            "app.kubernetes.io/name": "inferencedeployment",
+            "platform.lkhun9311.github.io/tenant": "serving"
+        },
+        "name": "stub-chat",
+        "namespace": "serving",
+        "ownerReferences": [
+            {
+                "apiVersion": "platform.lkhun9311.github.io/v1",
+                "blockOwnerDeletion": true,
+                "controller": true,
+                "kind": "InferenceDeployment",
+                "name": "stub-chat",
+                "uid": "50a7f74e-ab90-474c-a2bf-b779e20b4ebc"
+            }
+        ],
+        "resourceVersion": "1158",
+        "uid": "7d6e255c-b6d6-4898-a047-70beb0957a61"
+    },
+    "spec": {
+        "progressDeadlineSeconds": 600,
+        "replicas": 1,
+        "revisionHistoryLimit": 10,
+        "selector": {
+            "matchLabels": {
+                "app.kubernetes.io/instance": "stub-chat"
+            }
+        },
+        "strategy": {
+            "rollingUpdate": {
+                "maxSurge": "25%",
+                "maxUnavailable": "25%"
+            },
+            "type": "RollingUpdate"
+        },
+        "template": {
+            "metadata": {
+                "annotations": {
+                    "platform.lkhun9311.github.io/drain-seconds": "30"
+                },
+                "labels": {
+                    "app.kubernetes.io/instance": "stub-chat",
+                    "app.kubernetes.io/managed-by": "gpu-platform-control-plane",
+                    "app.kubernetes.io/name": "inferencedeployment",
+                    "platform.lkhun9311.github.io/tenant": "serving"
+                }
+            },
+            "spec": {
+                "containers": [
+                    {
+                        "args": [
+                            "--model",
+                            "stub-chat",
+                            "--model-path",
+                            "stub://profile/stub-chat/r2?tokens=4\u0026ttft-ms=5\u0026itl-ms=2"
+                        ],
+                        "image": "benchharness:model-release",
+                        "imagePullPolicy": "IfNotPresent",
+                        "lifecycle": {
+                            "preStop": {
+                                "sleep": {
+                                    "seconds": 30
+                                }
+                            }
+                        },
+                        "livenessProbe": {
+                            "failureThreshold": 3,
+                            "httpGet": {
+                                "path": "/health",
+                                "port": "http",
+                                "scheme": "HTTP"
+                            },
+                            "periodSeconds": 10,
+                            "successThreshold": 1,
+                            "timeoutSeconds": 1
+                        },
+                        "name": "server",
+                        "ports": [
+                            {
+                                "containerPort": 8090,
+                                "name": "http",
+                                "protocol": "TCP"
+                            }
+                        ],
+                        "readinessProbe": {
+                            "failureThreshold": 3,
+                            "httpGet": {
+                                "path": "/health",
+                                "port": "http",
+                                "scheme": "HTTP"
+                            },
+                            "periodSeconds": 10,
+                            "successThreshold": 1,
+                            "timeoutSeconds": 1
+                        },
+                        "resources": {},
+                        "terminationMessagePath": "/dev/termination-log",
+                        "terminationMessagePolicy": "File"
+                    }
+                ],
+                "dnsPolicy": "ClusterFirst",
+                "restartPolicy": "Always",
+                "schedulerName": "default-scheduler",
+                "securityContext": {},
+                "terminationGracePeriodSeconds": 60
+            }
+        }
+    },
+    "status": {
+        "availableReplicas": 1,
+        "conditions": [
+            {
+                "lastTransitionTime": "2026-12-11T16:07:19Z",
+                "lastUpdateTime": "2026-12-11T16:07:19Z",
+                "message": "Deployment has minimum availability.",
+                "reason": "MinimumReplicasAvailable",
+                "status": "True",
+                "type": "Available"
+            },
+            {
+                "lastTransitionTime": "2026-12-11T16:07:18Z",
+                "lastUpdateTime": "2026-12-11T16:07:30Z",
+                "message": "ReplicaSet \"stub-chat-5c74479b88\" has successfully progressed.",
+                "reason": "NewReplicaSetAvailable",
+                "status": "True",
+                "type": "Progressing"
+            }
+        ],
+        "observedGeneration": 2,
+        "readyReplicas": 1,
+        "replicas": 1,
+        "terminatingReplicas": 1,
+        "updatedReplicas": 1
+    }
+}

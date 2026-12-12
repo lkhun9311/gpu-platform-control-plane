@@ -1,0 +1,1 @@
+ok: recomputed verdict promote matches the record

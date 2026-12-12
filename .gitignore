@@ -64,6 +64,8 @@ docs/superpowers/*
 !/hack/gateway-shared-ratelimit/*/README.md
 # The DCGM diagnostic's records, free and paid, say what was read and what only a card can show.
 !/hack/dcgm-diag/*/README.md
+# The model release pipeline's kind rehearsals say which commit ran, what failed, and what the figures come from.
+!/hack/model-release/runs/*/README.md
 !/hack/chaos-fr002b-backend-fallback.md
 !/hack/argocd-kind.md
 !/hack/serving-release.md

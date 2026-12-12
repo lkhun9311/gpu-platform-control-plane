@@ -373,6 +373,7 @@ func decideReplicas(as *platformv1.InferenceAutoscaling, prev *platformv1.Infere
 // applyDrain renders the drain onto the pod template, or removes one it rendered before.
 // The preStop sleep keeps a removed engine serving the streams it holds while the Service stops sending it new ones.
 // An autoscaled engine drains for its drainSeconds, and a surging engine that is not autoscaled for surgeDrainSeconds.
+// A server without an engine drains for surgeDrainSeconds too, because its Deployment keeps the apiserver's default RollingUpdate, which is a surge.
 func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
 	tmpl := &dep.Spec.Template
 	var drain int32
@@ -383,6 +384,11 @@ func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
 			drain = 60
 		}
 	case infd.Spec.Engine != nil && engineStrategy(infd).Type == appsv1.RollingUpdateDeploymentStrategyType:
+		drain = surgeDrainSeconds
+	case infd.Spec.Engine == nil:
+		// The model-release rehearsal found this gap: 2 of 42 stable requests failed with 502 while a one-replica server rolled.
+		// Without a preStop hook the old Pod was signalled as soon as the new one was Ready.
+		// Its process exited at once, while the Service could still send it requests.
 		drain = surgeDrainSeconds
 	}
 	if drain == 0 {

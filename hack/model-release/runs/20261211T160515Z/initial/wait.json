@@ -1,0 +1,17 @@
+{
+  "name": "stub-chat",
+  "wantGeneration": 1,
+  "readError": false,
+  "observedGeneration": 1,
+  "phase": "Ready",
+  "renderedArgs": [
+    "--model",
+    "stub-chat",
+    "--model-path",
+    "stub://profile/stub-chat/r1?tokens=4&ttft-ms=5&itl-ms=2"
+  ],
+  "renderedNew": true,
+  "replicasConverged": true,
+  "ready": true,
+  "result": "ready"
+}

@@ -1,0 +1,23 @@
+# stable arm for stub-chat@r2, rendered by hack/model-release/release.py render.
+# Edit the model reference, not this file.
+apiVersion: "platform.lkhun9311.github.io/v1"
+kind: "InferenceDeployment"
+metadata:
+  name: "stub-chat"
+  namespace: "serving"
+  labels:
+    "model-release.platform.lkhun9311.github.io/role": "stable"
+  annotations:
+    "model-release.platform.lkhun9311.github.io/revision": "r2"
+    "model-release.platform.lkhun9311.github.io/manifest-sha256": "0ad2392eedecf2b6264e72f7ff7917745198a61151f45c71a95e1b03867e3795"
+    "model-release.platform.lkhun9311.github.io/ref": "config/model-release/models/stub-chat/r2.json"
+spec:
+  model:
+    name: "stub-chat"
+    storageUri: "stub://profile/stub-chat/r2?tokens=4&ttft-ms=5&itl-ms=2"
+  image: "benchharness:model-release"
+  gpuCount: 0
+  replicas: 1
+  port: 8090
+  routing:
+    policy: "RoundRobin"

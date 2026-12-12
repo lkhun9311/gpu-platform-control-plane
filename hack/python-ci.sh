@@ -31,6 +31,7 @@ SUITES=(
   hack/python-ci-check
   experiments/pd-719/test
   hack/tenant-boundary
+  hack/model-release
 )
 LOG=$(mktemp -d)
 fails=0

@@ -203,8 +203,10 @@ vllm:kv_cache_usage_perc{model_name="b"} 0.75
 	}
 }
 
+// An engine is used because a Recreate engine is the one kind of deployment left with no drain once autoscaling goes.
 func TestDrainIsRenderedWithinTheGPUPodGraceCapAndRemovedWithAutoscaling(t *testing.T) {
-	infd := &platformv1.InferenceDeployment{Spec: platformv1.InferenceDeploymentSpec{Autoscaling: testScaling()}}
+	infd := engineInfD(platformv1.AdmissionModeOff)
+	infd.Spec.Autoscaling = testScaling()
 	infd.Spec.Autoscaling.DrainSeconds = 90
 	dep := &appsv1.Deployment{}
 	dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "server"}}
@@ -265,6 +267,44 @@ func TestEngineReaderRefusesARedirect(t *testing.T) {
 	}
 	if followed {
 		t.Fatal("the redirect was followed")
+	}
+}
+
+// A server without an engine rolls with the apiserver's default RollingUpdate, so it drains like a surging engine.
+// The model-release rehearsal saw 2 of 42 stable requests fail with 502 while such a server rolled with no drain.
+// Mutation that turns this red: drop the case for a server without an engine from applyDrain.
+func TestDrainIsRenderedForAServerWithoutAnEngine(t *testing.T) {
+	infd := &platformv1.InferenceDeployment{Spec: platformv1.InferenceDeploymentSpec{
+		Model: platformv1.InferenceModel{Name: "stub-chat", StorageURI: "stub://profile/stub-chat/r1"},
+		Image: "benchharness:model-release", Replicas: 1, Port: 8090}}
+	dep := &appsv1.Deployment{}
+	(&InferenceDeploymentReconciler{}).mutateDeployment(infd, dep, "", engineCache{})
+	if dep.Spec.Strategy.Type != "" {
+		t.Fatalf("strategy = %q, want the apiserver's default, which this drain is sized for", dep.Spec.Strategy.Type)
+	}
+	pre := dep.Spec.Template.Spec.Containers[0].Lifecycle
+	if pre == nil || pre.PreStop == nil || pre.PreStop.Sleep == nil || pre.PreStop.Sleep.Seconds != surgeDrainSeconds {
+		t.Fatalf("lifecycle = %+v, want a %d-second preStop sleep", pre, surgeDrainSeconds)
+	}
+	// The grace must outlast the sleep, or the kubelet kills the server before its own shutdown starts.
+	if g := *dep.Spec.Template.Spec.TerminationGracePeriodSeconds; g != surgeDrainSeconds+drainShutdownSeconds {
+		t.Fatalf("grace = %d, want %d", g, surgeDrainSeconds+drainShutdownSeconds)
+	}
+	if dep.Spec.Template.Annotations[drainAnnotation] != strconv.Itoa(surgeDrainSeconds) {
+		t.Fatalf("drain annotation = %q", dep.Spec.Template.Annotations[drainAnnotation])
+	}
+
+	// Autoscaling's own drain replaces it, and removing autoscaling brings it back rather than leaving none.
+	infd.Spec.Autoscaling = testScaling()
+	infd.Spec.Autoscaling.DrainSeconds = 45
+	applyDrain(infd, dep)
+	if s := dep.Spec.Template.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds; s != 45 {
+		t.Fatalf("sleep under autoscaling = %d, want 45", s)
+	}
+	infd.Spec.Autoscaling = nil
+	applyDrain(infd, dep)
+	if s := dep.Spec.Template.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds; s != surgeDrainSeconds {
+		t.Fatalf("sleep after autoscaling = %d, want %d", s, surgeDrainSeconds)
 	}
 }
 

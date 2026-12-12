@@ -224,7 +224,8 @@ var _ = Describe("InferenceDeployment autoscaling", func() {
 			Expect(cond.Reason).To(Equal(reasonMetricsUnavailable))
 		})
 
-		It("renders the drain on the serving Pods and removes it with autoscaling", func() {
+		// A server without an engine rolls with a surge, so removing autoscaling leaves the surge's shorter drain, not none.
+		It("renders the drain on the serving Pods and returns to the surge drain without autoscaling", func() {
 			Expect(k8sClient.Create(ctx, scaled("served"))).To(Succeed())
 			reconcileOnce()
 			dep := &appsv1.Deployment{}
@@ -238,7 +239,8 @@ var _ = Describe("InferenceDeployment autoscaling", func() {
 			res := reconcileOnce()
 			Expect(res.RequeueAfter).To(BeZero())
 			Expect(k8sClient.Get(ctx, key, dep)).To(Succeed())
-			Expect(dep.Spec.Template.Spec.Containers[0].Lifecycle).To(BeNil())
+			Expect(dep.Spec.Template.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds).To(Equal(int64(surgeDrainSeconds)))
+			Expect(*dep.Spec.Template.Spec.TerminationGracePeriodSeconds).To(Equal(int64(surgeDrainSeconds + drainShutdownSeconds)))
 			Expect(meta.FindStatusCondition(mustGet(ctx, key).Status.Conditions, platformv1.ConditionScalingActive)).To(BeNil())
 			Expect(mustGet(ctx, key).Status.Autoscaling).To(BeNil())
 		})
