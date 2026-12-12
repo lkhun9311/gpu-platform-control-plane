@@ -591,7 +591,13 @@ class ScoreTest(unittest.TestCase):
         for metric in ("failed", "recovery_s"):
             self.assertEqual(r["tests"]["B_podkill"]["comparison"][metric]["verdict"], "inconclusive", metric)
         self.assertTrue(any(x.startswith("B_podkill: repetitions not recovered") for x in r["inconclusive"]))
-        self.assertEqual(score.main(["score.py", d]), 1)
+        with open(os.devnull, "w") as null:
+            old, sys.stdout = sys.stdout, null
+            try:
+                rc = score.main(["score.py", d])
+            finally:
+                sys.stdout = old
+        self.assertEqual(rc, 1)
 
     # Mutation that turns this red: score participation from whatever replicas each snapshot happens to hold.
     def test_incomplete_replica_snapshots_are_refused(self):
