@@ -6,7 +6,8 @@ copied from it, and a rule it does not state is not applied.
     python3 hack/eks-serve/holdcap-study/score_saved.py <run dir> [--traces <diagnostic dir>]
 
 Exits 0 only on "consolidation held"; 1 on "consolidation refuted" or "inconclusive"; 2 on a usage error.
-The headline, GPU-hours per hour of service at equal SLO attainment, is printed only with "consolidation held".
+The headline, the GPU allocation at equal SLO attainment against a stipulated card per tenant, is printed only with
+"consolidation held".
 """
 
 from __future__ import annotations
@@ -236,9 +237,10 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
             why.append(f"block {seed}: a dedicated card missed its own SLO, so the SLO is not attainable as registered")
     if why:
         return "inconclusive", why + lines
-    headline = (f"GPU-hours per hour of service at equal SLO attainment: shared {CARDS['shared']}, dedicated "
-                f"{CARDS['dedicated']}; consolidation saved {CARDS['dedicated'] - CARDS['shared']} per hour "
-                f"on these three traces")
+    # The dedicated count is the registration's stipulated one card per tenant, not a measurement, so the line says so.
+    headline = (f"GPU allocation at equal SLO attainment: shared {CARDS['shared']}, dedicated {CARDS['dedicated']} "
+                f"(stipulated one card per tenant); consolidation allocates {CARDS['dedicated'] - CARDS['shared']} "
+                f"fewer per hour on these three traces")
     return "consolidation held", [headline] + lines
 
 

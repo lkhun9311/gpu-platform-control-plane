@@ -166,7 +166,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(verdict, want, lines)
         self.assertTrue(any(needle in line for line in lines), "%r not in %s" % (needle, lines))
         if want != "consolidation held":
-            self.assertFalse(any("GPU-hours per hour" in line for line in lines), lines)
+            self.assertFalse(any("GPU allocation" in line for line in lines), lines)
         return lines
 
     def slow_premium(self, seed, arm, ms, count):
@@ -179,8 +179,8 @@ class JudgeTest(unittest.TestCase):
     def test_the_fixture_holds_and_prints_the_headline(self):
         verdict, lines = self.r.judge()
         self.assertEqual(verdict, "consolidation held", lines)
-        self.assertEqual(lines[0], "GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2; "
-                                   "consolidation saved 1 per hour on these three traces")
+        self.assertEqual(lines[0], "GPU allocation at equal SLO attainment: shared 1, dedicated 2 (stipulated one card "
+                                   "per tenant); consolidation allocates 1 fewer per hour on these three traces")
 
     # The premium SLO.
     def test_a_shared_premium_p99_over_the_limit_refutes(self):
