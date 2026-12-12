@@ -163,7 +163,13 @@ WAIT_GPU_NODE=900 WAIT_GPU_PLUGIN=600 WAIT_GPU_GONE=600 WAIT_QUAL_RUN=1500
 
 COMMIT=$(git rev-parse HEAD)
 # Every change but this run's own evidence directory, which is untracked while it is written.
-DIRTY_STATUS=$(git status --porcelain -- . ":(exclude)$OUT") || die "could not inspect the tree for uncommitted changes"
+REPO_ROOT=$(git rev-parse --show-toplevel) || die "could not inspect the tree for uncommitted changes"
+REPO_ROOT=$(realpath -m -- "$REPO_ROOT") || die "could not resolve the repository root"
+OUT_REAL=$(realpath -m -- "$OUT") || die "could not resolve the evidence directory"
+DIRTY_PATHS=(.)
+# Git rejects an outside absolute exclusion, so only evidence that resolves within this repository is hidden.
+case "$OUT_REAL" in "$REPO_ROOT" | "$REPO_ROOT"/*) DIRTY_PATHS+=(":(exclude)$OUT_REAL") ;; esac
+DIRTY_STATUS=$(git status --porcelain -- "${DIRTY_PATHS[@]}") || die "could not inspect the tree for uncommitted changes"
 DIRTY=$(printf '%s\n' "$DIRTY_STATUS" | grep -c .)
 {
   echo "commit=$COMMIT"
