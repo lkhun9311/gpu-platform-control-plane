@@ -170,7 +170,7 @@ for i in range(4):
                   "entry_id": "e%d" % i, "model": model, "outcome": "completed", "input_tokens": prompt[i],
                   "output_tokens": completion[i], "input_usd": (D(prompt[i]) * pin / D(10**6)).quantize(D("1e-12")),
                   "output_usd": (D(completion[i]) * pout / D(10**6)).quantize(D("1e-12")),
-                  "ended_at": "2026-12-12T10:01:%02d.987654+00:00" % i})
+                  "ended_at": "2026-12-12T10:01:%02d.987654+00:00" % i, "accuracy": "engine_final"})
 exact = sum(l["input_usd"] + l["output_usd"] for l in lines)
 total = exact.quantize(D("0.01"), rounding=decimal.ROUND_HALF_EVEN)
 krw = (total * D("1400.000000")).quantize(D("1"), rounding=decimal.ROUND_HALF_EVEN)
@@ -178,6 +178,8 @@ if defect == "line-dropped":
     lines = lines[:-1]
 if defect == "line-tokens":
     lines[1]["output_tokens"] += 1
+if defect == "line-partial":
+    lines[2]["accuracy"] = "engine_partial"
 dump("invoice-lines.json", lines)
 inv = {"tenant_id": tenant, "window_from": "2026-12-12T10:00:00+00:00", "window_to": "2026-12-12T10:05:00+00:00",
        "price_version": 1, "status": "RECONCILED", "final": True, "requests": 4, "input_tokens": sum(prompt),
@@ -238,6 +240,7 @@ scored gateway-stranger 1 "the gateway ledger's window does not hold exactly one
 scored control-api-missing 1 "the control API's ledger window differs from the gateway's"
 scored line-dropped 1 "the invoice lines do not equal the client's requests one for one"
 scored line-tokens 1 "the invoice lines do not equal the client's requests one for one"
+scored line-partial 1 "not every invoice line is an engine-final count (engine_final 3, engine_partial 1)"
 scored header-requests 1 "the invoice header's counts differ from the client's"
 scored status-mismatch 1 "the invoice is MISMATCH, final=False"
 scored exact-usd 1 "the invoice's exact amount is not the client's tokens at the seeded price"

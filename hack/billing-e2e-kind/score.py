@@ -207,6 +207,13 @@ def score(out):
         elif l["model"] != model or l["outcome"] != "completed":
             per_request.append({"request_id": rid, "problem": "line model %r outcome %r" % (l["model"], l["outcome"])})
     extra_lines = [e for e in line_by_entry if e not in set(entry_of.values())]
+    # Only an engine-final count is exact, so a line whose tokens equal the client's by an estimate is not accepted.
+    # A line with no accuracy at all predates the column and says nothing about how its tokens were known.
+    accuracy = collections.Counter(str(l.get("accuracy")) for l in lines)
+    checks["line_accuracy"] = dict(accuracy)
+    if not provisional and set(accuracy) - {"engine_final"}:
+        reasons.append("not every invoice line is an engine-final count (%s)"
+                       % ", ".join("%s %d" % kv for kv in sorted(accuracy.items())))
     l_in = sum(l["input_tokens"] for l in lines)
     l_out = sum(l["output_tokens"] for l in lines)
     checks["client_vs_invoice"] = {
@@ -286,7 +293,7 @@ def write_readme(out, settings, doc):
         "## Setup",
         "",
         "- Commit `%s`, tree %s under the built paths." % (s.get("commit", "?"), "clean" if s.get("clean") else "NOT clean"),
-        "- One kind node, CPU stub engine (`%s`), no GPU." % s.get("stub_uri", "?"),
+        s.get("setup_line") or "- One kind node, CPU stub engine (`%s`), no GPU." % s.get("stub_uri", "?"),
         "- Tenant `%s`, model `%s`, %s streamed requests at concurrency %s from a client Pod inside the cluster."
         % (s.get("tenant"), s.get("model"), s.get("n"), s.get("c")),
         "- Window `[%s, %s)`, price version %s, settle-after shortened to %s for the rehearsal."
@@ -321,7 +328,7 @@ def write_readme(out, settings, doc):
         "",
         "## What was not shown",
         "",
-        "- A GPU engine, a real tokenizer, or more than one tenant, model, window or price version.",
+        s.get("not_shown_line") or "- A GPU engine, a real tokenizer, or more than one tenant, model, window or price version.",
         "- A rerun, a restart from a cursor, a late row (the MISMATCH path), or any injected failure.",
         "- The 2-hour settle-after of the shipped CronJob; this run used %s." % s.get("settle_after", "?"),
         "- A market exchange rate or a list price: both were seeded for the run.",
