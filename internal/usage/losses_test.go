@@ -377,3 +377,22 @@ func TestALossCoversARecordStampedBeforeTheClockSteppedBack(t *testing.T) {
 		t.Fatalf("a record that ended at %v was lost, and the loss rows are %+v", stamped, ls)
 	}
 }
+
+// The latest end time is kept as a wall-clock time.
+// A time read from the system clock also carries a monotonic reading, and two such times compare by it, which keeps
+// running forward through a backward step of the wall clock; a loss bounded that way would end before a record it
+// covers.
+// Mutation that turns this red: keep the stamp as Submit read it.
+func TestTheLatestEndIsKeptWithoutAMonotonicReading(t *testing.T) {
+	r, _ := testRecorder(func(b []Record) ([]bool, error) { return make([]bool, len(b)), nil })
+	t.Cleanup(r.Close)
+	rec := recN(0)
+	rec.EndedAt = time.Time{}
+	r.Submit(rec)
+	r.acct.Lock()
+	latest := r.latestEnd
+	r.acct.Unlock()
+	if latest.IsZero() || latest != latest.Round(0) {
+		t.Fatalf("the latest end %v is zero or carries a monotonic reading", latest)
+	}
+}

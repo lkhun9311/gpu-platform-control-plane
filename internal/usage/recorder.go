@@ -494,8 +494,9 @@ func (r *Recorder) track(rec Record) {
 		r.unsettled = map[string][]time.Time{}
 	}
 	r.unsettled[rec.EntryID] = append(r.unsettled[rec.EntryID], rec.EndedAt)
-	if rec.EndedAt.After(r.latestEnd) {
-		r.latestEnd = rec.EndedAt
+	// Round(0) drops the monotonic reading, so the comparison here and the loss bound are by wall-clock time.
+	if end := rec.EndedAt.Round(0); end.After(r.latestEnd) {
+		r.latestEnd = end
 	}
 }
 

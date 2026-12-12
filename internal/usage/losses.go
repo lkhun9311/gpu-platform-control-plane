@@ -189,7 +189,7 @@ func (r *Recorder) RecordLosses(ctx context.Context, s *Store) error {
 		return nil
 	}
 	// A record stamped before the clock stepped back ended after the clock's reading now, and the span must cover it.
-	upTo := r.clock()
+	upTo := r.clock().Round(0)
 	if !latest.Before(upTo) {
 		upTo = latest.Add(time.Microsecond)
 	}
