@@ -47,6 +47,7 @@ class Cell:
         self.fault = {}
         self.job = {"succeeded": 1, "failed": 0}
         self.batch = []
+        self.drop = []  # files removed after saving, as a run that failed to archive them would leave
 
     def rid(self, i):
         return "%s-%d" % (self.prefix, i // 2 if self.dup else i)
@@ -92,6 +93,8 @@ class Cell:
         dump(os.path.join(d, "batch.json"), self.batch)
         dump(os.path.join(d, "prices.json"), [{"version": 1, "model": MODEL, "input_usd_per_mtok": PIN,
                                                "output_usd_per_mtok": POUT}])
+        for name in self.drop:
+            os.remove(os.path.join(d, name))
         return d
 
 
@@ -223,6 +226,16 @@ class ScoreCellsTest(unittest.TestCase):
         c = dup()
         c.lines[0]["output_usd"] += D("0.000000000001")
         self.assertVerdict(c, "FAIL", "I5")
+
+    def test_a_cell_without_its_gap_record_fails(self):
+        c = dup()
+        c.drop = ["ingest-gaps.json"]
+        self.assertVerdict(c, "FAIL", "ingest-gaps.json")
+
+    def test_a_cell_without_its_invoice_fails(self):
+        c = cut(accuracy="engine_partial", final=True)
+        c.drop = ["invoice.json"]
+        self.assertVerdict(c, "FAIL", "invoice.json")
 
     def test_two_requests_with_one_id_are_two_charges(self):
         self.assertVerdict(dup(), "PASS")

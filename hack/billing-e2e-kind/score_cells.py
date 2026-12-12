@@ -128,8 +128,19 @@ def overlaps(gap, w_from, w_to):
     return g_from < w_to and (g_to is None or g_to > w_from)
 
 
+# Every cell's final state is read from these; a file the harness did not write, or wrote empty, would read as no rows
+# and no gaps, which several checks accept, so its absence fails the cell rather than passing it.
+REQUIRED = ("invoice.json", "invoice-lines.json", "reconciliations.json", "control-api-ledger.json", "ingest-gaps.json",
+            "prices.json", "job.json", "fault.json")
+
+
 def common(d, settings, at, reasons, checks):
-    """I1 to I4 on one cell's final state; returns the facts the cell's own expectations use."""
+    """I1 to I5 on one cell's final state; returns the facts the cell's own expectations use."""
+    missing = [n for n in REQUIRED if load(d, n) is None]
+    if not os.path.isdir(os.path.join(d, "client-raw", "out")):
+        missing.append("client-raw/out")
+    if missing:
+        reasons.append("the cell's evidence is missing or empty: %s" % ", ".join(missing))
     inv = load(d, "invoice.json") or {}
     lines = load(d, "invoice-lines.json", []) or []
     ctl = load(d, "control-api-ledger.json", []) or []
