@@ -274,6 +274,97 @@ lib() {
     bash -c ". hack/lib/train-session.sh; . hack/lib/gpu-ttl.sh; . hack/lib/gpu-fault.sh; . hack/lib/restart-session.sh; $script" 2>&1
 }
 
+# The sampler must not put a large MLTrainingJob in one argv entry because Linux limits each argument to 128 KiB.
+out="$(lib sample-large "
+rk() {
+  python3 -c 'import json; print(json.dumps({\"metadata\": {\"annotations\": {\"large\": \"x\" * 300000}}, \"status\": {\"attempts\": [{\"index\": 1}]}}))'
+}
+mkdir -p '$work/sample'
+restart_sample x '$work/sample'
+")"
+if [[ "$(wc -l <"$work/sample/timeline.jsonl")" == 1 ]] && python3 -c '
+import json, sys
+row = json.load(open(sys.argv[1]))
+sys.exit(0 if row["status"] == {"attempts": [{"index": 1}]} and len(row["annotations"]["large"]) == 300000 else 1)
+' "$work/sample/timeline.jsonl"; then
+  ok "restart_sample records a 300 KB MLTrainingJob status and annotations"
+else
+  bad "restart_sample did not record a 300 KB MLTrainingJob: $out"
+fi
+
+# Every cluster object reader must keep a 300 KB JSON document out of argv.
+mkdir -p "$work/rules/large-readers"
+cat >"$work/rules/large-readers/kubectl.sh" <<'EOF'
+case " $* " in
+  *" patch application "*) echo '{}' ;;
+  *" get nodes "*) LARGE_KIND=nodes ;;
+  *" get pods "*"nvidia-device-plugin"*) LARGE_KIND=plugins ;;
+  *" get pods "*"gpu-simulator"*) exit 0 ;;
+  *" get application "*) LARGE_KIND=application ;;
+  *" get clusterqueues "*) LARGE_KIND=clusterqueue ;;
+  *" get mltrainingjob "*) LARGE_KIND=job ;;
+  *" get pods "*) LARGE_KIND=pods ;;
+  *) exit 1 ;;
+esac
+[[ -n "${LARGE_KIND:-}" ]] || exit 0
+export LARGE_KIND
+python3 -c '
+import json, os
+pad = "x" * 300000
+kind = os.environ["LARGE_KIND"]
+phase = os.environ.get("LARGE_PHASE", "")
+ready = [{"type": "Ready", "status": "True"}]
+objects = {
+    "nodes": {"items": [{"metadata": {"name": "node-a", "annotations": {"large": pad}, "labels": {"topology.kubernetes.io/zone": "ap-northeast-2a"}}, "spec": {"providerID": "aws:///ap-northeast-2a/i-a"}, "status": {"allocatable": {"nvidia.com/gpu": "1"}, "conditions": ready}}]},
+    "plugins": {"items": [{"metadata": {"annotations": {"large": pad}}, "spec": {"nodeName": "node-a"}, "status": {"conditions": ready}}]},
+    "application": {"metadata": {"annotations": {"large": pad}}, "status": {"operationState": {"startedAt": "2999-01-01T00:00:00Z", "phase": "Succeeded"}, "sync": {"status": "Synced", "revision": "abc123"}}},
+    "clusterqueue": {"items": [{"metadata": {"name": "gpu-train-a", "annotations": {"large": pad}}, "status": {"conditions": [{"type": "Active", "status": "True"}]}}]},
+    "job": {"metadata": {"annotations": {"large": pad}}, "status": {"phase": phase, "admittedAt": "2026-01-01T00:00:00Z", "runningObservedAt": "2026-01-01T00:01:00Z", "admitToRunningSeconds": 60}},
+    "pods": {"items": [{"metadata": {"name": "q-0", "annotations": {"large": pad}}, "spec": {}}]},
+}
+print(json.dumps(objects[kind]))'
+EOF
+out="$(lib large-readers '
+export LARGE_PHASE=Admitted
+train_qualify_nodes ctx gpu 1 0 1 >/dev/null || exit
+train_node_zones ctx gpu ap-northeast-2a >/dev/null || exit
+train_sync_app ctx app 0 >/dev/null || exit
+train_only_clusterqueue ctx gpu-train-a 0 >/dev/null || exit
+train_qualification_held ctx ns q 0 1 >/dev/null || exit
+export LARGE_PHASE=Succeeded
+train_qualification_released ctx ns q 0 >/dev/null || exit
+echo passed')"
+if [[ "$out" == passed ]]; then
+  ok "the training gates read 300 KB cluster objects on stdin"
+else
+  bad "a training gate did not read a 300 KB cluster object: $out"
+fi
+
+out="$(lib large-operator '
+python3 -c '\''import json; print(json.dumps({"items": [{"metadata": {"name": "manager", "annotations": {"large": "x" * 300000}}, "status": {"conditions": [{"type": "Ready", "status": "True"}], "containerStatuses": [{"name": "manager", "imageID": "repo@sha256:good"}]}}]}))'\'' | restart_operator_pods_check sha256:good
+')"
+if [[ -z "$out" ]]; then
+  ok "the operator gate reads a 300 KB Pod list on stdin"
+else
+  bad "the operator gate did not read a 300 KB Pod list: $out"
+fi
+
+out="$(lib large-instances '
+aws() {
+  if [[ " $* " == *" describe-instances "* ]]; then
+    python3 -c '\''import json; print(json.dumps([[f"i-{i:08x}", "g5.xlarge", None] for i in range(10000)]))'\''
+  else
+    echo '\''[["g5.xlarge", 4]]'\''
+  fi
+}
+train_gvt_vcpu_in_use region on-demand >/dev/null && echo passed
+')"
+if [[ "$out" == passed ]]; then
+  ok "the quota gate reads a 300 KB instance list on stdin"
+else
+  bad "the quota gate did not read a 300 KB instance list: $out"
+fi
+
 # A credential helper that hangs is not bounded by kubectl's request timeout, so rk is cut by the wall clock (codex
 # gpt-6-astra attack of the retarget registration).
 # Measured by hand with the real kubectl on 2026-11-05: an exec plugin that sleeps 30 s held a GET with
@@ -703,6 +794,9 @@ fi
 crd_json="$(python3 -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' config/crd/bases/platform.lkhun9311.github.io_mltrainingjobs.yaml 2>&1)"
 out="$(bash -c '. hack/lib/train-session.sh; . hack/lib/gpu-ttl.sh; . hack/lib/gpu-fault.sh; . hack/lib/restart-session.sh; restart_crd_check "$1"; echo "rc=$?"' _ "$crd_json")"
 if [[ "$out" == "rc=0" ]]; then ok "the repository's CRD has both fields the gate requires"; else bad "the gate refuses the repository's own CRD: $out"; fi
+python3 -c 'import json, sys; c = json.loads(sys.argv[1]); c["metadata"] = {"annotations": {"large": "x" * 300000}}; print(json.dumps(c))' "$crd_json" >"$work/large-crd.json"
+out="$(lib large-crd 'restart_crd_check "$(cat '"$work"'/large-crd.json)"; echo "rc=$?"')"
+if [[ "$out" == "rc=0" ]]; then ok "the CRD gate reads a 300 KB object on stdin"; else bad "the CRD gate did not read a 300 KB object: $out"; fi
 for drop in nodeUIDs maxRestarts; do
   bent="$(python3 -c '
 import json, sys

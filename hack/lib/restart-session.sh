@@ -773,16 +773,7 @@ restart_operator_gate() {
     echo "could not read the operator Pods: ${pods:0:200}"
     return 1
   }
-  bad="$(python3 -c '
-import json, sys
-want, pods = sys.argv[1], json.loads(sys.argv[2]).get("items", [])
-ready = [p for p in pods if any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions", []))]
-if not ready:
-    print("no Ready operator Pod")
-for p in ready:
-    for c in p["status"].get("containerStatuses", []):
-        if c["name"] == "manager" and not c.get("imageID", "").endswith(want):
-            print(p["metadata"]["name"] + " runs " + c.get("imageID", "?"))' "$expected" "$pods" 2>&1)"
+  bad="$(printf '%s' "$pods" | restart_operator_pods_check "$expected")"
   if [[ -n "$bad" ]]; then
     echo "the operator is not the deployed revision's image $expected: $bad"
     return 1
@@ -809,6 +800,20 @@ for p in ready:
   echo "operator at $rev runs $expected, the CRD has maxRestarts and nodeUIDs, and the webhook refuses a missing claim and accepts a case"
 }
 
+# restart_operator_pods_check DIGEST: prints any reason the operator Pod list on stdin does not run DIGEST.
+restart_operator_pods_check() {
+  python3 -c '
+import json, sys
+want, pods = sys.argv[1], json.load(sys.stdin).get("items", [])
+ready = [p for p in pods if any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions", []))]
+if not ready:
+    print("no Ready operator Pod")
+for p in ready:
+    for c in p["status"].get("containerStatuses", []):
+        if c["name"] == "manager" and not c.get("imageID", "").endswith(want):
+            print(p["metadata"]["name"] + " runs " + c.get("imageID", "?"))' "$1" 2>&1
+}
+
 # restart_webhook_refused_claim OUT: OUT, a refused dry run of a job naming a missing claim, is the webhook's refusal of
 # that claim; prints why not.
 # Any failure of the request passed for one before, so a throttled or dropped call credited the webhook with a refusal
@@ -833,10 +838,10 @@ restart_webhook_refused_claim() {
 # A field the schema lacks is pruned from what the operator writes, so a status without nodeUIDs would leave the barrier
 # on the name-only check while the run reported the UID protection as tested (codex review before the re-verification).
 restart_crd_check() {
-  python3 -c '
+  printf '%s' "$1" | python3 -c '
 import json, sys
 try:
-    v = [v for v in json.loads(sys.argv[1])["spec"]["versions"] if v.get("storage")][0]
+    v = [v for v in json.load(sys.stdin)["spec"]["versions"] if v.get("storage")][0]
     props = v["schema"]["openAPIV3Schema"]["properties"]
 except (ValueError, KeyError, IndexError, TypeError) as exc:
     sys.exit(f"the deployed MLTrainingJob CRD could not be read: {type(exc).__name__}")
@@ -846,7 +851,7 @@ if "maxRestarts" not in spec:
     sys.exit("the deployed MLTrainingJob CRD has no spec.distributed.maxRestarts")
 if "nodeUIDs" not in attempt:
     sys.exit("the deployed MLTrainingJob CRD has no status.attempts[].nodeUIDs, so the operator could not keep them")
-' "$1" 2>&1
+' 2>&1
 }
 
 # The widest bracket a clock probe may have, score_eks.py's CLOCK_BRACKET_S: a probe wider than this is retried here,
@@ -1869,15 +1874,15 @@ restart_wait_group() {
 restart_sample() {
   local name="$1" dir="$2" mltj
   mltj="$(rk -n "$RESTART_NS" get mltrainingjob "$name" -o json 2>&1)" || mltj=null
-  python3 -c '
+  printf '%s' "$mltj" | python3 -c '
 import datetime, json, sys
 try:
-    m = json.loads(sys.argv[1]) or {}
+    m = json.load(sys.stdin) or {}
 except ValueError:
     m = {}
 print(json.dumps({"observed": datetime.datetime.now(datetime.timezone.utc).isoformat(), "status": m.get("status"),
                   "annotations": (m.get("metadata") or {}).get("annotations")}, sort_keys=True))
-' "$mltj" >>"$dir/timeline.jsonl"
+' >>"$dir/timeline.jsonl"
 }
 
 # restart_sampling NAME DIR DEADLINE: restart_sample every RESTART_POLL, in the background, until DIR/sampling.stop
