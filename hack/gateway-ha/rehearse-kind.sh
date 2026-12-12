@@ -692,19 +692,25 @@ redisfreeze() {
   smoke
 }
 
+# ONLY=rediskill reruns test D alone, on the arm it applies to, after its fault was found too short to exercise.
+# The scorer then refuses every other test as missing, which is expected for such a run and not a result.
+# It is parsed here, outside the study, so the test that every study line passes the gate first still reads them all.
+case "${ONLY:-}" in
+  "") D_ONLY=false ;;
+  rediskill) D_ONLY=true ;;
+  *) die "ONLY=$ONLY: only rediskill is supported" ;;
+esac
+
 # --- the study -----------------------------------------------------------------------------------------------------
 
 : >"$OUT/clock-offsets.tsv"
 for rep in $(seq 1 "$REPS"); do
-  # ONLY=rediskill reruns test D alone, on the arm it applies to, after its fault was found too short to exercise.
-  # The scorer then refuses every other test as missing, which is expected for such a run and not a result.
-  if [ "${ONLY:-}" = rediskill ]; then
+  if $D_ONLY; then
     log "== rep $rep test D only"
     apply_arm tobe
     rediskill "$rep"
     continue
   fi
-  [ -z "${ONLY:-}" ] || die "ONLY=$ONLY: only rediskill is supported"
   # The arm order alternates by repetition, so a drift over the run does not always favour the same arm.
   if [ $((rep % 2)) = 1 ]; then order="asis tobe"; else order="tobe asis"; fi
   for arm in $order; do
