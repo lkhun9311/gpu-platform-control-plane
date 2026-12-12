@@ -1,0 +1,263 @@
+{
+    "apiVersion": "argoproj.io/v1alpha1",
+    "kind": "Application",
+    "metadata": {
+        "annotations": {
+            "argocd.argoproj.io/sync-wave": "0",
+            "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"argoproj.io/v1alpha1\",\"kind\":\"Application\",\"metadata\":{\"annotations\":{\"argocd.argoproj.io/sync-wave\":\"0\"},\"finalizers\":[\"resources-finalizer.argocd.argoproj.io\"],\"name\":\"gpu-platform-gateway\",\"namespace\":\"argocd\"},\"spec\":{\"destination\":{\"namespace\":\"gpu-platform-control-plane-system\",\"server\":\"https://kubernetes.default.svc\"},\"project\":\"default\",\"source\":{\"path\":\"config/gateway\",\"repoURL\":\"git://172.18.0.13/drill.git\",\"targetRevision\":\"main\"},\"syncPolicy\":{\"automated\":{\"prune\":true,\"selfHeal\":true},\"syncOptions\":[\"CreateNamespace=true\"]}}}\n"
+        },
+        "creationTimestamp": "2026-12-12T07:33:39Z",
+        "finalizers": [
+            "resources-finalizer.argocd.argoproj.io"
+        ],
+        "generation": 17,
+        "name": "gpu-platform-gateway",
+        "namespace": "argocd",
+        "resourceVersion": "893",
+        "uid": "262ce8c6-c5ee-45c1-a117-0a875cb27db4"
+    },
+    "spec": {
+        "destination": {
+            "namespace": "gpu-platform-control-plane-system",
+            "server": "https://kubernetes.default.svc"
+        },
+        "project": "default",
+        "source": {
+            "path": "config/gateway",
+            "repoURL": "git://172.18.0.13/drill.git",
+            "targetRevision": "main"
+        },
+        "syncPolicy": {
+            "automated": {
+                "prune": true,
+                "selfHeal": true
+            },
+            "syncOptions": [
+                "CreateNamespace=true"
+            ]
+        }
+    },
+    "status": {
+        "controllerNamespace": "argocd",
+        "health": {
+            "status": "Healthy"
+        },
+        "history": [
+            {
+                "deployStartedAt": "2026-12-12T07:33:40Z",
+                "deployedAt": "2026-12-12T07:33:42Z",
+                "id": 0,
+                "initiatedBy": {
+                    "automated": true
+                },
+                "revision": "47e104368098ef11fadb5de72670154b03ab37ae",
+                "source": {
+                    "path": "config/gateway",
+                    "repoURL": "git://172.18.0.13/drill.git",
+                    "targetRevision": "main"
+                }
+            }
+        ],
+        "operationState": {
+            "finishedAt": "2026-12-12T07:33:42Z",
+            "message": "successfully synced (all tasks run)",
+            "operation": {
+                "initiatedBy": {
+                    "automated": true
+                },
+                "retry": {
+                    "limit": 5
+                },
+                "sync": {
+                    "prune": true,
+                    "revision": "47e104368098ef11fadb5de72670154b03ab37ae",
+                    "syncOptions": [
+                        "CreateNamespace=true"
+                    ]
+                }
+            },
+            "phase": "Succeeded",
+            "startedAt": "2026-12-12T07:33:40Z",
+            "syncResult": {
+                "resources": [
+                    {
+                        "group": "",
+                        "hookPhase": "Running",
+                        "kind": "Namespace",
+                        "message": "namespace/gpu-platform-control-plane-system created",
+                        "name": "gpu-platform-control-plane-system",
+                        "namespace": "",
+                        "status": "Synced",
+                        "syncPhase": "PreSync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "",
+                        "hookPhase": "Running",
+                        "kind": "ServiceAccount",
+                        "message": "serviceaccount/gateway created",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "ClusterRole",
+                        "message": "clusterrole.rbac.authorization.k8s.io/gateway-role reconciled. reconciliation required create\n\tmissing rules added:\n\t\t{Verbs:[get list watch] APIGroups:[platform.lkhun9311.github.io] Resources:[inferencedeployments gpuquotapolicies] ResourceNames:[] NonResourceURLs:[]}. clusterrole.rbac.authorization.k8s.io/gateway-role configured. Warning: resource clusterroles/gateway-role is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by  apply.  apply should only be used on resources created declaratively by either  create --save-config or  apply. The missing annotation will be patched automatically.",
+                        "name": "gateway-role",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "ClusterRoleBinding",
+                        "message": "clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding reconciled. reconciliation required create\n\tmissing subjects added:\n\t\t{Kind:ServiceAccount APIGroup: Name:gateway Namespace:gpu-platform-control-plane-system}. clusterrolebinding.rbac.authorization.k8s.io/gateway-rolebinding configured. Warning: resource clusterrolebindings/gateway-rolebinding is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by  apply.  apply should only be used on resources created declaratively by either  create --save-config or  apply. The missing annotation will be patched automatically.",
+                        "name": "gateway-rolebinding",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "Role",
+                        "message": "role.rbac.authorization.k8s.io/gateway-secret-reader reconciled. reconciliation required create\n\tmissing rules added:\n\t\t{Verbs:[get list watch] APIGroups:[] Resources:[secrets] ResourceNames:[gateway-api-keys] NonResourceURLs:[]}. role.rbac.authorization.k8s.io/gateway-secret-reader configured. Warning: resource roles/gateway-secret-reader is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by  apply.  apply should only be used on resources created declaratively by either  create --save-config or  apply. The missing annotation will be patched automatically.",
+                        "name": "gateway-secret-reader",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "rbac.authorization.k8s.io",
+                        "hookPhase": "Running",
+                        "kind": "RoleBinding",
+                        "message": "rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding reconciled. reconciliation required create\n\tmissing subjects added:\n\t\t{Kind:ServiceAccount APIGroup: Name:gateway Namespace:gpu-platform-control-plane-system}. rolebinding.rbac.authorization.k8s.io/gateway-secret-reader-binding configured. Warning: resource rolebindings/gateway-secret-reader-binding is missing the kubectl.kubernetes.io/last-applied-configuration annotation which is required by  apply.  apply should only be used on resources created declaratively by either  create --save-config or  apply. The missing annotation will be patched automatically.",
+                        "name": "gateway-secret-reader-binding",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "",
+                        "hookPhase": "Running",
+                        "kind": "Service",
+                        "message": "service/gateway created",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    },
+                    {
+                        "group": "apps",
+                        "hookPhase": "Running",
+                        "kind": "Deployment",
+                        "message": "deployment.apps/gateway created",
+                        "name": "gateway",
+                        "namespace": "gpu-platform-control-plane-system",
+                        "status": "Synced",
+                        "syncPhase": "Sync",
+                        "version": "v1"
+                    }
+                ],
+                "revision": "47e104368098ef11fadb5de72670154b03ab37ae",
+                "source": {
+                    "path": "config/gateway",
+                    "repoURL": "git://172.18.0.13/drill.git",
+                    "targetRevision": "main"
+                }
+            }
+        },
+        "reconciledAt": "2026-12-12T07:33:42Z",
+        "resources": [
+            {
+                "health": {
+                    "status": "Healthy"
+                },
+                "kind": "Service",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "kind": "ServiceAccount",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "apps",
+                "health": {
+                    "status": "Healthy"
+                },
+                "kind": "Deployment",
+                "name": "gateway",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "ClusterRole",
+                "name": "gateway-role",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "ClusterRoleBinding",
+                "name": "gateway-rolebinding",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "gateway-secret-reader",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            },
+            {
+                "group": "rbac.authorization.k8s.io",
+                "kind": "RoleBinding",
+                "name": "gateway-secret-reader-binding",
+                "namespace": "gpu-platform-control-plane-system",
+                "status": "Synced",
+                "version": "v1"
+            }
+        ],
+        "sourceType": "Kustomize",
+        "summary": {
+            "images": [
+                "localhost:5055/gateway-drill@sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f"
+            ]
+        },
+        "sync": {
+            "comparedTo": {
+                "destination": {
+                    "namespace": "gpu-platform-control-plane-system",
+                    "server": "https://kubernetes.default.svc"
+                },
+                "source": {
+                    "path": "config/gateway",
+                    "repoURL": "git://172.18.0.13/drill.git",
+                    "targetRevision": "main"
+                }
+            },
+            "revision": "47e104368098ef11fadb5de72670154b03ab37ae",
+            "status": "Synced"
+        }
+    }
+}

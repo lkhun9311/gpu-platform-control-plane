@@ -1,0 +1,32 @@
+{
+  "url": "http://gwha-gateway.gateway-ha.svc:8080/v1/chat/completions",
+  "model": "stub",
+  "rates": [
+    50,
+    100,
+    200,
+    400,
+    800,
+    1200,
+    1600,
+    2000,
+    2500,
+    3000,
+    4000,
+    5000,
+    6000,
+    8000,
+    10000,
+    12000,
+    16000
+  ],
+  "step_s": 30,
+  "start_unix_ms": 1797034167379.065,
+  "steps_run": 15,
+  "stopped_why": "step 14 at 10000/s completed 0.4469 of its requests, below 0.5",
+  "max_tokens": 16,
+  "timeout_s": 30,
+  "interrupted": false,
+  "rows_written": 1345500,
+  "rows_expected": 1345500
+}

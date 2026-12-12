@@ -1,0 +1,6 @@
+NAME                             READY   STATUS    RESTARTS   AGE   IP            NODE           NOMINATED NODE   READINESS GATES
+gateway-redis-7c79fc9b87-6gcxv   1/1     Running   0          38m   10.244.1.26   gwha-worker2   <none>           <none>
+gwha-client                      1/1     Running   0          99m   10.244.2.5    gwha-worker    <none>           <none>
+gwha-gateway-64b9d6b595-2g4ct    1/1     Running   0          12s   10.244.2.13   gwha-worker    <none>           <none>
+gwha-gateway-64b9d6b595-5z5nc    1/1     Running   0          12s   10.244.1.36   gwha-worker2   <none>           <none>
+gwha-gateway-64b9d6b595-zn88c    1/1     Running   0          12s   10.244.1.35   gwha-worker2   <none>           <none>

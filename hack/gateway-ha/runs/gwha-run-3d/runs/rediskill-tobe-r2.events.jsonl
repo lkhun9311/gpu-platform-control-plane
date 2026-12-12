@@ -1,0 +1,2 @@
+{"event":"redis_stop","before_ms":1797042586935.676,"after_ms":1797042587907.019,"ok":true,"detail":"Pod deleted, held down 10s, failed pings after scale-up 2"}
+{"event":"redis_back","before_ms":1797042598337.667,"after_ms":1797042598709.323,"ok":true,"detail":""}

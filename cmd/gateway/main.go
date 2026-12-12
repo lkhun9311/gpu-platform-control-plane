@@ -27,6 +27,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
@@ -164,6 +165,8 @@ func main() {
 		usageOTLPCAFile string
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
+		// shutdownLinger is 0 by default, because a single replica has no other Pod for a closed connection to move to.
+		shutdownLinger time.Duration
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -179,7 +182,21 @@ func main() {
 
 		// rateLimit selects where tenants' buckets live; memory, the default, is the store this gateway always had.
 		rateLimit rateLimitFlags
+		// inflight is the tenant in-flight cap, kept on whichever store rateLimit selects; empty caps nobody.
+		inflight inflightFlags
 	)
+	flag.StringVar(&inflight.caps, "tenant-max-inflight", "",
+		"the most requests a tenant may have being served at once, as tenant=N pairs separated by commas, with *=N for every "+
+			"tenant not named; empty, the default, caps nobody. Kept on the --rate-limit-store: memory counts in this process, "+
+			"redis keeps leased reservations every replica shares and needs --rate-limit-redis-failure-policy=closed, because it "+
+			"has no local fallback.")
+	flag.DurationVar(&inflight.leaseTTL, "tenant-inflight-lease-ttl", gateway.DefaultInflightLeaseTTL,
+		"redis store: how long an in-flight reservation outlives its holder's last renewal, which bounds how long a dead "+
+			"replica's reservations keep their slots and how long a Redis that lost its data refuses requests.")
+	flag.StringVar(&inflight.keyPrefix, "tenant-inflight-redis-key-prefix", gateway.DefaultInflightKeyPrefix,
+		"redis store: prefix of every in-flight key. Must differ from every other deployment's on the same Redis, and must be "+
+			"set whenever --rate-limit-redis-key-prefix is. The Redis must run with no persistence and maxmemory-policy "+
+			"noeviction, which the gateway checks at start.")
 	flag.StringVar(&rateLimit.store, "rate-limit-store", rateLimitStoreMemory,
 		"where each tenant's token bucket lives: memory (this process; run one replica) or redis (shared by every replica). "+
 			"redis refuses --admission-mode other than off, and answers 503 for HoldCap and PrefixAffinity backends, "+
@@ -300,6 +317,10 @@ func main() {
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
+	flag.DurationVar(&shutdownLinger, "shutdown-linger", 0,
+		"after a stop signal, keep answering on open connections for up to this long, each response asking its "+
+			"client to close the connection, before the drain closes the connections still idle; "+
+			"0 starts the drain at the signal. The Pod's terminationGracePeriodSeconds must cover it as well.")
 	// The routing sizes default to what the prefix-aware routing study registered, so a gateway started with no
 	// flags, as Argo starts it, runs the registered treatment; they matter only to backends that name a policy.
 	routing := gateway.DefaultRoutingConfig()
@@ -418,6 +439,17 @@ func main() {
 			log.Error(err, "close the rate limit store")
 		}
 	}()
+	closeInflight, err := installInflightLimiter(s, rateLimit, inflight)
+	if err != nil {
+		log.Error(err, "configure the tenant in-flight cap", "store", rateLimit.store)
+		os.Exit(1)
+	}
+	// Closed after serve returns for the same reason: a draining request still renews and releases its reservation.
+	defer func() {
+		if err := closeInflight(); err != nil {
+			log.Error(err, "close the in-flight store")
+		}
+	}()
 	// Install the admission-control implementation resolved from --admission-mode above.
 	//
 	// Why here rather than in the struct literal: SetAdmitter is exported for the same reason
@@ -507,7 +539,7 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("serving", "addr", api.Addr)
-	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter)
+	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, shutdownLinger, stopAdmitter)
 	// A fresh context, because ctx is already cancelled by the signal that started the drain.
 	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
 	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
@@ -574,11 +606,45 @@ func runExitSteps(ctx context.Context, steps ...exitStep) {
 }
 
 // serve answers on both listeners until ctx ends, then drains: it returns only once in-flight requests have
-// finished or grace has run out, so the caller returning ends nothing that was still being answered.
+// finished or linger plus grace has run out, so the caller returning ends nothing that was still being answered.
 // The error is a serving failure before any signal; a request cut at the grace is logged, not returned.
+//
+// linger is the time between the signal and the drain during which every response asks its client to close the
+// connection it came on.
+// Shutdown closes each idle keep-alive connection at once, and a client that had just taken one of those from its
+// pool has already written its request onto it, so it reads EOF with nothing answered.
+// HTTP/1.1 gives the server no way to warn a client off an idle connection, and a client may not resend a POST on
+// its own, so such a request fails outright.
+// gwha-run-2's rolling restart lost one request with exactly that signature: a reused connection, EOF 0.14 ms after the send.
+// During the linger each connection the client uses again is answered and then closed, and the client dials a new one
+// to a Pod still in the endpoints, so the drain only closes connections that carried nothing for the whole linger.
+// It ends early once every API connection has closed, so a gateway nobody is talking to stops as before.
 func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
-	metrics *http.Server, metricsLn net.Listener, grace time.Duration, stopAdmitter func()) error {
+	metrics *http.Server, metricsLn net.Listener, grace, linger time.Duration, stopAdmitter func()) error {
 	log := logr.FromContextOrDiscard(ctx)
+	var draining atomic.Bool
+	var open atomic.Int64
+	inner := api.Handler
+	api.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Set before the handler runs, so the header goes out with a stream's first bytes as well.
+		// net/http closes the connection after a response that carries it, and the client does not reuse it.
+		if draining.Load() {
+			w.Header().Set("Connection", "close")
+		}
+		inner.ServeHTTP(w, r)
+	})
+	connState := api.ConnState
+	api.ConnState = func(c net.Conn, st http.ConnState) {
+		switch st {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			open.Add(-1)
+		}
+		if connState != nil {
+			connState(c, st)
+		}
+	}
 	go func() {
 		// ErrServerClosed is what Shutdown produces and is not a failure; reporting it would put an error in
 		// the log of every clean stop.
@@ -598,16 +664,22 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 		return err
 	case <-ctx.Done():
 	}
+	draining.Store(true)
 
 	// Bounded, because Shutdown waits for every in-flight request and a stuck upstream would otherwise hold the
 	// process until the kubelet's SIGKILL, and the graceful path would have bought nothing.
-	// The caller keeps grace under the Pod's terminationGracePeriodSeconds, so the cut is this program's decision.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
+	// One deadline covers the linger and the drain, so a slow step cannot push the whole stop past linger plus grace.
+	// The caller keeps that sum under the Pod's terminationGracePeriodSeconds, so the cut is this program's decision.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), linger+grace)
 	defer cancel()
 	// Metrics first: readiness lives on that listener, so closing it takes this Pod out of Service endpoints
 	// before the API server stops accepting, and new requests stop arriving while the ones already here finish.
 	if err := metrics.Shutdown(shutdownCtx); err != nil {
 		log.Error(err, "metrics server did not shut down cleanly")
+	}
+	if linger > 0 {
+		lingerFor(open.Load, linger)
+		log.Info("linger over; draining", "openConnections", open.Load())
 	}
 	if err := api.Shutdown(shutdownCtx); err != nil {
 		log.Error(err, "in-flight requests were cut short by the shutdown deadline")
@@ -621,6 +693,16 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 	// Stopping them first left the guard failing open over the whole drain.
 	stopAdmitter()
 	return nil
+}
+
+// lingerFor waits until open reports no connection or d has passed, whichever is first.
+// It polls rather than waiting on the connection hook, because a hook that blocked would stall net/http's own
+// accounting of the connection it reports.
+func lingerFor(open func() int64, d time.Duration) {
+	deadline := time.Now().Add(d)
+	for open() > 0 && time.Now().Before(deadline) {
+		time.Sleep(min(50*time.Millisecond, time.Until(deadline)))
+	}
 }
 
 // The two values --rate-limit-store accepts.
@@ -669,6 +751,75 @@ func installRateLimiter(s *gateway.Server, f rateLimitFlags, mode gateway.Admiss
 		return s.InitSharedRateLimiter(cfg)
 	default:
 		return nil, fmt.Errorf("unknown --rate-limit-store %q: want memory or redis", f.store)
+	}
+}
+
+// inflightFlags is what --tenant-max-inflight and --tenant-inflight-lease-ttl parsed into.
+type inflightFlags struct {
+	caps      string
+	leaseTTL  time.Duration
+	keyPrefix string
+}
+
+// checkInflightKeyPrefix refuses in-flight keys that a second deployment, or the rate limit's own keys, could share.
+// A deployment that moved its rate limit keys to share a Redis with another has said it shares one, and left at the
+// default the in-flight keys of both would still be one set of slots.
+// A prefix that begins the other could make a tenant's key of one store read as a key of the other.
+func checkInflightKeyPrefix(rateLimitPrefix, inflightPrefix string) error {
+	if inflightPrefix == "" {
+		return errors.New("--tenant-inflight-redis-key-prefix must not be empty")
+	}
+	if rateLimitPrefix != gateway.DefaultRedisKeyPrefix && inflightPrefix == gateway.DefaultInflightKeyPrefix {
+		return fmt.Errorf("--rate-limit-redis-key-prefix is %q, so set --tenant-inflight-redis-key-prefix too: "+
+			"at its default every deployment on this Redis would share in-flight slots", rateLimitPrefix)
+	}
+	if strings.HasPrefix(rateLimitPrefix, inflightPrefix) || strings.HasPrefix(inflightPrefix, rateLimitPrefix) {
+		return fmt.Errorf("--tenant-inflight-redis-key-prefix %q and --rate-limit-redis-key-prefix %q overlap", inflightPrefix,
+			rateLimitPrefix)
+	}
+	return nil
+}
+
+// installInflightLimiter puts the tenant in-flight cap on the store --rate-limit-store names.
+//
+// On the redis store the cap is refused unless the failure policy is closed.
+// The local policy answers an outage from each replica's own bucket, and a cap counted that way would admit N times
+// itself across N replicas; a deployment that set both would be told one thing and run another.
+func installInflightLimiter(s *gateway.Server, rl rateLimitFlags, f inflightFlags) (func() error, error) {
+	limits, err := gateway.ParseInflightLimits(f.caps)
+	if err != nil {
+		return nil, fmt.Errorf("--tenant-max-inflight: %w", err)
+	}
+	if !limits.Enabled() {
+		return noopClose, nil
+	}
+	switch rl.store {
+	case rateLimitStoreMemory:
+		return s.InitInflightLimiter(limits, nil)
+	case rateLimitStoreRedis:
+		if rl.redis.FailurePolicy != gateway.RedisFailureClosed {
+			return nil, fmt.Errorf("--tenant-max-inflight on the redis store needs --rate-limit-redis-failure-policy=closed, not %q: "+
+				"the in-flight store has no local fallback", rl.redis.FailurePolicy)
+		}
+		if err := checkInflightKeyPrefix(rl.redis.KeyPrefix, f.keyPrefix); err != nil {
+			return nil, err
+		}
+		cfg := gateway.RedisInflightConfig{
+			Addr:      rl.redis.Addr,
+			KeyPrefix: f.keyPrefix,
+			Timeout:   rl.redis.Timeout,
+			LeaseTTL:  f.leaseTTL,
+		}
+		if rl.passwordFile != "" {
+			raw, err := os.ReadFile(rl.passwordFile)
+			if err != nil {
+				return nil, fmt.Errorf("read --rate-limit-redis-password-file: %w", err)
+			}
+			cfg.Password = strings.TrimSpace(string(raw))
+		}
+		return s.InitInflightLimiter(limits, &cfg)
+	default:
+		return nil, fmt.Errorf("unknown --rate-limit-store %q: want memory or redis", rl.store)
 	}
 }
 
