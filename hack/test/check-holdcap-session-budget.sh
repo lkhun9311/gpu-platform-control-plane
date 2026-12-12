@@ -246,6 +246,46 @@ else
   bad "INTEGRATION=maybe was accepted: $(grep -m1 FATAL <<<"$out")"
 fi
 
+out="$(EXTRA_ENV=INTEGRATION_ONLY=yes session 560 $capacity)"
+if grep -q "INTEGRATION_ONLY=yes requires INTEGRATION=yes" <<<"$out"; then
+  ok "INTEGRATION_ONLY refuses to run without INTEGRATION=yes"
+else
+  bad "INTEGRATION_ONLY ran without INTEGRATION=yes: $(grep -m1 FATAL <<<"$out")"
+fi
+
+integration_only_env='INTEGRATION=yes INTEGRATION_ONLY=yes INTEGRATION_BUDGET=10200 INTEGRATION_AFTER=true INTEGRATION_AFTER_BUDGET=3600'
+INTEGRATION_PHASES='trace-bill ha redis'
+out="$(EXTRA_ENV="$integration_only_env" session 1 $capacity)"
+integration_only_ttl="$(sed -n 's/.*needs TTL_MINUTES of at least \([0-9][0-9]*\).*/\1/p' <<<"$out" | sed -n '1p')"
+if [[ -n "$integration_only_ttl" ]]; then
+  ok "INTEGRATION_ONLY needs TTL_MINUTES of at least $integration_only_ttl"
+else
+  bad "INTEGRATION_ONLY did not report its TTL minimum: $(grep -m1 FATAL <<<"$out")"
+fi
+if [[ -n "$integration_only_ttl" ]]; then
+  out="$(EXTRA_ENV="$integration_only_env" session "$integration_only_ttl" $capacity)"
+  if passed "$out" && ! grep -q "needs TTL_MINUTES" <<<"$out"; then
+    ok "INTEGRATION_ONLY passes every gate at its exact TTL minimum"
+  else
+    bad "INTEGRATION_ONLY was refused at its exact TTL minimum: $(grep -m1 FATAL <<<"$out")"
+  fi
+fi
+# Skipping the cells must shrink the card's time, so the same integration after the study asks for more minutes.
+out="$(EXTRA_ENV="${integration_only_env/INTEGRATION_ONLY=yes/INTEGRATION_ONLY=no}" session 1 $capacity)"
+with_cells_ttl="$(sed -n 's/.*needs TTL_MINUTES of at least \([0-9][0-9]*\).*/\1/p' <<<"$out" | sed -n '1p')"
+if [[ -n "$integration_only_ttl" && -n "$with_cells_ttl" ]] && ((integration_only_ttl < with_cells_ttl)); then
+  ok "INTEGRATION_ONLY leaves the cells out of the card's time ($integration_only_ttl against $with_cells_ttl minutes)"
+else
+  bad "INTEGRATION_ONLY asked for ${integration_only_ttl:-?} minutes, not fewer than the study's ${with_cells_ttl:-?}"
+fi
+out="$(EXTRA_ENV='INTEGRATION=yes INTEGRATION_ONLY=yes INTEGRATION_BUDGET=10199 INTEGRATION_AFTER=true INTEGRATION_AFTER_BUDGET=3600' session 560 $capacity)"
+if grep -q "INTEGRATION_BUDGET=10199 is less than 10200" <<<"$out"; then
+  ok "INTEGRATION_ONLY reserves the after-command budget before admitting the phases"
+else
+  bad "an integration-only budget without the after-command reserve was accepted: $(grep -m1 FATAL <<<"$out")"
+fi
+unset INTEGRATION_PHASES
+
 if ((fails)); then
   echo "$fails check(s) failed"
   exit 1

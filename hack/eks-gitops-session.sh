@@ -65,6 +65,11 @@
 #                     gate against controller-rendered vLLM engines on it (hack/eks-serve/release-study/README.md): v1, a
 #                     healthy, a slow and a never-Ready candidate, each restored to the saved spec; implies SERVE=yes and
 #                     needs TTL_MINUTES of at least 252
+#   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
+#                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
+#   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
+#                     (default empty); TARGET, KCTX and EKSINT_RUN identify the stack
+#   INTEGRATION_AFTER_BUDGET  seconds reserved for INTEGRATION_AFTER within INTEGRATION_BUDGET (default 3600)
 #   RELEASE_CARDS     with STUDY=release, 1 (default) for the one gpu_single card, or 2 for two cards of the same type in
 #                     the `gpu` group on Spot under the same price gate, where every release surges onto the second card
 #                     (engine.rollout Surge) and the claim is that no probe fails; never with any other study
@@ -259,8 +264,21 @@ MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
 # environment (restart_credential_pin) and terraform runs on the credential that was checked.
 CREDENTIAL_PIN=""
 INTEGRATION="${INTEGRATION:-no}"
+INTEGRATION_ONLY="${INTEGRATION_ONLY:-no}"
 INTEGRATION_BUDGET="${INTEGRATION_BUDGET:-5400}"
 INTEGRATION_PHASES="${INTEGRATION_PHASES:-trace-bill ha}"
+INTEGRATION_AFTER="${INTEGRATION_AFTER:-}"
+INTEGRATION_AFTER_BUDGET="${INTEGRATION_AFTER_BUDGET:-3600}"
+[[ "$INTEGRATION_AFTER_BUDGET" =~ ^[1-9][0-9]*$ ]] ||
+  die "INTEGRATION_AFTER_BUDGET must be whole seconds, not '$INTEGRATION_AFTER_BUDGET'"
+case "$INTEGRATION_ONLY" in
+  no) ;;
+  yes)
+    [[ "$INTEGRATION" == yes ]] || die "INTEGRATION_ONLY=yes requires INTEGRATION=yes"
+    [[ "$STUDY" == holdcap ]] || die "INTEGRATION_ONLY=yes requires STUDY=holdcap"
+    ;;
+  *) die "INTEGRATION_ONLY must be yes or no, not '$INTEGRATION_ONLY'" ;;
+esac
 case "$INTEGRATION" in
   no) INTEGRATION_BUDGET=0 ;;
   yes)
@@ -275,9 +293,15 @@ case "$INTEGRATION" in
       [[ -n "$phase_budget" ]] || die "INTEGRATION_PHASES entry '$integration_phase' has no budget"
       integration_phase_budget=$((integration_phase_budget + phase_budget))
     done
-    integration_required_budget=$((integration_phase_budget + RELEASE_BUDGET_S))
-    ((INTEGRATION_BUDGET >= integration_required_budget)) ||
+    integration_after_required=0
+    [[ -n "$INTEGRATION_AFTER" ]] && integration_after_required=$INTEGRATION_AFTER_BUDGET
+    integration_required_budget=$((integration_phase_budget + RELEASE_BUDGET_S + integration_after_required))
+    if ((INTEGRATION_BUDGET < integration_required_budget)); then
+      if ((integration_after_required > 0)); then
+        die "INTEGRATION_BUDGET=$INTEGRATION_BUDGET is less than $integration_required_budget: phase budgets total $integration_phase_budget, RELEASE_BUDGET_S=$RELEASE_BUDGET_S, and INTEGRATION_AFTER_BUDGET=$integration_after_required"
+      fi
       die "INTEGRATION_BUDGET=$INTEGRATION_BUDGET is less than $integration_required_budget: phase budgets total $integration_phase_budget and RELEASE_BUDGET_S=$RELEASE_BUDGET_S"
+    fi
     [[ "$STUDY" == holdcap ]] || die "INTEGRATION=yes runs on the hold-cap study's card, so it needs STUDY=holdcap"
     ;;
   *) die "INTEGRATION must be yes or no, not '$INTEGRATION'" ;;
@@ -294,7 +318,11 @@ case "$STUDY" in
       die "STUDY_ID=$HOLDCAP_STUDY_ID is not a registered run of the hold-cap study"
     # Three blocks of the study's arms: six cells for the hold-cap runs, nine for the GPU-hours-saved study.
     HOLDCAP_CELLS=$((3 * $(holdcap_arms "$HOLDCAP_STUDY_ID" | wc -w)))
-    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + HOLDCAP_CELLS * HOLDCAP_REPEATS * $(holdcap_cell_budget "$HOLDCAP_STUDY_ID") + WAIT_GPU_GONE + 300))
+    holdcap_cells_budget=0
+    if [[ "$INTEGRATION_ONLY" != yes ]]; then
+      holdcap_cells_budget=$((HOLDCAP_CELLS * HOLDCAP_REPEATS * $(holdcap_cell_budget "$HOLDCAP_STUDY_ID")))
+    fi
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 900 + holdcap_cells_budget + WAIT_GPU_GONE + 300))
     # The integration phases run on the study's card after its cells, so the card's deadline and the TTL carry their
     # budget on top of the study's; only the capacity study was planned with them.
     if [[ "$INTEGRATION" == yes ]]; then
@@ -313,11 +341,13 @@ case "$STUDY" in
         die "STUDY_ID=$HOLDCAP_STUDY_ID registers g5.xlarge; SERVE_INSTANCE_TYPE=$SERVE_INSTANCE_TYPE was not priced by it"
     fi
     study_ttl="$(holdcap_max_ttl "$HOLDCAP_STUDY_ID")"
-    # The phases' minutes are the owner's addition to the registered ceiling, not the registration's, so the record says
-    # the study's own bound and the integration's apart.
-    [[ -n "$study_ttl" ]] && study_ttl=$((study_ttl + (INTEGRATION_BUDGET + 59) / 60))
-    if [[ -n "$study_ttl" ]] && ((TTL_MINUTES > study_ttl)); then
-      die "STUDY_ID=$HOLDCAP_STUDY_ID computed its cost ceiling for TTL_MINUTES of at most $study_ttl; it is $TTL_MINUTES"
+    if [[ "$INTEGRATION_ONLY" != yes ]]; then
+      # The phases' minutes are the owner's addition to the registered ceiling, not the registration's, so the record says
+      # the study's own bound and the integration's apart.
+      [[ -n "$study_ttl" ]] && study_ttl=$((study_ttl + (INTEGRATION_BUDGET + 59) / 60))
+      if [[ -n "$study_ttl" ]] && ((TTL_MINUTES > study_ttl)); then
+        die "STUDY_ID=$HOLDCAP_STUDY_ID computed its cost ceiling for TTL_MINUTES of at most $study_ttl; it is $TTL_MINUTES"
+      fi
     fi
     ;;
   # Two engines on two cards: the `gpu` group at two nodes, bought and released by the same gates TRAIN=ddp uses,
@@ -2116,7 +2146,8 @@ integration_prepare() {
   fi
 }
 integration_run() {
-  local mode allow rc=0
+  local mode allow rc=0 run_id after_budget after_rc last_line
+  local keep_env=()
   # The VPC CNI in strict mode denies every Pod no policy selects, so the phases bring their own allow-all policies.
   mode="$(kubectl --context "$CLUSTER" -n kube-system get daemonset aws-node \
     -o jsonpath='{.spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="NETWORK_POLICY_ENFORCING_MODE")].value}' \
@@ -2125,8 +2156,10 @@ integration_run() {
   [[ "$mode" == standard ]] && allow=no
   log "integration: phases until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin (VPC CNI mode '${mode:-unset}')"
   # Only phases that passed the kind rehearsal are run on the paid card; gitops and canary are added once theirs pass.
+  [[ -n "$INTEGRATION_AFTER" ]] && keep_env=(KEEP=1)
   env -u KEEP -u N -u C -u MAX_TOKENS -u HA_RATE -u GITOPS_DRILL -u CLIENT_CPU -u CLIENT_CPU_LIMIT -u CLIENT_WAIT_S \
-    PHASES="$INTEGRATION_PHASES" TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGES_ENV="$INTEGRATION_DIR/images.env" \
+    "${keep_env[@]}" PHASES="$INTEGRATION_PHASES" TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" \
+    IMAGES_ENV="$INTEGRATION_DIR/images.env" \
     DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 NETPOL_ALLOW_ALL="$allow" \
     timeout --signal=TERM --kill-after=120 "$INTEGRATION_BUDGET" bash hack/eks-integration/run.sh "$INTEGRATION_DIR/run" \
     >"$INTEGRATION_DIR/console.log" 2>&1 || rc=$?
@@ -2134,6 +2167,33 @@ integration_run() {
     ok "integration: every phase run passed; $(tr '\n' ';' <"$INTEGRATION_DIR/run/phases.tsv" 2>/dev/null)"
   else
     bad "integration: run.sh exited $rc; $(tr '\n' ';' <"$INTEGRATION_DIR/run/phases.tsv" 2>/dev/null || echo 'no phases record')"
+  fi
+  [[ -n "$INTEGRATION_AFTER" ]] || return
+  if [[ ! -s "$INTEGRATION_DIR/run/run-id.txt" ]]; then
+    bad "integration: run-id.txt is missing or empty, so INTEGRATION_AFTER is not run"
+    return
+  fi
+  run_id="$(<"$INTEGRATION_DIR/run/run-id.txt")"
+  if [[ -z "$run_id" ]]; then
+    bad "integration: run-id.txt is missing or empty, so INTEGRATION_AFTER is not run"
+    return
+  fi
+  after_budget=$((GPU_DEADLINE - 600 - $(date +%s)))
+  ((after_budget > INTEGRATION_AFTER_BUDGET)) && after_budget=$INTEGRATION_AFTER_BUDGET
+  if ((after_budget <= 0)); then
+    bad "integration: no time remains before the teardown reserve, so INTEGRATION_AFTER is not run"
+    return
+  fi
+  log "integration: running INTEGRATION_AFTER for at most ${after_budget}s against $run_id"
+  after_rc=0
+  TARGET=eks KCTX="$CLUSTER" EKSINT_RUN="$run_id" \
+    timeout --signal=TERM --kill-after=120 "$after_budget" bash -c "$INTEGRATION_AFTER" \
+    >"$INTEGRATION_DIR/after.log" 2>&1 || after_rc=$?
+  if ((after_rc == 0)); then
+    ok "integration: INTEGRATION_AFTER passed"
+  else
+    last_line="$(tail -n 1 "$INTEGRATION_DIR/after.log" 2>/dev/null)"
+    bad "integration: INTEGRATION_AFTER exited $after_rc; ${last_line:-no output}"
   fi
 }
 
@@ -2163,19 +2223,23 @@ if [[ "$SERVE" == yes ]]; then
       # The cells must end before the card's own deadline, with ten minutes for the last one's export; the
       # whole-cluster teardown after gpu_down is covered by the watchdog's later deadline, not by this margin.
       if serve_step serve-ready; then
-        # The study's deadline is the card's less the phases' budget, which is the deadline it had without them, so
-        # INTEGRATION=yes neither lengthens nor shortens a cell; it stays so when the phases were dropped.
-        study_deadline=$((GPU_DEADLINE - INTEGRATION_BUDGET))
-        log "study: holdcap, until $(date -u -d "@$study_deadline" +%H:%M:%SZ) less a 10 min margin"
-        if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$study_deadline" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
-          hack/eks-serve/holdcap-study/run.sh >>"$EXDIR/session.log" 2>&1; then
-          ok "study: all $((HOLDCAP_CELLS * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
+        if [[ "$INTEGRATION_ONLY" == yes ]]; then
+          log "study: skipped, INTEGRATION_ONLY=yes"
         else
-          bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
+          # The study's deadline is the card's less the phases' budget, which is the deadline it had without them, so
+          # INTEGRATION=yes neither lengthens nor shortens a cell; it stays so when the phases were dropped.
+          study_deadline=$((GPU_DEADLINE - INTEGRATION_BUDGET))
+          log "study: holdcap, until $(date -u -d "@$study_deadline" +%H:%M:%SZ) less a 10 min margin"
+          if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$study_deadline" TEARDOWN_RESERVE=600 STUDY_ID="$HOLDCAP_STUDY_ID" \
+            hack/eks-serve/holdcap-study/run.sh >>"$EXDIR/session.log" 2>&1; then
+            ok "study: all $((HOLDCAP_CELLS * HOLDCAP_REPEATS)) cells ran; $(tr '\n' ';' <"$EXDIR/holdcap-study/verdicts.txt" 2>/dev/null || echo 'no verdicts file')"
+          else
+            bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
+          fi
         fi
-        # After the study has written and scored everything it keeps, and before the card goes.
-        # The study's collector goes first, whichever way the study ended, so the phases' Pods are placed on CPU nodes
-        # it no longer holds; a collector that will not go leaves the phases unrun rather than run short of CPU.
+        # Releasing the namespace before the phases also proves that an integration-only session has no study workload.
+        # A collector that will not go leaves the phases unrun because its CPU reservation could prevent their Pods from
+        # being placed.
         if [[ -n "$INTEGRATION_READY" ]]; then
           export RELEASE_BUDGET_S
           if why="$(release_study "$CLUSTER" holdcap-study "$INTEGRATION_DIR/study-release")"; then
