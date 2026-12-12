@@ -40,6 +40,8 @@ CONTEXT=${CONTEXT:?CONTEXT must name the cluster}
 DEADLINE=${DEADLINE:?DEADLINE must be epoch seconds}
 ARMS=${ARMS:-N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3}
 CTRL_WINDOW=${CTRL_WINDOW:-300}
+# The control's 300 s is registered; only the rehearsal may shorten it, and score.py refuses a shorter paid control.
+[[ "${TARGET:-}" != eks ]] || ((CTRL_WINDOW >= 300)) || { echo "TARGET=eks needs CTRL_WINDOW of at least the registered 300 s" >&2; exit 2; }
 TEARDOWN_RESERVE=${TEARDOWN_RESERVE:-600}
 SYS=gpu-platform-control-plane-system
 RUNNER_NS=failover-client
@@ -81,6 +83,9 @@ case "$TARGET" in
   *) echo "TARGET must be eks or kind" >&2; exit 2 ;;
 esac
 
+# A used directory holds an earlier run's saved/ markers, which this run's cleanup would act on, so it is refused here,
+# before the cleanup trap exists or the cluster is touched.
+[[ ! -e "$OUT" || -z "$(ls -A "$OUT")" ]] || { echo "$OUT is not empty; each run needs a fresh output directory" >&2; exit 2; }
 mkdir -p "$OUT" || exit 2
 LOG=$OUT/run.log
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
@@ -687,15 +692,15 @@ gpu_evidence() {
   uuid=$(k -n "$NS" exec "$pod" -- nvidia-smi --query-gpu=uuid --format=csv,noheader 2>>"$LOG" | tr -d '[:space:]')
   # Without nvidia-smi in the image, CUDA's own answer from inside the engine's container, in the same GPU-<uuid> form.
   [[ -n "$uuid" ]] || uuid=$(k -n "$NS" exec "$pod" -- python3 -c 'import torch; print("GPU-" + str(torch.cuda.get_device_properties(0).uuid))' 2>>"$LOG" | tr -d '[:space:]')
-  count=$(k get --raw "/api/v1/namespaces/$NS/pods/$pod:$PORT/proxy/metrics" 2>>"$LOG" |
-    awk '/^vllm:request_success_total/ {s += $NF} END {print s + 0}')
+  # Missing, not zero, when it cannot be read: engine-success.sh prints nothing then.
+  count=$(bash "$HERE/engine-success.sh" "$CONTEXT" "$NS" "$pod" "$PORT" 2>>"$LOG")
   python3 -I - "$prev" "$when" "$uuid" "$count" "$(card_uuid "$faulted")" "$(card_uuid "$other")" <<'PY'
 import json, sys
 g = json.loads(sys.argv[1])
 when, uuid, count, faulted, other = sys.argv[2:7]
 g["new_pod_uuid"], g["faulted_card_uuid"], g["other_card_uuid"] = uuid, faulted, other
-g["success_" + when] = float(count)
-if "success_before" in g and "success_after" in g:
+g["success_" + when] = float(count) if count else None
+if g.get("success_before") is not None and g.get("success_after") is not None:
     g["new_pod_success_delta"] = g["success_after"] - g["success_before"]
 print(json.dumps(g, sort_keys=True))
 PY

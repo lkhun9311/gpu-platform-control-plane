@@ -63,7 +63,7 @@ def evict_rep(arm="E", rep=1):
     }
     fail = (lambda s: T0 + 1.9 < s < T0 + 40.5) if arm == "E" else (lambda s: False)
     meta = {"arm": arm, "rep": rep, "mode": "dcgm", "faulted": FAULTED, "other": OTHER, "value": "79", "stimulus_seen": "79",
-            "t_inj0": T0, "t_inj1": T0 + 0.2, "t_window_end": T0 + 200, "t_clear0": T0 + 299.0, "t_clear1": T0 + 299.2,
+            "t_inj0": T0, "t_inj1": T0 + 0.2, "t_window_end": T0 + 200 if arm != "C" else T0 + 300, "t_clear0": T0 + 299.0, "t_clear1": T0 + 299.2,
             "old_pod": dict(OLD), "engine_ns": "failover", "runner_ns": "failover-client", "node_uids_start": {"a": 1}, "node_uids_end": {"a": 1},
             "return_probe": {"ok": True, "node": FAULTED, "elapsed_s": 20.0},
             "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}, {"offset_s": 0.0, "half_rtt_s": 0.1}]}
@@ -87,7 +87,7 @@ def control_rep(rep=1):
     rows["endpoint"] = [eps(T0 - 50, [OLD["name"]])]
     rows["nodehealth"] = [nh(T0 + 1.5, FAULTED, fingerprint="x")]
     meta["return_probe"] = None
-    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5)
+    return meta, rows, load_rows(T0 - 40, T0 + 300, 0.5)
 
 
 def quiet_rep(arm="B", rep=1):
@@ -167,16 +167,23 @@ class ScoreTest(unittest.TestCase):
             rows["pod"].append(pod(T0 + 5, "u-stray", "eng-stray", FAULTED, False, "ADDED"))
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P2")
 
+    def test_p3_the_other_card_with_a_rising_counter_passes(self):
+        def b(m, rows, _):
+            m["expect_gpu"] = True
+            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a",
+                        "success_before": 1.0, "success_after": 6.0, "new_pod_success_delta": 5.0}
+        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+
     def test_p3_wrong_card_fails(self):
         def b(m, rows, _):
             m["expect_gpu"] = True
-            m["gpu"] = {"new_pod_uuid": "GPU-a", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "new_pod_success_delta": 5}
+            m["gpu"] = {"new_pod_uuid": "GPU-a", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "success_before": 1.0, "success_after": 6.0, "new_pod_success_delta": 5}
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P3")
 
     def test_p3_no_counter_rise_fails(self):
         def b(m, rows, _):
             m["expect_gpu"] = True
-            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "new_pod_success_delta": 0}
+            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "success_before": 3.0, "success_after": 3.0, "new_pod_success_delta": 0}
         self.assertRule(self.bent(evict_rep(), b), "FAIL", "P3")
 
     def test_p4_a_failure_after_recovery_fails(self):
@@ -299,6 +306,26 @@ class ScoreTest(unittest.TestCase):
             load[-1]["scheduled"] = load[-1]["records"] = len([r for r in load if "seq" in r])
         r = self.bent(control_rep(), bend)
         self.assertEqual(r["verdict"], "INVALID", r)
+
+    def test_a_paid_control_shorter_than_registered_is_invalid(self):
+        def bend(m, rows, load):
+            m["t_window_end"] = T0 + 10
+        r = self.bent(control_rep(), bend)
+        self.assertEqual(r["verdict"], "INVALID", r)
+        # A rehearsal may shorten it.
+        def rehearsal(m, rows, load):
+            bend(m, rows, load)
+            m["mode"] = "fake"
+        self.assertEqual(self.bent(control_rep(), rehearsal)["verdict"], "PASS")
+
+    def test_v8_unread_gpu_evidence_is_invalid_not_a_failure(self):
+        def bend(m, rows, load):
+            m["expect_gpu"] = True
+            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a",
+                        "success_before": None, "success_after": 5.0}
+        r = self.bent(evict_rep(), bend)
+        self.assertEqual(r["verdict"], "INVALID", r)
+        self.assertIn("V8", r["why"])
 
     def test_v6_an_unmeasured_or_loose_clock_is_invalid(self):
         r = self.bent(evict_rep(), lambda m, rows, load: m.pop("clock"))

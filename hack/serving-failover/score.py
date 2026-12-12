@@ -25,6 +25,8 @@ LATE_SEND_S = 1.0
 RETURN_BOUND_S = 120.0
 CLEAR_BOUND_S = 10.0
 QUIET_S = 120.0
+# The control arm's registered window; a rehearsal may run a shorter one, a paid run may not.
+CONTROL_S = 300.0
 # The registered repetitions per arm: N and B are one-repetition negative controls, the others three.
 REPS = {"N": 1, "B": 1}
 REPS_DEFAULT = 3
@@ -275,6 +277,11 @@ class Rep:
             res["outage_client_s"] = round(max(r["end"] for r in failed) - min(r["sent"] for r in failed), 3)
         if m.get("expect_gpu"):
             g = m.get("gpu") or {}
+            unread = [k for k in ("new_pod_uuid", "other_card_uuid", "faulted_card_uuid", "success_before", "success_after")
+                      if g.get(k) in (None, "")]
+            if unread:
+                # An identity or counter that could not be read is an instrument failure, not evidence of the wrong card.
+                return {**res, "verdict": "INVALID", "why": f"V8 the GPU evidence was not read: {unread}"}
             if not g.get("new_pod_uuid") or g.get("new_pod_uuid") != g.get("other_card_uuid") or g.get("new_pod_uuid") == g.get("faulted_card_uuid"):
                 return {**res, "verdict": "FAIL", "why": f"P3 the new engine's card is not the other node's card: {g}"}
             if not (g.get("new_pod_success_delta") or 0) >= 1:
@@ -311,6 +318,8 @@ class Rep:
         m = self.meta
         t0 = m["t_inj0"]
         res = {"arm": "C", "rep": m["rep"]}
+        if m.get("mode") == "dcgm" and m["t_window_end"] - t0 < CONTROL_S:
+            return {**res, "verdict": "INVALID", "why": f"V4 the control watched {m['t_window_end'] - t0:.0f} s, not the registered {CONTROL_S:.0f} s"}
         taint = self.first_taint(m["faulted"], t0)
         res["detect_s"] = None if taint is None else [round(taint - m["t_inj1"], 3), round(taint - t0, 3)]
         if taint is None or taint - t0 > DETECT_BOUND_S:
