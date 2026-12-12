@@ -1192,13 +1192,34 @@ fresh_redis() {
   kill_loadgens
   run k -n "$NS_H" rollout restart deploy/gateway-redis || return 1
   kwait "$NS_H" rollout status deploy/gateway-redis --timeout=120s || return 1
-  cx /tmp/loadgen -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
-    -out /tmp/runs/hold-start.jsonl >>"$LOG" 2>&1 || true
-  sleep 13
-  local key n f
+  local key n f attempt code status hold_file hold_started=0
   # The check's rows are kept beside the drills', so a check that fails says what the gateway answered.
   f="fresh-$(date -u +%H%M%S)"
-  run k -n "$NS_H" cp gwha-client:/tmp/runs/hold-start.jsonl "$OUT/runs/$f-hold.jsonl" || true
+  # The gateways reach a replaced Redis only after their connections recover, so the hold is started by a request
+  # Redis actually answered, seen as the gateway saying it is recovering.
+  for attempt in $(seq 1 20); do
+    cx /tmp/loadgen -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
+      -out /tmp/runs/hold-start.jsonl >>"$LOG" 2>&1 || true
+    hold_file="$OUT/runs/$f-hold-$attempt.jsonl"
+    if run k -n "$NS_H" cp gwha-client:/tmp/runs/hold-start.jsonl "$hold_file"; then
+      code=$(jq -r '.code // ""' "$hold_file" 2>/dev/null | head -n 1)
+      status=$(jq -r '.status // ""' "$hold_file" 2>/dev/null | head -n 1)
+    else
+      # The client image has no jq, so the row is read with sed there.
+      code=$(cx sed -n 's/.*"code":"\([^"]*\)".*/\1/p' /tmp/runs/hold-start.jsonl 2>>"$LOG" | head -n 1) || code=""
+      status=$(cx sed -n 's/.*"status":\([0-9]*\).*/\1/p' /tmp/runs/hold-start.jsonl 2>>"$LOG" | head -n 1) || status=""
+    fi
+    if [ "$code" = inflight_recovering ]; then
+      hold_started=1
+      break
+    fi
+    [ "$attempt" = 20 ] || sleep 1
+  done
+  if [ "$hold_started" != 1 ]; then
+    log "redis: the recovery hold did not start after $attempt attempts; last answer: ${status:-unknown} ${code:-no code}"
+    return 1
+  fi
+  sleep 13
   for key in key-load key-rl; do
     cx /tmp/loadgen -url "$GW_URL" -key "$key" -model stub -rates 5 -step 2s -timeout 10s \
       -out "/tmp/runs/tenant-check.jsonl" >>"$LOG" 2>&1 || return 1
