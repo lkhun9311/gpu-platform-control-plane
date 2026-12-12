@@ -727,6 +727,8 @@ case "$TENANT_BOUNDARY" in
         [[ " $BOUNDARY_SUITES " == *" contract "* ]] || die "BOUNDARY_GPU=yes is for the contract's real engine, and BOUNDARY_SUITES is '$BOUNDARY_SUITES'"
         # The strict-mode apply may change only the vpc-cni add-on, so the card's type must be the root's default,
         # which needs no variable that would also change gpu_single.
+        # gpu_up scales $NODEGROUP, and only gpu_single is the group the price gate's type describes.
+        [[ "$NODEGROUP" == gpu_single ]] || die "BOUNDARY_GPU=yes buys in gpu_single only; NODEGROUP is $NODEGROUP"
         [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
           die "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only, so the strict-mode apply changes nothing else; SERVE_INSTANCE_TYPE is $SERVE_INSTANCE_TYPE"
         ;;

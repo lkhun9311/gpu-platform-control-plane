@@ -189,8 +189,18 @@ recreate_phase() {
   [ -z "$PF_PID" ] || { kill "$PF_PID" 2>/dev/null || true; PF_PID=""; }
   forward_up || die "gateway port-forward after the restart"
   k -n serve-a delete pod -l app.kubernetes.io/instance=shared-b --wait=true >>"$LOG" 2>&1 || die "delete B's shared engine"
+  local olda newa
+  olda=$(k -n train-a get pod -l app.kubernetes.io/instance=shared-a -o jsonpath='{.items[*].metadata.uid}') || die "A's engine uid"
   k -n train-a delete pod -l app.kubernetes.io/instance=shared-a --wait=true >>"$LOG" 2>&1 || die "delete A's engine"
-  k -n train-a rollout status deploy/shared-a --timeout=300s >>"$LOG" 2>&1 || die "A's engine back"
+  # Deleting a Pod leaves the Deployment's generation alone, so rollout status can answer from the old replica count;
+  # the wait is for a Pod with a new uid that is itself Ready.
+  local end=$((SECONDS + 300))
+  until newa=$(live_pod train-a app.kubernetes.io/instance=shared-a 2>/dev/null) &&
+    [ "$(k -n train-a get pod "$newa" -o jsonpath='{.metadata.uid}')" != "$olda" ] &&
+    [ "$(k -n train-a get pod "$newa" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; do
+    ((SECONDS < end)) || die "A's new engine was not Ready within 300 s"
+    sleep 0.5
+  done
   # The first request the moment A's new engine is Ready, with no settle wait.
   rec "ok-gw-a-first-after-ready@recreated" cgw key-a shared
   k -n serve-a rollout status deploy/shared-b --timeout=300s >>"$LOG" 2>&1 || die "B's shared engine back"

@@ -398,6 +398,8 @@ session "boundary: a card without the contract" "BOUNDARY_GPU=yes is for the con
   "${tb[@]}" BOUNDARY_SUITES="lab attacks" BOUNDARY_GPU=yes TTL_MINUTES=400
 session "boundary: a card of another type" "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only" \
   "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes SERVE_INSTANCE_TYPE=g5.2xlarge TTL_MINUTES=400
+session "boundary: a card in another group" "BOUNDARY_GPU=yes buys in gpu_single only" \
+  "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=yes NODEGROUP=gpu TTL_MINUTES=400
 session "boundary: an unknown card setting" "BOUNDARY_GPU must be yes or unset" \
   "${tb[@]}" BOUNDARY_SUITES="lab contract" BOUNDARY_GPU=1 TTL_MINUTES=400
 # 268 minutes as above, and the card's 900 s node, 600 s plugin, 600 s scale-down and 300 s of calls: 18,460 s.
