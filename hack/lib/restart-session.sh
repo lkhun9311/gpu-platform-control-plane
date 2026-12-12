@@ -644,8 +644,9 @@ RESTART_LATEST_CALL=20
 
 # restart_registered_stage: RESTART_STAGE is one whose registration names its operator and has the nightly destroy
 # disabled for the session.
+# realtrain adopts both, since its 579-minute deadline crosses any 18:00 UTC window wherever it starts.
 restart_registered_stage() {
-  case "${RESTART_STAGE:-}" in retarget | corelimit) return 0 ;; esac
+  case "${RESTART_STAGE:-}" in retarget | corelimit | realtrain) return 0 ;; esac
   return 1
 }
 

@@ -378,6 +378,7 @@ else
 fi
 
 # The retarget stage runs only on the operator it registers, and a promotion after the registration refuses the launch.
+# corelimit and realtrain adopt it; the nightly destroy guard reads the same restart_registered_stage, so this list is both.
 pin_rev=44bd5e74aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 pin_dig=sha256:12d60cfce8a5c0c0f9c3b9e8981059ee5de70c813585eec2d823887a6ac82d3c
 for c in "retarget|||$pin_rev|$pin_dig|1|must be given" \
@@ -388,6 +389,8 @@ for c in "retarget|||$pin_rev|$pin_dig|1|must be given" \
   "corelimit|||$pin_rev|$pin_dig|1|must be given" \
   "corelimit|$pin_rev|$pin_dig|$pin_rev|$pin_dig|0|the registered operator" \
   "corelimit|$pin_rev|$pin_dig|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|$pin_dig|1|not the registered $pin_rev" \
+  "realtrain|||$pin_rev|$pin_dig|1|must be given" \
+  "realtrain|$pin_rev|$pin_dig|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|$pin_dig|1|not the registered $pin_rev" \
   "full|||$pin_rev|$pin_dig|0|pins $pin_dig"; do
   IFS='|' read -r st want_rev want_dig rev dig want_rc expect <<<"$c"
   out="$(lib pin "RESTART_STAGE=$st RESTART_OPERATOR_REV=$want_rev RESTART_OPERATOR_DIGEST=$want_dig restart_operator_pin $rev $dig; echo rc=\$?")"

@@ -89,6 +89,8 @@ def configure(prov: dict[str, str]) -> None:
     IN_TRAINER_FAULT = {"no-rng-control": ("kill-before-fsync", f, 1), "rank-kill": ("kill-before-fsync", f, 1),
                         "hang": ("hang", f, 1)}
     RESUME_FROM = {kind: f - every for kind in IN_TRAINER_FAULT}
+
+
 FENCE_ANNOTATION = "platform.lkhun9311.github.io/fenced-nodes"
 
 
@@ -1123,6 +1125,16 @@ def run_refusals(prov: dict[str, str]) -> list[str]:
     return refusals
 
 
+def reference_of(case: "Case"):
+    """What the later cases of a run are compared with, from its accepted reference case.
+
+    In realtrain it is the first baseline's records, which every later case, the second baseline included, is compared
+    with; in the earlier stages it is the MLP's final parameters.
+    phases_eks.py takes it from here too, so the two readers of one run cannot compare against different things.
+    """
+    return case.records if STAGE == "realtrain" else case.final_params(1)[0]
+
+
 def main(argv: list[str]) -> int:
     # --partial scores a run still in progress: a registered case with no directory yet is left out instead of VOID.
     partial = len(argv) == 3 and argv[1] == "--partial"
@@ -1158,11 +1170,7 @@ def main(argv: list[str]) -> int:
             verdicts[name] = ("VOID", f"its evidence could not be read: {type(exc).__name__}: {str(exc)[:120]}", False, False)
         scored[name] = case
         if name == "reference":
-            if STAGE == "realtrain":
-                # The first baseline's records are what every later case, the second baseline included, is compared with.
-                reference = case.records if verdicts[name][0] == "ACCEPTED" else None
-            else:
-                reference = case.final_params(1)[0] if verdicts[name][0] == "ACCEPTED" else None
+            reference = reference_of(case) if verdicts[name][0] == "ACCEPTED" else None
 
     for name in cases:
         kind, reason = verdicts[name][:2]
