@@ -156,6 +156,8 @@ REAL = {
 REAL_IMAGE_DIGEST = "sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967"
 REAL_MODEL = "Qwen/Qwen2.5-3B-Instruct"
 REAL_REVISION = "aa8e72537993ba99e69dfaafa59ed015b17504d1"
+# The memory internal/controller/inference_engine.go renders onto every vLLM engine, request then limit.
+REAL_MEMORY = ("8Gi", "14Gi")
 # The one internet target the registration names.
 EXTERNAL_TARGET = "sts.amazonaws.com:443"
 # The instance types with an A10G, the only GPU the real-engine claim names.
@@ -389,6 +391,11 @@ def real_problems(run, eks):
     args = real.get("args") or []
     if REAL_REVISION not in " ".join(str(a) for a in args):
         p.append(f"the real engine's arguments do not pin revision {REAL_REVISION}: {args}")
+    # The renderer sets the engine's own memory, so the tenant's 4 GiB LimitRange default never becomes vLLM's limit.
+    res = real.get("resources") or {}
+    mem = ((res.get("requests") or {}).get("memory"), (res.get("limits") or {}).get("memory"))
+    if mem != REAL_MEMORY:
+        p.append(f"the real engine ran with memory request and limit {mem}, not the renderer's {REAL_MEMORY}")
     if real.get("gpus") != 1:
         p.append(f"the real engine was given {real.get('gpus')} GPUs, not one")
     if not A10G_TYPES.match(str(real.get("node_instance_type") or "")):
@@ -533,7 +540,6 @@ def main():
         "counts": {st: sum(1 for _, _, s, _ in scored if s == st) for st in ("pass", "fail", "n/a")},
         "not_applicable": sorted(i for _, i, st, _ in scored if st == "n/a"),
         "race_window_seconds": window,
-        "bundle_deviation": run.get("bundle_deviation"),
         "addresses_changed": sorted(n for n, r in (run.get("recreation") or {}).items()
                                     if isinstance(r, dict) and r.get("old_ip") and r.get("old_ip") != r.get("new_ip")),
         "real_engine": real,

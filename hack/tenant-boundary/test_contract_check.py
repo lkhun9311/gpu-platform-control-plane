@@ -431,7 +431,8 @@ class Eks(Base):
         run["real_engine"] = {
             "kind": "vllm", "model": "Qwen/Qwen2.5-3B-Instruct", "pod": "real-b-1",
             "image": "vllm/vllm-openai@" + cc.REAL_IMAGE_DIGEST, "image_id": "docker.io/vllm/vllm-openai@" + cc.REAL_IMAGE_DIGEST,
-            "args": ["--model", "Qwen/Qwen2.5-3B-Instruct", "--revision", cc.REAL_REVISION], "gpus": 1, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
+            "args": ["--model", "Qwen/Qwen2.5-3B-Instruct", "--revision", cc.REAL_REVISION], "gpus": 1,
+            "resources": {"requests": {"memory": "8Gi", "nvidia.com/gpu": "1"}, "limits": {"memory": "14Gi", "nvidia.com/gpu": "1"}}, "node": "ip-10-0-1-99.ap-northeast-2.compute.internal", "node_instance_type": "g5.xlarge",
             "node_gpu_taint": True,
         }
         self.records += real_records("Qwen/Qwen2.5-3B-Instruct", vllm=True)
@@ -504,6 +505,10 @@ class Eks(Base):
         d = "sha256:" + "d" * 64
         self.run_json["real_engine"].update(image="vllm/vllm-openai@" + d, image_id="docker.io/vllm/vllm-openai@" + d)
         self.assertFails(problem="not the registered vLLM")
+
+    def test_the_tenant_memory_default_in_place_of_the_renderer_fails(self):
+        self.run_json["real_engine"]["resources"] = {"requests": {"memory": "256Mi"}, "limits": {"memory": "4Gi"}}
+        self.assertFails(problem="not the renderer's")
 
     def test_two_gpus_fail(self):
         self.run_json["real_engine"]["gpus"] = 2

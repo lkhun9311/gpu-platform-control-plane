@@ -515,16 +515,6 @@ print(" ".join(n["metadata"]["name"] for n in gpu if key not in n["metadata"].ge
     # shellcheck disable=SC2086  # one name per word
     [ -z "$REAL_NODES" ] || k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
   fi
-  # The engine renderer sets only the GPU, so the tenant's LimitRange default of 4 GiB would be vLLM's whole host
-  # memory, /dev/shm included, which no run has shown is enough; the default is raised for this run and the deviation
-  # is recorded, so the claim names the bundle it ran with.
-  # The stub takes the same step, so the kind rehearsal runs the patch the paid run depends on.
-  if [ "$TB_REAL" != none ]; then
-    k -n serve-a patch limitrange tenant-defaults --type=json \
-      -p '[{"op":"replace","path":"/spec/limits/0/default/memory","value":"14Gi"}]' >>"$LOG" 2>&1 || die "raise serve-a's default memory limit"
-    tb_record_value "$OUT/run.json" bundle_deviation '"serve-a LimitRange tenant-defaults default memory limit 4Gi -> 14Gi for the real engine"' ||
-      die "record the bundle deviation"
-  fi
   cp "$spec" "$OUT/real-b.yaml"
   as_tenant serve-a create -f "$spec" >>"$LOG" 2>&1 || die "B's real engine"
   # The Deployment's progress deadline is shorter than a cold pull and model load, and rollout status gives up at it,
@@ -568,16 +558,6 @@ PY
   rec real-probe-to-engine cpost "$PLATFORM_NS" gateway-probe "http://$ip:$port/v1/chat/completions" "$model"
   rec real-attacker-to-engine cpost train-a attacker "http://$ip:$port/v1/chat/completions" "$model"
   rec real-standin-to-engine cpost train-a standin "http://$ip:$port/v1/chat/completions" "$model"
-}
-# tb_record_value <run.json> <key> <json>: one value into run.json.
-tb_record_value() {
-  python3 - "$@" <<'PY'
-import json, sys
-path, key, value = sys.argv[1:]
-r = json.load(open(path))
-r[key] = json.loads(value)
-json.dump(r, open(path, "w"), indent=2)
-PY
 }
 # real_unlabel: the training label off the GPU nodes the contract labelled.
 real_unlabel() {
