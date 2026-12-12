@@ -1007,7 +1007,7 @@ class Case:
         matched returns False and goes on to its recovery figures, and one that did not is FAILED here.
         """
         if self.reference is None:
-            failed("there is no accepted baseline to compare with")
+            failed("there is no accepted baseline to compare with, or the second baseline did not reproduce it")
         base_curve, _ = equivalence.curve(self.reference, 1)
         base_finals, _ = equivalence.final_digests(self.reference, 1, self.steps, WORLD)
         # A CUDA rank's checkpoint holds its CUDA generator too, so its restore must show that one as well.
@@ -1141,6 +1141,19 @@ def reference_of(case: "Case"):
     return case.records if STAGE == "realtrain" else case.final_params(1)[0]
 
 
+def carry_reference(name: str, case: "Case", accepted: bool, reference):
+    """The reference the cases after this one are compared with, in both readers of a run.
+
+    In realtrain a second baseline that is not accepted withdraws it: the run has then not shown that its training is
+    deterministic, so no later case may be accepted as equal to the uninterrupted run, nor counted in a recovery figure.
+    """
+    if name == "reference":
+        return reference_of(case) if accepted else None
+    if STAGE == "realtrain" and name == "reference-2" and not accepted:
+        return None
+    return reference
+
+
 def main(argv: list[str]) -> int:
     # --partial scores a run still in progress: a registered case with no directory yet is left out instead of VOID.
     partial = len(argv) == 3 and argv[1] == "--partial"
@@ -1175,8 +1188,7 @@ def main(argv: list[str]) -> int:
             # one failed kubectl call would otherwise leave every other case without a verdict (codex review of 830f64af).
             verdicts[name] = ("VOID", f"its evidence could not be read: {type(exc).__name__}: {str(exc)[:120]}", False, False)
         scored[name] = case
-        if name == "reference":
-            reference = reference_of(case) if verdicts[name][0] == "ACCEPTED" else None
+        reference = carry_reference(name, case, verdicts[name][0] == "ACCEPTED", reference)
 
     for name in cases:
         kind, reason = verdicts[name][:2]

@@ -209,6 +209,21 @@ def main() -> int:
         if not ok:
             FAILURES.append(f"fault time {kind}")
 
+    # The reference a realtrain run carries to its later cases: none once the second baseline is not accepted, in
+    # either reader, since without it the run has not shown itself deterministic.
+    class Fake:
+        records = ["first baseline"]
+    ref = score_eks.carry_reference("reference", Fake(), True, None)
+    seq = [("reference-2", True), ("rank-kill-1", True)]
+    kept = [score_eks.carry_reference(n, Fake(), acc, ref) for n, acc in seq]
+    dropped = score_eks.carry_reference("reference-2", Fake(), False, ref)
+    after = score_eks.carry_reference("rank-kill-1", Fake(), True, dropped)
+    ok = ref == ["first baseline"] and kept == [ref, ref] and dropped is None and after is None
+    print(f"{'ok  ' if ok else 'FAIL'} a refused second baseline leaves the later cases no reference: "
+          f"carried {kept}, after a refusal {dropped} then {after}")
+    if not ok:
+        FAILURES.append("second baseline gate")
+
     # The learning check and the baselines' identity.
     problems = eq.learning_problems(base, STEPS, WORLD)
     print(f"{'ok  ' if not problems else 'FAIL'} a baseline that learned 2 nats passes: {problems or 'nothing flagged'}")

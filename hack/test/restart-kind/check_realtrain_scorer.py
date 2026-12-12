@@ -162,6 +162,9 @@ def main(argv: list[str]) -> int:
         return edit_records(d, (lambda r: r.get("event") == "step" and r.get("rank") == 1 and r.get("step") == 200
                                           and not r.update(loss=r["loss"] + 1e-6)))
     mutation("a second baseline one loss apart", "reference-2", second_baseline_off, "FAILED", "not bit-identical", run)
+    # And with it refused, no later case is accepted as equal to the uninterrupted run.
+    mutation("a fault case after the second baseline was refused", "rank-kill-1",
+             lambda d: second_baseline_off(d.parent / "reference-2"), "FAILED", "did not reproduce", run)
 
     def no_learning(d: pathlib.Path) -> int:
         return edit_records(d, lambda r: r.get("event") == "eval" and r.get("step") == 300 and not r.update(val_loss=4.0))

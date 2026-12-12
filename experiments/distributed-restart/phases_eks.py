@@ -94,9 +94,14 @@ def main(argv: list[str]) -> int:
         case = score_eks.Case(run, name, reference, int(prov["steps"]), int(prov["case_budget"]))
         # Evidence that cannot be read is that case's, as in the scorer, never the end of the report.
         try:
-            case.score()
-            if name == "reference":
-                reference = score_eks.reference_of(case)
+            # Carried in finally, so evidence that could not be read refuses a baseline as a verdict does.
+            accepted = False
+            try:
+                case.score()
+                accepted = True
+            finally:
+                reference = score_eks.carry_reference(name, case, accepted, reference)
+            if name.startswith("reference"):
                 continue
             if len(case.attempts) < 2 or "recovery_s" not in case.figures:
                 print(f"{name}: not split, it has no recovery")
