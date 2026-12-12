@@ -1,0 +1,31 @@
+{
+  "contract": "otel-collector-fault-v1",
+  "run": {
+    "blocks": "control graceful abrupt control graceful abrupt control graceful abrupt",
+    "pace_rps": 10,
+    "block_s": 210,
+    "fault_at_s": 30,
+    "fault_hold_s": 90,
+    "settle_s": 180,
+    "concurrency": 64
+  },
+  "trace": {
+    "operations": ["gateway.admission", "gateway.auth", "gateway.backend_lookup", "gateway.body", "gateway.policy",
+                   "gateway.rate_limit", "gateway.request", "gateway.routing", "gateway.upstream"]
+  },
+  "window": {
+    "before_fault_s": 10,
+    "after_ready_s": 30
+  },
+  "gates": {
+    "latency_ratio": 1.5,
+    "latency_slack_ms": 50,
+    "min_window_requests": 100,
+    "max_lag_ms": 100,
+    "max_lagged_fraction": 0.01,
+    "max_restore_to_ready_s": 60,
+    "min_down_s": 30,
+    "min_recovery_s": 30,
+    "min_recovery_requests": 200
+  }
+}
