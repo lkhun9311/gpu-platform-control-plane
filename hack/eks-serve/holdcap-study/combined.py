@@ -19,6 +19,7 @@ import sys
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cell_check  # noqa: E402
 import diagnose  # noqa: E402
 import gpu_time  # noqa: E402
 import score  # noqa: E402
@@ -62,6 +63,9 @@ def arm_label(study: str, arm: str) -> tuple[str, str]:
     """(arm, rung) in the later studies' names."""
     base, _, rung = arm.partition("-x")
     rung = f"{int(rung) / 100:g}x" if rung else "1x"
+    # The reproduction study names its arms by mode, as the product study did, on the bound tier.
+    if study == score.REPRODUCE:
+        return PRODUCT_ARMS[base], rung
     if study in score.STUDIES:
         return (PRODUCT_ARMS[base] if study in diagnose.BOUND_OFF_STUDIES or base == "HoldCap" else UNBOUND_OFF), rung
     return base, rung
@@ -155,6 +159,10 @@ def read_session(path: str, traces: str, run: str | None = None, repetition: str
             figures = cell_figures(rows, study) if rows else None
         except Unscorable as exc:
             outcome = f"complete, unreadable: {exc}"
+        # The study's own validity checks decide whether a complete cell's figures may count; an invalid cell's are
+        # still shown, marked, and left out of attainment and of every line derived here.
+        if figures is not None:
+            figures["invalid"] = cell_check.check(run, name, traces)
         out["cells"].append({"block": int(seed), "arm": label, "rung": rung, "name": name,
                              "outcome": outcome, "figures": figures})
     return out
@@ -174,7 +182,8 @@ def cell_table(sessions: list[dict]) -> list[str]:
             kind = "registered" if s["study"] in SLO_STUDIES else "reported"
             lines.append(f"| {s['name']} | {s['study']} | {c['block']} | {c['arm']} | {c['rung']} "
                          f"| {fmt(f['p99'], '.1f', ' ms')} | {fmt(f['own_p99'], '.1f', ' ms')} | {fmt(f['served'], '.4f')} | {fmt(f['p95'], '.0f', ' ms')} "
-                         f"| {fmt(f['within'], '.4f')} | {'met' if meets(f) else 'missed'} ({kind}) |")
+                         f"| {fmt(f['within'], '.4f')} | {'met' if meets(f) else 'missed'} ({kind})"
+                         + (f"; invalid: {'; '.join(f['invalid'])}" if f["invalid"] else "") + " |")
     return lines
 
 
@@ -190,7 +199,7 @@ def spread_table(sessions: list[dict], per_block: bool = False) -> list[str]:
             groups.setdefault(key, []).append((s["session"], c["figures"]))
     head = "| Arm | Rung |" + (" Block |" if per_block else "")
     lines = [head + " Cells present | Complete | Sessions | Premium TTFT p99, min to max | Contender p95, min to max "
-             "| Complete cells meeting the SLO |",
+             "| Complete cells: valid, and of those meeting the SLO |",
              "|---|---|" + ("---:|" if per_block else "") + "---:|---:|---:|---|---|---:|"]
     for key, items in sorted(groups.items(), key=lambda kv: (kv[0][0], float(kv[0][1][:-1])) + kv[0][2:]):
         done = [(n, f) for n, f in items if f is not None]
@@ -200,13 +209,14 @@ def spread_table(sessions: list[dict], per_block: bool = False) -> list[str]:
                      + f" {len(items)} | {len(done)} | {len({n for n, _ in done})} "
                      f"| {f'{min(p99):.1f} to {max(p99):.1f} ms' if p99 else '-'} "
                      f"| {f'{min(p95):.0f} to {max(p95):.0f} ms' if p95 else '-'} "
-                     f"| {sum(meets(f) for _, f in done)} of {len(done)} |")
+                     f"| {sum(not f['invalid'] for _, f in done)} valid, "
+                     f"{sum(meets(f) and not f['invalid'] for _, f in done)} meeting |")
     return lines
 
 
 def usable(f: dict | None) -> bool:
     """A premium p99 a line may read: the cell is complete, its p99 finite and positive, and its premium served."""
-    return (f is not None and f["p99"] is not None and math.isfinite(f["p99"]) and f["p99"] > 0
+    return (f is not None and not f.get("invalid") and f["p99"] is not None and math.isfinite(f["p99"]) and f["p99"] > 0
             and f["served"] >= score_saved.PREMIUM_SERVED_MIN)
 
 
@@ -233,7 +243,10 @@ def next_line(sessions: list[dict]) -> list[str]:
         out.append(f"exploratory tolerance: {base[2]:.1f} ms (the highest 1x Shared p99 of {HELD_OUT_STUDY}, block "
                    f"{base[1]}) + {allowance:.1f} ms ({ALLOWANCE_RANGES} x the largest per-block HoldCap range across "
                    f"{max(len(v) for v in ranges.values())} bound-Off runs, block {max(widths, key=widths.get)}) "
-                   f"= {line:.1f} ms")
+                   f"= {line:.1f} ms"
+                   + ("" if round(line, 1) == score_reproduce.TOLERANCE_MS else
+                      f", not the registered {score_reproduce.TOLERANCE_MS} ms, so these inputs are not the registered "
+                      "derivation's"))
     # The relative line and the validation read only the capacity sessions, which the tolerance was not fitted to.
     # The relative line also reads only the capacity sessions' own SharedOff, so it is printed even when the
     # tolerance is refused.
@@ -243,11 +256,13 @@ def next_line(sessions: list[dict]) -> list[str]:
         by = {(c["block"], c["arm"]): c["figures"] for c in s["cells"] if c["rung"] == "1x"}
         for b in score.SEEDS:
             hc, off = by.get((b, "Shared")), by.get((b, "SharedOff"))
-            if line is not None:
-                out.append(f"tolerance check, {s['name']} block {b}: "
-                           + (f"Shared p99 {hc['p99']:.1f} ms against {line:.1f} ms, "
-                              f"{'within' if hc['p99'] <= line else 'over'}" if usable(hc)
-                              else "refused, the Shared cell is missing, incomplete or under-served"))
+            # The check reads the registered number, never the one these inputs derive, so which sessions a caller
+            # passes cannot move the line a later session is held to.
+            registered = score_reproduce.TOLERANCE_MS
+            out.append(f"tolerance check, {s['name']} block {b}: "
+                       + (f"Shared p99 {hc['p99']:.1f} ms against the registered {registered} ms, "
+                          f"{'within' if hc['p99'] <= registered else 'over'}" if usable(hc)
+                          else "refused, the Shared cell is missing, invalid, incomplete or under-served"))
             if usable(hc) and usable(off):
                 ratio = hc["p99"] / off["p99"]
                 out.append(f"relative line, {s['name']} block {b}: Shared / SharedOff premium p99 = {ratio:.3f} "

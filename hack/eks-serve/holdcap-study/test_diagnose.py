@@ -6,9 +6,12 @@ The archive tests pin what the diagnosis says about each December session, so a 
 session's failure to its cause fails here rather than in a results page.
 """
 
+import glob
 import io
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -107,6 +110,61 @@ class ArchiveTest(unittest.TestCase):
     def facts(self, name):
         return diagnose.session_facts(os.path.join(RUNS, name))
 
+    def test_every_measured_engine_passes_the_per_cell_argument_check(self):
+        # The runner checks each cell's engine against the measured arguments before its replay; a check that refused
+        # an engine every archive accepted would void a paid run for nothing, and one that accepted a changed engine
+        # would let it count.
+        checker = os.path.join(HERE, "..", "..", "holdcap-conformance", "check-engine-args.py")
+        seen = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            line = os.path.join(tmp, "args.txt")
+            for meta_path in glob.glob(os.path.join(RUNS, "*", "**", "cells", "*", "cell.json"), recursive=True):
+                with open(meta_path) as f:
+                    meta = json.load(f)
+                if not meta.get("engineNonDefaultArgs"):
+                    continue
+                cap = "384" if meta["cell"].split("-")[1].startswith(("HoldCap", "Shared")) and \
+                    not meta["cell"].split("-")[1].startswith("SharedOff") else "0"
+                with open(line, "w") as f:
+                    f.write(meta["engineNonDefaultArgs"] + "\n")
+                got = subprocess.run([sys.executable, checker, line, cap, "Qwen/Qwen2.5-3B-Instruct"],
+                                     capture_output=True, text=True)
+                self.assertEqual(got.returncode, 0, f"{meta_path}: {got.stdout}")
+                seen += 1
+                last = meta["engineNonDefaultArgs"]
+            self.assertEqual(seen, 48)
+            with open(line, "w") as f:
+                f.write(last.replace("'enable_prefix_caching': False", "'enable_prefix_caching': True") + "\n")
+            got = subprocess.run([sys.executable, checker, line, cap, "Qwen/Qwen2.5-3B-Instruct"],
+                                 capture_output=True, text=True)
+            self.assertEqual(got.returncode, 1, got.stdout)
+        with open(os.path.join(HERE, "run.sh")) as f:
+            self.assertIn('check-engine-args.py" "$D/engine-args.txt"', f.read())
+
+    def test_the_combined_table_marks_the_invalid_cell_and_leaves_it_out_of_attainment(self):
+        # 2026-12-08's 851-HoldCap is complete but void for a 15.2 s sample gap; its figures are shown, marked, and not
+        # counted as meeting anything or as calibration.
+        names = ["20261021T021149Z", "eks-session-20261207T053855Z", "eks-session-20261207T073854Z",
+                 "eks-session-20261208T142318Z", "eks-session-20261209T014315Z", "eks-session-20261211T161335Z"]
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            combined.main(["combined.py", *(os.path.join(RUNS, n) for n in names)])
+        out = buf.getvalue()
+        row = [line for line in out.splitlines() if line.startswith("| eks-session-20261208T142318Z |") and "| 851 | Shared |" in line]
+        self.assertEqual(len(row), 1, out)
+        self.assertIn("invalid: ", row[0])
+        self.assertIn("a 15.2 s gap between samples", row[0])
+        self.assertIn("| Shared | 1x | 17 | 17 | 6 | 410.8 to 476.2 ms | 9276 to 16781 ms | 16 valid, 16 meeting |", out)
+        self.assertIn("= 541.7 ms", out)
+
+    def test_a_subset_of_sessions_cannot_move_the_registered_tolerance(self):
+        # Three of the six calibration sessions derive another number; the report says so and checks nothing with it.
+        names = ["20261021T021149Z", "eks-session-20261209T014315Z", "eks-session-20261211T161335Z"]
+        sessions = [s for n in names for s in combined.read_sessions(os.path.join(RUNS, n), combined.score.DEFAULT_TRACES)]
+        lines = combined.next_line(sessions)
+        self.assertTrue(lines[0].endswith("485.8 ms, not the registered 541.7 ms, so these inputs are not the "
+                                          "registered derivation's"), lines[0])
+
     def test_session_1_lost_its_block_to_one_pause_over_64_streams(self):
         rows = diagnose.cell_rows(os.path.join(RUNS, "eks-session-20261207T053855Z", "holdcap-study"), "852-Off")
         events = diagnose.coalescing_events(rows)
@@ -164,7 +222,7 @@ class CombinedTest(unittest.TestCase):
     def output(self, *paths):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = combined.main(["combined.py", *paths])
+            rc = combined.main(["combined.py", "--traces", self.r.traces, *paths])
         return rc, buf.getvalue()
 
     def test_a_capacity_run_gives_one_row_per_cell_and_its_scorer_verdict(self):
@@ -211,7 +269,7 @@ class CombinedTest(unittest.TestCase):
             self.r.sums(os.path.join(self.r.run, "cells", name))
         rc, out = self.output(self.r.run)
         self.assertIn("| SharedOff | 1x | 3 | 3 | 1 | 1500.0 to 1500.0 ms", out)
-        self.assertIn("0 of 3 |", out)
+        self.assertIn("3 valid, 0 meeting |", out)
         self.assertIn("relative line, run block 851: Shared / SharedOff premium p99 = 0.267 against 0.5 (within)", out)
 
     def test_an_unknown_study_is_refused_by_name(self):
@@ -221,9 +279,29 @@ class CombinedTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("refused: study 'some-other-study' has no registered scorer here", out)
 
+    def test_a_later_session_is_checked_against_the_registered_tolerance_not_a_derived_one(self):
+        # These inputs derive 500 + 2 x 10 = 520 ms; a reproduction cell at 530 ms is within the registered 541.7 ms and
+        # must be reported so, not as over a line its caller's choice of sessions moved.
+        def cell(block, arm, p99):
+            return {"block": block, "arm": arm, "rung": "1x",
+                    "figures": {"p99": p99, "served": 1.0, "invalid": []}}
+        sessions = [
+            {"name": "saved", "study": combined.HELD_OUT_STUDY, "cells": [cell(b, "Shared", 500.0) for b in (851, 852, 853)]},
+            {"name": "a", "study": combined.score.REPEAT, "cells": [cell(851, "Shared", 400.0)]},
+            {"name": "b", "study": combined.score.REPEAT, "cells": [cell(851, "Shared", 410.0)]},
+            {"name": "later", "study": combined.score.REPRODUCE,
+             "cells": [cell(b, a, v) for b in (851, 852, 853) for a, v in (("Shared", 530.0), ("SharedOff", 1500.0))]},
+        ]
+        lines = combined.next_line(sessions)
+        self.assertIn("= 520.0 ms, not the registered 541.7 ms", lines[0])
+        self.assertIn("tolerance check, later block 851: Shared p99 530.0 ms against the registered 541.7 ms, within",
+                      lines)
+
     def test_the_next_line_is_refused_without_its_inputs(self):
         rc, out = self.output(self.r.run)
         self.assertIn("exploratory tolerance: refused, it needs 3 usable 1x Shared cells", out)
+        # The capacity run is still checked, against the registered number rather than one these inputs would give.
+        self.assertIn("tolerance check, run block 851: Shared p99 400.0 ms against the registered 541.7 ms, within", out)
 
     def test_an_off_that_served_too_few_refuses_the_relative_line(self):
         # Two of 300 premium requests failing leaves the p99 finite but serves under 99.5%, which the line must refuse.

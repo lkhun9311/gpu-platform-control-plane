@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cell_check  # noqa: E402
 import combined  # noqa: E402
 import score  # noqa: E402
 import score_reproduce  # noqa: E402
@@ -57,6 +58,19 @@ class ReproduceRun(Run):
         with open(path, "w") as f:
             json.dump(sender, f)
 
+    def cell(self, name, order):
+        # The capacity fixture builds the same cells under its arm names; they are moved to this study's.
+        seed, arm = name.split("-")
+        capacity = {"HoldCap": "Shared", "Off": "SharedOff"}[arm]
+        super().cell(f"{seed}-{capacity}", order)
+        os.rename(self.dir(f"{seed}-{capacity}"), self.dir(name))
+        path = os.path.join(self.dir(name), "cell.json")
+        with open(path) as f:
+            meta = json.load(f)
+        meta["cell"] = name
+        with open(path, "w") as f:
+            json.dump(meta, f)
+
     def judge(self, report=None):
         for name in os.listdir(os.path.join(self.run, "cells")):
             self.sums(os.path.join(self.run, "cells", name))
@@ -70,7 +84,7 @@ class ReproduceTest(unittest.TestCase):
         self.r = ReproduceRun(self.tmp, os.path.join(self.tmp, "traces"))
         for seed in score_reproduce.SEEDS:
             # SharedOff's premium as every earlier Off cell had it: about 1,500 ms at the p99.
-            self.r.edit_rows(f"{seed}-SharedOff", slow_premium(1500, 10))
+            self.r.edit_rows(f"{seed}-Off", slow_premium(1500, 10))
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -84,20 +98,28 @@ class ReproduceTest(unittest.TestCase):
         self.assertEqual(verdict, "reproduced", text)
         self.assertIn("R3 Shared / SharedOff premium p99 400.0 / 1500.0 ms = 0.267", text)
 
+    def test_the_contender_cost_against_off_is_reported_per_block(self):
+        report = []
+        self.r.judge(report)
+        lines = [line for line in report if "contender cost" in line]
+        self.assertEqual(len(lines), 3, report)
+        self.assertTrue(lines[0].startswith("block 851 contender cost (reported, not judged): HoldCap "), lines[0])
+        self.assertIn(" against Off ", lines[0])
+
     def test_a_shared_p99_over_the_tolerance_is_not_reproduced(self):
-        self.r.edit_rows("852-Shared", slow_premium(560, 10))
+        self.r.edit_rows("852-HoldCap", slow_premium(560, 10))
         verdict, text = self.verdict()
         self.assertEqual(verdict, "not reproduced", text)
         self.assertIn("block 852 BAD R2", text)
         self.assertIn("block 852 ok  R1", text)
 
     def test_a_shared_p99_at_the_tolerance_holds(self):
-        self.r.edit_rows("852-Shared", slow_premium(541.7, 10))
+        self.r.edit_rows("852-HoldCap", slow_premium(541.7, 10))
         self.assertEqual(self.verdict()[0], "reproduced")
 
     def test_an_off_as_fast_as_holdcap_is_not_reproduced(self):
         # 400 / 700 ms is 0.57, inside the SLO for HoldCap but not half of Off's.
-        self.r.edit_rows("853-SharedOff", slow_premium(700, 10))
+        self.r.edit_rows("853-Off", slow_premium(700, 10))
         verdict, text = self.verdict()
         self.assertEqual(verdict, "not reproduced", text)
         self.assertIn("block 853 BAD R3", text)
@@ -106,28 +128,95 @@ class ReproduceTest(unittest.TestCase):
         def fail(r, k):
             if r["tenant"] == P and k < 2:
                 r["engineOutputTokens"] = 1
-        self.r.edit_rows("851-SharedOff", fail)
+        self.r.edit_rows("851-Off", fail)
         verdict, text = self.verdict()
         self.assertEqual(verdict, "inconclusive", text)
         self.assertIn("block 851 R3 unusable", text)
 
-    def test_a_missing_cell_is_inconclusive(self):
-        shutil.rmtree(self.r.dir("853-Shared"))
+    def test_a_shared_cell_over_its_absolute_lines_refutes_without_its_off(self):
+        # R1 and R2 read only the HoldCap cell, so its miss stands whether or not the Off cell can serve as a denominator.
+        shutil.rmtree(self.r.dir("851-Off"))
+        self.r.edit_rows("851-HoldCap", slow_premium(700, 10))
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "not reproduced", text)
+        self.assertIn("block 851 BAD R1", text)
+        self.assertIn("block 851 BAD R2", text)
+
+    def test_a_shared_cell_over_its_absolute_lines_refutes_beside_an_under_served_off(self):
+        def fail(r, k):
+            if r["tenant"] == P and k < 2:
+                r["engineOutputTokens"] = 1
+        self.r.edit_rows("852-Off", fail)
+        self.r.edit_rows("852-HoldCap", slow_premium(700, 10))
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "not reproduced", text)
+        self.assertIn("block 852 R3 unusable", text)
+
+    def test_a_shared_cell_within_its_lines_without_its_off_is_inconclusive(self):
+        shutil.rmtree(self.r.dir("851-Off"))
         verdict, text = self.verdict()
         self.assertEqual(verdict, "inconclusive", text)
-        self.assertIn("block 853 void: 853-Shared unscorable", text)
+        self.assertIn("block 851 ok  R2", text)
+
+    def test_a_missing_cell_is_inconclusive(self):
+        shutil.rmtree(self.r.dir("853-HoldCap"))
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "inconclusive", text)
+        self.assertIn("block 853 void: 853-HoldCap unscorable", text)
 
     def test_a_failure_beside_a_void_block_still_refutes(self):
-        shutil.rmtree(self.r.dir("853-Shared"))
-        self.r.edit_rows("851-Shared", slow_premium(650, 10))
+        shutil.rmtree(self.r.dir("853-HoldCap"))
+        self.r.edit_rows("851-HoldCap", slow_premium(650, 10))
         self.assertEqual(self.verdict()[0], "not reproduced")
 
     def test_the_order_is_the_registered_one(self):
         with open(os.path.join(HERE, "lib.sh")) as f:
-            self.assertIn('"$REPRODUCE_STUDY_ID") echo "SharedOff Shared SharedOff Shared SharedOff Shared " ;;', f.read())
+            self.assertIn('"$REPRODUCE_STUDY_ID") echo "Off HoldCap HoldCap Off HoldCap Off " ;;', f.read())
+        # Named by mode, the arms run in both orders across the blocks, so position cannot stand in for arm.
+        self.assertEqual({o[0] for o in score_reproduce.ORDER.values()}, {"Off", "HoldCap"})
         for seed in score_reproduce.SEEDS:
             got = sorted(score_reproduce.ARMS, key=lambda a: hashlib.sha256(f"{seed}/{a}".encode()).hexdigest())
             self.assertEqual(tuple(got), score_reproduce.ORDER[seed])
+
+
+class CellCheckTest(unittest.TestCase):
+    """cell_check.py, which the runner calls after each cell so an invalid cell stops the run before the next is bought."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        synthetic_traces(os.path.join(self.tmp, "traces"))
+        self.r = ReproduceRun(self.tmp, os.path.join(self.tmp, "traces"))
+        for name in os.listdir(os.path.join(self.r.run, "cells")):
+            self.r.sums(os.path.join(self.r.run, "cells", name))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def check(self, name):
+        return cell_check.check(self.r.run, name, self.r.traces)
+
+    def test_a_valid_cell_passes(self):
+        self.assertEqual(self.check("851-HoldCap"), [])
+
+    def test_a_cell_dispatched_late_is_invalid(self):
+        self.r.edit_rows("852-Off",
+                         lambda r, k: r.update(sendUnixNanos=r["sendUnixNanos"] + 60_000_000) if k == 0 else None)
+        self.r.sums(self.r.dir("852-Off"))
+        why = self.check("852-Off")
+        self.assertTrue(any("dispatched more than 50 ms late" in w for w in why), why)
+
+    def test_a_missing_cell_is_invalid(self):
+        shutil.rmtree(self.r.dir("853-HoldCap"))
+        self.assertNotEqual(self.check("853-HoldCap"), [])
+
+    def test_the_runner_records_each_cell_card_uuid(self):
+        # An instance ID does not name the physical card, so the runner reads the card's UUID from the engine container.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            self.assertIn('nvidia-smi --query-gpu=uuid,name,driver_version --format=csv,noheader >"$D/gpu.txt"', f.read())
+
+    def test_the_runner_calls_it_after_every_cell(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            self.assertIn('python3 "$HERE/cell_check.py" "$RD" "$name"', f.read())
 
 
 @unittest.skipUnless(os.path.isdir(os.path.join(RUNS, "eks-session-20261211T161335Z")), "archives not present")

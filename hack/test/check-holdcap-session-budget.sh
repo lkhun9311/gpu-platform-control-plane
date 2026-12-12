@@ -209,6 +209,15 @@ else
   bad "the reproduction study accepted 270 minutes: $(grep -m1 FATAL <<<"$out")"
 fi
 
+# The price gate prices SERVE_INSTANCE_TYPE in gpu_single, so a hold-cap run that names another group is refused before
+# anything is bought: the `gpu` group defaults to an On-Demand g4dn.12xlarge.
+out="$(EXTRA_ENV=NODEGROUP=gpu session 260 $reproduce)"
+if grep -q "FATAL: STUDY=holdcap buys one card in gpu_single; NODEGROUP=gpu" <<<"$out"; then
+  ok "a hold-cap run refuses a node group the price gate did not price"
+else
+  bad "a hold-cap run accepted NODEGROUP=gpu: $(grep -m1 FATAL <<<"$out")"
+fi
+
 # The watchdog destroys the cluster with this machine's credential, so the study refuses one that expires first.
 out="$(STUB_CRED_MINUTES=300 session 590 holdcap-product-repeat-2026-12-06)"
 if grep -q "FATAL: STUDY=holdcap: the credential expires in" <<<"$out"; then

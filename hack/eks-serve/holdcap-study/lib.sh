@@ -33,7 +33,7 @@ holdcap_arms() {
   case "$1" in
     "$SAVED_STUDY_ID") echo "Shared DedicatedPremium DedicatedContender" ;;
     "$CAPACITY_STUDY_ID") echo "Shared SharedOff DedicatedPremium DedicatedContender Shared-x150 SharedOff-x150 DedicatedContender-x150" ;;
-    "$REPRODUCE_STUDY_ID") echo "Shared SharedOff" ;;
+    "$REPRODUCE_STUDY_ID") echo "Off HoldCap" ;;
     *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap" ;;
   esac
 }
@@ -44,7 +44,7 @@ holdcap_registered_order() {
   case "$1" in
     "$SAVED_STUDY_ID") echo "DedicatedContender DedicatedPremium Shared DedicatedContender DedicatedPremium Shared DedicatedPremium Shared DedicatedContender " ;;
     "$CAPACITY_STUDY_ID") echo "DedicatedContender-x150 SharedOff DedicatedContender DedicatedPremium Shared-x150 SharedOff-x150 Shared SharedOff-x150 DedicatedContender-x150 Shared-x150 SharedOff DedicatedContender DedicatedPremium Shared Shared-x150 DedicatedPremium SharedOff DedicatedContender-x150 Shared DedicatedContender SharedOff-x150 " ;;
-    "$REPRODUCE_STUDY_ID") echo "SharedOff Shared SharedOff Shared SharedOff Shared " ;;
+    "$REPRODUCE_STUDY_ID") echo "Off HoldCap HoldCap Off HoldCap Off " ;;
     *) holdcap_repeats "$1" >/dev/null && echo "Off HoldCap HoldCap Off HoldCap Off " ;;
   esac
 }
@@ -256,4 +256,45 @@ release_collector() {
     --wait=false >>"$OUT/run.log" 2>&1 || true
   timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
     --timeout=90s >>"$OUT/run.log" 2>&1 || true
+}
+
+# warmup_served reads a warm-up's event stream on stdin and succeeds when the engine reports exactly $1 completion tokens
+# and the stream ends with one [DONE]; otherwise it prints why and fails.
+# It counts the engine's usage chunk, not content events, because the study's served definition does: a stream that
+# falls behind sends two tokens in one event, and a whole answer then shows fewer events than tokens.
+warmup_served() {
+  python3 -c '
+import json, sys
+want, tokens, done = int(sys.argv[1]), None, 0
+for line in sys.stdin:
+    line = line.strip()
+    if line == "data: [DONE]":
+        done += 1
+    elif line.startswith("data: "):
+        try:
+            usage = json.loads(line[6:]).get("usage")
+        except ValueError:
+            continue
+        if usage and "completion_tokens" in usage:
+            tokens = usage["completion_tokens"]
+if tokens != want or done != 1:
+    print(f"completion tokens {tokens}, want {want}; [DONE] lines {done}")
+    sys.exit(1)
+' "$1"
+}
+
+# collector_budget prints the seconds a call may take: what the current cell has left, or outside a cell what the study
+# has before its teardown reserve, less 120 s kept for the failure export, and never under 5.
+# kubectl's --request-timeout does not end an exec stream, so without this a stalled exec held a cell past its end.
+collector_budget() {
+  local end left
+  if [[ -n "${CELL_END:-}" ]]; then end=$CELL_END; else end=$((STUDY_DEADLINE - ${TEARDOWN_RESERVE:-2400})); fi
+  left=$((end - $(date +%s) - 120))
+  ((left < 5)) && left=5
+  echo "$left"
+}
+
+# bounded runs its arguments for at most collector_budget seconds, and returns 124 when it had to stop them.
+bounded() {
+  timeout -k 5 "$(collector_budget)" "$@"
 }
