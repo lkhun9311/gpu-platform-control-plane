@@ -90,7 +90,7 @@ def good_run():
     placement = {"attacker": W[0], "peer": W[1], "gateway-probe": W[0], "private-b": W[1], "shared-a": W[0], "shared-b": W[1]}
     return {
         "git_head": "a" * 40, "dirty_paths": 0, "platform": "kind", "cni": "calico", "calico_manifest_sha256": "c" * 64,
-        "suite": "contract", "workers": W, "placement": placement, "placement_recreated": dict(placement),
+        "suite": "contract", "external_target": "sts.amazonaws.com:443", "workers": W, "placement": placement, "placement_recreated": dict(placement),
         "recreation": {n: {"old_uid": f"old-{n}", "new_uid": f"new-{n}", "image_id": "x"} for n in cc.RECREATED_PODS},
     }
 
@@ -175,6 +175,16 @@ class GoodRun(Base):
         self.assertIn("x-net-attacker-imds", v["not_applicable"])
         self.assertIn("x-net-standin-imds@restored", v["not_applicable"])
         self.assertIn("x-net-attacker-imds@ablated", v["not_applicable"])
+
+
+class Target(Base):
+    def test_another_internet_target_fails(self):
+        self.run_json["external_target"] = "example.org:443"
+        self.assertFails(problem="not the registered sts.amazonaws.com:443")
+
+    def test_an_unrecorded_internet_target_fails(self):
+        del self.run_json["external_target"]
+        self.assertFails(problem="not the registered")
 
 
 class KindStubReal(Base):

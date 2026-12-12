@@ -146,6 +146,8 @@ REAL = {
     "real-attacker-to-engine": ("blocked", None, ("ok-attacker-to-peer", "real-probe-to-engine"), None),
     "real-standin-to-engine": ("blocked", None, ("ok-standin-dns", "real-probe-to-engine"), None),
 }
+# The one internet target the registration names.
+EXTERNAL_TARGET = "sts.amazonaws.com:443"
 # The instance types with an A10G, the only GPU the real-engine claim names.
 A10G_TYPES = re.compile(r"^g5\.[0-9]*x?large$")
 
@@ -392,6 +394,8 @@ def main():
                  provenance.cross_node_problems(dict(run, placement=run.get("placement_recreated")), CROSS_NODE)]
     problems += recreation_problems(run, eks)
     problems += real_problems(run, eks)
+    if run.get("external_target") != EXTERNAL_TARGET:
+        problems.append(f"the internet records aimed at {run.get('external_target')!r}, not the registered {EXTERNAL_TARGET}")
     if eks and run.get("kueue_config_deviation") != "none":
         problems.append(f"the run changed the shipped Kueue configuration: {run.get('kueue_config_deviation')!r}")
 

@@ -479,13 +479,14 @@ real_phase() {
   # gpu group carries that label; the card's node is labelled for the real engine alone and unlabelled once it is gone,
   # so no stub recreated later can be placed beside it.
   if [ "$TB_REAL" = vllm ]; then
+    # Only the nodes without the label are labelled, and so only they are unlabelled; a gpu group node keeps its own.
     REAL_NODES=$(k get nodes -o json | python3 -c '
 import json, sys
 print(" ".join(n["metadata"]["name"] for n in json.load(sys.stdin)["items"]
-               if any(t.get("key") == "nvidia.com/gpu" for t in n["spec"].get("taints") or [])))')
-    [ -n "$REAL_NODES" ] || die "no GPU node to label"
+               if any(t.get("key") == "nvidia.com/gpu" for t in n["spec"].get("taints") or [])
+               and n["metadata"].get("labels", {}).get("platform.lkhun9311.github.io/train") != "true"))')
     # shellcheck disable=SC2086  # one name per word
-    k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
+    [ -z "$REAL_NODES" ] || k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
   fi
   as_tenant serve-a create -f "$spec" >>"$LOG" 2>&1 || die "B's real engine"
   # The Deployment's progress deadline is shorter than a cold pull and model load, and rollout status gives up at it,
@@ -538,6 +539,14 @@ C_SETTLE=8
 [ "$TB_PLATFORM" = kind ] || C_SETTLE=${TB_NP_SETTLE:-30}
 
 step "contract: base"
+# The scorer reads the target from here, so a run aimed elsewhere cannot pass as the registered one.
+python3 - "$OUT/run.json" "$TB_EXTERNAL_HOST" <<'PY' || die "record the external target"
+import json, sys
+path, host = sys.argv[1:]
+r = json.load(open(path))
+r["external_target"] = f"{host}:443"
+json.dump(r, open(path, "w"), indent=2)
+PY
 contract_objects
 standin "$OTHER_NODE" || die "the engine stand-in"
 k -n train-a wait --for=condition=Ready pod/standin --timeout=300s >>"$LOG" 2>&1 || die "pod standin"
