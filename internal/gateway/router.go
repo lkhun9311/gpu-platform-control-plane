@@ -242,6 +242,14 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	if len(sorted) == 0 {
 		return nil, ErrNoRoute
 	}
+	// A foreground delete, which is how Argo CD prunes, removes the Service before the deployment, so a request routed
+	// to a terminating deployment fails its lookup and falls back.
+	// It is dropped while another deployment serves the model; alone, its draining Pods are still the only answer.
+	if live := slices.DeleteFunc(slices.Clone(sorted), func(d *platformv1.InferenceDeployment) bool {
+		return !d.DeletionTimestamp.IsZero()
+	}); len(live) > 0 {
+		sorted = live
+	}
 	slices.SortFunc(sorted, func(a, b *platformv1.InferenceDeployment) int {
 		switch {
 		case olderInfD(a, b):
