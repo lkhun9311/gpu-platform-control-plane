@@ -151,10 +151,29 @@ refuse_used_output() {
 export_replay_files() {
   local name=$1 dir=$2 deadline=$3 pair rc=0
   for pair in "raw-$name.jsonl:raw.jsonl" "raw-$name.jsonl.sender.json:raw.jsonl.sender.json" \
-    "raw-$name.jsonl.status.json:raw.jsonl.status.json" "replay-$name.log:replay.log"; do
+    "raw-$name.jsonl.status.json:raw.jsonl.status.json" "replay-$name.log:replay.log" \
+    "samples-$name.jsonl:samples.jsonl" "sampler-reads-$name.tsv:sampler-reads.tsv" "sampler-$name.err:sampler.err"; do
     copy_verified "${pair%%:*}" "$dir/${pair##*:}" "$deadline" || rc=1
   done
   return "$rc"
+}
+
+# metrics_whole reads a /metrics page through the collector into out, trying up to three times.
+# Each read is one exec through the API server, and before this a single reset of one ended the study.
+# A page is kept only from a read that exited 0 with something in it, so a cut-off read never becomes the cell's page;
+# the scorer still refuses a page that lacks a series it needs.
+metrics_whole() {
+  local target=$1 out=$2 attempt
+  for attempt in 1 2 3; do
+    if metrics_of "$target" >"$out.part" 2>>"$OUT/run.log" && [[ -s "$out.part" ]]; then
+      mv -f "$out.part" "$out"
+      return 0
+    fi
+    log "metrics of $target, attempt $attempt failed"
+    rm -f "$out.part"
+    ((attempt < 3)) && sleep 2
+  done
+  return 1
 }
 
 # copy_verified copies one file off the collector to dest, trying up to three times by the shared deadline, and keeps
@@ -302,9 +321,16 @@ bounded() {
 # release_collector deletes the collector Pod and waits up to 90 s for it to be gone, and never fails.
 # It holds a whole CPU of the node, and on 2026-12-12 it kept running after the study stopped, into the phases that
 # shared that node; run.sh calls it on every exit, after any failed cell has copied its files off.
+# It also removes the sampler's Roles, so a stopped study leaves no grant behind.
 release_collector() {
   kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod collector --ignore-not-found \
     --wait=false >>"$OUT/run.log" 2>&1 || true
   timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
     --timeout=90s >>"$OUT/run.log" 2>&1 || true
+  # The sampler's read-only grants live in the namespaces it reads, which outlive the study's own namespace.
+  local ns
+  for ns in "$SERVE_NS" "$GW_NS"; do
+    kubectl --context "$CONTEXT" --request-timeout=30s -n "$ns" delete rolebinding,role holdcap-sampler \
+      --ignore-not-found >>"$OUT/run.log" 2>&1 || true
+  done
 }

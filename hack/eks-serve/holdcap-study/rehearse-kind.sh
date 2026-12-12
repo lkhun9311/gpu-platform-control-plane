@@ -175,6 +175,34 @@ REPEATS="$(holdcap_repeats "$STUDY_ID")" || die "STUDY_ID=$STUDY_ID is not a reg
 CELLS=$((3 * $(holdcap_arms "$STUDY_ID" | wc -w)))
 export CONTEXT EXDIR STUDY_ID STUDY_REHEARSAL=1 WAIT_ENGINE=300
 export STUDY_DEADLINE=$(($(date +%s) + REPEATS * CELLS * $(holdcap_cell_budget "$STUDY_ID") + 2400 + 600))
+# STUDY_INJECT_EXEC_FAILURES=1 puts a kubectl in front of the runner's that fails every third exec or copy on a cell's
+# replay start, polls and export, as one API-server stream reset did on 2026-12-12 and ended a registered study.
+# Every second injected failure first runs the command, since a reset can come after the collector acted.
+# Two failures are never consecutive, so each retry the runner makes is exercised, and the samples must still be whole.
+if [[ -n "${STUDY_INJECT_EXEC_FAILURES:-}" ]]; then
+  INJECT_DIR="$EXDIR/inject"
+  mkdir -p "$INJECT_DIR/bin"
+  : >"$INJECT_DIR/injected.log"
+  sed -e "s|@REAL@|$(command -v kubectl)|; s|@DIR@|$INJECT_DIR|" >"$INJECT_DIR/bin/kubectl" <<'SHIM'
+#!/usr/bin/env bash
+args="$*"
+pattern=' (exec collector -- (sh -c cd /study && \{ mkdir started-|cat /study/replay-|test -e /study/sampler-|sha256sum /study/(raw|samples|sampler|replay)-)|cp collector:/study/(raw|samples|sampler|replay)-)'
+if [[ " $args" =~ $pattern ]]; then
+  n=$(($(cat @DIR@/count 2>/dev/null || echo 0) + 1))
+  echo "$n" >@DIR@/count
+  if ((n % 3 == 0)); then
+    ((n % 6 == 0)) && @REAL@ "$@" >/dev/null 2>&1
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $n $((n % 6 == 0 ? 1 : 0)) $args" >>@DIR@/injected.log
+    echo "error: error reading from error stream: next reader: read: connection reset by peer (injected)" >&2
+    exit 1
+  fi
+fi
+exec @REAL@ "$@"
+SHIM
+  chmod +x "$INJECT_DIR/bin/kubectl"
+  export PATH="$INJECT_DIR/bin:$PATH"
+  log "injecting a reset into every third exec or copy on the cells' replay path"
+fi
 if ! "$HERE/run.sh"; then
   die "runner stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
 fi
@@ -191,3 +219,25 @@ for ((rep = 1; rep <= REPEATS; rep++)); do
   fi
   log "repetition $rep: $verdict"
 done
+# With failures injected, the rehearsal passes only if they were injected, on every kind of call they target, and no
+# cell lost a sample to them: no unreadable field, and no interval longer than the sampler's 5 s plus a second.
+if [[ -n "${STUDY_INJECT_EXEC_FAILURES:-}" ]]; then
+  injected=$(wc -l <"$INJECT_DIR/injected.log")
+  ((injected >= CELLS)) || die "only $injected failures were injected over $CELLS cells; the perturbation did not apply"
+  for kind in 'mkdir started-' 'cat /study/replay-' 'test -e /study/sampler-' 'sha256sum /study/' 'cp collector:/study/'; do
+    grep -qF -- "$kind" "$INJECT_DIR/injected.log" || die "no injected failure hit '$kind'"
+  done
+  python3 - "$EXDIR/holdcap-study" <<'PY' || die "a cell lost samples under injected failures"
+import glob, json, sys
+bad = []
+for f in sorted(glob.glob(f"{sys.argv[1]}/**/cells/*/samples.jsonl", recursive=True)):
+    rows = [json.loads(l) for l in open(f)]
+    gaps = [(b["t"] - a["t"]) / 1e9 for a, b in zip(rows, rows[1:])]
+    dashes = sum(1 for r in rows for k, v in r.items() if v == "-")
+    print(f"{f.split('/')[-2]}: {len(rows)} samples, longest interval {max(gaps):.2f} s, unreadable fields {dashes}")
+    if len(rows) < 2 or max(gaps) > 6.0 or dashes:
+        bad.append(f)
+sys.exit(1 if bad else 0)
+PY
+  log "injected $injected failures; every cell kept every sample"
+fi

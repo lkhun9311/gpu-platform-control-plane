@@ -47,6 +47,7 @@ source hack/eks-serve/holdcap-study/lib.sh
 OUT="$work/out"
 COLLECTOR_NS=holdcap-study
 SERVE_NS=serve-a
+GW_NS=gpu-platform-control-plane-system
 SERVE_INFD=qwen25-3b-holdcap
 mkdir -p "$OUT" "$work/collector"
 # Only cp is answered: "cp collector:/study/<file> <dest>" copies from the stand-in collector; anything else fails.
@@ -137,7 +138,9 @@ fi
 # retried, every copy is accepted only when its checksum is the collector's own, and a partial copy is never kept.
 CELL_DIR="$OUT/cells/853-DedicatedPremium"
 mkdir -p "$CELL_DIR"
-for f in raw-853-DedicatedPremium.jsonl raw-853-DedicatedPremium.jsonl.sender.json raw-853-DedicatedPremium.jsonl.status.json replay-853-DedicatedPremium.log; do
+for f in raw-853-DedicatedPremium.jsonl raw-853-DedicatedPremium.jsonl.sender.json raw-853-DedicatedPremium.jsonl.status.json \
+  replay-853-DedicatedPremium.log samples-853-DedicatedPremium.jsonl sampler-reads-853-DedicatedPremium.tsv \
+  sampler-853-DedicatedPremium.err; do
   printf 'whole %s\n' "$f" >"$work/collector/$f"
 done
 : >"$work/cp-calls"
@@ -473,6 +476,67 @@ if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; 
   ok "run.sh releases the collector on every exit, a stop included"
 else
   bad "run.sh does not release the collector on exit"
+fi
+
+# The sampler's grants live in the serving and gateway namespaces, which the study does not delete, so release removes them.
+if grep -q -- "-n serve-a delete rolebinding,role holdcap-sampler" "$work/kubectl-calls" &&
+  grep -q -- "-n gpu-platform-control-plane-system delete rolebinding,role holdcap-sampler" "$work/kubectl-calls"; then
+  ok "release_collector removes the sampler's Roles in both namespaces"
+else
+  bad "release_collector left the sampler's Roles: $(grep holdcap-sampler "$work/kubectl-calls")"
+fi
+
+# The in-cluster sampler's files travel with the rows, through the same verified copy.
+CELL_DIR="$OUT/cells/852-Off"
+mkdir -p "$CELL_DIR"
+for f in raw-852-Off.jsonl raw-852-Off.jsonl.sender.json raw-852-Off.jsonl.status.json replay-852-Off.log \
+  samples-852-Off.jsonl sampler-reads-852-Off.tsv sampler-852-Off.err; do
+  printf 'whole %s\n' "$f" >"$work/collector/$f"
+done
+STUB_RESET_ONCE=samples-852-Off.jsonl export_replay_files 852-Off "$CELL_DIR" "$(($(date +%s) + 60))"
+rc=$?
+if [[ "$rc" == 0 && "$(cat "$CELL_DIR/samples.jsonl")" == "whole samples-852-Off.jsonl" &&
+  "$(cat "$CELL_DIR/sampler-reads.tsv")" == "whole sampler-reads-852-Off.tsv" ]]; then
+  ok "the sampler's samples and read timings are copied off with the rows, a reset retried"
+else
+  bad "the sampler's files were not copied (exit $rc): $(ls "$CELL_DIR")"
+fi
+
+# Each before and after metrics page is one exec through the API server; a reset is retried and never kept half read.
+metrics_of() {
+  echo "$1" >>"$work/metrics-calls"
+  if [[ ! -e "$work/metrics-reset" ]]; then
+    touch "$work/metrics-reset"
+    echo 'partial'
+    return 1
+  fi
+  echo 'vllm:num_requests_running 0'
+}
+: >"$work/metrics-calls"
+rm -f "$work/metrics-reset"
+if metrics_whole 10.0.0.1:8000 "$work/engine.prom" && [[ "$(cat "$work/engine.prom")" == "vllm:num_requests_running 0" ]] &&
+  [[ "$(wc -l <"$work/metrics-calls")" == 2 && ! -e "$work/engine.prom.part" ]]; then
+  ok "a metrics read cut off once is retried and the whole page kept"
+else
+  bad "metrics_whole did not survive one reset: $(cat "$work/engine.prom" 2>/dev/null), $(wc -l <"$work/metrics-calls") calls"
+fi
+metrics_of() {
+  echo "$1" >>"$work/metrics-calls"
+  return 1
+}
+: >"$work/metrics-calls"
+rm -f "$work/gw.prom"
+if ! metrics_whole 10.0.0.2:8081 "$work/gw.prom" && [[ ! -e "$work/gw.prom" && ! -e "$work/gw.prom.part" ]] &&
+  [[ "$(wc -l <"$work/metrics-calls")" == 3 ]]; then
+  ok "a metrics read that never succeeds fails after three attempts and leaves no page"
+else
+  bad "metrics_whole kept a page or did not try three times: $(wc -l <"$work/metrics-calls") calls"
+fi
+if ! grep -qE '^\s+metrics_of "\$(E|GW)_IP:[0-9]+" >"\$D/metrics-' hack/eks-serve/holdcap-study/run.sh &&
+  [[ "$(grep -cE '^\s+metrics_whole "\$(E|GW)_IP:[0-9]+" "\$D/metrics-(engine|gateway)-(before|after)\.prom"' hack/eks-serve/holdcap-study/run.sh)" == 4 ]]; then
+  ok "all four before and after metrics pages are read with metrics_whole"
+else
+  bad "run.sh still reads a cell's metrics page with a single exec"
 fi
 
 if ((fails)); then
