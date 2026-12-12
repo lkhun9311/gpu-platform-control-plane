@@ -76,6 +76,7 @@ For `hang` the 60 s timeout is a configured part of the recovery; for `terminate
 
 `restart_gpu_budget` for the stage is 29,940 s of enforced shares, so TTL_MINUTES must be at least 579 (619 with the destroy), within the 700-minute credential limit.
 That is a bound the deadlines enforce, not the expected time.
+The launch checks of `retarget` and `corelimit` hold here too: the operator revision and digest given and deployed, and the nightly destroy workflow disabled by hand for the session.
 
 ## Free evidence before any purchase
 
