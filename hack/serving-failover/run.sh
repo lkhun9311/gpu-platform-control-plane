@@ -93,10 +93,13 @@ stop() {
   echo "$*" >"$OUT/STOPPED"
   exit 1
 }
+# wait_until LIMIT CMD...: CMD until it succeeds, for at most LIMIT seconds and never past the cleanup's reserve.
 wait_until() {
-  local limit=$1 end
+  local limit=$1 end cap
   shift
   end=$(($(date +%s) + limit))
+  cap=$((DEADLINE - TEARDOWN_RESERVE))
+  ((end <= cap)) || end=$cap
   while (($(date +%s) < end)); do
     "$@" >/dev/null 2>>"$LOG" && return 0
     sleep 2
@@ -147,6 +150,10 @@ PY
     if [[ -s "$SAVED/gitops-engines.json" ]]; then
       k create -f "$SAVED/gitops-engines.json" >>"$LOG" 2>&1 || log "cleanup: could not recreate $NS's GitOps engines; saved/gitops-engines.json holds them"
     fi
+    if [[ -s "$SAVED/nodehealths-created" ]]; then
+      # shellcheck disable=SC2046 # one name per line, none with spaces
+      k delete nodehealth $(cat "$SAVED/nodehealths-created") --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
+    fi
     if [[ -e "$SAVED/rbac-created" ]]; then
       k delete clusterrolebinding,clusterrole failover-serving-eviction --ignore-not-found >>"$LOG" 2>&1 || true
     fi
@@ -193,14 +200,19 @@ p = ready[0]
 print(p["metadata"]["name"], p["metadata"]["uid"], p["spec"]["nodeName"])'
 }
 
-# converged: the engine Deployment has finished its last rollout and runs one Ready Pod and nothing else.
+# converged [STRATEGY]: the engine Deployment carries STRATEGY (when given), has finished the rollout that put it there,
+# and runs one Ready Pod and nothing else.
+# The strategy is part of the test because the operator renders an InferenceDeployment change a moment later, so the
+# Deployment of the previous arm would otherwise read as converged.
 converged() {
   k -n "$NS" get deploy "$ENGINE" -o json | python3 -I -c '
 import json, sys
 d = json.load(sys.stdin); s = d.get("status", {})
-ok = (s.get("observedGeneration", 0) >= d["metadata"]["generation"] and s.get("replicas") == 1
+want = sys.argv[1] if len(sys.argv) > 1 else ""
+ok = (not want or d["spec"].get("strategy", {}).get("type") == want) and (
+      s.get("observedGeneration", 0) >= d["metadata"]["generation"] and s.get("replicas") == 1
       and s.get("updatedReplicas") == 1 and s.get("readyReplicas") == 1 and s.get("availableReplicas") == 1)
-sys.exit(0 if ok else 1)' && engine_pod >/dev/null
+sys.exit(0 if ok else 1)' "$@" && engine_pod >/dev/null
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -323,7 +335,9 @@ set_rollout() {
         k -n "$NS" patch deploy "$ENGINE" --type json -p '[{"op":"replace","path":"/spec/strategy","value":{"type":"Recreate"}}]' >>"$LOG" 2>&1 || return 1
       fi ;;
   esac
-  wait_until "$ROLL_WAIT_S" converged || { echo "the engine did not settle on $want within $ROLL_WAIT_S s"; return 1; }
+  local strategy=Recreate
+  [[ "$want" != Surge ]] || strategy=RollingUpdate
+  wait_until "$ROLL_WAIT_S" converged "$strategy" || { echo "the engine did not settle on $want within $ROLL_WAIT_S s"; return 1; }
   local got
   got=$(k -n "$NS" get deploy "$ENGINE" -o jsonpath='{.spec.strategy.type}')
   case "$want" in
@@ -446,6 +460,19 @@ prepare_eks() {
   k -n "$SYS" get "$dep" -o json >"$SAVED/operator-deploy.json" || stop "save the operator Deployment"
   operator_can_move 2>/dev/null || grant_operator_moves || stop "grant the operator the serving eviction verbs"
   if k -n "$SYS" get ds dcgm-exporter >/dev/null 2>&1; then touch "$SAVED/exporter-replaced"; else touch "$SAVED/exporter-created"; fi
+  # The operator reads faults only for nodes that have a NodeHealth, and the EKS operator does not provision them.
+  local n have
+  for n in "${NODES[@]}"; do
+    have=$(k get nodehealths -o jsonpath="{range .items[?(@.spec.nodeName=='$n')]}{.metadata.name}{end}") || stop "list NodeHealths"
+    [[ -z "$have" ]] || continue
+    k apply -f - >>"$LOG" 2>&1 <<EOF || stop "NodeHealth for $n"
+apiVersion: platform.lkhun9311.github.io/v1
+kind: NodeHealth
+metadata: {name: failover-$n}
+spec: {nodeName: $n}
+EOF
+    echo "failover-$n" >>"$SAVED/nodehealths-created"
+  done
   kubectl kustomize config/dcgm-exporter-fault | k apply -f - >>"$LOG" 2>&1 || stop "apply the fault exporter"
   kl --request-timeout=0 -n "$SYS" rollout status ds/dcgm-exporter --timeout=600s >>"$LOG" 2>&1 || stop "fault exporter rollout"
   for n in "${NODES[@]}"; do
@@ -547,6 +574,11 @@ run_rep() {
     S) set_rollout Surge ;;
     *) set_rollout Recreate ;;
   esac || { echo "rollout for $arm"; return 1; }
+  # The arm's setup can take a cold start, so the measurement's own budget is checked again once it is done.
+  if (($(date +%s) + $(rep_budget "$arm") + TEARDOWN_RESERVE > DEADLINE)); then
+    echo "NOT RUN: after its setup, its measurement would pass the deadline"
+    return 2
+  fi
   eng=$(engine_pod) || { echo "no single Ready engine"; return 1; }
   read -r old_name old_uid faulted <<<"$eng"
   other=$(other_node "$faulted")
@@ -640,6 +672,15 @@ clock_probe() {
   python3 -I -c 'import json,sys; a,b,c = map(float, sys.argv[1:4]); print(json.dumps({"offset_s": c - (a + b) / 2, "half_rtt_s": (b - a) / 2}))' "$a" "$b" "$c"
 }
 
+# run_rep_guarded TAG: run_rep in the same subshell as its watches, so a repetition that stops still ends them.
+run_rep_guarded() {
+  local rc
+  run_rep "$1"
+  rc=$?
+  stop_watches
+  return "$rc"
+}
+
 # gpu_evidence POD FAULTED OTHER before|after [previous-json]: the new engine's card and its own success counter.
 gpu_evidence() {
   local pod=$1 faulted=$2 other=$3 when=$4 prev=${5:-'{}'} uuid count
@@ -706,8 +747,17 @@ for tag in $ARMS; do
     echo "$tag" >>"$OUT/not-run.txt"
     continue
   fi
-  why=$(run_rep "$tag") || { log "$tag stopped: $why"; echo "$tag $why" >>"$OUT/rep-stops.txt"; stop_watches; }
+  why=$(run_rep_guarded "$tag")
+  case $? in
+    0) ;;
+    2) log "$tag $why"; echo "$tag" >>"$OUT/not-run.txt"; rm -rf "$OUT/reps/$tag" ;;
+    *) log "$tag stopped: $why"; echo "$tag $why" >>"$OUT/rep-stops.txt"; stop_watches ;;
+  esac
 done
 node_uids >"$OUT/node-uids-end.json"
+# A repetition that stopped leaves its directory without rep.json, and the scorer counts it INVALID; one never run is in
+# not-run.txt, and the scorer is told the registered arms so an arm with nothing scored is not a pass.
 python3 -I "$HERE/score.py" "$OUT/reps" --json "$OUT/verdict.json" | tee "$OUT/verdict.txt"
-exit "${PIPESTATUS[0]}"
+rc=${PIPESTATUS[0]}
+[[ ! -s "$OUT/rep-stops.txt" && ! -s "$OUT/not-run.txt" ]] || { log "repetitions stopped or not run; see rep-stops.txt and not-run.txt"; rc=1; }
+exit "$rc"

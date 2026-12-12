@@ -31,6 +31,8 @@ REPS_DEFAULT = 3
 # How far apart the client's and this host's clocks may be known to be before a repetition cannot be scored.
 CLOCK_S = 1.0
 AUTOMATION = ("E", "S")
+# Every arm the registration runs; the study passes only when each of them has its passing repetitions.
+REGISTERED = ("B", "C", "E", "N", "S")
 
 
 def read_jsonl(path):
@@ -370,11 +372,18 @@ def arm_verdict(arm, results):
 
 
 def score_dir(root):
-    reps = sorted(d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, "rep.json")))
-    if not reps:
+    reps = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))
+    if not any(os.path.isfile(os.path.join(root, d, "rep.json")) for d in reps):
         return {"verdict": "REFUSED", "why": "no repetition directory with a rep.json", "arms": {}}
     by_arm, rows, mode = {}, [], set()
     for d in reps:
+        if not os.path.isfile(os.path.join(root, d, "rep.json")):
+            # A repetition that began and stopped before writing rep.json is counted, not dropped.
+            r, arm = {"verdict": "INVALID", "why": "the repetition stopped before it was recorded"}, d[:1]
+            r["dir"] = d
+            rows.append(r)
+            by_arm.setdefault(arm, []).append(r)
+            continue
         try:
             rep = Rep(os.path.join(root, d))
             r = rep.score()
@@ -387,6 +396,8 @@ def score_dir(root):
         by_arm.setdefault(arm, []).append(r)
     arms = {a: arm_verdict(a, rs) for a, rs in sorted(by_arm.items())}
     label = "REHEARSAL" if mode != {"dcgm"} else "RESULT"
+    for a in REGISTERED:
+        arms.setdefault(a, "UNJUDGED")
     overall = "PASS" if all(v == "PASS" for v in arms.values()) else "NOT PASS"
     return {"verdict": overall, "label": label, "arms": arms, "reps": rows}
 

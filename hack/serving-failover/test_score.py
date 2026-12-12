@@ -344,7 +344,21 @@ class ScoreTest(unittest.TestCase):
             meta["mode"] = "fake"
             write(self.tmp, f"E-{i}", (meta, rows, load))
         out = score.score_dir(self.tmp)
-        self.assertEqual((out["verdict"], out["label"], out["arms"]), ("PASS", "REHEARSAL", {"E": "PASS"}))
+        self.assertEqual(out["label"], "REHEARSAL")
+        self.assertEqual(out["arms"]["E"], "PASS")
+        # The other registered arms never ran, so the study does not pass on E alone.
+        self.assertEqual((out["verdict"], out["arms"]["N"]), ("NOT PASS", "UNJUDGED"))
+
+    def test_a_stopped_repetition_counts_against_its_arm(self):
+        fixtures = [("N1", quiet_rep("N")), ("B1", quiet_rep("B"))]
+        for i in range(1, 4):
+            fixtures += [(f"C{i}", control_rep(i)), (f"S{i}", surge_rep(i))]
+        for name, fx in fixtures:
+            write(self.tmp, name, fx)
+        for i in range(1, 4):
+            os.makedirs(os.path.join(self.tmp, f"E{i}"))
+        out = score.score_dir(self.tmp)
+        self.assertEqual((out["verdict"], out["arms"]["E"]), ("NOT PASS", "UNJUDGED"), out)
 
 
 if __name__ == "__main__":
