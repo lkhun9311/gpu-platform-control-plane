@@ -479,6 +479,34 @@ class UsageLedgerTest extends PostgresTest {
     }
 
     /**
+     * Retention deletes by end time, and rows are numbered in the order they were written, which is not always the order
+     * they ended in, so it can delete a row between two it keeps.
+     * Such a hole is inside a page, past its first row, and is as lost as one before it.
+     *
+     * <p>Mutation that turns this red: look for a jump in seq only between the cursor and the page's first row.
+     */
+    @Test
+    void aRowPrunedBetweenTwoKeptRowsLeavesAGap() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "hole-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 5; i++) {
+                gw.add("hole-t", 1, 2, T0.plusMinutes(i));
+            }
+            puller(gw, name, 100, t1).pull(src);
+            for (int i = 0; i < 5; i++) {
+                gw.add("hole-t", 1, 2, t1.plusMinutes(i + 1));
+            }
+            gw.prune(8, 8);
+            puller(gw, name, 100, t1.plusHours(1)).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(10);
+            assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).contains(t1);
+        }
+    }
+
+    /**
      * A pull holding a cursor another reader has since moved past rows that retention then deleted sees a jump in seq,
      * and those rows are not lost: the other reader copied them.
      * Its page is refused by the cursor check, and the gap it inferred from the stale cursor must go with it, or every

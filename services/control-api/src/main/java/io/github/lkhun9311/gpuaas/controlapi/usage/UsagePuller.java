@@ -101,14 +101,19 @@ public class UsagePuller {
                         "the source was first read here, and nothing before its ledger file was created can be vouched for"));
             }
             long below = reset || cursor == null ? 0 : cursor.lastSeq();
-            long first = page.records().stream().mapToLong(GatewayLedger.Row::seq).min().orElse(below + 1);
-            if (first > below + 1) {
-                // Seq is contiguous in a file, so a jump past the cursor is rows retention deleted before they were read.
-                // They ended at or after the mark, which never passes an unread row, and the gap stays open until the
-                // next mark.
-                gaps.add(new UsagePageAppender.Gap("pruned:" + page.ledgerId() + ":" + below,
-                        marks.caughtUp(source.name()).orElse(EPOCH), null, first - below - 1,
-                        "rows " + (below + 1) + " to " + (first - 1) + " were deleted by retention before they were read"));
+            // Seq is contiguous in a file, so a jump past the cursor, or between two rows of the page, is rows retention
+            // deleted before they were read.
+            // Retention deletes by end time while seq follows write order, so a hole can sit between two rows it kept.
+            // They ended at or after the mark, which never passes an unread row, and the gap stays open until the next
+            // mark.
+            long prev = below;
+            for (long seq : page.records().stream().mapToLong(GatewayLedger.Row::seq).sorted().distinct().toArray()) {
+                if (seq > prev + 1) {
+                    gaps.add(new UsagePageAppender.Gap("pruned:" + page.ledgerId() + ":" + prev,
+                            marks.caughtUp(source.name()).orElse(EPOCH), null, seq - prev - 1,
+                            "rows " + (prev + 1) + " to " + (seq - 1) + " were deleted by retention before they were read"));
+                }
+                prev = Math.max(prev, seq);
             }
             pages++;
             Optional<UsageLedger.Appended> a = appender.append(source.name(), cursor, page, reset, gaps);
