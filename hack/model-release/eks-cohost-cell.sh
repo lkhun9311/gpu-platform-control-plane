@@ -62,8 +62,11 @@ SERVING_APP=model-release-cohost
 SHARING_APP=model-release-timeslicing
 OPERATOR_APP=gpu-platform-operator
 CRDS_APP=gpu-platform-crds
-# The longest a round may take: three cold engine starts at the startup probe's bound, the window and the syncs.
-ROUND_BUDGET_S=${ROUND_BUDGET_S:-2700}
+# The time kept in hand before a round starts: three cold engine starts at the startup probe's bound, the window,
+# the guards and the syncs.
+# Every wait inside a round is also cut at CELL_DEADLINE, so a round that runs long stops there instead of eating the
+# session's teardown reserve.
+ROUND_BUDGET_S=${ROUND_BUDGET_S:-3600}
 SERVING_DIR=config/model-release/cohost
 GW_LOCAL=${GW_LOCAL:-18080}
 METRICS_LOCAL=${METRICS_LOCAL:-18081}
@@ -85,6 +88,8 @@ run() { local line="+ $*"; [ -n "${KEY:-}" ] && line=${line//$KEY/<key>}; echo "
 k() { kubectl --context "$KCTX" --request-timeout=30s "$@"; }
 g() { git -C "$CLONE" "$@"; }
 now() { date +%s.%N; }
+# until_s SECONDS: the epoch second a wait of SECONDS ends at, never past the cell's deadline.
+until_s() { local t=$(( $(date +%s) + $1 )); echo $(( t < ${CELL_DEADLINE:-$t} ? t : ${CELL_DEADLINE:-$t} )); }
 die() {
   log "SETUP FAILED: $*"
   jq -n --arg step "$*" '{verdict: "setup-failed", step: $step}' >"$OUT/summary.json"
@@ -223,7 +228,7 @@ gitops_push() {
 app_synced() {
   local app=$1 sha=$2 step=$3 t0 deadline seen= synced= el facts rev sync health phase oprev
   t0=$(now)
-  deadline=$(( $(date +%s) + SYNC_TIMEOUT_S ))
+  deadline=$(until_s "$SYNC_TIMEOUT_S")
   while :; do
     el=$(awk -v a="$(now)" -v b="$t0" 'BEGIN { printf "%.3f", a - b }')
     facts=$(k -n argocd get application "$app" -o json 2>>"$LOG") || facts='{}'
@@ -403,6 +408,10 @@ for app in "$CRDS_APP" "$OPERATOR_APP" "$GW_APP"; do
   run k -n argocd patch application "$app" --type merge \
     -p "{\"spec\":{\"source\":{\"repoURL\":\"$REPO_URL\",\"targetRevision\":\"main\"}}}" || die "move $app"
   run k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
+  # A move that renders the same resources leaves the Application Synced, and automated sync starts no operation for
+  # it, so its last operation would stay at the old repository's revision; the cell asks for the sync it waits on.
+  run k -n argocd patch application "$app" --type merge \
+    -p "{\"operation\":{\"initiatedBy\":{\"username\":\"model-release-cell\"},\"sync\":{\"revision\":\"$DIAG_SHA\"}}}"
   app_synced "$app" "$DIAG_SHA" "platform-$app" || die "$app did not sync the platform commit"
 done
 run k -n "$NS" rollout status deploy/gateway --timeout=300s || die "gateway rollout"
@@ -488,7 +497,7 @@ curl -sf -o /dev/null "$METRICS_URL" || die "the gateway's metrics did not answe
 await_ready() {
   local name=$1 gen=$2 ref=$3 out=$4 want deadline facts
   want=$("${REL[@]}" expect-args --ref "$ref") || return 1
-  deadline=$(( $(date +%s) + WAIT_S ))
+  deadline=$(until_s "$WAIT_S")
   while :; do
     facts=$(jq -cn --argjson i "$(k -n "$SERVING_NS" get inferencedeployment "$name" -o json 2>>"$LOG" || echo null)" \
       --argjson d "$(k -n "$SERVING_NS" get deploy "$name" -o json 2>>"$LOG" || echo null)" --argjson gen "$gen" --argjson want "$want" '
@@ -509,7 +518,8 @@ await_ready() {
 
 # await_gone NAME: the object and its Pods are gone, read from the API server; a failed read is not an absence.
 await_gone() {
-  local deadline=$(( $(date +%s) + WAIT_S )) obj pods
+  local deadline obj pods
+  deadline=$(until_s "$WAIT_S")
   while :; do
     if obj=$(k -n "$SERVING_NS" get inferencedeployment "$1" --ignore-not-found -o name 2>>"$LOG") \
         && pods=$(k -n "$SERVING_NS" get pods -l "app.kubernetes.io/instance=$1" -o name 2>>"$LOG") \
