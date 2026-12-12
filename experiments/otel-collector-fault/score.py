@@ -198,10 +198,14 @@ def score(out, contract):
         # The old collector's own log says which fault it met: a graceful stop ends in its shutdown, a SIGKILL never
         # reaches one.
         # A failed kubectl logs writes its error into the same file, so only collector output makes the capture valid.
+        # The follower must attach before the fault so its capture cannot come from a replacement container.
         lp = os.path.join(d, "collector-old.log")
         if kind == "abrupt" and "sigkilled" not in stamps:
             fail.append("A2 block %d (abrupt): no SIGKILL was stamped" % b)
-        if not os.path.exists(lp):
+        if kind in ("graceful", "abrupt") and "follow_attached" not in stamps:
+            fail.append("A2 block %d (%s): the log follower had not attached before the fault, so the log may be a later container's"
+                        % (b, kind))
+        elif not os.path.exists(lp):
             fail.append("A2 block %d (%s): no log of the old collector, so the fault it met is unknown" % (b, kind))
         else:
             old_log = open(lp).read()
