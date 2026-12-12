@@ -108,6 +108,8 @@ cleanup() {
   # A contract run that stopped before its scorer still gets a verdict, a FAIL naming what is missing, so a session
   # reads an incomplete run as one rather than as no run at all.
   if [ "${TB_SUITE:-}" = contract ] && [ -f "$OUT/run.json" ] && [ ! -f "$OUT/verdict.json" ]; then
+    # The marker makes the scorer fail the run, so records that happen to be complete cannot pass a run that stopped.
+    echo "the runner stopped before its scorer" >"$OUT/STOPPED"
     python3 "$HERE/contract_check.py" "$OUT" >>"$LOG" 2>&1 || true
   fi
   # A cordon left behind would keep the scheduler off half the cluster for whatever runs next.

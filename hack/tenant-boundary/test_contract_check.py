@@ -193,6 +193,11 @@ class MissingControl(Base):
 
 
 class Incomplete(Base):
+    def test_complete_records_from_a_stopped_run_fail(self):
+        with open(os.path.join(self.dir, "STOPPED"), "w") as f:
+            f.write("x")
+        self.assertFails(problem="stopped before its end")
+
     def test_a_run_with_no_records_is_scored_as_a_failure(self):
         self.records = []
         self.assertFails(problem="stopped before any record")

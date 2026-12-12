@@ -624,9 +624,13 @@ recreate_phase
 ablate_phase
 real_delete
 # The direction probe is reported, never scored, so its own failure is written down and the verdict still follows.
-# Its namespace is made here, so this shell, whose cleanup deletes it, owns it even if the subshell stops.
-tb_own_ns tb-dir || die "the direction namespace"
-( direction_phase ) || echo "contract: the direction probe stopped early; its records are reported absent" | tee -a "$LOG"
+# Its namespace is made here, so this shell, whose cleanup deletes it, owns it even if the subshell stops; a namespace
+# that cannot be made leaves the probe unavailable, not the contract unscored.
+if tb_own_ns tb-dir; then
+  ( direction_phase ) || echo "contract: the direction probe stopped early; its records are reported absent" | tee -a "$LOG"
+else
+  echo "contract: the direction namespace could not be made; the probe's records are reported absent" | tee -a "$LOG"
+fi
 k get networkpolicy -A -o yaml >"$OUT/networkpolicies.yaml" 2>>"$LOG" || true
 k get pods -A -o wide >"$OUT/pods-after.txt" 2>>"$LOG" || true
 

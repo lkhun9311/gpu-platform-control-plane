@@ -436,6 +436,8 @@ def main():
             lines = f.read().splitlines()
     if not lines:
         problems.append("results.jsonl is absent or empty: the run stopped before any record")
+    if os.path.exists(os.path.join(d, "STOPPED")):
+        problems.append("the runner stopped before its end, so its records are not a whole run")
     for n, line in enumerate(lines, 1):
         r = json.loads(line)
         if r["id"] in records:
