@@ -213,7 +213,8 @@ def main() -> int:
 
     def realtrain_figures(kind: str, completed: tuple[int, int], resumed_step: int, fault_step: int,
                           checkpoint_steps: tuple[int, ...] = (140,), step_sleep: float | None = 0.0,
-                          withhold_lost: bool = False):
+                          withhold_lost: bool = False, complete_ranks: tuple[int, ...] | None = None,
+                          cut: str = ""):
         case = score_eks.Case.__new__(score_eks.Case)
         case.kind = kind
         records = []
@@ -235,7 +236,10 @@ def main() -> int:
         ]
         case.runner_time = lambda record: record["_runner"]
         case.save_costs = lambda attempt, completed: [0.1, 0.1]
-        return case.realtrain_fault_figures(resumed_step, withhold_lost=withhold_lost)
+        if complete_ranks is None and not cut:
+            return case.realtrain_fault_figures(resumed_step, withhold_lost=withhold_lost)
+        return case.realtrain_fault_figures(resumed_step, withhold_lost=withhold_lost,
+                                            complete_ranks=complete_ranks, cut=cut)
 
     for name, args, want, want_step_time in (
         ("rank-kill counts the completed cut-save step", ("rank-kill", (150, 150), 140, 150), 10, 1.0),
@@ -268,9 +272,56 @@ def main() -> int:
 
     withheld = realtrain_figures("rank-kill", (150, 150), 140, 150, withhold_lost=True)
     ok = all(withheld.get(key) is None for key in ("lost_steps", "step_time_s", "lost_work_s", "lost_wall_s"))
-    print(f"{'ok  ' if ok else 'FAIL'} cut attempt-1 logs withhold every lost-work figure: {withheld}")
+    print(f"{'ok  ' if ok else 'FAIL'} both cut attempt-1 logs withhold every lost-work figure: {withheld}")
     if not ok:
         FAILURES.append("realtrain withheld lost figures")
+
+    with tempfile.TemporaryDirectory() as raw:
+        case = score_eks.Case.__new__(score_eks.Case)
+        case.dir = pathlib.Path(raw)
+        pods = [
+            {"uid": "uid-0", "index": "0", "attempt_token": "1"},
+            {"uid": "uid-1", "index": "1", "attempt_token": "1"},
+        ]
+        streams = [
+            {"uid": "uid-0", "stream": 1, "exit": 0, "container": "terminated"},
+            {"uid": "uid-1", "stream": 1, "exit": 1, "container": "terminated"},
+        ]
+        (case.dir / "pods.jsonl").write_text("".join(json.dumps(row) + "\n" for row in pods))
+        (case.dir / "streams.jsonl").write_text("".join(json.dumps(row) + "\n" for row in streams))
+        case.records = [
+            {"_uid": "uid-0", "attempt": 1, "rank": 0},
+            {"_uid": "uid-1", "attempt": 1, "rank": 1},
+        ]
+        status = case.attempt1_stream_status()
+    want_status = ([0], [1], "uid-1's last stream exited 1")
+    ok = status == want_status
+    print(f"{'ok  ' if ok else 'FAIL'} attempt-1 Pod streams map to complete and cut ranks: {status}")
+    if not ok:
+        FAILURES.append("attempt-1 stream rank map")
+
+    for name, completed, complete in (
+        ("one cut stream uses a complete nonzero rank's lockstep bound", (149, 150), (1,)),
+        ("a cut rank ending three steps early still uses S minus one", (150, 147), (0,)),
+    ):
+        try:
+            bounded = realtrain_figures("terminate-wait", completed, 140, 145, (140,), 0.25,
+                                        complete_ranks=complete, cut="uid-cut's last stream exited 1")
+        except Exception as exc:  # noqa: BLE001 - the regression reports the scorer's refusal
+            bounded = f"{type(exc).__name__}: {exc}"
+        want = {
+            "lost_steps": None,
+            "lost_steps_range": [9, 10],
+            "step_time_s": 0.75,
+            "lost_work_s_range": [6.75, 7.5],
+            "lost_wall_s_range": [9.0, 10.0],
+            "lost_steps_basis": f"lockstep bound from complete rank(s) {list(complete)}; "
+                                "cut: uid-cut's last stream exited 1",
+        }
+        ok = isinstance(bounded, dict) and all(bounded.get(key) == value for key, value in want.items())
+        print(f"{'ok  ' if ok else 'FAIL'} realtrain {name}: {bounded}")
+        if not ok:
+            FAILURES.append(f"realtrain {name}")
 
     try:
         published = realtrain_figures("terminate-wait", (149, 149), 150, 145, (140, 150), 0.25)

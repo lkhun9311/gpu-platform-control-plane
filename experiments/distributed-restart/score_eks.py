@@ -544,6 +544,49 @@ class Case:
                 f"fault, at the last read of the job, which is not a bound on the recovery because the logs are not shown "
                 f"to cover that time{gap}")
 
+    def attempt1_stream_status(self) -> tuple[list[int], list[int], str] | tuple[None, None, str]:
+        """Complete ranks, cut ranks, and the cut description, withholding rank claims on ambiguous ownership."""
+        first = [p for p in jsonl(self.dir / "pods.jsonl") if str(p.get("attempt_token")) == "1"]
+        first_uids = {p.get("uid") for p in first}
+        last: dict[str, dict] = {}
+        for s in jsonl(self.dir / "streams.jsonl"):
+            if (s.get("uid") in first_uids
+                    and s.get("stream", 0) >= last.get(s["uid"], {}).get("stream", 0)):
+                last[s["uid"]] = s
+        complete_uids = []
+        cut_uids: list[tuple[str, str]] = []
+        for pod in sorted(first, key=lambda p: str(p.get("uid"))):
+            uid = pod.get("uid")
+            s = last.get(uid)
+            if s is None:
+                cut_uids.append((uid, f"{uid} has no ended stream"))
+            elif s.get("exit") != 0:
+                cut_uids.append((uid, f"{uid}'s last stream exited {s.get('exit')}"))
+            elif s.get("container", "terminated") not in ("terminated", "gone"):
+                cut_uids.append((uid, f"{uid}'s last stream ended with its container {s.get('container')}"))
+            else:
+                complete_uids.append(uid)
+        cut = "; ".join(reason for _, reason in cut_uids)
+        rank_by_uid = {}
+        for pod in first:
+            uid = pod.get("uid")
+            candidates = {r.get("rank") for r in self.records if r.get("_uid") == uid and r.get("attempt") == 1}
+            candidates.add(pod.get("index"))
+            try:
+                ranks = {int(rank) for rank in candidates if rank is not None and not isinstance(rank, bool)}
+            except (TypeError, ValueError):
+                return None, None, cut
+            if len(ranks) != 1 or not ranks <= set(range(WORLD)):
+                return None, None, cut
+            rank_by_uid[uid] = ranks.pop()
+        if len(rank_by_uid) != len(first) or len(set(rank_by_uid.values())) != len(first):
+            return None, None, cut
+        complete = sorted(rank_by_uid[uid] for uid in complete_uids)
+        cut_ranks = sorted(rank_by_uid[uid] for uid, _ in cut_uids)
+        if sorted(complete + cut_ranks) != list(range(WORLD)):
+            return None, None, cut
+        return complete, cut_ranks, cut
+
     def attempt1_logs_cut(self) -> str:
         """Which attempt-1 Pods' logs are not shown to have been read to their end, or "" when none.
 
@@ -555,21 +598,7 @@ class Case:
         that outran the stream would defeat.
         Archives written before the collector recorded the container's state are judged on the exit alone.
         """
-        first = {p["uid"] for p in jsonl(self.dir / "pods.jsonl") if str(p.get("attempt_token")) == "1"}
-        last: dict[str, dict] = {}
-        for s in jsonl(self.dir / "streams.jsonl"):
-            if s.get("uid") in first and s.get("stream", 0) >= last.get(s["uid"], {}).get("stream", 0):
-                last[s["uid"]] = s
-        cut = []
-        for uid in sorted(first):
-            s = last.get(uid)
-            if s is None:
-                cut.append(f"{uid} has no ended stream")
-            elif s.get("exit") != 0:
-                cut.append(f"{uid}'s last stream exited {s.get('exit')}")
-            elif s.get("container", "terminated") not in ("terminated", "gone"):
-                cut.append(f"{uid}'s last stream ended with its container {s.get('container')}")
-        return "; ".join(cut)
+        return self.attempt1_stream_status()[2]
 
     def placed_fault(self) -> tuple[float, float]:
         """fault_time, refused when a probe labelled before the fault ended after it, as score() refuses it."""
@@ -995,11 +1024,24 @@ class Case:
             void(f"attempt 1's step records end at {lost_from}, before step {resumed['from_step']} it resumed from, so its log is incomplete")
         # A log whose end was not read can have lost its last steps, and lost steps counted from it are too few.
         cut = self.attempt1_logs_cut()
-        if cut:
+        complete_ranks = None
+        stream_unmapped = False
+        if STAGE == "realtrain":
+            mapped_complete, cut_ranks, _ = self.attempt1_stream_status()
+            stream_unmapped = mapped_complete is None
+            if cut and mapped_complete and cut_ranks:
+                complete_ranks = mapped_complete
+            elif cut:
+                complete_ranks = None
+        if stream_unmapped:
+            self.figures["lost_steps_withheld"] = "attempt 1's Pod streams cannot all be mapped to one rank"
+        elif cut and complete_ranks is None:
             self.figures["lost_steps_withheld"] = f"attempt 1's logs may lack their end: {cut}"
         realtrain_figures = {}
         if STAGE == "realtrain":
-            realtrain_figures = self.realtrain_fault_figures(resumed["from_step"], withhold_lost=bool(cut))
+            realtrain_figures = self.realtrain_fault_figures(resumed["from_step"],
+                                                             withhold_lost=stream_unmapped or bool(cut and complete_ranks is None),
+                                                             complete_ranks=complete_ranks, cut=cut)
         recovery_class = self.recovery_class(fault)
         # This check follows the outcome and recovery classification so unread node evidence cannot replace censoring.
         self.check_spot_reclaim()
@@ -1161,8 +1203,9 @@ class Case:
             out[f"a{a}"] = {"saves": len(costs), "median_s": round(statistics.median(costs), 3), "max_s": round(max(costs), 3)}
         return out
 
-    def realtrain_fault_figures(self, resumed_step: int,
-                                withhold_lost: bool = False) -> dict[str, float | int | None]:
+    def realtrain_fault_figures(self, resumed_step: int, withhold_lost: bool = False,
+                                complete_ranks: list[int] | tuple[int, ...] | None = None,
+                                cut: str = "") -> dict[str, object]:
         """The registered storage and replay figures, each refused rather than replaced with zero when absent."""
         checkpoints = self.rec("checkpoint", 1)
         sizes = []
@@ -1198,24 +1241,42 @@ class Case:
             if not steps or not all(isinstance(step, int) and not isinstance(step, bool) for step in steps):
                 void(f"attempt 1 rank {rank} has no whole-number step records for the lost-work figure")
             rank_steps.append(max(steps))
-        completed_step = min(rank_steps)
-        if resumed_step > completed_step:
+        def clamp_to_published(completed_step: int) -> int:
+            if resumed_step <= completed_step:
+                return completed_step
             publishers = {r.get("rank") for r in checkpoints if r.get("step") == resumed_step}
             if publishers != set(range(WORLD)):
                 void(f"the resumed step {resumed_step} is after the last step every rank completed, {completed_step}, "
                      "and is not an attempt 1 checkpoint published by every rank")
-            completed_step = resumed_step
-        lost_steps = completed_step - resumed_step
-        rank0 = sorted(self.rec("step", 1, 0), key=lambda r: r.get("step"))
-        if len(rank0) < 2:
-            void("attempt 1 rank 0 has fewer than two step records, so its step interval is missing")
+            return resumed_step
+
+        bounded = complete_ranks is not None
+        if bounded:
+            complete = sorted(set(complete_ranks))
+            if not complete or not set(complete) <= set(range(WORLD)) or not cut:
+                void("a lockstep lost-work bound has no complete rank or cut-stream description")
+            complete_step = min(rank_steps[rank] for rank in complete)
+            lower_step = max(complete_step - 1, min(rank_steps))
+            if lower_step > complete_step:
+                void(f"the cut ranks' last records place the completed step above complete rank step {complete_step}")
+            completed_range = [clamp_to_published(lower_step), clamp_to_published(complete_step)]
+            timing_rank = complete[0]
+        else:
+            completed_step = clamp_to_published(min(rank_steps))
+            lost_steps = completed_step - resumed_step
+            timing_rank = 0
+        timing = sorted(self.rec("step", 1, timing_rank), key=lambda r: r.get("step"))
+        if len(timing) < 2:
+            void(f"attempt 1 rank {timing_rank} has fewer than two step records, so its step interval is missing")
         intervals = []
-        for before, after in zip(rank0, rank0[1:]):
+        for before, after in zip(timing, timing[1:]):
             if after.get("step") != before.get("step") + 1:
-                void(f"attempt 1 rank 0 has no consecutive records between steps {before.get('step')} and {after.get('step')}")
+                void(f"attempt 1 rank {timing_rank} has no consecutive records between steps {before.get('step')} and "
+                     f"{after.get('step')}")
             interval = self.runner_time(after) - self.runner_time(before)
             if not finite(interval) or interval <= 0:
-                void(f"attempt 1 rank 0's interval after step {before.get('step')} is {interval!r}, not positive and finite")
+                void(f"attempt 1 rank {timing_rank}'s interval after step {before.get('step')} is {interval!r}, not "
+                     "positive and finite")
             intervals.append(interval)
         sleeps = {r.get("step_sleep") for r in self.rec("start", 1)}
         sleep = next(iter(sleeps), None)
@@ -1225,9 +1286,15 @@ class Case:
         work_interval = interval - sleep
         if work_interval < 0:
             void(f"attempt 1's median step interval {interval} s is shorter than its step sleep {sleep} s")
+        if bounded:
+            lost_range = [step - resumed_step for step in completed_range]
+            return {**out, "lost_steps": None, "lost_steps_range": lost_range,
+                    "lost_steps_basis": f"lockstep bound from complete rank(s) {complete}; cut: {cut}",
+                    "step_time_s": work_interval, "lost_work_s": None,
+                    "lost_work_s_range": [steps * work_interval for steps in lost_range],
+                    "lost_wall_s": None, "lost_wall_s_range": [steps * interval for steps in lost_range]}
         return {**out, "lost_steps": lost_steps, "step_time_s": work_interval,
-                "lost_work_s": lost_steps * work_interval,
-                "lost_wall_s": lost_steps * interval}
+                "lost_work_s": lost_steps * work_interval, "lost_wall_s": lost_steps * interval}
 
 
 def run_refusals(prov: dict[str, str]) -> list[str]:
@@ -1333,12 +1400,14 @@ def main(argv: list[str]) -> int:
                     and (a is None or arm[n] == a)]
             rec = [scored[n].figures["recovery_s"] for n in mine]
             lost = [scored[n].figures["lost_steps"] for n in mine]
-            withheld = sum(1 for v in lost if v is None)
+            bounded = [n for n in mine if scored[n].figures.get("lost_steps_range") is not None]
+            withheld = sum(1 for n in mine if scored[n].figures.get("lost_steps") is None and n not in bounded)
             shown = sorted(v for v in lost if v is not None)
             if rec:
                 label = cls if a is None else f"{cls}, core limit {a}"
+                bounded_text = f" ({len(bounded)} lockstep bounded)" if bounded else ""
                 print(f"    {label}: recovery median {statistics.median(rec):.1f} s, range {min(rec):.1f} to {max(rec):.1f} s, "
-                      f"lost steps {shown}{f' ({withheld} withheld, their logs not shown read to the end)' if withheld else ''}, "
+                      f"lost steps {shown}{bounded_text}{f' ({withheld} withheld, their logs not shown read to the end)' if withheld else ''}, "
                       f"over {len(rec)} accepted; the {censored} FAILED censored at their budget, "
                       f"the {late} past their budget after a recovery, the {wrong} not recovered and the {counts['VOID']} VOID are not in these figures")
                 if STAGE == "realtrain":
@@ -1349,7 +1418,8 @@ def main(argv: list[str]) -> int:
                     for key, title, fmt in labels:
                         values = [scored[n].figures[key] for n in mine if scored[n].figures.get(key) is not None]
                         if not values:
-                            parts.append(f"{title} withheld")
+                            suffix = "; lockstep bounds shown per case" if bounded and key in ("lost_work_s", "lost_wall_s") else ""
+                            parts.append(f"{title} withheld{suffix}")
                             continue
                         unit = " MB" if key == "checkpoint_mb" else " s"
                         parts.append(f"{title} median {format(statistics.median(values), fmt)}{unit}, range "
@@ -1357,7 +1427,15 @@ def main(argv: list[str]) -> int:
                     print(f"      {'; '.join(parts)} over {len(rec)} accepted")
                     for name in mine:
                         figures = scored[name].figures
-                        if figures.get("lost_work_s") is None:
+                        if figures.get("lost_steps_range") is not None:
+                            steps = figures["lost_steps_range"]
+                            work = figures["lost_work_s_range"]
+                            wall = figures["lost_wall_s_range"]
+                            print(f"      {name}: lost-work {work[0]:.3f} to {work[1]:.3f} s; "
+                                  f"lost-wall {wall[0]:.3f} to {wall[1]:.3f} s; lost steps {steps[0]} to "
+                                  f"{steps[1]} (lockstep bound); measured median step time "
+                                  f"{figures['step_time_s']:.6f} s")
+                        elif figures.get("lost_work_s") is None:
                             print(f"      {name}: lost-work, lost steps and measured median step time withheld")
                         else:
                             print(f"      {name}: lost-work {figures['lost_work_s']:.3f} s; "

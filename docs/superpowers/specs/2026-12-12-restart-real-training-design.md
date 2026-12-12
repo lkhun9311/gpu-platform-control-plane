@@ -76,6 +76,8 @@ Abort conditions, added to the earlier ones: `reference-2` not ACCEPTED, or any 
 
 Recovery, per case: from the fault (the trainer's own `fault` record, placed on the runner's clock by the probes, for `rank-kill` and `hang`; the runner's termination mark, already on its clock, for `terminate-wait`) to the later of the two ranks' first step of attempt 2.
 Lost work is the last step every rank of attempt 1 completed minus the resumed checkpoint: 10 for `rank-kill` (step 150 completed, its save cut), 9 for `hang` (step 150 never completed), and the observed count for `terminate-wait` even when training publishes another checkpoint after the request.
+The scorer reports that count exactly when every attempt-1 stream is complete, reports a two-value lockstep bound when at least one rank's stream is complete and another is cut, and withholds it when no complete stream remains or a Pod cannot be mapped to its rank.
+The two-value bound is sound because DDP synchronizes gradients on every step, so a complete rank's last recorded step places a cut rank's completion at that step or one step earlier, while refusing a single number the cut log cannot prove.
 For `hang` the 60 s timeout is a configured part of the recovery; for `terminate-wait` the recovery includes EC2's report of the termination and the runner's fencing, which this apparatus performs and a production platform would need its own actor for.
 
 ### Outputs
@@ -84,7 +86,7 @@ For `hang` the 60 s timeout is a configured part of the recovery; for `terminate
 - save s per case, the median attempt-1 checkpoint duration;
 - load s per case, the maximum attempt-2 restore duration over ranks;
 - lost steps per case, the last step every rank completed minus the resumed checkpoint;
-- measured real step time per case, attempt-1 rank 0's median consecutive-step interval minus that case's recorded per-step sleep;
+- measured real step time per case, a complete attempt-1 rank's median consecutive-step interval minus that case's recorded per-step sleep;
 - lost-work s per case, `lost steps × measured real step time`, reported with both factors so it estimates discarded training work rather than apparatus delay;
 - lost-wall s per case, lost steps multiplied by the unadjusted median consecutive-step interval, so it reports the elapsed wall time replayed;
 - recovery s per case, from the registered fault to both ranks having taken their first attempt-2 step.
