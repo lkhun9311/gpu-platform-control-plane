@@ -683,8 +683,8 @@ run_rep() {
   esac
   window_end=$(now)
   clock_probe >"$dir/clock-after.json" || log "$tag: clock probe failed"
-  kl -n "$RUNNER_NS" exec client -- touch "$stopfile" >>"$LOG" 2>&1
-  wait "$load_pid"
+  local load_stuck=""
+  stop_load "$stopfile" "$load_pid" || load_stuck=1
 
   local t_clear0="" t_clear1="" probe='null'
   if [[ -n "$field" ]]; then
@@ -694,6 +694,8 @@ run_rep() {
     wait_until 60 untainted "$faulted" || log "$tag: $faulted still tainted 60 s after the clear"
     [[ "$arm" == E || "$arm" == S ]] && probe=$(return_probe "$faulted" "$tag")
   fi
+  # Refused only after the clear above, so a stuck client never leaves the node quarantined into the next repetition.
+  [[ -z "$load_stuck" ]] || { stop_watches; echo "the load client did not stop and was killed"; return 1; }
   sleep 3
   stop_watches
   node_uids >"$dir/node-uids-end.json"
@@ -724,6 +726,39 @@ PY
 
 # clock_probe: the client Pod's clock against this host's, as offset = client - midpoint, within half the round trip.
 # load.py stamps on the client's clock; score.py moves those stamps onto this host's with these two probes.
+# kill_load: ends any load.py left in the client Pod, so a client that missed its stop file cannot overlap the next one.
+kill_load() {
+  kl --request-timeout=30s -n "$RUNNER_NS" exec client -- python3 -c 'import os, signal
+for p in os.listdir("/proc"):
+    if p.isdigit() and int(p) != os.getpid():
+        try:
+            if b"/scripts/load.py" in open(f"/proc/{p}/cmdline", "rb").read():
+                os.kill(int(p), signal.SIGKILL)
+        except OSError:
+            pass' >>"$LOG" 2>&1
+}
+# stop_load STOPFILE PID: asks the client to stop and waits for it, retrying the stop file through API blips.
+# The wait is bounded by one request timeout plus a margin and by the cleanup's reserve, because the client otherwise
+# runs for its whole hour; a client that outlives the bound is killed and the call fails.
+stop_load() {
+  local stopfile=$1 pid=$2 end cap
+  for _ in 1 2 3 4 5; do
+    kl --request-timeout=30s -n "$RUNNER_NS" exec client -- touch "$stopfile" >>"$LOG" 2>&1 && break
+    sleep 3
+  done
+  end=$(($(date +%s) + LOAD_TIMEOUT_S + 30))
+  cap=$((DEADLINE - TEARDOWN_RESERVE))
+  ((end <= cap)) || end=$cap
+  while kill -0 "$pid" 2>/dev/null; do
+    if (($(date +%s) >= end)); then
+      kill "$pid" 2>/dev/null
+      kill_load
+      return 1
+    fi
+    sleep 1
+  done
+  return 0
+}
 clock_probe() {
   local a b c
   a=$(now)

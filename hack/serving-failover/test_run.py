@@ -138,6 +138,19 @@ class Runner(unittest.TestCase):
             src = f.read()
         self.assertLess(src.index('mkdir -p "$OUT/reps"'), src.index("for tag in $ARMS; do"))
 
+    def test_a_load_that_will_not_stop_is_bounded(self):
+        # A lost stop file would otherwise hold the repetition for the client's whole hour, past the deadline.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertNotIn('wait "$load_pid"', src)
+        self.assertIn('stop_load "$stopfile" "$load_pid" || load_stuck=1', src)
+        fn = src[src.index("stop_load() {"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("TEARDOWN_RESERVE", fn)
+        self.assertIn("kill_load", fn)
+        rep = src[src.index("run_rep() {"):src.index("clock_probe() {")]
+        self.assertLess(rep.index('inject "$faulted" "$field" 0'), rep.index('[[ -z "$load_stuck" ]]'))
+
     def test_the_runner_restores_argo_through_the_helper(self):
         with open(os.path.join(HERE, "run.sh")) as f:
             src = f.read()
