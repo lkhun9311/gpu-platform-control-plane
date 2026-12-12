@@ -12,6 +12,14 @@
 #   OUT=dir                   the run directory; KEEP=1 leaves the cluster up.
 #   CLUSTER=name              the kind cluster to create; it must not exist yet, and the default is new per run.
 #   REQUESTS, CONCURRENCY     the window's traffic (default 240 at 4); RoundRobin gives each arm half.
+#   SYNC=apply (default)      every serving change is a kubectl apply or delete, the stand-in for an Argo CD sync.
+#   SYNC=argocd               every serving change is a git commit that Argo CD syncs: a local git server and registry
+#                             on the kind network, Argo CD at the chart version infra/aws/argo-bootstrap pins, and the
+#                             repository's own gateway Application with only its repoURL changed.
+#                             The pin commit is ci.yml's (kustomize edit set image of both digests, one commit); the
+#                             canary is a commit; a promotion is a commit of the stable and then one removing the canary;
+#                             a roll-back is git revert of the canary commit.
+#                             It needs helm and about 2 GiB more than SYNC=apply.
 #
 # Exit 0 is a pass, 1 a release or a check that failed, 2 a setup failure.
 # Only a cluster this run created is ever deleted.
@@ -42,6 +50,19 @@ CONCURRENCY=${CONCURRENCY:-4}
 GUARD_MAX_S=${GUARD_MAX_S:-600}
 SRC=hack/model-release
 REL=(python3 -I "$SRC/release.py")
+SYNC=${SYNC:-apply}
+# CELL=1 (with SYNC=argocd): instead of the scenarios, runs hack/model-release/eks-cohost-cell.sh on the stub, as its rehearsal.
+CELL=${CELL:-0}
+# SYNC=argocd: images and the git server, each pinned by digest as the revert drill pins them.
+REG_IMAGE=registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
+# The git server runs the Argo CD image, because it ships git-daemon.
+GIT_IMAGE=quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909
+ARGO_CHART_REPO=https://argoproj.github.io/argo-helm
+ARGO_VARS=infra/aws/argo-bootstrap/variables.tf
+REG_PORT=${REG_PORT:-5056}
+GW_APP=gpu-platform-gateway
+SERVING_APP=model-release-serving
+SYNC_TIMEOUT_S=${SYNC_TIMEOUT_S:-300}
 STABLE_MANIFEST=config/model-release/serving/stable.yaml
 OUT=${OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/model-release-$(date -u +%Y%m%dT%H%M%SZ)}
 LOG=$OUT/log.txt
@@ -79,6 +100,10 @@ export KUBECONFIG
 teardown() {
   # A guard still running would keep sending to a cluster that is about to go.
   [ -n "${GUARD_PID:-}" ] && kill "$GUARD_PID" 2>/dev/null
+  # The registry and git containers carry this run's own label, so only they are removed.
+  if [ "${KEEP:-0}" != 1 ] && [ -n "${RUN_LABEL:-}" ]; then
+    docker ps -aq --filter "label=$RUN_LABEL" 2>>"$LOG" | xargs -r docker rm -f -v >>"$LOG" 2>&1
+  fi
   rm -rf "$WORK"
   [ "${KEEP:-0}" = 1 ] || rm -f "$KUBECONFIG"
   if [ "$OWN_CLUSTER" = 1 ]; then
@@ -117,6 +142,15 @@ trap 'exit 143' TERM
 for setting in WAIT_S REQUESTS CONCURRENCY GUARD_MAX_S; do
   [[ ${!setting} =~ ^[1-9][0-9]*$ ]] || die "$setting must be a positive whole number, got '${!setting}'"
 done
+case "$SYNC" in
+  apply) ;;
+  argocd)
+    ARGO_CHART=$(awk '/variable "argocd_chart_version"/ { f = 1 } f && /default[[:space:]]*=/ { gsub(/.*=[[:space:]]*"|".*/, ""); print; exit }' "$ARGO_VARS" 2>/dev/null)
+    [[ $ARGO_CHART =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read argocd_chart_version's default from $ARGO_VARS (got '$ARGO_CHART')"
+    [[ $SYNC_TIMEOUT_S =~ ^[1-9][0-9]*$ ]] || die "SYNC_TIMEOUT_S must be a positive whole number"
+    RUN_LABEL=model-release-run=$CLUSTER ;;
+  *) die "SYNC=$SYNC is neither apply nor argocd" ;;
+esac
 # Ownership is checked with docker inspect and docker rm, so kind must put its nodes on docker too.
 [ "${KIND_EXPERIMENTAL_PROVIDER:-docker}" = docker ] || die "KIND_EXPERIMENTAL_PROVIDER=$KIND_EXPERIMENTAL_PROVIDER; this script supports docker only"
 
@@ -157,7 +191,9 @@ mkdir -p "$WORK/serving" && cp config/model-release/serving/* "$WORK/serving/" |
 
 export PATH="$PWD/bin:$PATH"
 command -v kustomize >/dev/null || make kustomize >>"$LOG" 2>&1 || die "make kustomize"
-for tool in docker kind kubectl kustomize jq curl python3; do
+tools=(docker kind kubectl kustomize jq curl python3)
+[ "$SYNC" = argocd ] && tools+=(helm git)
+for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || die "missing tool $tool"
 done
 # cluster_exists answers 0 when the name is taken, 1 when it is free, and 2 when kind cannot list its clusters.
@@ -170,7 +206,7 @@ cluster_exists; case $? in
   0) die "kind cluster $CLUSTER already exists; this run neither uses nor deletes a cluster it did not create" ;;
   2) die "kind get clusters" ;;
 esac
-log "commit $(git rev-parse HEAD), dirty files: $(git status --porcelain | wc -l), mode $MODE"
+log "commit $(git rev-parse HEAD), dirty files: $(git status --porcelain | wc -l), mode $MODE, sync $SYNC"
 
 log "== build"
 run make docker-build IMG=controller:$TAG || die "operator image"
@@ -183,9 +219,17 @@ cluster_exists; case $? in
   0) die "kind cluster $CLUSTER appeared during the build; this run will not touch it" ;;
   2) die "kind get clusters" ;;
 esac
+# SYNC=argocd pulls the operator and gateway from a registry container by digest, as Argo CD would from ECR.
+# containerd reads per-registry hosts files from this directory, which is how the node reaches it by container name.
+REG_PATCH=
+[ "$SYNC" = argocd ] && REG_PATCH='containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".registry]
+    config_path = "/etc/containerd/certs.d"'
 cat >"$WORK/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
+$REG_PATCH
 nodes:
   - role: control-plane
     extraPortMappings:
@@ -205,7 +249,11 @@ NODE_ID=$(node_id) || NODE_ID=
 [ -n "$NODE_ID" ] || die "find a node of $CLUSTER that mounts $OWNER_DIR; whatever holds the name is left up"
 OWN_CLUSTER=1
 CREATING=0
-for img in controller:$TAG gateway:$TAG "$STUB_IMG"; do
+# Under SYNC=argocd the operator and gateway are pulled from the registry by the pinned digest, as from ECR.
+# A side-loaded copy would be found first and report the digest of its one platform manifest, not the pinned index.
+LOAD_IMAGES=(controller:$TAG gateway:$TAG "$STUB_IMG")
+[ "$SYNC" = argocd ] && LOAD_IMAGES=("$STUB_IMG")
+for img in "${LOAD_IMAGES[@]}"; do
   run kind load docker-image "$img" --name "$CLUSTER" || die "kind load $img"
 done
 
@@ -224,8 +272,219 @@ apply_kustomization() {
   done
   return 1
 }
+# ---- SYNC=argocd: the platform and the serving state come from git through Argo CD ----
+CLONE=$WORK/clone
+SRV=$WORK/srv
+g() { git -C "$CLONE" "$@"; }
+now() { date +%s.%N; }
+
+# push_digest TAG SOURCE REPO: pushes SOURCE as REPO:TAG and prints the digest the registry itself serves, which is
+# the digest the node resolves when it pulls, as an ECR push gives CI one.
+push_digest() {
+  local tag=$1 src=$2 repo=$3 d
+  run docker tag "$src" "$repo:$tag" || return 1
+  run docker push "$repo:$tag" || return 1
+  d=$(curl -sfI -H "Accept: application/vnd.oci.image.index.v1+json" \
+    -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+    -H "Accept: application/vnd.oci.image.manifest.v1+json" \
+    -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
+    "http://127.0.0.1:$REG_PORT/v2/${repo#*/}/manifests/$tag" | tr -d '\r' |
+    awk -F': ' 'tolower($1) == "docker-content-digest" { print $2 }')
+  [[ $d =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+  echo "$d"
+}
+
+# gitops_push MSG: commits what is staged, pushes, asks both Applications to refresh, and prints the new SHA.
+# The refresh is asked for so each step waits on the sync and not on Argo CD's three-minute poll; the revert drill
+# measured both and the poll changed only the waiting.
+gitops_push() {
+  local msg=$1 app
+  g diff --cached --quiet && { log "  commit '$msg' would change nothing" >&2; return 1; }
+  run g commit -q -m "$msg" || return 1
+  run g push -q origin main || return 1
+  for app in "$GW_APP" "$SERVING_APP"; do
+    k -n argocd get application "$app" >/dev/null 2>&1 \
+      && run k -n argocd annotate application "$app" argocd.argoproj.io/refresh=normal --overwrite
+  done
+  g rev-parse HEAD
+}
+
+# app_synced APP SHA STEP OUT: waits until APP's sync revision and its last operation are SHA, Synced and Healthy.
+# It appends one row to OUT: step, app, sha, parent, subject, seconds to see the revision, seconds to sync it.
+app_synced() {
+  local app=$1 sha=$2 step=$3 out=$4 t0 deadline seen= synced= el facts rev sync health phase oprev
+  t0=$(now)
+  deadline=$(( $(date +%s) + SYNC_TIMEOUT_S ))
+  while :; do
+    el=$(awk -v a="$(now)" -v b="$t0" 'BEGIN { printf "%.3f", a - b }')
+    facts=$(k -n argocd get application "$app" -o json 2>>"$LOG") || facts='{}'
+    IFS=$'\t' read -r rev sync health phase oprev < <(jq -r '[.status.sync.revision // "-", .status.sync.status // "-",
+      .status.health.status // "-", .status.operationState.phase // "-",
+      .status.operationState.syncResult.revision // "-"] | @tsv' <<<"$facts")
+    [ -z "$seen" ] && [ "$rev" = "$sha" ] && seen=$el
+    if [ "$rev" = "$sha" ] && [ "$sync" = Synced ] && [ "$phase" = Succeeded ] && [ "$oprev" = "$sha" ] \
+        && [ "$health" = Healthy ]; then
+      synced=$el
+      break
+    fi
+    [ "$(date +%s)" -ge "$deadline" ] && break
+    sleep 1
+  done
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$step" "$app" "$sha" "$(g rev-parse "$sha^" 2>/dev/null || echo -)" \
+    "$(g log -1 --format=%s "$sha" 2>/dev/null)" "${seen:--}" "${synced:-timeout}" "$sync" "$health" >>"$out"
+  k -n argocd get application "$app" -o json >"$(dirname "$out")/application-$app-$step.json" 2>>"$LOG"
+  [ -n "$synced" ] || { log "  $app did not sync $sha within ${SYNC_TIMEOUT_S}s: revision $rev, $sync, $health, operation $phase"; return 1; }
+  log "  $app synced ${sha:0:12} ($step): seen ${seen}s, synced ${synced}s"
+}
+
+# running_digests NAMESPACE SELECTOR: the image digests every non-terminating Pod runs, deduplicated.
+running_digests() {
+  k -n "$1" get pods -l "$2" -o json 2>>"$LOG" | jq -r '[.items[] | select(.metadata.deletionTimestamp == null)
+    | .status.containerStatuses[0].imageID // "-" | sub("^.*@"; "")] | unique | join(",")'
+}
+
+# gitops_platform: the registry, the git server and Argo CD, then ci.yml's pin commit, the operator from that commit,
+# and the gateway through the repository's own Application.
+gitops_platform() {
+  local node=$CLUSTER-control-plane cdig gdig ip served pin_sha
+  run docker run -d --restart=no --name "$CLUSTER-registry" --label "$RUN_LABEL" --network kind \
+    -p "127.0.0.1:$REG_PORT:5000" "$REG_IMAGE" || die "start the registry container"
+  run docker exec "$node" mkdir -p "/etc/containerd/certs.d/localhost:$REG_PORT" || die "registry hosts directory"
+  printf '[host."http://%s:5000"]\n' "$CLUSTER-registry" \
+    | run docker exec -i "$node" cp /dev/stdin "/etc/containerd/certs.d/localhost:$REG_PORT/hosts.toml" \
+    || die "point the node at the registry"
+  for _ in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:$REG_PORT/v2/" && break; sleep 1; done
+  cdig=$(push_digest "$TAG" "controller:$TAG" "localhost:$REG_PORT/controller") || die "push the operator image"
+  gdig=$(push_digest "$TAG" "gateway:$TAG" "localhost:$REG_PORT/gateway") || die "push the gateway image"
+  printf 'image\tdigest\ncontroller\t%s\ngateway\t%s\n' "$cdig" "$gdig" >"$OUT/images.tsv"
+
+  # The repository Argo CD reads is this commit's config/ directory, so every Application path resolves as in GitHub.
+  mkdir -p "$SRV" "$OUT/gitops"
+  run git init -q --bare -b main "$SRV/release.git" || die "git init"
+  run git clone -q "$SRV/release.git" "$CLONE" || die "git clone"
+  run g config user.name model-release-rehearsal && run g config user.email model-release@localhost || die "git identity"
+  cp -r config "$CLONE/config" || die "copy config"
+  # The serving state starts from the frozen copy, so the first sync and the scenarios read the same files.
+  rm -rf "$CLONE/config/model-release/serving" && cp -r "$WORK/serving" "$CLONE/config/model-release/serving" \
+    || die "seed the serving state"
+  # The gate reads every request's diagnostics entry, which the gateway keeps only when asked; this patch is the one
+  # change to config/gateway the rehearsal makes, and it is committed, so self-heal keeps it rather than undoing it.
+  cat >>"$CLONE/config/gateway/kustomization.yaml" <<'YAML'
+patches:
+- target: {kind: Deployment, name: gateway}
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args
+      value: ["--diagnostics-requests=20000"]
+YAML
+  run g add -A && run g commit -q -m "chore: seed the platform config from $(git rev-parse --short=12 HEAD)" \
+    && run g push -q origin main || die "seed commit"
+  # The server runs as this user, so the bind-mounted repository passes git's ownership check.
+  run docker run -d --restart=no --name "$CLUSTER-git" --label "$RUN_LABEL" --network kind --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp -v "$SRV:/srv/git:ro" --entrypoint git "$GIT_IMAGE" \
+    daemon --export-all --reuseaddr --base-path=/srv/git --listen=0.0.0.0 --port=9418 /srv/git || die "start the git server"
+  ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "$CLUSTER-git" 2>>"$LOG")
+  [[ $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "read the git server's address (got '$ip')"
+  # By address, because the Pods' DNS does not resolve docker's container names.
+  REPO_URL=git://$ip/release.git
+  served=0
+  for _ in $(seq 1 10); do
+    run docker exec "$node" timeout 5 bash -c "exec 3<>/dev/tcp/$ip/9418" && { served=1; break; }
+    sleep 1
+  done
+  [ "$served" = 1 ] || die "the node cannot reach the git server at $ip:9418"
+  run helm --kubeconfig "$KUBECONFIG" --kube-context "$KCTX" install argo-cd argo-cd --repo "$ARGO_CHART_REPO" \
+    --version "$ARGO_CHART" -n argocd --create-namespace --wait --timeout 10m || die "install Argo CD $ARGO_CHART"
+
+  # ci.yml's pin step, the same two edits in one commit, so the operator and the gateway cannot come from two builds.
+  (cd "$CLONE/config/manager" && kustomize edit set image "controller=localhost:$REG_PORT/controller@$cdig") >>"$LOG" 2>&1 \
+    && (cd "$CLONE/config/gateway" && kustomize edit set image "gateway=localhost:$REG_PORT/gateway@$gdig") >>"$LOG" 2>&1 \
+    && run g add config/manager/kustomization.yaml config/gateway/kustomization.yaml || die "pin both digests"
+  pin_sha=$(gitops_push "chore: pin operator and gateway images to digest ${gdig:7:12}") || die "push the pin commit"
+  PIN_SHA=$pin_sha
+  printf 'step\tapp\tsha\tparent\tsubject\tseen_s\tsynced_s\tsync\thealth\n' >"$OUT/gitops/steps.tsv"
+  # The operator's Application deploys the webhook variant, which needs cert-manager; the rehearsal applies the
+  # non-webhook kustomization from the pinned commit instead, so it runs the pinned digest without Argo CD.
+  local i
+  for i in $(seq 1 12); do
+    kustomize build "$CLONE/config/operator" | k apply --server-side -f - >>"$LOG" 2>&1 && break
+    [ "$i" = 12 ] && die "apply the operator from the pin commit"
+    sleep 5
+  done
+  OPDEP=$(k -n "$NS" get deploy -o name | grep controller-manager | head -1)
+  run k -n "$NS" rollout status "$OPDEP" --timeout=180s || die "operator rollout"
+  [ "$(running_digests "$NS" control-plane=controller-manager)" = "$cdig" ] \
+    || die "the operator runs $(running_digests "$NS" control-plane=controller-manager), the pin is $cdig"
+  k -n "$NS" create secret generic gateway-api-keys --from-literal=$KEY=$TENANT >>"$LOG" 2>&1 || die "api keys"
+  # The repository's own gateway Application, with only its source moved to the local server.
+  sed "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
+    config/argocd/gateway.yaml >"$OUT/gitops/gateway-application.yaml" || die "write the gateway Application"
+  diff config/argocd/gateway.yaml "$OUT/gitops/gateway-application.yaml" >"$OUT/gitops/gateway-application.diff"
+  [ "$(grep -c '^[<>]' "$OUT/gitops/gateway-application.diff")" = 2 ] || die "the gateway Application differs in more than repoURL"
+  run k apply -f "$OUT/gitops/gateway-application.yaml" || die "create the gateway Application"
+  app_synced "$GW_APP" "$pin_sha" pin "$OUT/gitops/steps.tsv" || die "the gateway Application did not sync the pin"
+  run k -n "$NS" rollout status deploy/gateway --timeout=180s || die "gateway rollout"
+  [ "$(running_digests "$NS" app.kubernetes.io/component=gateway)" = "$gdig" ] \
+    || die "the gateway runs $(running_digests "$NS" app.kubernetes.io/component=gateway), the pin is $gdig"
+  log "  pin ${pin_sha:0:12}: operator ${cdig:0:19} and gateway ${gdig:0:19} running"
+}
+
+# serving_application: the Application for config/model-release/serving, created once the tenant exists.
+# It is the rehearsal's own and is not added to config/argocd, whose app-of-apps deploys to the EKS cluster.
+serving_application() {
+  cat >"$OUT/gitops/serving-application.yaml" <<EOF2
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: $SERVING_APP
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: $REPO_URL
+    targetRevision: main
+    path: config/model-release/serving
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: $SERVING_NS
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+EOF2
+  run k apply -f "$OUT/gitops/serving-application.yaml"
+}
+
 apply_kustomization config/crd || die "CRDs"
 k create namespace "$NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
+if [ "$SYNC" = argocd ]; then
+  gitops_platform
+  if [ "$CELL" = 1 ]; then
+    # The EKS cell expects the session's root Application with automated sync; this stand-in has the same name and
+    # policy and deploys one ConfigMap, so the cell's turning it off and back on is exercised without the EKS tree.
+    mkdir -p "$CLONE/config/model-release/rehearsal-root" && cat >"$CLONE/config/model-release/rehearsal-root/root.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rehearsal-root
+  namespace: argocd
+YAML
+    run g add config/model-release/rehearsal-root && ROOT_SHA=$(gitops_push "chore: add the rehearsal root") || die "rehearsal root commit"
+    sed -e "s|repoURL: https://github.com/lkhun9311/gpu-platform-control-plane.git|repoURL: $REPO_URL|" \
+        -e "s|path: config/argocd$|path: config/model-release/rehearsal-root|" config/argocd/root.yaml \
+      | k apply -f - >>"$LOG" 2>&1 || die "create the stand-in root"
+    app_synced gpu-platform-root "$ROOT_SHA" root "$OUT/gitops/steps.tsv" || die "the stand-in root did not sync"
+    log "== the EKS cell, REHEARSAL=1, against this cluster"
+    CONTROLLER_REF="localhost:$REG_PORT/controller@$(awk '$1 == "controller" { print $2 }' "$OUT/images.tsv")" \
+      GATEWAY_REF="localhost:$REG_PORT/gateway@$(awk '$1 == "gateway" { print $2 }' "$OUT/images.tsv")" \
+      STUB_IMG="$STUB_IMG" REFS_DIR=config/model-release/models/stub-chat REHEARSAL=1 KCTX="$KCTX" \
+      KUBECONFIG="$KUBECONFIG" OUT="$OUT/cell" WAIT_S=180 CONCURRENCY=4 \
+      hack/model-release/eks-cohost-cell.sh
+    CELL_STATUS=$?
+    log "== cell exit $CELL_STATUS: $(jq -c '{verdict, findings: (.findings // {} | map_values(length)), step}' "$OUT/cell/summary.json" 2>/dev/null)"
+    exit "$CELL_STATUS"
+  fi
+else
 apply_kustomization config/operator || die "operator"
 OPDEP=$(k -n "$NS" get deploy -o name | grep controller-manager | head -1)
 # Both kustomizations pin an ECR digest a kind node cannot pull, so the local builds are set explicitly.
@@ -239,6 +498,7 @@ k -n "$NS" get deploy gateway -o json \
       | .spec.template.spec.containers[0].args = ((.spec.template.spec.containers[0].args // []) + ["--diagnostics-requests=20000"])' \
   | k replace -f - >>"$LOG" 2>&1 || die "gateway image and diagnostics flag"
 run k -n "$NS" rollout status deploy/gateway --timeout=180s || die "gateway rollout"
+fi
 
 log "== tenant"
 k create namespace "$SERVING_NS" --dry-run=client -o yaml | k apply -f - >>"$LOG" 2>&1
@@ -289,19 +549,21 @@ EOF
 
 # await_ready waits until the controller has observed this generation of InferenceDeployment name, rendered the
 # spec's model into its Deployment, and every replica of that rendering is Ready; it writes the last poll's facts.
+# The reference says what the Pods must run: release.py expect-args computes the arguments for a stub or an engine.
 await_ready() {
-  local name=$1 gen=$2 uri=$3 out=$4 deadline infd dep facts
+  local name=$1 gen=$2 ref=$3 out=$4 deadline infd dep facts want
+  want=$("${REL[@]}" expect-args --ref "$ref" 2>>"$LOG") || { echo '{"readError": true, "ready": false}' >"$out"; return 1; }
   deadline=$(( $(date +%s) + WAIT_S ))
   while :; do
     infd=$(k -n "$SERVING_NS" get inferencedeployment "$name" -o json 2>>"$LOG") || infd=
     dep=$(k -n "$SERVING_NS" get deploy "$name" -o json 2>>"$LOG") || dep=
-    facts=$(jq -cn --argjson i "${infd:-null}" --argjson d "${dep:-null}" --argjson gen "$gen" --arg m "$BASE" --arg u "$uri" '
+    facts=$(jq -cn --argjson i "${infd:-null}" --argjson d "${dep:-null}" --argjson gen "$gen" --argjson want "$want" '
       {name: $i.metadata.name, wantGeneration: $gen,
        readError: ($i == null or $d == null),
        observedGeneration: ($i.status.observedGeneration // 0),
        phase: $i.status.phase,
        renderedArgs: $d.spec.template.spec.containers[0].args,
-       renderedNew: ($d.spec.template.spec.containers[0].args == ["--model", $m, "--model-path", $u]),
+       renderedNew: ($d.spec.template.spec.containers[0].args == $want),
        replicasConverged: ($d != null
          and ($d.status.observedGeneration // 0) == $d.metadata.generation
          and ($d.spec.replicas // 0) > 0
@@ -350,8 +612,14 @@ kustomize build "$WORK/serving" >"$WORK/stable.yaml" || die "kustomize build of 
 grep -q "image: $STUB_IMG\$" "$WORK/stable.yaml" || die "$STABLE_MANIFEST does not run $STUB_IMG, the image this run loads"
 mkdir -p "$OUT/initial"
 cp "$WORK/stable.yaml" "$OUT/initial/stable.yaml"
-gen=$(apply_infd "$WORK/stable.yaml") || die "apply the committed stable"
-await_ready "$BASE" "$gen" "$(jq -r .storageUri "$OUT/refs/committed.json")" "$OUT/initial/wait.json" || die "the committed stable never became Ready"
+if [ "$SYNC" = argocd ]; then
+  serving_application || die "create the serving Application"
+  app_synced "$SERVING_APP" "$(g rev-parse HEAD)" stable "$OUT/gitops/steps.tsv" || die "the serving Application did not sync the stable"
+  gen=$(k -n "$SERVING_NS" get inferencedeployment "$BASE" -o jsonpath='{.metadata.generation}' 2>>"$LOG")     || die "read the synced stable's generation"
+else
+  gen=$(apply_infd "$WORK/stable.yaml") || die "apply the committed stable"
+fi
+await_ready "$BASE" "$gen" "$OUT/refs/committed.json" "$OUT/initial/wait.json" || die "the committed stable never became Ready"
 run "${REL[@]}" settle --url "$URL" --key "$KEY" --model "$BASE" --run-id initial \
   --backends "$SERVING_NS/$BASE" --max-s 60 || die "the gateway never routed to the stable backend"
 
@@ -427,6 +695,64 @@ diagnose() {
   k -n "$SERVING_NS" get events -o json >"$dir/events.json" 2>>"$LOG" || true
 }
 
+# The serving changes of a scenario, each one a kubectl call under SYNC=apply and a git commit under SYNC=argocd.
+# deploy_canary and promote_stable print the InferenceDeployment's generation once it is applied, so their own logging
+# goes to stderr and the log file.
+
+# deploy_canary DIR: adds DIR/canary.yaml to the serving state.
+deploy_canary() {
+  local dir=$1 sha
+  if [ "$SYNC" != argocd ]; then apply_infd "$dir/canary.yaml"; return; fi
+  cp "$dir/canary.yaml" "$CLONE/config/model-release/serving/canary.yaml" || return 1
+  (cd "$CLONE/config/model-release/serving" && kustomize edit add resource canary.yaml) >>"$LOG" 2>&1 || return 1
+  run g add config/model-release/serving || return 1
+  sha=$(gitops_push "feat: serve $(revision_of "$dir/canary.yaml") as the canary") || return 1
+  CANARY_SHA=$sha
+  app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-canary" "$OUT/gitops/steps.tsv" >&2 || return 1
+  k -n "$SERVING_NS" get inferencedeployment "$BASE-canary" -o jsonpath='{.metadata.generation}' 2>>"$LOG"
+}
+
+# promote_stable DIR: makes DIR/gitops/stable.yaml the stable, leaving the canary in place so it serves through the roll.
+promote_stable() {
+  local dir=$1 sha
+  if [ "$SYNC" != argocd ]; then apply_infd "$dir/gitops/stable.yaml"; return; fi
+  cp "$dir/gitops/stable.yaml" "$CLONE/config/model-release/serving/stable.yaml" || return 1
+  run g add config/model-release/serving/stable.yaml || return 1
+  sha=$(gitops_push "feat: promote $(revision_of "$dir/gitops/stable.yaml") to stable") || return 1
+  app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-promote" "$OUT/gitops/steps.tsv" >&2 || return 1
+  k -n "$SERVING_NS" get inferencedeployment "$BASE" -o jsonpath='{.metadata.generation}' 2>>"$LOG"
+}
+
+# remove_canary DIR WHY: takes the canary out of the serving state.
+# After a promotion that is a commit removing it, made only once the stable serves the candidate.
+# After a roll-back it is git revert of the commit that added it, so the history says which release was undone.
+remove_canary() {
+  local dir=$1 why=$2 sha
+  if [ "$SYNC" != argocd ]; then
+    run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --ignore-not-found --wait=true
+    return
+  fi
+  if [ "$why" = promote ]; then
+    (cd "$CLONE/config/model-release/serving" && kustomize edit remove resource canary.yaml) >>"$LOG" 2>&1 || return 1
+    run g rm -q config/model-release/serving/canary.yaml || return 1
+    run g add config/model-release/serving/kustomization.yaml || return 1
+    sha=$(gitops_push "chore: remove the canary now that stable serves its revision") || return 1
+  else
+    [ -n "${CANARY_SHA:-}" ] || { log "  no canary commit to revert"; return 1; }
+    run g revert --no-edit "$CANARY_SHA" || return 1
+    run g push -q origin main || return 1
+    run k -n argocd annotate application "$SERVING_APP" argocd.argoproj.io/refresh=normal --overwrite
+    sha=$(g rev-parse HEAD)
+  fi
+  CANARY_SHA=
+  app_synced "$SERVING_APP" "$sha" "$(basename "$dir")-remove-canary" "$OUT/gitops/steps.tsv"
+}
+
+# revision_of FILE: the model-release revision annotation of a rendered InferenceDeployment.
+revision_of() {
+  sed -n 's|^ *"model-release.platform.lkhun9311.github.io/revision": "\(.*\)"$|\1|p' "$1" | head -1
+}
+
 # release_one runs one candidate against the stable now in the cluster; it writes the scenario's release record
 # and sets SCENARIO_RESULT to pass or fail.
 # It runs in this shell, not a subshell, so the teardown trap still knows the guard it may have started.
@@ -468,7 +794,7 @@ release_one() {
       reasons: [{code: ($b[0].reason // "baseline-differs"),
                  detail: "the live stable is not the scenario'"'"'s stable reference, serving and converged"}],
       baseline: $b[0]}' >"$dir/record.json"
-  elif ! gen=$(apply_infd "$dir/canary.yaml") || ! await_ready "$BASE-canary" "$gen" "$(jq -r .storageUri "$cref")" "$dir/canary-wait.json"; then
+  elif ! gen=$(deploy_canary "$dir") || ! await_ready "$BASE-canary" "$gen" "$cref" "$dir/canary-wait.json"; then
     # A canary that never served was not judged, so the record says refused and the canary is removed.
     log "  canary never became Ready"
     jq -n --slurpfile w "$dir/canary-wait.json" '{schema: "model-release-record/v1", verdict: "refused",
@@ -537,17 +863,17 @@ release_one() {
     diff -u --label "a/$STABLE_MANIFEST" --label "b/$STABLE_MANIFEST" "$WORK/serving/stable.yaml" "$dir/gitops/stable.yaml" \
       >"$dir/promotion.patch"
     workload_json "$BASE" "$dir/stable-before"
-    if gen=$(apply_infd "$dir/gitops/stable.yaml") \
-        && await_ready "$BASE" "$gen" "$(jq -r .storageUri "$cref")" "$dir/stable-wait.json"; then
+    if gen=$(promote_stable "$dir") \
+        && await_ready "$BASE" "$gen" "$cref" "$dir/stable-wait.json"; then
       # A promotion that changed no Pod template rolled nothing, and the guard over it would test no rolling update.
       workload_json "$BASE" "$dir/stable-after"
       "${REL[@]}" rollout-check --dep-before "$dir/stable-before-deployment.json" \
         --dep-after "$dir/stable-after-deployment.json" --pods-before "$dir/stable-before-pods.json" \
-        --pods-after "$dir/stable-after-pods.json" --model "$BASE" --uri "$(jq -r .storageUri "$cref")" \
+        --pods-after "$dir/stable-after-pods.json" --ref "$cref" \
         >"$dir/rollout.json" 2>>"$LOG" || { log "  the stable Deployment did not roll to new Ready Pods with a drain"; ok=false; }
       await_pods_gone "$dir/stable-before-pods.json" || ok=false
       # The canary goes only once the stable serves the new version, so neither arm is ever missing.
-      run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --wait=true || ok=false
+      remove_canary "$dir" promote || ok=false
       await_gone "$BASE-canary" || ok=false
       await_pods_gone "$dir/canary-before-pods.json" || ok=false
     else
@@ -555,7 +881,7 @@ release_one() {
       ok=false
     fi
   else
-    run k -n "$SERVING_NS" delete inferencedeployment "$BASE-canary" --ignore-not-found --wait=true || ok=false
+    remove_canary "$dir" rollback || ok=false
     await_gone "$BASE-canary" || ok=false
     await_pods_gone "$dir/canary-before-pods.json" || ok=false
   fi
@@ -599,8 +925,20 @@ for s in "${SCENARIOS[@]}"; do
     || jq -cn --arg n "$name" '{scenario: $n, result: "fail", verdict: null}')")
   [ "$r" = pass ] || overall=1
 done
-printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --arg commit "$(git rev-parse HEAD)" --argjson overall "$overall" \
-  '{mode: $mode, commit: $commit, result: (if $overall == 0 then "pass" else "fail" end), scenarios: .}' >"$OUT/summary.json" \
+# Under SYNC=argocd the history itself is checked: every commit was synced, and the commits are the release's steps in
+# order, so a scenario that changed the cluster some other way would show as a missing or extra commit.
+GITOPS=null
+if [ "$SYNC" = argocd ]; then
+  g log --reverse --format='%H%x09%P%x09%s' >"$OUT/gitops/git-log.tsv" 2>>"$LOG"
+  g bundle create "$OUT/gitops/release-repo.bundle" main >>"$LOG" 2>&1
+  GITOPS=$("${REL[@]}" gitops-check --log "$OUT/gitops/git-log.tsv" --steps "$OUT/gitops/steps.tsv" --mode "$MODE" 2>>"$LOG")
+  # The check exits 1 on a failed history and still prints it, so only an empty or unparsable answer is replaced.
+  jq -e . >/dev/null 2>&1 <<<"$GITOPS" || GITOPS='{"passed": false, "error": "the history check did not run"}'
+  log "== gitops $(jq -c '{orderAsExpected, linear, everyStepSynced, revertsUndoTheCanaryCommit, passed}' <<<"$GITOPS")"
+  [ "$(jq -r .passed <<<"$GITOPS")" = true ] || overall=1
+fi
+printf '%s\n' "${results[@]}" | jq -s --arg mode "$MODE" --arg sync "$SYNC" --argjson gitops "$GITOPS" --arg commit "$(git rev-parse HEAD)" --argjson overall "$overall" \
+  '{mode: $mode, sync: $sync, gitops: $gitops, commit: $commit, result: (if $overall == 0 then "pass" else "fail" end), scenarios: .}' >"$OUT/summary.json" \
   || die "write summary.json"
 log "== summary\n$(jq -c . "$OUT/summary.json")"
 exit "$overall"

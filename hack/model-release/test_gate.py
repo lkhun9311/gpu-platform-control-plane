@@ -102,6 +102,13 @@ class Verdicts(unittest.TestCase):
     def test_absolute_slo_rolls_back_even_when_stable_is_as_slow(self):
         rec = decide(arms(stable_ttft=1100.0, canary_ttft=1100.0))
         self.assertEqual(codes(rec), ["canary-ttft-regression"])
+        # A shared card can slow both arms past the SLO, so the record must say the canary was not slower.
+        self.assertEqual((rec["reasons"][0]["relative"], rec["reasons"][0]["absolute"]), (False, True))
+
+    def test_a_relative_regression_under_the_slo_is_recorded_as_relative_only(self):
+        rec = decide(arms(stable_ttft=100.0, canary_ttft=400.0))
+        self.assertEqual(codes(rec), ["canary-ttft-regression"])
+        self.assertEqual((rec["reasons"][0]["relative"], rec["reasons"][0]["absolute"]), (True, False))
 
     def test_p99_is_nearest_rank(self):
         self.assertEqual(gate.nearest_rank(list(range(1, 101)), 0.99), 99)

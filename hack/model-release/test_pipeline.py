@@ -718,8 +718,8 @@ class Rollout(unittest.TestCase):
 
     def facts(self, dep_after, pods_after, dep_before=None, pods_before=None, uri=None):
         return release.rollout_facts(dep_before or deployment(1, self.OLD), dep_after,
-                                     pods_before or pods(("aaa", self.OLD, True)), pods_after, "stub-chat",
-                                     uri or self.NEW)
+                                     pods_before or pods(("aaa", self.OLD, True)), pods_after,
+                                     ["--model", "stub-chat", "--model-path", uri or self.NEW])
 
     def test_a_new_template_with_ready_pods_rolled(self):
         f = self.facts(deployment(2, self.NEW), pods(("aaa", self.OLD, False), ("bbb", self.NEW, True)))
@@ -775,10 +775,14 @@ class Rollout(unittest.TestCase):
             paths[name] = os.path.join(d, name + ".json")
             with open(paths[name], "w") as fh:
                 json.dump(obj, fh)
+        paths["ref"] = os.path.join(d, "ref.json")
+        with open(paths["ref"], "w") as fh:
+            json.dump({"apiVersion": modelref.SCHEMA, "name": "stub-chat", "revision": "r2", "storageUri": self.NEW,
+                       "artifactRoot": "a", "files": [{"path": "x", "sha256": "0", "bytes": 0}],
+                       "manifestSha256": "0"}, fh)
         with contextlib.redirect_stdout(io.StringIO()):
             return release.main(["rollout-check", "--dep-before", paths["db"], "--dep-after", paths["da"],
-                                 "--pods-before", paths["pb"], "--pods-after", paths["pa"], "--model", "stub-chat",
-                                 "--uri", self.NEW])
+                                 "--pods-before", paths["pb"], "--pods-after", paths["pa"], "--ref", paths["ref"]])
 
 
 class FrozenReferences(ReleaseHarness):
@@ -821,7 +825,7 @@ HARNESS = r"""
 set -uo pipefail
 D=$1
 LOG=$D/log OUT=$D/out WORK=$D/work CALLS=$D/calls
-BASE=stub-chat SERVING_NS=serving TENANT=tenant-a KEY=k STUB_IMG=i URL=u GW=g METRICS_URL=m REQUESTS=1 CONCURRENCY=1
+SYNC=apply BASE=stub-chat SERVING_NS=serving TENANT=tenant-a KEY=k STUB_IMG=i URL=u GW=g METRICS_URL=m REQUESTS=1 CONCURRENCY=1
 STABLE_BACKEND=serving/stub-chat CANARY_BACKEND=serving/stub-chat-canary ARTIFACTS=$D/art
 STABLE_MANIFEST=config/model-release/serving/stable.yaml
 mkdir -p "$WORK/serving" "$OUT" && : >"$WORK/serving/stable.yaml"
@@ -877,7 +881,8 @@ class ReleaseOneBehaviour(unittest.TestCase):
         def fn(name):
             start = text.index(name + "() {")
             return text[start:text.index("\n}\n", start) + 3]
-        cls.functions = fn("expected_action") + fn("release_one")
+        cls.functions = "".join(fn(n) for n in ("expected_action", "deploy_canary", "promote_stable", "remove_canary",
+                                                 "revision_of", "release_one"))
 
     def run_one(self, sref="r1", live="r1", expect="promote", pod_revs=None, **env):
         d = tempfile.mkdtemp()
@@ -994,7 +999,9 @@ class RehearsalWiring(unittest.TestCase):
         self.assertLess(self.body.index('"${REL[@]}" rollout-check --dep-before'), stable)
         self.assertLess(stable, ended)
         self.assertLess(self.body.index('workload_json "$BASE-canary" "$dir/canary-before"'),
-                        self.body.index('delete inferencedeployment "$BASE-canary"'))
+                        self.body.index('remove_canary "$dir" promote'))
+        # The canary goes only after the stable rolled, so it serves through the roll under either sync.
+        self.assertLess(stable, self.body.index('remove_canary "$dir" promote'))
         self.assertEqual(self.body[:ended].count('await_pods_gone "$dir/canary-before-pods.json" || ok=false'), 2)
 
     def test_the_guard_is_bracketed_by_scrapes_that_guard_check_reads(self):
@@ -1028,3 +1035,197 @@ class RehearsalWiring(unittest.TestCase):
             if "render --ref" in line:
                 self.assertIn('--ref-source "$csrc"', line)
         self.assertIn('--stable-ref-source "$ssrc" --canary-ref-source "$csrc"', self.body)
+
+
+ENGINE_REFS = os.path.join(REPO, "config", "model-release", "models", "qwen25-3b")
+
+
+class EngineReferences(unittest.TestCase):
+    """A reference for a real vLLM engine: what it must carry, how it renders, and how a Pod running it is recognised."""
+
+    def load(self, name):
+        return modelref.load(os.path.join(ENGINE_REFS, name))
+
+    def test_committed_engine_references_verify(self):
+        for name in ("r1.json", "r2.json", "r3.json"):
+            self.assertEqual(modelref.verify(self.load(name), REPO), [], name)
+
+    def test_the_good_candidate_serves_the_same_files_at_another_revision(self):
+        # r2 is the control for a revision change that leaves the serving bytes alone, so only README.md may differ.
+        trees = []
+        for name in ("r1.json", "r2.json"):
+            ref = self.load(name)
+            with open(os.path.join(REPO, ref["artifactRoot"], "hub-tree.json"), encoding="utf-8") as f:
+                trees.append({e["path"]: e for e in json.load(f)["files"]})
+        differ = sorted(p for p in trees[0].keys() | trees[1].keys() if trees[0].get(p) != trees[1].get(p))
+        self.assertEqual(differ, ["README.md"])
+        self.assertNotEqual(self.load("r1.json")["engine"]["modelRevision"], self.load("r2.json")["engine"]["modelRevision"])
+
+    def test_the_bad_candidate_moves_only_the_sequence_limit(self):
+        good, bad = self.load("r2.json")["engine"], self.load("r3.json")["engine"]
+        changed = [(a, b) for a, b in zip(good["profileArgs"], bad["profileArgs"]) if a != b]
+        self.assertEqual(changed, [("--max-num-seqs=16", "--max-num-seqs=2")])
+        self.assertEqual(good["modelRevision"], bad["modelRevision"])
+
+    def test_every_revision_renders_different_pod_arguments(self):
+        # Equal arguments would leave a promotion with nothing to roll, as the stub release once found.
+        args = [tuple(modelref.expected_args(self.load(f"r{i}.json"))) for i in (1, 2, 3)]
+        self.assertEqual(len(set(args)), 3)
+
+    def test_an_engine_reference_renders_a_gpu_engine_and_refuses_a_second_image(self):
+        ref = self.load("r2.json")
+        obj = render.render(ref, "canary", "qwen25-3b", "serving", "", "r2.json")
+        self.assertEqual(obj["spec"]["engine"], {"vllm": {"profile": ref["engine"]["profile"],
+                                                          "modelRevision": ref["engine"]["modelRevision"]}})
+        self.assertEqual((obj["spec"]["gpuCount"], obj["spec"]["image"]), (1, ref["engine"]["image"]))
+        with self.assertRaises(ValueError):
+            render.render(ref, "canary", "qwen25-3b", "serving", "other:image", "r2.json")
+        with self.assertRaises(ValueError):
+            render.render(modelref.load(os.path.join(REFS, "r1.json")), "stable", "stub-chat", "serving", "", "r1.json")
+
+    def test_malformed_engine_blocks_are_refused(self):
+        base = self.load("r2.json")
+        bad = {
+            "tag image": {"image": "vllm/vllm-openai:v0.27.1"},
+            "short revision": {"modelRevision": "aa8e7253"},
+            "no args": {"profileArgs": []},
+            "extra key": {"extra": 1},
+        }
+        for label, patch in bad.items():
+            ref = json.loads(json.dumps(base))
+            ref["engine"].update(patch)
+            path = os.path.join(tempfile.mkdtemp(), "ref.json")
+            self.addCleanup(shutil.rmtree, os.path.dirname(path))
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(ref, f)
+            with self.assertRaises(modelref.RefError, msg=label):
+                modelref.load(path)
+
+    def test_a_pod_of_the_old_revision_is_not_counted_as_the_candidate(self):
+        old, new = self.load("r1.json"), self.load("r2.json")
+
+        def pod(args, h):
+            return {"metadata": {"labels": {"pod-template-hash": h}}, "spec": {"containers": [{"args": args}]},
+                    "status": {"containerStatuses": [{"ready": True}]}}
+
+        dep_old = deployment(1, "x")
+        dep_old["spec"]["template"]["spec"]["containers"][0]["args"] = modelref.expected_args(old)
+        dep_new = deployment(2, "x")
+        dep_new["spec"]["template"]["spec"]["containers"][0]["args"] = modelref.expected_args(new)
+        want = modelref.expected_args(new)
+        rolled = release.rollout_facts(dep_old, dep_new, {"items": [pod(modelref.expected_args(old), "a")]},
+                                       {"items": [pod(want, "b")]}, want)
+        self.assertTrue(rolled["rolled"], rolled)
+        stuck = release.rollout_facts(dep_old, dep_new, {"items": [pod(modelref.expected_args(old), "a")]},
+                                      {"items": [pod(modelref.expected_args(old), "c")]}, want)
+        self.assertFalse(stuck["rolled"], stuck)
+
+
+class Payload(unittest.TestCase):
+    def test_without_a_prompt_file_the_stub_message_is_sent(self):
+        self.assertIsNone(loadgen.load_payload(None, None))
+        self.assertEqual(loadgen.request_body("m")["messages"][0]["content"], "hi")
+        with self.assertRaises(ValueError):
+            loadgen.load_payload(None, 64)
+
+    def test_a_prompt_file_states_the_output_length_and_asks_for_usage(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "p.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("tell me")
+        body = loadgen.request_body("m", loadgen.load_payload(path, 64))
+        self.assertEqual((body["max_tokens"], body["temperature"], body["stream_options"]),
+                         (64, 0.0, {"include_usage": True}))
+        with self.assertRaises(ValueError):
+            loadgen.load_payload(path, None)
+
+
+class GuardRules(unittest.TestCase):
+    BASE = {"covered": True, "failures": 0, "stableFailures": 0, "unroutedFailures": 0, "gapWithinSetting": True,
+            "attribution": "exact"}
+
+    def passed(self, rule, **over):
+        return release.guard_passed(dict(self.BASE, **over), rule)
+
+    def test_the_stub_rule_needs_the_stable_backend_throughout(self):
+        self.assertTrue(self.passed("stable-continuous"))
+        self.assertFalse(self.passed("stable-continuous", attribution="ambiguous"))
+        self.assertFalse(self.passed("stable-continuous", gapWithinSetting=False))
+
+    def test_the_cohost_rule_accepts_fallback_and_a_gap_but_no_failure_anywhere(self):
+        self.assertTrue(self.passed("cohost-recreate", attribution="ambiguous", gapWithinSetting=False))
+        # A failure on the canary is a failure of the promotion, wherever the gateway routed it.
+        self.assertFalse(self.passed("cohost-recreate", failures=1))
+        self.assertFalse(self.passed("cohost-recreate", covered=False))
+        self.assertFalse(self.passed("cohost-recreate", attribution="unknown"))
+        with self.assertRaises(ValueError):
+            self.passed("lenient")
+
+
+class GitopsHistory(unittest.TestCase):
+    SUBJECTS = ["chore: seed the platform config from abc", "chore: pin operator and gateway images to digest 0123",
+                "feat: serve r2 as the canary", "feat: promote r2 to stable",
+                "chore: remove the canary now that stable serves its revision",
+                "feat: serve r3 as the canary", 'Revert "feat: serve r3 as the canary"']
+
+    def log(self, subjects):
+        out, parent = [], ""
+        for i, s in enumerate(subjects):
+            sha = f"{i:040x}"
+            out.append((sha, parent, s))
+            parent = sha
+        return out
+
+    def steps(self, n=7, timeout_at=None):
+        return [{"step": str(i), "synced_s": "timeout" if i == timeout_at else "1.5"} for i in range(n)]
+
+    def test_the_rehearsal_history_passes(self):
+        self.assertTrue(release.gitops_history(self.log(self.SUBJECTS), self.steps(), "rehearse")["passed"])
+
+    def test_a_missing_commit_fails(self):
+        # A promotion applied by hand leaves no promote commit.
+        subjects = [s for s in self.SUBJECTS if not s.startswith("feat: promote")]
+        out = release.gitops_history(self.log(subjects), self.steps(), "rehearse")
+        self.assertFalse(out["orderAsExpected"])
+        self.assertFalse(out["passed"])
+
+    def test_a_canary_removed_by_a_new_commit_instead_of_a_revert_fails(self):
+        subjects = self.SUBJECTS[:-1] + ["chore: remove the canary now that stable serves its revision"]
+        self.assertFalse(release.gitops_history(self.log(subjects), self.steps(), "rehearse")["passed"])
+
+    def test_a_revert_of_another_commit_fails(self):
+        subjects = self.SUBJECTS[:-1] + ['Revert "feat: serve r2 as the canary"']
+        out = release.gitops_history(self.log(subjects), self.steps(), "rehearse")
+        self.assertFalse(out["revertsUndoTheCanaryCommit"] and out["orderAsExpected"])
+        self.assertFalse(out["passed"])
+
+    def test_an_unsynced_step_fails(self):
+        out = release.gitops_history(self.log(self.SUBJECTS), self.steps(timeout_at=3), "rehearse")
+        self.assertFalse(out["everyStepSynced"])
+        self.assertFalse(out["passed"])
+
+    EKS = (["chore: seed the platform config from abc", "chore: enable gateway request diagnostics",
+            "feat: serve r1 as stable"]
+           + ["feat: serve r2 as the canary", "feat: promote r2 to stable",
+              "chore: remove the canary now that stable serves its revision", "chore: reset stable to r1"] * 3
+           + ["feat: serve r3 as the canary", 'Revert "feat: serve r3 as the canary"'] * 3)
+
+    def test_the_eks_cell_history_passes(self):
+        out = release.gitops_history(self.log(self.EKS), self.steps(len(self.EKS)), "eks-cohost")
+        self.assertTrue(out["passed"], out)
+
+    def test_an_eks_round_missing_its_reset_fails(self):
+        # Without the reset the next good round would judge r2 against r2.
+        subjects = [s for i, s in enumerate(self.EKS) if i != 6]
+        self.assertEqual(self.EKS[6], "chore: reset stable to r1")
+        self.assertFalse(release.gitops_history(self.log(subjects), self.steps(len(subjects)), "eks-cohost")["passed"])
+
+    def test_two_bad_rounds_are_not_three(self):
+        subjects = self.EKS[:-2]
+        self.assertFalse(release.gitops_history(self.log(subjects), self.steps(len(subjects)), "eks-cohost")["passed"])
+
+    def test_a_merge_breaks_linearity(self):
+        log = self.log(self.SUBJECTS)
+        log[4] = (log[4][0], log[3][0] + " " + log[2][0], log[4][2])
+        self.assertFalse(release.gitops_history(log, self.steps(), "rehearse")["linear"])

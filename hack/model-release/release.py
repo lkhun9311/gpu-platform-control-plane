@@ -30,9 +30,11 @@ decide exits 2 without a record when a reference no longer matches its files und
 """
 
 import argparse
+import csv
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -147,21 +149,22 @@ def cmd_scrape(a):
 
 def cmd_load(a):
     rows = loadgen.window(a.url, a.key, a.model, a.run_id, a.requests, a.concurrency, a.timeout_s, a.diag_base,
-                          a.rows, a.window)
+                          a.rows, a.window, loadgen.load_payload(a.prompt_file, a.max_tokens))
     print(json.dumps({"rows": len(rows), "statuses": sorted({str(r["status"]) for r in rows})}))
     return 0
 
 
 def cmd_settle(a):
     want = [b for b in a.backends.split(",") if b]
-    seen = loadgen.settle(a.url, a.key, a.model, want, a.run_id, a.timeout_s, a.max_s)
+    seen = loadgen.settle(a.url, a.key, a.model, want, a.run_id, a.timeout_s, a.max_s,
+                          loadgen.load_payload(a.prompt_file, a.max_tokens))
     print(json.dumps({"want": want, "seen": sorted(seen)}))
     return 0 if set(want) <= seen else 1
 
 
 def cmd_guard(a):
     rows, timed_out = loadgen.guard(a.url, a.key, a.model, a.run_id, a.concurrency, a.timeout_s, a.stop_file,
-                                    a.max_s, a.rows, a.pause_s)
+                                    a.max_s, a.rows, a.pause_s, loadgen.load_payload(a.prompt_file, a.max_tokens))
     print(json.dumps({"rows": len(rows), "stoppedByDeadline": timed_out}))
     # A guard that ran out of time stopped sending before the action ended, so it cannot vouch for the end.
     return 1 if timed_out else 0
@@ -288,12 +291,85 @@ def cmd_guard_check(a):
     # A scrape that failed leaves its file absent, which reads as unknown attribution rather than a crash.
     scrapes = [read_json(p) if os.path.exists(p) else None for p in (a.metrics_before, a.metrics_after)]
     s.update(guard_attribution(rows, scrapes[0], scrapes[1], a.tenant, a.model))
+    s["rule"] = a.rule
+    s["passed"] = guard_passed(s, a.rule)
     print(json.dumps(s, sort_keys=True))
-    # Stable rows from before the action alone would pass a guard that stopped sending once the action began.
-    # A stable success the stable backend may not have served is not one, so attribution must be exact as well.
-    # A failure the gateway answered without naming a backend may have been meant for stable, so it fails the guard.
-    return 0 if (s["covered"] and s["stableFailures"] == 0 and s["unroutedFailures"] == 0
-                 and s["gapWithinSetting"] and s["attribution"] == "exact") else 1
+    return 0 if s["passed"] else 1
+
+
+GUARD_RULES = ("stable-continuous", "cohost-recreate")
+
+
+def guard_passed(s, rule):
+    """Whether a guard summary passes the named rule.
+
+    stable-continuous is the stub release's: the stable backend itself answers throughout.
+    Stable rows from before the action alone would pass a guard that stopped sending once the action began.
+    A stable success the stable backend may not have served is not one, so attribution must be exact as well.
+    A failure the gateway answered without naming a backend may have been meant for stable, so it fails the guard.
+
+    cohost-recreate is for two engines on one card, where no third device exists for a surge, so the stable engine
+    restarts in place (Recreate) and the canary, already running the candidate, answers what was routed to the stable.
+    So fallbacks are expected and the stable's gap is the restart, and neither is judged; what is judged is that no
+    request failed on any backend and that the stable answered before the action and again after it.
+    The scrapes must still be readable, because the fallback count is what says how much the canary absorbed.
+    """
+    if rule == "stable-continuous":
+        return bool(s["covered"] and s["stableFailures"] == 0 and s["unroutedFailures"] == 0
+                    and s["gapWithinSetting"] and s["attribution"] == "exact")
+    if rule == "cohost-recreate":
+        return bool(s["covered"] and s["failures"] == 0 and s["attribution"] in ("exact", "ambiguous"))
+    raise ValueError(f"unknown guard rule {rule!r}")
+
+
+GITOPS_SUBJECTS = {
+    "prefix": [r"^chore: seed the platform config", r"^chore: pin operator and gateway images to digest"],
+    # On EKS the seed already carries the digests ci.yml pinned on main, so the cell's own first change is the
+    # gateway's diagnostics flag, and its stable is a commit like every later step.
+    "eks-prefix": [r"^chore: seed the platform config", r"^chore: enable gateway request diagnostics$",
+                   r"^feat: serve \S+ as stable$"],
+    "promote": [r"^feat: serve \S+ as the canary$", r"^feat: promote \S+ to stable$", r"^chore: remove the canary"],
+    "reset": [r"^chore: reset stable to \S+$"],
+    "rollback": [r"^feat: serve \S+ as the canary$", r'^Revert "feat: serve \S+ as the canary"$'],
+}
+# The EKS cell runs three promotions, each followed by a reset to the old stable, then three roll-backs.
+GITOPS_MODES = {"rehearse": ["prefix", "promote", "rollback"], "release": ["prefix", "promote"],
+                "eks-cohost": ["eks-prefix"] + ["promote", "reset"] * 3 + ["rollback"] * 3}
+
+
+def gitops_history(log, steps, mode):
+    """Whether a SYNC=argocd run's repository holds exactly the release's commits, in order, each one synced.
+
+    log is (sha, parents, subject) per commit, oldest first; steps is one row per sync the run waited for.
+    A scenario that changed the cluster some other way, or a step whose commit Argo CD never synced, shows here as a
+    missing or extra commit, or a timeout.
+    """
+    subjects = [entry[2] for entry in log]
+    want = [w for kind in GITOPS_MODES.get(mode, []) for w in GITOPS_SUBJECTS[kind]]
+    order = bool(want) and len(subjects) == len(want) and all(re.search(w, s) for w, s in zip(want, subjects))
+    linear = bool(log) and log[0][1] == "" and all(log[i][1] == log[i - 1][0] for i in range(1, len(log)))
+    synced = bool(steps) and all(r.get("synced_s") not in (None, "", "timeout") for r in steps)
+    # The revert must undo the canary commit, which in a linear history is the one just before it.
+    reverts = [i for i, s in enumerate(subjects) if s.startswith("Revert ")]
+    revert_ok = all(i > 0 and subjects[i] == f'Revert "{subjects[i - 1]}"' for i in reverts)
+    return {"subjects": subjects, "orderAsExpected": order, "linear": linear, "everyStepSynced": synced,
+            "revertsUndoTheCanaryCommit": revert_ok, "steps": len(steps),
+            "passed": order and linear and synced and revert_ok}
+
+
+def cmd_expect_args(a):
+    print(json.dumps(modelref.expected_args(modelref.load(a.ref))))
+    return 0
+
+
+def cmd_gitops_check(a):
+    with open(a.log, encoding="utf-8") as f:
+        log = [(line.rstrip("\n").split("\t") + ["", "", ""])[:3] for line in f if line.strip()]
+    with open(a.steps, encoding="utf-8", newline="") as f:
+        steps = list(csv.DictReader(f, delimiter="\t"))
+    out = gitops_history(log, steps, a.mode)
+    print(json.dumps(out, sort_keys=True))
+    return 0 if out["passed"] else 1
 
 
 def baseline_facts(ref, live, dep=None, pods=None):
@@ -313,7 +389,7 @@ def baseline_facts(ref, live, dep=None, pods=None):
     got = {"storageUri": (spec.get("model") or {}).get("storageUri"), "revision": ann.get(render.ANN + "revision"),
            "manifestSha256": ann.get(render.ANN + "manifest-sha256")}
     want = {"storageUri": ref["storageUri"], "revision": ref["revision"], "manifestSha256": ref["manifestSha256"]}
-    want_args = ["--model", ref["name"], "--model-path", ref["storageUri"]]
+    want_args = modelref.expected_args(ref)
     items = (pods or {}).get("items") or []
 
     def pod_serves_ref(p):
@@ -476,7 +552,7 @@ def deployment_converged(dep):
                 and st.get("replicas") == replicas)
 
 
-def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
+def rollout_facts(dep_before, dep_after, pods_before, pods_after, want):
     """Whether a promotion rolled the stable Deployment: a new generation, a new rendering of the candidate, and Ready
     Pods of a template hash that did not exist before.
 
@@ -484,8 +560,6 @@ def rollout_facts(dep_before, dep_after, pods_before, pods_after, model, uri):
     Pods and a guard over it would say nothing about a rolling update.
     """
     args = _template_args
-
-    want = ["--model", model, "--model-path", uri]
 
     def template_hash(p):
         return ((p.get("metadata") or {}).get("labels") or {}).get("pod-template-hash")
@@ -537,7 +611,7 @@ def drain_facts(dep):
 
 def cmd_rollout_check(a):
     f = rollout_facts(read_json(a.dep_before), read_json(a.dep_after), read_json(a.pods_before),
-                      read_json(a.pods_after), a.model, a.uri)
+                      read_json(a.pods_after), modelref.expected_args(modelref.load(a.ref)))
     print(json.dumps(f, sort_keys=True))
     return 0 if f["rolled"] and f["drained"] else 1
 
@@ -566,7 +640,7 @@ def main(argv=None):
     s.add_argument("--role", required=True, choices=("stable", "canary"))
     s.add_argument("--base", required=True)
     s.add_argument("--namespace", required=True)
-    s.add_argument("--image", required=True)
+    s.add_argument("--image", default="", help="the stub image; an engine reference pins its own and refuses this")
     s.add_argument("--ref-source", help="repository path a snapshot --ref was copied from")
     s.add_argument("--out")
     s.set_defaults(fn=cmd_render)
@@ -583,6 +657,8 @@ def main(argv=None):
     s.add_argument("--requests", type=int, required=True)
     s.add_argument("--concurrency", type=int, default=4)
     s.add_argument("--timeout-s", type=float, default=30.0)
+    s.add_argument("--prompt-file", help="the prompt a real engine is sent; without it the stub's one word")
+    s.add_argument("--max-tokens", type=int, help="the output length sent with --prompt-file")
     s.set_defaults(fn=cmd_load)
 
     s = sub.add_parser("guard")
@@ -592,6 +668,8 @@ def main(argv=None):
     s.add_argument("--max-s", type=float, required=True)
     s.add_argument("--timeout-s", type=float, default=30.0)
     s.add_argument("--pause-s", type=float, default=0.1)
+    s.add_argument("--prompt-file", help="the prompt a real engine is sent; without it the stub's one word")
+    s.add_argument("--max-tokens", type=int, help="the output length sent with --prompt-file")
     s.set_defaults(fn=cmd_guard)
 
     s = sub.add_parser("settle")
@@ -599,7 +677,18 @@ def main(argv=None):
         s.add_argument(flag, required=True)
     s.add_argument("--max-s", type=float, default=60.0)
     s.add_argument("--timeout-s", type=float, default=30.0)
+    s.add_argument("--prompt-file", help="the prompt a real engine is sent; without it the stub's one word")
+    s.add_argument("--max-tokens", type=int, help="the output length sent with --prompt-file")
     s.set_defaults(fn=cmd_settle)
+
+    s = sub.add_parser("expect-args")
+    s.add_argument("--ref", required=True)
+    s.set_defaults(fn=cmd_expect_args)
+
+    s = sub.add_parser("gitops-check")
+    for flag in ("--log", "--steps", "--mode"):
+        s.add_argument(flag, required=True)
+    s.set_defaults(fn=cmd_gitops_check)
 
     s = sub.add_parser("guard-check")
     s.add_argument("--rows", required=True)
@@ -608,6 +697,8 @@ def main(argv=None):
     s.add_argument("--action-end", type=float, required=True, help="wall-clock time the action was seen complete")
     s.add_argument("--max-stable-gap-ms", type=float, default=GUARD_MAX_STABLE_GAP_MS,
                    help="setting: the longest stretch of the action without a successful stable send")
+    s.add_argument("--rule", choices=GUARD_RULES, default="stable-continuous",
+                   help="what the guard must show; see guard_passed")
     for flag in ("--metrics-before", "--metrics-after", "--tenant", "--model"):
         s.add_argument(flag, required=True)
     s.set_defaults(fn=cmd_guard_check)
@@ -620,7 +711,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_baseline_check)
 
     s = sub.add_parser("rollout-check")
-    for flag in ("--dep-before", "--dep-after", "--pods-before", "--pods-after", "--model", "--uri"):
+    for flag in ("--dep-before", "--dep-after", "--pods-before", "--pods-after", "--ref"):
         s.add_argument(flag, required=True)
     s.set_defaults(fn=cmd_rollout_check)
 

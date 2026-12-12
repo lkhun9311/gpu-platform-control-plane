@@ -24,12 +24,42 @@ def _conn(url, timeout):
     return cls(u.hostname, u.port, timeout=timeout), u
 
 
-def one(url, key, model, rid, seq, timeout_s):
+def request_body(model, payload=None):
+    """The chat completion a row sends.
+
+    Without a payload it is the stub release's one-word message.
+    A real engine needs a stated prompt and output length, or the window's load is whatever the model chooses to
+    write, so payload gives the prompt, max_tokens and temperature, and asks the stream to report its usage so each
+    row records the tokens it actually cost.
+    """
+    if payload is None:
+        return {"model": model, "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    return {"model": model, "messages": [{"role": "user", "content": payload["prompt"]}], "stream": True,
+            "max_tokens": payload["maxTokens"], "temperature": payload.get("temperature", 0.0),
+            "stream_options": {"include_usage": True}}
+
+
+def load_payload(prompt_file, max_tokens):
+    """The payload for request_body from the command line, or None for the stub's default."""
+    if prompt_file is None:
+        if max_tokens is not None:
+            raise ValueError("--max-tokens needs --prompt-file")
+        return None
+    if not (isinstance(max_tokens, int) and max_tokens > 0):
+        raise ValueError("--prompt-file needs a positive --max-tokens")
+    with open(prompt_file, encoding="utf-8") as f:
+        prompt = f.read()
+    if not prompt.strip():
+        raise ValueError(f"{prompt_file} is empty")
+    return {"prompt": prompt, "maxTokens": max_tokens}
+
+
+def one(url, key, model, rid, seq, timeout_s, payload=None):
     """One streamed chat completion; returns the client's row without the gateway's entry."""
     row = {"id": rid, "seq": seq, "sent": time.time(), "ended": None, "status": None, "backendHeader": None,
            "done": False, "clientTtftMs": None, "error": None}
     t0 = time.monotonic()
-    body = json.dumps({"model": model, "messages": [{"role": "user", "content": "hi"}], "stream": True}).encode()
+    body = json.dumps(request_body(model, payload)).encode()
     conn = None
     try:
         conn, u = _conn(url, timeout_s)
@@ -47,17 +77,19 @@ def one(url, key, model, rid, seq, timeout_s):
             text = line.decode(errors="replace").strip()
             if not text.startswith("data:"):
                 continue
-            payload = text[len("data:"):].strip()
-            if payload == "[DONE]":
+            data = text[len("data:"):].strip()
+            if data == "[DONE]":
                 row["done"] = True
                 continue
             # Anything after [DONE] means the stream did not end there.
             row["done"] = False
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            if isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict):
+                row["usage"] = {k: chunk["usage"].get(k) for k in ("prompt_tokens", "completion_tokens")}
             if row["clientTtftMs"] is None:
-                try:
-                    chunk = json.loads(payload)
-                except ValueError:
-                    continue
                 choices = chunk.get("choices", []) if isinstance(chunk, dict) else []
                 if any(isinstance(c, dict) and (c.get("delta") or {}).get("content") for c in choices):
                     row["clientTtftMs"] = round((time.monotonic() - t0) * 1000, 1)
@@ -95,11 +127,11 @@ def diagnostics(base, key, rid, timeout_s):
     return None, last
 
 
-def window(url, key, model, run_id, requests, concurrency, timeout_s, base, out_rows, out_window):
+def window(url, key, model, run_id, requests, concurrency, timeout_s, base, out_rows, out_window, payload=None):
     """Sends `requests` requests and writes the rows and the window they all fall inside."""
     start = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
-        futures = [pool.submit(one, url, key, model, f"{run_id}-{i:05d}", i, timeout_s) for i in range(requests)]
+        futures = [pool.submit(one, url, key, model, f"{run_id}-{i:05d}", i, timeout_s, payload) for i in range(requests)]
         rows = [f.result() for f in futures]
     end = time.time()
     # The entries are read after the window closes, so reading them adds no load the window measured.
@@ -110,12 +142,14 @@ def window(url, key, model, run_id, requests, concurrency, timeout_s, base, out_
         r["diagHttp"] = status
     _write_rows(out_rows, rows)
     with open(out_window, "w", encoding="utf-8") as f:
-        json.dump({"start": start, "end": end, "requests": requests, "concurrency": concurrency}, f)
+        json.dump({"start": start, "end": end, "requests": requests, "concurrency": concurrency,
+                   "payload": None if payload is None else {"promptChars": len(payload["prompt"]),
+                                                            "maxTokens": payload["maxTokens"]}}, f)
         f.write("\n")
     return rows
 
 
-def settle(url, key, model, backends, run_id, timeout_s, max_s):
+def settle(url, key, model, backends, run_id, timeout_s, max_s, payload=None):
     """Sends single requests until every named backend has answered one, or max_s passes; returns the backends seen.
 
     The gateway learns of a new InferenceDeployment from its cache, so a canary that is Ready may not be routed to
@@ -126,7 +160,7 @@ def settle(url, key, model, backends, run_id, timeout_s, max_s):
     seen = set()
     seq = 0
     while time.monotonic() < deadline and not set(backends) <= seen:
-        r = one(url, key, model, f"{run_id}-s{seq:04d}", seq, timeout_s)
+        r = one(url, key, model, f"{run_id}-s{seq:04d}", seq, timeout_s, payload)
         seq += 1
         if r["status"] == 200 and r["done"] and r["backendHeader"]:
             seen.add(r["backendHeader"])
@@ -135,7 +169,7 @@ def settle(url, key, model, backends, run_id, timeout_s, max_s):
     return seen
 
 
-def guard(url, key, model, run_id, concurrency, timeout_s, stop_file, max_s, out_rows, pause_s=0.0):
+def guard(url, key, model, run_id, concurrency, timeout_s, stop_file, max_s, out_rows, pause_s=0.0, payload=None):
     """Keeps traffic on the model until stop_file exists or max_s passes, for the zero-failure check of an action.
 
     pause_s spaces each worker's requests, so the guard stays under the tenant's rate limit and a 429 cannot stand
@@ -150,7 +184,7 @@ def guard(url, key, model, run_id, concurrency, timeout_s, stop_file, max_s, out
         while time.monotonic() < deadline and not os.path.exists(stop_file):
             with lock:
                 seq = next(counter)
-            r = one(url, key, model, f"{run_id}-g{seq:06d}", seq, timeout_s)
+            r = one(url, key, model, f"{run_id}-g{seq:06d}", seq, timeout_s, payload)
             with lock:
                 rows.append(r)
             if pause_s:

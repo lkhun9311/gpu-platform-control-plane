@@ -196,8 +196,13 @@ def decide(rows, window, before, after, stable_backend, canary_backend, tenant, 
             reasons.append({"code": "canary-error-rate",
                             "detail": f"{c['errors']}/{c['rows']} = {c['errorRate']:.4f} over {t['maxErrorRate']}"})
         bound = s["ttftP99Ms"] * t["ttftRatio"] + t["ttftSlackMs"]
-        if c["ttftP99Ms"] is not None and (c["ttftP99Ms"] > bound or c["ttftP99Ms"] > t["ttftSloMs"]):
-            reasons.append({"code": "canary-ttft-regression",
+        # The two predicates are recorded apart, because either alone rolls back and they mean different things:
+        # relative says the canary is slower than the stable beside it, absolute only that the canary missed the SLO,
+        # which a card both arms share can make true of a candidate no slower than the stable.
+        relative = c["ttftP99Ms"] is not None and c["ttftP99Ms"] > bound
+        absolute = c["ttftP99Ms"] is not None and c["ttftP99Ms"] > t["ttftSloMs"]
+        if relative or absolute:
+            reasons.append({"code": "canary-ttft-regression", "relative": relative, "absolute": absolute,
                             "detail": f"canary p99 {c['ttftP99Ms']} ms, stable p99 {s['ttftP99Ms']} ms; "
                                       f"bound {bound:.1f} ms relative, {t['ttftSloMs']} ms absolute"})
         verdict = "rollback" if reasons else "promote"
