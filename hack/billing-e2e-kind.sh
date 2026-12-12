@@ -181,10 +181,27 @@ save_usage_service() {
     .metadata.creationTimestamp, .metadata.managedFields, .spec.clusterIP, .spec.clusterIPs, .status)' \
     >"$WORK/usage-service.json" && USAGE_SVC_SAVED=1
 }
+# cut_usage_service takes away the control API's path to the gateway's ledger and confirms it is gone.
+# A connection the control API pooled before the cut can outlive the Service through conntrack, so the control API is
+# restarted, which ends its connections with its process.
+# The cut is then confirmed by a probe request whose row the control API does not copy within several pull intervals.
+# It runs before a cell's window opens, so the probe's row is outside the window.
 cut_usage_service() {
+  local before after
   [ -n "$USAGE_SVC_SAVED" ] || return 1
   USAGE_SVC_CUT=1
-  k -n "$NS" delete service gateway-usage --wait=true >>"$LOG" 2>&1
+  k -n "$NS" delete service gateway-usage --wait=true >>"$LOG" 2>&1 || return 1
+  k -n "$CNS" rollout restart deploy/control-api >>"$LOG" 2>&1 || return 1
+  k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || return 1
+  before=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || return 1
+  chat || { log "the probe request through the gateway failed"; return 1; }
+  sleep 20
+  after=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || return 1
+  if [ "$before" != "$after" ]; then
+    log "the control API still copied rows after the cut: cursor $before -> $after"
+    return 1
+  fi
+  log "gateway-usage cut: the control API's cursor stayed at $after across a probe request and 20 s"
 }
 restore_usage_service() {
   k apply -f "$WORK/usage-service.json" >>"$LOG" 2>&1 && USAGE_SVC_CUT=""
@@ -777,8 +794,8 @@ for cell in $CELLS; do
     archive
     ;;
   ingest-lag)
-    cell_open ingest-lag 100 8 "$MODEL" 0 0
     cut_usage_service || die "cut gateway-usage"
+    cell_open ingest-lag 100 8 "$MODEL" 0 0
     load
     cell_close
     wait_caught 20
@@ -855,8 +872,8 @@ for cell in $CELLS; do
     archive
     ;;
   gw-replaced)
-    cell_open gw-replaced 20 4 "$MODEL" 0 0
     cut_usage_service || die "cut gateway-usage"
+    cell_open gw-replaced 20 4 "$MODEL" 0 0
     load
     # The witnesses are in the gateway's file and not in the control API's ledger when the file goes.
     dump_ledger "$CD/gateway-records-before.jsonl" || die "read the gateway's ledger before the replacement"
