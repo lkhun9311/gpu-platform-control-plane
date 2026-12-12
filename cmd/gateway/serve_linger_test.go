@@ -73,7 +73,7 @@ func (k *keepAliveConn) closedByPeer() bool {
 	_ = k.c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, err := k.rd.ReadByte()
 	var ne net.Error
-	return err != nil && !(errors.As(err, &ne) && ne.Timeout())
+	return err != nil && (!errors.As(err, &ne) || !ne.Timeout())
 }
 
 func answer(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "whole") }
