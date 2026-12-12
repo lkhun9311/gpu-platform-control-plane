@@ -65,7 +65,8 @@ C, each repetition: **Q1** the taint is seen within 10 s (the stimulus reached t
 
 N and B, each repetition, with serving eviction on: no taint on either node, the engine not displaced, no failed request in 120 s; for B the operator's recorded reading must carry the single-bit value, or the repetition is INVALID (V7), because a quiet result from an operator that never read the value shows nothing.
 
-Validity, any arm (INVALID, neither pass nor fail): **V1** the injected value was never read back (`dcgmi dmon` on EKS) — a slow exporter is not invalid, it is P1's failure; **V2** in the 30 s before the injection a request failed, the engine was not one Ready Pod on the node to be faulted, or a GPU node was already tainted; **V3** the load has no clean start and end line, a scheduled request has no record, or a request was sent more than 1 s late; **V4** a watch started after `t_inj0 − 5 s` or ended before the window closed; **V5** the GPU nodes at the end are not the nodes at the start (a Spot reclaim or a replacement).
+Validity, any arm (INVALID, neither pass nor fail): **V1** the injected value was never read back (`dcgmi dmon` on EKS) — a slow exporter is not invalid, it is P1's failure; **V2** in the 30 s before the injection a request failed, the engine was not one Ready Pod on the node to be faulted, or a GPU node was already tainted; **V3** the load has no clean start and end line, a scheduled request has no record, a request was sent more than 1 s late, or (C, N, B) the load stopped before the window it judges ended; **V4** a watch started after `t_inj0 − 5 s` or ended before the window closed; **V5** the GPU nodes at the end are not the nodes at the start (a Spot reclaim or a replacement).
+**V6** the client Pod's clock, measured against the runner's by an exec before and after the load, is known to worse than 1 s (half the round trip plus the drift between the two probes); otherwise the client's times are moved onto the runner's clock, and a request sent within that uncertainty of the handoff is not credited to the new engine.
 
 Per arm: PASS when 3 valid repetitions pass; FAIL when any valid repetition fails; otherwise UNJUDGED.
 N and B are one repetition each and are reported as such.
@@ -92,7 +93,7 @@ TARGET=eks CONTEXT=<ctx> CONFIRM_CONTEXT=<ctx> OPERATOR_IMAGE=<registry>/gpu-pla
   DEADLINE=$(( $(date +%s) + 2 * 3600 )) bash hack/serving-failover/run.sh <out-dir>
 ```
 
-It turns off automated sync on `gpu-platform-root` and `gpu-platform-operator` (which would undo the operator change), runs the operator from `OPERATOR_IMAGE` with the fault path's flags, applies the fault exporter, deletes serve-a's GitOps engine, raises serve-a's GPU quota to 2 for the surge, and adds a gateway key; the cleanup puts each back and injects zero into both cards.
+It turns off automated sync on `gpu-platform-root` and `gpu-platform-operator` (which would undo the operator change), runs the operator from `OPERATOR_IMAGE` with the fault path's flags, binds the eviction verbs main's operator role lacks (checked with `kubectl auth can-i` as the operator's service account), applies the fault exporter, deletes serve-a's GitOps engine, raises serve-a's GPU quota to 2 for the surge, and adds a gateway key; the cleanup puts back only what this run changed, recreates the GitOps engine from its saved copy, and injects zero into both cards if the run injected anything.
 A repetition whose budget would pass `DEADLINE` less 600 s is not run and is listed in `not-run.txt`.
 
 The free rehearsal: `flock ~/workspace/temp/tmp-disk/kind.lock bash hack/serving-failover/rehearse-kind.sh`.
