@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import statistics
 import sys
 
@@ -768,9 +769,15 @@ def ramp_medians(path: str) -> tuple[str, dict]:
         raise Refused(f"--ramp-score {path} is study {res.get('study')!r}, not {STUDY}")
     ramp = res.get("tests", {}).get("A_ramp", {})
     ms = ramp.get("max_sustained", {})
-    bad = [r for r in res.get("refusals", []) + res.get("inconclusive", []) if r.startswith(("ramp-", "A:"))]
+    # Only a finding about one drill or limit test leaves the ramp's medians standing.
+    # Anything else, a ramp run or a finding about the whole run such as uncommitted code, voids them too, so the
+    # entries are matched against what may stay rather than against what must go.
+    drill = "|".join(t for t in TESTS if t != "ramp")
+    keep = re.compile(rf"^((?:{drill})-[a-z]+-r[0-9]+|[B-H]_[a-z]+): ")
+    bad = [r for r in res.get("refusals", []) + res.get("inconclusive", []) if not keep.match(r)]
     if res.get("reps") != REPS or bad or set(ms) != set(TESTS["ramp"]):
-        raise Refused(f"--ramp-score {path} did not score the ramp with {REPS} conclusive repetitions per arm: {bad[:3]}")
+        raise Refused(f"--ramp-score {path} is not a valid run with {REPS} conclusive ramp repetitions per arm: "
+                      f"{bad[:3]}")
     return res.get("run"), {a: v.get("median") for a, v in ms.items()}
 
 

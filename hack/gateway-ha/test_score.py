@@ -581,6 +581,26 @@ class ScoreTest(unittest.TestCase):
         with self.assertRaises(score.Refused):
             score.score(d, ramp)
 
+    # A source refused as a whole run cannot lend its ramp, while one whose drills had findings of their own can.
+    # Mutation that turns this red: reject only ramp findings, as the first version did, or reject every finding.
+    def test_a_ramp_source_with_a_run_wide_refusal_is_refused(self):
+        d = self.copy()
+        ramp = os.path.join(self.root, "ramp-score-wide.json")
+        for extra, ok in ((["the run records 2 uncommitted change(s) under cmd/"], False),
+                          (["podkill-asis-r1: missing podkill-asis-r1.jsonl"], True),
+                          (["rediskillcap-tobe-r2: missing rediskillcap-tobe-r2.events.jsonl"], True)):
+            with open(ramp, "w") as f:
+                json.dump(dict(self.base, refusals=extra), f)
+            if ok:
+                self.assertEqual(score.score(d, ramp)["drill_eligibility_from"]["medians"]["tobe"], R[3], extra)
+            else:
+                with self.assertRaises(score.Refused, msg=extra):
+                    score.score(d, ramp)
+        with open(ramp, "w") as f:
+            json.dump(dict(self.base, inconclusive=["2 repetition(s), under the registered 3: a rehearsal"]), f)
+        with self.assertRaises(score.Refused):
+            score.score(d, ramp)
+
     # Mutation that turns this red: rank the arms on the repetitions that did recover and drop the rest.
     def test_an_unrecovered_pod_kill_makes_the_comparison_inconclusive_and_reaches_the_exit(self):
         d = self.copy()
