@@ -184,6 +184,9 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 			// Rolled already for this taint; the rollout is under way, and its generation is ahead of its status until
 			// it ends, so the eligibility test below would no longer hold and must not turn the wait into an eviction.
 			waiting = true
+			// A roll with no recorded start lost its NodeHealth write, or the operator restarted between the two.
+			// Its grace starts now, so it still ends; without this, an unrecorded roll would wait forever.
+			acted = acted || since.IsZero()
 			continue
 		}
 		if inGrace && surgeEligible(dep) {

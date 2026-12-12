@@ -385,3 +385,32 @@ func TestGPUFaultFollowsOwnersByUID(t *testing.T) {
 		t.Fatalf("a Pod was evicted through an owner it does not have")
 	}
 }
+
+// A roll whose start was never recorded, because the NodeHealth write after it failed or the operator restarted
+// between the two, still gets a grace that ends: the first pass that finds the roll records the start.
+func TestGPUFaultRecordsTheGraceOfARollItFindsUnrecorded(t *testing.T) {
+	g := servingRig(t, nil, engine("eng", "gpu-1", true, "1")...)
+	g.scrape(faultAssessment(79, 0))
+	g.reconcile()
+	nh, _ := g.state()
+	if nh.Annotations[annServingDisplacedAt] == "" {
+		t.Fatalf("the surge recorded no start")
+	}
+	base := nh.DeepCopy()
+	delete(nh.Annotations, annServingDisplacedAt)
+	if err := g.c.Patch(context.Background(), nh, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(time.Second)
+	g.scrape(faultAssessment(79, 0))
+	g.reconcile()
+	if nh, _ = g.state(); nh.Annotations[annServingDisplacedAt] == "" {
+		t.Fatalf("the roll found without a recorded start was given none, so its grace would never end")
+	}
+	g.now = g.now.Add(servingGrace + time.Second)
+	g.scrape(faultAssessment(79, 0))
+	g.reconcile()
+	if _, ok := g.pod("eng-pod"); ok {
+		t.Fatalf("not evicted after the recovered grace ran out")
+	}
+}
