@@ -76,6 +76,8 @@ RAMP_STOP="-stop-below-completed 0.5 -stop-error-rate 0.001 -stop-ttft-p99-ms 25
 # tenant-gcap only an in-flight cap, while tenant-load, the ramp's tenant, passes through both.
 CAPS="tenant-load=100000,tenant-gcap=100000,tenant-cap=20"
 LEASE_TTL_S=10
+# Test D holds Redis down this long, so its fault window carries about a thousand requests per tenant at 100 req/s.
+REDIS_DOWN_S=10
 GW_URL="http://gwha-gateway.$NS.svc:8080/v1/chat/completions"
 DIRECT_URL="http://stub.$SNS.svc:8090/v1/chat/completions"
 CAPSTUB="http://stubcap.$SNS.svc:8090"
@@ -601,6 +603,39 @@ redis_stop_and_back() {
   die "Redis did not answer PING again"
 }
 
+# redis_down_for SECONDS NAME... keeps Redis unavailable for SECONDS, then stamps when it answers PING again.
+# A SHUTDOWN NOSAVE was answered again within a second because the container restarted at once, so in two of three
+# repetitions test D's fault window held 4 requests and the scorer rightly called it not exercised.
+# Scaling the Deployment to zero holds the outage for as long as the test needs, and Redis keeps no data either way.
+# The stop counts only once a PING has failed after the Pod is gone, as in redis_stop_and_back.
+redis_down_for() {
+  local hold=$1 b a sb sa last failed=0 n stopped=false
+  shift
+  sb=$(pod_now)
+  run k -n "$NS" scale deploy/gateway-redis --replicas=0 || die "redis scale to 0"
+  run k -n "$NS" wait --for=delete pod -l app=gwha-redis --timeout=60s || die "redis Pod did not go away"
+  sa=$(pod_now)
+  redis PING 2>>"$LOG" | grep -q PONG || { failed=1; stopped=true; }
+  sleep "$hold"
+  last=$(pod_now)
+  run k -n "$NS" scale deploy/gateway-redis --replicas=1 || die "redis scale to 1"
+  for _ in $(seq 1 600); do
+    b=$(pod_now)
+    if redis PING 2>>"$LOG" | grep -q PONG; then
+      a=$(pod_now)
+      for n in "$@"; do
+        event "$n" redis_stop "$sb" "$sa" "$stopped" "held down ${hold}s, failed pings $failed"
+        event "$n" redis_back "$last" "$a" true
+      done
+      return 0
+    fi
+    failed=$((failed + 1))
+    last=$b
+    sleep 0.2
+  done
+  die "Redis did not answer PING again"
+}
+
 # gate_both NAME OTHER runs one health gate and records it for both runs, which start together on the same arm.
 gate_both() {
   health_gate "$1" gw || return 1
@@ -616,7 +651,7 @@ rediskill() {
   start_load "$name" "$GW_URL" key-grl stub 100 90s
   start_load "$cap" "$GW_URL" key-gcap stub 100 90s
   sleep 20
-  redis_stop_and_back "$name" "$cap"
+  redis_down_for "$REDIS_DOWN_S" "$name" "$cap"
   wait_load "$name" 240
   wait_load "$cap" 240
   smoke
@@ -661,6 +696,15 @@ redisfreeze() {
 
 : >"$OUT/clock-offsets.tsv"
 for rep in $(seq 1 "$REPS"); do
+  # ONLY=rediskill reruns test D alone, on the arm it applies to, after its fault was found too short to exercise.
+  # The scorer then refuses every other test as missing, which is expected for such a run and not a result.
+  if [ "${ONLY:-}" = rediskill ]; then
+    log "== rep $rep test D only"
+    apply_arm tobe
+    rediskill "$rep"
+    continue
+  fi
+  [ -z "${ONLY:-}" ] || die "ONLY=$ONLY: only rediskill is supported"
   # The arm order alternates by repetition, so a drift over the run does not always favour the same arm.
   if [ $((rep % 2)) = 1 ]; then order="asis tobe"; else order="tobe asis"; fi
   for arm in $order; do
