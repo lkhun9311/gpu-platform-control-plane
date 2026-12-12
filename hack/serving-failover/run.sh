@@ -254,6 +254,12 @@ stop_watches() {
 # The arm's configuration: operator flags and the engine's rollout.
 
 operator_dep() { k -n "$SYS" get deploy -l control-plane=controller-manager -o name; }
+leader_is_current() {
+  local holder pods
+  holder=$(k -n "$SYS" get lease 4b07920a.lkhun9311.github.io -o jsonpath='{.spec.holderIdentity}') || return 1
+  pods=$(k -n "$SYS" get pods -l control-plane=controller-manager -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"|"}{.metadata.name}{"\n"}{end}' | sed -n 's/^|//p')
+  [[ -n "$holder" ]] && grep -qx "${holder%%_*}" <<<"$pods"
+}
 set_operator() {
   local evict=$1 dep args patch
   dep=$(operator_dep) && [[ $(wc -w <<<"$dep") == 1 ]] || { echo "not exactly one operator Deployment: $dep"; return 1; }
@@ -277,6 +283,9 @@ PY
   local running
   running=$(k -n "$SYS" get pods -l control-plane=controller-manager -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"|"}{.spec.containers[0].args}{"\n"}{end}' | grep -v '^[^|]')
   grep -q -- '--gpu-fault-source=dcgm' <<<"$running" || { echo "the running operator has no fault source: $running"; return 1; }
+  # A new operator Pod acts only once it holds the lease, which the old one does not release on exit, so a repetition that
+  # started before the handover would time the lease's expiry as detection.
+  wait_until 120 leader_is_current || { echo "no running operator Pod holds the leader lease"; return 1; }
   if [[ "$evict" == yes ]]; then
     grep -q -- '--gpu-fault-evict-serving' <<<"$running" || { echo "the running operator has no serving eviction"; return 1; }
   else
