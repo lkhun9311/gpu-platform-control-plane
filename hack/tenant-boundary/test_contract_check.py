@@ -550,6 +550,15 @@ class Eks(Base):
         self.run_json["real_engine"]["container_id"] = "containerd://replacement"
         self.assertFails(problem="memory peak covers only the last container")
 
+    def test_null_real_engine_container_ids_fail(self):
+        self.run_json["real_engine"]["container_id_at_ready"] = None
+        self.run_json["real_engine"]["container_id"] = None
+        self.assertFails(problem="container id was not recorded at Ready and at delete")
+
+    def test_one_missing_real_engine_container_id_fails(self):
+        del self.run_json["real_engine"]["container_id"]
+        self.assertFails(problem="container id was not recorded at Ready and at delete")
+
     def test_verdict_reports_measured_real_memory_headroom(self):
         rc, verdict = self.score()
         self.assertEqual(rc, 0, verdict["problems"])

@@ -437,7 +437,10 @@ def real_problems(run, eks):
         p.append(f"the real engine restarted {restart_count} times during the run")
     if real.get("last_terminated_reason") == "OOMKilled":
         p.append("the real engine's last terminated container was OOMKilled")
-    if real.get("container_id_at_ready") != real.get("container_id"):
+    # Both observations are required to tie the measured peak to one container.
+    if not real.get("container_id_at_ready") or not real.get("container_id"):
+        p.append("the real engine's container id was not recorded at Ready and at delete, so the memory peak cannot be tied to one container")
+    elif real.get("container_id_at_ready") != real.get("container_id"):
         p.append("the real engine restarted during the run, so its memory peak covers only the last container")
     if real.get("gpus") != 1:
         p.append(f"the real engine was given {real.get('gpus')} GPUs, not one")
