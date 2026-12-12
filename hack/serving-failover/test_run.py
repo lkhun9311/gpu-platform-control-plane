@@ -12,6 +12,8 @@ FAKE_KUBECTL = """#!/bin/sh
 echo "$*" >>"$FAKE_LOG"
 case "$*" in
   *" exec "*) printf '%s' "$FAKE_EXEC_OUT"; exit "${FAKE_EXEC_RC:-0}" ;;
+  *"get application"*) printf '%s' "$FAKE_APP"; exit 0 ;;
+  *"patch application"*) exit 0 ;;
   *"get --raw"*) exit 1 ;;
 esac
 exit 1
@@ -94,6 +96,36 @@ class Runner(unittest.TestCase):
         for out, rc in (("other 9\n", 0), ("", 1)):
             r = self.counter(out, rc)
             self.assertEqual((r.returncode, r.stdout), (1, ""), (out, rc))
+
+
+    def argo(self, verb, app_json=""):
+        env = {**self.env, "FAKE_APP": app_json}
+        return subprocess.run(["bash", os.path.join(HERE, "argo-auto.sh"), verb, "c", "app",
+                               os.path.join(self.tmp, "argo-app")],
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def test_argo_automation_is_restored_exactly(self):
+        # An Application that pruned nothing before the study must not prune after it.
+        app = '{"spec":{"syncPolicy":{"automated":{"enabled":false,"selfHeal":true}}}}'
+        self.assertEqual(self.argo("save", app).returncode, 0)
+        self.assertEqual(self.argo("restore").returncode, 0)
+        patches = [c for c in self.calls() if "patch application" in c]
+        self.assertEqual(len(patches), 2, patches)
+        self.assertIn('"op":"remove"', patches[0])
+        self.assertIn('{"spec":{"syncPolicy":{"automated":{"enabled":false,"selfHeal":true}}}}', patches[1])
+
+    def test_argo_without_automation_is_left_alone(self):
+        # Nothing was removed, so nothing is turned on afterwards.
+        self.assertEqual(self.argo("save", '{"spec":{"syncPolicy":{}}}').returncode, 0)
+        self.assertEqual(self.argo("restore").returncode, 0)
+        self.assertEqual([c for c in self.calls() if "patch application" in c], [])
+
+    def test_the_runner_restores_argo_through_the_helper(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertNotIn('"automated":{"prune":true,"selfHeal":true}', src)
+        self.assertIn('argo-auto.sh" restore', src)
+        self.assertIn('argo-auto.sh" save', src)
 
 
 if __name__ == "__main__":

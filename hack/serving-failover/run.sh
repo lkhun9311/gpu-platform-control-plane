@@ -171,8 +171,8 @@ PY
     fi
     for app in gpu-platform-operator gpu-platform-root; do
       [[ -e "$SAVED/argo-$app" ]] || continue
-      k -n argocd patch application "$app" --type merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' >>"$LOG" 2>&1 ||
-        log "cleanup: could not turn $app's automated sync back on"
+      bash "$HERE/argo-auto.sh" restore "$CONTEXT" "$app" "$SAVED/argo-$app" >>"$LOG" 2>&1 ||
+        log "cleanup: could not restore $app's automated sync; saved/argo-$app holds it"
     done
   fi
   log "cleanup done (exit $rc)"
@@ -466,9 +466,8 @@ prepare_eks() {
   for app in gpu-platform-root gpu-platform-operator; do
     phase=$(k -n argocd get application "$app" -o jsonpath='{.status.operationState.phase}') || stop "read $app"
     [[ "$phase" != Running ]] || stop "$app is syncing; its automated sync is not removed under it"
-    k -n argocd patch application "$app" --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]' >>"$LOG" 2>&1 ||
+    bash "$HERE/argo-auto.sh" save "$CONTEXT" "$app" "$SAVED/argo-$app" >>"$LOG" 2>&1 ||
       stop "turn off $app's automated sync"
-    touch "$SAVED/argo-$app"
   done
   dep=$(operator_dep) || stop "operator Deployment"
   echo "$dep" >"$SAVED/operator-name"
