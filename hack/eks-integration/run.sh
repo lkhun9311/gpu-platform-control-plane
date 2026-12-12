@@ -17,6 +17,15 @@
 #   ha          (P2, budget 2400 s)  three gateway replicas sharing Redis in front of the same engine: a Pod kill and a
 #               rolling restart under steady load, three repetitions each, and one of each on a single replica for
 #               contrast; judged by judge_ha.py with hack/gateway-ha/score.py's drill rules.
+#   linger      (P2, budget 3600 s)  the shutdown linger's control arm: LINGER_PAIRS randomized pairs of rollout restarts
+#               of the same image, the overlay's linger against --shutdown-linger=0s, under long streams to the engine
+#               and a keep-alive probe of /readyz, after one unit with no rollout; judged by judge_linger.py, a one-sided
+#               Fisher exact test on failed units.
+#   redis       (P2, budget 1500 s)  the gateway HA study's tests D and F against the same engine: Redis held down for
+#               REDIS_DOWN_S and frozen for 8 s, REDIS_REPS repetitions, one tenant meeting only the rate limit and one
+#               only the in-flight cap; judged by judge_redis.py with hack/gateway-ha/score.py's drill rules.
+#               The engine changes no judged quantity here, since a refused request never reaches it; it is in the path
+#               so the admitted requests and the recovery are the real engine's.
 #   gitops      (P2, budget 1800 s)  the Argo CD promotion and git revert drill with PROFILE=ha, through GITOPS_DRILL.
 #               hack/argo-revert-drill.sh creates its own kind cluster today, so this phase records that it was not run
 #               until the drill accepts TARGET=existing; the call is written for that interface.
@@ -29,9 +38,14 @@
 #   IMAGES_ENV        the file images.sh wrote (required)
 #   DEADLINE          epoch seconds by which this run must have finished its own cleanup (required)
 #   TEARDOWN_RESERVE  seconds kept before DEADLINE for the cleanup (default 600)
-#   PHASES            space-separated subset, in this order (default "trace-bill ha gitops canary")
+#   PHASES            space-separated subset, in this order (default "trace-bill ha linger redis gitops canary");
+#                     ha, linger and redis bring the engine up themselves when trace-bill is not run first
 #   N, C, MAX_TOKENS  the trace-bill load: requests, concurrency and max_tokens (default 300, 16, 64)
 #   HA_RATE           the drills' offered rate in requests per second (default 20)
+#   LINGER_PAIRS, LINGER_SEED   linger units per arm and the seed of their order (default 6, from the run id)
+#   LINGER_RATE, LINGER_TOKENS, PROBE_RATE   the linger phase's streams per second, their max_tokens with ignore_eos,
+#                     and the probe's requests per second (default 4, 512, 50)
+#   REDIS_REPS, REDIS_DOWN_S    the redis phase's repetitions and outage (default 3, 10)
 #   SERVE_NS, SERVE_INFD   TARGET=eks: the GitOps engine whose card this run takes (default serve-a, qwen25-3b-holdcap)
 #   NETPOL_ALLOW_ALL  yes puts an allow-all policy in each namespace first (default yes on eks, no on kind)
 #   KEEP              1 leaves this run's objects in place
@@ -42,8 +56,9 @@
 # deletes by that label only.
 # The archive is redacted of account ids, node names, resource ids, home paths and public addresses before it is sealed,
 # and a leftover fails the run.
-# Expected on EKS: trace-bill about 25 minutes (engine load up to 15), ha about 30, gitops not run; about 1 GiB of memory
-# on this machine.
+# Expected on EKS: trace-bill about 25 minutes (engine load up to 15), ha about 30, linger about 50 (13 units of about
+# 3.5 minutes each, an arm replaced in each), redis about 20 (six drills of about 3 minutes), gitops not run; about 1 GiB
+# of memory on this machine.
 # shellcheck disable=SC2329
 set -uo pipefail
 OUT=$(realpath -m -- "${1:?usage: run.sh <out-dir>}") || exit 2
@@ -55,7 +70,7 @@ cd "$HERE/../.." || exit 1
 TARGET=${TARGET:-}
 CONTEXT=${CONTEXT:-}
 TEARDOWN_RESERVE=${TEARDOWN_RESERVE:-600}
-PHASES=${PHASES:-trace-bill ha gitops canary}
+PHASES=${PHASES:-trace-bill ha linger redis gitops canary}
 N=${N:-300}
 C=${C:-16}
 MAX_TOKENS=${MAX_TOKENS:-64}
@@ -78,7 +93,7 @@ esac
 [[ "$N" =~ ^[1-9][0-9]*$ && "$C" =~ ^[1-9][0-9]*$ && "$MAX_TOKENS" =~ ^[1-9][0-9]*$ && "$HA_RATE" =~ ^[1-9][0-9]*$ ]] ||
   abort "N, C, MAX_TOKENS and HA_RATE must be whole numbers"
 for p in $PHASES; do
-  case "$p" in trace-bill | ha | gitops | canary) ;; *) abort "PHASES names '$p'; known: trace-bill ha gitops canary" ;; esac
+  case "$p" in trace-bill | ha | linger | redis | gitops | canary) ;; *) abort "PHASES names '$p'; known: trace-bill ha linger redis gitops canary" ;; esac
 done
 for t in kubectl jq python3 git; do command -v "$t" >/dev/null || abort "missing $t"; done
 # shellcheck disable=SC1090
@@ -760,13 +775,42 @@ wget -q -O services.json -T 20 "$jaeger/api/services" || true'
 }
 
 # --- phase ha -----------------------------------------------------------------------------------------------------
-phase_ha() {
-  local D=$OUT/ha
+# ensure_engine brings up the tracing backend, the client and the engine when no earlier phase of this run did, so the
+# gateway phases can run alone; with trace-bill first it does nothing.
+ensure_engine() {
+  stack_up && return 0
+  local why
+  mkdir -p "$OUT/trace-bill"
+  log "$1: no earlier phase brought the engine up; bringing it up"
+  stack_tracing || { echo "the collector or Jaeger did not come up"; return 1; }
+  stack_client || { echo "the client Pod did not come up"; return 1; }
+  why=$(stack_engine) || { echo "engine: ${why:-see run.log}"; return 1; }
+  : >"$WORK/stack-up"
+}
+
+# ha_stack PHASE_DIR: the gateway phases' namespace, Redis, client Pod and loadgen, made once per run, and the
+# variables and functions hack/gateway-ha/lib.sh expects, set again in every phase's subshell.
+ha_stack() {
+  local D=$1
   mkdir -p "$D/runs"
-  if ! stack_up; then
-    echo "the engine is not up, because trace-bill did not bring it up"
-    return 1
+  ensure_engine "${D##*/}" || return 1
+  if [ ! -e "$WORK/ha-stack-up" ]; then
+    ha_stack_create || return 1
+    : >"$WORK/ha-stack-up"
   fi
+  # shellcheck disable=SC2034
+  NS=$NS_H SNS=$NS_E GATE_RATE=20 GATE_STEP=5s GATE_TRIES=30 GATE_SETTLE_S=4
+  # shellcheck disable=SC2034
+  GW_URL=http://gwha-gateway.$NS_H.svc:8080/v1/chat/completions DIRECT_URL=http://stub.$NS_E.svc:$ENGINE_PORT/v1/chat/completions
+  cx() { k -n "$NS_H" exec gwha-client -- "$@"; }
+  host_ms() { python3 -c 'import time; print(f"{time.time()*1000:.3f}")'; }
+  pod_now() { cx /tmp/loadgen -now 2>>"$LOG" | tr -d '\r'; }
+  die() { log "${D##*/}: FAILED at: $*"; return 1; }
+  # shellcheck source=hack/gateway-ha/lib.sh
+  . hack/gateway-ha/lib.sh
+}
+
+ha_stack_create() {
   log "ha: namespace, Redis, client, loadgen"
   CGO_ENABLED=0 go build -buildvcs=false -o "$WORK/loadgen" ./experiments/gateway-ha/loadgen >>"$LOG" 2>&1 || { echo "could not build the loadgen"; return 1; }
   own_ns "$NS_H" >>"$LOG" || return 1
@@ -812,19 +856,12 @@ EOF
   run k -n "$NS_H" wait --for=condition=Ready pod/gwha-client --timeout=300s || return 1
   run k -n "$NS_H" cp "$WORK/loadgen" gwha-client:/tmp/loadgen || return 1
   run k -n "$NS_H" exec gwha-client -- sh -c 'chmod +x /tmp/loadgen && mkdir -p /tmp/runs' || return 1
+}
 
-  # The variables and functions hack/gateway-ha/lib.sh expects, set to this phase's namespace and engine.
-  # shellcheck disable=SC2034
-  NS=$NS_H SNS=$NS_E GATE_RATE=20 GATE_STEP=5s GATE_TRIES=30 GATE_SETTLE_S=4
-  # shellcheck disable=SC2034
-  GW_URL=http://gwha-gateway.$NS_H.svc:8080/v1/chat/completions DIRECT_URL=http://stub.$NS_E.svc:$ENGINE_PORT/v1/chat/completions
+phase_ha() {
+  local D=$OUT/ha
+  ha_stack "$D" || return 1
   local SAVED_OUT=$OUT
-  cx() { k -n "$NS_H" exec gwha-client -- "$@"; }
-  host_ms() { python3 -c 'import time; print(f"{time.time()*1000:.3f}")'; }
-  pod_now() { cx /tmp/loadgen -now 2>>"$LOG" | tr -d '\r'; }
-  die() { log "ha: FAILED at: $*"; return 1; }
-  # shellcheck source=hack/gateway-ha/lib.sh
-  . hack/gateway-ha/lib.sh || return 1
   OUT=$D
   local rc=0 arm rep
   for arm in tobe asis; do
@@ -845,12 +882,29 @@ EOF
 }
 
 REPLICAS=0
+# OVERLAY_LINGER is the --shutdown-linger config/gateway-ha ships, read from the overlay itself.
+# The arms below replace the overlay's whole argument list, which once dropped the linger without anyone noticing, so the
+# to-be arm names it again and ha_arm checks the running Pods carry it.
+OVERLAY_LINGER=$(grep -oE -- '--shutdown-linger=[0-9a-z.]+' config/gateway-ha/deployment-patch.yaml)
+[ "$(wc -l <<<"$OVERLAY_LINGER")" = 1 ] && [ -n "$OVERLAY_LINGER" ] || abort "config/gateway-ha names no single --shutdown-linger"
+TOBE_ARGS='"--admission-mode=off","--rate-limit-store=redis","--rate-limit-redis-addr=gateway-redis:6379","--rate-limit-redis-failure-policy=closed","--tenant-inflight-lease-ttl=10s"'
+
+# ha_arm ARM: replaces whatever gateway runs in NS_H with ARM, and returns once it serves with the linger it should have.
+#   asis   config/gateway, one replica, in-process limits
+#   tobe   config/gateway-ha, three replicas sharing Redis, the overlay's linger
+#   tobe0  tobe with --shutdown-linger=0s, the linger phase's control
+#   tober  tobe with the in-flight cap on tenant $TENANT only, so tenant $TENANT_RL meets the rate limit alone
 ha_arm() {
-  local arm=$1 base args
+  local arm=$1 base args linger=""
   case "$arm" in
     asis) base=config/gateway; REPLICAS=1; args='["--admission-mode=off","--rate-limit-store=memory","--tenant-max-inflight=*=100000"]' ;;
-    tobe) base=config/gateway-ha; REPLICAS=3
-      args='["--admission-mode=off","--rate-limit-store=redis","--rate-limit-redis-addr=gateway-redis:6379","--rate-limit-redis-failure-policy=closed","--tenant-max-inflight=*=100000","--tenant-inflight-lease-ttl=10s"]' ;;
+    tobe | tobe0) base=config/gateway-ha; REPLICAS=3
+      linger=$OVERLAY_LINGER
+      [ "$arm" = tobe0 ] && linger=--shutdown-linger=0s
+      args="[$TOBE_ARGS,\"--tenant-max-inflight=*=100000\",\"$linger\"]" ;;
+    tober) base=config/gateway-ha; REPLICAS=3; linger=$OVERLAY_LINGER
+      args="[$TOBE_ARGS,\"--tenant-max-inflight=$TENANT=100000\",\"$linger\"]" ;;
+    *) echo "no arm $arm"; return 1 ;;
   esac
   k -n "$NS_H" delete deploy gwha-gateway --ignore-not-found --wait=true >>"$LOG" 2>&1 || return 1
   k -n "$NS_H" delete pdb gwha-gateway --ignore-not-found >>"$LOG" 2>&1 || true
@@ -859,7 +913,19 @@ ha_arm() {
   workloads_only <"$WORK/ha-$arm.yaml" >"$OUT/gateway-$arm.yaml"
   k apply --server-side -f "$WORK/ha-$arm.yaml" >>"$LOG" 2>&1 || return 1
   run k -n "$NS_H" rollout status deploy/gwha-gateway --timeout=300s || return 1
-  log "ha: arm $arm, $REPLICAS replica(s)"
+  if [ -n "$linger" ]; then
+    local got
+    got=$(pod_lingers)
+    [ "$got" = "$linger" ] || { echo "arm $arm: the gateway Pods run '$got', not $linger"; return 1; }
+  fi
+  log "ha: arm $arm, $REPLICAS replica(s)${linger:+, $linger}"
+}
+
+# pod_lingers: the distinct --shutdown-linger arguments the live gateway Pods were started with, comma-joined, - if none.
+pod_lingers() {
+  k -n "$NS_H" get pods -l app.kubernetes.io/component=gateway -o json 2>>"$LOG" | jq -r '
+    [.items[] | select(.metadata.deletionTimestamp == null) | .spec.containers[0] | (.args // [])[]
+     | select(startswith("--shutdown-linger="))] | unique | join(",") | if . == "" then "-" else . end'
 }
 
 ha_event() {
@@ -916,6 +982,222 @@ ha_rolling() {
   ha_wait "$name" 240
 }
 
+# --- phase linger -------------------------------------------------------------------------------------------------
+# The control arm for the shutdown linger: LINGER_PAIRS pairs of rollouts, one on the to-be arm with the overlay's
+# linger and one with --shutdown-linger=0s, in an order drawn per pair from LINGER_SEED and written down before the first
+# unit runs.
+# Each unit is a fresh arm and one rollout restart of the same image, so the arms differ in the linger alone, never in
+# the direction of a version change.
+# Two clients run through every rollout: long streams to the engine, which a drain that ends too early cuts, and a
+# keep-alive probe of the gateway's /readyz on the same port, which meets the idle-connection race at a rate the engine
+# could not serve.
+# A unit fails when any request sent after the restart failed; judge_linger.py compares the arms' failed units with a
+# one-sided Fisher exact test, as the registration fixes.
+LINGER_PAIRS=${LINGER_PAIRS:-6}
+LINGER_SEED=${LINGER_SEED:-}
+LINGER_RATE=${LINGER_RATE:-4}
+LINGER_TOKENS=${LINGER_TOKENS:-512}
+PROBE_RATE=${PROBE_RATE:-50}
+LINGER_STEP_S=150
+LINGER_RESTART_AT_S=30
+
+phase_linger() {
+  local D=$OUT/linger
+  ha_stack "$D" || return 1
+  local SAVED_OUT=$OUT rc=0 pair arm unit
+  OUT=$D
+  [ -n "$LINGER_SEED" ] || LINGER_SEED=$(cksum <<<"$RUN_ID" | cut -d' ' -f1)
+  python3 -I - "$LINGER_SEED" "$LINGER_PAIRS" >"$D/order.tsv" <<'PY' || { OUT=$SAVED_OUT; return 1; }
+import random, sys
+rng = random.Random(int(sys.argv[1]))
+print("pair\tfirst\tsecond")
+for p in range(1, int(sys.argv[2]) + 1):
+    a = ["tobe", "tobe0"]
+    rng.shuffle(a)
+    print("%d\t%s\t%s" % (p, a[0], a[1]))
+PY
+  jq -n --argjson seed "$LINGER_SEED" --argjson pairs "$LINGER_PAIRS" --argjson rate "$LINGER_RATE" \
+    --argjson tokens "$LINGER_TOKENS" --argjson probe "$PROBE_RATE" --arg linger "$OVERLAY_LINGER" \
+    --argjson step "$LINGER_STEP_S" --argjson restart "$LINGER_RESTART_AT_S" \
+    --arg engine "$([ "$TARGET" = eks ] && echo vllm || echo stub)" \
+    '{engine: $engine, seed: $seed, pairs: $pairs, chat_rate: $rate, max_tokens: $tokens, ignore_eos: true,
+      probe_rate: $probe, tobe_linger: $linger, step_s: $step, restart_at_s: $restart}' >"$D/settings.json"
+  # The baseline is a unit with no rollout, so a long stream the engine itself cannot finish inside the deadline shows
+  # here, and not as a failure charged to either arm.
+  if ha_arm tobe && gated baseline tobe linger_unit baseline tobe norollout; then :; else rc=1; fi
+  while IFS=$'\t' read -r pair first second; do
+    [ "$pair" = pair ] && continue
+    for arm in "$first" "$second"; do
+      unit=p$pair-$arm
+      if ! ha_arm "$arm"; then rc=1; break 2; fi
+      gated "$unit" "$arm" linger_unit "$unit" "$arm" rollout || rc=1
+      [ "$(budget_left)" -gt 300 ] || { log "linger: out of budget after $unit"; rc=1; break 2; }
+    done
+  done <"$D/order.tsv"
+  OUT=$SAVED_OUT
+  cx() { k -n "$NS_C" exec client -- "$@"; }
+  python3 -I "$HERE/judge_linger.py" "$D" >"$D/verdict.txt" 2>&1
+  [ "$rc" = 0 ] || { echo "a unit or an arm failed to run; see run.log and $D/verdict.txt"; return 1; }
+}
+
+# linger_unit NAME ARM rollout|norollout: the chat and probe clients for LINGER_STEP_S, a rollout restart at
+# LINGER_RESTART_AT_S unless norollout, and a wait until every Pod the rollout replaced is gone, so a client that ended
+# first cannot hide a failure that came later.
+linger_unit() {
+  local name=$1 arm=$2 mode=$3 b a old pods_before
+  local probe_url=http://gwha-gateway.$NS_H.svc:8080/readyz
+  pods_before=$(k -n "$NS_H" get pods -l app.kubernetes.io/component=gateway -o json 2>>"$LOG" | pod_summary)
+  echo "$pods_before" >"$OUT/runs/$name.pods-before.json"
+  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-load -model stub -rates $LINGER_RATE -step ${LINGER_STEP_S}s \
+    -max-tokens $LINGER_TOKENS -ignore-eos -timeout $((LINGER_STEP_S + 60))s -out /tmp/runs/$name.chat.jsonl \
+    >/tmp/runs/$name.chat.log 2>&1 &" >>"$LOG" 2>&1 || return 1
+  cx sh -c "nohup /tmp/loadgen -url '$probe_url' -key key-load -model stub -rates $PROBE_RATE -step ${LINGER_STEP_S}s \
+    -probe -timeout 10s -max-idle-conns 64 -out /tmp/runs/$name.probe.jsonl >/tmp/runs/$name.probe.log 2>&1 &" \
+    >>"$LOG" 2>&1 || return 1
+  sleep "$LINGER_RESTART_AT_S"
+  if [ "$mode" = rollout ]; then
+    old=$(jq -r '.pods | keys[]' <<<"$pods_before")
+    b=$(pod_now)
+    run k -n "$NS_H" rollout restart deploy/gwha-gateway || return 1
+    a=$(pod_now)
+    ha_event "$name" restart "$b" "$a" true "$arm $(pod_lingers)"
+    run k -n "$NS_H" rollout status deploy/gwha-gateway --timeout=300s || return 1
+    b=$(pod_now)
+    local p
+    for p in $old; do
+      k -n "$NS_H" wait --for=delete "pod/$p" --timeout=120s >>"$LOG" 2>&1 || ha_event "$name" note "$b" "$b" false "pod $p not gone"
+    done
+    a=$(pod_now)
+    ha_event "$name" old_pods_gone "$b" "$a" true
+  fi
+  ha_wait "$name.chat" $((LINGER_STEP_S + 120)) || return 1
+  ha_wait "$name.probe" 60 || return 1
+}
+
+# --- phase redis --------------------------------------------------------------------------------------------------
+# hack/gateway-ha's tests D and F against the real engine: Redis held down for REDIS_DOWN_S, then frozen for 8 s by
+# DEBUG SLEEP, each under load from two tenants at once.
+# $TENANT meets only the in-flight cap and $TENANT_RL only the rate limit, so a fail-open in either gate cannot hide
+# behind the other's refusal.
+# Scored by hack/gateway-ha/score.py's own rules under the study's names (rediskill, rediskillcap, redisfreeze,
+# redisfreezecap), by judge_redis.py.
+TENANT_RL=eksint-rl
+REDIS_REPS=${REDIS_REPS:-3}
+REDIS_DOWN_S=${REDIS_DOWN_S:-10}
+
+phase_redis() {
+  local D=$OUT/redis
+  ha_stack "$D" || return 1
+  local SAVED_OUT=$OUT rc=0 rep
+  OUT=$D
+  if [ ! -e "$WORK/redis-tenant" ]; then
+    k -n "$NS_H" patch secret gateway-api-keys --type merge \
+      -p "{\"stringData\":{\"key-rl\":\"$TENANT_RL\"}}" >>"$LOG" 2>&1 || { OUT=$SAVED_OUT; return 1; }
+    # A request rate no test reaches, so the limiter consults Redis on every request and refuses none while it is up.
+    k apply -f - >>"$LOG" 2>&1 <<EOF || { OUT=$SAVED_OUT; return 1; }
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: eksint-rl-$RUN_ID, labels: {$EKSINT_LABEL: $RUN_ID}}
+spec:
+  tenant: $TENANT_RL
+  targetNamespace: $NS_E
+  gpuClass: $GPU_CLASS
+  limits: {gpuCount: 1}
+  rateLimit: {requestsPerMinute: 2000000000, burst: 1000000}
+EOF
+    : >"$WORK/redis-tenant"
+  fi
+  jq -n --argjson rate "$HA_RATE" --argjson down "$REDIS_DOWN_S" --argjson reps "$REDIS_REPS" \
+    --arg engine "$([ "$TARGET" = eks ] && echo vllm || echo stub)" \
+    '{engine: $engine, drill_rate: $rate, redis_down_s: $down, reps: $reps, arm: "tober"}' >"$D/settings.json"
+  ha_arm tober || rc=1
+  if [ "$rc" = 0 ]; then
+    for rep in $(seq 1 "$REDIS_REPS"); do
+      redis_kill "$rep" || rc=1
+      redis_freeze "$rep" || rc=1
+      [ "$(budget_left)" -gt 300 ] || { log "redis: out of budget after repetition $rep"; rc=1; break; }
+    done
+  fi
+  OUT=$SAVED_OUT
+  cx() { k -n "$NS_C" exec client -- "$@"; }
+  python3 -I "$HERE/judge_redis.py" "$D" >"$D/verdict.txt" 2>&1
+  [ "$rc" = 0 ] || { echo "a drill failed to run; see run.log and $D/verdict.txt"; return 1; }
+}
+
+redis_cli() { k -n "$NS_H" exec --pod-running-timeout=1s deploy/gateway-redis -- redis-cli "$@"; }
+
+# fresh_redis replaces the Redis Pod and waits out the lease hold its empty data starts, so a repetition never begins
+# inside the hold the one before it caused.
+fresh_redis() {
+  run k -n "$NS_H" rollout restart deploy/gateway-redis || return 1
+  run k -n "$NS_H" rollout status deploy/gateway-redis --timeout=120s || return 1
+  sleep 13
+}
+
+# two_loads NAME_RL NAME_CAP STEP: the rate-limited and the capped tenant's load, started together.
+two_loads() {
+  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-rl -model stub -rates $HA_RATE -step '$3' -timeout 30s \
+    -out /tmp/runs/$1.jsonl >/tmp/runs/$1.log 2>&1 &" >>"$LOG" 2>&1 || return 1
+  cx sh -c "nohup /tmp/loadgen -url '$GW_URL' -key key-load -model stub -rates $HA_RATE -step '$3' -timeout 30s \
+    -out /tmp/runs/$2.jsonl >/tmp/runs/$2.log 2>&1 &" >>"$LOG" 2>&1
+}
+
+# redis_kill REP: test D. Scaling Redis to zero holds the outage for REDIS_DOWN_S, where a SHUTDOWN was answered again
+# within a second by the restarted container; the stop is proven by the Pod's deletion, and every PING after gives up
+# after a second, because kubectl exec otherwise waits up to a minute for a Pod to run.
+redis_kill() {
+  local name=rediskill-tobe-r$1 cap=rediskillcap-tobe-r$1 sb sa last b a failed=0 back=false n
+  fresh_redis || return 1
+  if ! health_gate "$name" tober; then
+    cp "$OUT/runs/$name.gate.json" "$OUT/runs/$cap.gate.json"
+    log "  $name, $cap: skipped, the arm failed its health gate"
+    return 0
+  fi
+  cp "$OUT/runs/$name.gate.json" "$OUT/runs/$cap.gate.json"
+  two_loads "$name" "$cap" 90s || return 1
+  sleep 20
+  sb=$(pod_now)
+  run k -n "$NS_H" scale deploy/gateway-redis --replicas=0 || return 1
+  run k -n "$NS_H" wait --for=delete pod -l app=gwha-redis --timeout=60s || return 1
+  sa=$(pod_now)
+  sleep "$REDIS_DOWN_S"
+  last=$(pod_now)
+  run k -n "$NS_H" scale deploy/gateway-redis --replicas=1 || return 1
+  for _ in $(seq 1 600); do
+    b=$(pod_now)
+    if redis_cli PING 2>>"$LOG" | grep -q PONG; then a=$(pod_now); back=true; break; fi
+    failed=$((failed + 1))
+    last=$b
+    sleep 0.2
+  done
+  [ "$back" = true ] || return 1
+  for n in "$name" "$cap"; do
+    ha_event "$n" redis_stop "$sb" "$sa" true "Pod deleted, held down ${REDIS_DOWN_S}s, failed pings after scale-up $failed"
+    ha_event "$n" redis_back "$last" "$a" true
+  done
+  ha_wait "$name" 240 || return 1
+  ha_wait "$cap" 240
+}
+
+# redis_freeze REP: test F, Redis answering nothing for 8 s while its connections stay open.
+redis_freeze() {
+  local name=redisfreeze-tobe-r$1 cap=redisfreezecap-tobe-r$1 b a out="" ok=false
+  fresh_redis || return 1
+  if ! health_gate "$name" tober; then
+    cp "$OUT/runs/$name.gate.json" "$OUT/runs/$cap.gate.json"
+    log "  $name, $cap: skipped, the arm failed its health gate"
+    return 0
+  fi
+  cp "$OUT/runs/$name.gate.json" "$OUT/runs/$cap.gate.json"
+  two_loads "$name" "$cap" 60s || return 1
+  sleep 20
+  b=$(pod_now); out=$(redis_cli DEBUG SLEEP 8 2>>"$LOG") && grep -q OK <<<"$out" && ok=true; a=$(pod_now)
+  ha_event "$name" freeze "$b" "$a" "$ok" "$out"
+  ha_event "$cap" freeze "$b" "$a" "$ok" "$out"
+  ha_wait "$name" 180 || return 1
+  ha_wait "$cap" 180
+}
+
 # --- phase gitops -------------------------------------------------------------------------------------------------
 # The drill on feat/ha-zero-downtime-rollback creates a kind cluster of its own; it runs here once it accepts
 # TARGET=existing with KUBE_CONTEXT, CONFIRM_CONTEXT and IMAGE_PREFIX, the contract every other phase runner keeps.
@@ -945,10 +1227,10 @@ phase_canary() {
 
 # --- the phases in order --------------------------------------------------------------------------------------------
 budget_of() {
-  case "$1" in trace-bill) echo 2400 ;; ha) echo 2400 ;; gitops) echo 1800 ;; canary) echo 0 ;; esac
+  case "$1" in trace-bill) echo 2400 ;; ha) echo 2400 ;; linger) echo 3600 ;; redis) echo 1500 ;; gitops) echo 1800 ;; canary) echo 0 ;; esac
 }
 fn_of() {
-  case "$1" in trace-bill) echo phase_trace_bill ;; ha) echo phase_ha ;; gitops) echo phase_gitops ;; canary) echo phase_canary ;; esac
+  case "$1" in trace-bill) echo phase_trace_bill ;; ha) echo phase_ha ;; linger) echo phase_linger ;; redis) echo phase_redis ;; gitops) echo phase_gitops ;; canary) echo phase_canary ;; esac
 }
 log "integration $RUN_ID on $CONTEXT ($TARGET), phases: $PHASES; deadline $(date -u -d "@$DEADLINE" +%H:%M:%SZ)"
 : >"$OUT/phases.tsv"
