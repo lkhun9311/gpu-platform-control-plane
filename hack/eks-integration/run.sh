@@ -17,7 +17,7 @@
 #   ha          (P2, budget 2400 s)  three gateway replicas sharing Redis in front of the same engine: a Pod kill and a
 #               rolling restart under steady load, three repetitions each, and one of each on a single replica for
 #               contrast; judged by judge_ha.py with hack/gateway-ha/score.py's drill rules.
-#   linger      (P2, budget 3600 s)  the shutdown linger's control arm: LINGER_PAIRS randomized pairs of rollout restarts
+#   linger      (P2, budget 4800 s)  the shutdown linger's control arm: LINGER_PAIRS randomized pairs of rollout restarts
 #               of the same image, the overlay's linger against --shutdown-linger=0s, under long streams to the engine
 #               and a keep-alive probe of /readyz, after one unit with no rollout; judged by judge_linger.py, a one-sided
 #               Fisher exact test on failed units.
@@ -42,7 +42,7 @@
 #                     ha, linger and redis bring the engine up themselves when trace-bill is not run first
 #   N, C, MAX_TOKENS  the trace-bill load: requests, concurrency and max_tokens (default 300, 16, 64)
 #   HA_RATE           the drills' offered rate in requests per second (default 20)
-#   LINGER_PAIRS, LINGER_SEED   linger units per arm and the seed of their order (default 6, from the run id)
+#   LINGER_PAIRS, LINGER_SEED   linger units per arm and the seed of their order (default 8, from the run id)
 #   LINGER_RATE, LINGER_TOKENS, PROBE_RATE   the linger phase's streams per second, their max_tokens with ignore_eos,
 #                     and the probe's requests per second (default 4, 512, 50)
 #   REDIS_REPS, REDIS_DOWN_S    the redis phase's repetitions and outage (default 3, 10)
@@ -56,8 +56,8 @@
 # deletes by that label only.
 # The archive is redacted of account ids, node names, resource ids, home paths and public addresses before it is sealed,
 # and a leftover fails the run.
-# Expected on EKS: trace-bill about 25 minutes (engine load up to 15), ha about 30, linger about 50 (13 units of about
-# 3.5 minutes each, an arm replaced in each), redis about 20 (six drills of about 3 minutes), gitops not run; about 1 GiB
+# Expected on EKS: trace-bill about 25 minutes (engine load up to 15), ha about 30, linger about 65 (17 units of about
+# 4 minutes each, an arm replaced in each), redis about 20 (six drills of about 3 minutes), gitops not run; about 1 GiB
 # of memory on this machine.
 # shellcheck disable=SC2329
 set -uo pipefail
