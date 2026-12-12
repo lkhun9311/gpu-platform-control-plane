@@ -423,6 +423,53 @@ class UsageLedgerTest extends PostgresTest {
     }
 
     /**
+     * The gateway serves every loss row on every page, so a long-lived file's whole history arrives at each catch-up;
+     * only losses not yet recorded are written, or the work of every pull grows with that history.
+     *
+     * <p>Mutation that turns this red: write every loss of the page at every catch-up.
+     */
+    @Test
+    void eachLossIsWrittenOnceHoweverOftenItIsServed() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "losses-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+            IngestMarks counting = new IngestMarks() {
+                public void markCaughtUp(String source, OffsetDateTime w) { marks.markCaughtUp(source, w); }
+                public java.util.Optional<OffsetDateTime> ingestedThrough(List<String> s) { return marks.ingestedThrough(s); }
+                public java.util.Optional<OffsetDateTime> caughtUp(String source) { return marks.caughtUp(source); }
+                public java.util.OptionalLong lossesRecordedThrough(String source, String ledgerId) {
+                    return marks.lossesRecordedThrough(source, ledgerId);
+                }
+                public void recordGap(String source, String key, OffsetDateTime from, OffsetDateTime to, Long records,
+                        String reason) {
+                    if (key.startsWith(gw.ledgerId() + ":")) {
+                        writes.incrementAndGet();
+                    }
+                    marks.recordGap(source, key, from, to, records, reason);
+                }
+                public java.util.Optional<OffsetDateTime> gapStart(List<String> s, OffsetDateTime f, OffsetDateTime t) {
+                    return marks.gapStart(s, f, t);
+                }
+            };
+            gw.add("losses-t", 1, 2, T0.plusMinutes(1));
+            for (int i = 1; i <= 3; i++) {
+                gw.losses.add(new GatewayLedger.Loss(i, T0.plusMinutes(10 * i).toString(),
+                        T0.plusMinutes(10 * i + 1).toString(), 1, "queue full"));
+            }
+            UsagePuller p = puller(gw, name, 100, T0.plusHours(1), counting);
+            p.pull(src);
+            p.pull(src);
+            assertThat(writes.get()).isEqualTo(3);
+            gw.losses.add(new GatewayLedger.Loss(4, T0.plusMinutes(50).toString(), T0.plusMinutes(51).toString(), 1,
+                    "queue full"));
+            p.pull(src);
+            assertThat(writes.get()).isEqualTo(4);
+            assertThat(marks.gapStart(List.of(name), T0.plusMinutes(50), T0.plusMinutes(55))).contains(T0.plusMinutes(50));
+        }
+    }
+
+    /**
      * A source met for the first time may have had an earlier file, replaced before anyone read it, whose rows are gone;
      * the new file can vouch only for time after it was created, so the span before is a gap.
      * A gateway too old to send its creation time vouches for nothing before the first mark.
@@ -545,8 +592,12 @@ class UsageLedgerTest extends PostgresTest {
         return puller(gw, name, pageSize, T0);
     }
 
-    /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now) {
+        return puller(gw, name, pageSize, now, marks);
+    }
+
+    /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
+    private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks) {
         gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),

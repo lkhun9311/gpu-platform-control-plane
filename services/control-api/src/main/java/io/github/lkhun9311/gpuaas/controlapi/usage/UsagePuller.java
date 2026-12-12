@@ -131,7 +131,13 @@ public class UsagePuller {
                 // The mark is the gateway's watermark, not this service's clock: a record still queued in the gateway
                 // when this page was read lands later with an earlier end time, and only the gateway knows it is there.
                 // The page's loss rows are recorded first, so a reader that sees the new mark also sees what it skips.
+                // Every page carries the file's whole loss history, and loss ids only grow within a file, so only losses
+                // past the highest one already recorded are written.
+                long recorded = marks.lossesRecordedThrough(source.name(), page.ledgerId()).orElse(0);
                 for (GatewayLedger.Loss l : page.losses()) {
+                    if (l.id() <= recorded) {
+                        continue;
+                    }
                     marks.recordGap(source.name(), page.ledgerId() + ":" + l.id(), OffsetDateTime.parse(l.from()),
                             OffsetDateTime.parse(l.to()), l.records() < 0 ? null : l.records(), l.reason());
                 }

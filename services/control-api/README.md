@@ -144,7 +144,7 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-114 tests: `PermissionTest` (36), `UsageLedgerTest` (18), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+115 tests: `PermissionTest` (36), `UsageLedgerTest` (19), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
 layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (17), `GrpcErrorsTest` (2).

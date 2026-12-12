@@ -4,6 +4,7 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -72,6 +73,18 @@ public class JdbcIngestMarks implements IngestMarks {
                 ON CONFLICT (source, gap_key) DO NOTHING""")
                 .params(source, key, from, to, records, reason)
                 .update();
+    }
+
+    @Override
+    public OptionalLong lossesRecordedThrough(String source, String ledgerId) {
+        // A loss row's key is "<ledgerId>:<id>"; the other gaps' keys start with a word and a colon, never a ledger id.
+        Optional<Long> max = jdbc.sql("""
+                SELECT MAX(CAST(substr(gap_key, length(?) + 2) AS BIGINT)) FROM ingest_gaps
+                WHERE source = ? AND left(gap_key, length(?) + 1) = ? || ':'""")
+                .params(ledgerId, source, ledgerId, ledgerId)
+                .query((rs, i) -> Optional.ofNullable(rs.getObject(1, Long.class)))
+                .single();
+        return max.map(OptionalLong::of).orElse(OptionalLong.empty());
     }
 
     @Override
