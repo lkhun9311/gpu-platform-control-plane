@@ -52,6 +52,9 @@ Every one of the 3,860 requests returned HTTP 200 with a terminated stream and 6
 
 - **`PendingPrefill` did not establish a shorter tail.** In the primary comparison its full p99 was 139.9 ms lower, inside the 240.1 ms spread, so the registered outcome is "not supported".
   It did change which requests set the tail, as H1 predicted, and in the other three pairs the difference also stayed inside the spread, in both directions.
+  "Not supported" is not "no effect": one run per cell cannot show the two policies equal, only that this run did not separate them.
+  The outcome does not rest on the 240.1 ms figure being right: the 554.9 ms gap under "What this does not show" would widen the spread, and 139.9 ms stays inside either.
+  The budget result (H4) is the one that would change, because two of its four differences are smaller than 554.9 ms.
 - **It cost some cache, within the registered bound.** It escaped a prefix match 10 to 16 times per cell, which `PrefixAffinity` never did, and its hit ratio was 0.0265 to 0.0369 lower.
 - **Its p99 without compulsory misses was higher in all four pairs**, by 365.8, 82.2, 209.8 and 82.8 ms.
   This is a registered endpoint with no directional hypothesis, and the spread rule is not defined for it, so it is reported, not judged.
