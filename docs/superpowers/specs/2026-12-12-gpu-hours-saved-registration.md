@@ -243,24 +243,26 @@ It changes no registered threshold, no rule and no verdict: the session is valid
 The check in "Completeness and validity" reads each row's `sendUnixNanos`, which the replay stamps immediately before it calls the HTTP sender (`internal/bench/replay.go`).
 It is therefore scheduler dispatch lateness: how late the replay's own scheduler started the request.
 Taking a pooled connection and writing the request to it happen after that stamp, and the gateway receiving the request happens later still.
-So the sentence in "Arms", that dispatch lateness "is where a saturated gateway or client would show", is not supported: a gateway slow to accept, or a client slow to write, does not move this stamp.
+So the sentence in "Arms", that dispatch lateness "is where a saturated gateway or client would show", is not supported: a gateway slow to accept, or a client slow to hand over the request, does not move this stamp.
 For the same reason, the dispatch checks do not bound the assumption named in "What is not claimed" about one gateway serving one tenant at a time.
 Both sentences are left as written above and are withdrawn here.
 
 **What is now reported.**
-The harness also records when the transport finished writing each request (`clock.transportWriteNanos`, taken by the transport's `WroteRequest` callback in `internal/bench/httpsender.go`).
-`score.py` and `score_saved.py` now print, per cell and after the verdict under "reported, not judged", the **write-completion lateness (reported, not a registered validity check)**: that write time less the request's trace offset, on the replay's own clock from the same origin.
+The harness also records when net/http's `WroteRequest` callback fired for each request (`clock.transportWriteNanos`, taken in `internal/bench/httpsender.go`).
+net/http fires that callback once the request is written into its buffered writer, before the buffer is flushed to the socket, so it bounds when the client handed the request to net/http, not when any byte left the host.
+`score.py` and `score_saved.py` now print, per cell and after the verdict under "reported, not judged", the **HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)**: that callback time less the request's trace offset, on the replay's own clock from the same origin.
 Each line gives the maximum, the premium requests over 13 ms, all requests over 50 ms, and the registered scheduler dispatch lateness's maximum beside them.
-No verdict reads it, and a row without a write time makes the line refuse instead of reading as zero.
-Write completion is still not gateway arrival: it marks the client finishing its write, not the gateway reading the request.
+No verdict reads it.
+A row without a callback time, or with one before its send or after its terminal time (the order `validateClockOrder` in `internal/bench/disposition.go` requires), makes the cell's line refuse instead of reporting a figure.
+Neither the callback nor anything else in a row records when the request left the host or when the gateway read it.
 
 **What it shows in this session.**
 Re-run on the archived rows, the scorer prints the same verdict and verdict lines as the session's `verdict.txt`.
-In cell 852-Shared, two premium requests (rows 121 and 122) finished their writes 53.1 and 52.9 ms after their scheduled instants, while their scheduler dispatch lateness was 4.1 and 4.0 ms; 18 of its 3,911 premium requests finished their writes more than 13 ms late.
+In cell 852-Shared, two premium requests (rows 121 and 122) reached the callback 53.1 and 52.9 ms after their scheduled instants, while their scheduler dispatch lateness was 4.1 and 4.0 ms; 18 of its 3,911 premium requests reached it more than 13 ms late.
 In cell 851-Shared, 6 of 3,833 premium requests did.
-Read against the write time, those two shared cells would exceed the 0.1% premium line, and 852-Shared the 50 ms line as well.
+Read against the callback time, those two shared cells would exceed the 0.1% premium line, and 852-Shared the 50 ms line as well.
 The registered rule is on scheduler dispatch, and it is not changed after the rows exist, so no cell is invalidated; the figures are published beside the verdict so a reader can weigh them.
-A successor registration that wants a check on client or gateway delay must state it on the write time or on a gateway-side arrival stamp before its run.
+A successor registration that wants a check on client or gateway delay must state it before its run on a stamp that measures what it means, such as a gateway-side arrival stamp.
 
 ## Where it is implemented
 

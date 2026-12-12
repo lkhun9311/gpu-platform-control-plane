@@ -63,10 +63,11 @@ The registered validity check "no request dispatched over 50 ms late, and at mos
 The replay stamps it just before it calls the HTTP sender, so the check measured the replay scheduler's dispatch, not when the gateway received the request.
 Every cell passed it as registered, and no cell is invalidated after the fact.
 
-The harness also records when the transport finished writing each request.
-The scorer now reports that as **write-completion lateness (reported, not a registered validity check)**, per cell and beside the verdict, without judging it:
+The harness also records when net/http's `WroteRequest` callback fired for each request.
+net/http fires that callback once the request is written into its buffered writer, before the buffer is flushed to the socket, so it bounds when the client handed the request to net/http, not when any byte left the host.
+The scorer now reports that as **HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)**, per cell and beside the verdict, without judging it:
 
-| Cell | Write-completion lateness, max | Premium over 13 ms | All requests over 50 ms | Registered scheduler dispatch lateness, max |
+| Cell | HTTP write-callback lateness, max | Premium over 13 ms | All requests over 50 ms | Registered scheduler dispatch lateness, max |
 |---|---|---|---|---|
 | 851-DedicatedContender | 6.9 ms | (no premium rows) | 0 of 186 | 5.4 ms |
 | 851-DedicatedPremium | 9.1 ms | 0 of 3,833 | 0 of 3,833 | 9.0 ms |
@@ -78,9 +79,9 @@ The scorer now reports that as **write-completion lateness (reported, not a regi
 | 853-Shared | 36.9 ms | 1 of 3,917 | 0 of 4,102 | 6.2 ms |
 | 853-DedicatedContender | 13.7 ms | (no premium rows) | 0 of 185 | 13.3 ms |
 
-The two requests over 50 ms in 852-Shared are premium rows 121 and 122 of [its raw rows](../../hack/eks-serve/holdcap-study/runs/eks-session-20261211T161335Z/holdcap-study/cells/852-Shared/raw.jsonl.gz): their writes finished 53.1 and 52.9 ms after their scheduled instants, while the scheduler dispatched them 4.1 and 4.0 ms late.
-Read against the write time, 851-Shared and 852-Shared would exceed the 0.1% premium line, and 852-Shared the 50 ms line too; the registered rule is on scheduler dispatch, so these figures are reported and not applied.
-Write completion is not gateway arrival either: it marks the client finishing its write, and no row records when the gateway read the request.
+The two requests over 50 ms in 852-Shared are premium rows 121 and 122 of [its raw rows](../../hack/eks-serve/holdcap-study/runs/eks-session-20261211T161335Z/holdcap-study/cells/852-Shared/raw.jsonl.gz): their callbacks fired 53.1 and 52.9 ms after their scheduled instants, while the scheduler dispatched them 4.1 and 4.0 ms late.
+Read against the callback time, 851-Shared and 852-Shared would exceed the 0.1% premium line, and 852-Shared the 50 ms line too; the registered rule is on scheduler dispatch, so these figures are reported and not applied.
+No row records when a request left the host or when the gateway read it.
 The registration's [post-hoc amendment](../../docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md#post-hoc-amendment-2026-12-12) withdraws its sentence that gateway saturation would show in dispatch lateness.
 
 ## What is not claimed
