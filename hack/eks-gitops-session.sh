@@ -2520,7 +2520,7 @@ boundary_run() {
   [[ " $BOUNDARY_SUITES " != *" lab "* ]] || boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
   [[ " $BOUNDARY_SUITES " != *" attacks "* ]] ||
     boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
-      TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+      TB_SUITE=attacks TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
   # The contract is the attacks' setup followed by its own records, so it builds and pushes its own images too.
   [[ " $BOUNDARY_SUITES " != *" contract "* ]] ||
     boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
