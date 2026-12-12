@@ -143,7 +143,10 @@ each a canary beside r1, a gate window of 240 requests at concurrency 8, and the
 Every request sends the same prompt (`hack/model-release/prompts/release-prompt.txt`) with `max_tokens` 64 and
 temperature 0, through a port-forward to the gateway that is restarted whenever it ends; the gate's latency is the
 gateway's own first-content time, so the forward adds to no judged figure, but a request it drops counts as failed.
-A guard at the same concurrency keeps traffic on the model while each canary starts and through each action.
+A guard of two workers, each pausing 0.1 s between requests, keeps traffic on the model while each canary starts and
+through each action.
+Its pause, not the engine's speed, bounds its rate, and the cell refuses a guard whose ceiling exceeds half the tenant's
+12,000-a-minute quota, because the first cell rehearsal's unpaced guard drew 429s that refused its own window.
 `hack/model-release/cohost_judge.py` scores the run directory with these rules, and nothing else decides it; missing
 evidence fails a rule rather than passing it:
 
