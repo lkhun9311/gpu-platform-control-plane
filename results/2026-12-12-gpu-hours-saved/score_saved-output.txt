@@ -1,0 +1,33 @@
+verdict: consolidation held
+  GPU-hours per hour of service at equal SLO attainment: shared 1, dedicated 2; consolidation saved 1 per hour on these three traces
+  block 851 ok  shared premium-1: TTFT p99 415.2 ms (limit 600), served 1.0000 (at least 0.995) of 3833
+  block 851 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 3955 ms, p95 16523 ms
+  block 851 ok  dedicated premium-1: TTFT p99 59.1 ms (limit 600), served 1.0000 (at least 0.995) of 3833
+  block 851 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 186; latency to last token p50 2309 ms, p95 6316 ms
+  block 851 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 851 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 851 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 ok  shared premium-1: TTFT p99 446.0 ms (limit 600), served 1.0000 (at least 0.995) of 3911
+  block 852 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 232; latency to last token p50 7024 ms, p95 15599 ms
+  block 852 ok  dedicated premium-1: TTFT p99 64.8 ms (limit 600), served 1.0000 (at least 0.995) of 3911
+  block 852 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 232; latency to last token p50 2428 ms, p95 4706 ms
+  block 852 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 852 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 ok  shared premium-1: TTFT p99 434.7 ms (limit 600), served 1.0000 (at least 0.995) of 3917
+  block 853 ok  shared standard-noisy: served within 25 s 1.0000 (at least 0.99) of 185; latency to last token p50 3960 ms, p95 9305 ms
+  block 853 ok  dedicated premium-1: TTFT p99 60.6 ms (limit 600), served 1.0000 (at least 0.995) of 3917
+  block 853 ok  dedicated standard-noisy: served within 25 s 1.0000 (at least 0.99) of 185; latency to last token p50 2343 ms, p95 5113 ms
+  block 853 DedicatedPremium: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 Shared: 0 preemption(s) (reported, not judged), 0 refusal(s)
+  block 853 DedicatedContender: 0 preemption(s) (reported, not judged), 0 refusal(s)
+reported, not judged:
+  851-DedicatedContender write-completion lateness (reported, not a registered validity check): max 6.9 ms, premium over 13 ms 0 of 0, over 50 ms 0 of 186; registered scheduler dispatch lateness max 5.4 ms
+  851-DedicatedPremium write-completion lateness (reported, not a registered validity check): max 9.1 ms, premium over 13 ms 0 of 3833, over 50 ms 0 of 3833; registered scheduler dispatch lateness max 9.0 ms
+  851-Shared write-completion lateness (reported, not a registered validity check): max 23.5 ms, premium over 13 ms 6 of 3833, over 50 ms 0 of 4019; registered scheduler dispatch lateness max 14.2 ms
+  852-DedicatedContender write-completion lateness (reported, not a registered validity check): max 15.6 ms, premium over 13 ms 0 of 0, over 50 ms 0 of 232; registered scheduler dispatch lateness max 6.8 ms
+  852-DedicatedPremium write-completion lateness (reported, not a registered validity check): max 23.1 ms, premium over 13 ms 2 of 3911, over 50 ms 0 of 3911; registered scheduler dispatch lateness max 9.8 ms
+  852-Shared write-completion lateness (reported, not a registered validity check): max 53.1 ms, premium over 13 ms 18 of 3911, over 50 ms 2 of 4143; registered scheduler dispatch lateness max 17.9 ms
+  853-DedicatedPremium write-completion lateness (reported, not a registered validity check): max 9.0 ms, premium over 13 ms 0 of 3917, over 50 ms 0 of 3917; registered scheduler dispatch lateness max 6.6 ms
+  853-Shared write-completion lateness (reported, not a registered validity check): max 36.9 ms, premium over 13 ms 1 of 3917, over 50 ms 0 of 4102; registered scheduler dispatch lateness max 6.2 ms
+  853-DedicatedContender write-completion lateness (reported, not a registered validity check): max 13.7 ms, premium over 13 ms 0 of 0, over 50 ms 0 of 185; registered scheduler dispatch lateness max 13.3 ms
