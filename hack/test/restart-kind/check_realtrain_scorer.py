@@ -71,6 +71,41 @@ def mutation(name: str, case: str, apply, want: str, reason: str, run: pathlib.P
         FAILURES.append(name)
 
 
+PHASES_DRIVER = """
+import importlib.util, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+shim = load("score_kind_shim", root / "hack/test/restart-kind/score_kind_shim.py")
+phases = load("phases_eks", root / "experiments/distributed-restart/phases_eks.py")
+phases.score_eks = shim.score_eks
+sys.exit(phases.main(["phases_eks.py", sys.argv[2]]))
+"""
+
+
+def phases(run: pathlib.Path, verdicts: dict[str, tuple[str, str]]) -> None:
+    """phases_eks.py, with the kind shim's two gloo checks, must split every fault case the scorer accepted.
+
+    The control is left out: in the full stage's archive phases_eks.py reports it "not split, it has no recovery".
+
+    It builds its cases apart from the scorer's main, so it must configure the stage and take the stage's reference
+    itself; read with the earlier stages' fault step and an MLP reference it splits none of them.
+    """
+    out = subprocess.run([sys.executable, "-c", PHASES_DRIVER, str(ROOT), str(run)], capture_output=True, text=True,
+                         timeout=600).stdout
+    want = sorted(n for n, v in verdicts.items() if v[0] == "ACCEPTED"
+                  and n.startswith(("rank-kill-", "hang-", "terminate-wait-")))
+    split = sorted(n for n in want if re.search(rf"^{re.escape(n)} \(", out, re.M))
+    ok = bool(want) and split == want
+    print(f"{'ok  ' if ok else 'FAIL'} phases_eks.py splits {len(split)} of the {len(want)} accepted fault cases"
+          + ("" if ok else f": {[ln for ln in out.splitlines() if ln.split(':')[0] in set(want) - set(split)][:3]}"))
+    if not ok:
+        FAILURES.append("phases")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -82,6 +117,7 @@ def main(argv: list[str]) -> int:
     if any(base.get(c, ("",))[0] != "ACCEPTED" for c in need):
         print(f"FAIL the run's own verdicts: {[(c, base.get(c)) for c in need]}; mutations of a case not accepted show nothing")
         return 1
+    phases(run, base)
 
     def loss_off(d: pathlib.Path) -> int:
         def change(r: dict) -> bool:
