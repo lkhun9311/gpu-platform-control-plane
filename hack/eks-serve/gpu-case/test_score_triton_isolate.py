@@ -9,6 +9,7 @@ names it, so a gate that stops reading its input turns a test red instead of pas
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -24,6 +25,8 @@ import score_triton_isolate as si  # noqa: E402
 PIN = "nvcr.io/nvidia/tritonserver@sha256:" + "a" * 64
 CONFIG = "Initializing a V1 LLM engine (v0.31.0+88641915.dev) with config: model='Qwen/Qwen2.5-3B-Instruct', seed=0"
 ROUNDS, SWEEPS = 4, 1
+# A distinct start time for every result written, as vllm bench serve stamps each run.
+STAMP = itertools.count()
 
 
 def resolved():
@@ -68,6 +71,8 @@ def write_phase(d, gap_pct=-1.0, e2e_gap=lambda out: 3.0 + 0.3 * out, rounds=ROU
                          "mean_tpot_ms": 16.0 + (0.3 + noise / 10 if t == "triton" else 0.0),
                          "p99_ttft_ms": 150.0, "mean_e2el_ms": 2100.0 + extra,
                          "input_lens": [inp] * n, "output_lens": [outp] * n,
+                         "latencies": [(2100.0 + extra) / 1000.0] * n,
+                         "model_id": si.MODEL_IDS[t], "date": f"cell-{next(STAMP)}",
                          "itls": [[0.016] * (outp - 1)] * n,
                          "generated_texts": [f"text {k}" for k in range(n)]}
                     base = os.path.join(d, f"{prefix}-{t}-{shape}-c{c}")
@@ -115,7 +120,7 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("-1.000%", line)
         self.assertIn("Triton's serving path changes output throughput by -1.00%", line)
         self.assertNotIn("less than", line)
-        self.assertIn("800 of 800", line_of(out, "i1024o128 | 1 |"))
+        self.assertIn("384 of 384", line_of(out, "i1024o128 | 1 |"))
 
     def test_no_difference_inside_the_margin(self):
         write_phase(self.d, gap_pct=0.0)
@@ -131,7 +136,7 @@ class ScoreTest(unittest.TestCase):
     def test_a_wide_spread_is_inconclusive_and_the_margin_does_not_widen(self):
         # One sweep 2 pp away from the others: the interval crosses zero and the fixed 0.5 pp margin.
         tput = 500.0 * (1.0 + 1.0 / 100.0)
-        edit(self.d, "round2-s1-triton-i1024o128-c16.json", output_throughput=tput, duration=200 * 128 / tput)
+        edit(self.d, "round2-s1-triton-i1024o128-c16.json", output_throughput=tput, duration=600 * 128 / tput)
         code, out, _ = score(self.d)
         self.assertEqual(code, 0)
         self.assertRegex(line_of(out, "i1024o128 | 16 (primary) |"), r"\| inconclusive \|")
@@ -148,14 +153,14 @@ class ScoreTest(unittest.TestCase):
         line = line_of(out, "output-length series")
         self.assertRegex(line, r"b = \+0\.300 ms/token")
         self.assertRegex(line, r"a = \+3\.000 ms")
-        self.assertIn("per-output-token component: present", out)
-        self.assertIn("per-request component: present", out)
+        self.assertIn("fitted per-output-token component: present", out)
+        self.assertIn("fitted per-request component: present", out)
 
     def test_series_without_a_per_token_part(self):
         write_phase(self.d, e2e_gap=lambda out: 5.0)
         _, out, _ = score(self.d)
-        self.assertIn("per-output-token component: not shown", out)
-        self.assertIn("per-request component: present", out)
+        self.assertIn("fitted per-output-token component: not shown", out)
+        self.assertIn("fitted per-request component: present", out)
 
     def test_series_sweep_with_other_prompts_is_left_out(self):
         for t in si.TARGETS:
@@ -176,7 +181,7 @@ class ScoreTest(unittest.TestCase):
         # Over rounds, t at 1 degree of freedom gives +-0.127; over the four sweeps it would be about +-0.92.
         for name in ("round1-s1", "round2-s2"):
             tput = 500.0 * (1.0 - 2.0 / 100.0)
-            edit(self.d, f"{name}-triton-i1024o128-c16.json", output_throughput=tput, duration=200 * 128 / tput)
+            edit(self.d, f"{name}-triton-i1024o128-c16.json", output_throughput=tput, duration=600 * 128 / tput)
         code, out, _ = score(self.d, 2, 2)
         self.assertEqual(code, 0, out)
         self.assertIn("| -1.500% (-1.627 to -1.373) |", line_of(out, "i1024o128 | 16 (primary) |"))
@@ -198,11 +203,66 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("INCOMPLETE: 0 of 200 completed", out)
 
+    def test_idle_engine_cpu_is_summarised(self):
+        with open(os.path.join(self.d, "round1-s1-triton-i1024o128-c4.idle-cpu.txt"), "w") as f:
+            f.write("vllm 1000000 3500000\n")
+        _, out, _ = score(self.d)
+        self.assertIn("idle vllm engine while triton was measured: 2.50 CPU s per cell (max 2.50, 1 cells)", out)
+        self.assertIn("idle triton engine while vllm was measured: not recorded", out)
+
     def test_missing_cell(self):
         os.remove(os.path.join(self.d, "round2-s1-triton-i256o512-c4.json"))
         code, out, _ = score(self.d)
         self.assertEqual(code, 2)
         self.assertIn("2.s1 | triton | i256o512 | 4 | MISSING", out)
+
+    def test_a_missing_primary_round_gives_no_reading(self):
+        os.remove(os.path.join(self.d, "round3-s1-triton-i1024o128-c16.json"))
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 2)
+        self.assertIn("| not read, a gate failed |", line_of(out, "i1024o128 | 16 (primary) |"))
+
+    def test_a_result_filed_under_the_other_arm(self):
+        shutil.copy(os.path.join(self.d, "round1-s1-vllm-i1024o128-c4.json"),
+                    os.path.join(self.d, "round1-s1-triton-i1024o128-c4.json"))
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 2)
+        self.assertIn("MODEL 'Qwen/Qwen2.5-3B-Instruct' IS NOT THE triton ARM'S 'qwen'", out)
+        self.assertIn("SAME RESULT DATE", out)
+
+    def test_one_result_copied_to_another_round(self):
+        shutil.copy(os.path.join(self.d, "round1-s1-vllm-i1024o128-c4.json"),
+                    os.path.join(self.d, "round3-s1-vllm-i1024o128-c4.json"))
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 2)
+        self.assertIn("3.s1 | vllm | i1024o128 | 4 |", out)
+        self.assertRegex(out, r"SAME RESULT DATE cell-\d+ AS 1\.s1 vllm i1024o128 c4")
+
+    def test_a_duration_that_is_not_a_number(self):
+        edit(self.d, "round2-s1-vllm-i256o512-c16.json", duration=float("nan"))
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("NOT A FINITE POSITIVE NUMBER: duration", out)
+
+    def test_a_mean_e2e_that_is_not_its_latencies(self):
+        edit(self.d, "round2-s1-triton-len256-c1.json", mean_e2el_ms=1e9)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("MEAN E2E 1000000000.0 MS IS NOT THE MEAN OF ITS 32 LATENCIES", out)
+
+    def test_timing_records_missing_for_some_requests(self):
+        edit(self.d, "round1-s1-vllm-i1024o128-c16.json", itls=[[0.016] * 127])
+        _, out, _ = score(self.d)
+        self.assertIn("| withheld, G6 | withheld, G6 |", line_of(out, "i1024o128 | 16 (primary) |"))
+
+    def test_a_gated_setting_neither_arm_recorded(self):
+        cfg = resolved()
+        del cfg["cache_config"]["block_size"]
+        for t in si.TARGETS:
+            write_resolved(self.d, 2, t, cfg)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 4)
+        self.assertIn("G2: round 2: cache_config.block_size is not recorded", out)
 
     def test_missing_series_cell(self):
         os.remove(os.path.join(self.d, "round3-s1-vllm-len256-c1.json"))
@@ -221,7 +281,7 @@ class ScoreTest(unittest.TestCase):
                     os.path.join(self.d, "round1-s1-vllm-i1024o128-c16.json"))
         code, out, _ = score(self.d)
         self.assertEqual(code, 2)
-        self.assertIn("CELL IS num_prompts 200, max_concurrency 1", out)
+        self.assertIn("CELL IS num_prompts 96, max_concurrency 1", out)
 
     def test_throughput_that_is_not_tokens_over_duration(self):
         p = os.path.join(self.d, "round2-s1-triton-i256o512-c4.json")
@@ -233,9 +293,9 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("IS NOT 49152 TOKENS OVER", out)
 
     def test_a_failed_request_shows_the_patched_clients_reason(self):
-        errors = [""] * 200
+        errors = [""] * 96
         errors[9] = "prompt_tokens 1025 from the server, 1024 counted by the client"
-        edit(self.d, "round1-s1-triton-i1024o128-c1.json", completed=199, failed=1, errors=errors)
+        edit(self.d, "round1-s1-triton-i1024o128-c1.json", completed=95, failed=1, errors=errors)
         code, out, _ = score(self.d)
         self.assertEqual(code, 2)
         self.assertIn("first error: prompt_tokens 1025 from the server", out)
@@ -249,7 +309,7 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("TOKENS: 0 inputs not 1024, 1 outputs not 128", out)
 
     def test_input_lists_that_differ_between_the_arms(self):
-        ins = [1024] * 200
+        ins = [1024] * 600
         ins[3] = 1023
         edit(self.d, "round2-s1-triton-i1024o128-c16.json", input_lens=ins)
         code, out, _ = score(self.d)
@@ -279,6 +339,32 @@ class ScoreTest(unittest.TestCase):
             self.assertEqual(si.check_cell(p, 192, 256, 128, 16), 3)
             edit(self.d, "round1-s1-triton-i256o512-c16.json", completed=191, failed=1)
             self.assertEqual(si.check_cell(p, 192, 256, 512, 16), 2)
+
+    def test_cell_mode_counts_the_prompt_log_and_the_arm(self):
+        p = os.path.join(self.d, "round1-s1-triton-i256o512-c16.json")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            os.remove(p[: -len(".json")] + ".prompts")
+            self.assertEqual(si.check_cell(p, 192, 256, 512, 16), 3)
+            shutil.copy(os.path.join(self.d, "round1-s1-vllm-i256o512-c16.json"), p)
+            self.assertEqual(si.check_cell(p, 192, 256, 512, 16), 2)
+        self.assertIn("PROMPT LOG HOLDS None of 192 prompts", out.getvalue())
+        self.assertIn("IS NOT THE triton ARM'S 'qwen'", out.getvalue())
+
+    def test_pair_mode_as_triton_sh_runs_it(self):
+        v = os.path.join(self.d, "round2-s1-vllm-len128-c1.json")
+        t = os.path.join(self.d, "round2-s1-triton-len128-c1.json")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(si.check_pair(v, t, 1), 0)
+            texts = ["other"] + [f"text {k}" for k in range(1, 32)]
+            edit(self.d, "round2-s1-triton-len128-c1.json", generated_texts=texts)
+            self.assertEqual(si.check_pair(v, t, 1), 5)
+            with open(t[: -len(".json")] + ".prompts", "w") as f:
+                f.write("0" * 64 + " 1024\n")
+            self.assertEqual(si.check_pair(v, t, 1), 3)
+        self.assertIn("G5: 31 of 32 texts identical", out.getvalue())
+        self.assertIn("THE ARMS WERE SENT DIFFERENT PROMPTS", out.getvalue())
 
     def test_identity_mode_reads_one_round(self):
         cfg = resolved()
@@ -355,12 +441,16 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(code, 5)
         self.assertIn("G5: 1.s1 i256o512: 23 of 24 texts identical", out)
         self.assertIn("no difference is attributed to the serving path", err)
+        # The figures stay, but no reading is printed beside a failed gate.
+        self.assertIn("| not read, a gate failed |", line_of(out, "i1024o128 | 16 (primary) |"))
+        self.assertNotIn("Triton's serving path changes", out)
+        self.assertIn("components not read, a gate failed", out)
 
     def test_chunked_stream_withholds_token_timing(self):
         edit(self.d, "round3-s1-triton-i1024o128-c4.json", itls=[[0.016] * 63] * 200)
         code, out, _ = score(self.d)
         self.assertEqual(code, 0)
-        self.assertIn("G6: not one chunk per token", out)
+        self.assertIn("G6: chunk count is not the token count", out)
         self.assertIn("| withheld, G6 | withheld, G6 |", line_of(out, "i1024o128 | 4 |"))
 
     def test_shapes_mirror_the_runner(self):

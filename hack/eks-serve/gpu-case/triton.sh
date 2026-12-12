@@ -44,7 +44,12 @@ SWEEPS="${TRITON_SWEEPS:-1}"
 # So a sweep is about 3,400s, budgeted 4,000s; eks-gitops-session.sh and run.sh read this line.
 SWEEP_BUDGET=4000
 # Before a round's cells: the client Pods, the patch, the tokenizer download and the two warm-ups.
-ROUND_SETUP=300
+# On 2026-12-09 the clients were ready 295 s after the engines, with the image pull (triton.log); the clients are now
+# created with the engines, so their pull overlaps the engines' start, and 600 s leaves room for the rest.
+ROUND_SETUP=600
+# The longest cell is about 430 s (200 prompts of 128 tokens at concurrency 1 and 60 tok/s on 2026-12-09); a cell is cut
+# at 1,200 s, so a stalled stream or exec stops the phase in twenty minutes, not at the phase's deadline.
+CELL_CAP=1200
 NS=gpu-case-engines
 MODEL=Qwen/Qwen2.5-3B-Instruct
 REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
@@ -52,7 +57,9 @@ REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
 CLIENT_IMAGE=vllm/vllm-openai@sha256:c1c9f6fd5c109ba7f0546a59f5b2f15fb87f64c77782e90a27b648b42a8e67c3
 TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d50de02e8b626c7ab210663364e80ad7b
 # name:input tokens:output tokens:concurrency=prompts,...; score_triton_isolate.py's SHAPES mirrors this list.
-# i1024o128 is 2026-12-09's shape, and its concurrency 16 cell is the registered primary comparison.
+# i1024o128 is 2026-12-09's shape, and its concurrency 16 cell is the registered primary comparison, given 600 prompts
+# (about 155 s per engine) because it decides the result; its concurrency 1 cell is cut to 96, where greedy decoding
+# varies little from request to request.
 # i256o512 is a second shape at the same three concurrencies; its prompt counts are cut at concurrency 1 and 4, where
 # 200 prompts of 512 tokens would take about 27 and 9 minutes per engine.
 # At concurrency 1 greedy decoding varies little from request to request (2026-12-09: 0.04% across six sweeps of 200),
@@ -60,7 +67,7 @@ TRITON_IMAGE=nvcr.io/nvidia/tritonserver@sha256:3f35350e228d03398df05b61aa16562d
 # len128, len256 and len512 are the output-length series: the same 32 prompts of 1,024 tokens at concurrency 1 (the
 # same seed and count give the same prompts), so only the output length changes and Triton's extra time can be split
 # into a part per request and a part per output token.
-SHAPES="i1024o128:1024:128:1=200,4=200,16=200 i256o512:256:512:1=24,4=96,16=192 len128:1024:128:1=32 len256:1024:256:1=32 len512:1024:512:1=32"
+SHAPES="i1024o128:1024:128:1=96,4=200,16=600 i256o512:256:512:1=24,4=96,16=192 len128:1024:128:1=32 len256:1024:256:1=32 len512:1024:512:1=32"
 SEED=2026
 # The slowest start on 2026-12-09 was Triton's 481 s from Pod creation to Ready, with the image pull (round*-ready-seconds.txt).
 # Four rounds wait four times, so the wait is cut from 1,500 to 900 s, which keeps the session's TTL inside one credential.
@@ -290,6 +297,7 @@ run_cell() {
   [[ -n "$STUB_IMAGE" ]] && tokenizer=$MODEL
   # No benchmark may outlive the phase: it gets what is left, less a minute for copying its result.
   budget=$(($(left) - 60))
+  ((budget > CELL_CAP)) && budget=$CELL_CAP
   ((budget > 60)) || stop "round $round: no time left for $cell"
   before=$(idle_cpu_usec "$idle")
   # Both servers are measured on /v1/completions.
@@ -332,10 +340,17 @@ for round in $(seq 1 "$ROUNDS"); do
     stop "round $round: the previous round's engines were not removed"
   engine vllm "$vnode" || stop "create vllm"
   engine triton "$tnode" || stop "create triton"
+  # The clients need no card, so they are created now and pull their image while the engines start.
+  # Later rounds find them already running, and the apply changes nothing.
+  for n in "${NODES[@]}"; do
+    client "$n" || stop "create the client on $n"
+  done
+  # Both engines share one wait of WAIT_READY, as the session's budget counts it, rather than one each.
+  ready_by=$(($(date +%s) + WAIT_READY))
   for p in vllm triton; do
     # Every wait is cut at the phase's deadline, less a minute for the stop, so a slow start cannot eat the teardown reserve.
     wait_s=$(($(left) - 60))
-    ((wait_s > WAIT_READY)) && wait_s=$WAIT_READY
+    ((wait_s > ready_by - $(date +%s))) && wait_s=$((ready_by - $(date +%s)))
     ((wait_s > 0)) || stop "round $round: no time left to wait for $p"
     why="$(wait_ready "$p" "$wait_s")" || {
       capture_failure "$p" "round$round"
@@ -370,10 +385,10 @@ for im in json.load(sys.stdin)["status"].get("images", []):
 else:
     print(sys.argv[2], "not-listed")' "$id" "$p" >>"$OUT/round$round-image-bytes.txt"
   done
+  setup_by=$(($(date +%s) + ROUND_SETUP))
   for n in "${NODES[@]}"; do
-    client "$n" || stop "create the client on $n"
     wait_s=$(($(left) - 60))
-    ((wait_s > 900)) && wait_s=900
+    ((wait_s > setup_by - $(date +%s))) && wait_s=$((setup_by - $(date +%s)))
     ((wait_s > 0)) || stop "round $round: no time left to wait for the client on $n"
     why="$(wait_ready "client-$n" "$wait_s")" || {
       capture_failure "client-$n" "round$round"
@@ -418,6 +433,13 @@ print(snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir="/tmp/token
     for cp in "${cells[@]}"; do
       run_cell "$target" "$cnode" "$tag-$target-$shape-c${cp%%=*}" "$input_len" "$output_len" "${cp%%=*}" "${cp##*=}"
     done
+  done
+  # Once both arms have run the shape, their prompts and, at concurrency 1, their texts are compared, so a difference
+  # stops the phase at the first shape that shows it, not after every cell has been paid for.
+  for cp in "${cells[@]}"; do
+    c=${cp%%=*}
+    why="$(python3 -I "$(dirname "$0")/score_triton_isolate.py" --pair "$OUT/$tag-vllm-$shape-c$c.json" "$OUT/$tag-triton-$shape-c$c.json" "$c" 2>&1)" ||
+      stop "round $round: $tag $shape c$c: $why"
   done
   done
   done

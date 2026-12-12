@@ -3,14 +3,15 @@
 triton.sh mounts this directory into both engine Pods and puts it on PYTHONPATH, so every Python process there imports
 it at start: `vllm serve` and its engine core in one arm, the Triton Python backend's stub and its engine core in the
 other.
-It does nothing until vllm.v1.engine.core is imported, then wraps EngineCore.__init__ to print the configuration it was
-given and call the original unchanged.
+It does nothing until vllm.v1.engine.core is imported, then wraps EngineCore.__init__: it calls the original unchanged,
+then prints the configuration the engine ended with.
 
 Why: the "Initializing a V1 LLM engine ... with config:" line vLLM logs omits max_num_seqs, async_scheduling and
 gpu_memory_utilization (vllm/config/vllm.py builds that string from a chosen subset), so two engines can log the same
 line while scheduling differently.
-This prints the values the engine resolved, after defaults and the server's own overrides, which is what both arms
-must agree on.
+The constructor itself fills in settings such as the KV cache's block size and block count while it profiles the
+card, and it changes the configuration object in place, so the record is made after it returns; the configuration as
+given is printed too, under its own mark, for diagnosis only.
 It runs once per engine, before the first request, so it is outside every measured interval.
 """
 
@@ -21,6 +22,7 @@ import os
 import sys
 
 MARK = "GPUCASE-RESOLVED-CONFIG "
+GIVEN = "GPUCASE-GIVEN-CONFIG "
 TARGET = "vllm.v1.engine.core"
 SECTIONS = ("model_config", "scheduler_config", "cache_config", "parallel_config", "compilation_config")
 
@@ -51,13 +53,18 @@ def _wrap(module):
         return
     original = engine_core.__init__
 
-    def __init__(self, vllm_config, executor_class, log_stats, *args, **kwargs):
+    def record(mark, vllm_config, log_stats):
         try:
-            line = MARK + json.dumps(resolved(vllm_config, log_stats), sort_keys=True)
+            line = mark + json.dumps(resolved(vllm_config, log_stats), sort_keys=True)
         except Exception as e:  # The measurement must not fail because the record could not be made; the gate will.
-            line = MARK + json.dumps({"error": repr(e)})
+            line = mark + json.dumps({"error": repr(e)})
         print(line, file=sys.stderr, flush=True)
-        return original(self, vllm_config, executor_class, log_stats, *args, **kwargs)
+
+    def __init__(self, vllm_config, executor_class, log_stats, *args, **kwargs):
+        record(GIVEN, vllm_config, log_stats)
+        result = original(self, vllm_config, executor_class, log_stats, *args, **kwargs)
+        record(MARK, vllm_config, log_stats)
+        return result
 
     __init__._gpucase = True
     engine_core.__init__ = __init__

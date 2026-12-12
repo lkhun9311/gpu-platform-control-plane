@@ -216,16 +216,16 @@ session "prefixroute: an existing cluster" "cluster gpu-platform already exists 
   TRAIN= STUDY=prefixroute STUB_CLUSTER_EXISTS=1 TTL_MINUTES=440
 session "prefixroute: every refusal passed" "does not exist" TRAIN= STUDY=prefixroute TTL_MINUTES=440
 # --- STUDY=gpucase, the same two nodes and gates, a shorter budget -------------------------------------------------
-# 617 minutes is the node waits, the first start, four cells, four Triton rounds of one sweep, Open WebUI, the
+# 637 minutes is the node waits, the first start, four cells, four Triton rounds of one sweep, Open WebUI, the
 # scale-down and an hour.
-session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 617" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=616
-# Only the selected phases count: Triton alone, four rounds of one sweep, is 24,400 s of GPU budget, so 467 minutes.
-session "gpucase: Triton alone, the registered four rounds, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 467" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=466
-# Two rounds of three sweeps is 30,000 s, so the rounds and the sweeps both reach the budget.
-session "gpucase: Triton alone, two rounds of three sweeps, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 560" \
-  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TRITON_SWEEPS=3 TTL_MINUTES=559
+session "gpucase: one minute short of its budget" "STUDY=gpucase needs TTL_MINUTES of at least 637" \
+  TRAIN= STUDY=gpucase TTL_MINUTES=636
+# Only the selected phases count: Triton alone, four rounds of one sweep, is 25,600 s of GPU budget, so 487 minutes.
+session "gpucase: Triton alone, the registered four rounds, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 487" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TTL_MINUTES=486
+# Two rounds of three sweeps is 30,600 s, so the rounds and the sweeps both reach the budget.
+session "gpucase: Triton alone, two rounds of three sweeps, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 570" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS=2 TRITON_SWEEPS=3 TTL_MINUTES=569
 for n in 0 6 -4 x "1 + 100"; do
   session "gpucase: TRITON_SWEEPS=$n" "STUDY=gpucase: TRITON_SWEEPS must be 1 to 5, not '$n'" \
     TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_SWEEPS="$n" TTL_MINUTES=700
@@ -248,31 +248,31 @@ session "gpucase: both routing studies side by side" "GPUCASE_PHASES names both 
 session "gpucase: both routing studies, the 2x2 first" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing2x2 routing" TTL_MINUTES=800
 session "gpucase: with SERVE" "STUDY=gpucase with SERVE or TRAIN would buy GPUs in two groups" \
-  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=620
+  TRAIN= STUDY=gpucase SERVE=yes TTL_MINUTES=640
 # A record of the Triton runtime check that passed for the pinned image, and two that must not count.
 pin="$(grep -o "tritonserver@sha256:[0-9a-f]*" hack/eks-serve/gpu-case/triton.sh | head -1)"
 printf 'image: nvcr.io/nvidia/%s\nresult: PASS\n' "$pin" >"$work/triton-pass.txt"
 printf 'image: nvcr.io/nvidia/%s\nresult: FAIL\n' "$pin" >"$work/triton-fail.txt"
 printf 'image: nvcr.io/nvidia/tritonserver@sha256:%064d\nresult: PASS\n' 0 >"$work/triton-other.txt"
 session "gpucase: a credential that dies before the watchdog's destroy" "STUDY=gpucase: the credential expires in" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=620 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 STUB_CRED_MINUTES=300 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: no Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=620 TRITON_CHECK_FILE="$work/no-such-file"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/no-such-file"
 session "gpucase: a failed Triton runtime check" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=620 TRITON_CHECK_FILE="$work/triton-fail.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-fail.txt"
 session "gpucase: a Triton check of another image" "STUDY=gpucase needs a passing Triton runtime check" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=620 TRITON_CHECK_FILE="$work/triton-other.txt"
-session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=620 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-other.txt"
+session "gpucase: with KEEP_UP" "refuses KEEP_UP=yes" TRAIN= STUDY=gpucase KEEP_UP=yes TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: an existing cluster" "cluster gpu-platform already exists (ACTIVE)" \
-  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=620 TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=620 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase STUB_CLUSTER_EXISTS=1 TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: every refusal passed" "does not exist" TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The instance type is chosen from two one-A10G types; a four-card type would pass the price gate and fail qualification
 # only after the nodes were billing.
 session "gpucase: a type with more than one card" "GPUCASE_INSTANCE_TYPE=g5.12xlarge is not g5.xlarge or g5.2xlarge" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=620 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
-session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=620 TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 GPUCASE_INSTANCE_TYPE=g5.12xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+session "gpucase: the default type" "2 x g5.xlarge on Spot" TRAIN= STUDY=gpucase TTL_MINUTES=640 TRITON_CHECK_FILE="$work/triton-pass.txt"
 session "gpucase: g5.2xlarge is taken" "2 x g5.2xlarge on Spot" \
-  TRAIN= STUDY=gpucase TTL_MINUTES=620 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
+  TRAIN= STUDY=gpucase TTL_MINUTES=640 GPUCASE_INSTANCE_TYPE=g5.2xlarge TRITON_CHECK_FILE="$work/triton-pass.txt"
 # The hold-cap card's type reaches terraform's gpu_single group, or the price gate would check one type and the group buy
 # another.
 # Mutation that turns it red: drop -var=gpu_single_node_instance_type from the holdcap terraform variables.

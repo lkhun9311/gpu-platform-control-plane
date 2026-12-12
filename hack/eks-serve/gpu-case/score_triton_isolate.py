@@ -4,9 +4,11 @@
   python3 -I hack/eks-serve/gpu-case/score_triton_isolate.py <phase directory> <rounds> <sweeps per round>
   python3 -I hack/eks-serve/gpu-case/score_triton_isolate.py --identity <phase directory> <round>
   python3 -I hack/eks-serve/gpu-case/score_triton_isolate.py --cell <result.json> <prompts> <input> <output> <concurrency>
+  python3 -I hack/eks-serve/gpu-case/score_triton_isolate.py --pair <vllm result.json> <triton result.json> <concurrency>
 
 The two short forms are what triton.sh runs during the phase, so it stops on a failed gate before spending more cards:
---identity checks G1 and G2 for one round once both engines are Ready, and --cell checks one result as it is copied.
+--identity checks G1 and G2 for one round once both engines are Ready, --cell checks one result and its prompt log as
+it is copied, and --pair checks G3's prompts and G5's texts for a cell once both arms have run it.
 
 Both arms run the same Triton 26.10 image: one as `vllm serve`, one as Triton's OpenAI frontend over its vLLM backend.
 So a difference between them is the serving path's (frontend, Triton core, Python backend), not the vLLM build's.
@@ -41,7 +43,7 @@ TARGETS = ("vllm", "triton")
 # name: (input tokens, output tokens, {concurrency: prompts}); mirrors SHAPES in triton.sh, and
 # test_score_triton_isolate.py fails if the two drift apart.
 SHAPES = {
-    "i1024o128": (1024, 128, {1: 200, 4: 200, 16: 200}),
+    "i1024o128": (1024, 128, {1: 96, 4: 200, 16: 600}),
     "i256o512": (256, 512, {1: 24, 4: 96, 16: 192}),
     # The output-length series: the same 32 prompts of 1,024 tokens at concurrency 1, three output lengths.
     "len128": (1024, 128, {1: 32}),
@@ -208,7 +210,10 @@ def identity_gates(d, stub, rounds):
                     bad.append(f"G2: round {r}: {t} resolved {section}.{key} = {got!r}, registered {want!r}")
         for section, key in SAME_SETTINGS:
             a, b = (cfg[t].get(section, {}).get(key, "<absent>") for t in TARGETS)
-            if a != b:
+            # Two absent values would compare equal, and a gate on a setting neither record holds checks nothing.
+            if "<absent>" in (a, b):
+                bad.append(f"G2: round {r}: {section}.{key} is not recorded (vllm {a!r}, triton {b!r})")
+            elif a != b:
                 bad.append(f"G2: round {r}: {section}.{key} is {a!r} for vllm and {b!r} for triton")
     return bad
 
@@ -233,9 +238,17 @@ def other_setting_differences(d, rounds):
     return out
 
 
-def cell_problems(j, prompts, inp, outp, c):
+# What each arm's client names the model, so a result filed under the other arm's name is refused.
+MODEL_IDS = {"vllm": "Qwen/Qwen2.5-3B-Instruct", "triton": "qwen"}
+# The summary figures the comparison reads; each must be a finite positive number.
+FIGURES = ("output_throughput", "duration", "mean_ttft_ms", "mean_tpot_ms", "mean_e2el_ms")
+
+
+def cell_problems(j, prompts, inp, outp, c, target=None):
     """(incomplete, token) problems of one result file, as lists of strings."""
     incomplete, tokens = [], []
+    if target and not j.get("stub") and j.get("model_id") != MODEL_IDS[target]:
+        incomplete.append(f"MODEL {j.get('model_id')!r} IS NOT THE {target} ARM'S {MODEL_IDS[target]!r}")
     if j.get("completed") != prompts or j.get("failed", 0):
         incomplete.append(f"INCOMPLETE: {j.get('completed')} of {prompts} completed, {j.get('failed')} failed")
         # The patched client puts the reason a request did not count into its error, so the first one is shown.
@@ -263,6 +276,16 @@ def cell_problems(j, prompts, inp, outp, c):
             tokens.append(f"TOTAL OUTPUT {tot}, registered {prompts * outp}")
         elif not dur or tput is None or abs(tput - tot / dur) > 1e-6 * max(1.0, tput):
             tokens.append(f"OUTPUT THROUGHPUT {tput} IS NOT {tot} TOKENS OVER {dur} S")
+        # A NaN compares false with everything, so it would pass the check above; each figure is tested on its own.
+        bad = [k for k in FIGURES if not (isinstance(j.get(k), (int, float)) and math.isfinite(j[k]) and j[k] > 0)]
+        if bad:
+            tokens.append("NOT A FINITE POSITIVE NUMBER: " + ", ".join(bad))
+        # The mean E2E drives the output-length fit, so it must be the mean of the per-request latencies saved with it.
+        lat = j.get("latencies")
+        if not isinstance(lat, list) or len(lat) != prompts:
+            tokens.append("PER-REQUEST LATENCIES NOT RECORDED FOR EVERY REQUEST")
+        elif "mean_e2el_ms" not in bad and abs(1000.0 * statistics.fmean(lat) - j["mean_e2el_ms"]) > 1e-6 * j["mean_e2el_ms"]:
+            tokens.append(f"MEAN E2E {j['mean_e2el_ms']} MS IS NOT THE MEAN OF ITS {len(lat)} LATENCIES")
     return incomplete, tokens
 
 
@@ -272,10 +295,13 @@ def prompt_log(path):
     return None if lines is None else sorted(line.split()[0] for line in lines)
 
 
-def one_chunk_per_token(j, outp):
-    """True when every request streamed one chunk per output token (outp - 1 inter-chunk gaps)."""
+def one_chunk_per_token(j, outp, prompts):
+    """True when every request streamed as many chunks as output tokens (outp - 1 inter-chunk gaps).
+
+    Equal counts do not show that chunk boundaries are token boundaries, only that the counts agree.
+    """
     itls = j.get("itls")
-    return itls is not None and all(len(x) == outp - 1 for x in itls)
+    return isinstance(itls, list) and len(itls) == prompts and all(len(x) == outp - 1 for x in itls)
 
 
 def main(d, rounds, sweeps):
@@ -284,6 +310,8 @@ def main(d, rounds, sweeps):
     results = {}
     stub = is_stub(d)
     chunked = {}
+    # Each result's start time, so one file copied to two cells, two arms or two rounds is refused.
+    stamps = {}
     print("sweep | engine | shape | concurrency | completed | failed | output tok/s | mean TTFT ms | mean TPOT ms | "
           "TTFT p99 ms | mean E2E ms | note")
     for label, prefix, _ in sw:
@@ -298,7 +326,11 @@ def main(d, rounds, sweeps):
                         continue
                     with open(f) as fh:
                         j = json.load(fh)
-                    inc, tok = cell_problems(j, n, inp, outp, c)
+                    inc, tok = cell_problems(j, n, inp, outp, c, t)
+                    stamp = j.get("date")
+                    if not j.get("stub") and stamp in stamps:
+                        inc.append(f"SAME RESULT DATE {stamp} AS {stamps[stamp]}")
+                    stamps.setdefault(stamp, f"{label} {t} {shape} c{c}")
                     hashes = prompt_log(f[: -len(".json")] + ".prompts")
                     if hashes is None or len(hashes) != n:
                         tok.append(f"PROMPT LOG HOLDS {None if hashes is None else len(hashes)} of {n} prompts")
@@ -309,9 +341,9 @@ def main(d, rounds, sweeps):
                         differ.append(f"{label} {t} {shape} c{c}")
                     if j.get("stub"):
                         notes.append("stub")
-                    elif not one_chunk_per_token(j, outp):
+                    elif not one_chunk_per_token(j, outp, n):
                         chunked[(shape, c)] = True
-                        notes.append("G6: not one chunk per token")
+                        notes.append("G6: chunk count is not the token count")
                     j["_hashes"] = hashes
                     # An incomplete cell is reported and refused, but its figures are not compared: a cell with every
                     # request failed has no throughput to divide by.
@@ -335,10 +367,7 @@ def main(d, rounds, sweeps):
     for b in ident:
         print(b)
 
-    g5 = []
-    print()
-    print("shape | concurrency | Triton output tok/s against vLLM, % (95% t over rounds) | reading | "
-          "TTFT diff ms | TPOT diff ms | E2E diff ms | identical texts")
+    g5, table = [], []
     for shape, (_, _, prompts) in SHAPES.items():
         for c in prompts:
             pct, dttft, dtpot, de2e = [], [], [], []
@@ -360,13 +389,23 @@ def main(d, rounds, sweeps):
             if not pct:
                 continue
             pct, dttft, dtpot, de2e = (round_means(x) for x in (pct, dttft, dtpot, de2e))
-            tag = " (primary)" if (shape, c) == PRIMARY else ""
-            timing = ("withheld, G6" if chunked.get((shape, c)) else f"{fmt(dttft)} | {fmt(dtpot)}").split(" | ")
-            if len(timing) == 1:
-                timing = timing * 2
-            print(f"{shape} | {c}{tag} | {fmt(pct, '%')} | {verdict(pct)} | {timing[0]} | {timing[1]} | {fmt(de2e)} | "
-                  f"{same} of {total}")
-    series_summary(results, sw)
+            table.append((shape, c, pct, dttft, dtpot, de2e, same, total))
+    # A reading is a claim about the serving path, so it is printed only when every gate passed; otherwise the figures
+    # are shown as observations of runs that did not meet the registration.
+    passed = not (incomplete or differ or ident or g5)
+    print()
+    print("shape | concurrency | Triton output tok/s against vLLM, % (95% t over rounds) | reading | "
+          "TTFT diff ms | TPOT diff ms | E2E diff ms | identical texts")
+    for shape, c, pct, dttft, dtpot, de2e, same, total in table:
+        tag = " (primary)" if (shape, c) == PRIMARY else ""
+        timing = ("withheld, G6" if chunked.get((shape, c)) else f"{fmt(dttft)} | {fmt(dtpot)}").split(" | ")
+        if len(timing) == 1:
+            timing = timing * 2
+        reading = verdict(pct) if passed else "not read, a gate failed"
+        print(f"{shape} | {c}{tag} | {fmt(pct, '%')} | {reading} | {timing[0]} | {timing[1]} | {fmt(de2e)} | "
+              f"{same} of {total}")
+    series_summary(results, sw, passed)
+    idle_cpu_summary(d, sw)
     for line in other_setting_differences(d, range(1, rounds + 1)):
         print("not gated, differs: " + line)
     for g in g5:
@@ -389,7 +428,7 @@ def main(d, rounds, sweeps):
     return 0
 
 
-def series_summary(results, sw):
+def series_summary(results, sw, passed=True):
     """Per sweep, Triton's extra mean E2E latency at 128, 256 and 512 output tokens, fitted as a + b x tokens.
 
     The same seed and count should send the same prompts at the three lengths, so only the output length changes; a
@@ -426,10 +465,38 @@ def series_summary(results, sw):
     a_list, b_list, resid = round_means(a_list), round_means(b_list), round_means(resid)
     print(f"output-length series, concurrency 1, 32 prompts of 1,024 tokens: extra E2E = a + b x output tokens; "
           f"b = {fmt(b_list, ' ms/token')}, a = {fmt(a_list, ' ms')}, residual at 256 = {fmt(resid, ' ms')}")
-    for name, xs_ in (("per-output-token", b_list), ("per-request", a_list)):
+    if not passed:
+        print("  components not read, a gate failed")
+        return
+    # The fit is over 128 to 512 tokens, so the intercept is an extrapolation to no output, not a measured fixed cost.
+    for name, xs_ in (("fitted per-output-token", b_list), ("fitted per-request", a_list)):
         _, lo, hi = interval(xs_)
         present = lo is not None and (lo > 0 or hi < 0)
         print(f"  {name} component: {'present' if present else 'not shown'}")
+
+
+def idle_cpu_summary(d, sw):
+    """CPU seconds the idle engine used while the other was measured, per measured arm, for the record.
+
+    The client shares the idle engine's node, so this is the neighbour each arm's client had; it is not a gate.
+    """
+    used = {t: [] for t in TARGETS}
+    for _, prefix, _ in sw:
+        for shape, (_, _, prompts) in SHAPES.items():
+            for c in prompts:
+                for t in TARGETS:
+                    lines = read_lines(os.path.join(d, f"{prefix}-{t}-{shape}-c{c}.idle-cpu.txt")) or []
+                    parts = lines[0].split() if lines else []
+                    if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+                        used[t].append((int(parts[2]) - int(parts[1])) / 1e6)
+    for t in TARGETS:
+        other = "triton" if t == "vllm" else "vllm"
+        xs = used[t]
+        if xs:
+            print(f"idle {other} engine while {t} was measured: {statistics.fmean(xs):.2f} CPU s per cell "
+                  f"(max {max(xs):.2f}, {len(xs)} cells)")
+        else:
+            print(f"idle {other} engine while {t} was measured: not recorded")
 
 
 def check_round(d, r):
@@ -441,9 +508,38 @@ def check_round(d, r):
 def check_cell(path, prompts, inp, outp, c):
     with open(path) as f:
         j = json.load(f)
-    inc, tok = cell_problems(j, prompts, inp, outp, c)
+    # The arm is in the file name (round1-s1-vllm-..., warmup-round1-triton), so a result of the other arm is refused.
+    name = os.path.basename(path)
+    target = next((t for t in TARGETS if f"-{t}-" in name or name.endswith(f"-{t}.json")), None)
+    inc, tok = cell_problems(j, prompts, inp, outp, c, target)
+    hashes = prompt_log(path[: -len(".json")] + ".prompts")
+    if hashes is None or len(hashes) != prompts:
+        tok.append(f"PROMPT LOG HOLDS {None if hashes is None else len(hashes)} of {prompts} prompts")
     print("; ".join(inc + tok) if inc or tok else "complete, every request's token counts as registered")
     return 2 if inc else 3 if tok else 0
+
+
+def check_pair(vpath, tpath, c):
+    """G3 and G5 for one cell once both arms have run it, so a difference stops the phase at the first cell it shows."""
+    j = {}
+    for t, path in (("vllm", vpath), ("triton", tpath)):
+        with open(path) as f:
+            j[t] = json.load(f)
+        j[t]["_hashes"] = prompt_log(path[: -len(".json")] + ".prompts")
+    bad = []
+    if j["vllm"].get("input_lens") != j["triton"].get("input_lens"):
+        bad.append("INPUT TOKENS DIFFER BETWEEN THE ARMS")
+    if j["vllm"]["_hashes"] is None or j["vllm"]["_hashes"] != j["triton"]["_hashes"]:
+        bad.append("THE ARMS WERE SENT DIFFERENT PROMPTS")
+    if bad:
+        print("; ".join(bad))
+        return 3
+    vt, tt = j["vllm"].get("generated_texts") or [], j["triton"].get("generated_texts") or []
+    if c == 1 and (vt != tt or not vt):
+        print(f"G5: {sum(1 for x, y in zip(vt, tt) if x == y)} of {len(vt)} texts identical at concurrency 1")
+        return 5
+    print("same prompts" + (", same texts" if c == 1 else ""))
+    return 0
 
 
 if __name__ == "__main__":
@@ -452,6 +548,8 @@ if __name__ == "__main__":
         sys.exit(check_round(a[1], int(a[2])))
     if a[:1] == ["--cell"] and len(a) == 6:
         sys.exit(check_cell(a[1], *map(int, a[2:])))
+    if a[:1] == ["--pair"] and len(a) == 4:
+        sys.exit(check_pair(a[1], a[2], int(a[3])))
     if len(a) == 3 and not a[0].startswith("--"):
         sys.exit(main(a[0], int(a[1]), int(a[2])))
     print("\n".join(__doc__.splitlines()[2:5]), file=sys.stderr)
