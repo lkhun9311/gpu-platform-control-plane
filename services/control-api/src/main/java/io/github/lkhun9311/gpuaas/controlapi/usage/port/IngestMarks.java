@@ -11,11 +11,13 @@ import java.util.Optional;
 public interface IngestMarks {
 
     /**
-     * Records that a pull read the source to its end, with the time taken before it asked for that last page.
+     * Records that a pull read the source to its end, with the watermark the gateway sent on that last page.
+     * The watermark, not the time of the read, because a record still queued in the gateway then ends before the read
+     * and lands in its ledger after it.
      * The caller writes it only after the page's rows committed, so a reader that sees the mark also sees those rows.
      * The mark never moves back.
      */
-    void markCaughtUp(String source, OffsetDateTime asked);
+    void markCaughtUp(String source, OffsetDateTime watermark);
 
     /**
      * The time before which every listed source's rows are in the ledger: the earliest of their marks.

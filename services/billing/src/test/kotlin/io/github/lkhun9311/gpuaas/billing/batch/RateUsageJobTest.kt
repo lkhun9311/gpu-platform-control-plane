@@ -266,6 +266,40 @@ class RateUsageJobTest : PostgresTest() {
     }
 
     /**
+     * The late-arrival case end to end: a record still queued in the gateway when the control API read it lands later
+     * with an end time inside the window, and the control API's mark, the gateway's watermark, stays below it meanwhile.
+     * The first run must leave the invoice open, and the run after the record lands must bill it.
+     *
+     * Mutation that turns this red: finalize without comparing ingested_through with the window's end.
+     */
+    @Test
+    fun `a record that lands after the first read is billed, never left out of a final invoice`() {
+        val (from, to) = day(19)
+        val early = rows(from, 20)
+        val late = early[0].toBuilder().setEntryId("late-0").setEndedAt(FakeControlApi.ts(from.plusSeconds(30))).build()
+        fake.set("late", early)
+        seedRate(LocalDate.ofInstant(from, ZoneOffset.UTC), 1, "1400")
+        val key = InvoiceKey("late", from, to)
+        fake.ingestedThrough = from.plusSeconds(30)
+
+        val first = run(key)
+
+        assertThat(first.status).isEqualTo(BatchStatus.FAILED)
+        assertThat(store.find(key)!!.final).isFalse()
+
+        fake.set("late", early + late)
+        fake.ingestedThrough = to.plusSeconds(60)
+        val second = run(key)
+
+        assertThat(second.status).isEqualTo(BatchStatus.COMPLETED)
+        val inv = store.find(key)!!
+        assertThat(inv.final).isTrue()
+        assertThat(inv.totals!!.requests).isEqualTo(21)
+        assertThat(store.entryIds(key)).contains("late-0")
+        assertThat(inv.amountUsdExact).isEqualByComparingTo(expectedUsd(early + late))
+    }
+
+    /**
      * A line cannot leave its invoice: not out of a final one into an open one, which a check of the new parent alone
      * would allow, and not between two open ones either.
      */

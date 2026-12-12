@@ -123,12 +123,23 @@ Matching totals do not show the ledger was whole: if the control API's puller fa
 Elapsed time since the window ended (`settle-after`) says nothing about whether the copy kept up.
 So `reconcileInvoice` reads `ingested_through` with the totals and refuses to finalize unless it is at or past the
 window's end.
-The control API reports it as the earliest time at which each configured gateway ledger was last read to its end, and
-a puller that stops succeeding stops moving it; unset means the control API cannot say, and is refused the same way.
+The control API reports it as the earliest of the watermarks each configured gateway sent with the last page that read
+its ledger to its end, and a puller that stops succeeding stops moving it; unset means the control API cannot say, and
+is refused the same way.
+The watermark is the gateway's, not the control API's clock.
+The gateway writes records asynchronously, so a record still in its queue or spool when the control API reads the file
+to its end lands there later with an earlier `ended_at`.
+A mark taken from the control API's clock at that read would pass it, and the invoice would be finalized without it.
+The gateway's recorder registers each record's `EndedAt` as it stamps it, under the lock its watermark is read under,
+and the watermark is the earlier of now and the oldest `EndedAt` not yet written or counted lost.
+The export reads it before its snapshot, so a reader that reaches the file's end has every row that ended before it.
+The gateway sends none while records of unknown age a previous process left in the spool are unwritten, and a page with
+none leaves the mark where it was.
 A refusal is recorded in `invoice_reconciliations` as INCOMPLETE with its reason, in its own transaction.
 The invoice stays OPEN, and the job ends FAILED, which is not terminal: the same parameters launched later re-rate the
 window and reconcile again.
-`settle-after` stays as the allowance for rows still in a gateway's own queue or spool, which the mark does not cover.
+`settle-after` is now only a scheduling delay, so the daily run seldom finds the mark short; it is no longer what stands
+in for a gateway's queue.
 
 ### Writer
 
@@ -394,9 +405,21 @@ Each break was applied to the committed code, the whole suite run, and the file 
 
 ## Weak points
 
-- `ingested_through` covers rows a gateway had written to its own store when it was read; a row still in a gateway's
-  queue or spool is not covered, so `settle-after` remains a setting standing in for that lag, not derived from it.
-  The mark also compares the control API's clock with the gateways' `ended_at`, so it assumes the two agree.
+- `ingested_through` is the gateways' own watermark, chosen over a time bound added to the control API's mark because a
+  bound is a guess about queue lag that a stalled store or a long spool backlog can exceed without anyone seeing it.
+  The watermark covers every record the gateway's recorder was given; a record counted lost (a full queue, a store that
+  refused it, a spool tail torn before a restart) is passed by it, and is reported only by
+  `gpuaas_gateway_usage_records_lost_total`.
+  A request still being served is not covered and need not be: its record is stamped when it ends, after the watermark.
+  It assumes one gateway clock: every `ended_at` and the watermark come from it, and a stamp is never placed below a
+  watermark already reported, so a clock stepped back within a process does not break it; a clock stepped back across
+  a restart is absorbed by the control API keeping the larger mark.
+- A spool frame the writer cannot read back holds the gateway's watermark at that record's end until the process
+  restarts, and records a previous process left hold back any watermark until they are written, so a damaged or
+  backlogged spool keeps every invoice after it OPEN.
+  That is the intended failure, but nothing alerts on a watermark that stopped moving yet.
+- A gateway older than the watermark sends none, so its control API mark never moves and every invoice stays OPEN until
+  the gateway is upgraded; the control API and gateway must be rolled out together.
 - An invoice left OPEN by an INCOMPLETE ledger is rated again only by a later launch with the same window; the daily
   run rates the previous day only, so a day refused this way needs the manual `--from`/`--to` run, as a missed day does.
 - Reserved GPU-seconds per tenant have no source in the platform's contract yet; the allocator takes them as input.

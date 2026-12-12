@@ -42,6 +42,8 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 - **Completeness.** Matching totals finalize an invoice only when the control API vouches that its ledger is complete
   through the window's end (`ingested_through`); both sides of the comparison read that ledger, so a match alone cannot
   show it was whole.
+  `ingested_through` is the gateways' own watermark, so a record still queued in a gateway when the control API read it
+  holds it below that record's end.
 - **Account.** Billing reads the control API as a `USAGE_READER` account, which reads every tenant's usage and nothing
   else.
 - **No live calls.** Rating fetches no exchange rate and calls no AWS API; both are read from stored records.
@@ -61,7 +63,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-42 tests: `RateUsageJobTest` (11), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+43 tests: `RateUsageJobTest` (12), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

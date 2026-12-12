@@ -2,12 +2,11 @@ package io.github.lkhun9311.gpuaas.controlapi.usage;
 
 import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
-import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -33,21 +32,12 @@ public class UsagePuller {
     private final UsageLedger ledger;
 
     private final IngestMarks marks;
-    private final Clock clock;
 
-    @Autowired
     public UsagePuller(ControlApiProperties props, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks) {
-        this(props, gateway, ledger, marks, Clock.systemUTC());
-    }
-
-    /** @param clock what the caught-up mark is read from; a test passes its own to place the mark */
-    public UsagePuller(ControlApiProperties props, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks,
-            Clock clock) {
         this.props = props;
         this.gateway = gateway;
         this.ledger = ledger;
         this.marks = marks;
-        this.clock = clock;
     }
 
     @Scheduled(fixedDelayString = "${control-api.usage.pull-interval}")
@@ -75,8 +65,6 @@ public class UsagePuller {
         while (pages < MAX_PAGES_PER_PASS) {
             UsageLedger.Cursor cursor = ledger.cursor(source.name()).orElse(null);
             long after = cursor == null ? 0 : cursor.lastSeq();
-            // Taken before the request, so a page that turns out to be the ledger's end covers every row stored by then.
-            OffsetDateTime asked = OffsetDateTime.now(clock);
             GatewayLedger.Page page = gateway.page(source, after, props.usage().pageSize());
             boolean reset = false;
             // A different ledger file, or one whose rows stop below the cursor, was renumbered from 1: the gateway's
@@ -85,7 +73,6 @@ public class UsagePuller {
             if (cursor != null && (!cursor.ledgerId().equals(page.ledgerId()) || page.maxSeq() < cursor.lastSeq())) {
                 log.warn("usage ledger of {} was replaced (id {} -> {}, max seq {} below cursor {}); reading it from 0",
                         source.name(), cursor.ledgerId(), page.ledgerId(), page.maxSeq(), cursor.lastSeq());
-                asked = OffsetDateTime.now(clock);
                 page = gateway.page(source, 0, props.usage().pageSize());
                 reset = true;
             }
@@ -102,10 +89,31 @@ public class UsagePuller {
             if (page.records().size() < props.usage().pageSize()) {
                 // A short page is the ledger's end, and its rows are committed, so the mark may now move.
                 // A pass that fails, or stops at its page bound, never gets here and leaves the mark where it was.
-                marks.markCaughtUp(source.name(), asked);
+                // The mark is the gateway's watermark, not this service's clock: a record still queued in the gateway
+                // when this page was read lands later with an earlier end time, and only the gateway knows it is there.
+                watermark(source, page).ifPresent(w -> marks.markCaughtUp(source.name(), w));
                 break;
             }
         }
         return new Pass(pages, inserted, duplicates, conflicts, resets);
+    }
+
+    /**
+     * The page's watermark, or empty when the gateway sent none or one that does not parse.
+     * Without one the mark stays put rather than falling back to this service's clock, which is what let a late record
+     * be missed: an invoice then stays provisional until the gateway can vouch again.
+     */
+    private static Optional<OffsetDateTime> watermark(ControlApiProperties.Source source, GatewayLedger.Page page) {
+        if (page.watermark() == null) {
+            log.info("usage ledger of {} sent no watermark; its caught-up mark stays where it was", source.name());
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(OffsetDateTime.parse(page.watermark()));
+        } catch (DateTimeParseException e) {
+            log.warn("usage ledger of {} sent watermark {}, which does not parse; its caught-up mark stays where it was",
+                    source.name(), page.watermark());
+            return Optional.empty();
+        }
     }
 }

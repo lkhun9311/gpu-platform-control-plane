@@ -112,6 +112,11 @@ type ExportPage struct {
 	// A reader whose cursor is above it is reading some other file, and must start over.
 	MaxSeq  int64            `json:"maxSeq"`
 	Records []ExportedRecord `json:"records"`
+	// Watermark is a time before which every record the gateway was given is in this file or counted lost, read before
+	// the page's snapshot.
+	// A reader that reaches the file's end with this page may therefore treat every row that ended before it as read.
+	// It is absent when the recorder cannot vouch for one, as after a restart with records of unknown age in the spool.
+	Watermark *string `json:"watermark,omitempty"`
 }
 
 // After returns up to limit records with Seq above after, in Seq order.
@@ -157,10 +162,10 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 	return page, nil
 }
 
-// ExportHandler serves GET /usage/records?after=N&limit=M.
+// ExportHandler serves GET /usage/records?after=N&limit=M, with the recorder's watermark beside the rows.
 // A bound that does not parse is refused rather than defaulted, because a cursor read from the wrong place would
 // silently skip or repeat rows.
-func ExportHandler(s *Store) http.Handler {
+func ExportHandler(s *Store, watermark func() (time.Time, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
@@ -186,7 +191,13 @@ func ExportHandler(s *Store) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
+		// Read before the snapshot, so every record settled by then is in it.
+		wm, wok := watermark()
 		page, err := s.After(ctx, after, limit)
+		if wok {
+			v := wm.UTC().Format(time.RFC3339Nano)
+			page.Watermark = &v
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

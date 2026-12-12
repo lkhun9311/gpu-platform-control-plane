@@ -29,9 +29,15 @@ public final class GatewayLedger {
             String startedAt,
             String endedAt) {}
 
-    /** One page of /usage/records. */
+    /**
+     * One page of /usage/records.
+     *
+     * @param watermark the gateway's own completeness mark, read before the page's snapshot: every record the gateway was
+     *     given that ended before it is in the file or counted lost; null when the gateway cannot vouch for one, or is
+     *     too old to send it
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Page(String ledgerId, long maxSeq, List<Row> records) {
+    public record Page(String ledgerId, long maxSeq, List<Row> records, String watermark) {
         public Page {
             records = records == null ? List.of() : List.copyOf(records);
         }
