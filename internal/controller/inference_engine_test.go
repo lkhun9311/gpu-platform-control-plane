@@ -685,24 +685,53 @@ func TestKServeEngineCallSiteMergesRenderedResources(t *testing.T) {
 	}
 }
 
-func TestKServeDroppedEngineRemovesOnlyEngineMemory(t *testing.T) {
-	for name, memory := range map[string]string{"engine defaults": engineMemoryRequest.String(), "webhook default": "2Gi"} {
-		t.Run(name, func(t *testing.T) {
-			pred := map[string]any{"containers": []any{map[string]any{"resources": map[string]any{
-				"requests": map[string]any{"memory": memory},
-				"limits":   map[string]any{"memory": map[string]string{"engine defaults": engineMemoryLimit.String(), "webhook default": "2Gi"}[name]},
-			}}}}
-			got := mergeGPUResources(pred, corev1.ResourceRequirements{}, true)
-			for _, side := range []string{"requests", "limits"} {
-				resources, present := got[side].(map[string]any)
-				_, hasMemory := resources["memory"]
-				if name == "engine defaults" && (present || hasMemory) {
-					t.Errorf("%s retained dropped engine memory in %v", side, got)
-				}
-				if name == "webhook default" && (!present || resources["memory"] != "2Gi") {
-					t.Errorf("%s lost webhook memory in %v", side, got)
-				}
-			}
-		})
+func TestKServeDroppedEngineRemovesMarkedEngineMemory(t *testing.T) {
+	infd := engineInfD("")
+	infd.Spec.Backend = platformv1.BackendKServe
+	infd.Spec.Engine = nil
+	u := newInferenceService()
+	u.Object["spec"] = map[string]any{"predictor": map[string]any{
+		"annotations": map[string]any{renderedEngineAnnotation: "stored rendering"},
+		"containers": []any{map[string]any{"resources": map[string]any{
+			"requests": map[string]any{"memory": engineMemoryRequest.String()},
+			"limits":   map[string]any{"memory": engineMemoryLimit.String()},
+		}}},
+	}}
+	mutateInferenceService(&InferenceDeploymentReconciler{}, infd, u, "")
+	pred, _, err := unstructured.NestedMap(u.Object, "spec", "predictor")
+	if err != nil {
+		t.Fatalf("read predictor: %v", err)
+	}
+	resources := pred["containers"].([]any)[0].(map[string]any)["resources"].(map[string]any)
+	for _, side := range []string{"requests", "limits"} {
+		values, _ := resources[side].(map[string]any)
+		if _, present := values["memory"]; present {
+			t.Errorf("%s retained engine memory in %v", side, resources)
+		}
+	}
+}
+
+func TestKServeEngineLessPredictorKeepsCoincidentalEngineSizedMemory(t *testing.T) {
+	infd := engineInfD("")
+	infd.Spec.Backend = platformv1.BackendKServe
+	infd.Spec.Engine = nil
+	u := newInferenceService()
+	u.Object["spec"] = map[string]any{"predictor": map[string]any{
+		"containers": []any{map[string]any{"resources": map[string]any{
+			"requests": map[string]any{"memory": engineMemoryRequest.String()},
+			"limits":   map[string]any{"memory": engineMemoryLimit.String()},
+		}}},
+	}}
+	mutateInferenceService(&InferenceDeploymentReconciler{}, infd, u, "")
+	pred, _, err := unstructured.NestedMap(u.Object, "spec", "predictor")
+	if err != nil {
+		t.Fatalf("read predictor: %v", err)
+	}
+	resources := pred["containers"].([]any)[0].(map[string]any)["resources"].(map[string]any)
+	for side, memory := range map[string]string{"requests": engineMemoryRequest.String(), "limits": engineMemoryLimit.String()} {
+		values := resources[side].(map[string]any)
+		if values["memory"] != memory {
+			t.Errorf("%s memory is %v, want stored %s", side, values["memory"], memory)
+		}
 	}
 }

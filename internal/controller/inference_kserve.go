@@ -209,6 +209,11 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 	if p, ok, _ := unstructured.NestedMap(u.Object, "spec", "predictor"); ok {
 		pred = p
 	}
+	storedAnnotations, _ := pred["annotations"].(map[string]any)
+	_, hasRenderedEngine := storedAnnotations[renderedEngineAnnotation]
+	_, hasRenderedAdmission := storedAnnotations[admissionAnnotation]
+	// Engine-sized memory is residue only while stored engine markers prove this reconcile is removing an engine rendering.
+	engineResidue := infd.Spec.Engine == nil && (hasRenderedEngine || hasRenderedAdmission)
 	// min equal to max with no autoscaler is a fixed count, so KServe never scales the engine to zero on its own.
 	pred["minReplicas"] = int64(infd.Spec.Replicas)
 	// KServe's webhook decodes maxReplicas into an int with omitempty, so a zero is stored as absent.
@@ -251,7 +256,7 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 		}
 	}
 	container := toUnstructured(&c)
-	container["resources"] = mergeGPUResources(pred, c.Resources, infd.Spec.Engine == nil)
+	container["resources"] = mergeGPUResources(pred, c.Resources, engineResidue)
 	pred["containers"] = []any{container}
 	// A spec.predictor.model is never rendered: KServe treats a model without storageUri as multi-model and injects its puller.
 	delete(pred, "model")
@@ -261,7 +266,7 @@ func mutateInferenceService(r *InferenceDeploymentReconciler, infd *platformv1.I
 // mergeGPUResources takes every resource the rendering sets, the GPU and the engine's memory among them.
 // It keeps a stored resource only where the rendering names none, so what KServe's webhook defaulted is not written back
 // on every reconcile, and a webhook default never stands in for a resource the rendering chose.
-func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements, droppedEngine bool) map[string]any {
+func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements, engineResidue bool) map[string]any {
 	stored := map[string]any{}
 	if cs, ok := pred["containers"].([]any); ok && len(cs) > 0 {
 		if c, ok := cs[0].(map[string]any); ok {
@@ -278,8 +283,8 @@ func mergeGPUResources(pred map[string]any, want corev1.ResourceRequirements, dr
 		}
 		// The GPU is always the rendering's, even when a rendering sets none, so a stored GPU never survives it.
 		delete(m, string(nvidiaGPUResource))
-		// An engine-sized value is controller residue when the engine is dropped, while another value may be a webhook default that must remain stable.
-		if droppedEngine {
+		// An engine-sized value is controller residue only on the marked transition, while the same value without a marker may be a webhook default that must remain stable.
+		if engineResidue {
 			engineMemory := engineMemoryRequest
 			if side == "limits" {
 				engineMemory = engineMemoryLimit
