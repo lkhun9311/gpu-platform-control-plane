@@ -397,8 +397,9 @@ class Cell:
     def write_lateness(self) -> list[tuple[str, int]]:
         """Each row's (tenant, ns from its scheduled instant to net/http's WroteRequest callback for the request).
 
-        net/http fires that callback once the request is written into its buffered writer, before the buffer is flushed
-        to the socket, so it bounds when the client handed the request to net/http, not when any byte left the host.
+        net/http's HTTP/1 transport fires that callback after writing the request into its buffered writer and before
+        its final flush, so some bytes may already have reached the socket and others not.
+        It records the client's progress, not when the request left the host or reached the gateway.
         Unscorable when a row lacks the callback time, because a missing stamp read as zero would look punctual.
         """
         out = []
@@ -431,7 +432,7 @@ def write_lateness_lines(cells: list[Cell]) -> list[str]:
     The registered dispatch check reads sendUnixNanos, which the replay stamps before it calls the sender.
     Time spent after that in the client, taking a connection and handing the request to net/http, is invisible to it.
     This line shows that time, next to the registered figure, without judging it.
-    The callback fires before net/http flushes the request to the socket, so it is not when the request left the host.
+    The callback precedes net/http's final flush, so it is not when the request left the host or reached the gateway.
     """
     lines = []
     for c in cells:

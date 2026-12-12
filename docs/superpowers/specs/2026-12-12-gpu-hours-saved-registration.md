@@ -249,7 +249,8 @@ Both sentences are left as written above and are withdrawn here.
 
 **What is now reported.**
 The harness also records when net/http's `WroteRequest` callback fired for each request (`clock.transportWriteNanos`, taken in `internal/bench/httpsender.go`).
-net/http fires that callback once the request is written into its buffered writer, before the buffer is flushed to the socket, so it bounds when the client handed the request to net/http, not when any byte left the host.
+net/http's HTTP/1 transport fires that callback after the request is written into its buffered writer and before its final flush, so some bytes may already have reached the socket and others not.
+It records the client's progress in handing the request over, not when the request left the host or reached the gateway.
 `score.py` and `score_saved.py` now print, per cell and after the verdict under "reported, not judged", the **HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)**: that callback time less the request's trace offset, on the replay's own clock from the same origin.
 Each line gives the maximum, the premium requests over 13 ms, all requests over 50 ms, and the registered scheduler dispatch lateness's maximum beside them.
 No verdict reads it.

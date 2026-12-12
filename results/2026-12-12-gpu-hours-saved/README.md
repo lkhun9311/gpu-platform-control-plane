@@ -64,7 +64,8 @@ The replay stamps it just before it calls the HTTP sender, so the check measured
 Every cell passed it as registered, and no cell is invalidated after the fact.
 
 The harness also records when net/http's `WroteRequest` callback fired for each request.
-net/http fires that callback once the request is written into its buffered writer, before the buffer is flushed to the socket, so it bounds when the client handed the request to net/http, not when any byte left the host.
+net/http's HTTP/1 transport fires that callback after the request is written into its buffered writer and before its final flush, so some bytes may already have reached the socket and others not.
+It records the client's progress in handing the request over, not when the request left the host or reached the gateway.
 The scorer now reports that as **HTTP write-callback lateness (net/http WroteRequest, reported, not a registered validity check)**, per cell and beside the verdict, without judging it:
 
 | Cell | HTTP write-callback lateness, max | Premium over 13 ms | All requests over 50 ms | Registered scheduler dispatch lateness, max |
