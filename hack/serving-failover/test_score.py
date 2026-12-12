@@ -1,0 +1,287 @@
+"""Tests for score.py: a passing repetition of each arm, and each rule shown to fail on a copy bent one way."""
+
+import copy
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import score  # noqa: E402
+
+T0 = 1000.0
+FAULTED, OTHER = "gpu-a", "gpu-b"
+OLD = {"name": "eng-old", "uid": "u-old"}
+
+
+def load_rows(start, end, interval, fail=lambda t: False):
+    rows = [{"start": True, "t0": start, "interval_s": interval, "timeout_s": 30}]
+    n = int((end - start) / interval)
+    for i in range(n):
+        s = start + i * interval
+        ok = not fail(s)
+        rows.append({"seq": i, "sched": s, "sent": s + 0.01, "end": s + 0.2, "ok": ok,
+                     "status": 200 if ok else 502, "tokens": 1 if ok else 0, "error": None if ok else "http"})
+    rows.append({"end": True, "scheduled": n, "records": n})
+    return rows
+
+
+def pod(t, uid, name, node, ready, typ="MODIFIED", deleting=False):
+    return {"t": t, "type": typ, "uid": uid, "name": name, "ns": "failover", "node": node, "ready": ready, "deleting": deleting,
+            "phase": "Running"}
+
+
+def node(t, name, taint):
+    return {"t": t, "type": "MODIFIED", "name": name, "uid": "n-" + name, "gpu_fault_taint": taint}
+
+
+def eps(t, pods):
+    return {"t": t, "type": "MODIFIED", "name": "eng-x", "ready_pods": pods}
+
+
+def nh(t, nodename, **ann):
+    return {"t": t, "type": "MODIFIED", "name": "nh-" + nodename, "node": nodename, "ann": ann, "conditions": {}}
+
+
+def watch(kind, rows, start=T0 - 60, end=T0 + 1200):
+    return [{"watch": kind, "start": start}] + rows + [{"watch": kind, "end": end}]
+
+
+def evict_rep(arm="E", rep=1):
+    """A passing E repetition: taint at +1.5 s, eviction at +2 s, new engine Ready at +40 s, served from +41 s."""
+    old_ready = pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED")
+    rows = {
+        "pod": [old_ready, pod(T0 + 2.0, OLD["uid"], OLD["name"], FAULTED, False, deleting=True),
+                pod(T0 + 3.0, OLD["uid"], OLD["name"], FAULTED, False, "DELETED", True),
+                pod(T0 + 3.0, "u-new", "eng-new", OTHER, False, "ADDED"),
+                pod(T0 + 40.0, "u-new", "eng-new", OTHER, True)],
+        "node": [node(T0 - 50, FAULTED, False), node(T0 - 50, OTHER, False), node(T0 + 1.5, FAULTED, True),
+                 node(T0 + 300, FAULTED, False)],
+        "endpoint": [eps(T0 - 50, [OLD["name"]]), eps(T0 + 2.1, []), eps(T0 + 40.1, ["eng-new"])],
+        "nodehealth": [nh(T0 + 2.0, FAULTED, **{"serving-displaced-at": "x"})],
+    }
+    fail = (lambda s: T0 + 1.9 < s < T0 + 40.5) if arm == "E" else (lambda s: False)
+    meta = {"arm": arm, "rep": rep, "mode": "dcgm", "faulted": FAULTED, "other": OTHER, "value": "79", "stimulus_seen": "79",
+            "t_inj0": T0, "t_inj1": T0 + 0.2, "t_window_end": T0 + 200, "t_clear0": T0 + 299.0, "t_clear1": T0 + 299.2,
+            "old_pod": dict(OLD), "engine_ns": "failover", "runner_ns": "failover-client", "node_uids_start": {"a": 1}, "node_uids_end": {"a": 1},
+            "return_probe": {"ok": True, "node": FAULTED, "elapsed_s": 20.0}}
+    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5, fail)
+
+
+def surge_rep(rep=1):
+    meta, rows, _ = evict_rep("S", rep)
+    rows["pod"] = [pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED"),
+                   pod(T0 + 3.0, "u-new", "eng-new", OTHER, False, "ADDED"),
+                   pod(T0 + 40.0, "u-new", "eng-new", OTHER, True),
+                   pod(T0 + 40.5, OLD["uid"], OLD["name"], FAULTED, True, deleting=True),
+                   pod(T0 + 71.0, OLD["uid"], OLD["name"], FAULTED, False, "DELETED", True)]
+    rows["endpoint"] = [eps(T0 - 50, [OLD["name"]]), eps(T0 + 40.1, [OLD["name"], "eng-new"]), eps(T0 + 40.6, ["eng-new"])]
+    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5)
+
+
+def control_rep(rep=1):
+    meta, rows, _ = evict_rep("C", rep)
+    rows["pod"] = [pod(T0 - 50, OLD["uid"], OLD["name"], FAULTED, True, "ADDED")]
+    rows["endpoint"] = [eps(T0 - 50, [OLD["name"]])]
+    rows["nodehealth"] = [nh(T0 + 1.5, FAULTED, fingerprint="x")]
+    meta["return_probe"] = None
+    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5)
+
+
+def quiet_rep(arm="B", rep=1):
+    meta, rows, _ = control_rep(rep)
+    meta["arm"] = arm
+    meta["value"] = "1" if arm == "B" else None
+    meta["stimulus_seen"] = meta["value"]
+    meta["reading_token"] = "DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1"
+    rows["node"] = [node(T0 - 50, FAULTED, False), node(T0 - 50, OTHER, False)]
+    rows["nodehealth"] = [nh(T0 + 1.2, FAULTED, reading="GPU-a/DCGM_FI_DEV_XID_ERRORS=0,GPU-a/DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1")]
+    return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5)
+
+
+def write(root, name, fixture):
+    meta, rows, load = fixture
+    d = os.path.join(root, name)
+    os.makedirs(d)
+    with open(os.path.join(d, "rep.json"), "w") as f:
+        json.dump(meta, f)
+    kinds = {"pod": "pod", "node": "node", "endpoint": "endpointslice", "nodehealth": "nodehealth"}
+    for k, rs in rows.items():
+        with open(os.path.join(d, k + "s.jsonl"), "w") as f:
+            for r in watch(kinds[k], rs):
+                f.write(json.dumps(r) + "\n")
+    with open(os.path.join(d, "load.jsonl"), "w") as f:
+        for r in load:
+            f.write(json.dumps(r) + "\n")
+    return d
+
+
+class ScoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def one(self, fixture):
+        d = write(self.tmp, f"r{len(os.listdir(self.tmp))}", fixture)
+        return score.Rep(d).score()
+
+    def test_each_arm_passes_on_its_registered_shape(self):
+        for fx in (evict_rep(), surge_rep(), control_rep(), quiet_rep("B"), quiet_rep("N")):
+            r = self.one(fx)
+            self.assertEqual(r["verdict"], "PASS", r)
+
+    def test_evict_reports_its_outage_and_detect_interval(self):
+        r = self.one(evict_rep())
+        self.assertGreater(r["failed"], 0)
+        self.assertEqual(r["detect_s"], [1.3, 1.5])
+
+    def bent(self, fixture, bend):
+        meta, rows, load = copy.deepcopy(fixture)
+        bend(meta, rows, load)
+        return self.one((meta, rows, load))
+
+    def assertRule(self, r, verdict, prefix):
+        self.assertEqual(r["verdict"], verdict, r)
+        self.assertTrue(r["why"].startswith(prefix), r["why"])
+
+    def test_p1_late_taint_fails(self):
+        def b(m, rows, _):
+            rows["node"][2]["t"] = T0 + 11
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P1")
+
+    def test_p2_old_engine_never_leaves_fails(self):
+        def b(m, rows, _):
+            rows["pod"] = [p for p in rows["pod"] if p["type"] != "DELETED"]
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P2")
+
+    def test_a_pod_in_another_namespace_is_not_the_engine(self):
+        def b(m, rows, _):
+            p = pod(T0 - 40, "u-gw", "gateway-1", FAULTED, True, "ADDED")
+            p["ns"] = "gpu-platform-control-plane-system"
+            rows["pod"].append(p)
+        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+
+    def test_p2_replacement_on_the_faulted_node_fails(self):
+        def b(m, rows, _):
+            rows["pod"].append(pod(T0 + 5, "u-stray", "eng-stray", FAULTED, False, "ADDED"))
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P2")
+
+    def test_p3_wrong_card_fails(self):
+        def b(m, rows, _):
+            m["expect_gpu"] = True
+            m["gpu"] = {"new_pod_uuid": "GPU-a", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "new_pod_success_delta": 5}
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P3")
+
+    def test_p3_no_counter_rise_fails(self):
+        def b(m, rows, _):
+            m["expect_gpu"] = True
+            m["gpu"] = {"new_pod_uuid": "GPU-b", "other_card_uuid": "GPU-b", "faulted_card_uuid": "GPU-a", "new_pod_success_delta": 0}
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P3")
+
+    def test_p4_a_failure_after_recovery_fails(self):
+        def b(m, rows, load):
+            for r in load:
+                if r.get("seq") is not None and T0 + 100 < r["sent"] < T0 + 101:
+                    r["ok"] = False
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
+
+    def test_p4_load_that_stops_before_the_sustain_window_fails(self):
+        def b(m, rows, load):
+            keep = [r for r in load if "seq" not in r or r["sent"] < T0 + 120]
+            n = sum(1 for r in keep if "seq" in r)
+            keep[-1] = {"end": True, "scheduled": n, "records": n}
+            load[:] = keep
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P4")
+
+    def test_p5_no_return_probe_fails(self):
+        def b(m, rows, _):
+            m["return_probe"] = {"ok": False}
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
+
+    def test_p5_taint_that_stays_fails(self):
+        def b(m, rows, _):
+            rows["node"] = rows["node"][:-1]
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P5")
+
+    def test_p6_another_pod_deleted_fails(self):
+        def b(m, rows, _):
+            p = pod(T0 + 50, "u-x", "gateway-1", OTHER, False, "DELETED")
+            p["ns"] = "gpu-platform-control-plane-system"
+            rows["pod"].append(p)
+        self.assertRule(self.bent(evict_rep(), b), "FAIL", "P6")
+
+    def test_p7_a_failure_under_surge_fails(self):
+        def b(m, rows, load):
+            for r in load:
+                if r.get("seq") is not None and T0 + 10 < r["sent"] < T0 + 10.6:
+                    r["ok"] = False
+        self.assertRule(self.bent(surge_rep(), b), "FAIL", "P7")
+
+    def test_q2_control_that_moved_fails(self):
+        def b(m, rows, _):
+            rows["pod"].append(pod(T0 + 5, OLD["uid"], OLD["name"], FAULTED, False, "DELETED", True))
+        self.assertRule(self.bent(control_rep(), b), "FAIL", "Q2")
+
+    def test_q1_control_without_taint_fails(self):
+        def b(m, rows, _):
+            rows["node"] = rows["node"][:2]
+        self.assertRule(self.bent(control_rep(), b), "FAIL", "Q1")
+
+    def test_n1_taint_with_no_fault_fails(self):
+        def b(m, rows, _):
+            rows["node"].append(node(T0 + 5, OTHER, True))
+        self.assertRule(self.bent(quiet_rep("N"), b), "FAIL", "N1")
+
+    def test_v7_benign_never_read_is_invalid(self):
+        def b(m, rows, _):
+            rows["nodehealth"] = []
+        self.assertRule(self.bent(quiet_rep("B"), b), "INVALID", "V7")
+
+    def test_v1_stimulus_not_seen_is_invalid(self):
+        def b(m, rows, _):
+            m["stimulus_seen"] = "0"
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V1")
+
+    def test_v2_failure_before_the_injection_is_invalid(self):
+        def b(m, rows, load):
+            next(r for r in load if r.get("seq") == 30)["ok"] = False
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
+
+    def test_v3_missing_record_is_invalid(self):
+        def b(m, rows, load):
+            load.remove(next(r for r in load if r.get("seq") == 7))
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
+
+    def test_v3_late_sends_are_invalid(self):
+        def b(m, rows, load):
+            next(r for r in load if r.get("seq") == 7)["sent"] += 2
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V3")
+
+    def test_v4_watch_started_late_is_invalid(self):
+        def b(m, rows, _):
+            m["t_window_end"] = T0 + 5000
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V4")
+
+    def test_v5_replaced_node_is_invalid(self):
+        def b(m, rows, _):
+            m["node_uids_end"] = {"a": 2}
+        self.assertRule(self.bent(evict_rep(), b), "INVALID", "V5")
+
+    def test_arm_verdicts(self):
+        p, f, i = {"verdict": "PASS"}, {"verdict": "FAIL"}, {"verdict": "INVALID"}
+        self.assertEqual(score.arm_verdict([p, p, p]), "PASS")
+        self.assertEqual(score.arm_verdict([p, p, i]), "UNJUDGED")
+        self.assertEqual(score.arm_verdict([p, f, i]), "FAIL")
+
+    def test_score_dir_refuses_nothing_and_labels_a_rehearsal(self):
+        self.assertEqual(score.score_dir(self.tmp)["verdict"], "REFUSED")
+        for i in range(3):
+            meta, rows, load = evict_rep(rep=i)
+            meta["mode"] = "fake"
+            write(self.tmp, f"E-{i}", (meta, rows, load))
+        out = score.score_dir(self.tmp)
+        self.assertEqual((out["verdict"], out["label"], out["arms"]), ("PASS", "REHEARSAL", {"E": "PASS"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

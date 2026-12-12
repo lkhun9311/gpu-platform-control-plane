@@ -1,0 +1,601 @@
+#!/usr/bin/env bash
+# Runs the serving failover study's repetitions on a cluster that is already up, and scores them.
+#
+# The registration is hack/serving-failover/README.md; score.py decides every verdict from what this writes.
+#
+#   TARGET=eks CONTEXT=<ctx> CONFIRM_CONTEXT=<ctx> OPERATOR_IMAGE=<registry>/gpu-platform-e2e/controller:<tag> \
+#     DEADLINE=<epoch> hack/serving-failover/run.sh <out-dir>
+#   TARGET=kind CONTEXT=kind-failover ... (only from rehearse-kind.sh, which builds the cluster first)
+#
+# On EKS it needs, and checks before touching anything: exactly two Ready nodes labelled
+# platform.lkhun9311.github.io/gpu=true, each advertising one nvidia.com/gpu through the real device plugin, of one
+# instance type; the gateway in gpu-platform-control-plane-system; the serve-a tenant with its GPUQuotaPolicy.
+# It then, as recorded deviations from main that the cleanup puts back:
+#   - turns off automated sync on gpu-platform-root and gpu-platform-operator, which would undo the next two changes;
+#   - runs the operator from OPERATOR_IMAGE, this branch's build, because main's operator has no serving eviction;
+#   - adds the DCGM fault path flags to the operator, with --gpu-fault-evict-serving in every arm but C;
+#   - applies config/dcgm-exporter-fault, the exporter with its own host engine so dcgmi can inject into its cache;
+#   - deletes serve-a's GitOps engine, raises serve-a's GPU quota to 2 for the surge arm, and adds a gateway key.
+# The engine is a real vLLM (releases-surge/v1's image, weights and revision) rendered by the operator.
+#
+# Environment:
+#   TARGET            eks or kind (required)
+#   CONTEXT           kube context (required, never the default); on eks repeated in CONFIRM_CONTEXT
+#   DEADLINE          epoch seconds by which this run must have finished its cleanup (required)
+#   OPERATOR_IMAGE    eks: the operator image built from this commit (required on eks)
+#   ARMS              the repetitions in order (default the registered "N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3")
+#   CTRL_WINDOW       seconds the control arm watches the engine stay (default 300; the kind rehearsal passes less)
+#   KEEP              1 leaves this run's objects in place
+#
+# Exit 0 is a passing score, 1 a stop or a failing score.
+# Expected on EKS: about 15 minutes of preparation (two vLLM cold starts), then about 75 minutes of repetitions.
+set -uo pipefail
+OUT=$(realpath -m -- "${1:?usage: run.sh <out-dir>}") || exit 2
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+cd "$REPO" || exit 2
+
+TARGET=${TARGET:?TARGET must be eks or kind}
+CONTEXT=${CONTEXT:?CONTEXT must name the cluster}
+DEADLINE=${DEADLINE:?DEADLINE must be epoch seconds}
+ARMS=${ARMS:-N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3}
+CTRL_WINDOW=${CTRL_WINDOW:-300}
+TEARDOWN_RESERVE=${TEARDOWN_RESERVE:-600}
+SYS=gpu-platform-control-plane-system
+RUNNER_NS=failover-client
+GPU_LABEL=platform.lkhun9311.github.io/gpu
+# The release study's pinned client image; the kind rehearsal passes its side-loaded copy of the same image.
+CLIENT_IMAGE=${CLIENT_IMAGE:-python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016}
+# The registered timings; score.py holds the same numbers as its bounds.
+STEADY_S=35
+SUSTAIN_S=120
+MOVE_BOUND_S=900
+QUIET_S=130
+LOAD_INTERVAL_S=0.5
+LOAD_TIMEOUT_S=30
+# A sample injected 900 s ahead stays DCGM's newest against its own polling for longer than any repetition, and a later
+# injection at the same offset is newer still, so the clear supersedes the fault (docs/superpowers/specs/2026-10-27-gpu-fault-reaction-design.md).
+OFFSET_S=900
+FIELD_XID=230
+FIELD_SBE=310
+
+case "$TARGET" in
+  eks)
+    [[ "${CONFIRM_CONTEXT:-}" == "$CONTEXT" ]] || { echo "CONFIRM_CONTEXT must repeat CONTEXT" >&2; exit 2; }
+    [[ "$CONTEXT" != kind-* ]] || { echo "TARGET=eks with a kind context" >&2; exit 2; }
+    OPERATOR_IMAGE=${OPERATOR_IMAGE:?TARGET=eks needs OPERATOR_IMAGE, the operator built from this commit}
+    MODE=dcgm NS=serve-a TENANT=serve-a ENGINE=failover MODEL=qwen25-failover PORT=8000
+    EXPORTER_SELECTOR=app.kubernetes.io/component=dcgm-exporter
+    PROBE_IMAGE=nvcr.io/nvidia/k8s/cuda-sample:vectoradd-cuda12.5.0@sha256:7c7540bdf1f942d4fb6db97069fd6c289471b54ac29e3c7fcdf914cf77af7d41
+    PROBE_PASS="Test PASSED"
+    ROLL_WAIT_S=1500
+    ;;
+  kind)
+    [[ "$CONTEXT" == kind-* ]] || { echo "TARGET=kind needs a kind context" >&2; exit 2; }
+    MODE=fake NS=failover TENANT=failover ENGINE=eng MODEL=stub PORT=8090
+    EXPORTER_SELECTOR=app.kubernetes.io/component=gpu-simulator
+    PROBE_IMAGE=$CLIENT_IMAGE
+    PROBE_PASS="probe ok"
+    ROLL_WAIT_S=300
+    ;;
+  *) echo "TARGET must be eks or kind" >&2; exit 2 ;;
+esac
+
+mkdir -p "$OUT" || exit 2
+LOG=$OUT/run.log
+k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+# kl is for the calls that last longer than one request: watches, the load's exec and rollout waits.
+kl() { kubectl --context "$CONTEXT" "$@"; }
+log() { printf '%s  %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$LOG" >&2; }
+now() { date +%s.%N; }
+stop() {
+  log "STOP: $*"
+  echo "$*" >"$OUT/STOPPED"
+  exit 1
+}
+wait_until() {
+  local limit=$1 end
+  shift
+  end=$(($(date +%s) + limit))
+  while (($(date +%s) < end)); do
+    "$@" >/dev/null 2>>"$LOG" && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Restoring what this run changed.
+
+SAVED=$OUT/saved
+mkdir -p "$SAVED"
+cleanup() {
+  local rc=$?
+  stop_watches
+  if [[ "${KEEP:-0}" == 1 ]]; then
+    log "KEEP=1: leaving this run's objects"
+    return
+  fi
+  log "cleanup"
+  # No node may be left quarantined by this run: zero into both cards, then the operator clears them.
+  for n in $(gpu_nodes 2>/dev/null); do inject "$n" "$FIELD_XID" 0 >>"$LOG" 2>&1 || true; inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || true; done
+  k -n "$NS" delete inferencedeployment "$ENGINE" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
+  k delete namespace "$RUNNER_NS" --ignore-not-found --wait=false >>"$LOG" 2>&1 || true
+  if [[ -s "$SAVED/key" ]]; then
+    k -n "$SYS" patch secret gateway-api-keys --type json -p "[{\"op\":\"remove\",\"path\":\"/data/$(cat "$SAVED/key")\"}]" >>"$LOG" 2>&1 || true
+  fi
+  if [[ "$TARGET" == eks ]]; then
+    if [[ -s "$SAVED/operator-deploy.json" ]]; then
+      python3 -I - "$SAVED/operator-deploy.json" >"$SAVED/operator-restore.json" <<'PY' && k -n "$SYS" patch "$(cat "$SAVED/operator-name")" --type json -p "$(cat "$SAVED/operator-restore.json")" >>"$LOG" 2>&1 || log "cleanup: could not restore the operator"
+import json, sys
+c = json.load(open(sys.argv[1]))["spec"]["template"]["spec"]["containers"][0]
+print(json.dumps([{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": c["image"]},
+                  {"op": "replace", "path": "/spec/template/spec/containers/0/args", "value": c.get("args", [])}]))
+PY
+    fi
+    if [[ -s "$SAVED/quota" ]]; then
+      k patch gpuquotapolicy serve-a-quota --type merge -p "{\"spec\":{\"limits\":{\"gpuCount\":$(cat "$SAVED/quota")}}}" >>"$LOG" 2>&1 || true
+    fi
+    if [[ -e "$SAVED/exporter-created" ]]; then
+      kubectl kustomize config/dcgm-exporter-fault | k delete --ignore-not-found -f - >>"$LOG" 2>&1 || true
+    elif [[ -e "$SAVED/exporter-replaced" ]]; then
+      kubectl kustomize config/dcgm-exporter | k apply -f - >>"$LOG" 2>&1 || true
+    fi
+    for app in gpu-platform-operator gpu-platform-root; do
+      [[ -e "$SAVED/argo-$app" ]] || continue
+      k -n argocd patch application "$app" --type merge -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}' >>"$LOG" 2>&1 ||
+        log "cleanup: could not turn $app's automated sync back on"
+    done
+  fi
+  log "cleanup done (exit $rc)"
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Reading the cluster.
+
+gpu_nodes() {
+  case "$TARGET" in
+    eks) k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' ;;
+    kind) k get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' ;;
+  esac
+}
+node_uids() { k get nodes -o json | python3 -I -c 'import json,sys; print(json.dumps({n["metadata"]["name"]: n["metadata"]["uid"] for n in json.load(sys.stdin)["items"]}, sort_keys=True))'; }
+other_node() { gpu_nodes | grep -vx "$1"; }
+exporter_pod() { k -n "$SYS" get pods -l "$EXPORTER_SELECTOR" --field-selector "spec.nodeName=$1,status.phase=Running" -o jsonpath='{.items[0].metadata.name}'; }
+tainted() { k get node "$1" -o jsonpath='{.spec.taints[*].key}' | tr ' ' '\n' | grep -qx platform.lkhun9311.github.io/gpu-fault; }
+untainted() { ! tainted "$1"; }
+
+# engine_pod prints "name uid node" of the one Ready, not terminating engine Pod, or fails.
+engine_pod() {
+  k -n "$NS" get pods -l "app.kubernetes.io/instance=$ENGINE" -o json | python3 -I -c '
+import json, sys
+ps = [p for p in json.load(sys.stdin)["items"]]
+live = [p for p in ps if not p["metadata"].get("deletionTimestamp")]
+ready = [p for p in live if any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"].get("conditions", []))]
+if len(ps) != 1 or len(ready) != 1:
+    sys.exit(1)
+p = ready[0]
+print(p["metadata"]["name"], p["metadata"]["uid"], p["spec"]["nodeName"])'
+}
+
+# converged: the engine Deployment has finished its last rollout and runs one Ready Pod and nothing else.
+converged() {
+  k -n "$NS" get deploy "$ENGINE" -o json | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin); s = d.get("status", {})
+ok = (s.get("observedGeneration", 0) >= d["metadata"]["generation"] and s.get("replicas") == 1
+      and s.get("updatedReplicas") == 1 and s.get("readyReplicas") == 1 and s.get("availableReplicas") == 1)
+sys.exit(0 if ok else 1)' && engine_pod >/dev/null
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The stimulus: a value written into DCGM's cache on one node's card.
+
+inject() {
+  local node=$1 field=$2 value=$3 pod
+  pod=$(exporter_pod "$node") && [[ -n "$pod" ]] || { echo "no exporter Pod on $node"; return 1; }
+  case "$MODE" in
+    fake) k create --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/inject?gpu=0&field=$field&value=$value&offset=$OFFSET_S" -f "$OUT/empty.json" ;;
+    dcgm) k -n "$SYS" exec "$pod" -c hostengine -- dcgmi test --inject --gpuid 0 -f "$field" -v "$value" --offset "$OFFSET_S" ;;
+  esac
+}
+readback() {
+  local node=$1 field=$2 pod out
+  pod=$(exporter_pod "$node") && [[ -n "$pod" ]] || return 1
+  case "$MODE" in
+    fake) k get --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/introspect?gpu=0&field=$field" | tr -d '[:space:]' ;;
+    dcgm)
+      # dmon prints "GPU 0 <value>"; introspection would print the cache's metadata, not the value.
+      out=$(k -n "$SYS" exec "$pod" -c hostengine -- dcgmi dmon -e "$field" -i 0 -c 1) || return 1
+      awk '$1 == "GPU" && $2 == "0" {v = $3} END {if (v == "") exit 1; print v}' <<<"$out" ;;
+  esac
+}
+# card_uuid NODE: the UUID the node's exporter labels its card with.
+card_uuid() {
+  local pod
+  pod=$(exporter_pod "$1") && [[ -n "$pod" ]] || return 1
+  k get --raw "/api/v1/namespaces/$SYS/pods/$pod:9400/proxy/metrics" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p' | sort -u | head -1
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Watches, stamped on this host by watch.py.
+
+WATCH_PIDS=()
+# Each watch's kubectl is the background job, writing into watch.py through a process substitution, so stopping the
+# kubectl ends watch.py's input and watch.py writes its end line, which is how the scorer knows the watch ran to the end.
+start_watches() {
+  local dir=$1 f
+  WATCH_PIDS=()
+  kl get pods -A -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" pod >"$dir/pods.jsonl") &
+  WATCH_PIDS+=($!)
+  kl get nodes -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" node >"$dir/nodes.jsonl") &
+  WATCH_PIDS+=($!)
+  kl -n "$NS" get endpointslices -l "kubernetes.io/service-name=$ENGINE" -w --output-watch-events -o json 2>>"$LOG" \
+    > >(python3 -I "$HERE/watch.py" endpointslice >"$dir/endpoints.jsonl") &
+  WATCH_PIDS+=($!)
+  kl get nodehealths -w --output-watch-events -o json 2>>"$LOG" > >(python3 -I "$HERE/watch.py" nodehealth >"$dir/nodehealths.jsonl") &
+  WATCH_PIDS+=($!)
+  # Each watch must have delivered its first objects before the repetition starts, or its silence would read as calm.
+  for f in pods nodes endpoints nodehealths; do
+    wait_until 30 test "$(wc -l <"$dir/$f.jsonl" 2>/dev/null || echo 0)" -ge 2 || { echo "the $f watch delivered nothing in 30 s"; return 1; }
+  done
+}
+stop_watches() {
+  local p
+  for p in "${WATCH_PIDS[@]}"; do kill -TERM "$p" 2>/dev/null; done
+  for p in "${WATCH_PIDS[@]}"; do wait "$p" 2>/dev/null; done
+  # watch.py writes its end line once its input closes, a moment after its kubectl is gone.
+  ((${#WATCH_PIDS[@]} == 0)) || sleep 2
+  WATCH_PIDS=()
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The arm's configuration: operator flags and the engine's rollout.
+
+operator_dep() { k -n "$SYS" get deploy -l control-plane=controller-manager -o name; }
+set_operator() {
+  local evict=$1 dep args patch
+  dep=$(operator_dep) && [[ $(wc -w <<<"$dep") == 1 ]] || { echo "not exactly one operator Deployment: $dep"; return 1; }
+  args=$(k -n "$SYS" get "$dep" -o jsonpath='{.spec.template.spec.containers[0].args}') || return 1
+  patch=$(python3 -I - "$args" "$evict" "$EXPORTER_SELECTOR" "${OPERATOR_IMAGE:-}" <<'PY'
+import json, sys
+args, evict, sel, image = json.loads(sys.argv[1] or "[]"), sys.argv[2] == "yes", sys.argv[3], sys.argv[4]
+keep = [a for a in args if not a.startswith("--gpu-fault-")]
+want = keep + ["--gpu-fault-source=dcgm", "--gpu-fault-exporter-selector=" + sel] + (["--gpu-fault-evict-serving"] if evict else [])
+ops = [] if want == args else [{"op": "replace", "path": "/spec/template/spec/containers/0/args", "value": want}]
+if image:
+    ops.append({"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": image})
+print(json.dumps(ops))
+PY
+  ) || return 1
+  if [[ "$patch" != "[]" ]]; then
+    k -n "$SYS" patch "$dep" --type json -p "$patch" >>"$LOG" 2>&1 || return 1
+  fi
+  kl --request-timeout=0 -n "$SYS" rollout status "$dep" --timeout=300s >>"$LOG" 2>&1 || { echo "operator rollout"; return 1; }
+  # Read back from the running Pods, not assumed from the patch.
+  local running
+  running=$(k -n "$SYS" get pods -l control-plane=controller-manager -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"|"}{.spec.containers[0].args}{"\n"}{end}' | grep -v '^[^|]')
+  grep -q -- '--gpu-fault-source=dcgm' <<<"$running" || { echo "the running operator has no fault source: $running"; return 1; }
+  if [[ "$evict" == yes ]]; then
+    grep -q -- '--gpu-fault-evict-serving' <<<"$running" || { echo "the running operator has no serving eviction"; return 1; }
+  else
+    ! grep -q -- '--gpu-fault-evict-serving' <<<"$running" || { echo "the control's operator still evicts serving"; return 1; }
+  fi
+}
+
+set_rollout() {
+  local want=$1
+  case "$TARGET" in
+    eks) k -n "$NS" patch inferencedeployment "$ENGINE" --type merge -p "{\"spec\":{\"engine\":{\"rollout\":\"$want\"}}}" >>"$LOG" 2>&1 || return 1 ;;
+    kind)
+      # The stub is served through the generic rendering, which leaves the strategy to whoever sets it.
+      if [[ "$want" == Surge ]]; then
+        k -n "$NS" patch deploy "$ENGINE" --type merge -p '{"spec":{"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}' >>"$LOG" 2>&1 || return 1
+      else
+        k -n "$NS" patch deploy "$ENGINE" --type json -p '[{"op":"replace","path":"/spec/strategy","value":{"type":"Recreate"}}]' >>"$LOG" 2>&1 || return 1
+      fi ;;
+  esac
+  wait_until "$ROLL_WAIT_S" converged || { echo "the engine did not settle on $want within $ROLL_WAIT_S s"; return 1; }
+  local got
+  got=$(k -n "$NS" get deploy "$ENGINE" -o jsonpath='{.spec.strategy.type}')
+  case "$want" in
+    Surge) [[ "$got" == RollingUpdate ]] ;;
+    *) [[ "$got" == Recreate ]] ;;
+  esac || { echo "the Deployment's strategy is $got, not the $want the arm needs"; return 1; }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Preparation, once.
+
+prepare() {
+  local n types
+  echo '{}' >"$OUT/empty.json"
+  mapfile -t NODES < <(gpu_nodes)
+  [[ ${#NODES[@]} == 2 ]] || stop "expected exactly two GPU nodes, found ${#NODES[@]}: ${NODES[*]}"
+  for n in "${NODES[@]}"; do
+    [[ "$(k get node "$n" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')" == 1 ]] || stop "$n does not advertise one nvidia.com/gpu"
+    untainted "$n" || stop "$n already carries the gpu-fault taint"
+  done
+  if [[ "$TARGET" == eks ]]; then
+    types=$(k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.labels.node\.kubernetes\.io/instance-type}{"\n"}{end}' | sort -u)
+    [[ $(wc -l <<<"$types") == 1 ]] || stop "the two GPU nodes are not one instance type: $types"
+    echo "$types" >"$OUT/instance-type.txt"
+    k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.eks\.amazonaws\.com/capacityType}{"\n"}{end}' >"$OUT/capacity.txt"
+    prepare_eks
+  fi
+  node_uids >"$OUT/node-uids-start.json" || stop "read node UIDs"
+
+  # The client, in a namespace of its own that the scorer leaves out of P6.
+  k create namespace "$RUNNER_NS" >>"$LOG" 2>&1 || stop "namespace $RUNNER_NS exists or cannot be made"
+  k -n "$RUNNER_NS" create configmap failover-client --from-file=load.py="$HERE/load.py" >>"$LOG" 2>&1 || stop "client ConfigMap"
+  k apply -f - >>"$LOG" 2>&1 <<EOF || stop "client Pod"
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: $RUNNER_NS}
+spec:
+  containers:
+    - name: client
+      image: $CLIENT_IMAGE
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "infinity"]
+      volumeMounts: [{name: scripts, mountPath: /scripts}]
+  volumes: [{name: scripts, configMap: {name: failover-client}}]
+EOF
+  kl --request-timeout=0 -n "$RUNNER_NS" wait --for=condition=Ready pod/client --timeout=300s >>"$LOG" 2>&1 || stop "client Pod not Ready"
+  [[ "$(k -n "$RUNNER_NS" exec client -- sha256sum /scripts/load.py | cut -d' ' -f1)" == "$(sha256sum "$HERE/load.py" | cut -d' ' -f1)" ]] ||
+    stop "/scripts/load.py in the client is not the committed file"
+
+  local key svc
+  key="failover-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  k -n "$SYS" patch secret gateway-api-keys --type merge -p "{\"stringData\":{\"$key\":\"$TENANT\"}}" >>"$LOG" 2>&1 || stop "gateway key"
+  echo "$key" >"$SAVED/key"
+  svc=$(k -n "$SYS" get svc -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}') && [[ -n "$svc" ]] || stop "no gateway Service"
+  URL="http://$svc.$SYS.svc:8080/v1/chat/completions"
+
+  set_operator yes || stop "operator: $(set_operator yes 2>&1 | tail -1)"
+  apply_engine || stop "the engine did not come up"
+  # Both nodes must read clear before any repetition, or the first one would start quarantined.
+  for n in "${NODES[@]}"; do
+    inject "$n" "$FIELD_XID" 0 >>"$LOG" 2>&1 || stop "baseline injection on $n"
+    inject "$n" "$FIELD_SBE" 0 >>"$LOG" 2>&1 || stop "baseline injection on $n"
+  done
+  for n in "${NODES[@]}"; do wait_until 60 untainted "$n" || stop "$n did not read clear"; done
+  {
+    echo "commit=$(git rev-parse HEAD)"
+    echo "dirty=$(git status --porcelain -- cmd internal api hack/serving-failover | wc -l)"
+    echo "target=$TARGET mode=$MODE"
+    echo "operator_image=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+    echo "engine_image=$(k -n "$NS" get deploy "$ENGINE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+  } >"$OUT/provenance.txt"
+}
+
+prepare_eks() {
+  local app phase dep gitops
+  for app in gpu-platform-root gpu-platform-operator; do
+    phase=$(k -n argocd get application "$app" -o jsonpath='{.status.operationState.phase}') || stop "read $app"
+    [[ "$phase" != Running ]] || stop "$app is syncing; its automated sync is not removed under it"
+    k -n argocd patch application "$app" --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]' >>"$LOG" 2>&1 ||
+      stop "turn off $app's automated sync"
+    touch "$SAVED/argo-$app"
+  done
+  dep=$(operator_dep) || stop "operator Deployment"
+  echo "$dep" >"$SAVED/operator-name"
+  k -n "$SYS" get "$dep" -o json >"$SAVED/operator-deploy.json" || stop "save the operator Deployment"
+  if k -n "$SYS" get ds dcgm-exporter >/dev/null 2>&1; then touch "$SAVED/exporter-replaced"; else touch "$SAVED/exporter-created"; fi
+  kubectl kustomize config/dcgm-exporter-fault | k apply -f - >>"$LOG" 2>&1 || stop "apply the fault exporter"
+  kl --request-timeout=0 -n "$SYS" rollout status ds/dcgm-exporter --timeout=600s >>"$LOG" 2>&1 || stop "fault exporter rollout"
+  for n in "${NODES[@]}"; do
+    wait_until 120 readback "$n" "$FIELD_XID" || stop "dcgmi cannot read field $FIELD_XID on $n"
+  done
+  # The GitOps engine holds serve-a's card; the serving Application has no automated sync, so the deletion stays.
+  gitops=$(k -n "$NS" get inferencedeployment -o name) || stop "list serve-a engines"
+  if [[ -n "$gitops" ]]; then
+    log "removing $gitops from $NS"
+    kl --request-timeout=0 -n "$NS" delete $gitops --wait=true --timeout=300s >>"$LOG" 2>&1 || stop "delete $gitops"
+  fi
+  k get gpuquotapolicy serve-a-quota -o jsonpath='{.spec.limits.gpuCount}' >"$SAVED/quota" || stop "read serve-a quota"
+  # Two, for every arm, so the surge's second engine is admitted; an arm with one replica never uses the second.
+  k patch gpuquotapolicy serve-a-quota --type merge -p '{"spec":{"limits":{"gpuCount":2}}}' >>"$LOG" 2>&1 || stop "raise serve-a quota"
+  wait_until 300 sh -c "kubectl --context '$CONTEXT' -n $NS get resourcequota -o json | grep -q '\"requests.nvidia.com/gpu\": \"2\"'" ||
+    stop "serve-a's ResourceQuota did not reach 2 GPUs"
+  # The cluster must accept the engine before anything waits on it.
+  engine_spec Recreate | k create --dry-run=server -f - >>"$LOG" 2>&1 || stop "the cluster refuses the engine spec, so its CRD is not this study's"
+}
+
+engine_spec() {
+  case "$TARGET" in
+    eks) sed -e "s/^  name: release$/  name: $ENGINE/" -e "s/name: qwen25-release/name: $MODEL/" -e "s/rollout: Surge/rollout: $1/" \
+      "$REPO/hack/eks-serve/release-study/releases-surge/v1.yaml" ;;
+    kind) cat <<EOF ;;
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: $ENGINE, namespace: $NS}
+spec:
+  model: {name: $MODEL, storageUri: "stub://failover?ready-after-ms=15000&tokens=4"}
+  image: $STUB_IMAGE
+  gpuCount: 1
+  replicas: 1
+  port: $PORT
+EOF
+  esac
+}
+
+apply_engine() {
+  engine_spec Recreate | k apply -f - >>"$LOG" 2>&1 || return 1
+  wait_until 60 k -n "$NS" get deploy "$ENGINE" || return 1
+  set_rollout Recreate
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# One repetition.
+
+rep_budget() {
+  case "$1" in
+    C) echo $((STEADY_S + CTRL_WINDOW + 200)) ;;
+    N | B) echo $((STEADY_S + QUIET_S + 120)) ;;
+    *) echo $((STEADY_S + MOVE_BOUND_S + SUSTAIN_S + 300)) ;;
+  esac
+}
+
+run_rep() {
+  local tag=$1 arm=${1:0:1} rep=${1:1} dir eng old_name old_uid faulted other t_inj0 t_inj1 seen field value window_end
+  dir=$OUT/reps/$tag
+  mkdir -p "$dir"
+  case "$arm" in
+    C) set_operator no ;;
+    *) set_operator yes ;;
+  esac || { echo "operator for $arm"; return 1; }
+  case "$arm" in
+    S) set_rollout Surge ;;
+    *) set_rollout Recreate ;;
+  esac || { echo "rollout for $arm"; return 1; }
+  eng=$(engine_pod) || { echo "no single Ready engine"; return 1; }
+  read -r old_name old_uid faulted <<<"$eng"
+  other=$(other_node "$faulted")
+  log "$tag: engine $old_name on $faulted, other $other"
+  node_uids >"$dir/node-uids-start.json"
+  start_watches "$dir" || return 1
+  local stopfile=/tmp/stop-$tag
+  kl -n "$RUNNER_NS" exec client -- python3 /scripts/load.py --url "$URL" --key "$(cat "$SAVED/key")" --model "$MODEL" \
+    --interval-s "$LOAD_INTERVAL_S" --duration-s 3600 --timeout-s "$LOAD_TIMEOUT_S" --stop-file "$stopfile" \
+    >"$dir/load.jsonl" 2>"$dir/load.err" &
+  local load_pid=$!
+  sleep "$STEADY_S"
+
+  case "$arm" in
+    N) field="" value="" ;;
+    B) field=$FIELD_SBE value=1 ;;
+    *) field=$FIELD_XID value=79 ;;
+  esac
+  t_inj0=$(now)
+  [[ -z "$field" ]] || inject "$faulted" "$field" "$value" >>"$LOG" 2>&1 || log "$tag: injection call failed"
+  t_inj1=$(now)
+  seen=""
+  [[ -z "$field" ]] || seen=$(readback "$faulted" "$field" 2>>"$LOG")
+
+  local gpu_json='{}'
+  case "$arm" in
+    E | S)
+      local deadline=$(( ${t_inj0%.*} + MOVE_BOUND_S )) new=""
+      while (($(date +%s) < deadline)); do
+        new=$(engine_pod 2>/dev/null) && [[ "$(awk '{print $3}' <<<"$new")" == "$other" ]] && break
+        new=""
+        sleep 2
+      done
+      [[ -n "$new" ]] && log "$tag: engine moved: $new" || log "$tag: no engine Ready on $other within $MOVE_BOUND_S s"
+      [[ -n "$new" && "$TARGET" == eks ]] && gpu_json=$(gpu_evidence "$(awk '{print $1}' <<<"$new")" "$faulted" "$other" before)
+      sleep $((SUSTAIN_S + 15))
+      [[ -n "$new" && "$TARGET" == eks ]] && gpu_json=$(gpu_evidence "$(awk '{print $1}' <<<"$new")" "$faulted" "$other" after "$gpu_json")
+      ;;
+    C) sleep "$CTRL_WINDOW" ;;
+    *) sleep "$QUIET_S" ;;
+  esac
+  window_end=$(now)
+  kl -n "$RUNNER_NS" exec client -- touch "$stopfile" >>"$LOG" 2>&1
+  wait "$load_pid"
+
+  local t_clear0="" t_clear1="" probe='null'
+  if [[ -n "$field" ]]; then
+    t_clear0=$(now)
+    inject "$faulted" "$field" 0 >>"$LOG" 2>&1 || log "$tag: clear call failed"
+    t_clear1=$(now)
+    wait_until 60 untainted "$faulted" || log "$tag: $faulted still tainted 60 s after the clear"
+    [[ "$arm" == E || "$arm" == S ]] && probe=$(return_probe "$faulted" "$tag")
+  fi
+  sleep 3
+  stop_watches
+  node_uids >"$dir/node-uids-end.json"
+  ARM=$arm REP=$rep FAULTED=$faulted OTHER=$other VALUE=$value SEEN=$seen T_INJ0=$t_inj0 T_INJ1=$t_inj1 T_END=$window_end \
+    T_CLEAR0=$t_clear0 T_CLEAR1=$t_clear1 OLD_NAME=$old_name OLD_UID=$old_uid DIR=$dir GPU_JSON=$gpu_json PROBE=$probe \
+    MODE=$MODE TARGET=$TARGET NS=$NS RUNNER_NS=$RUNNER_NS python3 -I - <<'PY'
+import json, os
+e = os.environ
+num = lambda k: float(e[k]) if e.get(k) else None
+txt = lambda k: e[k] if e.get(k) else None
+d = e["DIR"]
+meta = {"arm": e["ARM"], "rep": int(e["REP"]), "mode": e["MODE"], "target": e["TARGET"],
+        "faulted": e["FAULTED"], "other": e["OTHER"], "value": txt("VALUE"), "stimulus_seen": txt("SEEN"),
+        "t_inj0": num("T_INJ0"), "t_inj1": num("T_INJ1"), "t_window_end": num("T_END"),
+        "t_clear0": num("T_CLEAR0"), "t_clear1": num("T_CLEAR1"),
+        "old_pod": {"name": e["OLD_NAME"], "uid": e["OLD_UID"]}, "engine_ns": e["NS"], "runner_ns": e["RUNNER_NS"],
+        "node_uids_start": json.load(open(os.path.join(d, "node-uids-start.json"))),
+        "node_uids_end": json.load(open(os.path.join(d, "node-uids-end.json"))),
+        "reading_token": "DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1", "expect_gpu": e["TARGET"] == "eks",
+        "gpu": json.loads(e["GPU_JSON"] or "{}"), "return_probe": json.loads(e["PROBE"] or "null")}
+with open(os.path.join(d, "rep.json"), "w") as f:
+    json.dump(meta, f, indent=1, sort_keys=True)
+PY
+}
+
+# gpu_evidence POD FAULTED OTHER before|after [previous-json]: the new engine's card and its own success counter.
+gpu_evidence() {
+  local pod=$1 faulted=$2 other=$3 when=$4 prev=${5:-'{}'} uuid count
+  uuid=$(k -n "$NS" exec "$pod" -- nvidia-smi --query-gpu=uuid --format=csv,noheader 2>>"$LOG" | tr -d '[:space:]')
+  # Without nvidia-smi in the image, CUDA's own answer from inside the engine's container, in the same GPU-<uuid> form.
+  [[ -n "$uuid" ]] || uuid=$(k -n "$NS" exec "$pod" -- python3 -c 'import torch; print("GPU-" + str(torch.cuda.get_device_properties(0).uuid))' 2>>"$LOG" | tr -d '[:space:]')
+  count=$(k get --raw "/api/v1/namespaces/$NS/pods/$pod:$PORT/proxy/metrics" 2>>"$LOG" |
+    awk '/^vllm:request_success_total/ {s += $NF} END {print s + 0}')
+  python3 -I - "$prev" "$when" "$uuid" "$count" "$(card_uuid "$faulted")" "$(card_uuid "$other")" <<'PY'
+import json, sys
+g = json.loads(sys.argv[1])
+when, uuid, count, faulted, other = sys.argv[2:7]
+g["new_pod_uuid"], g["faulted_card_uuid"], g["other_card_uuid"] = uuid, faulted, other
+g["success_" + when] = float(count)
+if "success_before" in g and "success_after" in g:
+    g["new_pod_success_delta"] = g["success_after"] - g["success_before"]
+print(json.dumps(g, sort_keys=True))
+PY
+}
+
+# return_probe NODE TAG: a one-GPU Pod the scheduler must place on the cleared node, through its usual filters.
+return_probe() {
+  local node=$1 name t0 phase got logs
+  name="probe-$(tr '[:upper:]' '[:lower:]' <<<"$2")"
+  local cmd='["python3", "-c", "print(\"probe ok\")"]'
+  [[ "$TARGET" == eks ]] && cmd='null'
+  t0=$(date +%s.%N)
+  k apply -f - >>"$LOG" 2>&1 <<EOF || { echo '{"ok": false, "why": "create"}'; return; }
+apiVersion: v1
+kind: Pod
+metadata: {name: $name, namespace: $RUNNER_NS}
+spec:
+  restartPolicy: Never
+  tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: ["$node"]}]}]
+  containers:
+    - name: probe
+      image: $PROBE_IMAGE
+      imagePullPolicy: IfNotPresent
+      command: $cmd
+      resources: {limits: {nvidia.com/gpu: 1}}
+EOF
+  wait_until 180 sh -c "kubectl --context '$CONTEXT' -n $RUNNER_NS get pod $name -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'"
+  phase=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.status.phase}')
+  got=$(k -n "$RUNNER_NS" get pod "$name" -o jsonpath='{.spec.nodeName}')
+  logs=$(k -n "$RUNNER_NS" logs "$name" 2>>"$LOG")
+  k -n "$RUNNER_NS" delete pod "$name" --wait=false >>"$LOG" 2>&1
+  python3 -I -c 'import json,sys; ok = sys.argv[1] == "Succeeded" and sys.argv[4] in sys.argv[3]
+print(json.dumps({"ok": ok, "node": sys.argv[2], "phase": sys.argv[1], "elapsed_s": round(float(sys.argv[5]) - float(sys.argv[6]), 3)}))' \
+    "$phase" "$got" "$logs" "$PROBE_PASS" "$(date +%s.%N)" "$t0"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+log "serving failover: target $TARGET, arms $ARMS, out $OUT"
+prepare
+for tag in $ARMS; do
+  need=$(rep_budget "${tag:0:1}")
+  if (($(date +%s) + need + TEARDOWN_RESERVE > DEADLINE)); then
+    log "$tag NOT RUN: $need s would pass the deadline"
+    echo "$tag" >>"$OUT/not-run.txt"
+    continue
+  fi
+  why=$(run_rep "$tag") || { log "$tag stopped: $why"; echo "$tag $why" >>"$OUT/rep-stops.txt"; stop_watches; }
+done
+node_uids >"$OUT/node-uids-end.json"
+python3 -I "$HERE/score.py" "$OUT/reps" --json "$OUT/verdict.json" | tee "$OUT/verdict.txt"
+exit "${PIPESTATUS[0]}"
