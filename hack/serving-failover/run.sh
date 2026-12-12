@@ -322,12 +322,11 @@ prepare() {
     [[ $(wc -l <<<"$types") == 1 ]] || stop "the two GPU nodes are not one instance type: $types"
     echo "$types" >"$OUT/instance-type.txt"
     k get nodes -l "$GPU_LABEL=true" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.eks\.amazonaws\.com/capacityType}{"\n"}{end}' >"$OUT/capacity.txt"
-    prepare_eks
   fi
-  node_uids >"$OUT/node-uids-start.json" || stop "read node UIDs"
-
   # The client, in a namespace of its own that the scorer leaves out of P6.
   k create namespace "$RUNNER_NS" >>"$LOG" 2>&1 || stop "namespace $RUNNER_NS exists or cannot be made"
+  [[ "$TARGET" != eks ]] || prepare_eks
+  node_uids >"$OUT/node-uids-start.json" || stop "read node UIDs"
   k -n "$RUNNER_NS" create configmap failover-client --from-file=load.py="$HERE/load.py" >>"$LOG" 2>&1 || stop "client ConfigMap"
   k apply -f - >>"$LOG" 2>&1 <<EOF || stop "client Pod"
 apiVersion: v1
@@ -399,6 +398,29 @@ prepare_eks() {
   k patch gpuquotapolicy serve-a-quota --type merge -p '{"spec":{"limits":{"gpuCount":2}}}' >>"$LOG" 2>&1 || stop "raise serve-a quota"
   wait_until 300 sh -c "kubectl --context '$CONTEXT' -n $NS get resourcequota -o json | grep -q '\"requests.nvidia.com/gpu\": \"2\"'" ||
     stop "serve-a's ResourceQuota did not reach 2 GPUs"
+  # The vLLM image is pulled onto both cards' nodes before any repetition, so no move times a 9 GiB pull on one node and
+  # not the other.
+  # The weights are still downloaded on every start, into the rendered emptyDir, which is the same for every move.
+  local img n
+  img=$(engine_spec Recreate | sed -n 's/^  image: //p')
+  [[ -n "$img" ]] || stop "no image in the engine spec"
+  for n in "${NODES[@]}"; do
+    k apply -f - >>"$LOG" 2>&1 <<EOF || stop "prepull on $n"
+apiVersion: v1
+kind: Pod
+metadata: {name: prepull-$n, namespace: $RUNNER_NS}
+spec:
+  restartPolicy: Never
+  nodeName: $n
+  tolerations: [{operator: Exists}]
+  containers: [{name: pull, image: "$img", command: ["true"]}]
+EOF
+  done
+  for n in "${NODES[@]}"; do
+    wait_until 1200 sh -c "kubectl --context '$CONTEXT' -n $RUNNER_NS get pod prepull-$n -o jsonpath='{.status.phase}' | grep -qx Succeeded" ||
+      stop "the engine image did not land on $n within 1200 s"
+    k -n "$RUNNER_NS" delete pod "prepull-$n" --wait=false >>"$LOG" 2>&1
+  done
   # The cluster must accept the engine before anything waits on it.
   engine_spec Recreate | k create --dry-run=server -f - >>"$LOG" 2>&1 || stop "the cluster refuses the engine spec, so its CRD is not this study's"
 }
