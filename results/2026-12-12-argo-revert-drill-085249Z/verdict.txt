@@ -1,0 +1,21 @@
+ok: X sha256:d411c5c07a26 and Y sha256:857f22bc9ab4 are two different registry digests
+ok: A: f603c16b4bd3 pins sha256:d411c5c07a26, Synced, Healthy, 3 Pods running it, smoke answered, converged in 12.829 s
+ok: B1: e84d15be72bb pins sha256:857f22bc9ab4, Synced, Healthy, 3 Pods running it, smoke answered, converged in 42.901 s
+ok: revert1: 4aa239a84a9a pins sha256:d411c5c07a26, Synced, Healthy, 3 Pods running it, smoke answered, converged in 42.957 s
+ok: B2: d6dbf4111021 pins sha256:857f22bc9ab4, Synced, Healthy, 3 Pods running it, smoke answered, converged in 42.958 s
+ok: revert2: da4a523e1e90 pins sha256:d411c5c07a26, Synced, Healthy, 3 Pods running it, smoke answered, converged in 42.918 s
+ok: B3: a83e2150e6ad pins sha256:857f22bc9ab4, Synced, Healthy, 3 Pods running it, smoke answered, converged in 42.932 s
+ok: revert3: 0010a9d24357 pins sha256:d411c5c07a26, Synced, Healthy, 3 Pods running it, smoke answered, converged in 42.929 s
+ok: each step's parent is the step before it
+ok: the final running digest is X, sha256:d411c5c07a26
+ok: the Application's sync history is A, B1, revert1, B2, revert2, B3, revert3
+ok: zero-downtime: every probe and every request was answered in all 6 rollouts
+availability: A: probes 20, failed 19; first sync, with no gateway before it, so not judged
+availability: B1: probes 86, failed 0; requests 7500, failed 0; load 1797065691.216 to 1797065841.216, step 1797065696.242 to 1797065739.204, covered yes
+availability: revert1: probes 85, failed 0; requests 7500, failed 0; load 1797065845.558 to 1797065995.558, step 1797065850.573 to 1797065893.597, covered yes
+availability: B2: probes 85, failed 0; requests 7500, failed 0; load 1797065999.952 to 1797066149.952, step 1797066004.986 to 1797066048.010, covered yes
+availability: revert2: probes 86, failed 0; requests 7500, failed 0; load 1797066154.380 to 1797066304.380, step 1797066159.402 to 1797066202.389, covered yes
+availability: B3: probes 85, failed 0; requests 7500, failed 0; load 1797066308.784 to 1797066458.784, step 1797066313.820 to 1797066356.821, covered yes
+availability: revert3: probes 85, failed 0; requests 7500, failed 0; load 1797066463.190 to 1797066613.190, step 1797066468.207 to 1797066511.204, covered yes
+zero-downtime: yes
+verdict: PASS
