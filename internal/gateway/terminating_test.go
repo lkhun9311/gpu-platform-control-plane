@@ -18,6 +18,7 @@ package gateway
 
 import (
 	"context"
+	"net/http/httptest"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -29,9 +30,8 @@ import (
 )
 
 // A foreground delete, which is how Argo CD prunes, removes the deployment's Service before the deployment itself.
-// A request routed to it in that window fails its lookup and falls back, which the Argo CD rehearsal's guard saw as four
-// requests answered by a backend other than the one routed to.
-// Mutation that must turn these red: drop the terminating filter in backendsFor.
+// A terminating deployment stays available as a last resort because its replacement may not be serving yet.
+// Mutation that must turn these red: drop terminating deployments or leave one ahead of a non-terminating deployment.
 var _ = Describe("backendsFor with a terminating deployment", func() {
 	ctx := context.Background()
 	now := time.Now()
@@ -43,28 +43,57 @@ var _ = Describe("backendsFor with a terminating deployment", func() {
 		return d
 	}
 
-	It("drops a terminating canary while the stable serves", func() {
+	It("puts a terminating canary after the stable deployment", func() {
 		s := &Server{Client: newRouterClient(newInfD("stable", "vision", "m", 8080, now.Add(-time.Hour)),
 			terminating("canary", now))}
 		refs, err := s.backendsFor(ctx, policyFor("vision"), "m")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(routedNames(refs)).To(Equal([]string{"stable"}))
+		Expect(routedNames(refs)).To(Equal([]string{"stable", "canary"}))
+		Expect(refs[1].Terminating).To(BeTrue())
 	})
 
-	It("drops a terminating head and routes to the next", func() {
+	It("moves a terminating oldest deployment behind its replacement", func() {
 		s := &Server{Client: newRouterClient(terminating("old", now.Add(-time.Hour)),
 			newInfD("new", "vision", "m", 8080, now))}
 		refs, err := s.backendsFor(ctx, policyFor("vision"), "m")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(routedNames(refs)).To(Equal([]string{"new"}))
+		Expect(routedNames(refs)).To(Equal([]string{"new", "old"}))
 	})
 
-	// The last deployment of a model still has draining Pods, so its going is no reason to refuse what they can answer.
+	// The last deployment of a model may still have draining Pods that can answer requests.
 	// Mutation that must turn this red: drop terminating deployments even when nothing else serves the model.
 	It("keeps routing to a terminating deployment when it is the only one", func() {
 		s := &Server{Client: newRouterClient(terminating("only", now))}
 		refs, err := s.backendsFor(ctx, policyFor("vision"), "m")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(routedNames(refs)).To(Equal([]string{"only"}))
+	})
+
+	// A starting or scaled-to-zero replacement cannot make the terminating backend expendable yet.
+	// Mutation that must turn this red: drop a terminating deployment whenever any replacement exists.
+	It("keeps the terminating fallback while its replacement is not ready", func() {
+		replacement := newInfD("replacement", "vision", "m", 8080, now)
+		replacement.Spec.Replicas = 0
+		replacement.Status.ReadyReplicas = 0
+		s := &Server{Client: newRouterClient(terminating("old", now.Add(-time.Hour)), replacement)}
+		refs, err := s.backendsFor(ctx, policyFor("vision"), "m")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(routedNames(refs)).To(Equal([]string{"replacement", "old"}))
+		Expect(refs[1].Terminating).To(BeTrue())
+	})
+
+	// A routing policy may choose the terminating backend, so the request-level order must demote it again.
+	// Mutation that must turn this red: return the policy's terminating choice as the head.
+	It("never makes a terminating backend the request head while a live backend exists", func() {
+		live := routeRef("live", platformv1.RoutingPolicyRoundRobin)
+		terminating := routeRef("terminating", platformv1.RoutingPolicyRoundRobin)
+		terminating.Terminating = true
+		s := &Server{}
+		response := httptest.NewRecorder()
+		ordered, decision := s.route(response, []*BackendRef{terminating, live}, "tenant", "m", 0, nil)
+		defer decision.done()
+		Expect(routedNames(ordered)).To(Equal([]string{"live", "terminating"}))
+		Expect(decision.backend.Name).To(Equal("live"))
+		Expect(response.Header().Get(HeaderRoutingBackend)).To(Equal("ns/live"))
 	})
 })

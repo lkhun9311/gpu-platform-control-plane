@@ -75,6 +75,8 @@ type BackendRef struct {
 	// A guard that reads one engine's state through the Service reads whichever engine answered, not the one the
 	// request will reach, once this exceeds 1.
 	Engines int32
+	// Terminating says the InferenceDeployment is being deleted and should be used only as a last resort.
+	Terminating bool
 }
 
 // servingEngines is how many engines may be serving d right now.
@@ -242,19 +244,23 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 	if len(sorted) == 0 {
 		return nil, ErrNoRoute
 	}
-	// A foreground delete, which is how Argo CD prunes, removes the Service before the deployment, so a request routed
-	// to a terminating deployment fails its lookup and falls back.
-	// It is dropped while another deployment serves the model; alone, its draining Pods are still the only answer.
-	if live := slices.DeleteFunc(slices.Clone(sorted), func(d *platformv1.InferenceDeployment) bool {
-		return !d.DeletionTimestamp.IsZero()
-	}); len(live) > 0 {
-		sorted = live
-	}
 	slices.SortFunc(sorted, func(a, b *platformv1.InferenceDeployment) int {
 		switch {
 		case olderInfD(a, b):
 			return -1
 		case olderInfD(b, a):
+			return 1
+		default:
+			return 0
+		}
+	})
+	// A foreground prune removes the Service before the deployment.
+	// A terminating deployment is therefore a last resort rather than dropped, because its replacement may not be serving yet.
+	slices.SortStableFunc(sorted, func(a, b *platformv1.InferenceDeployment) int {
+		switch {
+		case a.DeletionTimestamp.IsZero() && !b.DeletionTimestamp.IsZero():
+			return -1
+		case !a.DeletionTimestamp.IsZero() && b.DeletionTimestamp.IsZero():
 			return 1
 		default:
 			return 0
@@ -271,7 +277,7 @@ func (s *Server) backendsFor(ctx context.Context, policy *platformv1.GPUQuotaPol
 		mode, maxHold := backendAdmission(d)
 		refs = append(refs, &BackendRef{Namespace: d.Namespace, Name: d.Name, Port: port, URL: u, Model: model, Admission: mode, MaxHold: maxHold,
 			PriorityScheduled: enginePriorityScheduled(d), MayPrioritySchedule: engineMayPrioritySchedule(d), Routing: specRouting(d),
-			Engines: servingEngines(d)})
+			Engines: servingEngines(d), Terminating: !d.DeletionTimestamp.IsZero()})
 	}
 	return refs, nil
 }

@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -1111,6 +1112,7 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 	body func() (io.ReadCloser, error)) ([]*BackendRef, routingDecision) {
 	policy := routingPolicyFor(targets)
 	if policy == "" {
+		slices.SortStableFunc(targets, terminatingLast)
 		return targets, routingDecision{done: func() {}, move: func(*BackendRef) {}, firstContent: func() {}}
 	}
 	ordered, dec := s.routerFor().route(targets, policy, tenant, model, input, func() routingText {
@@ -1124,8 +1126,26 @@ func (s *Server) route(w http.ResponseWriter, targets []*BackendRef, tenant, mod
 		}
 		return routingPromptText(raw)
 	})
+	slices.SortStableFunc(ordered, terminatingLast)
+	// The policy's pick stays counted as its decision; a terminating pick only gives the head to a serving backend.
+	if ordered[0] != dec.backend {
+		dec.move(ordered[0])
+		dec.backend = ordered[0]
+	}
 	dec.setHeaders(w.Header())
 	return ordered, dec
+}
+
+// terminatingLast orders a stable sort with serving backends before terminating fallbacks.
+func terminatingLast(a, b *BackendRef) int {
+	switch {
+	case !a.Terminating && b.Terminating:
+		return -1
+	case a.Terminating && !b.Terminating:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // publishedCode is the status a finished proxy attempt should be counted under.
