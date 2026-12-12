@@ -217,7 +217,7 @@ class DriverTest(Base):
         self.assertFalse(any(key.startswith("r2-") for key in report["paths"]))
 
 
-class ContractTest(unittest.TestCase):
+class ReducedContractTest(unittest.TestCase):
     def test_reduced_contract_changes_only_the_registered_reduction(self):
         full = ladder.load(FULL)
         reduced = ladder.load(REDUCED)
