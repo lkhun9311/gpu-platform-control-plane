@@ -22,9 +22,17 @@ So every figure below is the gateway's own capacity and failure behaviour on tha
   Test D's figures below come from the rerun, and every other figure from the registered run, unchanged.
 - **Code measured:** both runs used the loadgen and gateway as they were before `16851a3f`.
   That commit later split their step wait and lease watch into helpers to meet the lint bounds, with no intended change in behaviour, and left the scorer and the runner untouched.
+  A review after both runs then changed the gateway and the loadgen in ways that do change behaviour, and neither run measured those changes.
+  The gateway now refuses a replica whose lease TTL differs from the one recorded in Redis, keeps a tenant's lease set alive until its latest lease expires, ends a lease whose renewal reply comes after its deadline, checks Redis's persistence and eviction settings at start, and takes its in-flight key prefix from a flag.
+  The loadgen now counts a stream complete only when its `data: [DONE]` line is followed by a blank line and nothing after it, so a stream cut inside that final event or one that sent more after it, both of which the runs' loadgen counted as complete, would now count as an error.
+  The rows cannot tell whether any such stream occurred.
 
-Every figure on this page was read from the scorer's output, `score.txt` and `score.json`, in those two directories.
-Both were rescored at this branch's head, from the archived files plus the registered run's rows, and the output was byte-identical.
+Every figure on this page was read from the scorer's output in those two directories.
+The scorer was fixed after the review as well (the registration's amendment 4), and both runs were rescored with it from a `git archive` export of the archive plus the registered run's rows.
+The new output is committed beside the old as `score-rescored.txt` and `score-rescored.json`; the rerun was rescored with the registered run's ramp named as the source of its drill eligibility.
+No figure on this page changed, and no verdict label on this page changed.
+In the registered run, four test D runs that were already "the fault was not exercised" changed their `pass` field from true to false.
+Scored alone with the fixed scorer, the rerun's test D verdict reads inconclusive, for the eligibility reason given under D below.
 
 ## A. Throughput ramp: max sustained requests per second
 
@@ -127,7 +135,8 @@ Redis was scaled to zero replicas, held for 10 s, and scaled back, empty.
 Source: [gwha-run-3d/score.txt](../../hack/gateway-ha/runs/gwha-run-3d/score.txt).
 
 Every run was exposed, safe and available, so the registered verdict is **pass**.
-Scored alone, the rerun lists D as inconclusive for one reason: it has no ramp, so it cannot check that to-be's median max sustained RPS is at least 200; the registered run's ramp gives 6000.
+Scored alone, the rerun calls D inconclusive for one reason: it has no ramp, so it cannot check that to-be's median max sustained RPS is at least 200; the registered run's ramp gives 6000.
+The original scorer printed that reason beside a `"pass"` verdict; the fixed scorer makes the verdict itself inconclusive when scored alone, and **pass** when the registered run's ramp is named as the eligibility source ([gwha-run-3d/score-rescored.txt](../../hack/gateway-ha/runs/gwha-run-3d/score-rescored.txt)).
 
 ## E. Redis crash while the in-flight cap binds (to-be only)
 

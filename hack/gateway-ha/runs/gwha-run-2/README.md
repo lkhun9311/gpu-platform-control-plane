@@ -42,6 +42,12 @@ python3 -I hack/gateway-ha/score.py <copy>
 
 The scorer writes `score.json` into the directory it scores, which is why it is run on a copy.
 It exits 1 for this run, because test D is inconclusive.
-Rescored at the branch's head, its output was byte-identical to `score.txt` and `score.json` here.
+
+`score.txt` and `score.json` are the scorer's output as it was when the run ended, and they are kept unchanged.
+`score-rescored.txt` and `score-rescored.json` are the output of the scorer after a review fixed five of its rules (the registration's amendment 4), rescored from a `git archive` export of this directory plus the rows above.
+They are not listed in `SHA256SUMS`, because the run did not write them.
+The only difference is that four of test D's runs (`rediskill-tobe-r1`, `rediskill-tobe-r3`, `rediskillcap-tobe-r1` and `rediskillcap-tobe-r3`) now read `"pass": false` where they read `"pass": true`.
+Each of the four was already "the fault was not exercised", and a run the fault never reached is no longer called a pass.
+No verdict label and no figure changed: test D is still inconclusive, and every other test's verdict is the same.
 
 This README was added after the run.

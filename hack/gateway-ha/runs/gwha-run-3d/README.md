@@ -41,6 +41,21 @@ cp -a hack/gateway-ha/runs/gwha-run-3d <copy> && gunzip <copy>/runs/*.jsonl.gz
 python3 -I hack/gateway-ha/score.py <copy>
 ```
 
-Rescored this way at the branch's head, its output was byte-identical to `score.txt` and `score.json` here.
+`score.txt` and `score.json` are the scorer's output as it was when the run ended, and they are kept unchanged.
+In them test D's verdict reads `"pass"` while the list of inconclusive results names test D for having no ramp, and those two contradict each other.
+
+A review fixed the scorer so that an arm under the registered drill eligibility makes each of its drill verdicts inconclusive (the registration's amendment 4).
+Scored alone with that scorer, this run's test D verdict is `"inconclusive"`, its test E gains the same eligibility line, and test B's comparison gives the eligibility as its reason.
+The rerun takes its eligibility from the registered run's ramp instead, which the scorer now accepts as an explicit input:
+
+```
+python3 -I hack/gateway-ha/score.py <copy> --ramp-score <rescored copy of gwha-run-2>/score.json
+```
+
+`score-rescored.txt` and `score-rescored.json` are that output, rescored from a `git archive` export with gwha-run-2's `score-rescored.json` as the input.
+They are not listed in `SHA256SUMS`, because the run did not write them.
+Against `score.txt`, they add the line naming the eligibility source (gwha-run-2, to-be median 6000) and drop the six eligibility lines for B, C, D and F.
+Test D's verdict is `"pass"`, as before, and no figure changed.
+The scorer still exits 1, because every test other than D is missing from this run.
 
 This README was added after the run.

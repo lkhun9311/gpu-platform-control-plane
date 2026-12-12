@@ -4,6 +4,7 @@ Date: 2026-12-12. Study ID: `gateway-ha-2026-12-12`.
 Status: registered before any measurement of this study has run, and amended twice (amendments 1 and 2), each after an unscored kind rehearsal and before any scored run.
 The registered run, three repetitions of every test on kind (`hack/gateway-ha/runs/gwha-run-2`), ran on 2026-12-11 and 2026-12-12 and was scored; test D was inconclusive there because its fault was not exercised.
 Amendment 3, made after that run was scored, changed how test D stops Redis, and test D alone was rerun on kind (`hack/gateway-ha/runs/gwha-run-3d`).
+Amendment 4, made after a review of the scorer, fixed five places where the scorer did not apply this page's rules, and both runs were rescored; no verdict label of a published result and no figure changed.
 The EKS run (`GATEWAY_HA=yes`) has not been made.
 Scorer: `hack/gateway-ha/score.py`, which holds every constant below and is checked against this page by `hack/gateway-ha/test_score.py`.
 Runner: `hack/gateway-ha/rehearse-kind.sh` (kind, `TARGET=kind`, the default) and the same script with `TARGET=existing` (an existing cluster with CPU nodes only, used by `GATEWAY_HA=yes` in `hack/eks-gitops-session.sh`).
@@ -199,6 +200,38 @@ Unlike amendments 1 and 2, this one comes after a scored result and changes how 
   The rule is read from the registered run instead, where to-be's median was 6000.
   The registered run's test D is kept on the record as inconclusive, beside the rerun.
 
+## Post-run amendment 4 (2026-12-12): the scorer applies five rules it had not, and both runs are rescored
+
+Made after both runs were scored, following a review of the scorer.
+It changes no threshold and no constant.
+Three of the changes make the scorer do what this page already said; the other two state what the page had left open, how a test B comparison treats a repetition that did not recover and where a rerun of drills alone takes its eligibility from.
+
+- **Drill eligibility reaches every drill verdict.**
+  The page says an arm whose median max sustained RPS is under 200 has its drills (B to F) inconclusive.
+  The scorer only added a line to the list of inconclusive results, for B, C, D and F, and left the verdicts as they were, so `gwha-run-3d`'s `score.json` read test D `"pass"` beside a line calling test D inconclusive.
+  It now makes test B's comparisons, test C's zero-downtime verdict and the D, E and F verdicts inconclusive for such an arm, and lists E as well.
+- **A rerun names the ramp that decides its eligibility.**
+  A run of drills alone has no ramp, so scored alone its drills are now inconclusive, without contradiction.
+  The scorer takes `--ramp-score <score.json>` to read the medians from another scored run of this study, refuses one whose ramp was not scored with 3 conclusive repetitions per arm, and records the source in its output.
+  For `gwha-run-3d` that source is `gwha-run-2`, as amendment 3 said in words.
+- **An unexposed repetition is not a pass.**
+  The page says a repetition passes only when it was exposed, safe and available; the scorer's `pass` field had left exposure out, though such a repetition was already listed as inconclusive and could not make a verdict pass.
+- **A test B repetition not recovered in the window makes both comparisons inconclusive** and is listed among the inconclusive results, so it reaches the exit status.
+  Such a repetition has no recovery time and a failed count cut short by the window, and ranking the arms on the repetitions that did recover would compare them on their better runs.
+- **Replica participation needs complete counter snapshots.**
+  The before and after snapshots must hold the same replicas, as many as the arm runs, each with its request counter, or the repetition is refused.
+  A replica whose scrape failed had been left out of the snapshot, and one missing only from before would have counted its whole life as the run's.
+
+Rescored from a `git archive` export of both run directories, with the rows checked against their sums:
+
+- `gwha-run-2`: four test D runs (`rediskill-tobe-r1`, `rediskill-tobe-r3`, `rediskillcap-tobe-r1`, `rediskillcap-tobe-r3`) changed `"pass": true` to `"pass": false`; each was already "the fault was not exercised".
+  No verdict label changed, and test D is still inconclusive.
+- `gwha-run-3d`, with `--ramp-score` naming `gwha-run-2`'s rescored output: test D's verdict is `"pass"`, as published, and the six eligibility lines for B, C, D and F are gone.
+  Scored alone, its test D verdict changes from `"pass"` to `"inconclusive"`, for the eligibility reason amendment 3 described.
+- No figure changed in either run.
+
+The new output is committed beside the old as `score-rescored.txt` and `score-rescored.json`, and the old output is kept.
+
 ## Tests, metrics and rules
 
 "Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]` or without a content frame, or one with an error frame or a frame that is not JSON.
@@ -245,7 +278,9 @@ A step in which a Pod's CPU counter fell, found on the Pod's whole series before
 - **Baseline:** errors scheduled between 5 s and the kill must be 0, or the repetition is inconclusive.
 
 **Comparison rule:** to-be loses fewer if its largest failed count is below as-is's smallest; the same rule for recovery time.
+A repetition not recovered in the window makes both comparisons inconclusive (amendment 4).
 The drills run at 100 rps; if an arm's median max sustained RPS (test A) is below 200, its drills (B to F) are inconclusive, because the arm would be near overload before anything is broken.
+A run of drills alone reads the medians from the scored run named by `--ramp-score` (amendment 4).
 
 ### C. Rolling restart under steady load (as-is, to-be)
 
@@ -318,7 +353,7 @@ It is not a network partition, and none is produced.
 
 ## Inconclusive, in general
 
-The scorer refuses, and says why, when: a registered run is missing; its health gate record is missing or did not pass (amendment 2); its rows, metadata, events or samples are missing or malformed; a run was interrupted; the number of rows differs from the number scheduled, or two rows share a scheduled slot; a drill ran other than its registered length, or its events are missing, out of order, outside the load as stated above, or not known to have taken effect (amendment 2); the stub's counters did not read zero before the run (amendment 2); the run directory records uncommitted changes under `cmd/`, `internal/`, `experiments/`, `config/` or `hack/gateway-ha/`; or fewer than the registered 3 repetitions ran (a rehearsal with fewer is scored but every comparison is reported as inconclusive).
+The scorer refuses, and says why, when: a registered run is missing; its health gate record is missing or did not pass (amendment 2); its rows, metadata, events or samples are missing or malformed; a run was interrupted; the number of rows differs from the number scheduled, or two rows share a scheduled slot; a drill ran other than its registered length, or its events are missing, out of order, outside the load as stated above, or not known to have taken effect (amendment 2); the stub's counters did not read zero before the run (amendment 2); a repetition's gateway counter snapshots do not hold the same expected replicas before and after, each with its request counter (amendment 4); the run directory records uncommitted changes under `cmd/`, `internal/`, `experiments/`, `config/` or `hack/gateway-ha/`; or fewer than the registered 3 repetitions ran (a rehearsal with fewer is scored but every comparison is reported as inconclusive).
 
 ## What a result here cannot claim
 
