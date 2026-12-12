@@ -162,10 +162,12 @@ PY
     if [[ -e "$SAVED/rbac-created" ]]; then
       k delete clusterrolebinding,clusterrole failover-serving-eviction --ignore-not-found >>"$LOG" 2>&1 || true
     fi
-    if [[ -e "$SAVED/exporter-created" ]]; then
-      kubectl kustomize config/dcgm-exporter-fault | k delete --ignore-not-found -f - >>"$LOG" 2>&1 || true
-    elif [[ -e "$SAVED/exporter-replaced" ]]; then
-      kubectl kustomize config/dcgm-exporter | k apply -f - >>"$LOG" 2>&1 || true
+    if [[ -e "$SAVED/exporter-touched" ]]; then
+      # Back to exactly what was there: the overlay's objects removed, then the saved ones created as they were.
+      k delete -f "$SAVED/exporter-fault.yaml" --ignore-not-found --wait=true >>"$LOG" 2>&1 || true
+      if [[ -s "$SAVED/exporter-before.json" ]] && grep -q '"metadata"' "$SAVED/exporter-before.json"; then
+        k create -f "$SAVED/exporter-before.json" >>"$LOG" 2>&1 || log "cleanup: could not restore the exporter; saved/exporter-before.json holds it"
+      fi
     fi
     for app in gpu-platform-operator gpu-platform-root; do
       [[ -e "$SAVED/argo-$app" ]] || continue
@@ -472,7 +474,20 @@ prepare_eks() {
   echo "$dep" >"$SAVED/operator-name"
   k -n "$SYS" get "$dep" -o json >"$SAVED/operator-deploy.json" || stop "save the operator Deployment"
   operator_can_move 2>/dev/null || grant_operator_moves || stop "grant the operator the serving eviction verbs"
-  if k -n "$SYS" get ds dcgm-exporter >/dev/null 2>&1; then touch "$SAVED/exporter-replaced"; else touch "$SAVED/exporter-created"; fi
+  # Whatever the fault overlay will overwrite is saved as it is, so the cleanup puts back this cluster's exporter and
+  # not an assumed one.
+  kubectl kustomize config/dcgm-exporter-fault >"$SAVED/exporter-fault.yaml" || stop "render the fault exporter"
+  k get -f "$SAVED/exporter-fault.yaml" --ignore-not-found -o json | python3 -I -c '
+import json, sys
+# With nothing there yet, kubectl prints nothing at all, which is an empty list and not an error.
+d = json.loads(sys.stdin.read() or "{}")
+items = d.get("items", [d] if d.get("kind") else [])
+for o in items:
+    o.pop("status", None)
+    for k in ("uid", "resourceVersion", "generation", "creationTimestamp", "managedFields"):
+        o["metadata"].pop(k, None)
+print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))' >"$SAVED/exporter-before.json" || stop "save the exporter"
+  touch "$SAVED/exporter-touched"
   # The operator reads faults only for nodes that have a NodeHealth, and the EKS operator does not provision them.
   local n have
   for n in "${NODES[@]}"; do
@@ -486,7 +501,7 @@ spec: {nodeName: $n}
 EOF
     echo "failover-$n" >>"$SAVED/nodehealths-created"
   done
-  kubectl kustomize config/dcgm-exporter-fault | k apply -f - >>"$LOG" 2>&1 || stop "apply the fault exporter"
+  k apply -f "$SAVED/exporter-fault.yaml" >>"$LOG" 2>&1 || stop "apply the fault exporter"
   kl --request-timeout=0 -n "$SYS" rollout status ds/dcgm-exporter --timeout=600s >>"$LOG" 2>&1 || stop "fault exporter rollout"
   for n in "${NODES[@]}"; do
     wait_until 120 readback "$n" "$FIELD_XID" || stop "dcgmi cannot read field $FIELD_XID on $n"
@@ -571,7 +586,7 @@ rep_budget() {
   case "$1" in
     C) echo $((STEADY_S + CTRL_WINDOW + 200)) ;;
     N | B) echo $((STEADY_S + QUIET_S + 120)) ;;
-    *) echo $((STEADY_S + MOVE_BOUND_S + SUSTAIN_S + 300)) ;;
+    *) echo $((STEADY_S + MOVE_BOUND_S + SUSTAIN_S + LOAD_TIMEOUT_S + 300)) ;;
   esac
 }
 
@@ -628,7 +643,8 @@ run_rep() {
       done
       [[ -n "$new" ]] && log "$tag: engine moved: $new" || log "$tag: no engine Ready on $other within $MOVE_BOUND_S s"
       [[ -n "$new" && "$TARGET" == eks ]] && gpu_json=$(gpu_evidence "$(awk '{print $1}' <<<"$new")" "$faulted" "$other" before)
-      sleep $((SUSTAIN_S + 15))
+      # The scorer's window runs from the first success's end, which can be a whole request timeout after its send.
+      sleep $((SUSTAIN_S + LOAD_TIMEOUT_S + 15))
       [[ -n "$new" && "$TARGET" == eks ]] && gpu_json=$(gpu_evidence "$(awk '{print $1}' <<<"$new")" "$faulted" "$other" after "$gpu_json")
       ;;
     C) sleep "$CTRL_WINDOW" ;;
@@ -652,7 +668,7 @@ run_rep() {
   node_uids >"$dir/node-uids-end.json"
   ARM=$arm REP=$rep FAULTED=$faulted OTHER=$other VALUE=$value SEEN=$seen T_INJ0=$t_inj0 T_INJ1=$t_inj1 T_END=$window_end \
     T_CLEAR0=$t_clear0 T_CLEAR1=$t_clear1 OLD_NAME=$old_name OLD_UID=$old_uid DIR=$dir GPU_JSON=$gpu_json PROBE=$probe \
-    MODE=$MODE TARGET=$TARGET NS=$NS RUNNER_NS=$RUNNER_NS python3 -I - <<'PY'
+    MODE=$MODE TARGET=$TARGET NS=$NS ENGINE=$ENGINE RUNNER_NS=$RUNNER_NS python3 -I - <<'PY'
 import json, os
 e = os.environ
 num = lambda k: float(e[k]) if e.get(k) else None
@@ -662,7 +678,7 @@ meta = {"arm": e["ARM"], "rep": int(e["REP"]), "mode": e["MODE"], "target": e["T
         "faulted": e["FAULTED"], "other": e["OTHER"], "value": txt("VALUE"), "stimulus_seen": txt("SEEN"),
         "t_inj0": num("T_INJ0"), "t_inj1": num("T_INJ1"), "t_window_end": num("T_END"),
         "t_clear0": num("T_CLEAR0"), "t_clear1": num("T_CLEAR1"),
-        "old_pod": {"name": e["OLD_NAME"], "uid": e["OLD_UID"]}, "engine_ns": e["NS"], "runner_ns": e["RUNNER_NS"],
+        "old_pod": {"name": e["OLD_NAME"], "uid": e["OLD_UID"]}, "engine_ns": e["NS"], "engine": e["ENGINE"], "runner_ns": e["RUNNER_NS"],
         "node_uids_start": json.load(open(os.path.join(d, "node-uids-start.json"))),
         "node_uids_end": json.load(open(os.path.join(d, "node-uids-end.json"))),
         "reading_token": "DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1", "expect_gpu": e["TARGET"] == "eks",

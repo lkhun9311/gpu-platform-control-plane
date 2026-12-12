@@ -83,6 +83,13 @@ class Runner(unittest.TestCase):
             src = f.read()
         self.assertIn('eks) echo "-l $GPU_LABEL=true"', src)
 
+    def test_the_exporter_is_restored_from_what_was_saved(self):
+        # The cleanup must not assume which exporter configuration the cluster ran before the study.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertNotIn("kubectl kustomize config/dcgm-exporter |", src)
+        self.assertIn('k create -f "$SAVED/exporter-before.json"', src)
+
     def test_a_missing_counter_is_not_zero(self):
         for out, rc in (("other 9\n", 0), ("", 1)):
             r = self.counter(out, rc)

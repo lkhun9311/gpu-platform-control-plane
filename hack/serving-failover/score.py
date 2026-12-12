@@ -143,8 +143,14 @@ class Rep:
     # -- reading the streams --------------------------------------------------------------------------------------
 
     def engine_pods(self):
-        """The pod watch covers every namespace, for P6; the engine's own rules read only its namespace."""
-        return [r for r in events(self.w["pod"]) if r.get("ns") == self.meta["engine_ns"]]
+        """The engine's own Pods: its namespace and its instance label.
+
+        The pod watch covers every namespace, for P6; another Pod in the engine's namespace is not the engine, so a
+        helper there cannot void the baseline and another workload placed on the faulted node cannot fail P2.
+        """
+        ns, name = self.meta["engine_ns"], self.meta["engine"]
+        return [r for r in events(self.w["pod"])
+                if r.get("ns") == ns and (r.get("labels") or {}).get("app.kubernetes.io/instance") == name]
 
     def pod_states(self, t):
         """The last state of every engine Pod at receipt time t, by UID."""
@@ -272,10 +278,13 @@ class Rep:
         if first is None:
             return {**res, "verdict": "FAIL", "why": "P4 no request sent after the handoff succeeded"}
         res["serving_again_s"] = round(first["end"] - t0, 3)
-        window = [r for r in recs if first["sent"] <= r["sent"] <= first["sent"] + SUSTAIN_S]
-        if not window or recs[-1]["sent"] < first["sent"] + SUSTAIN_S or not all(r["ok"] for r in window):
+        # The window runs from the first success's end, which is the "serving again" reported, so a slow first answer
+        # does not shorten the 120 s that follow it.
+        until = first["end"] + SUSTAIN_S
+        window = [r for r in recs if first["sent"] <= r["sent"] <= until]
+        if not window or recs[-1]["sent"] < until or not all(r["ok"] for r in window):
             return {**res, "verdict": "FAIL", "why": f"P4 the {SUSTAIN_S:.0f} s after the first success were not all successes"}
-        judged = [r for r in recs if t0 <= r["sent"] <= first["sent"] + SUSTAIN_S]
+        judged = [r for r in recs if t0 <= r["sent"] <= until]
         failed = [r for r in judged if not r["ok"]]
         res["requests"], res["failed"] = len(judged), len(failed)
         if failed:

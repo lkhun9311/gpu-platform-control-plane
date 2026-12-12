@@ -27,9 +27,9 @@ def load_rows(start, end, interval, fail=lambda t: False):
     return rows
 
 
-def pod(t, uid, name, node, ready, typ="MODIFIED", deleting=False):
+def pod(t, uid, name, node, ready, typ="MODIFIED", deleting=False, instance="eng"):
     return {"t": t, "type": typ, "uid": uid, "name": name, "ns": "failover", "node": node, "ready": ready, "deleting": deleting,
-            "phase": "Running"}
+            "phase": "Running", "labels": {"app.kubernetes.io/instance": instance}}
 
 
 def node(t, name, taint):
@@ -64,7 +64,7 @@ def evict_rep(arm="E", rep=1):
     fail = (lambda s: T0 + 1.9 < s < T0 + 40.5) if arm == "E" else (lambda s: False)
     meta = {"arm": arm, "rep": rep, "mode": "dcgm", "faulted": FAULTED, "other": OTHER, "value": "79", "stimulus_seen": "79",
             "t_inj0": T0, "t_inj1": T0 + 0.2, "t_window_end": T0 + 200 if arm != "C" else T0 + 300, "t_clear0": T0 + 299.0, "t_clear1": T0 + 299.2,
-            "old_pod": dict(OLD), "engine_ns": "failover", "runner_ns": "failover-client", "node_uids_start": {"a": 1}, "node_uids_end": {"a": 1},
+            "old_pod": dict(OLD), "engine_ns": "failover", "engine": "eng", "runner_ns": "failover-client", "node_uids_start": {"a": 1}, "node_uids_end": {"a": 1},
             "return_probe": {"ok": True, "node": FAULTED, "elapsed_s": 20.0},
             "clock": [{"offset_s": 0.0, "half_rtt_s": 0.1}, {"offset_s": 0.0, "half_rtt_s": 0.1}]}
     return meta, rows, load_rows(T0 - 40, T0 + 200, 0.5, fail)
@@ -278,6 +278,27 @@ class ScoreTest(unittest.TestCase):
             f.writelines(lines)
         r = score.Rep(d).score()
         self.assertEqual(r["verdict"], "INVALID", r)
+
+    def test_another_pod_in_the_engine_namespace_is_not_the_engine(self):
+        # A Ready helper Pod beside the engine, and another workload placed on the faulted node, are neither engine.
+        def b(m, rows, load):
+            rows["pod"] += [pod(T0 - 55, "u-helper", "helper", OTHER, True, "ADDED", instance="helper"),
+                            pod(T0 + 5, "u-other", "other-job", FAULTED, False, "ADDED", instance="batch")]
+            rows["pod"].sort(key=lambda r: r["t"])
+        self.assertEqual(self.bent(evict_rep(), b)["verdict"], "PASS")
+
+    def test_the_sustain_window_runs_from_the_first_success_ending(self):
+        # The first success after the handoff takes 25 s, and a request fails 130 s after it was sent, which is
+        # 105 s after recovery was reported, so inside the registered 120 s.
+        def b(m, rows, load):
+            gone = T0 + 3.0
+            first = next(r for r in load if "seq" in r and r["sent"] >= gone and r["ok"])
+            first["end"] = first["sent"] + 25.0
+            late = next(r for r in load if "seq" in r and r["sent"] >= first["sent"] + 130)
+            late.update(ok=False, status=502, tokens=0, error="http")
+        r = self.bent(evict_rep(), b)
+        self.assertEqual(r["verdict"], "FAIL", r)
+        self.assertIn("P4", r["why"])
 
     def test_v3_missing_record_is_invalid(self):
         def b(m, rows, load):
