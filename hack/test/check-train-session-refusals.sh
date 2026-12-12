@@ -235,11 +235,15 @@ for n in 1 3 8 x; do
   session "gpucase: TRITON_ROUNDS=$n" "STUDY=gpucase: TRITON_ROUNDS must be 2, 4 or 6, not '$n'" \
     TRAIN= STUDY=gpucase GPUCASE_PHASES=triton TRITON_ROUNDS="$n" TTL_MINUTES=700
 done
-session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno', which is not routing, routing2x2, owui or triton" \
+session "gpucase: a phase the case does not have" "GPUCASE_PHASES names 'tritno', which is not routing, routing2x2, owui, triton or pool" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="triton tritno" TTL_MINUTES=400
 # The routing 2x2 alone is the node waits, the first start and eight cells: 16,800 s of GPU budget, so 340 minutes.
 session "gpucase: the routing 2x2 alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 340" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES=routing2x2 TTL_MINUTES=339
+# The pool study alone is the node waits, the cards' release, its first start and six cells of 1,200 s: 12,300 s of GPU
+# budget, so 265 minutes with the hour.
+session "gpucase: the pool study alone, one minute short" "STUDY=gpucase needs TTL_MINUTES of at least 265" \
+  TRAIN= STUDY=gpucase GPUCASE_PHASES=pool TTL_MINUTES=264
 # With both routing studies named, run.sh would skip the 2x2 after the cards and the first study were paid for.
 session "gpucase: both routing studies" "GPUCASE_PHASES names both routing and routing2x2" \
   TRAIN= STUDY=gpucase GPUCASE_PHASES="routing owui routing2x2" TTL_MINUTES=800

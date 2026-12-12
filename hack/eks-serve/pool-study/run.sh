@@ -1,0 +1,539 @@
+#!/usr/bin/env bash
+# Runs the pooled-against-dedicated study's six cells on two GPU nodes: one card per tenant against both tenants on both
+# cards, the GPU-hours-saved study's three frozen traces, real vLLM behind the platform gateway.
+#
+# The registration is docs/superpowers/specs/2026-12-12-pooled-vs-dedicated-registration.md; score_pool.py reads what
+# this writes.
+# It is called by hack/eks-serve/gpu-case/run.sh in its `pool` phase (STUDY=gpucase GPUCASE_PHASES=pool), inside the
+# armed session once both GPU nodes are qualified, and by rehearse-kind.sh against stub engines.
+# It buys nothing and destroys nothing.
+#
+# Environment:
+#   CONTEXT          kube context (required; never guessed)
+#   EXDIR            the session's evidence directory (required); the study writes under $EXDIR/pool-study
+#   STUDY_DEADLINE   epoch seconds by which the session must begin its teardown (required)
+#   GW_NS            default gpu-platform-control-plane-system
+#   WAIT_ENGINE      seconds two fresh engines may take inside a cell (default 900)
+#   FIRST_START      seconds for the first start of two engines, before any cell (default 1500)
+#   TEARDOWN_RESERVE seconds kept free before STUDY_DEADLINE (default 2400)
+#   STUDY_REHEARSAL  set to 1 only by rehearse-kind.sh, which then moves the stub engines and the policies itself
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../.." && pwd)"
+: "${CONTEXT:?CONTEXT must name the cluster}" "${EXDIR:?EXDIR must be set}" "${STUDY_DEADLINE:?STUDY_DEADLINE must be set}"
+GW_NS="${GW_NS:-gpu-platform-control-plane-system}"
+WAIT_ENGINE="${WAIT_ENGINE:-900}"
+FIRST_START="${FIRST_START:-1500}"
+TEARDOWN_RESERVE="${TEARDOWN_RESERVE:-2400}"
+STUDY_REHEARSAL="${STUDY_REHEARSAL:-}"
+STUDY_ID=pooled-vs-dedicated-2026-12-12
+DIAG="$REPO/hack/eks-serve/holdcap-study/diagnostic"
+COLLECTOR_NS=pool-study-collector
+COLLECTOR_IMAGE="busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
+SEEDS=(851 852 853)
+ARMS="Dedicated2 Pooled2"
+# The registration's order, sha256("<seed>/<arm>") ascending; the computed one is compared with it before anything runs.
+REGISTERED_ORDER="851:Dedicated2 851:Pooled2 852:Pooled2 852:Dedicated2 853:Dedicated2 853:Pooled2"
+# Which engines each arm runs, and which namespace each tenant's policy names under it.
+declare -A ARM_ENGINES=([Dedicated2]="pool-premium/qwen-premium pool-contender/qwen-contender" [Pooled2]="pool-shared/qwen-a pool-shared/qwen-b")
+declare -A ARM_PREMIUM_NS=([Dedicated2]=pool-premium [Pooled2]=pool-shared)
+declare -A ARM_CONTENDER_NS=([Dedicated2]=pool-contender [Pooled2]=pool-shared)
+ALL_ENGINES="pool-premium/qwen-premium pool-contender/qwen-contender pool-shared/qwen-a pool-shared/qwen-b"
+# A cell: two fresh engines (ready 158 to 174 s after the cell began in the GPU-hours-saved session, one engine each),
+# about 420 s of replay, the idle waits and the export; that session's cells took 638 to 654 s against 1,200.
+CELL_BUDGET=1200
+CELL_AFTER_FRESH=800
+OUT="$EXDIR/pool-study"
+mkdir -p "$OUT"
+if [[ -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then
+  echo "refusing $OUT: it already holds an earlier attempt's files, and every attempt is kept" >&2
+  exit 1
+fi
+mkdir -p "$OUT/cells"
+printf '%s\n' "$STUDY_ID" >"$OUT/study-id.txt"
+
+k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
+log() { printf '%s  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$*" | tee -a "$OUT/run.log"; }
+stop() {
+  log "STOP: $*"
+  printf '%s\n' "$*" >"$OUT/STOPPED"
+  # Scored even so, because the scorer names every cell that is missing and the rows already written stay evidence.
+  python3 "$HERE/score_pool.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err" || true
+  exit 1
+}
+on_exit() {
+  local rc=$? cmd=$BASH_COMMAND
+  ((rc == 0)) || [[ -e "$OUT/STOPPED" ]] && return
+  trap - EXIT
+  stop "unhandled exit $rc after: $cmd"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+in_collector() { k -n "$COLLECTOR_NS" exec collector -- "$@"; }
+
+order() {
+  local seed=$1 arm
+  for arm in $ARMS; do printf '%s %s\n' "$(printf '%s/%s' "$seed" "$arm" | sha256sum | cut -d' ' -f1)" "$arm"; done |
+    sort | cut -d' ' -f2
+}
+
+# pods_json NS/NAME lists one engine's Pods; live_one prints the one live Pod as "name uid ip restarts ready node".
+pods_json() { k -n "${1%%/*}" get pod -l "app.kubernetes.io/instance=${1##*/}" -o json; }
+gateway_pods_json() { k -n "$GW_NS" get pod -l app.kubernetes.io/component=gateway -o json; }
+live_one() {
+  python3 -c '
+import json, sys
+items = [p for p in json.load(sys.stdin)["items"]
+         if not p["metadata"].get("deletionTimestamp") and p.get("status", {}).get("phase") not in ("Succeeded", "Failed")]
+if len(items) != 1:
+    sys.exit(1)
+p = items[0]
+cs = (p.get("status", {}).get("containerStatuses") or [{}])[0]
+ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions") or [])
+print(p["metadata"]["name"], p["metadata"]["uid"], p.get("status", {}).get("podIP", "-"), cs.get("restartCount", 0),
+      "ready" if ready else "notready", p.get("spec", {}).get("nodeName", "-"))
+'
+}
+# live_count NS/NAME prints how many Pods of the engine are not yet gone, so a scale-down can be waited out.
+live_count() {
+  pods_json "$1" | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["items"] if p.get("status",{}).get("phase") not in ("Succeeded","Failed")))'
+}
+metrics_of() { timeout 12 kubectl --context "$CONTEXT" -n "$COLLECTOR_NS" exec collector -- wget -qO- -T 10 "http://$1/metrics"; }
+# engine_idle IP LIMIT succeeds once the engine reports nothing running or waiting for ten reads in a row.
+engine_idle() {
+  local ip=$1 limit=$2 quiet=0 t0=$SECONDS
+  while ((SECONDS - t0 < limit)); do
+    if metrics_of "$ip:8000" | python3 -c '
+import sys
+total, seen = 0.0, set()
+for line in sys.stdin:
+    for s in ("vllm:num_requests_running", "vllm:num_requests_waiting"):
+        if line.startswith(s + "{") or line.startswith(s + " "):
+            seen.add(s)
+            total += float(line.split()[-1])
+sys.exit(0 if len(seen) == 2 and total == 0 else 1)
+'; then
+      quiet=$((quiet + 1))
+      ((quiet >= 10)) && return 0
+    else
+      quiet=0
+    fi
+    sleep 1
+  done
+  return 1
+}
+# fallbacks FILE prints the gateway's backend fallback counter summed over its series.
+fallbacks() {
+  python3 -c '
+import sys
+print(sum(float(l.split()[-1]) for l in open(sys.argv[1]) if l.startswith("gpuaas_gateway_backend_fallbacks_total")))' "$1"
+}
+
+# identity writes what must not change across cells: Argo revisions, the gateway's and operator's images and the
+# gateway's arguments; the gateway Pod is replaced every cell by design, so its UID is not part of it.
+identity() {
+  {
+    k -n argocd get applications.argoproj.io -o json 2>>"$OUT/run.log" || echo '{"items":[]}'
+    printf '\n---\n'
+    k -n "$GW_NS" get pod -o json
+  } | python3 -c '
+import json, sys
+apps, pods = (json.loads(x) for x in sys.stdin.read().split("\n---\n"))
+out = {"argo": {a["metadata"]["name"]: (a.get("status", {}).get("sync") or {}).get("revision") for a in apps["items"]},
+       "images": {}, "gatewayArgs": []}
+for p in pods["items"]:
+    if p["metadata"].get("deletionTimestamp"):
+        continue
+    labels = p["metadata"].get("labels", {})
+    if labels.get("app.kubernetes.io/component") == "gateway":
+        out["images"]["gateway"] = sorted(c.get("imageID", "") for c in p.get("status", {}).get("containerStatuses") or [])
+        out["gatewayArgs"] = [c.get("command", []) + c.get("args", []) for c in p["spec"]["containers"]]
+    elif labels.get("control-plane") == "controller-manager":
+        out["images"]["operator"] = sorted(c.get("imageID", "") for c in p.get("status", {}).get("containerStatuses") or [])
+json.dump(out, sys.stdout, sort_keys=True, indent=1)
+'
+}
+
+# policies ARM writes the two tenants' policies for ARM, replacing the last cell's.
+# targetNamespace is immutable, so a topology change is a delete and a create; the gateway reads the policy per request.
+# Each limit is two cards, so under Pooled2 the two ResourceQuotas in one namespace each admit both engines.
+policies() {
+  local arm=$1 p
+  # The rehearsal stops the operator, which would otherwise drop each policy's finalizer once its quota is gone.
+  if [[ -n "$STUDY_REHEARSAL" ]]; then
+    for p in pool-premium-1 pool-standard-noisy; do
+      k patch gpuquotapolicy "$p" --type merge -p '{"metadata":{"finalizers":null}}' >>"$OUT/run.log" 2>&1 || true
+    done
+  fi
+  k delete gpuquotapolicy pool-premium-1 pool-standard-noisy --ignore-not-found --wait=true --timeout=120s >>"$OUT/run.log" 2>&1 || return 1
+  cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  name: pool-premium-1
+  annotations: {platform.lkhun9311.github.io/tier: premium}
+spec: {tenant: premium-1, targetNamespace: ${ARM_PREMIUM_NS[$arm]}, gpuClass: a10g, limits: {gpuCount: 2}}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata:
+  name: pool-standard-noisy
+spec: {tenant: standard-noisy, targetNamespace: ${ARM_CONTENDER_NS[$arm]}, gpuClass: a10g, limits: {gpuCount: 2}}
+EOF
+}
+
+# policies_ok ARM succeeds when each tenant resolves to exactly one policy, in its arm's namespace, with the
+# registered tier: the gateway would route a second policy's tenant by whichever the API server listed first.
+policies_ok() {
+  [[ "$(k get gpuquotapolicy -o json | python3 -c '
+import json, sys
+t = {}
+for p in json.load(sys.stdin)["items"]:
+    tier = (p["metadata"].get("annotations") or {}).get("platform.lkhun9311.github.io/tier", "")
+    t.setdefault(p["spec"]["tenant"], []).append((p["spec"]["targetNamespace"], tier))
+print(t.get("premium-1") == [(sys.argv[1], "premium")] and t.get("standard-noisy") == [(sys.argv[2], "")])' \
+    "${ARM_PREMIUM_NS[$1]}" "${ARM_CONTENDER_NS[$1]}")" == True ]]
+}
+
+# set_arm ARM scales the other arm's engines to zero, waits until their Pods are gone so the two cards are free, writes
+# the arm's policies, and asks for fresh engines: an engine already at one replica has its Pod deleted, the others
+# are scaled to one.
+set_arm() {
+  local arm=$1 e n deadline
+  # The rehearsal's stub engines are Deployments the stopped operator no longer scales, so the rehearsal moves them.
+  if [[ -n "$STUDY_REHEARSAL" ]]; then
+    "$HERE/rehearse-kind.sh" set-arm "$arm" >>"$OUT/run.log" 2>&1 || return 1
+    policies "$arm"
+    return
+  fi
+  for e in $ALL_ENGINES; do
+    [[ " ${ARM_ENGINES[$arm]} " == *" $e "* ]] && continue
+    k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 || return 1
+  done
+  deadline=$((SECONDS + 300))
+  for e in $ALL_ENGINES; do
+    [[ " ${ARM_ENGINES[$arm]} " == *" $e "* ]] && continue
+    while n="$(live_count "$e")" && ((n > 0)); do
+      ((SECONDS < deadline)) || return 1
+      sleep 5
+    done
+  done
+  policies "$arm" || return 1
+  for e in ${ARM_ENGINES[$arm]}; do
+    if [[ "$(k -n "${e%%/*}" get inferencedeployment "${e##*/}" -o jsonpath='{.spec.replicas}')" == 1 ]]; then
+      k -n "${e%%/*}" delete pod -l "app.kubernetes.io/instance=${e##*/}" --wait=false >>"$OUT/run.log" 2>&1 || return 1
+    else
+      k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":1}}' >>"$OUT/run.log" 2>&1 || return 1
+    fi
+  done
+}
+
+# wait_fresh ARM BUDGET waits for the arm's two engines to be in force, each with one ready Pod whose UID no earlier cell
+# had, on two different nodes, and for a fresh gateway Pod; it prints "uid1 ip1 node1 uid2 ip2 node2 gw_uid gw_ip".
+wait_fresh() {
+  local arm=$1 budget=$2 deadline e st g c og line uid ip node rd out ok
+  deadline=$((SECONDS + budget))
+  while ((SECONDS < deadline)); do
+    sleep 10
+    [[ -n "$STUDY_REHEARSAL" ]] && "$HERE/rehearse-kind.sh" write-status >>"$OUT/run.log" 2>&1
+    out="" ok=1
+    for e in ${ARM_ENGINES[$arm]}; do
+      st="$(k -n "${e%%/*}" get inferencedeployment "${e##*/}" \
+        -o jsonpath='{.metadata.generation} {.status.conditions[?(@.type=="EngineInForce")].status} {.status.conditions[?(@.type=="EngineInForce")].observedGeneration}' 2>>"$OUT/run.log")" || { ok=""; break; }
+      read -r g c og <<<"$st"
+      [[ "$c" == True && "$og" == "$g" ]] || { ok=""; break; }
+      line="$(pods_json "$e" | live_one)" || { ok=""; break; }
+      read -r _ uid ip _ rd node <<<"$line"
+      [[ "$rd" == ready && " $SEEN_UIDS " != *" $uid "* ]] || { ok=""; break; }
+      out+="$uid $ip $node "
+    done
+    [[ -n "$ok" ]] || continue
+    line="$(gateway_pods_json | live_one)" || continue
+    read -r _ uid ip _ rd _ <<<"$line"
+    [[ "$rd" == ready && " $SEEN_UIDS " != *" $uid "* ]] || continue
+    echo "$out$uid $ip"
+    return 0
+  done
+  return 1
+}
+
+# sample_tick records each engine's and the gateway's live Pod every 5 s, so the scorer-side checks can show the Pods
+# that answered were the ones the cell started with.
+sample_tick() {
+  local t e1 e2 gw
+  t="$(date +%s%N)"
+  e1="$(pods_json "$E1" | live_one 2>/dev/null || echo "- - - - - -")"
+  e2="$(pods_json "$E2" | live_one 2>/dev/null || echo "- - - - - -")"
+  gw="$(gateway_pods_json | live_one 2>/dev/null || echo "- - - - - -")"
+  python3 -c 'import json,sys; t,a,b,g=sys.argv[1:5]; a,b,g=a.split(),b.split(),g.split()
+print(json.dumps({"t": int(t), "engine1UID": a[1], "engine1Restarts": a[3], "engine2UID": b[1], "engine2Restarts": b[3],
+                  "gatewayUID": g[1], "gatewayRestarts": g[3]}))' "$t" "$e1" "$e2" "$gw" >>"$D/samples.jsonl"
+}
+# samples_ok succeeds when the samples cover the replay with no gap over 15 s and every Pod and restart count is the
+# cell's own throughout.
+samples_ok() {
+  python3 -c '
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+want = {"engine1UID": sys.argv[2], "engine2UID": sys.argv[3], "gatewayUID": sys.argv[4]}
+if len(rows) < 2:
+    sys.exit("fewer than two samples")
+gaps = [b["t"] - a["t"] for a, b in zip(rows, rows[1:])]
+if max(gaps) > 15_000_000_000:
+    sys.exit(f"a sample gap of {max(gaps) / 1e9:.1f} s")
+for r in rows:
+    for k, v in want.items():
+        if r[k] != v:
+            sys.exit(f"{k} was {r[k]} at {r[\"t\"]}, not {v}")
+    if r["engine1Restarts"] != "0" or r["engine2Restarts"] != "0" or r["gatewayRestarts"] != "0":
+        sys.exit(f"a restart was counted at {r[\"t\"]}")
+' "$@"
+}
+
+fail_cell() {
+  local why=$1 e
+  python3 -c 'import json,sys; json.dump({"cell": sys.argv[1], "outcome": "failed: " + sys.argv[2]}, open(sys.argv[3], "w"), indent=1)' \
+    "$name" "$why" "$D/cell.json" || true
+  if [[ "${REPLAY_STARTED:-0}" == 1 ]]; then
+    for f in "raw-$name.jsonl:raw.jsonl" "replay-$name.log:replay.log"; do
+      k -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || true
+    done
+  fi
+  {
+    k get events -A --sort-by=.lastTimestamp
+    k get nodes -o wide -L node.kubernetes.io/instance-type -L topology.kubernetes.io/zone
+    for e in $ALL_ENGINES; do echo "=== $e"; pods_json "$e" | python3 -c 'import json,sys; [print(p["metadata"]["name"], p.get("status",{}).get("phase"), p.get("spec",{}).get("nodeName")) for p in json.load(sys.stdin)["items"]]'; done
+  } >"$D/failure-state.txt" 2>&1 || true
+  stop "cell $name: $why"
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+log "study $STUDY_ID on $CONTEXT; tooling at $(git -C "$REPO" rev-parse HEAD), dirty files $(git -C "$REPO" status --porcelain | wc -l)"
+git -C "$REPO" rev-parse HEAD >"$OUT/tooling-commit.txt"
+(cd "$DIAG" && sha256sum -c --quiet SHA256SUMS) || stop "the diagnostic traces do not match their SHA256SUMS"
+computed=""
+for seed in "${SEEDS[@]}"; do for arm in $(order "$seed"); do computed+="$seed:$arm "; done; done
+[[ "${computed% }" == "$REGISTERED_ORDER" ]] || stop "the computed order '$computed' is not the registered '$REGISTERED_ORDER'"
+
+# The product must carry the routing field, or no answer would name its backend and the scorer could check nothing.
+k get crd inferencedeployments.platform.lkhun9311.github.io -o json | python3 -c '
+import json, sys
+spec = json.load(sys.stdin)["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
+sys.exit(0 if "routing" in spec else 1)' || stop "the cluster's InferenceDeployment CRD has no spec.routing"
+
+log "building the harness"
+(cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$OUT/benchharness" ./cmd/benchharness) || stop "harness build"
+sha256sum "$OUT/benchharness" | cut -d' ' -f1 >"$OUT/benchharness.sha256"
+for chars in 200 40000; do
+  "$OUT/benchharness" print-prompt --chars "$chars" >"$OUT/.prompt-$chars.txt" || stop "print-prompt $chars"
+done
+python3 - "$OUT" <<'PY'
+import json, sys
+out = sys.argv[1]
+for name, chars, tokens in (("premium", 200, 64), ("contender", 40000, 16)):
+    prompt = open(f"{out}/.prompt-{chars}.txt").read().rstrip("\n")
+    json.dump({"model": "Qwen/Qwen2.5-3B-Instruct", "stream": True, "max_tokens": tokens, "min_tokens": tokens,
+               "messages": [{"role": "user", "content": prompt}]}, open(f"{out}/warmup-{name}.json", "w"))
+PY
+
+log "study objects"
+if [[ -z "$STUDY_REHEARSAL" ]]; then
+  k apply -f "$HERE/study.yaml" >>"$OUT/run.log" 2>&1 || stop "apply study.yaml"
+fi
+k get inferencedeployment -A -o yaml >"$OUT/engines-applied.yaml" || stop "read the engines"
+PREMIUM_KEY="study-p-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+CONTENDER_KEY="study-s-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+printf 'premium-1=%s\nstandard-noisy=%s\n' "$PREMIUM_KEY" "$CONTENDER_KEY" >"$EXDIR/pool-study-keys.txt"
+k -n "$GW_NS" patch secret gateway-api-keys --type merge \
+  -p "{\"stringData\":{\"$PREMIUM_KEY\":\"premium-1\",\"$CONTENDER_KEY\":\"standard-noisy\"}}" >>"$OUT/run.log" 2>&1 ||
+  stop "add the study keys to gateway-api-keys"
+
+log "collector"
+k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
+cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod"
+apiVersion: v1
+kind: Pod
+metadata:
+  name: collector
+  namespace: $COLLECTOR_NS
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: collector
+      image: $COLLECTOR_IMAGE
+      command: ["sleep", "86400"]
+      resources:
+        requests: {cpu: "1", memory: 1Gi}
+        limits: {cpu: "1", memory: 1Gi}
+EOF
+if ! k -n "$COLLECTOR_NS" wait --for=condition=Ready pod/collector --timeout=300s >>"$OUT/run.log" 2>&1; then
+  k -n "$COLLECTOR_NS" describe pod collector >"$OUT/collector-describe.txt" 2>&1 || true
+  k get events -A --sort-by=.lastTimestamp >"$OUT/events.txt" 2>&1 || true
+  stop "collector not Ready"
+fi
+in_collector mkdir -p /study
+k -n "$COLLECTOR_NS" cp "$OUT/benchharness" collector:/study/benchharness >>"$OUT/run.log" 2>&1 || stop "copy harness"
+for f in "$DIAG"/trace-off-{1,2,3}.jsonl "$OUT"/warmup-{premium,contender}.json; do
+  k -n "$COLLECTOR_NS" cp "$f" "collector:/study/$(basename "$f")" >>"$OUT/run.log" 2>&1 || stop "copy $(basename "$f")"
+done
+in_collector chmod +x /study/benchharness
+[[ "$(in_collector sha256sum /study/benchharness | cut -d' ' -f1)" == "$(cat "$OUT/benchharness.sha256")" ]] || stop "the harness in the collector is not the one built"
+for f in "$DIAG"/trace-off-{1,2,3}.jsonl; do
+  [[ "$(in_collector sha256sum "/study/$(basename "$f")" | cut -d' ' -f1)" == "$(sha256sum "$f" | cut -d' ' -f1)" ]] ||
+    stop "$(basename "$f") in the collector is not the frozen one"
+done
+
+GW_SVC="$(k -n "$GW_NS" get svc -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}')"
+[[ -n "$GW_SVC" ]] || stop "no gateway Service"
+GW_URL="http://$GW_SVC.$GW_NS.svc:8080"
+identity >"$OUT/identity-start.json" || stop "identity"
+GATEWAY_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["argo"].get("gpu-platform-gateway") or "")' "$OUT/identity-start.json")"
+GATEWAY_IMAGE="$(python3 -c 'import json,sys; i=json.load(open(sys.argv[1]))["images"].get("gateway") or []; print(i[0].split("://")[-1] if len(i)==1 else "")' "$OUT/identity-start.json")"
+if [[ -n "$STUDY_REHEARSAL" ]]; then
+  GATEWAY_SHA="${GATEWAY_SHA:-$(git -C "$REPO" rev-parse HEAD)}"
+  [[ "$GATEWAY_IMAGE" == sha256:* ]] && GATEWAY_IMAGE="local/gateway@$GATEWAY_IMAGE"
+fi
+[[ "$GATEWAY_SHA" =~ ^[0-9a-f]{40}$ && "$GATEWAY_IMAGE" == *@sha256:* ]] || stop "cannot name the gateway build (sha '$GATEWAY_SHA', image '$GATEWAY_IMAGE')"
+
+# The first start pulls the 9.1 GiB image onto both nodes, which a cell's budget cannot hold, so it is done here,
+# outside every cell, with the first cell's arm; each cell still starts its own engines fresh.
+SEEN_UIDS=""
+log "first start of the first arm's engines, outside every cell"
+set_arm Dedicated2 || stop "could not ask for the first start"
+first="$(wait_fresh Dedicated2 "$FIRST_START")" || stop "the first start did not finish within ${FIRST_START} s"
+SEEN_UIDS="$first"
+log "first start done: $first"
+
+CELL_NO=0
+for seed in "${SEEDS[@]}"; do
+  for arm in $(order "$seed"); do
+    CELL_NO=$((CELL_NO + 1))
+    name="$seed-$arm"
+    D="$OUT/cells/$name"
+    REPLAY_STARTED=0
+    if (($(date +%s) + CELL_BUDGET + TEARDOWN_RESERVE > STUDY_DEADLINE)); then
+      stop "cell $name would not finish before the teardown reserve; the remaining cells are not started"
+    fi
+    mkdir -p "$D"
+    CELL_END=$(($(date +%s) + CELL_BUDGET))
+    log "== cell $CELL_NO of 6: $name, to end by $(date -u -d "@$CELL_END" +%H:%M:%SZ)"
+    read -r E1 E2 <<<"${ARM_ENGINES[$arm]}"
+    set_arm "$arm" || fail_cell "could not set the topology"
+    k -n "$GW_NS" delete pod -l app.kubernetes.io/component=gateway --wait=false >>"$OUT/run.log" 2>&1 || fail_cell "could not replace the gateway"
+    budget=$((CELL_END - $(date +%s) - CELL_AFTER_FRESH))
+    ((budget > WAIT_ENGINE)) && budget=$WAIT_ENGINE
+    ((budget > 0)) || fail_cell "no time left for fresh engines"
+    fresh="$(wait_fresh "$arm" "$budget")" || fail_cell "no two fresh ready engines and a fresh gateway within ${budget} s"
+    read -r U1 IP1 N1 U2 IP2 N2 GU GIP <<<"$fresh"
+    SEEN_UIDS+=" $fresh"
+    log "cell $name: engines on $N1 and $N2, ready $(($(date +%s) - (CELL_END - CELL_BUDGET))) s after the cell start"
+    [[ "$N1" != "$N2" ]] || fail_cell "both engines are on node $N1"
+    policies_ok "$arm" || fail_cell "the tenants do not resolve to one policy each in the arm's namespaces"
+    for e in $E1 $E2; do
+      f="${e##*/}"
+      pod="$(pods_json "$e" | live_one | cut -d' ' -f1)"
+      k -n "${e%%/*}" logs "$pod" >"$D/engine-$f.log" 2>>"$OUT/run.log" || fail_cell "engine $f's log is unreadable"
+      grep -m1 'non-default args' "$D/engine-$f.log" >"$D/engine-$f-args.txt" || fail_cell "engine $f logged no non-default args"
+      if [[ -z "$STUDY_REHEARSAL" ]]; then
+        # The v0.27.1-a10g profile: caching off, the pilot's 512-token step, priority scheduling.
+        for want in "'enable_prefix_caching': False" "'max_num_batched_tokens': 512" "'scheduling_policy': 'priority'"; do
+          grep -qF "$want" "$D/engine-$f-args.txt" || fail_cell "engine $f does not report $want"
+        done
+        grep -qE '\bversion 0\.27\.1\b' "$D/engine-$f.log" || fail_cell "engine $f is not vLLM 0.27.1"
+      fi
+    done
+    for ip in "$IP1" "$IP2"; do
+      in_collector wget -qO "/study/warmup-$name-$ip.out" -T 120 --header "Content-Type: application/json" \
+        --post-file /study/warmup-premium.json "http://$ip:8000/v1/chat/completions" || fail_cell "the warm-up of $ip failed"
+    done
+    for w in premium contender; do
+      key="$([[ $w == premium ]] && echo "$PREMIUM_KEY" || echo "$CONTENDER_KEY")"
+      in_collector wget -qO "/study/warmup-$name-$w.out" -T 120 --header "Authorization: Bearer $key" \
+        --header "Content-Type: application/json" --post-file "/study/warmup-$w.json" "$GW_URL/v1/chat/completions" ||
+        fail_cell "the $w warm-up through the gateway failed"
+      [[ "$(in_collector grep -c 'data: \[DONE\]' "/study/warmup-$name-$w.out")" == 1 ]] || fail_cell "the $w warm-up did not complete"
+    done
+    engine_idle "$IP1" 120 || fail_cell "engine 1 was not idle before the replay"
+    engine_idle "$IP2" 120 || fail_cell "engine 2 was not idle before the replay"
+    metrics_of "$IP1:8000" >"$D/metrics-engine-1-before.prom" || fail_cell "engine 1 metrics before"
+    metrics_of "$IP2:8000" >"$D/metrics-engine-2-before.prom" || fail_cell "engine 2 metrics before"
+    metrics_of "$GIP:8081" >"$D/metrics-gateway-before.prom" || fail_cell "gateway metrics before"
+
+    i=$((seed - 850))
+    E_IMAGE="$(pods_json "$E1" | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin)["items"] if not p["metadata"].get("deletionTimestamp")][0]; print(p["status"]["containerStatuses"][0]["imageID"].split("://")[-1])')"
+    [[ -n "$STUDY_REHEARSAL" && "$E_IMAGE" == sha256:* ]] && E_IMAGE="local/engine@$E_IMAGE"
+    python3 "$REPO/hack/eks-serve/holdcap-study/derive_manifest.py" "$DIAG/manifest-off-$i.yaml" "$D/manifest.json" --arm "$arm" \
+      --gateway-url "$GW_URL" --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" \
+      --study "$STUDY_ID" >>"$OUT/run.log" 2>&1 || fail_cell "derive manifest"
+    k -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$name.json" >>"$OUT/run.log" 2>&1 || fail_cell "copy manifest"
+
+    : >"$D/samples.jsonl"
+    (while [[ ! -f "$D/.stop-sampling" ]]; do sample_tick || true; sleep 5; done) &
+    SAMPLER=$!
+    python3 -c 'import json,sys; json.dump(dict(cell=sys.argv[1], outcome="running", startedUnixNanos=int(sys.argv[2]),
+        engine1=sys.argv[3], engine1UID=sys.argv[4], engine1Node=sys.argv[5], engine2=sys.argv[6], engine2UID=sys.argv[7],
+        engine2Node=sys.argv[8], gatewayUID=sys.argv[9]), open(sys.argv[10], "w"), indent=1, sort_keys=True)' \
+      "$name" "$(date +%s%N)" "$E1" "$U1" "$N1" "$E2" "$U2" "$N2" "$GU" "$D/cell.json"
+    REPLAY_STARTED=1
+    in_collector sh -c "cd /study && rm -f replay-$name.rc && (nohup ./benchharness replay --manifest manifest-$name.json --require-provenance \
+      --request-id-prefix study-$name --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
+      --raw-out raw-$name.jsonl >replay-$name.log 2>&1; echo \$? >replay-$name.rc) >/dev/null 2>&1 &" ||
+      { touch "$D/.stop-sampling"; wait "$SAMPLER" || true; fail_cell "could not start the replay"; }
+    rc=""
+    while (($(date +%s) < CELL_END - 240)); do
+      sleep 10
+      rc="$(in_collector cat "/study/replay-$name.rc" 2>/dev/null || true)"
+      [[ -n "$rc" ]] && break
+    done
+    touch "$D/.stop-sampling"
+    wait "$SAMPLER" || true
+    rm -f "$D/.stop-sampling"
+    [[ "$rc" == 0 ]] || fail_cell "the replay exited '${rc:-without finishing}'"
+    engine_idle "$IP1" 60 || log "cell $name: engine 1 was not idle 60 s after the replay; the after metrics are read anyway"
+    engine_idle "$IP2" 60 || log "cell $name: engine 2 was not idle 60 s after the replay; the after metrics are read anyway"
+    metrics_of "$IP1:8000" >"$D/metrics-engine-1-after.prom" || fail_cell "engine 1 metrics after"
+    metrics_of "$IP2:8000" >"$D/metrics-engine-2-after.prom" || fail_cell "engine 2 metrics after"
+    metrics_of "$GIP:8081" >"$D/metrics-gateway-after.prom" || fail_cell "gateway metrics after"
+    for f in "raw-$name.jsonl:raw.jsonl" "raw-$name.jsonl.sender.json:raw.jsonl.sender.json" "raw-$name.jsonl.status.json:raw.jsonl.status.json" "replay-$name.log:replay.log"; do
+      k -n "$COLLECTOR_NS" cp "collector:/study/${f%%:*}" "$D/${f##*:}" >>"$OUT/run.log" 2>&1 || fail_cell "copy ${f%%:*}"
+    done
+    [[ "$(in_collector sha256sum "/study/raw-$name.jsonl" | cut -d' ' -f1)" == "$(sha256sum "$D/raw.jsonl" | cut -d' ' -f1)" ]] ||
+      fail_cell "the copied raw rows differ from the collector's"
+    why="$(samples_ok "$D/samples.jsonl" "$U1" "$U2" "$GU" 2>&1)" || fail_cell "samples: $why"
+    [[ "$(fallbacks "$D/metrics-gateway-before.prom")" == "$(fallbacks "$D/metrics-gateway-after.prom")" ]] ||
+      fail_cell "the gateway fell back to another backend during the replay"
+    identity >"$D/identity-after.json" || fail_cell "identity after"
+    cmp -s "$D/identity-after.json" "$OUT/identity-start.json" || stop "the product's identity changed after cell $name"
+    # The rows' own checks, the scorer's, before the next cell's engines are paid for.
+    why="$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import score_pool as sp
+sp.Cell(sys.argv[2], int(sys.argv[3]), sys.argv[4], sp.DEFAULT_DIAGNOSTIC)' "$HERE" "$OUT" "$seed" "$arm" 2>&1)" ||
+      fail_cell "the rows fail the scorer's checks: $(tail -1 <<<"$why")"
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["outcome"]="complete"; d["endedUnixNanos"]=int(sys.argv[2]); json.dump(d, open(sys.argv[1],"w"), indent=1, sort_keys=True)' \
+      "$D/cell.json" "$(date +%s%N)"
+    (cd "$D" && sha256sum raw.jsonl raw.jsonl.sender.json raw.jsonl.status.json samples.jsonl metrics-*.prom engine-*-args.txt manifest.json identity-after.json cell.json >SHA256SUMS)
+    log "cell $name complete: $(wc -l <"$D/raw.jsonl") rows, $(wc -l <"$D/samples.jsonl") samples"
+  done
+done
+
+log "every cell complete; scoring"
+set +e
+python3 "$HERE/score_pool.py" "$OUT" >"$OUT/verdict.txt" 2>"$OUT/score.err"
+rc=$?
+set -e
+tee -a "$OUT/run.log" <"$OUT/verdict.txt"
+if [[ "$rc" != 0 ]] || ! head -1 "$OUT/verdict.txt" | grep -q '^verdict: '; then
+  stop "the scorer exited $rc without a verdict; see score.err"
+fi
+# The engines are left at zero so the session's scale-down finds no GPU Pod of this study.
+if [[ -z "$STUDY_REHEARSAL" ]]; then
+  for e in $ALL_ENGINES; do
+    k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 || true
+  done
+fi
+exit 0
