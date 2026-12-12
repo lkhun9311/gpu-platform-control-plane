@@ -244,6 +244,24 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("NOT A FINITE POSITIVE NUMBER: duration", out)
 
+    def test_a_zero_tpot_from_one_chunk_is_not_refused(self):
+        # A response streamed in one chunk leaves the pinned client a TPOT of zero, which is a delivery, not a fault.
+        edit(self.d, "round2-s1-triton-len256-c1.json", mean_tpot_ms=0.0)
+        _, out, _ = score(self.d)
+        self.assertNotIn("NOT A FINITE POSITIVE NUMBER", out)
+
+    def test_a_negative_tpot_is_refused(self):
+        edit(self.d, "round2-s1-triton-len256-c1.json", mean_tpot_ms=-1.0)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("NOT A FINITE POSITIVE NUMBER: mean_tpot_ms", out)
+
+    def test_a_zero_ttft_is_still_refused(self):
+        edit(self.d, "round2-s1-triton-len256-c1.json", mean_ttft_ms=0.0)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("NOT A FINITE POSITIVE NUMBER: mean_ttft_ms", out)
+
     def test_a_mean_e2e_that_is_not_its_latencies(self):
         edit(self.d, "round2-s1-triton-len256-c1.json", mean_e2el_ms=1e9)
         code, out, _ = score(self.d)

@@ -242,6 +242,9 @@ def other_setting_differences(d, rounds):
 MODEL_IDS = {"vllm": "Qwen/Qwen2.5-3B-Instruct", "triton": "qwen"}
 # The summary figures the comparison reads; each must be a finite positive number.
 FIGURES = ("output_throughput", "duration", "mean_ttft_ms", "mean_tpot_ms", "mean_e2el_ms")
+# The pinned client records a TPOT of zero when a response streams in one chunk, so its latency equals its TTFT.
+# That delivery is G6's to report, and it withholds timing differences rather than voiding the cell's throughput.
+ZERO_ALLOWED = ("mean_tpot_ms",)
 
 
 def cell_problems(j, prompts, inp, outp, c, target=None):
@@ -277,7 +280,8 @@ def cell_problems(j, prompts, inp, outp, c, target=None):
     elif not dur or tput is None or abs(tput - tot / dur) > 1e-6 * max(1.0, tput):
         tokens.append(f"OUTPUT THROUGHPUT {tput} IS NOT {tot} TOKENS OVER {dur} S")
     # A NaN compares false with everything, so it would pass the check above; each figure is tested on its own.
-    bad = [k for k in FIGURES if not (isinstance(j.get(k), (int, float)) and math.isfinite(j[k]) and j[k] > 0)]
+    bad = [k for k in FIGURES if not (isinstance(j.get(k), (int, float)) and math.isfinite(j[k])
+                                      and (j[k] > 0 or (k in ZERO_ALLOWED and j[k] == 0)))]
     if bad:
         tokens.append("NOT A FINITE POSITIVE NUMBER: " + ", ".join(bad))
     # The mean E2E drives the output-length fit, so it must be the mean of the per-request latencies saved with it.
