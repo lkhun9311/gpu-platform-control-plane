@@ -18,7 +18,6 @@ Times are synthetic: every node's clock runs a fixed offset from the runner's, a
 
 from __future__ import annotations
 
-import copy
 import datetime
 import json
 import pathlib
