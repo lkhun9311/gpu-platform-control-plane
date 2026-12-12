@@ -224,11 +224,15 @@ spec:
                           profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
                           v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
                           v0.27.1-a10g-prefix-cache-mbt2048 is that with max_num_batched_tokens 2048 instead of 512, for the routing 2x2 study, and is unmeasured.
+                          v0.27.1-a10g-cohost runs two engines on one A10G advertised as two devices, with a 4096-token context and a 3 GiB KV cache each, and is unmeasured.
+                          v0.27.1-a10g-cohost-seqs2 is that with max_num_seqs 2, the release drill's regressed candidate.
                           experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
                         enum:
                         - v0.27.1-a10g
                         - v0.27.1-a10g-prefix-cache
                         - v0.27.1-a10g-prefix-cache-mbt2048
+                        - v0.27.1-a10g-cohost
+                        - v0.27.1-a10g-cohost-seqs2
                         - experimental-a10g
                         type: string
                     required:

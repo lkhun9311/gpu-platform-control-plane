@@ -385,6 +385,10 @@ func applyDrain(infd *platformv1.InferenceDeployment, dep *appsv1.Deployment) {
 		}
 	case infd.Spec.Engine != nil && engineStrategy(infd).Type == appsv1.RollingUpdateDeploymentStrategyType:
 		drain = surgeDrainSeconds
+	case infd.Spec.Engine != nil && cohosted(infd):
+		// A co-host engine is replaced in place, since its card has no third device for a surge, while a canary beside it takes the new requests.
+		// The drain lets the streams it already holds finish instead of being cut when Recreate signals it.
+		drain = surgeDrainSeconds
 	case infd.Spec.Engine == nil:
 		// The model-release rehearsal found this gap: 2 of 42 stable requests failed with 502 while a one-replica server rolled.
 		// Without a preStop hook the old Pod was signalled as soon as the new one was Ready.

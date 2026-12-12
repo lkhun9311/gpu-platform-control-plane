@@ -201,6 +201,14 @@ const VLLMProfileV0271A10GPrefixCache = "v0.27.1-a10g-prefix-cache"
 // It exists for the routing 2×2 study, hack/prefix-route/2026-12-09-routing-2x2/README.md, which asks whether a larger prefill step changes what pricing pending prefill does to the tail; it is unmeasured.
 const VLLMProfileV0271A10GPrefixCacheMBT2048 = "v0.27.1-a10g-prefix-cache-mbt2048"
 
+// VLLMProfileV0271A10GCohost is VLLMProfileV0271A10G sized so two engines share one A10G, for a release canary beside its stable.
+// Its context is 4096 tokens and its KV cache an absolute 3 GiB, sized from the engine's measured memory report; its latency has not been measured.
+const VLLMProfileV0271A10GCohost = "v0.27.1-a10g-cohost"
+
+// VLLMProfileV0271A10GCohostSeqs2 is VLLMProfileV0271A10GCohost with max_num_seqs 2 instead of 16 and nothing else changed.
+// It exists as the release drill's regressed candidate: under the drill's concurrency its requests queue, which the release gate must refuse.
+const VLLMProfileV0271A10GCohostSeqs2 = "v0.27.1-a10g-cohost-seqs2"
+
 // VLLMProfileExperimentalA10G renders a reviewed vLLM release with the measured A10G settings and an explicit async-scheduling choice.
 // It exists so an engine-version study can run engines nobody has measured, under a name that cannot be mistaken for a validated profile.
 // The CRD refuses HoldCap on it, because HoldCap was measured on v0.27.1-a10g only.
@@ -356,8 +364,10 @@ type VLLMEngine struct {
 	// profile is the engine configuration measured on one A10G with Qwen2.5-3B-Instruct.
 	// v0.27.1-a10g-prefix-cache is the same configuration with prefix caching on, for the prefix-aware routing study.
 	// v0.27.1-a10g-prefix-cache-mbt2048 is that with max_num_batched_tokens 2048 instead of 512, for the routing 2x2 study, and is unmeasured.
+	// v0.27.1-a10g-cohost runs two engines on one A10G advertised as two devices, with a 4096-token context and a 3 GiB KV cache each, and is unmeasured.
+	// v0.27.1-a10g-cohost-seqs2 is that with max_num_seqs 2, the release drill's regressed candidate.
 	// experimental-a10g is the same settings on the release and async-scheduling choice named in experimental, and is unmeasured.
-	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;v0.27.1-a10g-prefix-cache-mbt2048;experimental-a10g
+	// +kubebuilder:validation:Enum=v0.27.1-a10g;v0.27.1-a10g-prefix-cache;v0.27.1-a10g-prefix-cache-mbt2048;v0.27.1-a10g-cohost;v0.27.1-a10g-cohost-seqs2;experimental-a10g
 	// +required
 	Profile string `json:"profile"`
 

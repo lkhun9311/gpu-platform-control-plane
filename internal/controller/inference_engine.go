@@ -50,6 +50,9 @@ type vllmProfile struct {
 	args []string
 	// instanceTypes are the nodes the profile was measured on, so a cluster with other GPUs cannot run it under its name.
 	instanceTypes []string
+	// nodeLabel is the label, set to "true", that the node group the profile is sized for carries.
+	// A profile sized for a whole card must not land on a card advertised as two devices, and a profile sized for half must not take a whole one.
+	nodeLabel string
 }
 
 // measuredA10GArgs are the admission study's engine settings, shared by every v0.27.1 profile.
@@ -70,6 +73,27 @@ func measuredA10GArgs(cachingArg, batchedArg string) []string {
 // measuredBatchedArg is 512, not the base manifest's 2048: the pilot replaced it (PP_BUDGET), and the measurement is the pilot's.
 const measuredBatchedArg = "--max-num-batched-tokens=512"
 
+// cohostArgs are the settings of two engines sharing one A10G, sized in cohost_sizing.go.
+// The context is cut from 16384 to 4096 and the sequences from 64 to maxNumSeqs, so the worst case of every admitted sequence at full context fits the fixed cache.
+// Both memory flags are passed because they do different jobs: the fraction is vLLM's startup check of free memory, and the absolute cache is the sizing.
+// A fraction alone was measured giving two identical engines 3.33 and 1.52 GiB of cache, because the second counts the first's memory as its own usage.
+func cohostArgs(maxNumSeqs int) []string {
+	return []string{
+		"--dtype=half",
+		fmt.Sprintf("--max-model-len=%d", cohostMaxModelLen),
+		fmt.Sprintf("--max-num-seqs=%d", maxNumSeqs),
+		cohostUtilizationArg,
+		fmt.Sprintf("--kv-cache-memory=%d", cohostKVCacheBytes),
+		"--no-enable-prefix-caching",
+		measuredBatchedArg,
+		"--scheduling-policy=priority",
+		"--no-async-scheduling",
+	}
+}
+
+// sharingGPULabel marks the node group whose one card the time-slicing plugin advertises as two devices.
+const sharingGPULabel = "platform.lkhun9311.github.io/gpu-sharing"
+
 // a10gInstanceTypes are the g5 sizes that carry exactly one A10G; the measured sessions ran on g5.xlarge.
 var a10gInstanceTypes = []string{"g5.xlarge", "g5.2xlarge", "g5.4xlarge", "g5.8xlarge", "g5.16xlarge"}
 
@@ -77,12 +101,14 @@ var vllmProfiles = map[string]vllmProfile{
 	platformv1.VLLMProfileV0271A10G: {
 		args:          measuredA10GArgs("--no-enable-prefix-caching", measuredBatchedArg),
 		instanceTypes: a10gInstanceTypes,
+		nodeLabel:     exclusiveGPULabel,
 	},
 	// The routing study needs engines that keep shared prefixes, so caching is on and nothing else moves.
 	// The CRD refuses HoldCap on this profile, because HoldCap was measured with caching off.
 	platformv1.VLLMProfileV0271A10GPrefixCache: {
 		args:          measuredA10GArgs("--enable-prefix-caching", measuredBatchedArg),
 		instanceTypes: a10gInstanceTypes,
+		nodeLabel:     exclusiveGPULabel,
 	},
 	// The routing 2x2 study crosses the routing policy with the engine's prefill step, so only the step budget moves.
 	// 2048 is the base manifest's value, which the pilot's 512 replaced; no A10G engine here has been measured with it.
@@ -90,6 +116,19 @@ var vllmProfiles = map[string]vllmProfile{
 	platformv1.VLLMProfileV0271A10GPrefixCacheMBT2048: {
 		args:          measuredA10GArgs("--enable-prefix-caching", "--max-num-batched-tokens=2048"),
 		instanceTypes: a10gInstanceTypes,
+		nodeLabel:     exclusiveGPULabel,
+	},
+	// Two of these share one card; the release canary runs beside its stable without a second GPU.
+	platformv1.VLLMProfileV0271A10GCohost: {
+		args:          cohostArgs(cohostMaxNumSeqs),
+		instanceTypes: a10gInstanceTypes,
+		nodeLabel:     sharingGPULabel,
+	},
+	// The release drill's regressed candidate, which moves only the sequence limit so the regression is that one setting.
+	platformv1.VLLMProfileV0271A10GCohostSeqs2: {
+		args:          cohostArgs(2),
+		instanceTypes: a10gInstanceTypes,
+		nodeLabel:     sharingGPULabel,
 	},
 }
 
@@ -132,7 +171,13 @@ func engineProfile(infd *platformv1.InferenceDeployment) (vllmProfile, bool) {
 	if err != nil {
 		return vllmProfile{}, false
 	}
-	return vllmProfile{args: args, instanceTypes: a10gInstanceTypes}, true
+	return vllmProfile{args: args, instanceTypes: a10gInstanceTypes, nodeLabel: exclusiveGPULabel}, true
+}
+
+// cohosted reports whether the spec's engine profile is sized to share its card with another engine.
+func cohosted(infd *platformv1.InferenceDeployment) bool {
+	p, ok := engineProfile(infd)
+	return ok && p.nodeLabel == sharingGPULabel
 }
 
 // holdCapRequested reports whether the spec asks for HoldCap.
@@ -230,9 +275,9 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
 			MatchExpressions: []corev1.NodeSelectorRequirement{
 				{Key: corev1.LabelInstanceTypeStable, Operator: corev1.NodeSelectorOpIn, Values: p.instanceTypes},
-				// The sharing node group is the same A10G advertised as several nvidia.com/gpu, so one of them is not the whole card the profile's 0.90 memory share assumes.
-				// Only the exclusive GPU groups in infra/aws/cluster/eks.tf carry this label.
-				{Key: exclusiveGPULabel, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}},
+				// The sharing node group is the same A10G advertised as several nvidia.com/gpu, so one of them is not the whole card a 0.90 memory share assumes.
+				// Only the exclusive GPU groups in infra/aws/cluster/eks.tf carry exclusiveGPULabel, and only the sharing group carries sharingGPULabel.
+				{Key: p.nodeLabel, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}},
 			},
 		}}},
 	}}

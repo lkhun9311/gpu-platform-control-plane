@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -205,6 +206,21 @@ var _ = Describe("InferenceDeployment HoldCap validation", func() {
 		o.Spec.Admission = nil
 		o.Spec.Routing = &platformv1.InferenceRouting{Policy: platformv1.RoutingPolicyPendingPrefill}
 		Expect(k8sClient.Create(ctx, o)).To(Succeed())
+	})
+
+	// The co-host profiles are what a release canary runs beside its stable on one card, so the CRD must take both.
+	// HoldCap was measured on a whole card, so it must stay off them.
+	// Mutation that turns this red: drop either profile from the enum, or let the HoldCap rule name it.
+	It("accepts both co-host profiles and refuses HoldCap on them", func() {
+		for i, profile := range []string{platformv1.VLLMProfileV0271A10GCohost, platformv1.VLLMProfileV0271A10GCohostSeqs2} {
+			o := holdCap(fmt.Sprintf("holdcap-cohost-%d", i))
+			o.Spec.Engine.VLLM.Profile = profile
+			refused(o, "HoldCap requires engine profile v0.27.1-a10g")
+			o = holdCap(fmt.Sprintf("cohost-%d", i))
+			o.Spec.Engine.VLLM.Profile = profile
+			o.Spec.Admission = nil
+			Expect(k8sClient.Create(ctx, o)).To(Succeed())
+		}
 	})
 
 	experimental := func(name, async string) *platformv1.InferenceDeployment {
