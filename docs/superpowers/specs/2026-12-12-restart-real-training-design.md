@@ -73,6 +73,8 @@ Determinism at the large size is established only when `reference-2` reproduces 
 If that comparison fails, the runner stops after those two cases.
 
 Abort conditions, added to the earlier ones: `reference-2` not ACCEPTED, or any case of the first round (`*-1`) not ACCEPTED.
+A case whose whole enforced slot cannot fit in the remaining registered cap is NOTRUN, every later case is also NOTRUN, and no figure is reported for any such case.
+A run with any NOTRUN case has not completed the registered 3 x 3 fault cases and is reported as incomplete, never as a partial pass rate.
 
 Recovery, per case: from the fault (the trainer's own `fault` record, placed on the runner's clock by the probes, for `rank-kill` and `hang`; the runner's termination mark, already on its clock, for `terminate-wait`) to the later of the two ranks' first step of attempt 2.
 Lost work is the last step every rank of attempt 1 completed minus the resumed checkpoint: 10 for `rank-kill` (step 150 completed, its save cut), 9 for `hang` (step 150 never completed), and the observed count for `terminate-wait` even when training publishes another checkpoint after the request.
@@ -102,8 +104,13 @@ This decision is read from the EKS rows only.
 
 ## Budget
 
-`restart_gpu_budget` for the stage is 29,940 s of enforced shares, so TTL_MINUTES must be at least 579 (619 with the destroy), within the 700-minute credential limit.
-That is a bound the deadlines enforce, not the expected time.
+Expected GPU time is 311 s from purchase to the first case, measured in the 2026-11-04 full session from scale at 00:35:58 to first submit at 00:41:09.
+The expected cases and scale-down are 3 x 240 s for `reference`, `reference-2` and `no-rng-control`, 3 x 250 s for `rank-kill`, 3 x 310 s for `hang` including the 60 s collective timeout, 3 x 660 s for `terminate-wait`, 2 x 300 s to replenish after the first two terminate-waits, and 300 s to scale down, making 5,591 s total.
+The per-case inputs are the 2026-11-04 measured slots of 141 s for rank-kill, 101-102 s for DCGM and 477-484 s for terminate-wait from submit to next submit.
+The allowance beyond those measurements estimates the GPT workload because its GPU step time is not yet measured for 300 steps, a 129.6 MB checkpoint every 10 steps and the 0.25 s step sleep used only by terminate-wait.
+Twice 5,591 s is 11,182 s, registered as `RESTART_REALTRAIN_GPU_CAP=11220`, or 187 min.
+`restart_gpu_budget` returns the smaller of that cap and the sum of enforced shares, so TTL_MINUTES must be at least 267 (307 with the destroy), within the 700-minute credential limit.
+The cap is the total bound the deadlines enforce while every per-case share remains enforced unchanged.
 The per-case sleep change does not alter those enforced shares or any case budget.
 The launch checks of `retarget` and `corelimit` hold here too: the operator revision and digest given and deployed, and the nightly destroy workflow disabled by hand for the session.
 

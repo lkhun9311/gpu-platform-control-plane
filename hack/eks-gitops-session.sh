@@ -109,7 +109,7 @@
 #                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md) or `realtrain` (a small GPT
 #                     on Tiny Shakespeare, two baselines, the RNG control, rank-kill, hang and terminate-wait three times
 #                     each on two nodes, docs/superpowers/specs/2026-12-12-restart-real-training-design.md; needs
-#                     RESTART_CORPUS and TTL_MINUTES of at least 579); a stage whose TTL_MINUTES and destroy outlive a
+#                     RESTART_CORPUS and TTL_MINUTES of at least 267); a stage whose TTL_MINUTES and destroy outlive a
 #                     720-minute credential is refused
 #   RESTART_CORPUS    with RESTART_STAGE=realtrain, the path of Tiny Shakespeare's input.txt on this machine, checked
 #                     against its pinned sha256 before anything is built
@@ -1561,12 +1561,8 @@ train_run() {
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${TRAIN_GPU_BUDGET}s their steps may take; raise TTL_MINUTES"
     return 1
   fi
-  # Experiment C registers its GPU bound as the GPU budget itself, so its deadline is set there rather than at
-  # whatever the watchdog leaves: a setup that ran fast would otherwise leave the node a longer leash than the
-  # registration's bound (the registration's review, finding 4).
-  if [[ "$TRAIN" == allreduce ]]; then
-    gpu_min=$(((TRAIN_GPU_BUDGET + 59) / 60))
-  fi
+  # Experiment C and realtrain register the GPU budget as the bound, so a fast setup must not leave the nodes a longer leash than the registration.
+  gpu_min="$(train_gpu_deadline_minutes "$TRAIN" "${RESTART_STAGE:-}" "$TRAIN_GPU_BUDGET" "$gpu_min")"
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh

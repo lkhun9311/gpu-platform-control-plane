@@ -90,6 +90,12 @@ RESTART_CORPUS_PATH=$RESTART_MOUNT/corpus/input.txt
 # The realtrain stage's in-trainer fault step and save interval; train.py and score_eks.py register the same.
 RESTART_REALTRAIN_FAULT_STEP=150
 RESTART_REALTRAIN_SAVE_EVERY=10
+# The expected realtrain GPU time is 311 s from purchase to the first case, measured in the 2026-11-04 full session from scale at 00:35:58 to first submit at 00:41:09.
+# The expected cases and scale-down add 3 x 240 s for reference, reference-2 and no-rng-control, 3 x 250 s for rank-kill, 3 x 310 s for hang including the 60 s collective timeout, 3 x 660 s for terminate-wait, 2 x 300 s to replenish after the first two terminate-waits, and 300 s to scale down, for 5,591 s total.
+# The per-case inputs use the 2026-11-04 measured slots of 141 s for rank-kill, 101-102 s for DCGM and 477-484 s for terminate-wait from submit to next submit.
+# Their remaining allowance estimates the GPU workload because its 300 steps, 129.6 MB checkpoint every 10 steps and 0.25 s step sleep only in terminate-wait have not had their GPU step time measured.
+# Twice 5,591 s is 11,182 s, registered as the 11,220 s or 187 min bound.
+RESTART_REALTRAIN_GPU_CAP=11220
 RESTART_POLL="${RESTART_POLL:-1}"
 RESTART_FENCED_ANN=platform.lkhun9311.github.io/fenced-nodes
 RESTART_FAULT_FLAGS=(--gpu-fault-source=dcgm --gpu-fault-evict-workloads)
@@ -269,7 +275,13 @@ restart_gpu_budget() {
     prev="$case"
   done
   # The scale-down's wait for every instance to end, and 300 s for the calls around it.
-  echo $((total + WAIT_GPU_GONE + 300))
+  total=$((total + WAIT_GPU_GONE + 300))
+  # The cap bounds realtrain's total while the smaller value wins if its enforced shares ever fall below the cap.
+  if [[ "${RESTART_STAGE:-}" == realtrain && "$total" -gt "$RESTART_REALTRAIN_GPU_CAP" ]]; then
+    echo "$RESTART_REALTRAIN_GPU_CAP"
+  else
+    echo "$total"
+  fi
 }
 
 # restart_ttl_refusal STAGE TTL_MINUTES GPU_BUDGET SESSION_SECONDS: TTL_MINUTES covers the session's waits, and it and
@@ -676,7 +688,7 @@ RESTART_LATEST_CALL=20
 
 # restart_registered_stage: RESTART_STAGE is one whose registration names its operator and has the nightly destroy
 # disabled for the session.
-# realtrain adopts both, since its 579-minute deadline crosses any 18:00 UTC window wherever it starts.
+# realtrain adopts both because its long paid deadline crosses an 18:00 UTC window for some start times.
 restart_registered_stage() {
   case "${RESTART_STAGE:-}" in retarget | corelimit | realtrain) return 0 ;; esac
   return 1

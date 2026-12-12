@@ -15,6 +15,16 @@ TRAIN_GPU_QUOTA_CODE="L-DB2E81BA"
 # The account quota "All G and VT Spot Instance Requests", in vCPU, which the GPU case's Spot nodes count against.
 TRAIN_GPU_SPOT_QUOTA_CODE="L-3819A6DF"
 
+# train_gpu_deadline_minutes MODE RESTART_STAGE GPU_BUDGET WATCHDOG_MINUTES: the paid nodes' registered leash.
+train_gpu_deadline_minutes() {
+  local mode="$1" stage="$2" budget="$3" watchdog_minutes="$4"
+  if [[ "$mode" == allreduce || "$mode" == restart && "$stage" == realtrain ]]; then
+    echo $(((budget + 59) / 60))
+  else
+    echo "$watchdog_minutes"
+  fi
+}
+
 # train_spot_price_gate REGION TYPE CEILING [ZONE]: the highest current Spot price of TYPE over the zones that offer it.
 # A zone restricts the query because a pinned node group cannot buy capacity in the region's other zones.
 train_spot_price_gate() {

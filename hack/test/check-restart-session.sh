@@ -743,9 +743,10 @@ if [[ "$out" == "22320"$'\n'*"needs TTL_MINUTES of at least 452"*"rc=1"$'\n'*"co
 else
   bad "corelimit's budget: $out"
 fi
-out="$(budget 'RESTART_STAGE=realtrain; restart_apply_stage; restart_gpu_budget; restart_ttl_refusal realtrain 578 "$(restart_gpu_budget)" 1200; echo "rc=$?"; restart_ttl_refusal realtrain 579 "$(restart_gpu_budget)" 1200; echo "rc=$?"')"
-if [[ "$out" == "29940"$'\n'*"needs TTL_MINUTES of at least 579"*"rc=1"$'\n'*"covers its 579"*"rc=0" ]]; then
-  ok "realtrain's GPU budget of 29940 s, and its TTL_MINUTES of at least 579"
+out="$(budget 'for stage in smoke full retarget corelimit realtrain; do RESTART_STAGE=$stage; printf "%s=%s " "$stage" "$(restart_gpu_budget)"; done; echo; RESTART_STAGE=realtrain RESTART_REALTRAIN_GPU_CAP=40000; echo "smaller=$(restart_gpu_budget)"; RESTART_REALTRAIN_GPU_CAP=11220; restart_ttl_refusal realtrain 266 "$(restart_gpu_budget)" 1200; echo "rc=$?"; restart_ttl_refusal realtrain 267 "$(restart_gpu_budget)" 1200; echo "rc=$?"')"
+realtrain_share_sum=$((30000 - 60))
+if [[ "$out" == "smoke=12480 full=26640 retarget=15420 corelimit=22320 realtrain=11220 "$'\n'"smaller=$realtrain_share_sum"$'\n'*"needs TTL_MINUTES of at least 267"*"rc=1"$'\n'*"covers its 267"*"rc=0" ]]; then
+  ok "every stage's pinned GPU budget, and realtrain's TTL_MINUTES floor of 267"
 else
   bad "realtrain's budget: $out"
 fi

@@ -57,6 +57,17 @@ export PATH="$work/bin:$PATH" TRAIN_POLL=0
 # shellcheck source=hack/lib/train-session.sh
 source hack/lib/train-session.sh
 
+# The registered GPU bound selects the paid deadline only for allreduce and realtrain.
+out="$(for row in allreduce:none:13800:400:230 restart:realtrain:11220:400:187 restart:smoke:12480:300:300 restart:full:26640:300:300 restart:retarget:15420:300:300 restart:corelimit:22320:300:300 ddp:none:7200:300:300; do
+  IFS=: read -r mode stage budget watchdog want <<<"$row"
+  printf '%s:%s=%s/%s\n' "$mode" "$stage" "$(train_gpu_deadline_minutes "$mode" "$stage" "$budget" "$watchdog")" "$want"
+done)"
+if [[ "$out" == $'allreduce:none=230/230\nrestart:realtrain=187/187\nrestart:smoke=300/300\nrestart:full=300/300\nrestart:retarget=300/300\nrestart:corelimit=300/300\nddp:none=300/300' ]]; then
+  ok "allreduce and realtrain use their registered GPU bounds while every other deadline keeps the watchdog leash"
+else
+  bad "the training GPU deadline choices: $(tr '\n' ' ' <<<"$out")"
+fi
+
 # A fresh scenario directory per case, so no answer leaks from one case into the next.
 scenario() { STUB="$work/s$((++case_n))"; export STUB; mkdir -p "$STUB"; : >"$STUB/calls.log"; : >"$STUB/counts"; }
 case_n=0
