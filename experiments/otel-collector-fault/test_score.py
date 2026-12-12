@@ -1,0 +1,238 @@
+"""Tests for score.py: a fixture run that passes, and one change per gate that must turn it.
+
+Each fixture is written as hack/otel-load-kind.sh writes a BLOCKS run, from the registered contract's settings.
+A rule that never fails passes every test that only asks it to stay quiet, so every gate has a case that breaks it.
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import score  # noqa: E402
+
+CONTRACT = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "contract.json")))
+OPS = CONTRACT["trace"]["operations"]
+NS = score.NS
+# The client Pod's uptime and the host clock at the first block's start; each block is 1000 s after the last.
+UP0_CS = 100_000
+HOST0 = 1_800_000_000 * NS
+
+
+def build(out, mutate=None):
+    """Writes a passing BLOCKS run into out; mutate(state) may change the state before it is written."""
+    run = CONTRACT["run"]
+    kinds = run["blocks"].split()
+    rate, block_s = run["pace_rps"], run["block_s"]
+    st = {"kinds": kinds, "rows": [], "blocks": [], "settings": dict(run), "verdict": None, "jaeger_restarts": "0"}
+    per = rate * block_s
+    for b, kind in enumerate(kinds):
+        host_b = HOST0 + b * 1000 * NS
+        up_b = UP0_CS + b * 100_000
+        blk = {"kind": kind, "t0": up_b + 100, "clock": (host_b - 2_000_000, up_b / 100, host_b + 2_000_000),
+               "stamps": [("launch", host_b)], "start": {"ended": 1000.0 * b * 10, "exported": 1000.0 * b * 10, "export_error": 0.0},
+               "settled": True}
+        blk["end"] = dict(blk["start"])
+        blk["end"]["ended"] += per * 9
+        blk["end"]["exported"] += per * 9
+        if kind != "control":
+            # Fault at 30 s from t0 on the host clock (t0 is 1 s after launch), gone 2 s later, restored at 120 s,
+            # ready 8 s after that.
+            fs = host_b + 31 * NS
+            blk["stamps"] += [("old_uids", "u-%d-old" % b), ("fault_start", fs), ("collector_gone", fs + 2 * NS),
+                              ("restore_start", fs + 90 * NS), ("ready", fs + 98 * NS), ("new_uids", "u-%d-new" % b)]
+            if kind == "abrupt":
+                blk["stamps"].append(("force_deleted", fs + NS))
+            # 300 traces inside the window lose all their spans: 200 errored, 100 dropped in the queue.
+            blk["end"]["exported"] -= 2700
+            blk["end"]["export_error"] += 1800
+            blk["lost"] = range(int(40 * rate), int(40 * rate) + 300)
+        st["blocks"].append(blk)
+        for j in range(per):
+            idx = b * per + j
+            off = j * 100 // rate
+            lost = kind != "control" and j in blk["lost"]
+            st["rows"].append({"idx": idx, "tid": "%032x" % idx, "block": b, "off": off,
+                               "time": (blk["t0"] + off + 1, blk["t0"] + off + 5), "answered": True,
+                               "ops": [] if lost else list(OPS)})
+    if mutate:
+        mutate(st)
+    write(out, st)
+
+
+def write(out, st):
+    os.makedirs(os.path.join(out, "client-raw", "out"))
+    s = st["settings"]
+    with open(os.path.join(out, "blocks.txt"), "w") as f:
+        for k in ("blocks", "pace_rps", "block_s", "fault_at_s", "fault_hold_s", "settle_s", "concurrency"):
+            f.write("%s=%s\n" % (k, s[k]))
+    with open(os.path.join(out, "plan.tsv"), "w") as plan, open(os.path.join(out, "requests.jsonl"), "w") as req, \
+            open(os.path.join(out, "traces.jsonl"), "w") as tr, \
+            open(os.path.join(out, "client-raw", "out", "time.0"), "w") as tm:
+        for r in st["rows"]:
+            plan.write("\t".join([str(r["idx"]), r["tid"], "0" * 16, "otel-a", "model-otel-a", "rid-%d" % r["idx"], "4",
+                                  str(r["off"]), str(r["block"])]) + "\n")
+            req.write(json.dumps({"idx": r["idx"], "status": 200 if r["answered"] else 503, "done": r["answered"],
+                                  "prompt_tokens": 1 if r["answered"] else None, "completion_tokens": 16}) + "\n")
+            tr.write(json.dumps({"trace_id": r["tid"], "operations": sorted(r["ops"])}) + "\n")
+            if r["time"]:
+                tm.write("%d %d %d\n" % (r["idx"], r["time"][0], r["time"][1]))
+    for b, blk in enumerate(st["blocks"]):
+        d = os.path.join(out, "blocks", str(b))
+        os.makedirs(d)
+        open(os.path.join(out, "client-raw", "out", "t0.%d" % b), "w").write("%d\n" % blk["t0"])
+        h1, u, h2 = blk["clock"]
+        open(os.path.join(d, "clock-before.txt"), "w").write("%d %.2f %d\n" % (h1, u, h2))
+        with open(os.path.join(d, "fault.tsv"), "w") as f:
+            for name, v in blk["stamps"]:
+                f.write("%s %s\n" % (name, v))
+            if blk["settled"]:
+                f.write("settled 1\n")
+        for label in ("start", "settled"):
+            vals = blk["start"] if label == "start" else blk["end"]
+            if vals is None:
+                continue
+            with open(os.path.join(d, "gateway-metrics.%s.txt" % label), "w") as f:
+                for stage, v in vals.items():
+                    f.write('gpuaas_gateway_trace_spans_total{stage="%s"} %s\n' % (stage, v))
+    v = st["verdict"] or {"checks": {
+        "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}},
+        "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
+                           "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
+        "gateway": {"restarts": "0"}}}
+    json.dump(v, open(os.path.join(out, "verdict.json"), "w"))
+    open(os.path.join(out, "jaeger-restarts.txt"), "w").write(st["jaeger_restarts"] + "\n")
+
+
+class ScoreTest(unittest.TestCase):
+    def run_case(self, mutate=None):
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        build(out, mutate)
+        return score.score(out, CONTRACT)
+
+    def assertFlagged(self, v, verdict, needle):
+        self.assertEqual(v["verdict"], verdict, v["invalid"] + v["fail"] + v["notes"])
+        self.assertTrue(any(needle in r for r in v["invalid"] + v["fail"] + v["notes"]),
+                        "no reason names %r: %s" % (needle, v["invalid"] + v["fail"] + v["notes"]))
+
+    def test_the_fixture_passes(self):
+        v = self.run_case()
+        self.assertEqual(v["verdict"], "PASS", v["invalid"] + v["fail"])
+        fault = [b for b in v["blocks"] if b["kind"] != "control"]
+        self.assertTrue(all(b["spans_missing"] == 2700 and b["gateway_spans"]["inferred_drop"] == 900 for b in fault))
+        self.assertTrue(all(b["spans_missing_not_covered_by_gateway_counters"] == 0 for b in fault))
+
+    def test_a1_a_control_span_missing_fails(self):
+        def m(st):
+            st["rows"][5]["ops"] = OPS[:-1]
+        self.assertFlagged(self.run_case(m), "FAIL", "A1 block 0")
+
+    def test_a1_a_control_drop_on_the_counters_fails(self):
+        def m(st):
+            st["blocks"][0]["end"]["exported"] -= 3
+        self.assertFlagged(self.run_case(m), "FAIL", "A1 block 0")
+
+    def test_a2_the_same_collector_pod_fails(self):
+        def m(st):
+            st["blocks"][1]["stamps"] = [(n, "u-1-old" if n == "new_uids" else v) for n, v in st["blocks"][1]["stamps"]]
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1")
+
+    def test_a2_an_abrupt_block_without_force_deletion_fails(self):
+        def m(st):
+            st["blocks"][2]["stamps"] = [s for s in st["blocks"][2]["stamps"] if s[0] != "force_deleted"]
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 2 (abrupt)")
+
+    def test_a2_a_short_outage_fails(self):
+        def m(st):
+            st["blocks"][1]["stamps"] = [(n, v + 70 * NS if n == "collector_gone" else v) for n, v in st["blocks"][1]["stamps"]]
+        self.assertFlagged(self.run_case(m), "FAIL", "A2 block 1")
+
+    def test_a3_a_refused_request_in_a_fault_block_fails(self):
+        def m(st):
+            st["rows"][2100 + 500]["answered"] = False
+        self.assertFlagged(self.run_case(m), "FAIL", "A3 block 1")
+
+    def test_a3_slow_requests_in_the_window_fail(self):
+        def m(st):
+            for r in st["rows"][2100 + 400:2100 + 450]:
+                r["time"] = (r["time"][0], r["time"][0] + 50)
+        self.assertFlagged(self.run_case(m), "FAIL", "A3 block 1")
+
+    def test_a4_a_loss_the_counters_do_not_show_fails(self):
+        def m(st):
+            st["blocks"][1]["end"]["exported"] += 2700
+            st["blocks"][1]["end"]["export_error"] -= 1800
+            st["blocks"][1]["end"]["ended"] += 0
+        self.assertFlagged(self.run_case(m), "FAIL", "A4 block 1")
+
+    def test_a5_a_loss_outside_the_window_fails(self):
+        def m(st):
+            st["rows"][2100 + 5]["ops"] = []
+        self.assertFlagged(self.run_case(m), "FAIL", "A5")
+
+    def test_a6_a_late_ready_is_censored(self):
+        def m(st):
+            st["blocks"][2]["stamps"] = [(n, v + 70 * NS if n == "ready" else v) for n, v in st["blocks"][2]["stamps"]]
+        self.assertFlagged(self.run_case(m), "FAIL", "A6 block 2")
+
+    def test_a6_an_incomplete_trace_after_recovery_fails(self):
+        def m(st):
+            st["rows"][2 * 2100 + 2050]["ops"] = OPS[:3]
+        self.assertFlagged(self.run_case(m), "FAIL", "A6 block 2")
+
+    def test_a7_a_ledger_mismatch_fails(self):
+        def m(st):
+            st["verdict"] = {"checks": {
+                "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 4]}},
+                "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
+                                   "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
+                "gateway": {"restarts": "0"}}}
+        self.assertFlagged(self.run_case(m), "FAIL", "A7")
+
+    def test_a8_late_dispatch_invalidates(self):
+        def m(st):
+            for r in st["rows"][100:130]:
+                r["time"] = (r["time"][0] + 20, r["time"][1] + 20)
+        self.assertFlagged(self.run_case(m), "INVALID", "started more than")
+
+    def test_an_unsent_request_invalidates(self):
+        def m(st):
+            st["rows"][7]["time"] = None
+        self.assertFlagged(self.run_case(m), "INVALID", "were not sent")
+
+    def test_an_unsettled_block_invalidates(self):
+        def m(st):
+            st["blocks"][3]["settled"] = False
+        self.assertFlagged(self.run_case(m), "INVALID", "did not settle")
+
+    def test_unread_counters_invalidate(self):
+        def m(st):
+            st["blocks"][4]["end"] = None
+        self.assertFlagged(self.run_case(m), "INVALID", "span counters were not read")
+
+    def test_a_jaeger_restart_invalidates(self):
+        def m(st):
+            st["jaeger_restarts"] = "1"
+        self.assertFlagged(self.run_case(m), "INVALID", "Jaeger")
+
+    def test_no_errored_export_is_inconclusive(self):
+        def m(st):
+            for blk in st["blocks"]:
+                if blk["kind"] != "control":
+                    blk["end"]["exported"] += 1800
+                    blk["end"]["export_error"] -= 1800
+        self.assertFlagged(self.run_case(m), "INCONCLUSIVE", "never exercised")
+
+    def test_other_settings_are_a_rehearsal(self):
+        def m(st):
+            st["settings"]["fault_hold_s"] = 89
+        v = self.run_case(m)
+        self.assertEqual(v["verdict"], "REHEARSAL-PASS")
+
+
+if __name__ == "__main__":
+    unittest.main()
