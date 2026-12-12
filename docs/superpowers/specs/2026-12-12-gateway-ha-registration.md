@@ -212,7 +212,8 @@ Three of the changes make the scorer do what this page already said; the other t
   It now makes test B's comparisons, test C's zero-downtime verdict and the D, E and F verdicts inconclusive for such an arm, and lists E as well.
 - **A rerun names the ramp that decides its eligibility.**
   A run of drills alone has no ramp, so scored alone its drills are now inconclusive, without contradiction.
-  The scorer takes `--ramp-score <score.json>` to read the medians from another scored run of this study, refuses one whose ramp was not scored with 3 conclusive repetitions per arm, and records the source in its output.
+  The scorer takes `--ramp-score <score.json>` to read the medians from another scored run of this study, and records the source in its output.
+  It refuses a source whose ramp was not scored with 3 conclusive repetitions per arm, and one with any finding about the whole run, such as uncommitted code; a finding about one drill or limit test does not void the ramp.
   For `gwha-run-3d` that source is `gwha-run-2`, as amendment 3 said in words.
 - **An unexposed repetition is not a pass.**
   The page says a repetition passes only when it was exposed, safe and available; the scorer's `pass` field had left exposure out, though such a repetition was already listed as inconclusive and could not make a verdict pass.
