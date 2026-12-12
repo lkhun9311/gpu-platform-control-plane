@@ -2081,6 +2081,8 @@ fi
 # engine to zero once the study has finished with it; the study's directory is never opened.
 INTEGRATION_READY=""
 INTEGRATION_DIR="$EXDIR/integration"
+# shellcheck source=hack/eks-integration/release-study.sh
+. hack/eks-integration/release-study.sh || die "could not source hack/eks-integration/release-study.sh"
 # A failure here is logged, not counted, because a counted failure would stop the registered study from buying its card.
 integration_prepare() {
   local registry
@@ -2159,7 +2161,16 @@ if [[ "$SERVE" == yes ]]; then
           bad "study stopped: $(cat "$EXDIR/holdcap-study/STOPPED" 2>/dev/null || echo 'no reason recorded'); the cells written are kept"
         fi
         # After the study has written and scored everything it keeps, and before the card goes.
-        if [[ -n "$INTEGRATION_READY" ]]; then integration_run; fi
+        # The study's collector goes first, whichever way the study ended, so the phases' Pods are placed on CPU nodes
+        # it no longer holds; a collector that will not go leaves the phases unrun rather than run short of CPU.
+        if [[ -n "$INTEGRATION_READY" ]]; then
+          if why="$(release_study "$CLUSTER" holdcap-study "$INTEGRATION_DIR/study-release")"; then
+            ok "integration: $why"
+            integration_run
+          else
+            bad "integration: the study's Pods were not released ($why), so the phases are not run"
+          fi
+        fi
       fi
     elif [[ "$STUDY" == release ]]; then
       log "study: release, until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin"
