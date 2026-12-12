@@ -266,6 +266,10 @@ Written before any run of the current code, after a second review of the scorer.
 The first change can turn a fail into a pass, but only through requests sent in a window's last second, and it can turn a pass into an inconclusive by leaving a window under 20 requests; the second can only turn a pass into an inconclusive; the third can only turn an inconclusive into a fail.
 `test_score.py` holds a fixture for each, and each was seen to fail with its change reverted.
 
+Both archived runs were rescored from their row files with amendments 5 and 7 together.
+The D, E and F verdicts are the ones `score-rescored.json` already records: `gwha-run-2` D inconclusive (the fault was not exercised), E pass, F pass; `gwha-run-3d` D pass, E and F inconclusive (not rerun).
+Every scored repetition admitted no request in its fault window and held no unresolved request there.
+
 ## Tests, metrics and rules
 
 "Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]` or without a content frame, or one with an error frame or a frame that is not JSON.
