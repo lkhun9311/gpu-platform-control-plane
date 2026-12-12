@@ -10,8 +10,11 @@
 # What it does, on a cluster named $CLUSTER that it creates and deletes itself:
 #   1. builds the gateway from Dockerfile.gateway as image X, and X plus one LABEL as image Y, and pushes both to a
 #      registry container on the kind network, so each has a registry digest the way CI's push gives one;
-#   2. serves a bare repository holding a copy of config/gateway through `git daemon` on the kind network's gateway
-#      address, so Argo CD pulls from this machine and nothing touches GitHub;
+#   2. serves a bare repository holding a copy of config/gateway through `git daemon` in a container on the kind
+#      network, so Argo CD pulls from this machine and nothing touches GitHub;
+#      a daemon on the host, at the kind network's gateway address, was tried first and its connections from the
+#      repo-server timed out, most likely dropped by the host's firewall, and container-to-container traffic on the
+#      bridge does not pass through the host's input rules;
 #   3. installs Argo CD from the argo-cd chart at the version infra/aws/argo-bootstrap pins, and applies
 #      config/argocd/gateway.yaml with its repoURL changed and nothing else;
 #   4. commit A pins X with the same `kustomize edit set image` ci.yml runs, commit B pins Y the same way, and then
@@ -32,6 +35,8 @@
 #   - the final running digest is X;
 #   - the Application's sync history is A, then B, then the revert.
 # Convergence seconds and the prober's gaps are recorded, not judged, because one run on kind registers no bound.
+# A step whose Application keeps an error condition for ERROR_GRACE seconds, or that does not converge in STEP_TIMEOUT,
+# stops the drill there and prints the Application's own condition message, rather than waiting on a failure in silence.
 #
 # What it does not show: anything about EKS, ECR, the app-of-apps root or the other Applications, a CI workflow
 # making the commits, a webhook, or a change in behaviour between X and Y, which run the same binary.
@@ -58,11 +63,11 @@
 #   OUT=dir               the run directory (default results/<UTC date>-argo-revert-drill-<UTC time>); it must be empty
 #   REFRESH=poll          poll waits for Argo CD's own refresh, as production does with no webhook; annotate asks for one
 #   STEP_TIMEOUT=600      seconds each step may take to converge
+#   ERROR_GRACE=90        seconds an Application error condition may last before the step fails with its message
 #   REG_PORT=5055         the host port the registry container listens on, on 127.0.0.1
-#   GIT_PORT=9419         the port git daemon listens on, on the kind network's gateway address
 #   NODE_MEMORY=4g        the kind node's memory cap
 #   MIN_AVAIL_GIB=6       the available memory below which the run refuses to start
-#   KEEP=1                leaves the cluster and the registry up; git daemon still stops, so Argo CD loses its source
+#   KEEP=1                leaves the cluster, the registry and the git server up
 #   ALLOW_DIRTY=1         runs with uncommitted changes under the paths the drill builds and deploys from
 #
 # Exit 0 is PASS, 1 an assertion that failed, 2 a refusal or a setup failure.
@@ -126,7 +131,7 @@ for s in steps:
         (s.get("gateway_pods") == "1", f"{s.get('gateway_pods')} gateway Pods, want 1"),
         (s.get("running_digest") == w, f"running digest '{s.get('running_digest')}', want '{w}'"),
         (re.fullmatch(r"[0-9]+(\.[0-9]+)?", s.get("converged_s", "")) is not None,
-         f"did not converge: converged_s is '{s.get('converged_s')}'"),
+         f"did not converge: converged_s is '{s.get('converged_s')}', Application condition '{s.get('app_condition', '-')}'"),
         (s.get("smoke_readyz") == "200", f"smoke /readyz answered '{s.get('smoke_readyz')}', want 200"),
         (s.get("smoke_chat") == "401" and s.get("smoke_challenge") == "yes",
          f"smoke chat answered '{s.get('smoke_chat')}' with challenge '{s.get('smoke_challenge')}', want 401 with a Bearer challenge"),
@@ -200,13 +205,16 @@ NODE=$CLUSTER-control-plane
 NODE_IMAGE=kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
 REG_IMAGE=registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
 PROBE_IMAGE=curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+# The git server runs the Argo CD image, because it ships git-daemon and alpine/git does not.
+GIT_IMAGE=quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909
 ARGO_CHART_REPO=https://argoproj.github.io/argo-helm
 ARGO_VARS=infra/aws/argo-bootstrap/variables.tf
 REG_NAME=$CLUSTER-registry
+GIT_NAME=$CLUSTER-git
 REG_PORT=${REG_PORT:-5055}
-GIT_PORT=${GIT_PORT:-9419}
 REFRESH=${REFRESH:-poll}
 STEP_TIMEOUT=${STEP_TIMEOUT:-600}
+ERROR_GRACE=${ERROR_GRACE:-90}
 NODE_MEMORY=${NODE_MEMORY:-4g}
 MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-6}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -228,7 +236,7 @@ refuse() {
 
 # --- refusals, before anything is built or created ------------------------------------------------------------------
 case $REFRESH in poll | annotate) ;; *) refuse "REFRESH=$REFRESH; want poll or annotate" ;; esac
-for v in REG_PORT GIT_PORT STEP_TIMEOUT MIN_AVAIL_GIB; do
+for v in REG_PORT STEP_TIMEOUT ERROR_GRACE MIN_AVAIL_GIB; do
   [[ ${!v} =~ ^[0-9]+$ ]] || refuse "$v=${!v} is not a whole number"
 done
 if [ -e "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
@@ -237,7 +245,6 @@ fi
 for tool in docker kind kubectl helm kustomize jq git python3 curl ss awk; do
   command -v "$tool" >/dev/null || refuse "missing tool $tool (kustomize comes from make kustomize)"
 done
-[ -x "$(git --exec-path)/git-daemon" ] || refuse "git daemon is not installed, and it is what serves the local repository to Argo CD"
 
 # The chart version is read from the Terraform that installs Argo CD on EKS, so the drill cannot drift from it.
 ARGO_CHART=$(awk '/variable "argocd_chart_version"/ { f = 1 } f && /default[[:space:]]*=/ { gsub(/.*=[[:space:]]*"|".*/, ""); print; exit }' "$ARGO_VARS" 2>/dev/null)
@@ -259,14 +266,14 @@ fi
 
 # ss's own failure is a refusal, because an empty listing read as "nothing listens" would pass every port.
 listening=$(ss -ltnH 2>&1) || refuse "ss could not list listening sockets: $listening"
-for port in "$REG_PORT" "$GIT_PORT"; do
-  if awk '{ print $4 }' <<<"$listening" | grep -qE "[:.]$port\$"; then
-    refuse "port $port is already listening; set REG_PORT or GIT_PORT"
-  fi
-done
+if awk '{ print $4 }' <<<"$listening" | grep -qE "[:.]$REG_PORT\$"; then
+  refuse "port $REG_PORT is already listening; set REG_PORT"
+fi
 
-regs=$(docker ps -a -q --filter "name=^/${REG_NAME}\$" 2>&1) || refuse "docker could not list containers: $regs"
-[ -z "$regs" ] || refuse "a container named $REG_NAME already exists and this run did not create it"
+for name in "$REG_NAME" "$GIT_NAME"; do
+  found=$(docker ps -a -q --filter "name=^/${name}\$" 2>&1) || refuse "docker could not list containers: $found"
+  [ -z "$found" ] || refuse "a container named $name already exists and this run did not create it"
+done
 
 rc=0
 ko_listed "$CLUSTER" || rc=$?
@@ -287,7 +294,6 @@ CLONE=$WORK/clone
 SRV=$WORK/srv
 OWN_CLUSTER=0
 BUILT=0
-DAEMON_PID=""
 
 now() { date +%s.%N; }
 since() { awk -v a="$(now)" -v b="$1" 'BEGIN { printf "%.3f", a - b }'; }
@@ -319,11 +325,8 @@ die() {
 }
 
 teardown() {
-  if [ -n "$DAEMON_PID" ]; then
-    kill "$DAEMON_PID" >>"$LOG" 2>&1 || true
-  fi
   if [ "${KEEP:-0}" = 1 ]; then
-    log "KEEP=1: leaving cluster $CLUSTER, registry $REG_NAME and $WORK; git daemon has stopped, so Argo CD can no longer fetch"
+    log "KEEP=1: leaving cluster $CLUSTER, containers $REG_NAME and $GIT_NAME, and $WORK, which $GIT_NAME serves"
     return
   fi
   local id
@@ -436,17 +439,26 @@ mkdir -p "$CLONE/config" && cp -r config/gateway "$CLONE/config/gateway" || die 
 run g add -A || die "stage the seed"
 run g commit -q -m "chore: seed the gateway manifests from $(git rev-parse --short=12 HEAD)" || die "commit the seed"
 run g push -q origin main || die "push the seed"
-GW=$(docker network inspect kind --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2>>"$LOG" | tr ' ' '\n' | grep -E '^[0-9.]+$' | head -1)
-[ -n "$GW" ] || die "find the kind network's IPv4 gateway"
-REPO_URL=git://$GW:$GIT_PORT/drill.git
-git daemon --export-all --reuseaddr --listen="$GW" --port="$GIT_PORT" --base-path="$SRV" "$SRV" >>"$LOG" 2>&1 &
-DAEMON_PID=$!
+# The server runs as this user, so the bind-mounted repository is owned by the reader and git's ownership check passes.
+# It is read-only because serving a fetch never writes, and the drill's own pushes go to the same directory from the host.
+run docker run -d --restart=no --name "$GIT_NAME" --label "$RUN_LABEL" --network kind --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -v "$SRV:/srv/git:ro" --entrypoint git "$GIT_IMAGE" \
+  daemon --export-all --reuseaddr --base-path=/srv/git --listen=0.0.0.0 --port=9418 /srv/git || die "start the git server container"
+GIT_IP=$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "$GIT_NAME" 2>>"$LOG")
+[[ $GIT_IP =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "read the git server's address on the kind network (got '$GIT_IP')"
+# By address, because the Pods' DNS does not resolve docker's container names.
+REPO_URL=git://$GIT_IP/drill.git
+# Two checks before Argo CD is involved, so an unreachable server is a setup failure named here and not a stalled step.
+# The first fetches from another container on the kind network, which shows the daemon serves the repository.
+# The second opens a connection from the node, whose network namespace the repo-server's traffic leaves through.
 served=0
 for _ in $(seq 1 10); do
-  git ls-remote "$REPO_URL" main >>"$LOG" 2>&1 && { served=1; break; }
+  run docker run --rm --label "$RUN_LABEL" --network kind --user "$(id -u):$(id -g)" -e HOME=/tmp --entrypoint git \
+    "$GIT_IMAGE" ls-remote "$REPO_URL" main && { served=1; break; }
   sleep 1
 done
-[ "$served" = 1 ] || die "git daemon does not serve $REPO_URL"
+[ "$served" = 1 ] || die "the git server does not serve $REPO_URL on the kind network"
+run docker exec "$NODE" timeout 5 bash -c "exec 3<>/dev/tcp/$GIT_IP/9418" || die "the node cannot reach the git server at $GIT_IP:9418"
 
 log "== Argo CD (argo-cd chart $ARGO_CHART), CRDs, prober"
 run helm --kubeconfig "$KUBECONFIG" --kube-context "$KCTX" install argo-cd argo-cd --repo "$ARGO_CHART_REPO" \
@@ -531,30 +543,37 @@ smoke() {
 # Empty and null fields become "-", because read with a tab IFS merges empty fields and shifts every column after them.
 JQ_APP='def d: if . == null or . == "" then "-" else tostring end;
   [(.status.sync.revision | d), (.status.sync.status | d), (.status.health.status | d),
-   (.status.operationState.phase | d), (.status.operationState.syncResult.revision | d)] | @tsv'
+   (.status.operationState.phase | d), (.status.operationState.syncResult.revision | d),
+   (([.status.conditions[]? | select(.type | test("Error$")) | "\(.type): \(.message)"]
+     + (if .status.operationState.phase == "Failed" or .status.operationState.phase == "Error"
+        then ["sync \(.status.operationState.phase): \(.status.operationState.message)"] else [] end))
+    | first // null | d | gsub("[\t\n]"; " ") | .[0:400])] | @tsv'
 JQ_PODS='def d: if . == null or . == "" then "-" else tostring end;
   [.items[] | select(.metadata.deletionTimestamp == null)] as $p
   | [($p | length), ($p[0].metadata.name | d), ($p[0].status.containerStatuses[0].imageID | d | sub("^.*@"; "")),
      ([$p[0].status.conditions[]? | select(.type == "Ready") | .status][0] | d)] | @tsv'
 
-printf 'step\tclock_from\tcommit\tparent\tpinned_in_git\texpected_digest\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tgateway_pods\tpod\trunning_digest\tseen_s\tsynced_s\tconverged_s\tsmoke_readyz\tsmoke_chat\tsmoke_challenge\tsmoke_attempts\n' >"$OUT/steps.tsv"
+printf 'step\tclock_from\tcommit\tparent\tpinned_in_git\texpected_digest\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tgateway_pods\tpod\trunning_digest\tseen_s\tsynced_s\tconverged_s\tsmoke_readyz\tsmoke_chat\tsmoke_challenge\tsmoke_attempts\tapp_condition\n' >"$OUT/steps.tsv"
 printf 'step\tstart_epoch\tend_epoch\n' >"$OUT/timing.tsv"
 
 # converge STEP SHA DIGEST T0 CLOCK_FROM: waits until the Application has synced SHA and one Ready Pod runs DIGEST.
-# Every change of the observed state is written to transitions-STEP.tsv, so a step that times out shows where it stopped.
+# Every change of the observed state is written to transitions-STEP.tsv, so a step that fails shows where it stopped.
+# An error condition that outlasts ERROR_GRACE ends the step at once, because Argo CD retries a ComparisonError forever
+# and the step would otherwise wait out STEP_TIMEOUT with the cause visible only in the Application's status.
+# The grace exists because a refresh can report an error once and clear it on the next attempt.
 converge() {
-  local step=$1 sha=$2 want=$3 t0=$4 from=$5 deadline seen="" synced="" conv="" el app pods state last=""
-  local rev sync health phase oprev npods pod running ready pinned parent
+  local step=$1 sha=$2 want=$3 t0=$4 from=$5 deadline seen="" synced="" conv="" el app pods state last="" err_since=""
+  local rev sync health phase oprev cond npods pod running ready pinned parent
   deadline=$(($(date +%s) + STEP_TIMEOUT))
-  printf 'elapsed_s\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tgateway_pods\tpod\trunning_digest\tready\n' \
+  printf 'elapsed_s\tapp_revision\tapp_sync\tapp_health\top_phase\top_revision\tapp_condition\tgateway_pods\tpod\trunning_digest\tready\n' \
     >"$OUT/transitions-$step.tsv"
   while :; do
     el=$(since "$t0")
     app=$(k -n argocd get application "$APP" -o json 2>>"$LOG") || app='{}'
     pods=$(k -n "$NS" get pods -l app.kubernetes.io/component=gateway -o json 2>>"$LOG") || pods='{"items":[]}'
-    IFS=$'\t' read -r rev sync health phase oprev < <(jq -r "$JQ_APP" <<<"$app")
+    IFS=$'\t' read -r rev sync health phase oprev cond < <(jq -r "$JQ_APP" <<<"$app")
     IFS=$'\t' read -r npods pod running ready < <(jq -r "$JQ_PODS" <<<"$pods")
-    state="$rev	$sync	$health	$phase	$oprev	$npods	$pod	$running	$ready"
+    state="$rev	$sync	$health	$phase	$oprev	$cond	$npods	$pod	$running	$ready"
     if [ "$state" != "$last" ]; then
       printf '%s\t%s\n' "$el" "$state" >>"$OUT/transitions-$step.tsv"
       last=$state
@@ -567,6 +586,14 @@ converge() {
       conv=$el
       break
     fi
+    if [ "$cond" = - ]; then
+      err_since=""
+    elif [ -z "$err_since" ]; then
+      err_since=$(date +%s)
+    elif [ $(($(date +%s) - err_since)) -ge "$ERROR_GRACE" ]; then
+      conv=error
+      break
+    fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
       conv=timeout
       break
@@ -575,15 +602,24 @@ converge() {
   done
   printf '%s\t%s\t%s\n' "$step" "$t0" "$(now)" >>"$OUT/timing.tsv"
   log "$step: seen ${seen:--} s, synced ${synced:--} s, converged $conv s; running ${running:0:19}, want ${want:0:19}"
-  smoke || log "$step: the smoke request was not answered as expected: ${SMOKE[*]}"
+  case $conv in
+    error) log "$step FAILED: the Application held an error condition for ${ERROR_GRACE}s: $cond" ;;
+    timeout) log "$step FAILED: no convergence within ${STEP_TIMEOUT}s; sync $sync, health $health, condition: $cond" ;;
+  esac
+  # A step that failed is not smoked, so a dead step costs no extra 15 seconds before the drill reports it.
+  if [ "$conv" = error ] || [ "$conv" = timeout ]; then
+    SMOKE=(- - no 0)
+  else
+    smoke || log "$step: the smoke request was not answered as expected: ${SMOKE[*]}"
+  fi
   log "$step: smoke readyz ${SMOKE[0]}, chat ${SMOKE[1]}, challenge ${SMOKE[2]}, attempts ${SMOKE[3]}"
   k -n argocd get application "$APP" -o json >"$OUT/application-$step.json" 2>>"$LOG"
   pinned=$(g show "$sha:config/gateway/kustomization.yaml" 2>>"$LOG" | grep -oE 'sha256:[0-9a-f]{64}' | head -1)
   parent=$(g rev-parse "$sha^" 2>>"$LOG")
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$step" "$from" "$sha" "${parent:--}" "${pinned:--}" "$want" "$rev" "$sync" "$health" "$phase" "$oprev" \
-    "$npods" "$pod" "$running" "${seen:--}" "${synced:--}" "$conv" "${SMOKE[@]}" >>"$OUT/steps.tsv"
-  [ "$conv" != timeout ]
+    "$npods" "$pod" "$running" "${seen:--}" "${synced:--}" "$conv" "${SMOKE[@]}" "$cond" >>"$OUT/steps.tsv"
+  case $conv in error | timeout) return 1 ;; esac
 }
 
 # The Application under test is the repository's own gateway Application; only its source is moved to the local daemon.
@@ -623,6 +659,9 @@ drill() {
 }
 drill
 log "steps converged: $STEPS_DONE of 3"
+if [ "$STEPS_DONE" != 3 ]; then
+  echo "argo-revert-drill: stopped after $STEPS_DONE of 3 steps; see $OUT/steps.tsv and $OUT/transitions-*.tsv" >&2
+fi
 
 log "== evidence"
 k -n argocd get application "$APP" -o json >"$OUT/application-final.json" 2>>"$LOG"
@@ -688,7 +727,7 @@ verdict_rc=${PIPESTATUS[0]}
   echo "- **Cluster:** kind cluster \`$CLUSTER\`, one node, \`$NODE_IMAGE\`, capped at $NODE_MEMORY."
   echo "- **Argo CD:** the argo-cd chart $ARGO_CHART, the version \`$ARGO_VARS\` pins, at its default settings; \`argocd-settings.txt\` records the controller image and both ConfigMaps."
   echo "- **Application:** \`config/argocd/gateway.yaml\` with only its repoURL changed (\`application-diff.txt\`), so automated sync, prune and self-heal are the repository's own."
-  echo "- **Git:** a bare repository on this machine, served by \`git daemon\` on the kind network's gateway address; \`drill-repo.bundle\` holds its four commits and \`git-log.txt\` what each pins."
+  echo "- **Git:** a bare repository on this machine, served by \`git daemon\` from a container on the kind network (\`$GIT_IMAGE\`), which Argo CD reached at \`git://<container address>/drill.git\`; \`drill-repo.bundle\` holds its four commits and \`git-log.txt\` what each pins."
   echo "- **Images:** X built from \`Dockerfile.gateway\` at the commit above, Y is X plus one label; both pushed to a \`registry:3\` container and pulled onto the node before the drill (\`images.tsv\`)."
   echo "- **Refresh:** REFRESH=$REFRESH; with poll the Application found each commit by Argo CD's own periodic refresh, with annotate a refresh was requested right after each push."
   echo
