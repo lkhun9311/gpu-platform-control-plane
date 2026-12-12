@@ -25,6 +25,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -155,6 +156,11 @@ func ReadExport(r io.Reader) (Ledgers, error) {
 // pageFields are the JSON names of an export page's fields.
 var pageFields = jsonFieldNames(reflect.TypeFor[ExportPage]())
 
+// requiredPageFields are the page fields that must be present.
+// The watermark is absent whenever the recorder cannot vouch for one, and an invoice read from the export does not use
+// it, so its absence is not a cut page.
+var requiredPageFields = slices.DeleteFunc(slices.Clone(pageFields), func(n string) bool { return n == "watermark" })
+
 // decodePage decodes one page after checking that every field is present.
 func decodePage(raw json.RawMessage) (ExportPage, error) {
 	var page ExportPage
@@ -162,7 +168,7 @@ func decodePage(raw json.RawMessage) (ExportPage, error) {
 	if err != nil {
 		return page, err
 	}
-	if err := requireFields(fields, pageFields, nil); err != nil {
+	if err := requireFields(fields, requiredPageFields, nil); err != nil {
 		return page, err
 	}
 	var recs []json.RawMessage

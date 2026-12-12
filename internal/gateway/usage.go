@@ -304,8 +304,8 @@ func (u *usageTrace) finish() {
 	if counted || u.rec.Tenant == "" {
 		return
 	}
+	// EndedAt is left for the recorder to stamp as it registers the record, so its watermark never passes it.
 	r := u.rec
-	r.EndedAt = time.Now()
 	r.Status = u.status.code
 	if u.final != 0 {
 		r.Status = u.final

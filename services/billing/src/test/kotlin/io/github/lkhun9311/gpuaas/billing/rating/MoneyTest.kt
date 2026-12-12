@@ -43,9 +43,9 @@ class MoneyTest {
     @Test
     fun `a rater refuses a model its table does not list`() {
         val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2"))))
-        val line = rater.rate(MeteredRow("e", "m", 500_000, 250_000, Instant.EPOCH, "completed"))
+        val line = rater.rate(MeteredRow("e", "m", 500_000, 250_000, Instant.EPOCH, "completed", "engine_final"))
         assertThat(line.amountUsd).isEqualTo(BigDecimal("1.000000000000"))
-        assertThatThrownBy { rater.rate(MeteredRow("e", "other", 1, 1, Instant.EPOCH, "completed")) }
+        assertThatThrownBy { rater.rate(MeteredRow("e", "other", 1, 1, Instant.EPOCH, "completed", "engine_final")) }
             .isInstanceOf(UnpricedModelException::class.java)
     }
 
@@ -55,17 +55,17 @@ class MoneyTest {
 
         // Refused before routing: the body named no model, or one nothing serves.
         for (model in listOf("", "no-such-model")) {
-            val line = rater.rate(MeteredRow("r", model, 0, 0, Instant.EPOCH, "refused"))
+            val line = rater.rate(MeteredRow("r", model, 0, 0, Instant.EPOCH, "refused", "unknown"))
             assertThat(line.amountUsd).isEqualByComparingTo("0")
             assertThat(line.outcome).isEqualTo("refused")
             assertThat(line.model).isEqualTo(model)
         }
         // A failed request reached a backend, so it is billable and its model must be priced even with no tokens.
-        assertThatThrownBy { rater.rate(MeteredRow("f", "no-such-model", 0, 0, Instant.EPOCH, "failed")) }
+        assertThatThrownBy { rater.rate(MeteredRow("f", "no-such-model", 0, 0, Instant.EPOCH, "failed", "engine_final")) }
             .isInstanceOf(UnpricedModelException::class.java)
         // A refused row with tokens, or an outcome the ledger never records, is not what the rule assumes.
-        assertThatThrownBy { rater.rate(MeteredRow("r", "m", 1, 0, Instant.EPOCH, "refused")) }.hasMessageContaining("carries tokens")
-        assertThatThrownBy { rater.rate(MeteredRow("x", "m", 1, 0, Instant.EPOCH, "ok")) }.hasMessageContaining("never records")
+        assertThatThrownBy { rater.rate(MeteredRow("r", "m", 1, 0, Instant.EPOCH, "refused", "unknown")) }.hasMessageContaining("carries tokens")
+        assertThatThrownBy { rater.rate(MeteredRow("x", "m", 1, 0, Instant.EPOCH, "ok", "engine_final")) }.hasMessageContaining("never records")
     }
 
     @Test

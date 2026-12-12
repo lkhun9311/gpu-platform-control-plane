@@ -130,4 +130,6 @@ private fun UsageRecord.toRow() = MeteredRow(
     outputTokens = outputTokens,
     endedAt = endedAt.toInstant(),
     outcome = outcome,
+    // A control API older than the accuracy field sends nothing, which must read as no count rather than as exact.
+    accuracy = accuracy.ifEmpty { null },
 )

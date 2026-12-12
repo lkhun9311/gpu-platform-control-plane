@@ -22,6 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * A gateway metrics port serving /usage/records and /usage from an in-memory ledger, with the same cursor and window
  * semantics as internal/usage.
+ *
+ * <p>It also stands in for the gateway's recorder queue: a row given to {@link #queue} is not in the file yet, and holds
+ * the page's watermark at its end time, as internal/usage's Recorder.Watermark does, until {@link #commitQueued}.
  */
 public final class FakeGateway implements AutoCloseable {
 
@@ -30,6 +33,10 @@ public final class FakeGateway implements AutoCloseable {
     private final HttpServer server;
     private final ObjectMapper json = new ObjectMapper();
     private final List<GatewayLedger.Row> rows = new ArrayList<>();
+    /** Records the recorder was given and has not written: invisible to a page, and holding the watermark. */
+    private final List<GatewayLedger.Row> queued = new ArrayList<>();
+    /** The gateway's clock, which the watermark is when nothing is queued; null serves no watermark at all. */
+    volatile OffsetDateTime now = OffsetDateTime.now(java.time.ZoneOffset.UTC);
     private String ledgerId = UUID.randomUUID().toString();
     final AtomicInteger pageRequests = new AtomicInteger();
     /** When set, every page is served with its rows reversed and each row twice, as a misbehaving reader might see. */
@@ -76,7 +83,8 @@ public final class FakeGateway implements AutoCloseable {
                     }
                     out = s;
                 }
-                page = new GatewayLedger.Page(ledgerId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq(), out);
+                page = new GatewayLedger.Page(ledgerId, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).seq(), out,
+                        watermark());
             }
             send(ex, json.writeValueAsBytes(page));
         });
@@ -106,12 +114,47 @@ public final class FakeGateway implements AutoCloseable {
 
     /** Appends a completed request the way the gateway's recorder would, with the next rowid. */
     public synchronized GatewayLedger.Row add(String tenant, long in, long out, OffsetDateTime endedAt) {
+        return add(UUID.randomUUID().toString(), tenant, in, out, endedAt);
+    }
+
+    private GatewayLedger.Row add(String entryId, String tenant, long in, long out, OffsetDateTime endedAt) {
         long seq = rows.isEmpty() ? 1 : rows.get(rows.size() - 1).seq() + 1;
-        GatewayLedger.Row r = new GatewayLedger.Row(seq, UUID.randomUUID().toString(), "rid-" + seq, tenant, "m", 200,
+        GatewayLedger.Row r = new GatewayLedger.Row(seq, entryId, "rid-" + seq, tenant, "m", 200,
                 "completed", "", "engine_final", in, out, 0, null, "", endedAt.minusSeconds(1).toString(),
                 endedAt.toString());
         rows.add(r);
         return r;
+    }
+
+    /** Hands a completed request to the recorder without writing it, as a record still waiting in the queue is. */
+    public synchronized GatewayLedger.Row queue(String tenant, long in, long out, OffsetDateTime endedAt) {
+        GatewayLedger.Row r = new GatewayLedger.Row(0, UUID.randomUUID().toString(), "rid-q" + queued.size(), tenant, "m",
+                200, "completed", "", "engine_final", in, out, 0, null, "", endedAt.minusSeconds(1).toString(),
+                endedAt.toString());
+        queued.add(r);
+        return r;
+    }
+
+    /** Writes every queued record to the file, after whatever is there, as the recorder's writer eventually does. */
+    public synchronized void commitQueued() {
+        for (GatewayLedger.Row q : queued) {
+            add(q.entryId(), q.tenant(), q.inputTokens(), q.outputTokens(), OffsetDateTime.parse(q.endedAt()));
+        }
+        queued.clear();
+    }
+
+    private synchronized String watermark() {
+        OffsetDateTime w = now;
+        if (w == null) {
+            return null;
+        }
+        for (GatewayLedger.Row q : queued) {
+            OffsetDateTime e = OffsetDateTime.parse(q.endedAt());
+            if (e.isBefore(w)) {
+                w = e;
+            }
+        }
+        return w.toString();
     }
 
     /** Replaces the ledger file: a new identity, and rows numbered from 1 again. */

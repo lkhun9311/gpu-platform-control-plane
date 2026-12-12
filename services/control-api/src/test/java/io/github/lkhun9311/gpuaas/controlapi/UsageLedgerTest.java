@@ -10,7 +10,6 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.nio.file.Path;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -255,7 +254,7 @@ class UsageLedgerTest extends PostgresTest {
             UsageLedger.Cursor now = ledger.cursor(name).orElseThrow();
             UsageLedger.Cursor stale = new UsageLedger.Cursor(name, now.ledgerId(), now.lastSeq() - 5, now.resets());
             GatewayLedger.Page page = new GatewayLedger.Page(now.ledgerId(), 11,
-                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))));
+                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))), null);
 
             assertThat(ledger.appendPage(name, stale, page, false)).isEmpty();
             assertThat(ledger.totals("stale-t", T0.minusHours(1), T0.plusHours(2)).requests()).isEqualTo(10);
@@ -264,8 +263,8 @@ class UsageLedgerTest extends PostgresTest {
     }
 
     /**
-     * The caught-up mark moves only when a pass reads the ledger to its end, to the time taken before that last page;
-     * a pass that fails leaves it, and a later pass with an earlier clock cannot move it back.
+     * The caught-up mark moves only when a pass reads the ledger to its end, to the watermark that last page carried;
+     * a pass that fails leaves it, and a later pass with an earlier watermark cannot move it back.
      *
      * <p>Mutation that turns this red: mark the source caught up after every appended page, full or not.
      */
@@ -305,15 +304,72 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * A record still queued in the gateway when the pull reads the file to its end lands later with an earlier end time.
+     * The mark must not pass it, so a window it belongs to is never reported complete without it; once it is written,
+     * the next pull copies it and the mark moves on.
+     *
+     * <p>Mutation that turns this red: mark the source caught up at this service's own clock instead of the gateway's
+     * watermark.
+     */
+    @Test
+    void aRecordStillQueuedInTheGatewayHoldsTheMarkBelowItsEnd() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "late-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime periodEnd = T0.plusHours(1);
+            for (int i = 0; i < 3; i++) {
+                gw.add("late-t", 1, 2, T0.plusMinutes(i + 1));
+            }
+            GatewayLedger.Row late = gw.queue("late-t", 10, 20, T0.plusMinutes(10));
+
+            puller(gw, name, 100, T0.plusHours(2)).pull(src);
+            assertThat(ledger.totals("late-t", T0, periodEnd).requests()).isEqualTo(3);
+            assertThat(marks.ingestedThrough(one)).contains(T0.plusMinutes(10));
+            assertThat(marks.ingestedThrough(one).orElseThrow()).isBefore(periodEnd);
+
+            gw.commitQueued();
+            puller(gw, name, 100, T0.plusHours(2)).pull(src);
+            assertThat(ledger.totals("late-t", T0, periodEnd).requests()).isEqualTo(4);
+            assertThat(jdbc.sql("SELECT count(*) FROM usage_ledger WHERE entry_id = ?").param(late.entryId())
+                    .query(Long.class).single()).isEqualTo(1);
+            assertThat(marks.ingestedThrough(one)).contains(T0.plusHours(2));
+        }
+    }
+
+    /**
+     * A gateway that sends no watermark, one too old to know the field or one with records of unknown age in its spool,
+     * leaves the mark where it was, however far the pull read.
+     *
+     * <p>Mutation that turns this red: fall back to this service's own clock when the page has no watermark.
+     */
+    @Test
+    void aPageWithoutAWatermarkDoesNotMoveTheMark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "nowm-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            gw.add("nowm-t", 1, 2, T0.plusMinutes(1));
+            UsagePuller p = puller(gw, name, 100, T0.plusHours(2));
+            gw.now = null;
+
+            p.pull(src);
+            assertThat(ledger.totals("nowm-t", T0, T0.plusHours(1)).requests()).isEqualTo(1);
+            assertThat(marks.ingestedThrough(List.of(name))).isEmpty();
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
         return puller(gw, name, pageSize, T0);
     }
 
+    /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now) {
+        gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
                 new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, client, ledger, marks, Clock.fixed(now.toInstant(), ZoneOffset.UTC));
+        return new UsagePuller(props, client, ledger, marks);
     }
 
     static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {

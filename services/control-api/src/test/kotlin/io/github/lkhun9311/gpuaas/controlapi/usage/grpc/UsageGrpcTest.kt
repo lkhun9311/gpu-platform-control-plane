@@ -266,6 +266,27 @@ class UsageGrpcTest : PostgresTest() {
         }
     }
 
+    /**
+     * Each streamed row carries the accuracy the ledger stored for it, so billing can tell an engine-counted row from a
+     * lower bound or a row with no count at all.
+     *
+     * Mutation that turns this red: drop accuracy from the reader's SELECT or from toProto, and every row streams as "".
+     */
+    @Test
+    fun aStreamedRowCarriesTheAccuracyTheLedgerStored() {
+        val kinds = listOf("engine_final", "engine_partial", "estimated", "unknown")
+        val rows = kinds.mapIndexed { i, a ->
+            GatewayLedger.Row(i + 1L, UUID.randomUUID().toString(), "rid-acc-$i", tenant, "m", 200, "completed", "", a,
+                if (a.startsWith("engine")) 10 else 0, if (a.startsWith("engine")) 3 else 0, 0, null, "",
+                T0.plusSeconds(i.toLong()).minusSeconds(1).toString(), T0.plusSeconds(i.toLong()).toString())
+        }
+        ledger.append("grpc-acc-$tenant", "L", rows)
+
+        val got = runBlocking { stub.streamUsageRecords(streamOf(tenant), basic("root")).toList() }
+
+        assertThat(got.associate { it.entryId to it.accuracy }).isEqualTo(rows.associate { it.entryId() to it.accuracy() })
+    }
+
     @Test
     fun aStreamCapShorterThanThePageCapIsRefusedAtStartup() {
         assertThatThrownBy { GrpcProperties(maxCallDuration = Duration.ofSeconds(10), maxStreamDuration = Duration.ofSeconds(5)) }
@@ -435,7 +456,7 @@ class UsageGrpcTest : PostgresTest() {
             Thread.sleep(perPage.toMillis())
             val first = pages.getAndIncrement() * pageSize
             return (first until first + pageSize).map {
-                LedgerRow("slow-%05d".format(it), "s", "r", "m", 200, "completed", 1, 1, null, T0, T0.plusSeconds(it.toLong()))
+                LedgerRow("slow-%05d".format(it), "s", "r", "m", 200, "completed", "engine_final", 1, 1, null, T0, T0.plusSeconds(it.toLong()))
             }
         }
     }

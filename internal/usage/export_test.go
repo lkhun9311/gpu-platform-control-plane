@@ -106,7 +106,7 @@ func TestExportHandlerRefusesBadBounds(t *testing.T) {
 	s := openTemp(t)
 	for _, q := range []string{"after=-1", "after=x", "limit=0", "limit=5001", "limit=x"} {
 		rr := httptest.NewRecorder()
-		ExportHandler(s).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?"+q, nil))
+		ExportHandler(s, noWatermark).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?"+q, nil))
 		if rr.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", q, rr.Code)
 		}
@@ -117,7 +117,7 @@ func TestExportHandlerServesCostAndTimes(t *testing.T) {
 	s := openTemp(t)
 	mustAppend(t, s, priced(rec("1", "t", OutcomeCompleted, 10, 20, t0), 0.5), rec("2", "t", OutcomeRefused, 0, 0, t0))
 	rr := httptest.NewRecorder()
-	ExportHandler(s).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
+	ExportHandler(s, noWatermark).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rr.Code, rr.Body)
 	}
@@ -151,8 +151,10 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 	s := openTemp(t)
 	// One priced engine record and one cut-short estimated one, so every field holds a value that is not its zero.
 	mustAppend(t, s, priced(rec("1", "t", OutcomeCompleted, 10, 20, t0), 0.5), rec("2", "t", OutcomeCutShort, 0, 7, t0))
+	// A fixed watermark, so the field is in the golden and the control API's reader of it is pinned too.
+	wm := func() (time.Time, bool) { return t0.Add(time.Minute), true }
 	rr := httptest.NewRecorder()
-	ExportHandler(s).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
+	ExportHandler(s, wm).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rr.Code, rr.Body)
 	}
@@ -186,3 +188,6 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 		t.Fatalf("the export no longer matches %s, which the control API reads; it wrote:\n%s", exportGolden, b)
 	}
 }
+
+// noWatermark is a recorder that cannot vouch for anything, for tests about the rows rather than the watermark.
+func noWatermark() (time.Time, bool) { return time.Time{}, false }
