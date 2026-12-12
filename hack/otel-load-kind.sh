@@ -87,6 +87,21 @@ FAULT_HOLD_S=${FAULT_HOLD_S:-90}
 # The longest a block may wait after its load for the gateway's span counters to stop moving; a block whose counters
 # never settle is refused by the cell's scorer rather than read while spans are still queued.
 SETTLE_S=${SETTLE_S:-180}
+# ENGINE=vllm puts the first tenant on the pinned vLLM engine on one A10G, so the spans cross a real engine's stream.
+# The second tenant stays on the stub, because the card is one and the comparison is per tenant either way.
+# MAX_TOKENS caps each answer, which the stub does by its own profile and a real engine only when asked.
+ENGINE=${ENGINE:-stub}
+case "$ENGINE" in
+  stub) MAX_TOKENS=${MAX_TOKENS:-} ;;
+  vllm)
+    [ "$TARGET" = existing ] || { echo "ABORT: ENGINE=vllm needs a GPU node, so TARGET=existing" >&2; exit 1; }
+    MAX_TOKENS=${MAX_TOKENS:-16}
+    ;;
+  *) echo "ABORT: ENGINE must be stub or vllm, not '$ENGINE'" >&2; exit 1 ;;
+esac
+case "$MAX_TOKENS" in "" | [1-9] | [1-9][0-9] | [1-9][0-9][0-9]) ;; *) echo "ABORT: MAX_TOKENS must be 1 to 999" >&2; exit 1 ;; esac
+VLLM_IMAGE=vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
+VLLM_REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
 
 case "$TARGET" in
   kind) ;;
@@ -226,8 +241,11 @@ for d in docs:
         col.setdefault("volumeMounts", []).append({"name": "otel-out", "mountPath": "/otel-out"})
         open(sys.argv[2], "w").write(col["image"])
         spec["volumes"].append({"name": "otel-out", "emptyDir": {}})
+        # The reader exits on SIGTERM: a bare sleep as PID 1 ignores it, and the Pod then outlived a graceful stop by its
+        # whole 30 s grace, so a rehearsal timed the sidecar and not the collector.
         spec["containers"].append({"name": "reader", "image": "busybox:1.37.0", "imagePullPolicy": "IfNotPresent",
-            "command": ["sleep", "86400"], "volumeMounts": [{"name": "otel-out", "mountPath": "/otel-out"}]})
+            "command": ["sh", "-c", "trap \"exit 0\" TERM; while :; do sleep 1; done"],
+            "volumeMounts": [{"name": "otel-out", "mountPath": "/otel-out"}]})
     # BLOCKS keeps the traces of every block in Jaeger memory until the end, several times what the default run keeps.
     if d["kind"] == "Deployment" and name == "jaeger" and os.environ.get("JAEGER_MEMORY"):
         d["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"] = os.environ["JAEGER_MEMORY"]
@@ -289,6 +307,7 @@ EOF
   echo "run_id=$RUN_ID"
   echo "n=$N c=$C export_interval_ms=$EXPORT_INTERVAL_MS"
   echo "stub=$STUB_URI"
+  echo "engine=$ENGINE max_tokens=${MAX_TOKENS:-none}"
   echo "tenants=$TENANTS"
 } >"$OUT/provenance.txt"
 
@@ -439,7 +458,36 @@ for t in $TENANTS; do
   else
     own_ns "serving-$t" || die "namespace serving-$t"
   fi
-  k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and backend for $t"
+  if [ "$ENGINE" = vllm ] && [ "$t" = "${TENANTS%% *}" ]; then
+    k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and vLLM engine for $t"
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: $t-quota}
+spec:
+  tenant: $t
+  targetNamespace: serving-$t
+  gpuClass: a10g
+  limits: {gpuCount: 1}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: model-$t, namespace: serving-$t}
+spec:
+  model:
+    name: model-$t
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: $VLLM_IMAGE
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: $VLLM_REVISION
+EOF
+  else
+    k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and backend for $t"
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
 metadata: {name: $t-quota}
@@ -462,6 +510,7 @@ spec:
   replicas: 1
   port: 8090
 EOF
+  fi
   if [ "$TARGET" = existing ]; then
     k label gpuquotapolicy "$t-quota" "$OWN_LABEL=$RUN_ID" >>"$LOG" 2>&1 || die "label policy $t-quota"
   fi
@@ -469,7 +518,10 @@ done
 for t in $TENANTS; do
   wait_for "the backend Deployment of $t" 120 k -n "serving-$t" get deploy "model-$t" >/dev/null ||
     die "the operator made no Deployment for $t"
-  k -n "serving-$t" rollout status "deploy/model-$t" --timeout=300s >>"$LOG" 2>&1 || die "backend rollout for $t"
+  # A real engine downloads its weights and builds its graphs first, which took minutes on the A10G before.
+  wait_s=300
+  [ "$ENGINE" = vllm ] && wait_s=1800
+  k -n "serving-$t" rollout status "deploy/model-$t" --timeout="${wait_s}s" >>"$LOG" 2>&1 || die "backend rollout for $t"
 done
 
 if [ "$TARGET" = existing ]; then
@@ -564,7 +616,7 @@ while [ "$w" -lt "$n_workers" ]; do
       [ "$wait_cs" -gt 0 ] && sleep "$((wait_cs / 100)).$(printf %02d $((wait_cs % 100)))"
     fi
     content=$(head -c "$plen" /dev/zero | tr '\0' x)
-    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}]MAXTOK,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
     start=$(cs)
     wget -S -T 60 -O "/work/out/$idx.body" \
       --header "Authorization: Bearer $tenant-key" --header 'Content-Type: application/json' \
@@ -579,6 +631,13 @@ done
 wait
 touch /work/out/done
 SH
+# The cap is written into the client here, because the client script is fixed text with no settings of its own.
+if [ -n "$MAX_TOKENS" ]; then
+  sed -i "s/]MAXTOK,/],\\\\\"max_tokens\\\\\":$MAX_TOKENS,/" "$WORK/run.sh" || die "max_tokens into the client"
+else
+  sed -i 's/]MAXTOK,/],/' "$WORK/run.sh" || die "no max_tokens in the client"
+fi
+grep -q MAXTOK "$WORK/run.sh" && die "the client script still holds its max_tokens placeholder"
 # The files go in as a base64 argument, not through `exec -i` stdin.
 # On EKS on 2026-12-11 the stdin push exited 0 and the Pod sent no request at all, so stdin was not trusted again.
 # The cause was not established, so each file is also checked by checksum before it is used.
@@ -650,6 +709,9 @@ fault_block() {
   k -n tracing exec deploy/otel-collector -c reader -- cat /otel-out/metrics.jsonl >"$d/otlp-metrics.prefault.jsonl" 2>>"$LOG" ||
     echo "prefault $(nsnow) usage export file unread" >>"$d/snap-errors.txt"
   echo "old_uids $(collector_uids)" >>"$d/fault.tsv"
+  # The old collector's own log to its end, so whether a graceful stop finished its shutdown is read, not assumed.
+  k -n tracing logs -f -l app=otel-collector -c collector --tail=20 >"$d/collector-old.log" 2>&1 &
+  local follow=$!
   echo "fault_start $(nsnow)" >>"$d/fault.tsv"
   k -n tracing scale deploy/otel-collector --replicas=0 >>"$LOG" 2>&1 || echo "scale_down_failed $(nsnow)" >>"$d/fault.tsv"
   if [ "$kind" = abrupt ]; then
@@ -660,6 +722,8 @@ fault_block() {
   end=$(( $(date +%s) + 120 ))
   while [ -n "$(collector_uids)" ] && [ "$(date +%s)" -lt "$end" ]; do sleep 0.5; done
   if [ -z "$(collector_uids)" ]; then echo "collector_gone $(nsnow)" >>"$d/fault.tsv"; fi
+  kill "$follow" 2>/dev/null
+  wait "$follow" 2>/dev/null
   at=$(( $(awk '$1=="fault_start"{print $2}' "$d/fault.tsv") + FAULT_HOLD_S * 1000000000 ))
   while [ "$(nsnow)" -lt "$at" ]; do sleep 0.2; done
   echo "restore_start $(nsnow)" >>"$d/fault.tsv"
