@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -159,6 +160,9 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 	}
 	value := servingFailoverValue(nh)
 	waiting, acted := false, false
+	// An error ends the pass, but only after the start of whatever this pass did is recorded below.
+	// A roll whose start is lost has a grace that never ends, and the Pod that failed may fail on every pass.
+	var failed error
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || !requestsGPU(p) {
@@ -174,7 +178,8 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 		}
 		dep, err := r.deploymentOf(ctx, p)
 		if err != nil {
-			return false, err
+			failed = err
+			break
 		}
 		if dep == nil {
 			cfg.event(nh, corev1.EventTypeWarning, "GPUFaultPodNotDisplaced", "Displace",
@@ -200,7 +205,8 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 			dep.Spec.Template.Annotations[annServingFailover] = value
 			// Optimistic, so a Deployment another controller changed since the read is read again rather than overwritten.
 			if err := r.Patch(ctx, dep, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-				return false, fmt.Errorf("roll deployment %s/%s off faulted node: %w", dep.Namespace, dep.Name, err)
+				failed = fmt.Errorf("roll deployment %s/%s off faulted node: %w", dep.Namespace, dep.Name, err)
+				break
 			}
 			acted = true
 			gpuFaultWorkloadActionsTotal.WithLabelValues("serving-surged").Inc()
@@ -227,7 +233,10 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 			waiting = true
 			continue
 		case err != nil:
-			return false, fmt.Errorf("evict pod %s/%s from faulted node: %w", p.Namespace, p.Name, err)
+			failed = fmt.Errorf("evict pod %s/%s from faulted node: %w", p.Namespace, p.Name, err)
+		}
+		if failed != nil {
+			break
 		}
 		acted = true
 		gpuFaultWorkloadActionsTotal.WithLabelValues("serving-evicted").Inc()
@@ -239,8 +248,11 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 		base := nh.DeepCopy()
 		nh.Annotations[annServingDisplacedAt] = now.UTC().Format(time.RFC3339Nano)
 		if err := r.Patch(ctx, nh, client.MergeFrom(base)); err != nil {
-			return false, fmt.Errorf("record serving displacement on nodehealth %s: %w", nh.Name, err)
+			return false, errors.Join(failed, fmt.Errorf("record serving displacement on nodehealth %s: %w", nh.Name, err))
 		}
+	}
+	if failed != nil {
+		return false, failed
 	}
 	return waiting, nil
 }

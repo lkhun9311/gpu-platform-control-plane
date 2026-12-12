@@ -442,3 +442,27 @@ func TestGPUFaultEvictionConflictIsRetried(t *testing.T) {
 		t.Fatalf("an eviction refused with a Conflict is not retried")
 	}
 }
+
+// A roll that succeeded keeps its recorded start even when another Pod on the node then fails, because a start that
+// is never written is a grace that never ends, and the failing Pod can fail on every pass.
+func TestGPUFaultRecordsTheSurgeStartWhenAnotherPodFails(t *testing.T) {
+	funcs := &interceptor.Funcs{SubResourceCreate: func(ctx context.Context, c client.Client, sub string, obj client.Object,
+		subObj client.Object, opts ...client.SubResourceCreateOption) error {
+		if sub == "eviction" {
+			return apierrors.NewInternalError(errors.New("the eviction endpoint is failing"))
+		}
+		return c.SubResource(sub).Create(ctx, obj, subObj, opts...)
+	}}
+	// eng-pod sorts before eng2-pod, so the surge lands before the failing eviction.
+	g := servingRig(t, funcs, objs(engine("eng", "gpu-1", true, "1"), engine("eng2", "gpu-1", false, "1"))...)
+	g.scrape(faultAssessment(79, 0))
+	if _, err := g.r.Reconcile(context.Background(), ctrl.Request{Name: "nh-1"}); err == nil {
+		t.Fatalf("the failing eviction was not reported")
+	}
+	if v := g.deployment("eng").Spec.Template.Annotations[annServingFailover]; v == "" {
+		t.Fatalf("the surgeable engine was not rolled first, so this test shows nothing")
+	}
+	if nh, _ := g.state(); nh.Annotations[annServingDisplacedAt] == "" {
+		t.Fatalf("the roll's start was lost with the other Pod's error")
+	}
+}
