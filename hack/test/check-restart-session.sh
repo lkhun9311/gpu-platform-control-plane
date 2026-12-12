@@ -558,7 +558,7 @@ fi
 mkdir -p "$work/rules/fence"
 cat >"$work/rules/fence/aws.sh" <<'EOF'
 case "$*" in
-  "ec2 terminate-instances"*) echo "TERMINATINGINSTANCES" ;;
+  "ec2 terminate-instances"*) echo '{"TerminatingInstances":[{"InstanceId":"i-0abc0123456789def","PreviousState":{"Name":"running"},"CurrentState":{"Name":"shutting-down"}}]}' ;;
   "ec2 describe-instances"*)
     n=$(grep -c 'describe-instances' "$STUB_CALLS")
     case "$n" in 1) echo shutting-down ;; 2) echo "throttled" >&2; exit 255 ;; *) echo terminated ;; esac ;;
@@ -567,10 +567,11 @@ EOF
 out="$(lib fence 'restart_terminate_and_fence i-0abc0123456789def ip-10-0-64-12 rst-t1 "$RESTART_OUT" 30')"
 marks="$(python3 -c 'import json, sys; print(" ".join(json.loads(l)["mark"] for l in open(sys.argv[1])))' "$work/out/fence/marks.jsonl")"
 annotations="$(grep -c 'annotate mltrainingjob rst-t1 platform.lkhun9311.github.io/fenced-nodes=ip-10-0-64-12' "$work/fence.calls")"
-if [[ "$marks" == "fault-start fault-end terminated-read fence-request fenced" && "$annotations" == 1 && "$out" == *"fenced"* ]]; then
-  ok "the node is fenced once, after EC2 said terminated: $marks"
+previous="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["TerminatingInstances"][0]["PreviousState"]["Name"])' "$work/out/fence/terminate-instances.json")"
+if [[ "$marks" == "fault-start fault-end terminated-read fence-request fenced" && "$annotations" == 1 && "$out" == *"fenced"* && "$previous" == running ]]; then
+  ok "the node is fenced once after EC2 said terminated, and the running previous state is recorded: $marks"
 else
-  bad "the fencing order was '$marks' with $annotations annotation(s): $out"
+  bad "the fencing order was '$marks' with $annotations annotation(s) and previous state '$previous': $out"
 fi
 # The case loop does not sample while the fencing is waited for, so one sample follows the fencing at once.
 annotate_line="$(grep -n 'annotate mltrainingjob rst-t1' "$work/fence.calls" | cut -d: -f1)"
@@ -677,23 +678,38 @@ for c in rank-kill-1 hang-1 no-rng-control terminate-wait-1; do restart_case_env
 want_rt="reference reference-2 no-rng-control rank-kill-1 hang-1 terminate-wait-1 rank-kill-2 hang-2 terminate-wait-2 rank-kill-3 hang-3 terminate-wait-3"$'\n'"300 0.25 0 100 250 2"$'\n'"export CKPT_FAULT=kill-before-fsync:150:1"$'\n'"0"$'\n'"export CKPT_FAULT=hang:150:1"$'\n'"0"$'\n'"export CKPT_FAULT=kill-before-fsync:150:1 CKPT_LOAD=no-rng"$'\n'"0"$'\n\n'"0"
 if [[ "$out" == "$want_rt" ]]; then ok "realtrain's twelve cases in rounds, its settings, its faults at step 150 and no core dumps"; else bad "realtrain's cases and settings: $(tr '\n' '|' <<<"$out")"; fi
 body="$(lib realtrain-render 'RESTART_STAGE=realtrain; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 hang-1' | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
-for want in 'CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=10 CKPT_DATA=/state/corpus/input.txt' 'CKPT_FAULT=hang:150:1' 'CKPT_STEPS=300 CKPT_STEP_SLEEP=0.25' \
+for want in 'CKPT_WORKLOAD=gpt CKPT_SAVE_EVERY=10 CKPT_DATA=/state/corpus/input.txt' 'CKPT_FAULT=hang:150:1' 'CKPT_STEPS=300 CKPT_STEP_SLEEP=0' \
   'CKPT_GPT_LAYERS=6 CKPT_GPT_HEADS=6 CKPT_GPT_WIDTH=384 CKPT_GPT_CONTEXT=256 CKPT_GPT_BATCH=32' \
   'CKPT_BALLAST_MB=0' 'unset TORCH_DISTRIBUTED_DEBUG; export TORCH_NCCL_ASYNC_ERROR_HANDLING=3 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_DUMP_ON_TIMEOUT=0' \
   'ulimit -c 0 || exit 88'; do
-  if grep -qF -- "$want" <<<"$body"; then ok "realtrain's hang-1 command has $want"; else bad "realtrain's hang-1 command lacks $want"; fi
+  if { [[ "$want" == *CKPT_STEP_SLEEP=* ]] && grep -qE "(^|[[:space:]])${want}([[:space:]]|$)" <<<"$body"; } ||
+    { [[ "$want" != *CKPT_STEP_SLEEP=* ]] && grep -qF -- "$want" <<<"$body"; }; then
+    ok "realtrain's hang-1 command has $want"
+  else
+    bad "realtrain's hang-1 command lacks $want"
+  fi
+done
+# Only terminate-wait needs an observable window between the runner's probes.
+for row in reference:0 rank-kill-1:0 hang-1:0 no-rng-control:0 terminate-wait-1:0.25; do
+  c="${row%%:*}"
+  want="CKPT_STEP_SLEEP=${row#*:}"
+  body="$(lib "realtrain-step-sleep-$c" "RESTART_STAGE=realtrain; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 $c" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+  if grep -qE "(^|[[:space:]])${want}([[:space:]]|$)" <<<"$body"; then ok "realtrain renders $want for $c"; else bad "realtrain's $c command lacks $want"; fi
 done
 # The kind wrapper keeps the CPU rehearsal at the small size while preserving the paid rendering above.
-body="$(lib realtrain-kind-render 'RESTART_STAGE=realtrain; restart_apply_stage; . hack/lib/restart-kind-shims.sh; restart_render_job x train-a gpu-train-a x-1 hang-1' | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
-if grep -qF 'CKPT_BACKEND=gloo' <<<"$body" &&
-  grep -qF 'CKPT_GPT_LAYERS=4 CKPT_GPT_HEADS=4 CKPT_GPT_WIDTH=128 CKPT_GPT_CONTEXT=64 CKPT_GPT_BATCH=32' <<<"$body"; then
-  ok "the kind shim renders gloo and the small GPT size"
-else
-  bad "the kind shim's realtrain command has: $(grep -o 'CKPT_BACKEND=[^ ]*\|CKPT_GPT_[A-Z]*=[^ ]*' <<<"$body" | paste -sd' ')"
-fi
-# The earlier stages render as they ran: no workload, no timeout pins, and a hang is not one of their cases.
-out="$(lib realtrain-old 'RESTART_STAGE=full; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | grep -c "CKPT_WORKLOAD\|TORCH_NCCL_BLOCKING_WAIT=0"; restart_case_env hang-1; echo "rc=$?"; echo "$RESTART_GROUP_SIZE $RESTART_STEPS"')"
-if [[ "$out" == "0"$'\n'"rc=1"$'\n'"3 30" ]]; then ok "full renders without the realtrain settings, refuses a hang, and keeps its group of three"; else bad "full after realtrain's settings: $(tr '\n' '|' <<<"$out")"; fi
+for c in reference terminate-wait-1; do
+  body="$(lib "realtrain-kind-render-$c" "RESTART_STAGE=realtrain; restart_apply_stage; . hack/lib/restart-kind-shims.sh; restart_render_job x train-a gpu-train-a x-1 $c" | python3 -c 'import json, sys; print(json.loads(sys.stdin.read())["spec"]["command"][2])')"
+  if grep -qF 'CKPT_BACKEND=gloo' <<<"$body" &&
+    grep -qF 'CKPT_GPT_LAYERS=4 CKPT_GPT_HEADS=4 CKPT_GPT_WIDTH=128 CKPT_GPT_CONTEXT=64 CKPT_GPT_BATCH=32' <<<"$body" &&
+    grep -qxF 'ulimit -c 0 || exit 88' <<<"$body"; then
+    ok "the kind shim renders $c with gloo, the small GPT size and an intact core-limit line"
+  else
+    bad "the kind shim's $c command has: $(grep -o 'CKPT_BACKEND=[^[:space:]]*\|CKPT_GPT_[A-Z]*=[^[:space:]]*\|ulimit.*' <<<"$body" | paste -sd' ')"
+  fi
+done
+# The earlier stages render as they ran because their baselines must stay byte-identical.
+out="$(lib realtrain-old 'RESTART_STAGE=full; restart_apply_stage; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | grep -c "CKPT_WORKLOAD\|TORCH_NCCL_BLOCKING_WAIT=0"; restart_render_job x train-a gpu-train-a x-1 rank-kill-1 | python3 -c "import json, sys; print(json.load(sys.stdin)[\"spec\"][\"command\"][2])" | grep -o "CKPT_STEP_SLEEP=[^ ]*" | head -1; restart_case_env hang-1; echo "rc=$?"; echo "$RESTART_GROUP_SIZE $RESTART_STEPS"')"
+if [[ "$out" == "0"$'\n'"CKPT_STEP_SLEEP=2"$'\n'"rc=1"$'\n'"3 30" ]]; then ok "full renders its original sleep without the realtrain settings, refuses a hang, and keeps its group of three"; else bad "full after realtrain's settings: $(tr '\n' '|' <<<"$out")"; fi
 # The corpus: refused unless it is the pinned file, before anything is bought.
 printf 'not the corpus' >"$work/corpus-wrong.txt"
 out="$(lib corpus "RESTART_STAGE=realtrain; restart_apply_stage; RESTART_CORPUS=$work/none restart_corpus_refusal; echo rc=\$?; RESTART_CORPUS=$work/corpus-wrong.txt restart_corpus_refusal; echo rc=\$?; RESTART_CORPUS_SHA256=\$(sha256sum $work/corpus-wrong.txt | cut -d' ' -f1) RESTART_CORPUS=$work/corpus-wrong.txt restart_corpus_refusal; echo rc=\$?; RESTART_STAGE=full; restart_apply_stage; restart_corpus_refusal; echo rc=\$?")"
@@ -1533,7 +1549,7 @@ EOF
 case "$*" in
   "scheduler list-schedules"*) echo "gpu-ttl-gpu-platform-gpu-1" ;;
   "scheduler get-schedule"*) echo "at($(date -u -d '+600 minutes' +%Y-%m-%dT%H:%M:%S))" ;;
-  "ec2 terminate-instances"*) echo "TERMINATINGINSTANCES" ;;
+  "ec2 terminate-instances"*) echo '{"TerminatingInstances":[{"InstanceId":"i-0abc0123456789def","PreviousState":{"Name":"running"},"CurrentState":{"Name":"shutting-down"}}]}' ;;
   "ec2 describe-instances"*) echo terminated ;;
 esac
 EOF

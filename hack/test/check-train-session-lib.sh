@@ -136,6 +136,15 @@ scenario
 answer aws-pricing-get-products "An error occurred (AccessDeniedException)" 254
 expect "an unreadable price" 1 "could not read" -- train_price_gate ap-northeast-2 g5.xlarge 1.50
 
+# --- the Spot price --------------------------------------------------------------------------------------------------
+scenario
+answer aws-ec2-describe-spot-price-history '[["ap-northeast-2a", "0.40"], ["ap-northeast-2b", "0.90"]]'
+expect "a Spot price restricted to the restart group's zone" 0 'ap-northeast-2a $0.4000' -- \
+  train_spot_price_gate ap-northeast-2 g5.xlarge 0.50 ap-northeast-2a
+grep -q -- "--availability-zone ap-northeast-2a" "$STUB/calls.log" &&
+  ok "the Spot price query is restricted to the requested zone" ||
+  bad "the Spot price query was not restricted to the requested zone: $(cat "$STUB/calls.log")"
+
 # --- the quota -----------------------------------------------------------------------------------------------------
 # EC2 charges a type's default vCPU against the quota whatever CPU options an instance runs with, so the stub's
 # instances carry no CPU counts and the types answer carries the defaults.

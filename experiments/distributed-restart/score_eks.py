@@ -784,6 +784,42 @@ class Case:
         if node not in ack.split(",") and not (uid and f"{node}@{uid}" in ack.split(",")):
             void(f"the job's fenced-nodes annotation is {ack!r}, not naming the target {node}")
 
+    def termination_previous_state(self) -> str | None:
+        """The target's state before the runner's termination request, as EC2 returned it."""
+        path = self.dir / "terminate-instances.json"
+        if not path.exists():
+            return None
+        rows = load_json(path).get("TerminatingInstances") or []
+        return ((rows[0].get("PreviousState") or {}).get("Name")) if len(rows) == 1 else None
+
+    def check_spot_reclaim(self) -> None:
+        """Refuse a Spot reclaim because it is not the registered injected fault."""
+        if STAGE != "realtrain":
+            return
+        if self.kind.startswith("terminate"):
+            state = self.termination_previous_state()
+            if state != "running":
+                void(f"the terminated instance's previous state was {state!r}, not 'running', so a Spot reclaim may "
+                     "have preceded the registered termination")
+            return
+        before_path, after_path = self.dir / "nodes-before.json", self.dir / "nodes-after.json"
+        if not before_path.exists() or not after_path.exists():
+            return
+        before = load_json(before_path).get("items", [])
+        after_uids = {n.get("metadata", {}).get("uid") for n in load_json(after_path).get("items", [])}
+        missing = []
+        for node in before:
+            metadata = node.get("metadata") or {}
+            labels = metadata.get("labels") or {}
+            gpu = (labels.get("platform.lkhun9311.github.io/gpu") == "true"
+                   or labels.get("platform.lkhun9311.github.io/train") == "true"
+                   or labels.get("eks.amazonaws.com/nodegroup") == "gpu")
+            if gpu and metadata.get("uid") not in after_uids:
+                missing.append(metadata.get("name"))
+        if missing:
+            void(f"GPU nodes present before the fault are absent after it: {sorted(missing)}, so an unregistered Spot "
+                 "reclaim may have occurred")
+
     def check_barrier(self) -> None:
         """Attempt 2 of a termination case was created only after the fence, on the runner's clock where it can be.
 
@@ -961,19 +997,24 @@ class Case:
         cut = self.attempt1_logs_cut()
         if cut:
             self.figures["lost_steps_withheld"] = f"attempt 1's logs may lack their end: {cut}"
+        realtrain_figures = {}
         if STAGE == "realtrain":
-            self.figures.update(self.realtrain_fault_figures(resumed["from_step"], fault))
+            realtrain_figures = self.realtrain_fault_figures(resumed["from_step"], withhold_lost=bool(cut))
+        recovery_class = self.recovery_class(fault)
+        # This check follows the outcome and recovery classification so unread node evidence cannot replace censoring.
+        self.check_spot_reclaim()
         self.figures.update({
             "recovery_s": max(firsts.values()) - fault,
             # How far the recovery can be off for the clocks alone: the fault's clock and the worst of attempt 2's.
             "clock_uncertainty_s": fault_uncertainty + max(self.clock(n, 2)[1] for n in nodes),
-            "lost_steps": None if cut else lost_from - resumed["from_step"],
-            "class": self.recovery_class(fault),
+            "lost_steps": realtrain_figures.get("lost_steps", None if cut else lost_from - resumed["from_step"]),
+            "class": recovery_class,
             "params_gap": gap,
             "checkpoint_s": self.save_costs(1, completed=False) + self.save_costs(2, completed=True),
             "checkpoint": self.checkpoint_stats(2),
             **resumed,
         })
+        self.figures.update(realtrain_figures)
         # check_resume has shown every rank's steps run from the one after the checkpoint, so these are the first steps.
         # After recovery_class, whose refusal of a recovery on the terminated node names the cause and not its probe.
         self.check_probed_after([r for r in self.rec("step", 2) if r.get("step") == resumed["from_step"] + 1])
@@ -1120,7 +1161,8 @@ class Case:
             out[f"a{a}"] = {"saves": len(costs), "median_s": round(statistics.median(costs), 3), "max_s": round(max(costs), 3)}
         return out
 
-    def realtrain_fault_figures(self, resumed_step: int, fault_time: float) -> dict[str, float]:
+    def realtrain_fault_figures(self, resumed_step: int,
+                                withhold_lost: bool = False) -> dict[str, float | int | None]:
         """The registered storage and replay figures, each refused rather than replaced with zero when absent."""
         checkpoints = self.rec("checkpoint", 1)
         sizes = []
@@ -1143,6 +1185,27 @@ class Case:
             if not finite(load) or load < 0:
                 void(f"attempt 2 rank {r.get('rank')}'s resume records load_s {load!r}, not a finite duration")
             loads.append(load)
+        out: dict[str, float | int | None] = {
+            "checkpoint_mb": statistics.median(sizes) / 1e6,
+            "save_s": statistics.median(saves),
+            "load_s": max(loads),
+        }
+        if withhold_lost:
+            return {**out, "lost_steps": None, "step_time_s": None, "lost_work_s": None, "lost_wall_s": None}
+        rank_steps = []
+        for rank in range(WORLD):
+            steps = [r.get("step") for r in self.rec("step", 1, rank)]
+            if not steps or not all(isinstance(step, int) and not isinstance(step, bool) for step in steps):
+                void(f"attempt 1 rank {rank} has no whole-number step records for the lost-work figure")
+            rank_steps.append(max(steps))
+        completed_step = min(rank_steps)
+        if resumed_step > completed_step:
+            publishers = {r.get("rank") for r in checkpoints if r.get("step") == resumed_step}
+            if publishers != set(range(WORLD)):
+                void(f"the resumed step {resumed_step} is after the last step every rank completed, {completed_step}, "
+                     "and is not an attempt 1 checkpoint published by every rank")
+            completed_step = resumed_step
+        lost_steps = completed_step - resumed_step
         rank0 = sorted(self.rec("step", 1, 0), key=lambda r: r.get("step"))
         if len(rank0) < 2:
             void("attempt 1 rank 0 has fewer than two step records, so its step interval is missing")
@@ -1154,24 +1217,17 @@ class Case:
             if not finite(interval) or interval <= 0:
                 void(f"attempt 1 rank 0's interval after step {before.get('step')} is {interval!r}, not positive and finite")
             intervals.append(interval)
-        if self.kind in IN_TRAINER_FAULT:
-            fired = self.rec("fault", 1)
-            if not fired or not isinstance(fired[0].get("step"), int):
-                void("attempt 1 has no whole-number fault step for the lost-work figure")
-            fault_step = fired[0]["step"]
-        else:
-            before_fault = [r.get("step") for r in rank0 if self.runner_time(r) <= fault_time]
-            if not before_fault:
-                void("attempt 1 rank 0 has no step at or before the external fault")
-            fault_step = max(before_fault)
-        if fault_step < resumed_step:
-            void(f"the fault step {fault_step} is before resumed step {resumed_step}")
-        return {
-            "checkpoint_mb": statistics.median(sizes) / 1e6,
-            "save_s": statistics.median(saves),
-            "load_s": max(loads),
-            "lost_work_s": (fault_step - resumed_step) * statistics.median(intervals),
-        }
+        sleeps = {r.get("step_sleep") for r in self.rec("start", 1)}
+        sleep = next(iter(sleeps), None)
+        if len(sleeps) != 1 or not finite(sleep) or sleep < 0:
+            void(f"attempt 1's start records have no single finite non-negative step sleep: {sorted(sleeps, key=str)}")
+        interval = statistics.median(intervals)
+        work_interval = interval - sleep
+        if work_interval < 0:
+            void(f"attempt 1's median step interval {interval} s is shorter than its step sleep {sleep} s")
+        return {**out, "lost_steps": lost_steps, "step_time_s": work_interval,
+                "lost_work_s": lost_steps * work_interval,
+                "lost_wall_s": lost_steps * interval}
 
 
 def run_refusals(prov: dict[str, str]) -> list[str]:
@@ -1287,14 +1343,26 @@ def main(argv: list[str]) -> int:
                       f"the {late} past their budget after a recovery, the {wrong} not recovered and the {counts['VOID']} VOID are not in these figures")
                 if STAGE == "realtrain":
                     labels = (("checkpoint_mb", "checkpoint MB", ".3f"), ("save_s", "save", ".3f"),
-                              ("load_s", "load", ".3f"), ("lost_work_s", "lost-work", ".1f"))
+                              ("load_s", "load", ".3f"), ("lost_work_s", "lost-work", ".1f"),
+                              ("lost_wall_s", "lost-wall", ".1f"))
                     parts = []
                     for key, title, fmt in labels:
-                        values = [scored[n].figures[key] for n in mine]
+                        values = [scored[n].figures[key] for n in mine if scored[n].figures.get(key) is not None]
+                        if not values:
+                            parts.append(f"{title} withheld")
+                            continue
                         unit = " MB" if key == "checkpoint_mb" else " s"
                         parts.append(f"{title} median {format(statistics.median(values), fmt)}{unit}, range "
                                      f"{format(min(values), fmt)} to {format(max(values), fmt)}{unit}")
                     print(f"      {'; '.join(parts)} over {len(rec)} accepted")
+                    for name in mine:
+                        figures = scored[name].figures
+                        if figures.get("lost_work_s") is None:
+                            print(f"      {name}: lost-work, lost steps and measured median step time withheld")
+                        else:
+                            print(f"      {name}: lost-work {figures['lost_work_s']:.3f} s; "
+                                  f"lost steps {figures['lost_steps']}; measured median step time "
+                                  f"{figures['step_time_s']:.6f} s")
         # The registration counts a terminate-spare that recovered on a replacement as a replacement, never as a spare,
         # and says so here, so a spare figure over fewer cases than ran is not read as every spare recovery.
         if kind == "terminate-spare":

@@ -17,7 +17,7 @@ The `full` stage (`results/2026-11-04-distributed-restart-eks/README.md`) accept
 
 `experiments/distributed-restart/train.py` with `CKPT_WORKLOAD=gpt` keeps two registered sizes, while the MLP stays the default so every earlier check runs unchanged:
 
-- the paid EKS stage uses the nanoGPT Shakespeare character configuration of 6 layers, 6 heads, width 384, context 256, batch 32, dropout 0.1 and about 10.7 million parameters;
+- the paid EKS stage uses the nanoGPT Shakespeare character configuration of 6 layers, 6 heads, width 384, context 256, batch 32, dropout 0.1 and 10,795,776 parameters (about 10.8 million);
 - the CPU kind rehearsal and the default local check use 4 layers, 4 heads, width 128, context 64 and batch 32, because they check restart logic and a CPU step at the paid size takes seconds;
 - Tiny Shakespeare (`karpathy/char-rnn`, `data/tinyshakespeare/input.txt`, 1,115,394 bytes, sha256 `86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed`), refused by the trainer if its hash differs;
 - the first 90 % as non-overlapping context-plus-one windows, sharded by `DistributedSampler(shuffle, seed 0, drop_last)`, with 32 windows per rank per step;
@@ -43,7 +43,10 @@ Records the comparison reads: every step's training loss per rank, the state-dic
 | `no-rng-control` | as `rank-kill`, then resumed without the RNG | the same nodes | step 140 |
 
 The group is two g5.xlarge from the start (`RESTART_GROUP_SIZE=2`); there is no spare.
-300 steps, 0.25 s after each, no ballast, a 60 s collective timeout, a 600 s rendezvous timeout, a 720 s case budget, core dumps off in every case.
+Every case runs 300 steps with no ballast, a 60 s collective timeout, a 600 s rendezvous timeout, a 720 s case budget and core dumps off.
+Only `terminate-wait` sleeps 0.25 s after each step because the runner must observe the window after LATEST names step 100 and before either rank records step 250 between its probes.
+The baselines, `no-rng-control`, `rank-kill` and `hang` use no step sleep because the trainer places their fault at a fixed step and they need no timing window.
+The sleep is outside the computation and changes no loss, so baselines remain comparable across cases.
 Every rank runs with `TORCH_DISTRIBUTED_DEBUG` unset, `TORCH_NCCL_ASYNC_ERROR_HANDLING=3`, `TORCH_NCCL_BLOCKING_WAIT=0` and `TORCH_NCCL_DUMP_ON_TIMEOUT=0`, and records them: a dump on timeout makes torch 2.5.1's watchdog wait for its 480 s heartbeat timeout before acting, which would sit inside the hang's recovery.
 
 The `hang` case is a missing-participant collective timeout: rank 1's process is alive and its watchdog thread runs.
@@ -72,7 +75,7 @@ If that comparison fails, the runner stops after those two cases.
 Abort conditions, added to the earlier ones: `reference-2` not ACCEPTED, or any case of the first round (`*-1`) not ACCEPTED.
 
 Recovery, per case: from the fault (the trainer's own `fault` record, placed on the runner's clock by the probes, for `rank-kill` and `hang`; the runner's termination mark, already on its clock, for `terminate-wait`) to the later of the two ranks' first step of attempt 2.
-Lost work is the completed steps after the resumed checkpoint: 10 for `rank-kill` (step 150 completed, its save cut), 9 for `hang` (step 150 never completed).
+Lost work is the last step every rank of attempt 1 completed minus the resumed checkpoint: 10 for `rank-kill` (step 150 completed, its save cut), 9 for `hang` (step 150 never completed), and the observed count for `terminate-wait` even when training publishes another checkpoint after the request.
 For `hang` the 60 s timeout is a configured part of the recovery; for `terminate-wait` the recovery includes EC2's report of the termination and the runner's fencing, which this apparatus performs and a production platform would need its own actor for.
 
 ### Outputs
@@ -80,7 +83,10 @@ For `hang` the 60 s timeout is a configured part of the recovery; for `terminate
 - checkpoint MB per case, the median attempt-1 shard size in decimal megabytes;
 - save s per case, the median attempt-1 checkpoint duration;
 - load s per case, the maximum attempt-2 restore duration over ranks;
-- lost-work s per case, the fault step minus the resumed step multiplied by attempt-1 rank 0's median consecutive-step interval;
+- lost steps per case, the last step every rank completed minus the resumed checkpoint;
+- measured real step time per case, attempt-1 rank 0's median consecutive-step interval minus that case's recorded per-step sleep;
+- lost-work s per case, `lost steps × measured real step time`, reported with both factors so it estimates discarded training work rather than apparatus delay;
+- lost-wall s per case, lost steps multiplied by the unadjusted median consecutive-step interval, so it reports the elapsed wall time replayed;
 - recovery s per case, from the registered fault to both ranks having taken their first attempt-2 step.
 
 ### The 480 s question
@@ -94,6 +100,7 @@ This decision is read from the EKS rows only.
 
 `restart_gpu_budget` for the stage is 29,940 s of enforced shares, so TTL_MINUTES must be at least 579 (619 with the destroy), within the 700-minute credential limit.
 That is a bound the deadlines enforce, not the expected time.
+The per-case sleep change does not alter those enforced shares or any case budget.
 The launch checks of `retarget` and `corelimit` hold here too: the operator revision and digest given and deployed, and the nightly destroy workflow disabled by hand for the session.
 
 ## Free evidence before any purchase
@@ -101,13 +108,14 @@ The launch checks of `retarget` and `corelimit` hold here too: the operator revi
 - `experiments/distributed-restart/check_equivalence.py`: the rule against synthetic records, each defect named by the check that owns it.
 - `experiments/distributed-restart/check_realtrain.py`: two gloo ranks in the CPU image; two baselines bit-identical; `rank-kill`, `hang` and a resume after the epoch boundary identical to the baseline; seven controls (no optimizer, no scheduler, no sampler, no epoch, no RNG, the other rank's RNG, rank 1 keeping fresh weights) each caught, the last by the restore digest alone.
 - `experiments/distributed-restart/check_realtrain.py CORPUS IMAGE large`: the paid size for 30 CPU steps, two bit-identical baselines and a rank-kill resume from step 10, proving the size, checkpoint path and CPU determinism without claiming that 30 steps establish learning.
-- GPU-side bit-exactness at about 10.7 million parameters is first shown by `reference-2` on EKS.
+- GPU-side bit-exactness at about 10.8 million parameters is first shown by `reference-2` on EKS.
 - `hack/restart-lifecycle-kind.sh` run `g`: the unmodified runner on kind with CPU/gloo ranks on NFS, AWS stubbed, every case expected ACCEPTED, each termination recovered on a replacement that joins 60 s later.
 
 ## What a passing session would still not show
 
-- Anything beyond this approximately 10.7 million-parameter, two-rank, one-GPU-per-node configuration.
-- A Spot reclaim: `terminate-instances` gives no two-minute notice and loses no capacity.
+- Anything beyond this approximately 10.8 million-parameter, two-rank, one-GPU-per-node configuration.
+- The GPU nodes are Spot, and a Spot reclaim is not a registered fault.
+- The runner records the termination response so a terminate case is VOID unless its target was running, and any GPU node that disappears during another case makes that case VOID.
 - Recovery from a rank-0 or rendezvous-store loss, from a frozen GPU, or from a fault during a save's publication on rank 0.
 - A reliability estimate: three of three per kind bounds the per-kind success probability below only at about 37 % (one-sided 95 %).
 - Determinism on other GPU types, NCCL versions or world sizes.

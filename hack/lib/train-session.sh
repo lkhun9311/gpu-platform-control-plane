@@ -15,11 +15,13 @@ TRAIN_GPU_QUOTA_CODE="L-DB2E81BA"
 # The account quota "All G and VT Spot Instance Requests", in vCPU, which the GPU case's Spot nodes count against.
 TRAIN_GPU_SPOT_QUOTA_CODE="L-3819A6DF"
 
-# train_spot_price_gate REGION TYPE CEILING: the highest current Spot price of TYPE over the zones that offer it.
-# The highest, because a managed node group places its nodes in any of the cluster's zones and the session cannot pick.
+# train_spot_price_gate REGION TYPE CEILING [ZONE]: the highest current Spot price of TYPE over the zones that offer it.
+# A zone restricts the query because a pinned node group cannot buy capacity in the region's other zones.
 train_spot_price_gate() {
-  local region="$1" itype="$2" ceiling="$3" raw
+  local region="$1" itype="$2" ceiling="$3" zone="${4:-}" raw zone_arg=()
+  [[ -z "$zone" ]] || zone_arg=(--availability-zone "$zone")
   raw="$(aws ec2 describe-spot-price-history --region "$region" --instance-types "$itype" \
+    "${zone_arg[@]}" \
     --product-descriptions "Linux/UNIX" --start-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --query 'SpotPriceHistory[].[AvailabilityZone,SpotPrice]' --output json 2>&1)" || {
     echo "could not read the $itype Spot price in $region: ${raw:0:300}"
@@ -27,22 +29,25 @@ train_spot_price_gate() {
   }
   python3 -c '
 import json, sys
-itype, ceiling = sys.argv[1], float(sys.argv[2])
+itype, ceiling, wanted_zone = sys.argv[1], float(sys.argv[2]), sys.argv[3]
 try:
     rows = json.loads(sys.stdin.read())
 except Exception as exc:
     sys.exit(f"the Spot price answer does not parse: {exc}")
 prices = {}
 for zone, price in rows:
-    prices[zone] = max(prices.get(zone, 0.0), float(price))
+    if not wanted_zone or zone == wanted_zone:
+        prices[zone] = max(prices.get(zone, 0.0), float(price))
 if not prices or min(prices.values()) <= 0:
     sys.exit(f"no positive {itype} Spot price was listed: {rows}")
 top = max(prices.values())
 listed = ", ".join(f"{z} ${p:.4f}" for z, p in sorted(prices.items()))
+scope = f"in {wanted_zone}" if wanted_zone else "in the dearest zone"
 if top > ceiling:
-    sys.exit(f"{itype} Spot is ${top:.4f} an hour in the dearest zone, over the ceiling ${ceiling:.2f} ({listed})")
-print(f"{itype} Spot at most ${top:.4f} an hour over every zone, ceiling ${ceiling:.2f} ({listed})")
-' "$itype" "$ceiling" <<<"$raw" 2>&1
+    sys.exit(f"{itype} Spot is ${top:.4f} an hour {scope}, over the ceiling ${ceiling:.2f} ({listed})")
+summary = f"in {wanted_zone}" if wanted_zone else "over every zone"
+print(f"{itype} Spot at most ${top:.4f} an hour {summary}, ceiling ${ceiling:.2f} ({listed})")
+' "$itype" "$ceiling" "$zone" <<<"$raw" 2>&1
 }
 
 # train_spot_quota_gate REGION ADD: the Spot G and VT quota holds ADD more vCPU beside every Spot G or VT instance running.

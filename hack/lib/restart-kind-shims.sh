@@ -74,7 +74,7 @@ if any(counts.values()):
     if any(count != 1 for count in counts.values()):
         sys.exit("the rendered command names GPT size variables %r, not once each" % counts)
     for name, value in sizes.items():
-        body = __import__("re").sub(r"%s=[^ ]+" % name, "%s=%s" % (name, value), body)
+        body = __import__("re").sub(r"%s=\S+" % name, "%s=%s" % (name, value), body)
 job["spec"]["command"][2] = body
 print(json.dumps(job, indent=2))' <<<"$out"
 }

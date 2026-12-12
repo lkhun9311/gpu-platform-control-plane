@@ -606,7 +606,7 @@ case "$TRAIN" in
       RESTART_PRICE_CEILING="$RESTART_MAX_SPOT_PRICE"
       why="$(train_spot_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
       log "$why"
-      why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE")" || die "$why"
+      why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE" "$TRAIN_AZ")" || die "$why"
       log "$why"
     else
       why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
@@ -1528,7 +1528,7 @@ train_run() {
   why="$(train_qualification_held "$CLUSTER" "$TRAIN_NS" train-qualify "$WAIT_QUAL_HELD" "$TRAIN_QUAL_PODS")" || { bad "T3: $why"; return 1; }
   ok "T3: $why"
   if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
-    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE")" || { bad "T4: $why"; return 1; }
+    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE" "$TRAIN_AZ")" || { bad "T4: $why"; return 1; }
   else
     why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
   fi

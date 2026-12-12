@@ -141,9 +141,8 @@ restart_cases() {
 #
 # realtrain trains the gpt workload of train.py for 300 steps, saving every 10, on a group of two GPU nodes with no
 # spare.
-# Its steps take milliseconds on an A10G, so each waits 0.25 s, which keeps the run near 100 s and the termination
-# window, steps 100 to 250, near 40 s wide: wide enough for the runner to resolve its target and inject, and short
-# enough that a terminate-wait case, whose recovery took 410 s in the full stage, still ends inside the 720 s budget.
+# A terminate-wait step waits 0.25 s so its window from step 100 through step 249 remains observable between probes.
+# Other realtrain faults are placed by the trainer at a fixed step, so they need no artificial timing window.
 # Core dumps are off in every case: with them on, a rank-kill's surviving rank took about 40 s longer to exit
 # (docs/superpowers/specs/2026-11-06-restart-corelimit-design.md), which would be measured as recovery.
 restart_apply_stage() {
@@ -164,7 +163,7 @@ restart_apply_stage() {
   esac
 }
 
-# The owner allows Spot only for paid GPU runs, while On-Demand needs the explicit override.
+# Only Spot is approved for the paid realtrain run, while On-Demand needs the explicit override.
 restart_capacity() {
   if [[ "${RESTART_STAGE:-}" == realtrain && "${RESTART_ON_DEMAND:-}" != yes ]]; then
     echo SPOT
@@ -497,6 +496,20 @@ restart_timeout_env() {
   echo "unset TORCH_DISTRIBUTED_DEBUG; export TORCH_NCCL_ASYNC_ERROR_HANDLING=3 TORCH_NCCL_BLOCKING_WAIT=0 TORCH_NCCL_DUMP_ON_TIMEOUT=0"
 }
 
+# restart_case_step_sleep CASE: the artificial delay needed to make an external fault window observable.
+# The sleep is outside the computation and changes no loss, so baselines remain comparable across realtrain cases.
+# Earlier stages keep their stage-wide value so their rendered commands remain byte-identical.
+restart_case_step_sleep() {
+  if [[ "${RESTART_STAGE:-}" == realtrain ]]; then
+    case "${1%-[0-9]*}" in
+      terminate-wait) echo "$RESTART_STEP_SLEEP" ;;
+      *) echo 0 ;;
+    esac
+  else
+    echo "$RESTART_STEP_SLEEP"
+  fi
+}
+
 # restart_render_job NAME NS QUEUE JOB_ID CASE: the case's MLTrainingJob as JSON.
 #
 # train.py travels in the command, checked by its sha256 inside the container, so the image is the pinned one and
@@ -507,11 +520,12 @@ restart_timeout_env() {
 # by attempt and rank, because an Indexed Job's hostnames repeat across attempts and NCCL truncates a file it opens.
 # NCCL does not create the directory and falls back to stdout without one, so the shell creates and checks it first.
 restart_render_job() {
-  local name="$1" ns="$2" queue="$3" job_id="$4" case="$5" extra sha body limit
+  local name="$1" ns="$2" queue="$3" job_id="$4" case="$5" extra sha body limit step_sleep
   extra="$(restart_case_env "$case")" || {
     echo "$case is not a registered case" >&2
     return 1
   }
+  step_sleep="$(restart_case_step_sleep "$case")" || return 1
   [[ "$job_id" =~ ^[a-z0-9-]+$ ]] || {
     echo "job ID '$job_id' is not a plain name" >&2
     return 1
@@ -536,7 +550,7 @@ restart_render_job() {
     "echo \"$sha  /tmp/train.py\" | sha256sum -c - >/dev/null || exit 86" \
     "nccl_dir=$RESTART_MOUNT/$job_id/nccl" \
     "mkdir -p \"\$nccl_dir\" && touch \"\$nccl_dir/.a\${TRAINING_ATTEMPT}-r\${RANK}\" || exit 87" \
-    "export CKPT_BACKEND=nccl CKPT_RUN_ID=$name CKPT_DIR=$RESTART_MOUNT CKPT_JOB_ID=$job_id CKPT_STEPS=$RESTART_STEPS CKPT_STEP_SLEEP=$RESTART_STEP_SLEEP" \
+    "export CKPT_BACKEND=nccl CKPT_RUN_ID=$name CKPT_DIR=$RESTART_MOUNT CKPT_JOB_ID=$job_id CKPT_STEPS=$RESTART_STEPS CKPT_STEP_SLEEP=$step_sleep" \
     "export CKPT_BALLAST_MB=$RESTART_BALLAST_MB CKPT_COLLECTIVE_TIMEOUT=$RESTART_COLLECTIVE_TIMEOUT CKPT_RENDEZVOUS_TIMEOUT=$RESTART_RENDEZVOUS_TIMEOUT OMP_NUM_THREADS=1" \
     "export NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET NCCL_DEBUG_FILE=\"\$nccl_dir/a\${TRAINING_ATTEMPT}-r\${RANK}-%h.%p.log\"" \
     "$(restart_timeout_env)" \
@@ -1254,11 +1268,12 @@ restart_terminate_and_fence() {
     return 1
   }
   restart_mark "$dir" "fault-start"
-  out="$(timeout 60 aws ec2 terminate-instances --region "$RESTART_REGION" --instance-ids "$instance" --output text 2>&1)" || {
+  out="$(timeout 60 aws ec2 terminate-instances --region "$RESTART_REGION" --instance-ids "$instance" --output json 2>&1)" || {
     restart_mark "$dir" "fault-refused"
     echo "terminate-instances on $instance failed: ${out:0:200}"
     return 1
   }
+  printf '%s\n' "$out" >"$dir/terminate-instances.json"
   restart_mark "$dir" "fault-end"
   while :; do
     state="$(timeout 30 aws ec2 describe-instances --region "$RESTART_REGION" --instance-ids "$instance" \

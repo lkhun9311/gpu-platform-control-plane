@@ -209,6 +209,11 @@ def case_dir(out: pathlib.Path, name: str, kind: str, n: int) -> None:
               open(d / "final-mltj.json", "w"))
     json.dump(node_list(before, name), open(d / "nodes-before.json", "w"))
     json.dump(node_list(after, name), open(d / "nodes-after.json", "w"))
+    if kind.startswith("terminate"):
+        json.dump({"TerminatingInstances": [{"InstanceId": case["target"]["instance"],
+                                             "PreviousState": {"Name": "running"},
+                                             "CurrentState": {"Name": "shutting-down"}}]},
+                  open(d / "terminate-instances.json", "w"))
 
 
 def cases() -> list[tuple[str, str]]:

@@ -536,8 +536,9 @@ def synthetic_dataset() -> TensorDataset:
 
 # The default gpt shape stays small because kind rehearses restart logic on CPUs rather than measuring model scale.
 GPT_LAYERS, GPT_HEADS, GPT_WIDTH, GPT_CONTEXT, GPT_DROPOUT = 4, 4, 128, 64, 0.1
-# 32 windows per rank per step: the train split holds 15,444 windows, 241 steps an epoch over two ranks, so a 300-step
-# run crosses an epoch boundary and the sampler's epoch is part of what a late resume must restore.
+# At the small context the train split holds 15,443 windows and 241 steps an epoch over two ranks.
+# At the large context it holds 3,906 windows and 61 steps an epoch at 32 windows per rank per step.
+# A 300-step run therefore crosses an epoch boundary, so the sampler's epoch is part of what a late resume must restore.
 GPT_BATCH = 32
 # The schedule's length, fixed rather than CKPT_STEPS, for the reason LR_STEP gives: a checkpoint written by a shortened
 # attempt must equal the full run's at the same step.
@@ -857,11 +858,10 @@ def train() -> int:
     epoch, position = 0, 0
     start_step = 0
     loaded = None
-    load_started = None
+    load_started = time.monotonic() if LOAD_MODE != "none" else None
     chosen = choose(rank, world) if LOAD_MODE != "none" else None
     if chosen is not None:
         rel, manifest = chosen
-        load_started = time.monotonic()
         # Mapped to this rank's device, because a shard written on another node's cuda:0 names a device by number only.
         loaded = torch.load(os.path.join(ROOT, rel, f"rank-{rank}.pt"), weights_only=True, map_location=device)
         start_step = manifest["step"]
@@ -885,19 +885,13 @@ def train() -> int:
         # Recorded, so a restart that found nothing is never read as a resume.
         emit(rank, "restart_from_zero", load_mode=LOAD_MODE)
 
-    # Loaded before DDP wraps the model, because DDP broadcasts rank 0's parameters at construction.
-    # The gpt workload's only buffers are the constant attention masks, so they are not broadcast before every forward:
-    # that broadcast would be the first collective a hung peer blocks, and the hang case registers the all-reduce.
-    sync = WORKLOAD != "gpt"
-    ddp = (DDP(model, device_ids=[device.index], broadcast_buffers=sync) if device.type == "cuda"
-           else DDP(model, broadcast_buffers=sync))
     if WORKLOAD == "gpt":
         # foreach=False: one kernel per parameter in a fixed order, rather than the grouped kernels whose grouping depends
         # on how the tensors happen to sit in memory.
-        optimiser = torch.optim.AdamW(ddp.parameters(), lr=GPT_LR, betas=(0.9, 0.95), weight_decay=0.1, foreach=False)
+        optimiser = torch.optim.AdamW(model.parameters(), lr=GPT_LR, betas=(0.9, 0.95), weight_decay=0.1, foreach=False)
         scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, gpt_lr)
     else:
-        optimiser = torch.optim.SGD(ddp.parameters(), lr=0.05, momentum=0.9)
+        optimiser = torch.optim.SGD(model.parameters(), lr=0.05, momentum=0.9)
         scheduler = torch.optim.lr_scheduler.StepLR(optimiser, step_size=LR_STEP, gamma=LR_GAMMA)
     if loaded is not None and LOAD_MODE != "no-optimizer":
         optimiser.load_state_dict(loaded["optimizer"])
@@ -924,6 +918,13 @@ def train() -> int:
         restored["model"] = restored_model
         emit(rank, "restored", step=start_step, components=restored)
 
+    # Loading finishes before DDP wraps the model because construction broadcasts rank 0's parameters.
+    # The GPT workload's constant attention masks need no broadcast before every forward.
+    # Such a broadcast would be the first collective a hung peer blocks instead of the registered all-reduce.
+    sync = WORKLOAD != "gpt"
+    ddp = (DDP(model, device_ids=[device.index], broadcast_buffers=sync) if device.type == "cuda"
+           else DDP(model, broadcast_buffers=sync))
+
     cuda = {}
     if device.type == "cuda":
         # Which card and which libraries trained this attempt, read by the paid session's scorer.
@@ -937,7 +938,7 @@ def train() -> int:
          volume=volume(), visibility_retries=VISIBILITY_RETRIES, shard_delay=SHARD_DELAY, workload=WORKLOAD,
          save_every=SAVE_EVERY, deterministic=torch.are_deterministic_algorithms_enabled(),
          gpt_layers=GPT_LAYERS, gpt_heads=GPT_HEADS, gpt_width=GPT_WIDTH, gpt_context=GPT_CONTEXT,
-         gpt_batch=GPT_BATCH,
+         gpt_batch=GPT_BATCH, step_sleep=STEP_SLEEP,
          params_count=sum(p.numel() for p in model.parameters()), **cuda)
     # The untrained model's validation loss, once per run, so the learning check has its starting point on record.
     if val is not None and start_step == 0:
