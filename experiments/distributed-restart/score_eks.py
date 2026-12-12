@@ -34,6 +34,11 @@ import re
 import statistics
 import sys
 
+# The comparison rule the realtrain stage registers, shared with check_realtrain.py; found beside this file whether this
+# runs as a script or is loaded by path, as the kind rehearsal's shim loads it.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import equivalence  # noqa: E402
+
 # The registered conventions, each one named in the design's "The paid session: apparatus".
 CLOCK_BRACKET_S = 0.5
 # How near its budget a job's end may lie and still not be placed on either side of it.
@@ -50,14 +55,40 @@ LOG_FOLLOWS = 20
 REGISTERED_TRANSPORT = re.compile(r"^NET/Socket(/\d+)?$")
 TRANSPORT_LINE = re.compile(r"NCCL INFO Channel \S+ : \d+\[\w+\] -> \d+\[\w+\](?: \[\w+\])? via (\S+)")
 NETWORK_LINE = re.compile(r"NCCL INFO Using network (\S+)")
-KINDS = ("reference", "no-rng-control", "rank-kill", "dcgm", "terminate-spare", "terminate-wait")
-TRIGGER = {"no-rng-control": "RankFailed", "rank-kill": "RankFailed", "dcgm": "NodeFault",
+KINDS = ("reference", "no-rng-control", "rank-kill", "hang", "dcgm", "terminate-spare", "terminate-wait")
+TRIGGER = {"no-rng-control": "RankFailed", "rank-kill": "RankFailed", "hang": "RankFailed", "dcgm": "NodeFault",
            "terminate-spare": "RankFailed", "terminate-wait": "RankFailed"}
 # The registered in-trainer faults resume from a step the fault fixes; the external ones from whatever LATEST named.
 RESUME_FROM = {"no-rng-control": 12, "rank-kill": 11}
 # The registered in-trainer faults, as CKPT_FAULT names them in restart_case_env: the point, the step and the rank.
 IN_TRAINER_FAULT = {"no-rng-control": ("kill-after-latest", 12, 0), "rank-kill": ("kill-before-fsync", 12, 1)}
 EXTERNAL_MIN_STEP = 10
+# Steps between saves; every stage before realtrain saved after every step.
+SAVE_EVERY = 1
+# The stage whose provenance configured this module, set by configure.
+STAGE = ""
+# The realtrain stage's registration (docs/superpowers/specs/2026-12-12-restart-real-training-design.md): the gpt
+# workload, a save every 10 steps, every in-trainer fault on rank 1 at step 150 with its shard unsynced or before its
+# forward pass, so attempt 2 resumes from step 140, and the termination window opening at step 100.
+REALTRAIN_FAULT_STEP = 150
+REALTRAIN_SAVE_EVERY = 10
+REALTRAIN_EXTERNAL_MIN_STEP = 100
+# What a timed-out collective prints: NCCL's watchdog names the operation, gloo's wait names its timeout.
+NCCL_TIMEOUT_LINE = re.compile(r"collective operation timeout: WorkNCCL\(SeqNum=\d+, OpType=ALLREDUCE")
+GLOO_TIMEOUT_TEXT = "Timed out waiting"
+
+
+def configure(prov: dict[str, str]) -> None:
+    """The registration of the run's stage, for every stage that differs from the first ones."""
+    global STAGE, SAVE_EVERY, EXTERNAL_MIN_STEP, RESUME_FROM, IN_TRAINER_FAULT
+    STAGE = prov.get("stage", "")
+    if STAGE != "realtrain":
+        return
+    f, every = REALTRAIN_FAULT_STEP, REALTRAIN_SAVE_EVERY
+    SAVE_EVERY, EXTERNAL_MIN_STEP = every, REALTRAIN_EXTERNAL_MIN_STEP
+    IN_TRAINER_FAULT = {"no-rng-control": ("kill-before-fsync", f, 1), "rank-kill": ("kill-before-fsync", f, 1),
+                        "hang": ("hang", f, 1)}
+    RESUME_FROM = {kind: f - every for kind in IN_TRAINER_FAULT}
 FENCE_ANNOTATION = "platform.lkhun9311.github.io/fenced-nodes"
 
 
@@ -248,10 +279,15 @@ class Case:
         # A Pod's log may be in several files, because a stream that broke while the Pod ran is read again from its
         # start, so the same record can appear twice and is counted once.
         self.records, seen = [], set()
+        # Each Pod's whole log, the lines that are not records included, which is where a timed-out collective's
+        # watchdog writes.
+        self.raw: dict[str, str] = {}
         for log in sorted(self.dir.glob("log-*.txt")):
             uid = log.name[len("log-"):].split(".")[0]
             node = (self.pods.get(uid) or {}).get("node")
-            for r in records_in(log.read_text(errors="replace")):
+            text = log.read_text(errors="replace")
+            self.raw[uid] = self.raw.get(uid, "") + text
+            for r in records_in(text):
                 key = json.dumps(r, sort_keys=True)
                 if key in seen:
                     continue
@@ -578,6 +614,10 @@ class Case:
                     void(f"attempt {a} rank {r['rank']} started with world size {r.get('world_size')!r}, not {WORLD}")
                 if r.get("backend") != "nccl" or not str(r.get("device", "")).startswith("cuda"):
                     void(f"attempt {a} rank {r['rank']} trained with {r.get('backend')!r} on {r.get('device')!r}, not nccl on cuda")
+                # The stage's claim is about the gpt workload in deterministic mode, saving at the registered interval.
+                if STAGE == "realtrain" and (r.get("workload"), r.get("save_every"), r.get("deterministic")) != ("gpt", SAVE_EVERY, True):
+                    void(f"attempt {a} rank {r['rank']} ran workload {r.get('workload')!r}, saving every "
+                         f"{r.get('save_every')!r}, deterministic {r.get('deterministic')!r}, not gpt every {SAVE_EVERY}, deterministic")
 
     def check_transport(self, attempts: int) -> None:
         """Every rank of every attempt connected over the registered transport, each shown by its own NCCL log.
@@ -665,6 +705,15 @@ class Case:
         manifest = f"/{self.spec.get('job_id')}/{from_dir}/MANIFEST"
         if not any(line.strip().endswith(manifest) for line in listing.read_text().splitlines()):
             void(f"the volume's listing has no {manifest}, so the checkpoint resumed from is not shown to be published")
+        if STAGE == "realtrain":
+            # The newest checkpoint attempt 1 published is the one a correct loader resumes from; any older one replays
+            # deterministically to the same losses and weights, so only this check sees a loader that chose a stale one.
+            pattern = re.compile(rf"/{re.escape(str(self.spec.get('job_id')))}/a1/(\d{{8}})-[0-9a-f]{{32}}/MANIFEST$")
+            published = [int(m.group(1)) for m in map(pattern.search, listing.read_text().splitlines()) if m]
+            if not published:
+                void("the volume's listing shows no checkpoint attempt 1 published")
+            if from_step != max(published):
+                failed(f"attempt 2 resumed from step {from_step}, and attempt 1 had published step {max(published)}")
         # The first step after a resume is the one after the checkpoint, and every step to the last follows once.
         for rank in range(WORLD):
             steps = sorted(r.get("step") for r in self.rec("step", 2, rank))
@@ -832,6 +881,9 @@ class Case:
             fired = self.rec("fault", 1)
             _, step, rank = IN_TRAINER_FAULT[self.kind]
             reached = max((r.get("step") for r in self.rec("step", 1, rank)), default=0)
+            # A hang fires before its step's forward pass, so its rank completed only the step before.
+            if self.kind == "hang":
+                step -= 1
             if fired and reached < step:
                 void(f"attempt 1 rank {rank}'s steps end at {reached}, before step {step} its fault record says it reached")
 
@@ -845,6 +897,9 @@ class Case:
             self.check_starts(1)
             self.check_transport(1)
             self.check_steps(1, self.steps)
+            if STAGE == "realtrain":
+                self.score_realtrain_reference()
+                return
             got = self.final_params(1)
             # DDP keeps every rank's parameters equal, so ranks that disagree did not train one model.
             if any(len(p) != len(got[0]) for p in got.values()):
@@ -865,8 +920,16 @@ class Case:
         self.check_transport(2)
         self.check_steps(1)
         resumed = self.check_resume()
-        gaps = self.params_gap(2)
-        gap = max(gaps.values())
+        if STAGE == "realtrain":
+            if self.kind == "hang":
+                self.check_hang_timeout()
+            if self.score_realtrain_comparison():
+                self.figures.update({"checkpoint": self.checkpoint_stats(2), **resumed})
+                return
+            gaps = {}
+        else:
+            gaps = self.params_gap(2)
+        gap = max(gaps.values()) if gaps else None
         if self.kind == "no-rng-control":
             # A control the comparison cannot tell from a full resume shows the comparison is blind, not that RNG is moot.
             # Every rank must differ: a rank that matched the reference is one the comparison could not see the RNG through.
@@ -910,6 +973,80 @@ class Case:
         if self.figures["recovery_s"] <= 0:
             void(f"attempt 2's first step is {self.figures['recovery_s']:.3f} s after the fault, which no clock allows")
 
+    # --- the realtrain stage ------------------------------------------------------------------------------------------
+
+    def score_realtrain_reference(self) -> None:
+        """The baseline learns, its ranks hold one model, and, for a second baseline, it is the first one bit for bit."""
+        bad = equivalence.learning_problems(self.records, self.steps, WORLD)
+        if bad:
+            failed(f"the baseline did not learn: {bad[0]}")
+        finals, bad = equivalence.final_digests(self.records, 1, self.steps, WORLD)
+        if bad:
+            failed(bad[0])
+        if len(set(finals.values())) != 1:
+            failed("the ranks ended with different weights, so they did not train one model")
+        if self.reference is not None:
+            # A second baseline is the check that the run is deterministic at all; without it, a resume equal to one
+            # baseline would say nothing about what a resume restores.
+            bad = equivalence.baselines_identical(self.reference, self.records, self.steps, WORLD)
+            if bad:
+                failed(f"the two baselines are not bit-identical, so exact equivalence cannot be established: {bad[0]}")
+        self.figures["checkpoint_s"] = self.save_costs(1, completed=True)
+        self.figures["checkpoint"] = self.checkpoint_stats(1)
+        vals = sorted((r["step"], r["val_loss"]) for r in self.records if r.get("event") == "eval" and r.get("rank") == 0)
+        self.figures["val_loss"] = [vals[0][1], vals[-1][1]]
+
+    def score_realtrain_comparison(self) -> bool:
+        """Every loss, the final weights and every restored component against the first baseline.
+
+        True when the case's figures are complete and nothing more is to be scored (the control); a fault case that
+        matched returns False and goes on to its recovery figures, and one that did not is FAILED here.
+        """
+        if self.reference is None:
+            failed("there is no accepted baseline to compare with")
+        base_curve, _ = equivalence.curve(self.reference, 1)
+        base_finals, _ = equivalence.final_digests(self.reference, 1, self.steps, WORLD)
+        found = {
+            "curve": equivalence.compare_curve(self.records, base_curve),
+            "final": equivalence.compare_finals(self.records, 2, self.steps, WORLD, base_finals),
+            "restore": equivalence.restore_problems(self.records, WORLD),
+        }
+        self.figures["differences"] = {k: len(v) for k, v in found.items()}
+        if self.kind == "no-rng-control":
+            # The control is shown only by a resume that was valid and then diverged, and diverged for the RNG alone:
+            # a crash, a lost log or another component's difference would not show the comparison can see the RNG.
+            if not found["curve"]:
+                failed("resuming without the RNG left every loss equal to the baseline's, so the comparison is blind to it")
+            rng = [p for p in found["restore"] if "rng" in p]
+            other = [p for p in found["restore"] if not re.search(r"\['(cuda_)?rng'(, '(cuda_)?rng')?\]", p)]
+            if not rng or other:
+                failed(f"the control's restore differed in {found['restore'] or 'nothing'}, not in the RNG alone")
+            return True
+        for what in ("restore", "curve", "final"):
+            if found[what]:
+                failed(f"not the uninterrupted run: {found[what][0]}" +
+                       (f" (and {len(found[what]) - 1} more)" if len(found[what]) > 1 else ""))
+        return False
+
+    def check_hang_timeout(self) -> None:
+        """Attempt 1 ended because rank 0's all-reduce timed out waiting for the hung rank, not for another reason.
+
+        Without this, any crash of attempt 1 followed by a good resume would pass as a hang recovered.
+        """
+        fired = self.rec("fault", 1)
+        starts = {r.get("rank"): r for r in self.rec("start", 1)}
+        backend = (starts.get(0) or {}).get("backend")
+        uids = {r["_uid"] for r in self.records if r.get("attempt") == 1 and r.get("rank") == 0}
+        text = "".join(self.raw.get(u, "") for u in sorted(uids))
+        if backend == "nccl":
+            if not NCCL_TIMEOUT_LINE.search(text):
+                void("rank 0 of attempt 1 has no NCCL watchdog timeout of an all-reduce in its log, so the hang's "
+                     "timeout is not shown to have ended the attempt")
+        elif not any(GLOO_TIMEOUT_TEXT in str(r.get("error", "")) for r in self.rec("error", 1, 0)):
+            void("rank 0 of attempt 1 recorded no timed-out wait, so the hang's timeout is not shown to have ended the attempt")
+        if not fired or fired[0].get("point") != "hang":
+            void("attempt 1 recorded no hang")
+
     def save_costs(self, attempt: int, completed: bool) -> list[float]:
         """Every save cost of the attempt, each rank's included, refusing a checkpoint record without a cost.
 
@@ -941,10 +1078,12 @@ class Case:
             if twice:
                 void(f"attempt {attempt} rank {rank} has differing save records of steps {twice[:5]}, so which cost was "
                      f"paid is not shown")
-            unsaved, unstepped = stepped - saved, saved - stepped
-            if unstepped or len(unsaved) > 1 or (unsaved and unsaved != {max(stepped)}):
+            # A stage that saves every SAVE_EVERY steps saves those and the last; SAVE_EVERY 1 is every step.
+            due = {s for s in stepped if s % SAVE_EVERY == 0 or s == self.steps}
+            unsaved, unstepped = due - saved, saved - due
+            if unstepped or len(unsaved) > 1 or (unsaved and unsaved != {max(due)}):
                 void(f"attempt {attempt} rank {rank} has save records of steps {sorted(saved)} for steps "
-                     f"{sorted(stepped)}, which is not every step but at most its last")
+                     f"{sorted(stepped)}, which is not every step due a save but at most its last")
             if completed and unsaved:
                 void(f"attempt {attempt} rank {rank} completed with no save record of its last step {max(unsaved)}, "
                      f"and an attempt that completed saved every step")
@@ -998,6 +1137,7 @@ def main(argv: list[str]) -> int:
             print(f"REFUSED: {r}")
         return 2
 
+    configure(prov)
     steps = int(prov["steps"])
     cases = prov["cases"].split()
     verdicts: dict[str, tuple[str, str, bool, bool]] = {}
@@ -1018,7 +1158,11 @@ def main(argv: list[str]) -> int:
             verdicts[name] = ("VOID", f"its evidence could not be read: {type(exc).__name__}: {str(exc)[:120]}", False, False)
         scored[name] = case
         if name == "reference":
-            reference = case.final_params(1)[0] if verdicts[name][0] == "ACCEPTED" else None
+            if STAGE == "realtrain":
+                # The first baseline's records are what every later case, the second baseline included, is compared with.
+                reference = case.records if verdicts[name][0] == "ACCEPTED" else None
+            else:
+                reference = case.final_params(1)[0] if verdicts[name][0] == "ACCEPTED" else None
 
     for name in cases:
         kind, reason = verdicts[name][:2]
