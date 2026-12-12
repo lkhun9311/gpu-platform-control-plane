@@ -274,10 +274,25 @@ WAIT_GPU_GONE="${WAIT_GPU_GONE:-600}"
 # all: node, plugin, HoldCap, request, recovery, request again, scale-down. The runbook's defaults are read here
 # so the sum is of the waits that will actually run.
 SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + ${WAIT_SERVE_READY:-1500} + 300 + ${WAIT_SERVE_RECOVER:-1500} + 300 + WAIT_GPU_GONE + 300))
-# STUDY=observe: the runner's limit for its engine start, the timeline and the ladder's own 12,000 s budget with the
-# drains between holds; then the collector fault cell's run, and its clearing, image push and device plugin around it.
-OBSERVE_BUDGET="${OBSERVE_BUDGET:-17400}"
-OTEL_FAULT_BUDGET="${OTEL_FAULT_BUDGET:-7200}"
+# STUDY=observe selects only a registered full or reduced cell before any infrastructure can be bought.
+OBSERVE_VARIANT="${OBSERVE_VARIANT:-full}"
+case "$OBSERVE_VARIANT" in
+  full)
+    OBSERVE_BUDGET="${OBSERVE_BUDGET:-17400}"
+    OTEL_FAULT_BUDGET="${OTEL_FAULT_BUDGET:-7200}"
+    OBSERVE_CONTRACT=experiments/gateway-sustained-capacity/contract.json
+    OTEL_FAULT_CONTRACT=experiments/otel-collector-fault/contract.json
+    OTEL_FAULT_BLOCKS="control graceful abrupt control graceful abrupt control graceful abrupt"
+    ;;
+  reduced)
+    OBSERVE_BUDGET="${OBSERVE_BUDGET:-11000}"
+    OTEL_FAULT_BUDGET="${OTEL_FAULT_BUDGET:-3600}"
+    OBSERVE_CONTRACT=experiments/gateway-sustained-capacity/contract-reduced.json
+    OTEL_FAULT_CONTRACT=experiments/otel-collector-fault/contract-reduced.json
+    OTEL_FAULT_BLOCKS="control graceful abrupt"
+    ;;
+  *) die "OBSERVE_VARIANT must be full or reduced, not '$OBSERVE_VARIANT'" ;;
+esac
 OTEL_FAULT_WAITS=2400
 # The study replaces the request and the recovery with six cells of at most 25 minutes each and 15 minutes of
 # setup (docs/superpowers/specs/2026-10-15-holdcap-on-the-product-path-design.md); the deadline must cover them.
@@ -526,6 +541,7 @@ case "$STUDY" in
   # clearing, image push, plugin and engine start are all inside its own budget.
   observe)
     SERVE=yes
+    log "observe variant: $OBSERVE_VARIANT"
     [[ "$NODEGROUP" == gpu_single ]] ||
       die "STUDY=observe buys the one gpu_single card the price gate prices; NODEGROUP=$NODEGROUP would scale another group"
     [[ -z "${REHEARSAL:-}${REHEARSAL_SCALE:-}${ENGINE_FILE:-}${ENGINE_WAIT_S:-}" ]] ||
@@ -1555,7 +1571,9 @@ observe_step() {
     }
   fi
   log "observe: $1 ($runner)"
-  if CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 \
+  if env -u REHEARSAL -u REHEARSAL_SCALE -u ENGINE_FILE -u ENGINE_WAIT_S \
+    CONTEXT="$CLUSTER" EXDIR="$EXDIR" STUDY_DEADLINE="$deadline" TEARDOWN_RESERVE=600 \
+    OBSERVE_CONTRACT="$OBSERVE_CONTRACT" \
     bash "$runner" "$1" >>"$EXDIR/session.log" 2>&1; then
     ok "observe $1: $(tail -1 "$EXDIR/observe-study/run.log" 2>/dev/null)"
     return 0
@@ -1612,7 +1630,8 @@ observe_fault_cell() {
     -u BLOCK_S -u FAULT_AT_S -u FAULT_HOLD_S -u SETTLE_S -u MAX_TOKENS \
     TARGET=existing ENGINE=vllm KUBE_CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGE_PREFIX="$registry/gpu-platform-e2e" \
     IMAGE_TAG="$tag" IMAGE_COMMIT="$commit" NETPOL_ALLOW_ALL=no OUT="$dir/run" KUSTOMIZE="$(command -v kustomize)" \
-    BLOCKS="control graceful abrupt control graceful abrupt control graceful abrupt" C=64 \
+    CONTRACT="$OTEL_FAULT_CONTRACT" BLOCKS="$OTEL_FAULT_BLOCKS" PACE_RPS=10 BLOCK_S=210 \
+    FAULT_AT_S=30 FAULT_HOLD_S=90 SETTLE_S=180 MAX_TOKENS=16 C=64 \
     timeout --signal=TERM --kill-after=120 "$OTEL_FAULT_BUDGET" bash hack/otel-load-kind.sh >"$dir/console.log" 2>&1 || rc=$?
   verdict="$(jq -r '.verdict // empty' "$dir/run/cell-verdict.json" 2>/dev/null || true)"
   if ((rc == 0)) && [[ "$verdict" == PASS ]]; then

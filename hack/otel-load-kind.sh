@@ -79,11 +79,14 @@ OWN_LABEL=otel-load.lkhun9311.github.io/run
 NETPOL_ALLOW_ALL=${NETPOL_ALLOW_ALL:-no}
 TOOLS="kind kubectl docker python3"
 BLOCKS=${BLOCKS:-}
+CONTRACT=${CONTRACT:-experiments/otel-collector-fault/contract.json}
 # The defaults are the registered cell's (experiments/otel-collector-fault/contract.json).
 PACE_RPS=${PACE_RPS:-10}
 BLOCK_S=${BLOCK_S:-210}
 FAULT_AT_S=${FAULT_AT_S:-30}
 FAULT_HOLD_S=${FAULT_HOLD_S:-90}
+# This is the gates.A2.max_follow_wait_s bound registered in the collector fault contract.
+MAX_FOLLOW_WAIT_S=15
 # The longest a block may wait after its load for the gateway's span counters to stop moving; a block whose counters
 # never settle is refused by the cell's scorer rather than read while spans are still queued.
 SETTLE_S=${SETTLE_S:-180}
@@ -94,7 +97,8 @@ ENGINE=${ENGINE:-stub}
 case "$ENGINE" in
   stub) MAX_TOKENS=${MAX_TOKENS:-} ;;
   vllm)
-    [ "$TARGET" = existing ] || { echo "ABORT: ENGINE=vllm needs a GPU node, so TARGET=existing" >&2; exit 1; }
+    [ "$TARGET" = existing ] || [ "${1:-}" = --render-vllm ] ||
+      { echo "ABORT: ENGINE=vllm needs a GPU node, so TARGET=existing" >&2; exit 1; }
     MAX_TOKENS=${MAX_TOKENS:-16}
     ;;
   *) echo "ABORT: ENGINE must be stub or vllm, not '$ENGINE'" >&2; exit 1 ;;
@@ -102,6 +106,93 @@ esac
 case "$MAX_TOKENS" in "" | [1-9] | [1-9][0-9] | [1-9][0-9][0-9]) ;; *) echo "ABORT: MAX_TOKENS must be 1 to 999" >&2; exit 1 ;; esac
 VLLM_IMAGE=vllm/vllm-openai@sha256:0a51ea5b4ae2dc5d81890e5173f54203d2a3ae0cfffe51b8fd2afd4391bfd967
 VLLM_REVISION=aa8e72537993ba99e69dfaafa59ed015b17504d1
+COLLECTOR_LOG_ERE=$'^(Timestamp: |[0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+\t(debug|info|warn|error)\t)'
+
+render_vllm_tenant() {
+  local t=$1
+  cat <<EOF
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: $t-quota}
+spec:
+  tenant: $t
+  targetNamespace: serving-$t
+  gpuClass: a10g
+  limits: {gpuCount: 1}
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: model-$t, namespace: serving-$t}
+spec:
+  model:
+    name: model-$t
+    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
+  image: $VLLM_IMAGE
+  gpuClass: a10g
+  gpuCount: 1
+  replicas: 1
+  port: 8000
+  engine:
+    vllm:
+      profile: v0.27.1-a10g
+      modelRevision: $VLLM_REVISION
+EOF
+}
+
+render_client_script() {
+  cat <<'SH'
+#!/bin/sh
+n_workers=$1
+target=$2
+plan=${3:-/work/plan.tsv}
+mkdir -p /work/out
+cs() { read -r up _ </proc/uptime; echo "${up%.*}${up#*.}"; }
+t0=$(( $(cs) + 100 ))
+[ -n "${4:-}" ] && echo "$t0" >"/work/out/t0.$4"
+w=0
+while [ "$w" -lt "$n_workers" ]; do
+  awk -v w="$w" -v c="$n_workers" 'NR % c == w' "$plan" | while IFS="$(printf '\t')" read -r idx tid pid tenant model rid plen off blk; do
+    if [ -n "$off" ]; then
+      wait_cs=$(( t0 + off - $(cs) ))
+      [ "$wait_cs" -gt 0 ] && sleep "$((wait_cs / 100)).$(printf %02d $((wait_cs % 100)))"
+    fi
+    content=$(head -c "$plen" /dev/zero | tr '\0' x)
+    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}]MAXTOK,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+    start=$(cs)
+    wget -S -T 60 -O "/work/out/$idx.body" \
+      --header "Authorization: Bearer $tenant-key" --header 'Content-Type: application/json' \
+      --header "X-Request-Id: $rid" --header "traceparent: 00-$tid-$pid-01" \
+      --post-data "$body" "$target" 2>"/work/out/$idx.hdr"
+    rc=$?
+    echo "$idx $start $(cs)" >>"/work/out/time.$w"
+    echo "$idx $rc" >>"/work/out/exit.$w"
+  done &
+  w=$((w + 1))
+done
+wait
+touch /work/out/done
+SH
+}
+
+substitute_max_tokens() {
+  local path=$1 max_tokens=$2
+  if [ -n "$max_tokens" ]; then
+    sed -i "s/]MAXTOK,/],\\\\\"max_tokens\\\\\":$max_tokens,/" "$path"
+  else
+    sed -i 's/]MAXTOK,/],/' "$path"
+  fi
+  ! grep -q MAXTOK "$path"
+}
+
+# The render-only entry point exercises production renderers without reaching any cluster-facing validation or command.
+if [ "${1:-}" = --render-vllm ]; then
+  [ "$#" -eq 2 ] || { echo "usage: $0 --render-vllm OUTPUT_DIR" >&2; exit 2; }
+  mkdir -p "$2"
+  render_vllm_tenant otel-a >"$2/manifests.yaml" || exit 1
+  render_client_script >"$2/run.sh" || exit 1
+  substitute_max_tokens "$2/run.sh" "$MAX_TOKENS" || exit 1
+  exit 0
+fi
 
 case "$TARGET" in
   kind) ;;
@@ -129,6 +220,7 @@ for tool in $TOOLS; do
   command -v "$tool" >/dev/null || { echo "ABORT: $tool not found" >&2; exit 1; }
 done
 python3 -c 'import yaml' 2>/dev/null || { echo "ABORT: python3 has no yaml module" >&2; exit 1; }
+[ -f "$CONTRACT" ] || { echo "ABORT: collector fault contract not found at $CONTRACT" >&2; exit 1; }
 [ -x "$KUSTOMIZE" ] || { echo "ABORT: kustomize not found at $KUSTOMIZE; set KUSTOMIZE" >&2; exit 1; }
 case "$N$C" in *[!0-9]*) echo "ABORT: N and C must be positive integers" >&2; exit 1 ;; esac
 [ "$N" -ge 1 ] && [ "$C" -ge 1 ] || { echo "ABORT: N and C must be positive integers" >&2; exit 1; }
@@ -157,6 +249,7 @@ if [ "$TARGET" = kind ] && grep -qxF -- "$CLUSTER" <<<"$(kind get clusters)"; th
 fi
 
 mkdir -p "$OUT"
+cp "$CONTRACT" "$OUT/contract.json" || { echo "ABORT: could not record collector fault contract $CONTRACT" >&2; exit 1; }
 LOG=$OUT/run.log
 WORK=$(mktemp -d)
 now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
@@ -462,33 +555,7 @@ for t in $TENANTS; do
     own_ns "serving-$t" || die "namespace serving-$t"
   fi
   if [ "$ENGINE" = vllm ] && [ "$t" = "${TENANTS%% *}" ]; then
-    k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and vLLM engine for $t"
-apiVersion: platform.lkhun9311.github.io/v1
-kind: GPUQuotaPolicy
-metadata: {name: $t-quota}
-spec:
-  tenant: $t
-  targetNamespace: serving-$t
-  gpuClass: a10g
-  limits: {gpuCount: 1}
----
-apiVersion: platform.lkhun9311.github.io/v1
-kind: InferenceDeployment
-metadata: {name: model-$t, namespace: serving-$t}
-spec:
-  model:
-    name: model-$t
-    storageUri: hf://Qwen/Qwen2.5-3B-Instruct
-  image: $VLLM_IMAGE
-  gpuClass: a10g
-  gpuCount: 1
-  replicas: 1
-  port: 8000
-  engine:
-    vllm:
-      profile: v0.27.1-a10g
-      modelRevision: $VLLM_REVISION
-EOF
+    render_vllm_tenant "$t" | k apply -f - >>"$LOG" 2>&1 || die "policy and vLLM engine for $t"
   else
     k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy and backend for $t"
 apiVersion: platform.lkhun9311.github.io/v1
@@ -602,45 +669,9 @@ PY
 # A plan line with an offset waits for it, so BLOCKS pacing is open loop as long as a worker is free; each request's
 # start and end are written in centiseconds of the kernel's uptime, the one clock busybox reads finer than a second,
 # and the block's zero goes to t0.<block> so lag and latency can both be read back.
-cat >"$WORK/run.sh" <<'SH'
-#!/bin/sh
-n_workers=$1
-target=$2
-plan=${3:-/work/plan.tsv}
-mkdir -p /work/out
-cs() { read -r up _ </proc/uptime; echo "${up%.*}${up#*.}"; }
-t0=$(( $(cs) + 100 ))
-[ -n "${4:-}" ] && echo "$t0" >"/work/out/t0.$4"
-w=0
-while [ "$w" -lt "$n_workers" ]; do
-  awk -v w="$w" -v c="$n_workers" 'NR % c == w' "$plan" | while IFS="$(printf '\t')" read -r idx tid pid tenant model rid plen off blk; do
-    if [ -n "$off" ]; then
-      wait_cs=$(( t0 + off - $(cs) ))
-      [ "$wait_cs" -gt 0 ] && sleep "$((wait_cs / 100)).$(printf %02d $((wait_cs % 100)))"
-    fi
-    content=$(head -c "$plen" /dev/zero | tr '\0' x)
-    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}]MAXTOK,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-    start=$(cs)
-    wget -S -T 60 -O "/work/out/$idx.body" \
-      --header "Authorization: Bearer $tenant-key" --header 'Content-Type: application/json' \
-      --header "X-Request-Id: $rid" --header "traceparent: 00-$tid-$pid-01" \
-      --post-data "$body" "$target" 2>"/work/out/$idx.hdr"
-    rc=$?
-    echo "$idx $start $(cs)" >>"/work/out/time.$w"
-    echo "$idx $rc" >>"/work/out/exit.$w"
-  done &
-  w=$((w + 1))
-done
-wait
-touch /work/out/done
-SH
+render_client_script >"$WORK/run.sh" || die "render the client script"
 # The cap is written into the client here, because the client script is fixed text with no settings of its own.
-if [ -n "$MAX_TOKENS" ]; then
-  sed -i "s/]MAXTOK,/],\\\\\"max_tokens\\\\\":$MAX_TOKENS,/" "$WORK/run.sh" || die "max_tokens into the client"
-else
-  sed -i 's/]MAXTOK,/],/' "$WORK/run.sh" || die "no max_tokens in the client"
-fi
-grep -q MAXTOK "$WORK/run.sh" && die "the client script still holds its max_tokens placeholder"
+substitute_max_tokens "$WORK/run.sh" "$MAX_TOKENS" || die "max_tokens into the client"
 # The files go in as a base64 argument, not through `exec -i` stdin.
 # On EKS on 2026-12-11 the stdin push exited 0 and the Pod sent no request at all, so stdin was not trusted again.
 # The cause was not established, so each file is also checked by checksum before it is used.
@@ -716,12 +747,12 @@ fault_block() {
   k -n tracing logs -f -l app=otel-collector -c collector --tail=20 >"$d/collector-old.log" 2>&1 &
   local follow=$!
   # Wait for recognizable output so the follower cannot attach to a restarted collector after the abrupt fault.
-  at=$(( $(nsnow) + 15000000000 ))
-  while ! grep -Eq '^(Timestamp: |[0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+[[:space:]]+(debug|info|warn|error)[[:space:]])' \
+  at=$(( $(nsnow) + MAX_FOLLOW_WAIT_S * 1000000000 ))
+  while ! grep -Eq "$COLLECTOR_LOG_ERE" \
       "$d/collector-old.log" 2>/dev/null && [ "$(nsnow)" -lt "$at" ]; do
     sleep 0.2
   done
-  if grep -Eq '^(Timestamp: |[0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+[[:space:]]+(debug|info|warn|error)[[:space:]])' \
+  if grep -Eq "$COLLECTOR_LOG_ERE" \
       "$d/collector-old.log" 2>/dev/null; then
     echo "follow_attached $(nsnow)" >>"$d/fault.tsv"
   else
@@ -1168,7 +1199,7 @@ log "raw files and verdict.json in $OUT"
 if [ -n "$BLOCKS" ]; then
   # The run's own verdict fails whenever a fault lost a trace, which is what a fault block is for; the cell's scorer
   # reads the same files by block and decides.
-  python3 experiments/otel-collector-fault/score.py "$OUT" | tee -a "$LOG"
+  python3 experiments/otel-collector-fault/score.py "$OUT" "$OUT/contract.json" | tee -a "$LOG"
   rc=${PIPESTATUS[0]}
   log "cell-verdict.json in $OUT"
 fi
