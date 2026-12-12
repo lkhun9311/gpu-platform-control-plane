@@ -80,6 +80,10 @@ KEEP=${KEEP:-0}
 # The drills' offered rate: hack/gateway-ha drove a CPU stub at 100/s; one A10G with this model holds far less, and a
 # drill whose baseline already fails measures the engine, not the gateway, so the real engine is driven at 20/s.
 HA_RATE=${HA_RATE:-20}
+# The gateway phases' client Pod's CPU request and how long its Ready wait may take.
+# A rehearsal sets a request no node can hold to force the timeout the EKS run hit, and checks what it leaves behind.
+CLIENT_CPU=${CLIENT_CPU:-250m}
+CLIENT_WAIT_S=${CLIENT_WAIT_S:-300}
 abort() { echo "run.sh: $*" >&2; exit 2; }
 case "$TARGET" in
   eks) NETPOL_ALLOW_ALL=${NETPOL_ALLOW_ALL:-yes} ;;
@@ -252,8 +256,8 @@ stack_tracing() {
   own_ns "$NS_T" >>"$LOG" || return 1
   kubectl kustomize config/tracing-kind 2>>"$LOG" | render_into "$NS_T" | label_run >"$WORK/tracing.yaml" || return 1
   k apply -f "$WORK/tracing.yaml" >>"$LOG" 2>&1 || return 1
-  run k -n "$NS_T" rollout status deploy/otel-collector --timeout=300s || return 1
-  run k -n "$NS_T" rollout status deploy/jaeger --timeout=300s
+  kwait "$NS_T" rollout status deploy/otel-collector --timeout=300s || return 1
+  kwait "$NS_T" rollout status deploy/jaeger --timeout=300s
 }
 
 stack_client() {
@@ -270,7 +274,7 @@ spec:
       command: ["sleep", "86400"]
       resources: {requests: {cpu: 500m, memory: 256Mi}}
 EOF
-  run k -n "$NS_C" wait --for=condition=Ready pod/client --timeout=300s
+  kwait "$NS_C" wait --for=condition=Ready pod/client --timeout=300s
 }
 cx() { k -n "$NS_C" exec client -- "$@"; }
 
@@ -389,7 +393,7 @@ spec:
   limits: {gpuCount: 1}
 EOF
   # Weights load and memory profiling take minutes on a fresh Pod, which the startup probe the template carries allows.
-  run k -n "$NS_E" rollout status deploy/eksint-vllm --timeout=1200s
+  kwait "$NS_E" rollout status deploy/eksint-vllm --timeout=1200s
 }
 
 # gateway_manifest NAME_PREFIX NS BASE ARGS_JSON REPLICAS EXTRA_ENV_JSON: config/gateway or config/gateway-ha rendered
@@ -469,7 +473,7 @@ open(p, "w").write(yaml.safe_dump_all(docs))
 PY
   workloads_only <"$WORK/gateway.yaml" >"$D/gateway.yaml"
   k apply --server-side -f "$WORK/gateway.yaml" >>"$LOG" 2>&1 || return 1
-  run k -n "$NS_G" rollout status deploy/eksint-gateway --timeout=300s || return 1
+  kwait "$NS_G" rollout status deploy/eksint-gateway --timeout=300s || return 1
   k apply -f - >>"$LOG" 2>&1 <<EOF || return 1
 apiVersion: v1
 kind: Service
@@ -536,8 +540,8 @@ for d in docs:
 print(yaml.safe_dump_all(docs))' "$NS_G" | label_run >"$WORK/control-api.yaml" || return 1
   workloads_only <"$WORK/control-api.yaml" >"$D/control-api.yaml"
   k apply -f "$WORK/control-api.yaml" >>"$LOG" 2>&1 || return 1
-  run k -n "$CNS" rollout status deploy/postgres --timeout=300s || return 1
-  run k -n "$CNS" rollout status deploy/control-api --timeout=600s || return 1
+  kwait "$CNS" rollout status deploy/postgres --timeout=300s || return 1
+  kwait "$CNS" rollout status deploy/control-api --timeout=600s || return 1
   cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
 
   own_ns "$BNS" >>"$LOG" || return 1
@@ -562,7 +566,7 @@ for d in yaml.safe_load_all(sys.stdin):
 print(yaml.safe_dump_all(out))' "$agent_env" | render_into "$BNS" | label_run >"$WORK/billing.yaml" || return 1
   workloads_only <"$WORK/billing.yaml" >"$D/billing.yaml"
   k apply -f "$WORK/billing.yaml" >>"$LOG" 2>&1 || return 1
-  run k -n "$BNS" rollout status deploy/billing-postgres --timeout=300s || return 1
+  kwait "$BNS" rollout status deploy/billing-postgres --timeout=300s || return 1
   bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
   job_from_cronjob() {
     k -n "$BNS" create job "$1" --from=cronjob/billing-rate --dry-run=client -o json |
@@ -852,10 +856,13 @@ spec:
     - name: client
       image: $redis_ref
       command: ["sleep", "infinity"]
-      resources: {requests: {cpu: "1", memory: 512Mi}}
+      # The loadgens send at most a few dozen requests a second, and a request is a reservation, not a cap.
+      # A whole core is the likeliest reason this Pod never became Ready on EKS, where a study's collector already held
+      # a core of one t3.large, so the Pod asks for what the loadgens use.
+      resources: {requests: {cpu: $CLIENT_CPU, memory: 256Mi}}
 EOF
-  run k -n "$NS_H" rollout status deploy/gateway-redis --timeout=300s || return 1
-  run k -n "$NS_H" wait --for=condition=Ready pod/gwha-client --timeout=300s || return 1
+  kwait "$NS_H" rollout status deploy/gateway-redis --timeout=300s || return 1
+  kwait "$NS_H" wait --for=condition=Ready pod/gwha-client --timeout="${CLIENT_WAIT_S}s" || return 1
   run k -n "$NS_H" cp "$WORK/loadgen" gwha-client:/tmp/loadgen || return 1
   run k -n "$NS_H" exec gwha-client -- sh -c 'chmod +x /tmp/loadgen && mkdir -p /tmp/runs' || return 1
 }
@@ -914,7 +921,7 @@ ha_arm() {
   gateway_manifest gwha- "$NS_H" "$base" "$args" "$REPLICAS" '[]' >"$WORK/ha-$arm.yaml" || return 1
   workloads_only <"$WORK/ha-$arm.yaml" >"$OUT/gateway-$arm.yaml"
   k apply --server-side -f "$WORK/ha-$arm.yaml" >>"$LOG" 2>&1 || return 1
-  run k -n "$NS_H" rollout status deploy/gwha-gateway --timeout=300s || return 1
+  kwait "$NS_H" rollout status deploy/gwha-gateway --timeout=300s || return 1
   if [ -n "$linger" ]; then
     local got
     got=$(pod_lingers)
@@ -967,7 +974,7 @@ ha_podkill() {
   [ "$gone" = true ] || ok=false
   ha_event "$name" kill "$b" "$a" "$ok" "victim uid $uid gone=$gone"
   ha_wait "$name" 180 || return 1
-  run k -n "$NS_H" rollout status deploy/gwha-gateway --timeout=300s
+  kwait "$NS_H" rollout status deploy/gwha-gateway --timeout=300s
 }
 ha_rolling() {
   local arm=$1 rep=$2 name=rolling-$1-r$2 b a
@@ -978,7 +985,7 @@ ha_rolling() {
   a=$(pod_now)
   ha_event "$name" restart "$b" "$a" true
   b=$(pod_now)
-  run k -n "$NS_H" rollout status deploy/gwha-gateway --timeout=200s || return 1
+  kwait "$NS_H" rollout status deploy/gwha-gateway --timeout=200s || return 1
   a=$(pod_now)
   ha_event "$name" rollout_complete "$b" "$a" true
   ha_wait "$name" 240
@@ -1086,7 +1093,7 @@ linger_unit() {
     run k -n "$NS_H" rollout restart deploy/gwha-gateway || return 1
     a=$(pod_now)
     ha_event "$name" restart "$b" "$a" true "$arm $(pod_lingers)"
-    run k -n "$NS_H" rollout status deploy/gwha-gateway --timeout=300s || return 1
+    kwait "$NS_H" rollout status deploy/gwha-gateway --timeout=300s || return 1
     b=$(pod_now)
     local p
     for p in $old; do
@@ -1164,7 +1171,7 @@ redis_cli() { k -n "$NS_H" exec --pod-running-timeout=1s deploy/gateway-redis --
 fresh_redis() {
   kill_loadgens
   run k -n "$NS_H" rollout restart deploy/gateway-redis || return 1
-  run k -n "$NS_H" rollout status deploy/gateway-redis --timeout=120s || return 1
+  kwait "$NS_H" rollout status deploy/gateway-redis --timeout=120s || return 1
   cx /tmp/loadgen -url "$GW_URL" -key key-load -model stub -rates 1 -step 1s -timeout 10s \
     -out /tmp/runs/hold-start.jsonl >>"$LOG" 2>&1 || true
   sleep 13
@@ -1180,7 +1187,7 @@ fresh_redis() {
 # redis_up: Redis back at one replica and answering, after a drill that may have stopped with it at zero.
 redis_up() {
   run k -n "$NS_H" scale deploy/gateway-redis --replicas=1 || return 1
-  run k -n "$NS_H" rollout status deploy/gateway-redis --timeout=120s
+  kwait "$NS_H" rollout status deploy/gateway-redis --timeout=120s
 }
 
 # two_loads NAME_RL NAME_CAP STEP: the rate-limited and the capped tenant's load, started together.
@@ -1207,7 +1214,7 @@ redis_kill() {
   sleep 20
   sb=$(pod_now)
   run k -n "$NS_H" scale deploy/gateway-redis --replicas=0 || return 1
-  run k -n "$NS_H" wait --for=delete pod -l app=gwha-redis --timeout=60s || return 1
+  kwait "$NS_H" wait --for=delete pod -l app=gwha-redis --timeout=60s || return 1
   sa=$(pod_now)
   sleep "$REDIS_DOWN_S"
   last=$(pod_now)

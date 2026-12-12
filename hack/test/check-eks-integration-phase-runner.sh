@@ -3,7 +3,9 @@
 #   1. A phase past its budget is stopped with everything it started, so no command it ran outlives it and the runner
 #      moves on near the budget rather than when that command would have ended.
 #   2. A phase with a zero budget, which only records why it is not run, is recorded as done, not as stopped.
-#   3. A sealed archive verifies against its own SHA256SUMS and carries no home path.
+#   3. A wait that times out inside a phase leaves the namespace's Pods, describe output and events and every node's
+#      conditions and requests beside the phase's verdict, and names the scheduler's complaint in the FAILED reason.
+#   4. A sealed archive verifies against its own SHA256SUMS and carries no home path or node name.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/eksint-runner-XXXXXX") || exit 1
@@ -45,10 +47,56 @@ grep -q $'^hang\tfailed' "$OUT/phases.tsv" && ok "the hanging phase is recorded 
 grep -q $'^placeholder\tdone' "$OUT/phases.tsv" && ok "the zero-budget phase is recorded as done" ||
   bad "the zero-budget phase is recorded as: $(grep placeholder "$OUT/phases.tsv")"
 
+# A stand-in kubectl whose wait times out on a Pod the scheduler cannot place, as the client Pod's wait did on EKS.
+k() {
+  case "$*" in
+    *" wait "*) echo "error: timed out waiting for the condition on pods/stuck" >&2; return 1 ;;
+    *"describe pods"*) printf 'Name: stuck\nNode: <none>\nStatus: Pending\n' ;;
+    *"get events"*) printf '%s\n' 'LAST SEEN TYPE REASON OBJECT MESSAGE' \
+      '5s Warning FailedScheduling pod/stuck 0/2 nodes are available: 2 Insufficient cpu.' ;;
+    *"get nodes -o json"*) cat <<'J'
+{"items":[{"metadata":{"name":"ip-10-0-1-2.example.internal","labels":{"node.kubernetes.io/instance-type":"t3.large"}},
+ "spec":{},"status":{"allocatable":{"cpu":"1930m","memory":"7000Mi"},"conditions":[{"type":"Ready","status":"True"}]}}]}
+J
+      ;;
+    *"get pods -A -o json"*) cat <<'J'
+{"items":[{"metadata":{"namespace":"study","name":"collector"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ "containers":[{"resources":{"requests":{"cpu":"1","memory":"1Gi"}}}]},"status":{"phase":"Running"}},
+ {"metadata":{"namespace":"done","name":"job"},"spec":{"nodeName":"ip-10-0-1-2.example.internal",
+ "containers":[{"resources":{"requests":{"cpu":"500m"}}}]},"status":{"phase":"Succeeded"}}]}
+J
+      ;;
+    *) printf 'NAME READY\nstuck 0/1\n' ;;
+  esac
+}
+# Every wait in run.sh goes through kwait, so a timeout anywhere in a phase is diagnosed, not only the one checked here.
+bare=$(grep -nE '(^|[^a-z_])run k -n [^ ]+ (wait --for|rollout status)' "$REPO/hack/eks-integration/run.sh")
+[ -z "$bare" ] && ok "run.sh has no wait outside kwait" || bad "run.sh waits outside kwait: $(tr '\n' ';' <<<"$bare")"
+budget_of() { echo 60; }
+fn_of() { echo phase_stall; }
+phase_stall() { kwait ns wait --for=condition=Ready pod/stuck --timeout=1s || return 1; echo "not reached"; }
+PHASES=stall
+run_phases
+S=$OUT/stall/stall-1
+grep -q $'^stall\tfailed' "$OUT/phases.tsv" && ok "the phase whose wait timed out is recorded as failed" ||
+  bad "the phase whose wait timed out is recorded as: $(grep stall "$OUT/phases.tsv")"
+for f in pods.txt describe-pods.txt events.txt nodes.txt what.txt; do
+  [ -s "$S/$f" ] && ok "the stall left $f" || bad "the stall left no $f in $S"
+done
+grep -q 'Insufficient cpu' "$OUT/stall/verdict.txt" && ok "the verdict names the scheduler's complaint" ||
+  bad "the verdict does not name the scheduler's complaint: $(cat "$OUT/stall/verdict.txt" 2>/dev/null)"
+grep -q 'cpu requested 1000m of allocatable 1930m' "$S/nodes.txt" &&
+  ok "the node view counts the running Pod's request and not the finished one's" ||
+  bad "the node view is: $(tr '\n' ';' <"$S/nodes.txt" 2>/dev/null)"
+grep -q 'conditions: Ready=True' "$S/nodes.txt" && ok "the node view carries the node's conditions" ||
+  bad "the node view carries no conditions"
+
 echo "a line naming $OUT" >>"$LOG"
 if finish_run; then ok "the archive sealed"; else bad "the archive did not seal"; fi
 (cd "$OUT" && sha256sum --quiet -c SHA256SUMS) >/dev/null 2>&1 && ok "the sealed archive verifies against SHA256SUMS" ||
   bad "the sealed archive fails its own SHA256SUMS: $(cd "$OUT" && sha256sum --quiet -c SHA256SUMS 2>&1 | head -2 | tr '\n' ';')"
 grep -rq '/home/someone' "$OUT" && bad "the sealed archive names a home path: $(grep -rh '/home/someone' "$OUT" | head -1)" ||
   ok "the sealed archive names no home path"
+grep -rq 'ip-10-0-1-2' "$OUT" && bad "the sealed archive names a node: $(grep -rh 'ip-10-0-1-2' "$OUT" | head -1)" ||
+  ok "the sealed archive names no node"
 exit "$fail"

@@ -60,6 +60,87 @@ wait_until() {
   return 1
 }
 
+# kwait NS ARGS...: a `kubectl wait` or `rollout status` in NS that, when it fails, records why before the cleanup
+# deletes the Pods that could have said so.
+# An EKS run once lost a phase to a Ready timeout whose archive held nothing but "timed out", and the run's objects were
+# gone by the time anyone asked.
+kwait() {
+  local ns=$1 rc
+  shift
+  run k -n "$ns" "$@" && return 0
+  rc=$?
+  stall_diag "$ns" "$*"
+  return "$rc"
+}
+
+# stall_diag NS WHAT: writes the namespace's Pods, their describe output and events, and every node's conditions and
+# requested-against-allocatable resources into a stall-N directory of the current phase.
+# It prints one line naming the scheduler's last complaint, which becomes the phase's FAILED reason, so the verdict says
+# more than "see run.log".
+stall_diag() {
+  local ns=$1 what=$2 base d n=1 why
+  base=${STALL_DIR:-$OUT}
+  while [ -e "$base/stall-$n" ]; do n=$((n + 1)); done
+  d="$base/stall-$n"
+  mkdir -p "$d"
+  printf 'namespace %s\nfailed: %s\nat: %s\n' "$ns" "$what" "$(date -u +%FT%TZ)" >"$d/what.txt"
+  k -n "$ns" get pods -o wide >"$d/pods.txt" 2>&1
+  k -n "$ns" describe pods >"$d/describe-pods.txt" 2>&1
+  k -n "$ns" get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1
+  # The node view is computed rather than taken from `describe nodes`, which would add every other tenant's Pods.
+  if k get nodes -o json >"$d/.nodes.json" 2>>"$d/nodes.txt" && k get pods -A -o json >"$d/.pods.json" 2>>"$d/nodes.txt"; then
+    python3 -I - "$d/.nodes.json" "$d/.pods.json" >>"$d/nodes.txt" 2>&1 <<'PY'
+import json, sys
+
+def cpu_m(v):
+    v = str(v)
+    return int(float(v[:-1])) if v.endswith("m") else int(float(v) * 1000)
+
+def mem_mi(v):
+    v = str(v)
+    for suf, mul in (("Ki", 1 / 1024), ("Mi", 1), ("Gi", 1024), ("k", 1000 / 1048576), ("M", 1e6 / 1048576), ("G", 1e9 / 1048576)):
+        if v.endswith(suf):
+            return int(float(v[: -len(suf)]) * mul)
+    return int(float(v) / 1048576)
+
+nodes = json.load(open(sys.argv[1]))["items"]
+pods = json.load(open(sys.argv[2]))["items"]
+used = {}
+for p in pods:
+    node = p["spec"].get("nodeName")
+    # A finished Pod holds no resources, so counting it would invent a shortage.
+    if not node or p.get("status", {}).get("phase") in ("Succeeded", "Failed"):
+        continue
+    c = m = 0
+    for ctr in p["spec"].get("containers", []):
+        r = ctr.get("resources", {}).get("requests", {})
+        c += cpu_m(r.get("cpu", "0"))
+        m += mem_mi(r.get("memory", "0"))
+    u = used.setdefault(node, [0, 0, []])
+    u[0] += c
+    u[1] += m
+    if c:
+        u[2].append("%s/%s=%dm" % (p["metadata"]["namespace"], p["metadata"]["name"], c))
+for n in nodes:
+    name = n["metadata"]["name"]
+    lab = n["metadata"].get("labels", {})
+    alloc = n["status"].get("allocatable", {})
+    u = used.get(name, [0, 0, []])
+    print("node %s type=%s gpu-label=%s" % (name, lab.get("node.kubernetes.io/instance-type", "?"),
+          "yes" if any(k.startswith("platform.lkhun9311.github.io/") for k in lab) else "no"))
+    taints = ", ".join("%s=%s:%s" % (t.get("key"), t.get("value", ""), t.get("effect")) for t in n["spec"].get("taints", []))
+    print("  taints: %s" % (taints or "none"))
+    print("  conditions: %s" % ", ".join("%s=%s" % (c["type"], c["status"]) for c in n["status"].get("conditions", [])))
+    print("  cpu requested %dm of allocatable %dm; memory requested %dMi of allocatable %dMi"
+          % (u[0], cpu_m(alloc.get("cpu", "0")), u[1], mem_mi(alloc.get("memory", "0"))))
+    print("  cpu requests: %s" % (", ".join(sorted(u[2])) or "none"))
+PY
+  fi
+  rm -f "$d/.nodes.json" "$d/.pods.json"
+  why=$(grep -E 'FailedScheduling|Failed|BackOff|ErrImagePull' "$d/events.txt" 2>/dev/null | tail -1 | sed -E 's/ +/ /g' | cut -c1-300)
+  echo "${what%% --timeout*} failed; ${why:-no warning event}; diagnostics in ${d#"$OUT"/}"
+}
+
 # budget_left: seconds until DEADLINE less the teardown reserve, which a phase must fit inside or not start.
 budget_left() { echo $((DEADLINE - TEARDOWN_RESERVE - $(date +%s))); }
 
@@ -144,6 +225,8 @@ run_phases() {
       continue
     fi
     started=$(date +%s)
+    # A wait that times out inside the phase files its diagnostics beside the phase's verdict.
+    STALL_DIR="$OUT/$p"
     log "phase $p: budget ${need}s, ${left}s left"
     mkdir -p "$OUT/$p"
     # A phase with no budget only records why it is not run, so it runs here, outside the monitor that would stop it at
