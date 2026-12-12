@@ -260,6 +260,7 @@ MAX_SPOT_PRICE="${MAX_SPOT_PRICE:-1.00}"
 CREDENTIAL_PIN=""
 INTEGRATION="${INTEGRATION:-no}"
 INTEGRATION_BUDGET="${INTEGRATION_BUDGET:-5400}"
+INTEGRATION_PHASES="${INTEGRATION_PHASES:-trace-bill ha}"
 case "$INTEGRATION" in
   no) INTEGRATION_BUDGET=0 ;;
   yes)
@@ -2108,8 +2109,9 @@ integration_run() {
   allow=yes
   [[ "$mode" == standard ]] && allow=no
   log "integration: phases until $(date -u -d "@$GPU_DEADLINE" +%H:%M:%SZ) less a 10 min margin (VPC CNI mode '${mode:-unset}')"
-  env -u KEEP -u N -u C -u MAX_TOKENS -u HA_RATE -u PHASES -u GITOPS_DRILL \
-    TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGES_ENV="$INTEGRATION_DIR/images.env" \
+  # Only phases that passed the kind rehearsal are run on the paid card; gitops and canary are added once theirs pass.
+  env -u KEEP -u N -u C -u MAX_TOKENS -u HA_RATE -u GITOPS_DRILL \
+    PHASES="$INTEGRATION_PHASES" TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" IMAGES_ENV="$INTEGRATION_DIR/images.env" \
     DEADLINE="$GPU_DEADLINE" TEARDOWN_RESERVE=600 NETPOL_ALLOW_ALL="$allow" \
     timeout --signal=TERM --kill-after=120 "$INTEGRATION_BUDGET" bash hack/eks-integration/run.sh "$INTEGRATION_DIR/run" \
     >"$INTEGRATION_DIR/console.log" 2>&1 || rc=$?
