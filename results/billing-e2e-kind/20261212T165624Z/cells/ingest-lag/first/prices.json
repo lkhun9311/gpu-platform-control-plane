@@ -1,0 +1,2 @@
+[{"version":1,"model":"qwen2.5-3b-instruct","input_usd_per_mtok":3.000000,"output_usd_per_mtok":15.000000}, 
+ {"version":1,"model":"qwen-long-stub","input_usd_per_mtok":3.000000,"output_usd_per_mtok":15.000000}]
