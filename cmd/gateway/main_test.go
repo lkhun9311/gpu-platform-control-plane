@@ -118,3 +118,23 @@ func TestNewAdmitterFixedSpacing(t *testing.T) {
 	}
 	stop()
 }
+
+// Two deployments on one Redis must not share in-flight slots, and the in-flight keys must not overlap the rate limit's.
+// Mutations that turn this red: drop the default-prefix refusal, or the overlap refusal.
+func TestCheckInflightKeyPrefix(t *testing.T) {
+	for _, c := range []struct {
+		name, rateLimit, inflight string
+		ok                        bool
+	}{
+		{"both defaults", gateway.DefaultRedisKeyPrefix, gateway.DefaultInflightKeyPrefix, true},
+		{"both moved", "team-a:ratelimit:", "team-a:inflight:", true},
+		{"rate limit moved, in-flight left at its default", "team-a:ratelimit:", gateway.DefaultInflightKeyPrefix, false},
+		{"in-flight prefix begins the rate limit's", "team-a:ratelimit:", "team-a:", false},
+		{"rate limit prefix begins the in-flight one", gateway.DefaultRedisKeyPrefix, gateway.DefaultRedisKeyPrefix + "inflight:", false},
+		{"empty", gateway.DefaultRedisKeyPrefix, "", false},
+	} {
+		if err := checkInflightKeyPrefix(c.rateLimit, c.inflight); (err == nil) != c.ok {
+			t.Errorf("%s: err %v, want ok %t", c.name, err, c.ok)
+		}
+	}
+}
