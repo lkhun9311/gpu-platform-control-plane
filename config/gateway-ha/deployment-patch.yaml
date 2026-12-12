@@ -14,8 +14,9 @@ spec:
       maxUnavailable: 0
   template:
     spec:
-      # The preStop sleep runs first, then the gateway's own 25 s drain and its 5 s exit budget.
-      terminationGracePeriodSeconds: 40
+      # The preStop sleep runs first, then the gateway's 5 s linger, its own 25 s drain and its 4.5 s exit budget.
+      # That is 39.5 s, and the rest is the margin this overlay had before the linger was added; a test pins the sum.
+      terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
       # One node's loss takes at most one more replica than any other node's.
       - maxSkew: 1
@@ -43,6 +44,10 @@ spec:
         # Fail-closed: a replica that cannot reach Redis refuses with 503 instead of applying a limit only it can see.
         - --rate-limit-redis-failure-policy=closed
         - --tenant-max-inflight=*=100000
+        # After SIGTERM every answer asks its client to close the connection, for up to 5 s before the drain.
+        # Without it the drain closed idle keep-alive connections at once, and a request a client had just written on one
+        # failed with EOF; gwha-run-2's rolling restart lost one request that way.
+        - --shutdown-linger=5s
         lifecycle:
           # The Pod leaves the Service's endpoints while it sleeps, so new connections stop arriving before the
           # gateway stops accepting them.
