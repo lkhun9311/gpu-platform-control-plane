@@ -3,6 +3,9 @@
 #
 #   hack/eks-serve/holdcap-study/rehearse-kind.sh            # build, run all six cells, score, delete the cluster
 #   STUDY_ID=gpu-hours-saved-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh   # the nine cells of that study
+#   STUDY_ID=holdcap-capacity-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh  # the capacity study's 21 cells
+#   STUB_TTFT_MS=3000 STUDY_ID=holdcap-capacity-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh
+#                                                            # the same with a stub slow enough that HoldCap refuses
 #   hack/eks-serve/holdcap-study/rehearse-kind.sh set-arm A  # used by run.sh during a rehearsal; not for operators
 #
 # What it exercises: the two tenants on one backend under three ResourceQuotas, the gateway's real per-backend
@@ -27,7 +30,11 @@ SERVE_INFD=qwen25-3b-holdcap
 TAG=hcstudy
 KUEUE_VERSION=v0.18.3
 # Representative of the A10G's shape, not of its numbers: a first token after 80 ms and a token every 20 ms.
-STUB_ARGS='--port=8000 --metrics --tokens-from-request --ttft-ms=80 --itl-ms=20'
+# STUB_TTFT_MS raises the first token's delay, so the gateway's serial prefill holds each contender that long and, past
+# one contender every few seconds, refuses some at maxHold: the path a broken rung takes, which the default never reaches.
+STUB_TTFT_MS="${STUB_TTFT_MS:-80}"
+[[ "$STUB_TTFT_MS" =~ ^[0-9]+$ ]] || { echo "STUB_TTFT_MS must be a whole number of milliseconds" >&2; exit 2; }
+STUB_ARGS="--port=8000 --metrics --tokens-from-request --ttft-ms=$STUB_TTFT_MS --itl-ms=20"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 

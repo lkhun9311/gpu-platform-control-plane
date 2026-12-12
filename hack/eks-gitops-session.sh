@@ -43,7 +43,9 @@
 #                     STUDY_ID=holdcap-product-split-2026-12-07-r<k> runs one of the split repeat's three sessions;
 #                     STUDY_ID=gpu-hours-saved-2026-12-12 runs the GPU-hours-saved study's nine cells on the same card
 #                     (docs/superpowers/specs/2026-12-12-gpu-hours-saved-registration.md), only on g5.xlarge, with
-#                     MAX_SPOT_PRICE at most its registered 0.68 (the default for it) and TTL_MINUTES of exactly 320
+#                     MAX_SPOT_PRICE at most its registered 0.68 (the default for it) and TTL_MINUTES of exactly 320;
+#                     STUDY_ID=holdcap-capacity-2026-12-12 runs the capacity study's 21 cells on the same terms with
+#                     TTL_MINUTES of exactly 560 (docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md)
 #                     STUDY=prefixroute instead buys two g5.xlarge On-Demand in the `gpu` group and runs the prefix-aware
 #                     routing study (docs/superpowers/specs/2026-10-27-prefix-aware-routing-design.md); only on a cluster
 #                     this session creates, never with SERVE, TRAIN or KEEP_UP, and needs TTL_MINUTES of at least 415 and gh
