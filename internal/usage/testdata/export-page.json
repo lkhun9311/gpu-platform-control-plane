@@ -1,5 +1,15 @@
 {
+  "createdAt": "2026-12-02T09:00:00Z",
   "ledgerId": "LEDGER_ID",
+  "losses": [
+    {
+      "from": "2026-12-02T10:15:00Z",
+      "id": 1,
+      "reason": "records counted lost by the process (a full queue, a failed batch, or requests cut by the exit deadline)",
+      "records": 3,
+      "to": "2026-12-02T10:15:30Z"
+    }
+  ],
   "maxSeq": 2,
   "records": [
     {

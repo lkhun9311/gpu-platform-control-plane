@@ -149,6 +149,8 @@ type Recorder struct {
 	reported time.Time
 	// floorUnknown is set when that floor could not be read, and then no watermark is reported.
 	floorUnknown bool
+	// lossRecorded is how much of lost is in the file as loss rows; while lost is ahead of it, Watermark stays put.
+	lossRecorded int64
 }
 
 // NewRecorder starts the writer over an in-memory queue; buffer is how many records may wait for it.
@@ -201,6 +203,13 @@ func (r *Recorder) startAtFloor(store *Store) {
 		return
 	}
 	r.reported = floor
+	// A file a previous process still held when it died gets its loss row now, before this process vouches for anything.
+	if err := store.beginRun(context.Background(), floor, time.Now()); err != nil {
+		r.floorUnknown = true
+		if r.onError != nil {
+			r.onError(err)
+		}
+	}
 }
 
 func (r *Recorder) start() {
@@ -517,6 +526,14 @@ func (r *Recorder) Watermark() (time.Time, bool) {
 	defer r.acct.Unlock()
 	if r.closed || r.abandoned || r.unknownAge > 0 || r.floorUnknown {
 		return time.Time{}, false
+	}
+	if r.lost > r.lossRecorded {
+		// A lost record ended at or after the last watermark sent, and moving past it before its loss row is in the file
+		// would vouch for a span that is missing a row.
+		if r.reported.IsZero() {
+			return time.Time{}, false
+		}
+		return r.reported, true
 	}
 	w := r.clock().Round(0)
 	if w.Before(r.reported) {

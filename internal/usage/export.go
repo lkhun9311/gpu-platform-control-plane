@@ -149,6 +149,10 @@ type ExportPage struct {
 	// A reader that reaches the file's end with this page may therefore treat every row that ended before it as read.
 	// It is absent when the recorder cannot vouch for one, as after a restart with records of unknown age in the spool.
 	Watermark *string `json:"watermark,omitempty"`
+	// Losses are the spans of time this file cannot vouch for, read in the page's snapshot; see losses.go.
+	Losses []ExportedLoss `json:"losses"`
+	// CreatedAt is when the file was first opened: a reader meeting it for the first time cannot vouch for earlier.
+	CreatedAt string `json:"createdAt"`
 }
 
 // After returns up to limit records with Seq above after, in Seq order.
@@ -171,6 +175,12 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 		return page, fmt.Errorf("usage export: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	if page.Losses, err = losses(ctx, tx); err != nil {
+		return page, err
+	}
+	if page.CreatedAt, err = created(ctx, tx); err != nil {
+		return page, err
+	}
 	for rows.Next() {
 		var r ExportedRecord
 		var cost sql.NullFloat64
@@ -198,6 +208,11 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 // A bound that does not parse is refused rather than defaulted, because a cursor read from the wrong place would
 // silently skip or repeat rows.
 func ExportHandler(s *Store, watermark func() (time.Time, bool)) http.Handler {
+	return exportHandler(s, nil, watermark)
+}
+
+// exportHandler runs before, when set, ahead of reading the watermark, and fails the request when it fails.
+func exportHandler(s *Store, before func(context.Context) error, watermark func() (time.Time, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
@@ -223,6 +238,13 @@ func ExportHandler(s *Store, watermark func() (time.Time, bool)) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
+		// Losses go into the file first, so a watermark that moved past a lost record is never sent without them.
+		if before != nil {
+			if err := before(ctx); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		// Read before the snapshot, so every record settled by then is in it.
 		wm, wok := watermark()
 		if wok {

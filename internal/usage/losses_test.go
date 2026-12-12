@@ -1,0 +1,257 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package usage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// exportPage serves one page of the recorder's export handler and decodes it.
+func exportPage(t *testing.T, s *Store, r *Recorder) ExportPage {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	RecorderExportHandler(s, r).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body)
+	}
+	var page ExportPage
+	if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+func parseRFC(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// A process killed in place leaves its ledger file without a clean end, and whatever it held in memory, queued records
+// and requests in flight, is gone with no row and no count.
+// The next start must say so in the file, from the highest watermark the dead process advertised, because every record
+// it lost ended at or after that time.
+// Mutation that turns this red: skip the open-run check at start, and the page carries no loss.
+func TestAStartAfterAnUncleanExitRecordsALossFromTheFloor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	s1, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := NewRecorder(s1, 8, nil, nil)
+	p1 := exportPage(t, s1, r1)
+	if p1.Watermark == nil {
+		t.Fatal("the first process advertised no watermark")
+	}
+	floor := parseRFC(t, *p1.Watermark)
+	if len(p1.Losses) != 0 {
+		t.Fatalf("a fresh file reports losses %+v", p1.Losses)
+	}
+	// The process dies here: the writer stops, but EndRun never runs.
+	r1.Close()
+	_ = s1.Close()
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	before := time.Now()
+	r2 := NewRecorder(s2, 8, nil, nil)
+	t.Cleanup(r2.Close)
+	p2 := exportPage(t, s2, r2)
+	if len(p2.Losses) != 1 {
+		t.Fatalf("losses %+v, want exactly one for the unclean exit", p2.Losses)
+	}
+	l := p2.Losses[0]
+	if from := parseRFC(t, l.From); !from.Equal(floor) {
+		t.Fatalf("loss starts at %v, want the dead process's last watermark %v", from, floor)
+	}
+	if to := parseRFC(t, l.To); to.Before(before) {
+		t.Fatalf("loss ends at %v, before this start at %v", to, before)
+	}
+	if l.Records != -1 {
+		t.Fatalf("loss records %d, want -1 for a count nobody knows", l.Records)
+	}
+}
+
+// A process that closes its ledger cleanly leaves no loss for the next start to report.
+// Mutation that turns this red: never clear the open-run marker, and every restart reads as a crash.
+func TestACleanExitLeavesNoLoss(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	s1, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := NewRecorder(s1, 8, nil, nil)
+	exportPage(t, s1, r1)
+	r1.Close()
+	if err := r1.EndRun(context.Background(), s1); err != nil {
+		t.Fatal(err)
+	}
+	_ = s1.Close()
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	r2 := NewRecorder(s2, 8, nil, nil)
+	t.Cleanup(r2.Close)
+	if p := exportPage(t, s2, r2); len(p.Losses) != 0 {
+		t.Fatalf("losses %+v after a clean exit", p.Losses)
+	}
+}
+
+// A record counted lost in a live process ended at or after the last advertised watermark, and the watermark's own
+// definition ("in this file or counted lost") would let it pass that record silently.
+// So the watermark stays where it was until a loss row covering it is in the file, and the page that first carries
+// a later watermark also carries that row.
+// Mutation that turns this red: let Watermark advance while a loss is unrecorded.
+func TestALostRecordHoldsTheWatermarkUntilItsLossIsInTheFile(t *testing.T) {
+	s := openTemp(t)
+	r := NewRecorder(s, 8, nil, nil)
+	t.Cleanup(r.Close)
+	held := parseRFC(t, *exportPage(t, s, r).Watermark)
+	// A request cut by the shutdown deadline, or a full queue: served, and never written.
+	r.AddLost(1)
+	time.Sleep(5 * time.Millisecond)
+	w, ok := r.Watermark()
+	if !ok {
+		t.Fatal("no watermark while the recorder runs")
+	}
+	if w.After(held) {
+		t.Fatalf("watermark moved to %v past %v while a lost record was not yet recorded", w, held)
+	}
+	p := exportPage(t, s, r)
+	if len(p.Losses) != 1 || p.Losses[0].Records != 1 || !parseRFC(t, p.Losses[0].From).Equal(held) {
+		t.Fatalf("losses %+v, want one of 1 record from %v", p.Losses, held)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if after := parseRFC(t, *exportPage(t, s, r).Watermark); !after.After(held) {
+		t.Fatalf("watermark %v did not move past %v once the loss was recorded", after, held)
+	}
+}
+
+// A clean exit after a loss nobody exported still writes the loss, so the next process does not hide it.
+// Mutation that turns this red: clear the marker in EndRun without recording what is pending.
+func TestEndRunRecordsALossNotYetExported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	s1, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := NewRecorder(s1, 8, nil, nil)
+	exportPage(t, s1, r1)
+	r1.AddLost(2)
+	r1.Close()
+	if err := r1.EndRun(context.Background(), s1); err != nil {
+		t.Fatal(err)
+	}
+	_ = s1.Close()
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	r2 := NewRecorder(s2, 8, nil, nil)
+	t.Cleanup(r2.Close)
+	p := exportPage(t, s2, r2)
+	if len(p.Losses) != 1 || p.Losses[0].Records != 2 {
+		t.Fatalf("losses %+v, want one of 2 records", p.Losses)
+	}
+}
+
+// Each way a live process counts a record lost holds the watermark, not only the exit deadline's: a full queue and a
+// batch whose writes all failed reach the same count by other paths.
+// Mutation that turns this red: hold the watermark only in AddLost.
+func TestEveryCountedLossHoldsTheWatermark(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// lose makes the recorder count at least one record lost, and is given a hook to release a blocked writer.
+		lose func(t *testing.T) *Recorder
+	}{
+		{name: "full queue", lose: func(t *testing.T) *Recorder {
+			block := make(chan struct{})
+			r, _ := testRecorder(func(b []Record) ([]bool, error) { <-block; return make([]bool, len(b)), nil })
+			t.Cleanup(func() { close(block); r.Close() })
+			r.Watermark()
+			// The writer holds one batch and the queue holds eight, so the rest of these cannot be taken.
+			for i := range 20 {
+				r.Submit(recN(i))
+			}
+			return r
+		}},
+		{name: "batch failed every attempt", lose: func(t *testing.T) *Recorder {
+			r, _ := testRecorder(func(b []Record) ([]bool, error) { return nil, errors.New("disk full") })
+			t.Cleanup(r.Close)
+			r.Watermark()
+			r.Submit(recN(0))
+			waitFor(t, "the failed batch to be counted lost", func() bool { return r.Lost() > 0 })
+			return r
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.lose(t)
+			if r.Lost() == 0 {
+				t.Fatal("the setup lost nothing, so the test shows nothing")
+			}
+			r.acct.Lock()
+			held := r.reported
+			r.acct.Unlock()
+			time.Sleep(5 * time.Millisecond)
+			if w, ok := r.Watermark(); ok && w.After(held) {
+				t.Fatalf("watermark moved to %v past %v while %d lost records had no loss row", w, held, r.Lost())
+			}
+		})
+	}
+}
+
+// A loss row that cannot be written leaves the watermark where it was and fails the page, so no reader is told the
+// span is complete.
+// Mutation that turns this red: serve the page when recording the losses failed.
+func TestAnUnwritableLossFailsThePageAndHoldsTheWatermark(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRecorder(s, 8, nil, nil)
+	t.Cleanup(r.Close)
+	held := parseRFC(t, *exportPage(t, s, r).Watermark)
+	r.AddLost(1)
+	_ = s.Close()
+	rr := httptest.NewRecorder()
+	RecorderExportHandler(s, r).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/usage/records?after=0&limit=10", nil))
+	if rr.Code == http.StatusOK {
+		t.Fatalf("a page was served although its loss row could not be written: %s", rr.Body)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if w, ok := r.Watermark(); ok && w.After(held) {
+		t.Fatalf("watermark moved to %v past %v with the loss unrecorded", w, held)
+	}
+}
