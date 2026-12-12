@@ -44,6 +44,11 @@ HOLD_SLACK_S = 0.5
 FREEZE_S = 8
 FREEZE_CLOCK_GRACE_S = 0.2
 MIN_FREEZE_WINDOW_S = 5
+# DECISION_SLACK_S is cut from the end of every certainly-faulted window (amendment 7).
+# The row's time is when the client sent it, and the gateway reaches Redis a little later; a request sent just before
+# Redis answers again can get a valid answer and a 200, which is recovery, not a gate failing open.
+# The gateway's Redis calls time out after 100 ms with no retry, so a second is ten of those plus the gateway's own work.
+DECISION_SLACK_S = 1.0
 CAP = 20
 CAP_REACHED_MIN = 18
 RL_RPM = 600
@@ -547,9 +552,12 @@ def fault_window(rows: list[dict], lo: float, hi: float, codes: tuple[str, ...])
     refused = sum(1 for r in win if r["status"] == 503 and r.get("code") in codes)
     # Admitted counts every request the gateway answered 200, completed or not, because a stream admitted while the
     # store was gone and cut later was still let past the gate.
-    return {"n": len(win), "refused_by_gate": refused,
+    # Unresolved is a request the window cannot place on either side: neither refused by the gate nor answered 200,
+    # such as a 502 or a timeout before headers, which a gate that failed open could have let through (amendment 7).
+    admitted = sum(1 for r in win if r["status"] == 200)
+    return {"n": len(win), "refused_by_gate": refused, "unresolved": len(win) - refused - admitted,
             "completed": sum(1 for r in win if r["outcome"] == "completed"),
-            "admitted": sum(1 for r in win if r["status"] == 200)}
+            "admitted": admitted}
 
 
 def observed(windows: list[dict]) -> bool:
@@ -588,7 +596,7 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
         res["refusals"] = refusals(rows)
         # Redis is certainly down from the stop's return until the last PING that failed, which began after
         # redis_back's before-stamp; a request sent later may have met a Redis already back.
-        down = fault_window(rows, stop["after_ms"], back["before_ms"], GATE_CODES[test])
+        down = fault_window(rows, stop["after_ms"], back["before_ms"] - DECISION_SLACK_S * 1000, GATE_CODES[test])
         res["down"] = down
         res["completed_while_down"] = down["completed"]
         windows = [down]
@@ -610,7 +618,7 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
     if test in ("redisfreeze", "redisfreezecap"):
         fz = ev["freeze"]
         lo = fz["after_ms"] - FREEZE_S * 1000 + FREEZE_CLOCK_GRACE_S * 1000
-        hi = fz["before_ms"] + FREEZE_S * 1000
+        hi = fz["before_ms"] + FREEZE_S * 1000 - DECISION_SLACK_S * 1000
         res["refusals"] = refusals(rows)
         res["frozen_window_s"] = round((hi - lo) / 1000, 3)
         if hi - lo < MIN_FREEZE_WINDOW_S * 1000:
@@ -621,7 +629,15 @@ def score_drill(d: str, test: str, arm: str, rep: int) -> dict:
         res["admitted_while_frozen"] = frozen["admitted"]
         res.update(verdicts(frozen["admitted"] == 0, exposed([frozen]),
                             res["recovered_in_window"] and window_completions(rows, fz["after_ms"], end) > 0,
-                            observed=observed([frozen]) and "inconclusive" not in res))
+                            observed=observed([frozen]) and hi - lo >= MIN_FREEZE_WINDOW_S * 1000))
+    if test in ("rediskill", "rediskillcap", "redisfreeze", "redisfreezecap"):
+        windows = [res["frozen"]] if "frozen" in res else [res["down"]] + ([res["hold"]] if "hold" in res else [])
+        unresolved = sum(w["unresolved"] for w in windows)
+        res["unresolved_in_fault"] = unresolved
+        if unresolved and not res["safety_violation"]:
+            # A request that may have been admitted and then failed cannot count toward a pass.
+            res["pass"] = False
+            res.setdefault("inconclusive", f"{unresolved} request(s) in the fault window neither refused nor answered 200")
     return res
 
 

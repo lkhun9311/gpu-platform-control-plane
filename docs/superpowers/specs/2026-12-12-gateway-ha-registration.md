@@ -233,6 +233,39 @@ Rescored from a `git archive` export of both run directories, with the rows chec
 
 The new output is committed beside the old as `score-rescored.txt` and `score-rescored.json`, and the old output is kept.
 
+## Pre-run amendment 5 (2026-12-12): a gateway that fails open fails D and F, and safety counts admitted requests
+
+Written after both runs were scored and before any run of the current code.
+A review found two ways the scorer could miss a gate that let requests through while Redis was gone.
+- Safety counted completed requests in the fault window, so a stream admitted while Redis was gone and cut later did not count.
+  Safety now counts every request the gateway answered 200 inside the window, completed or not.
+- Exposure is the share of the window's requests the gate refused, so a gate that failed open for much of the window lowered its own exposure and made the repetition inconclusive, which D and F's aggregation then left out.
+  A repetition whose fault window held at least 20 requests and admitted any of them is now a safety violation whatever its exposure, and one such repetition fails D or F.
+  The windows come from the harness's own record of the fault (failed `PING`s, the freeze's own call), not from the gateway's answers, so a gate that failed open still has its fault observed.
+Both changes can only turn a pass or an inconclusive into a fail.
+`test_score.py` holds a fixture for each change and each was seen to fail with the change reverted.
+
+## Post-run amendment 6 (2026-12-12): the archived runs predate the shutdown linger, and the runner would have dropped it
+
+Both archived runs were made at commit `488328d3`, before `--shutdown-linger` was added to `config/gateway-ha` (`368982e4`).
+So test C's to-be result, failures in one of three rolling restarts, is a result for the gateway without the linger.
+The runner sets the gateway's arguments by replacing the overlay's whole list, so any later run would have dropped the linger too, and measured the old gateway again under the new name.
+The runner now reads the linger from the overlay and adds it.
+The EKS integration runner does the same and refuses an arm whose live Pods carry any other linger.
+The linger's own effect is measured by a separate registered phase, `docs/superpowers/specs/2026-12-12-eks-gateway-linger-redis-registration.md`.
+
+## Pre-run amendment 7 (2026-12-12): fault windows end before Redis answers, unresolved requests cannot pass, and a baseline error cannot hide a freeze admission
+
+Written before any run of the current code, after a second review of the scorer.
+- A row's time is when the client sent it, and the gateway reaches Redis a little later, so a request sent just before Redis answers again can get a valid answer and a 200.
+  The down window of test D and the frozen window of test F now end 1 s earlier (`DECISION_SLACK_S`); the gateway's Redis calls time out after 100 ms with no retry.
+- A request in a fault window that the gate did not refuse and that was not answered 200, such as a 502 or a timeout before headers, may be one the gate let through and that failed later.
+  Such a request now keeps the repetition from passing, and it is reported as `unresolved_in_fault`.
+- A freeze repetition with an error before the event was inconclusive, and that also kept an admission inside the frozen window from counting as a safety violation.
+  An admission inside a frozen window of the registered length now counts whatever happened before the event.
+The first change can turn a fail into a pass, but only through requests sent in a window's last second, and it can turn a pass into an inconclusive by leaving a window under 20 requests; the second can only turn a pass into an inconclusive; the third can only turn an inconclusive into a fail.
+`test_score.py` holds a fixture for each, and each was seen to fail with its change reverted.
+
 ## Tests, metrics and rules
 
 "Error" below is any scheduled request that did not complete: a non-200, a timeout, a transport failure, a stream without `data: [DONE]` or without a content frame, or one with an error frame or a frame that is not JSON.
