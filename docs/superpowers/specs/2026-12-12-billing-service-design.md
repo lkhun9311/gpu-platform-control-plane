@@ -141,6 +141,25 @@ window and reconcile again.
 `settle-after` is now only a scheduling delay, so the daily run seldom finds the mark short; it is no longer what stands
 in for a gateway's queue.
 
+### Accuracy
+
+The gateway records how its meter knew each row's tokens (`engine_final`, `engine_partial`, `estimated`, `unknown`), and
+the control API now streams it as `UsageRecord.accuracy` (field 12); an older server sends nothing, which billing reads
+as no accuracy, never as exact.
+Every invoice line keeps it, and the invoice response totals the lines by it (`byAccuracy`).
+The rule follows `docs/superpowers/specs/2026-12-10-usage-invoice-reconciliation.md`, which separates these cases:
+
+| line | rated | the invoice may be finalized |
+|---|---|---|
+| `engine_final` | at the price | yes |
+| `engine_partial` | at the price, a lower bound of what was served | yes, and `byAccuracy` shows how much of it is a lower bound |
+| refused, any accuracy | zero | yes |
+| `unknown` on a failed request | zero: the response carried nothing the meter could read | yes, and `byAccuracy` counts it |
+| `estimated`, `unknown` on any other outcome, or none sent | zero | **no**: the invoice stays OPEN, recorded INCOMPLETE with the count |
+
+A zero for a request that was served with no count is a plausible wrong number, and once final it could not be
+corrected, so those rows keep the invoice provisional rather than being finalized as free.
+
 ### Writer
 
 `INSERT ... ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO NOTHING`.
@@ -325,8 +344,8 @@ A field billing reads that is removed fails billing's compilation.
 What compilation cannot catch — a renumbered field, a changed type, a removed field billing does not name — is caught by
 `ProtoContractTest`, which requires every line of a committed golden (`control-api-contract.txt`) to still hold in the
 generated descriptors and lets additions pass.
-The golden now also lists `StreamUsageRecordsRequest.after`, `StreamPosition` and `TenantUsage.ingested_through`, the
-fields billing started to read.
+The golden now also lists `StreamUsageRecordsRequest.after`, `StreamPosition`, `TenantUsage.ingested_through` and
+`UsageRecord.accuracy`, the fields billing started to read.
 `buf breaking` was not used because the repository pins no `buf`; the test needs nothing beyond the generated code.
 The billing CI workflow runs on a change to the `.proto` as well as to billing.
 
@@ -400,6 +419,15 @@ credentials required.
 | A refused `openInvoice` fails the job | its FAILED transition removed, so the catch-all carried it into rating | red: the other-price-version test |
 | A line cannot leave its invoice | the trigger back to checking the new parent only, with no key check | red: the line-move test |
 | `stale-after` above the Pod deadline by 5 min | the Pod's `activeDeadlineSeconds` set to 2400 in the manifest | red |
+| A record still queued in the gateway holds the control API's mark below it | the puller marks at its own clock again | red: 3 `UsageLedgerTest` tests, the late-arrival one included |
+| The gateway's watermark stays below an unwritten record | `Watermark` ignores the unsettled records | red: the late-record watermark test |
+| No watermark while a previous process's records are unwritten | the recovered count ignored | red: the recovered-spool watermark test |
+| The export carries the watermark | the handler no longer sets it | red: the export watermark test and the wire golden |
+| A late record is billed by the run after it lands, never left out | the `ingested_through` check skipped | red: the late-arrival job test and the completeness test |
+| Rows with no engine count keep the invoice OPEN | `needsEngineCount` always false | red: the uncounted-rows test |
+| A missing accuracy is never read as exact | an empty accuracy read as `engine_final` | red: the uncounted-rows test |
+| Every line keeps its accuracy | the line insert writes `engine_final` for every line | red: the line-accuracy test and the uncounted-rows test |
+| The control API streams each row's accuracy | accuracy dropped from `toProto`; dropped from the reader's mapping | red, each: the streamed-accuracy test |
 
 Each break was applied to the committed code, the whole suite run, and the file restored with `git checkout`.
 
@@ -420,6 +448,13 @@ Each break was applied to the committed code, the whole suite run, and the file 
   That is the intended failure, but nothing alerts on a watermark that stopped moving yet.
 - A gateway older than the watermark sends none, so its control API mark never moves and every invoice stays OPEN until
   the gateway is upgraded; the control API and gateway must be rolled out together.
+- An invoice holding a line with no engine count stays OPEN for good: the ledger row will not change, so re-rating
+  writes the same line, and there is no operator path yet to resolve one (write the line off, or bill an estimate).
+  A line written before billing stored accuracy has none and keeps its open invoice OPEN the same way; deleting the
+  open invoice's lines lets the next run rate them again with their accuracy.
+- A failed request with `unknown` accuracy is finalized as a zero line.
+  The meter reads `unknown` only when the response carried nothing it could read, so nothing it could count was
+  served, but that is the meter's reading, not a proof that the engine did no work.
 - An invoice left OPEN by an INCOMPLETE ledger is rated again only by a later launch with the same window; the daily
   run rates the previous day only, so a day refused this way needs the manual `--from`/`--to` run, as a missed day does.
 - Reserved GPU-seconds per tenant have no source in the platform's contract yet; the allocator takes them as input.

@@ -6,6 +6,8 @@ import java.time.OffsetDateTime;
 /**
  * One ledger row as a reader of a tenant's usage sees it.
  *
+ * @param accuracy how the gateway's meter knew the tokens: engine_final, engine_partial, estimated or unknown; a reader
+ *     that prices rows needs it, because only engine_final is an exact count
  * @param costUsd null when the gateway knew no price for the row
  */
 public record UsageRecord(
@@ -15,6 +17,7 @@ public record UsageRecord(
         String model,
         int status,
         String outcome,
+        String accuracy,
         long inputTokens,
         long outputTokens,
         BigDecimal costUsd,

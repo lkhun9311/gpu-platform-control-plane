@@ -109,4 +109,10 @@ message UsageRecord {
   optional string cost_usd = 9;
   google.protobuf.Timestamp started_at = 10;
   google.protobuf.Timestamp ended_at = 11;
+  // How the gateway's meter knew the row's tokens (internal/usage/store.go): engine_final, engine_partial (a lower
+  // bound, from a stream cut short), estimated (content events only, no tokens) or unknown (nothing it could read,
+  // every refused request included).
+  // Added after the other fields, so a server older than it sends nothing and a caller reads the empty string, which
+  // it must treat as unknown rather than as exact.
+  string accuracy = 12;
 }

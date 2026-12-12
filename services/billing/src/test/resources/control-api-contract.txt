@@ -36,6 +36,7 @@ field UsageRecord.output_tokens = 8 int64
 field UsageRecord.cost_usd = 9 optional string
 field UsageRecord.started_at = 10 google.protobuf.Timestamp
 field UsageRecord.ended_at = 11 google.protobuf.Timestamp
+field UsageRecord.accuracy = 12 string
 rpc gpuaas.controlapi.v1.KeyService.ResolveKey(gpuaas.controlapi.v1.ResolveKeyRequest) returns (gpuaas.controlapi.v1.ResolvedKey)
 rpc gpuaas.controlapi.v1.UsageService.GetTenantUsage(gpuaas.controlapi.v1.GetTenantUsageRequest) returns (gpuaas.controlapi.v1.TenantUsage)
 rpc gpuaas.controlapi.v1.UsageService.StreamUsageRecords(gpuaas.controlapi.v1.StreamUsageRecordsRequest) returns (stream gpuaas.controlapi.v1.UsageRecord)

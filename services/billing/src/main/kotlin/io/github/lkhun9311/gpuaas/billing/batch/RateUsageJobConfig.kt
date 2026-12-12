@@ -79,15 +79,19 @@ class NoFxRateException(message: String) : RuntimeException(message)
 /** The control API could not vouch that its ledger held the whole window, so the invoice stays open. */
 class LedgerIncompleteException(message: String) : RuntimeException(message)
 
+/** Some lines carry a zero the ledger does not establish, so the invoice stays open. */
+class UncountedUsageException(message: String) : RuntimeException(message)
+
 /**
  * rateUsageJob: open the invoice, rate the window's rows into lines, reconcile the lines with the ledger's totals.
  *
  * What a run with the same parameters does, which the JobRepository in billing's database decides:
  * - after COMPLETED, the launch is refused (JobInstanceAlreadyCompleteException) and nothing is read or written;
  * - after FAILED in the rate step, it restarts that step from the cursor of its last committed chunk;
- * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, or no exchange rate), it re-rates the whole
- *   window, because a late row is the likeliest cause and only a fresh read can add it; the upsert makes the re-rating
- *   write each line once;
+ * - after FAILED in the reconcile step (a MISMATCH, an incomplete ledger, lines with no engine count, or no exchange
+ *   rate), it re-rates the whole window, because a late row is the likeliest cause and only a fresh read can add it;
+ *   the upsert makes the re-rating write each line once, so lines with no engine count keep the invoice open until an
+ *   operator resolves them;
  * - after a runner died between finalizing the invoice and recording COMPLETED, the released execution's restart finds
  *   the invoice final at the same price version and ends COMPLETED without touching it.
  */
@@ -203,6 +207,18 @@ class RateUsageJobConfig(
                     store.setStatus(key, ReconcileStatus.OPEN)
                 }
                 throw LedgerIncompleteException("invoice $key left open: $incomplete")
+            }
+            val uncounted = store.linesNeedingAnEngineCount(key)
+            if (uncounted > 0) {
+                // Rated at zero, these lines would make a final invoice that reads as exact while it bills nothing for
+                // requests that were served; it stays OPEN, recorded as INCOMPLETE, until the rows are resolved.
+                val reason = "$uncounted lines carry no engine token count (estimated, unknown on a served request, or no " +
+                    "accuracy sent), so their zero amount is not established"
+                TransactionTemplate(tx).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
+                    store.recordIncomplete(key, billed, metered, reason)
+                    store.setStatus(key, ReconcileStatus.OPEN)
+                }
+                throw UncountedUsageException("invoice $key left open: $reason")
             }
             val outcome = reconcile(billed, metered)
             // Committed on its own, because the exception below rolls back this step's transaction and the record of a

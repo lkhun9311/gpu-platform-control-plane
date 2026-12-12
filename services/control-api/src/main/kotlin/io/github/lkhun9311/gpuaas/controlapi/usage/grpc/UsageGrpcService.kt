@@ -143,6 +143,7 @@ private fun LedgerRow.toProto(): UsageRecord {
         model = r.model()
         status = r.status()
         outcome = r.outcome()
+        accuracy = r.accuracy()
         inputTokens = r.inputTokens()
         outputTokens = r.outputTokens()
         r.costUsd()?.let { costUsd = it.toPlainString() }

@@ -14,7 +14,7 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
 | Restartable gRPC reader over `StreamUsageRecords`, cursor in the step ExecutionContext and sent back as the stream's `after` | `batch/UsageRowReader.kt` |
 | Exact money: BigDecimal only, one rounding rule | `rating/Money.kt` |
 | Idempotent invoice lines keyed by (tenant, window, entry id) | `persistence/BillingJdbc.kt`, `V1__billing.sql` |
-| Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end | `RateUsageJobConfig.reconcileInvoice` |
+| Reconciliation with `GetTenantUsage`: RECONCILED, or MISMATCH and the job fails; INCOMPLETE, invoice left OPEN and the job fails, while the control API's `ingested_through` is before the window's end or a line has no engine token count | `RateUsageJobConfig.reconcileInvoice` |
 | Read-only REST `GET /invoices/{tenant}?window=<from>/<to>`, HTTP Basic | `web/` |
 | Instance-time cost of paid GPU sessions from recorded Spot price history | `infracost/InstanceTime.kt`, `infracost/aws/SessionEvidence.kt` |
 | Allocation of a shared GPU's cost by reserved GPU-seconds | `infracost/Allocation.kt` |
@@ -44,6 +44,10 @@ The design and the alternatives weighed are in `docs/superpowers/specs/2026-12-1
   show it was whole.
   `ingested_through` is the gateways' own watermark, so a record still queued in a gateway when the control API read it
   holds it below that record's end.
+- **Accuracy.** Every line keeps the gateway's accuracy for its row.
+  An `engine_partial` line is priced as the lower bound it is, and a failed request the meter could not read is a zero
+  line; both may be finalized, and `byAccuracy` in the invoice response shows them.
+  A line with no engine count on a served request (`estimated`, `unknown`, or no accuracy sent) keeps the invoice OPEN.
 - **Account.** Billing reads the control API as a `USAGE_READER` account, which reads every tenant's usage and nothing
   else.
 - **No live calls.** Rating fetches no exchange rate and calls no AWS API; both are read from stored records.
@@ -63,7 +67,7 @@ run; the manifest's comment has the kubectl command.
 
 ## Tests
 
-43 tests: `RateUsageJobTest` (12), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
+45 tests: `RateUsageJobTest` (14), `MoneyTest` (6), `InstanceTimeRaterTest` (5), `SessionRecordingTest` (2), `AllocationAndBillTest` (4),
 `InvoiceApiTest` (4), `RateCommandPlanTest` (3), `KrwStabilityTest` (1), `StaleExecutionTest` (3), `ProtoContractTest` (1), `ArchitectureTest` (1),
 `StaleAfterDeadlineTest` (1).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.

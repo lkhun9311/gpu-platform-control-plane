@@ -9,6 +9,7 @@ import io.github.lkhun9311.gpuaas.billing.rating.TokenPrice
 import io.github.lkhun9311.gpuaas.billing.rating.TokenPriceSource
 import io.github.lkhun9311.gpuaas.billing.rating.UnknownPriceVersionException
 import io.github.lkhun9311.gpuaas.billing.rating.UsageTotals
+import io.github.lkhun9311.gpuaas.billing.rating.needsEngineCount
 import java.math.BigDecimal
 import java.sql.ResultSet
 import java.time.Instant
@@ -69,6 +70,9 @@ data class Invoice(
 
 data class ModelSubtotal(val model: String, val lines: Long, val inputTokens: Long, val outputTokens: Long, val usd: BigDecimal)
 
+/** The lines of one accuracy; null accuracy is a line that came without one. */
+data class AccuracySubtotal(val accuracy: String?, val lines: Long, val inputTokens: Long, val outputTokens: Long, val usd: BigDecimal)
+
 @Repository
 class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTemplate) {
 
@@ -116,13 +120,13 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         val counts = template.batchUpdate(
             """
             INSERT INTO invoice_lines (tenant_id, window_from, window_to, entry_id, model, outcome, input_tokens,
-                output_tokens, input_usd, output_usd, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                output_tokens, input_usd, output_usd, ended_at, accuracy)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (tenant_id, window_from, window_to, entry_id) DO NOTHING""",
             lines.map {
-                arrayOf<Any>(
+                arrayOf<Any?>(
                     key.tenant, utc(key.from), utc(key.to), it.entryId, it.model, it.outcome, it.inputTokens, it.outputTokens,
-                    it.inputUsd, it.outputUsd, utc(it.endedAt),
+                    it.inputUsd, it.outputUsd, utc(it.endedAt), it.accuracy,
                 )
             },
         )
@@ -153,6 +157,26 @@ class InvoiceStore(private val jdbc: JdbcClient, private val template: JdbcTempl
         ).params(key.tenant, utc(key.from), utc(key.to))
             .query { rs, _ -> ModelSubtotal(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getBigDecimal(5)) }
             .list()
+
+    /**
+     * The lines by accuracy, so a reader of a final invoice sees how much of it is a lower bound and how many requests
+     * it did not price.
+     */
+    fun accuracySubtotals(key: InvoiceKey): List<AccuracySubtotal> =
+        jdbc.sql(
+            """
+            SELECT accuracy, count(*), sum(input_tokens), sum(output_tokens), sum(input_usd + output_usd) FROM invoice_lines
+            WHERE tenant_id = ? AND window_from = ? AND window_to = ? GROUP BY accuracy ORDER BY accuracy NULLS FIRST""",
+        ).params(key.tenant, utc(key.from), utc(key.to))
+            .query { rs, _ -> AccuracySubtotal(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getBigDecimal(5)) }
+            .list()
+
+    /** How many lines carry a zero the ledger does not establish, by [needsEngineCount]. */
+    fun linesNeedingAnEngineCount(key: InvoiceKey): Long =
+        jdbc.sql("SELECT outcome, accuracy FROM invoice_lines WHERE tenant_id = ? AND window_from = ? AND window_to = ?")
+            .params(key.tenant, utc(key.from), utc(key.to))
+            .query { rs, _ -> needsEngineCount(rs.getString(1), rs.getString(2)) }
+            .list().count { it }.toLong()
 
     fun entryIds(key: InvoiceKey): List<String> =
         jdbc.sql("SELECT entry_id FROM invoice_lines WHERE tenant_id = ? AND window_from = ? AND window_to = ? ORDER BY entry_id")
