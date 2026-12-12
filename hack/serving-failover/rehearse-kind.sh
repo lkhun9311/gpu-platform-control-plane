@@ -64,7 +64,14 @@ log "Kueue, CRDs and the operator"
 k apply --server-side -f config/kueue-controller/manifests.yaml >>"$LOG" 2>&1 || die "kueue"
 kubectl --context "$CONTEXT" -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s >>"$LOG" 2>&1 || die "kueue Available"
 kubectl kustomize config/crd | k apply --server-side -f - >>"$LOG" 2>&1 || die "CRDs"
-kubectl kustomize config/operator | k apply --server-side -f - >>"$LOG" 2>&1 || die "operator"
+# Kueue's Deployment reads Available before its webhook Service has an endpoint, and the webhook intercepts every
+# Deployment, so the operator's apply is retried until the webhook answers (rehearsal 3 was voided by exactly this).
+applied=0
+for _ in $(seq 30); do
+  if kubectl kustomize config/operator | k apply --server-side -f - >>"$LOG" 2>&1; then applied=1; break; fi
+  sleep 4
+done
+[[ "$applied" == 1 ]] || die "operator"
 OP=$(k -n "$SYS" get deploy -l control-plane=controller-manager -o name)
 k -n "$SYS" set image "$OP" manager=controller:$TAG >>"$LOG" 2>&1 || die "operator image"
 k -n "$SYS" patch "$OP" --type json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]' >>"$LOG" 2>&1 || die "operator pull policy"
