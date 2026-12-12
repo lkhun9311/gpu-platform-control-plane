@@ -1,0 +1,9 @@
+{
+  "start_seq": 221,
+  "cursor_at_kill": 477,
+  "killed_pod": "control-api-85cbf75656-pvdh9",
+  "how": "sigkill",
+  "gateway_max_seq_after_load": 521,
+  "pod_after": "control-api-85cbf75656-pvdh9",
+  "restarts_after": 3
+}
