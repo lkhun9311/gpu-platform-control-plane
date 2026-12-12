@@ -84,6 +84,20 @@ The registered reading is **zero-downtime: no** for both arms, because it requir
 To-be's one failure, in repetition 2, was a transport failure.
 The client makes one attempt per request, so 0 means no failed request, not none after retries.
 
+**Why the one to-be request failed.**
+It is row 3110 of `rolling-tobe-r2.jsonl`, one of the rows listed in `NOT-COMMITTED.sha256`.
+It was sent about 16 s after `kubectl rollout restart` returned, while old Pods were being replaced, on a keep-alive connection the client had used before, and it read EOF 0.14 ms after the send without a byte of response.
+That is a server closing an idle connection at the moment the client wrote a request onto it.
+The gateway's drain did exactly that: `http.Server.Shutdown` closes every idle keep-alive connection at once, HTTP/1.1 gives a server no way to warn a client off one, and a client may not resend a POST by itself.
+In gwha-run-2 this signature, a request on a reused connection failing with EOF and no response, appears in six runs.
+Three are the as-is ramps, 2,501 to 3,606 times each, whose gateway was overloaded and OOM-killed twice in each.
+The other two besides this one are runs where a gateway process was stopped, and there it is the first failure of the run, about 10 ms before the connection refusals began: as-is repetition 2's Recreate rollout, after 0.197 ms, and as-is pod-kill repetition 1, after 7.348 ms.
+The other to-be runs sent 3,536,925 requests on reused connections with no gateway stopping, and none failed this way.
+No gateway log or Pod termination time was captured during the run, so which Pod's drain closed the connection is inferred from the signature and its window, not observed.
+The gateway now answers every request on an open connection with `Connection: close` for a linger after SIGTERM, so a client moves off a stopping Pod one request at a time before the drain closes what is left (`--shutdown-linger`, 5 s in `config/gateway-ha`).
+`cmd/gateway/serve_linger_test.go` reproduces the EOF without the linger and pins the answer with it.
+Whether a rollout then loses no request is what `PROFILE=ha` of `hack/argo-revert-drill.sh` measures, and this run did not.
+
 ## G and H. Limits across replicas, with the control failing as intended
 
 Each request used a fresh connection, and each gateway replica's own counter showed it took part.
