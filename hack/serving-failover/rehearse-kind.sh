@@ -90,6 +90,20 @@ k -n "$SYS" create secret generic gateway-api-keys --from-literal=placeholder=no
 GW=$(k -n "$SYS" get deploy -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}')
 kubectl --context "$CONTEXT" -n "$SYS" rollout status "deploy/$GW" --timeout=240s >>"$LOG" 2>&1 || die "gateway rollout"
 k create namespace failover >>"$LOG" 2>&1 || die "namespace failover"
+# The gateway answers a tenant only through its policy, so the rehearsal's tenant needs one.
+# No training quota, so the serving Pods carry no Kueue queue and the surge's second Pod is limited only by gpuCount 2.
+k apply -f - >>"$LOG" 2>&1 <<EOF || die "policy for failover"
+apiVersion: platform.lkhun9311.github.io/v1
+kind: GPUQuotaPolicy
+metadata: {name: failover-quota}
+spec:
+  tenant: failover
+  targetNamespace: failover
+  gpuClass: a10g
+  limits: {gpuCount: 2}
+  trainingQuota: false
+  rateLimit: {requestsPerMinute: 600000, burst: 10000}
+EOF
 for n in $(kind get nodes --name "$CLUSTER"); do
   k apply -f - >>"$LOG" 2>&1 <<EOF || die "NodeHealth for $n"
 apiVersion: platform.lkhun9311.github.io/v1

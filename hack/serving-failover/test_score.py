@@ -255,6 +255,30 @@ class ScoreTest(unittest.TestCase):
             next(r for r in load if r.get("seq") == 30)["ok"] = False
         self.assertRule(self.bent(evict_rep(), b), "INVALID", "V2")
 
+    def test_v2_an_unsteady_baseline_that_recovers_is_invalid(self):
+        # The engine loses readiness and a node is tainted between -20 s and -10 s, both back before the injection.
+        def engine_blip(m, rows, load):
+            rows["pod"] += [pod(T0 - 20, OLD["uid"], OLD["name"], FAULTED, False), pod(T0 - 10, OLD["uid"], OLD["name"], FAULTED, True)]
+            rows["pod"].sort(key=lambda r: r["t"])
+        def taint_blip(m, rows, load):
+            rows["node"] += [node(T0 - 20, OTHER, True), node(T0 - 10, OTHER, False)]
+            rows["node"].sort(key=lambda r: r["t"])
+        for bend in (engine_blip, taint_blip):
+            r = self.bent(evict_rep(), bend)
+            self.assertEqual(r["verdict"], "INVALID", (bend.__name__, r))
+            self.assertIn("V2", r["why"])
+
+    def test_v4_a_watch_that_began_inside_the_baseline_is_invalid(self):
+        meta, rows, load = evict_rep()
+        d = write(self.tmp, "late", (meta, rows, load))
+        with open(os.path.join(d, "pods.jsonl")) as f:
+            lines = f.readlines()
+        lines[0] = json.dumps({"watch": "pod", "start": T0 - 20}) + "\n"
+        with open(os.path.join(d, "pods.jsonl"), "w") as f:
+            f.writelines(lines)
+        r = score.Rep(d).score()
+        self.assertEqual(r["verdict"], "INVALID", r)
+
     def test_v3_missing_record_is_invalid(self):
         def b(m, rows, load):
             load.remove(next(r for r in load if r.get("seq") == 7))

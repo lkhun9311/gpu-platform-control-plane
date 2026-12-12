@@ -124,13 +124,18 @@ class Rep:
         pre = [r for r in recs if t0 - STEADY_S <= r["sched"] < t0]
         if not pre or not all(r["ok"] for r in pre):
             return "V2 the steady state did not hold: a request failed in the window before the injection"
-        if self.ready_engine_at(t0) != (m["old_pod"]["uid"], m["faulted"]):
-            return "V2 the engine was not one Ready Pod on the node to be faulted at the injection"
-        if self.tainted_at(m["faulted"], t0) or self.tainted_at(m["other"], t0):
-            return "V2 a GPU node was already tainted at the injection"
+        # The state is checked at the baseline's start and at every change inside it, so a blip that recovers before the
+        # injection is seen; the watches must therefore cover the whole baseline.
+        base = t0 - STEADY_S
+        moments = [base] + [r["t"] for k in ("pod", "node") for r in events(self.w[k]) if base < r["t"] <= t0] + [t0]
+        for t in sorted(moments):
+            if self.ready_engine_at(t) != (m["old_pod"]["uid"], m["faulted"]):
+                return f"V2 the engine was not one Ready Pod on the node to be faulted at {t - t0:+.1f} s"
+            if self.tainted_at(m["faulted"], t) or self.tainted_at(m["other"], t):
+                return f"V2 a GPU node was tainted at {t - t0:+.1f} s, inside the baseline"
         for kind, rows in (("pod", self.w["pod"]), ("node", self.w["node"]), ("endpointslice", self.w["endpoint"]),
                            ("nodehealth", self.w["nodehealth"])):
-            why = watch_covers(rows, kind, t0 - 5, m["t_window_end"])
+            why = watch_covers(rows, kind, base, m["t_window_end"])
             if why:
                 return "V4 " + why
         return None
