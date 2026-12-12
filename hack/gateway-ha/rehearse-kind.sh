@@ -433,7 +433,8 @@ apply_arm() {
     asis) base=config/gateway; REPLICAS=1
       args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
     tobe) base=config/gateway-ha; REPLICAS=3
-      args="[\"--rate-limit-store=redis\",\"--rate-limit-redis-addr=gateway-redis:6379\",\"--rate-limit-redis-failure-policy=closed\",\"--tenant-max-inflight=$CAPS\",\"--tenant-inflight-lease-ttl=${LEASE_TTL_S}s\"]" ;;
+      # The list replaces the overlay's, so it repeats the overlay's shutdown linger, which the treatment is.
+      args="[\"--rate-limit-store=redis\",\"--rate-limit-redis-addr=gateway-redis:6379\",\"--rate-limit-redis-failure-policy=closed\",\"--tenant-max-inflight=$CAPS\",\"--tenant-inflight-lease-ttl=${LEASE_TTL_S}s\",\"--shutdown-linger=5s\"]" ;;
     control) base=config/gateway; REPLICAS=3
       args="[\"--rate-limit-store=memory\",\"--tenant-max-inflight=$CAPS\"]" ;;
   esac
