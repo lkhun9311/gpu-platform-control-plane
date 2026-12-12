@@ -4,6 +4,8 @@ import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,13 +36,16 @@ public class UsagePuller {
     private final GatewayUsageClient gateway;
     private final UsageLedger ledger;
 
+    private final UsagePageAppender appender;
     private final IngestMarks marks;
 
-    public UsagePuller(ControlApiProperties props, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks) {
+    public UsagePuller(ControlApiProperties props, GatewayUsageClient gateway, UsageLedger ledger, IngestMarks marks,
+            UsagePageAppender appender) {
         this.props = props;
         this.gateway = gateway;
         this.ledger = ledger;
         this.marks = marks;
+        this.appender = appender;
     }
 
     @Scheduled(fixedDelayString = "${control-api.usage.pull-interval}")
@@ -57,7 +62,7 @@ public class UsagePuller {
     /**
      * Reads a source until it has nothing new or the pass is spent.
      * One source is pulled by one pass at a time in this process; a second replica is kept honest by the cursor check
-     * in {@link UsageLedger#appendPage}.
+     * in {@link UsageLedger#appendPage}, which also decides whether the gaps this pass inferred are recorded.
      */
     public synchronized Pass pull(ControlApiProperties.Source source) {
         int pages = 0;
@@ -70,6 +75,7 @@ public class UsagePuller {
             long after = cursor == null ? 0 : cursor.lastSeq();
             GatewayLedger.Page page = gateway.page(source, after, props.usage().pageSize());
             boolean reset = false;
+            List<UsagePageAppender.Gap> gaps = new ArrayList<>();
             // A different ledger file, or one whose rows stop below the cursor, was renumbered from 1: the gateway's
             // volume was replaced or every row aged out.
             // Reading it from 0 again is safe because every row is keyed by its entry id.
@@ -81,19 +87,18 @@ public class UsagePuller {
                 // The old file's rows past the cursor, and whatever its process held, are gone, and the new file's mark
                 // will soon pass them; the gap from the old mark keeps every window it touches incomplete.
                 // A source that never caught up vouched for nothing yet, so its gap starts at the beginning of time.
-                // It is committed before appendPage moves the cursor to the new file, so a crash between the two leaves
-                // the cursor on the old file, the next pass detects the same replacement, and the key keeps one gap.
-                marks.recordGap(source.name(), "replaced:" + cursor.ledgerId() + "->" + page.ledgerId(),
+                // It is committed with the page, and only if the cursor is still the one it was inferred from.
+                gaps.add(new UsagePageAppender.Gap("replaced:" + cursor.ledgerId() + "->" + page.ledgerId(),
                         marks.caughtUp(source.name()).orElse(EPOCH), null, null,
-                        "the gateway's usage ledger file was replaced, and rows it had not yet been read for are lost");
+                        "the gateway's usage ledger file was replaced, and rows it had not yet been read for are lost"));
             }
             if (cursor == null) {
                 // Met for the first time: an earlier file, replaced before anyone read it, may have held rows of any
                 // earlier time, and this file vouches only for time after it was created.
                 // A gateway too old to say when leaves the gap open until its first mark.
-                marks.recordGap(source.name(), "before:" + page.ledgerId(), EPOCH,
+                gaps.add(new UsagePageAppender.Gap("before:" + page.ledgerId(), EPOCH,
                         page.createdAt() == null ? null : OffsetDateTime.parse(page.createdAt()), null,
-                        "the source was first read here, and nothing before its ledger file was created can be vouched for");
+                        "the source was first read here, and nothing before its ledger file was created can be vouched for"));
             }
             long below = reset || cursor == null ? 0 : cursor.lastSeq();
             long first = page.records().stream().mapToLong(GatewayLedger.Row::seq).min().orElse(below + 1);
@@ -101,12 +106,12 @@ public class UsagePuller {
                 // Seq is contiguous in a file, so a jump past the cursor is rows retention deleted before they were read.
                 // They ended at or after the mark, which never passes an unread row, and the gap stays open until the
                 // next mark.
-                marks.recordGap(source.name(), "pruned:" + page.ledgerId() + ":" + below,
+                gaps.add(new UsagePageAppender.Gap("pruned:" + page.ledgerId() + ":" + below,
                         marks.caughtUp(source.name()).orElse(EPOCH), null, first - below - 1,
-                        "rows " + (below + 1) + " to " + (first - 1) + " were deleted by retention before they were read");
+                        "rows " + (below + 1) + " to " + (first - 1) + " were deleted by retention before they were read"));
             }
             pages++;
-            Optional<UsageLedger.Appended> a = ledger.appendPage(source.name(), cursor, page, reset);
+            Optional<UsageLedger.Appended> a = appender.append(source.name(), cursor, page, reset, gaps);
             if (a.isEmpty()) {
                 // Another reader moved the cursor; start again from where it left it.
                 continue;

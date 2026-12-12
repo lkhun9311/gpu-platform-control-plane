@@ -47,6 +47,8 @@ public final class FakeGateway implements AutoCloseable {
     volatile boolean scramble;
     /** When not negative, page requests past this many are answered 503, as a gateway dying mid-pull would. */
     volatile int failAfterPages = -1;
+    /** Run once, before the next page is read, as another reader acting while this one waits for its page. */
+    volatile Runnable beforePage;
     /** Each request's path and the traceparent it carried, or null, so a test can see what was propagated. */
     final List<String[]> traceparents = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -67,6 +69,11 @@ public final class FakeGateway implements AutoCloseable {
                 ex.sendResponseHeaders(503, -1);
                 ex.close();
                 return;
+            }
+            Runnable before = beforePage;
+            beforePage = null;
+            if (before != null) {
+                before.run();
             }
             Map<String, String> q = query(ex.getRequestURI());
             long after = Long.parseLong(q.getOrDefault("after", "0"));
@@ -159,6 +166,16 @@ public final class FakeGateway implements AutoCloseable {
             }
         }
         return w.toString();
+    }
+
+    /** The file's identity, as its pages carry it. */
+    public synchronized String ledgerId() {
+        return ledgerId;
+    }
+
+    /** The rows with seq in [from, to], as a page holding exactly those would carry them. */
+    public synchronized List<GatewayLedger.Row> rows(long from, long to) {
+        return rows.stream().filter(r -> r.seq() >= from && r.seq() <= to).toList();
     }
 
     /** Deletes the rows with seq in [from, to], as retention would, keeping the numbering of the rest. */

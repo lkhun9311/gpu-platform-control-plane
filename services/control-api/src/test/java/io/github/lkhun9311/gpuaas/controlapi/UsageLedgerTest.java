@@ -7,6 +7,7 @@ import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePageAppender;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.nio.file.Path;
@@ -39,6 +40,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired GatewayUsageClient client;
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
+    @Autowired UsagePageAppender appender;
     @TempDir Path tmp;
 
     /**
@@ -476,6 +478,41 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * A pull holding a cursor another reader has since moved past rows that retention then deleted sees a jump in seq,
+     * and those rows are not lost: the other reader copied them.
+     * Its page is refused by the cursor check, and the gap it inferred from the stale cursor must go with it, or every
+     * window over those rows stays incomplete for good.
+     *
+     * <p>Mutation that turns this red: record the inferred gap before, and apart from, the cursor-checked append.
+     */
+    @Test
+    void aStaleCursorLeavesNoGapForRowsAnotherReaderCopied() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "stale-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 5; i++) {
+                gw.add("stale-t", 1, 2, T0.plusMinutes(i));
+            }
+            puller(gw, name, 100, t1).pull(src);
+            for (int i = 0; i < 5; i++) {
+                gw.add("stale-t", 1, 2, t1.plusMinutes(i + 1));
+            }
+            UsageLedger.Cursor read = ledger.cursor(name).orElseThrow();
+            // The other replica copies rows 6 to 8 while this pull waits for its page, and retention then deletes them.
+            gw.beforePage = () -> {
+                assertThat(ledger.appendPage(name, read, new GatewayLedger.Page(gw.ledgerId(), 10, gw.rows(6, 8), null,
+                        List.of(), "2000-01-01T00:00:00Z"), false)).isPresent();
+                gw.prune(6, 8);
+            };
+            puller(gw, name, 100, t1.plusHours(1)).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(10);
+            assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).isEmpty();
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
         return puller(gw, name, pageSize, T0);
     }
@@ -486,7 +523,7 @@ class UsageLedgerTest extends PostgresTest {
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
                 new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, client, ledger, marks);
+        return new UsagePuller(props, client, ledger, marks, appender);
     }
 
     static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {

@@ -1,0 +1,45 @@
+package io.github.lkhun9311.gpuaas.controlapi.usage;
+
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Appends a page together with the gaps its reader inferred from the cursor it read from.
+ *
+ * <p>A gap inferred from a cursor holds only while the cursor is still where the page was read from.
+ * A reader whose cursor another reader moved meanwhile would record a gap over rows the other one copied, and no later
+ * pass could take it back, so the gaps are written only when {@link UsageLedger#appendPage} accepts the page.
+ * Both happen in one transaction, so a crash cannot leave the cursor past a replacement or a jump whose gap was never
+ * written.
+ */
+@Service
+public class UsagePageAppender {
+
+    /** A span the page's rows cannot vouch for, as its reader inferred it. */
+    public record Gap(String key, OffsetDateTime from, OffsetDateTime to, Long records, String reason) {}
+
+    private final UsageLedger ledger;
+    private final IngestMarks marks;
+
+    public UsagePageAppender(UsageLedger ledger, IngestMarks marks) {
+        this.ledger = ledger;
+        this.marks = marks;
+    }
+
+    /** @return empty when the cursor had moved, and then no gap is recorded */
+    @Transactional
+    public Optional<UsageLedger.Appended> append(
+            String source, UsageLedger.Cursor expected, GatewayLedger.Page page, boolean reset, List<Gap> gaps) {
+        Optional<UsageLedger.Appended> a = ledger.appendPage(source, expected, page, reset);
+        if (a.isPresent()) {
+            for (Gap g : gaps) {
+                marks.recordGap(source, g.key(), g.from(), g.to(), g.records(), g.reason());
+            }
+        }
+        return a;
+    }
+}
