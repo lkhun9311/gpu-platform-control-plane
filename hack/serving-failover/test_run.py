@@ -171,13 +171,86 @@ class Runner(unittest.TestCase):
         self.assertIn("kill_load || return 1", stop)
         self.assertIn("load_running && return 1", stop)
 
+    def test_stop_load_fails_after_its_bound_even_when_cleanup_succeeds(self):
+        # Killing the local stream at the bound can truncate load.jsonl, so later cleanup cannot make the sample valid.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        stop = src[src.index("stop_load() {"):src.index("\n}\n", src.index("stop_load() {"))] + "\n}\n"
+        script = stop + r'''
+kl() { return 0; }
+kill_load() { echo kill >>"$TRACE"; return 0; }
+load_running() { echo check >>"$TRACE"; return 1; }
+LOG=/dev/null
+RUNNER_NS=test
+LOAD_TIMEOUT_S=0
+DEADLINE=0
+TEARDOWN_RESERVE=0
+sleep 30 &
+pid=$!
+stop_load /tmp/stop-test "$pid"
+rc=$?
+wait "$pid" 2>/dev/null || true
+exit "$rc"
+'''
+        trace = os.path.join(self.tmp, "stop-trace")
+        r = subprocess.run(["bash", "-c", script], env={**os.environ, "TRACE": trace},
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1, (r.stdout, r.stderr))
+        with open(trace) as f:
+            self.assertEqual(f.read().splitlines(), ["kill", "check"])
+
     def test_a_repetition_refuses_a_surviving_load_client(self):
         with open(os.path.join(HERE, "run.sh")) as f:
             src = f.read()
         rep = src[src.index("run_rep() {"):src.index("clock_probe() {")]
-        refusal = 'load_running; then\n    echo "NOT RUN: a load client is still running"\n    return 1'
+        refusal = 'echo "NOT RUN: a load client is still running"\n    return 1'
         self.assertIn(refusal, rep)
         self.assertLess(rep.index(refusal), rep.index('/scripts/load.py'))
+
+    def test_a_repetition_cleans_up_a_load_client_three_times_before_refusing(self):
+        # A previous client can take several observations to disappear, so a transient survivor must not forfeit the repetition.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        rep = src[src.index("run_rep() {"):src.index("\n}\n", src.index("run_rep() {"))] + "\n}\n"
+        script = rep + r'''
+OUT=$1
+DEADLINE=9999999999
+TEARDOWN_RESERVE=0
+RUNNER_NS=test
+LOG=/dev/null
+set_operator() { return 0; }
+set_rollout() { return 0; }
+rep_budget() { echo 0; }
+engine_pod() { echo "pod uid node-a"; }
+other_node() { echo node-b; }
+log() { return 0; }
+node_uids() { echo '{}'; }
+load_checks=0
+load_running() {
+  load_checks=$((load_checks + 1))
+  echo check >>"$OUT/trace"
+  ((load_checks < 4))
+}
+kill_load() { echo kill >>"$OUT/trace"; return 0; }
+sleep() { echo "sleep:$1" >>"$OUT/trace"; }
+start_watches() { echo started >>"$OUT/trace"; return 1; }
+run_rep E1
+'''
+        out = os.path.join(self.tmp, "rep")
+        os.makedirs(out)
+        subprocess.run(["bash", "-c", script, "test", out], capture_output=True, text=True, timeout=30)
+        with open(os.path.join(out, "trace")) as f:
+            trace = f.read().splitlines()
+        self.assertEqual(trace, ["check", "kill", "check", "sleep:5", "kill", "check", "sleep:5", "kill", "check", "started"])
+
+    def test_watch_covers_explains_why_a_late_truncation_covers_the_window(self):
+        # The timestamp rule is safe only because teardown makes a truncated event the final event after the measured work.
+        with open(os.path.join(HERE, "score.py")) as f:
+            src = f.read()
+        comment = """    # A truncated stamp records when watch.py read the end of input, so it marks the last event the watch received.
+    # It is accepted after t_to because stop_watches runs only after the window, the clear, and the return probe.
+"""
+        self.assertIn(comment, src)
 
     def test_the_clock_probe_comment_describes_clock_probe(self):
         with open(os.path.join(HERE, "run.sh")) as f:

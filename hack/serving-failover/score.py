@@ -49,6 +49,8 @@ def read_jsonl(path):
 
 def watch_covers(rows, kind, t_from, t_to):
     """Reports why a watch stream does not cover [t_from, t_to], or None when it does."""
+    # A truncated stamp records when watch.py read the end of input, so it marks the last event the watch received.
+    # It is accepted after t_to because stop_watches runs only after the window, the clear, and the return probe.
     truncated = [r["truncated"] for r in rows if r.get("watch") == kind and "truncated" in r]
     if any(t < t_to for t in truncated):
         return f"{kind} watch was truncated mid-event, so an event may be missing"

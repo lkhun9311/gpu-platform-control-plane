@@ -653,7 +653,19 @@ run_rep() {
   other=$(other_node "$faulted")
   log "$tag: engine $old_name on $faulted, other $other"
   node_uids >"$dir/node-uids-start.json"
+  local prior_load="" attempt
   if load_running; then
+    prior_load=1
+    for attempt in 1 2 3; do
+      kill_load
+      if ! load_running; then
+        prior_load=""
+        break
+      fi
+      ((attempt == 3)) || sleep 5
+    done
+  fi
+  if [[ -n "$prior_load" ]]; then
     echo "NOT RUN: a load client is still running"
     return 1
   fi
@@ -708,8 +720,9 @@ run_rep() {
     wait_until 60 untainted "$faulted" || log "$tag: $faulted still tainted 60 s after the clear"
     [[ "$arm" == E || "$arm" == S ]] && probe=$(return_probe "$faulted" "$tag")
   fi
-  # Refused only after the clear above, so a stuck client never leaves the node quarantined into the next repetition.
-  [[ -z "$load_stuck" ]] || { stop_watches; echo "the load client did not stop and was killed"; return 1; }
+  # Refusal happens after the clear so a failed stop never leaves the node quarantined into the next repetition.
+  # A bounded local kill also refuses because it may truncate load evidence even when the in-Pod client is gone.
+  [[ -z "$load_stuck" ]] || { stop_watches; echo "the load stream did not stop cleanly and cleanup was attempted"; return 1; }
   sleep 3
   stop_watches
   node_uids >"$dir/node-uids-end.json"
@@ -763,11 +776,12 @@ for p in os.listdir("/proc"):
         except OSError:
             pass' >>"$LOG" 2>&1
 }
-# stop_load STOPFILE PID: asks the client to stop and waits for it, retrying the stop file through API blips.
-# The wait is bounded by one request timeout plus a margin and by the cleanup's reserve, because the client otherwise
-# runs for its whole hour; a client that outlives the bound is killed and the call fails.
+# stop_load STOPFILE PID: asks the client to stop and waits for it while retrying the stop file through API blips.
+# Its wait is bounded by one request timeout plus a margin and by the cleanup reserve because the client otherwise runs for its whole hour.
+# Hitting the bound kills the local stream and in-Pod client but fails because load.jsonl may have lost its end record.
+# An in-time exit succeeds only after confirming no in-Pod client remains because overlap would corrupt the next repetition.
 stop_load() {
-  local stopfile=$1 pid=$2 end cap
+  local stopfile=$1 pid=$2 end cap timed_out=""
   for _ in 1 2 3 4 5; do
     kl --request-timeout=30s -n "$RUNNER_NS" exec client -- touch "$stopfile" >>"$LOG" 2>&1 && break
     sleep 3
@@ -778,10 +792,16 @@ stop_load() {
   while kill -0 "$pid" 2>/dev/null; do
     if (($(date +%s) >= end)); then
       kill "$pid" 2>/dev/null
+      timed_out=1
       break
     fi
     sleep 1
   done
+  if [[ -n "$timed_out" ]]; then
+    kill_load || return 1
+    load_running && return 1
+    return 1
+  fi
   if load_running; then
     kill_load || return 1
     load_running && return 1
