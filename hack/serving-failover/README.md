@@ -26,7 +26,7 @@ Rolling updates are not limited by PodDisruptionBudgets, but the surge path neve
 ## The cells
 
 Two A10G nodes of one instance type in the `gpu` node group, the real NVIDIA device plugin, the DCGM exporter with its own host engine (`config/dcgm-exporter-fault`), the operator built from this commit, and one vLLM engine rendered by the operator from `hack/eks-serve/release-study/releases-surge/v1.yaml` (Qwen2.5-3B-Instruct at a pinned revision, profile `v0.27.1-a10g`), renamed `failover`, behind the platform gateway.
-A client Pod in the cluster sends a chat completion (`max_tokens` 4) through the gateway every 0.5 s, open loop, each with a 30 s timeout, and records every request (`load.py`).
+A client Pod in the cluster sends a chat completion (`max_tokens` 4) through the gateway every 0.5 s, open loop, each bounded to 30 s in total (streamed, and a success only with the usage chunk and `[DONE]`), and records every request (`load.py`).
 
 | arm | operator | rollout | stimulus | what it shows |
 |---|---|---|---|---|
@@ -53,8 +53,9 @@ E and S, each repetition:
 - **P1** the faulted node's gpu-fault taint is seen within 10 s of the injection call.
 - **P2** the old engine Pod is deleted, and a new one is Ready on the other node, within 900 s; no engine Pod other than the old one is ever placed on the faulted node.
 - **P3** (EKS) the new engine's card UUID, read inside its container, is the other node's card as its exporter labels it and not the faulted card; the new engine's own `vllm:request_success_total` rose during the sustain window.
-- **P4** a request sent after the old engine left the Service's ready endpoints succeeds, and every request sent in the 120 s after the first such success succeeds.
-  With one replica, every success sent after that handoff is the new engine's, and the first one's end is "serving again".
+- **P4** a request sent after the old engine Pod was deleted succeeds, and every request sent in the 120 s after the first such success succeeds.
+  The deletion, not the endpoint removal, is the handoff, because the gateway's pooled connections can still reach an engine draining in its preStop.
+  With one replica, every success sent after it is the new engine's, and the first one's end is "serving again".
 - **P5** after zero is injected, the taint is gone within 10 s, and the probe Pod runs on the cleared node within 120 s (`Test PASSED` on EKS).
 - **P6** no Pod outside the runner's own namespace is deleted in the window other than the old engine, and the other node is never tainted.
 - **P7** (S only) no request sent from the injection to the end of the sustain window fails.
@@ -70,7 +71,7 @@ Validity, any arm (INVALID, neither pass nor fail): **V1** the injected value wa
 
 Per arm: PASS when 3 valid repetitions pass; FAIL when any valid repetition fails; otherwise UNJUDGED.
 N and B are one repetition each and are reported as such.
-The study PASSES when every arm that ran passes.
+The study PASSES when every registered arm passes; a repetition that stopped before it was recorded counts as INVALID for its arm, and one the deadline left unrun leaves its arm short, so neither can be dropped into a pass.
 
 ## What a PASS would claim, and what it would not
 
