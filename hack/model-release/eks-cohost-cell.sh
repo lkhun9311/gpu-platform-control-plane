@@ -70,8 +70,8 @@ OPERATOR_APP=gpu-platform-operator
 CRDS_APP=gpu-platform-crds
 # The time kept in hand before a round starts: three cold engine starts at the startup probe's bound, the window,
 # the guards and the syncs.
-# Every wait inside a round is also cut at CELL_DEADLINE, so a round that runs long stops there instead of eating the
-# session's teardown reserve.
+# The sync, readiness and removal waits are also cut at CELL_DEADLINE; the settle, the window, the guard and the
+# roll-out check keep their own bounds of a few minutes, which the budget covers.
 ROUND_BUDGET_S=${ROUND_BUDGET_S:-3600}
 SERVING_DIR=config/model-release/cohost
 GW_LOCAL=${GW_LOCAL:-18080}

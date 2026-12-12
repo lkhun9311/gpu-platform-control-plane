@@ -178,8 +178,9 @@ pass it, and the guard rows carry the client's times for the report.
 | **cell total** | **about 87** |
 
 A cold engine start is bounded at about 900 s by the controller's startup probe.
-`ROUND_BUDGET_S` (3,600 s) is the time the cell keeps in hand before it begins a round, and every wait inside a round is
-cut at `CELL_DEADLINE`, so a slow node shortens the run rather than overrunning the session's teardown reserve.
+`ROUND_BUDGET_S` (3,600 s) is the time the cell keeps in hand before it begins a round.
+The sync, readiness and removal waits inside a round are also cut at `CELL_DEADLINE`; the settle, the window, the guard
+and the roll-out check keep their own bounds of a few minutes, which that budget covers.
 The sharing group is On-Demand in `infra/aws/cluster/vpc.tf` (`gpu_shared = "ON_DEMAND"`, $1.237 an hour there), so the
 card's rate is the On-Demand g5.xlarge rate, not Spot.
 
