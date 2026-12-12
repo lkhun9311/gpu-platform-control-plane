@@ -143,10 +143,13 @@ class Run:
         self.set_rows(seed, arm, rows)
 
     def judge(self):
+        return self.judge_with(None)
+
+    def judge_with(self, report):
         # The runner hashes a cell's files last, so every edit is resummed.
         for name in os.listdir(os.path.join(self.run, "cells")):
             self.sums(os.path.join(self.run, "cells", name))
-        return score_saved.judge(self.run, self.traces, self.identity)
+        return score_saved.judge(self.run, self.traces, self.identity, report)
 
 
 class JudgeTest(unittest.TestCase):
@@ -356,6 +359,79 @@ class FrozenTracesTest(unittest.TestCase):
         self.assertIn("trace-off-1.jsonl does not match diagnostic/SHA256SUMS", problems)
 
 
+class WriteLatenessTest(unittest.TestCase):
+    """The transport-write lateness is reported beside the verdict and never decides it."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        synthetic_traces(os.path.join(self.tmp, "traces"))
+        self.r = Run(self.tmp, os.path.join(self.tmp, "traces"))
+        # Every row is dispatched 1 ms late and finishes its write 2 ms late, as the replay's clock records them.
+        for seed in score_saved.SEEDS:
+            for arm in score_saved.ORDER[seed]:
+                self.r.edit_rows(seed, arm, lambda r, k: r.update(clock=self.clock(r, 1, 2)))
+        self.baseline = self.r.judge()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    @staticmethod
+    def clock(row, send_ms, write_ms):
+        offset = row["scheduledOffsetMs"] * 10**6
+        return {"originUnixNanos": row["replayOriginUnixNanos"], "intendedNanos": offset,
+                "sendNanos": offset + send_ms * 10**6, "transportWriteNanos": offset + write_ms * 10**6,
+                "firstContentNanos": offset + 100 * 10**6}
+
+    def judge(self):
+        report = []
+        verdict, lines = self.r.judge_with(report)
+        return verdict, lines, {line.split(" ", 1)[0]: line for line in report}
+
+    def test_a_write_finished_60_ms_late_is_reported_and_changes_no_verdict(self):
+        # The dispatch stamp stays 1 ms late, so only a figure read from the write time can show 60 ms.
+        self.r.edit_rows(852, "Shared", lambda r, k: r.update(clock=self.clock(r, 1, 60))
+                         if r["tenant"] == P and k == 7 else None)
+        verdict, lines, report = self.judge()
+        self.assertEqual((verdict, lines), self.baseline)
+        self.assertEqual(verdict, "consolidation held")
+        self.assertEqual(report["852-Shared"],
+                         "852-Shared write-completion lateness (reported, not a registered validity check): "
+                         "max 60.0 ms, premium over 13 ms 1 of 300, over 50 ms 1 of 330; "
+                         "registered scheduler dispatch lateness max 1.0 ms")
+        self.assertIn("max 2.0 ms, premium over 13 ms 0 of 300, over 50 ms 0 of 330", report["851-Shared"])
+        self.assertEqual(len(report), 9, report)
+
+    def test_the_figure_is_not_the_dispatch_stamp_nor_the_first_content_event(self):
+        # The three stamps are made to differ, so reading either neighbour of the write time gives another maximum.
+        self.r.edit_rows(853, "DedicatedPremium", lambda r, k: r.update(clock=self.clock(r, 5, 20)))
+        _, _, report = self.judge()
+        self.assertIn("max 20.0 ms, premium over 13 ms 300 of 300, over 50 ms 0 of 300", report["853-DedicatedPremium"])
+
+    def test_a_row_without_a_write_time_is_refused_not_read_as_zero(self):
+        def drop(r, k):
+            if r["tenant"] == P and k == 3:
+                del r["clock"]["transportWriteNanos"]
+        self.r.edit_rows(851, "Shared", drop)
+        verdict, lines, report = self.judge()
+        self.assertEqual((verdict, lines), self.baseline)
+        self.assertEqual(report["851-Shared"], "851-Shared write-completion lateness (reported, not a registered "
+                                               "validity check): refused, row 3 has no transport write time")
+
+    def test_a_row_without_a_clock_is_refused(self):
+        self.r.edit_rows(851, "DedicatedPremium", lambda r, k: r.pop("clock") if k == 0 else None)
+        _, _, report = self.judge()
+        self.assertIn("refused, row 0 has no transport write time", report["851-DedicatedPremium"])
+
+    def test_a_write_time_from_another_origin_is_refused(self):
+        def shift(r, k):
+            if k == 0:
+                r["clock"]["originUnixNanos"] += 1
+        self.r.edit_rows(852, "DedicatedContender", shift)
+        _, _, report = self.judge()
+        self.assertIn("refused, row 10 times its write from another origin", report["852-DedicatedContender"])
+
+
+
 class ManifestTest(unittest.TestCase):
     """A dedicated cell's manifest names its own trace, by the checksum of that file's bytes."""
 
@@ -406,6 +482,11 @@ class EndToEndTest(unittest.TestCase):
             rc = score_saved.main(["score_saved.py", self.r.run])
         self.assertEqual(rc, 0, out.getvalue())
         self.assertTrue(out.getvalue().startswith("verdict: consolidation held\n"), out.getvalue())
+        # These rows carry no replay clock, so every cell's write lateness is refused and the verdict still holds.
+        reported = out.getvalue().split("\nreported, not judged:\n", 1)[1].splitlines()
+        self.assertEqual(len(reported), 9, out.getvalue())
+        self.assertTrue(all("lateness (reported, not a registered validity check): refused, row " in line
+                            and line.endswith("has no transport write time") for line in reported), reported)
 
     def test_a_tampered_diagnostic_is_inconclusive_and_exits_1(self):
         diag = os.path.join(self.tmp, "diag")

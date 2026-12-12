@@ -394,6 +394,50 @@ class Cell:
     def refusals(self) -> int:
         return sum(refused(r) for r in self.rows)
 
+    def write_lateness(self) -> list[tuple[str, int]]:
+        """Each row's (tenant, ns from its scheduled instant to the transport finishing the request's write).
+
+        Unscorable when a row lacks the write time, because a missing stamp read as zero would look punctual.
+        """
+        out = []
+        for row in self.rows:
+            clock = row.get("clock")
+            wrote = clock.get("transportWriteNanos") if isinstance(clock, dict) else None
+            if not isinstance(wrote, int) or isinstance(wrote, bool):
+                raise Unscorable(f"row {row.get('index')} has no transport write time")
+            # The write time counts from the clock's own origin, so an origin other than the replay's would shift it.
+            if clock.get("originUnixNanos") != row.get("replayOriginUnixNanos"):
+                raise Unscorable(f"row {row.get('index')} times its write from another origin than the replay's")
+            out.append((row["tenant"], wrote - row["scheduledOffsetMs"] * 1_000_000))
+        return out
+
+
+WRITE_LATENESS = "write-completion lateness (reported, not a registered validity check)"
+
+
+def write_lateness_lines(cells: list[Cell]) -> list[str]:
+    """One reported line per cell; no verdict reads any of it.
+
+    The registered dispatch check reads sendUnixNanos, which the replay stamps before it calls the sender.
+    Time spent after that in the client, taking a connection and writing the request, is invisible to the check.
+    This line shows that time, next to the registered figure, without judging it.
+    """
+    lines = []
+    for c in cells:
+        # score_saved.py builds these lines before its verdict returns, so a crash here would lose the verdict too.
+        try:
+            lags = c.write_lateness()
+            dispatch = max(row["sendUnixNanos"] - scheduled(row) for row in c.rows)
+        except (Unscorable, KeyError, TypeError, ValueError) as exc:
+            lines.append(f"{c.name} {WRITE_LATENESS}: refused, {exc}")
+            continue
+        premium = [lag for tenant, lag in lags if tenant == PREMIUM]
+        lines.append(f"{c.name} {WRITE_LATENESS}: max {max(lag for _, lag in lags) / 1e6:.1f} ms, "
+                     f"premium over 13 ms {sum(lag > DISPATCH_L_NS for lag in premium)} of {len(premium)}, "
+                     f"over 50 ms {sum(lag > DISPATCH_MAX_NS for _, lag in lags)} of {len(lags)}; "
+                     f"registered scheduler dispatch lateness max {dispatch / 1e6:.1f} ms")
+    return lines
+
 
 def off_validity(off: Cell) -> list[str]:
     problems = []
@@ -427,6 +471,22 @@ def acceptance(off: Cell, hc: Cell) -> list[tuple[str, bool, str]]:
 
 
 def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
+    verdict, lines, _ = score_and_report(run, trace_dir)
+    return verdict, lines
+
+
+def score_and_report(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str], list[str]]:
+    """The verdict, its lines, and the reported lines, which are kept apart from the verdict's.
+
+    The verdict is decided before the reported lines are built, so nothing they compute or refuse can change it.
+    """
+    cells: dict[str, Cell] = {}
+    verdict, lines = _verdict(run, trace_dir, cells)
+    return verdict, lines, write_lateness_lines(list(cells.values()))
+
+
+def _verdict(run: str, trace_dir: str, cells: dict[str, Cell]) -> tuple[str, list[str]]:
+    """The registered verdict; every cell it builds is left in cells for the reported lines."""
     lines: list[str] = []
     try:
         identity_start = read_json(os.path.join(run, "identity-start.json"))
@@ -447,7 +507,6 @@ def score(run: str, trace_dir: str = DEFAULT_TRACES) -> tuple[str, list[str]]:
     expected = [cell_name(s, a) for s in SEEDS for a in registered_order(s)]
     extra = sorted(set(present) - set(expected))
 
-    cells: dict[str, Cell] = {}
     unscorable: dict[str, str] = {}
     for seed in SEEDS:
         for arm in ARMS:
@@ -514,9 +573,12 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (2, 4) or (len(argv) == 4 and argv[2] != "--traces"):
         print(__doc__)
         return 2
-    verdict, lines = score(argv[1], argv[3] if len(argv) == 4 else DEFAULT_TRACES)
+    verdict, lines, report = score_and_report(argv[1], argv[3] if len(argv) == 4 else DEFAULT_TRACES)
     print(f"verdict: {verdict}")
     for line in lines:
+        print(f"  {line}")
+    print("reported, not judged:")
+    for line in report:
         print(f"  {line}")
     return 0 if verdict == "observed on these traces" else 1
 

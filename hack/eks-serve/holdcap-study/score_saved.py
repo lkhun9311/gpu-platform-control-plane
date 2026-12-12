@@ -150,7 +150,8 @@ def block(seed: int, cells: dict[str, score.Cell]) -> tuple[str, list[str]]:
     return "refuted", lines
 
 
-def score_run(run: str, diagnostic: str = score.DEFAULT_TRACES) -> tuple[str, list[str]]:
+def score_run(run: str, diagnostic: str = score.DEFAULT_TRACES,
+              report: list[str] | None = None) -> tuple[str, list[str]]:
     try:
         identity_start = score.read_json(os.path.join(run, "identity-start.json"))
     except Unscorable as exc:
@@ -171,12 +172,13 @@ def score_run(run: str, diagnostic: str = score.DEFAULT_TRACES) -> tuple[str, li
         problems = derive_traces.derive(diagnostic, traces, derive_traces.read_sums(derive_traces.FROZEN_SUMS))
         if problems:
             return "inconclusive", [f"the registered traces cannot be derived: {p}" for p in problems]
-        return judge(run, traces, identity_start)
+        return judge(run, traces, identity_start, report)
     finally:
         shutil.rmtree(traces, ignore_errors=True)
 
 
-def judge(run: str, traces: str, identity_start: dict) -> tuple[str, list[str]]:
+def judge(run: str, traces: str, identity_start: dict, report: list[str] | None = None) -> tuple[str, list[str]]:
+    """The registered verdict and its lines; the reported lines go to report, which no rule here reads."""
     identity_named = (isinstance(identity_start, dict) and "argo" in identity_start
                       and bool(identity_start.get("node")) and bool(identity_start.get("pods")))
     present = sorted(os.listdir(os.path.join(run, "cells"))) if os.path.isdir(os.path.join(run, "cells")) else []
@@ -192,6 +194,9 @@ def judge(run: str, traces: str, identity_start: dict) -> tuple[str, list[str]]:
             except Unscorable as exc:
                 problems[seed].append(f"{arm} unscorable: {exc}")
     started = sorted((c.meta.get("startedUnixNanos", 0), c.name) for seed in SEEDS for c in cells[seed].values())
+    if report is not None:
+        report += score.write_lateness_lines([cells[seed][arm] for seed in SEEDS for arm in ORDER[seed]
+                                              if arm in cells[seed]])
     for seed in SEEDS:
         for arm, c in cells[seed].items():
             try:
@@ -241,9 +246,13 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (2, 4) or (len(argv) == 4 and argv[2] != "--traces"):
         print(__doc__)
         return 2
-    verdict, lines = score_run(argv[1], argv[3] if len(argv) == 4 else score.DEFAULT_TRACES)
+    report: list[str] = []
+    verdict, lines = score_run(argv[1], argv[3] if len(argv) == 4 else score.DEFAULT_TRACES, report)
     print(f"verdict: {verdict}")
     for line in lines:
+        print(f"  {line}")
+    print("reported, not judged:")
+    for line in report:
         print(f"  {line}")
     return 0 if verdict == "consolidation held" else 1
 
