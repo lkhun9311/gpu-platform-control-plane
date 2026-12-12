@@ -515,10 +515,11 @@ print(" ".join(n["metadata"]["name"] for n in gpu if key not in n["metadata"].ge
     # shellcheck disable=SC2086  # one name per word
     [ -z "$REAL_NODES" ] || k label node $REAL_NODES platform.lkhun9311.github.io/train=true --overwrite >>"$LOG" 2>&1 || die "label the GPU node"
   fi
-  if [ "$TB_REAL" = vllm ]; then
-    # The engine renderer sets only the GPU, so the tenant's LimitRange default of 4 GiB would be vLLM's whole host
-    # memory, /dev/shm included, which no run has shown is enough; the default is raised for this run and the deviation
-    # is recorded, so the claim names the bundle it ran with.
+  # The engine renderer sets only the GPU, so the tenant's LimitRange default of 4 GiB would be vLLM's whole host
+  # memory, /dev/shm included, which no run has shown is enough; the default is raised for this run and the deviation
+  # is recorded, so the claim names the bundle it ran with.
+  # The stub takes the same step, so the kind rehearsal runs the patch the paid run depends on.
+  if [ "$TB_REAL" != none ]; then
     k -n serve-a patch limitrange tenant-defaults --type=json \
       -p '[{"op":"replace","path":"/spec/limits/0/default/memory","value":"14Gi"}]' >>"$LOG" 2>&1 || die "raise serve-a's default memory limit"
     tb_record_value "$OUT/run.json" bundle_deviation '"serve-a LimitRange tenant-defaults default memory limit 4Gi -> 14Gi for the real engine"' ||
