@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -253,5 +254,82 @@ func TestAnUnwritableLossFailsThePageAndHoldsTheWatermark(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 	if w, ok := r.Watermark(); ok && w.After(held) {
 		t.Fatalf("watermark moved to %v past %v with the loss unrecorded", w, held)
+	}
+}
+
+// Two exports that overlap must write a counted loss once, and must not count it as recorded twice.
+// Counting it twice would leave the recorder believing a later loss is already in the file, and the watermark would
+// pass that loss with no row for it.
+// Mutation that turns this red: let RecordLosses read, write and add without holding one lock across the three.
+func TestOverlappingExportsRecordEachLossOnce(t *testing.T) {
+	s := openTemp(t)
+	r := NewRecorder(s, 8, nil, nil)
+	t.Cleanup(r.Close)
+	ctx := context.Background()
+	for round := 0; round < 20; round++ {
+		r.AddLost(1)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if err := r.RecordLosses(ctx, s); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	ls, err := losses(ctx, s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written int64
+	for _, l := range ls {
+		written += l.Records
+	}
+	r.acct.Lock()
+	lost, recorded := r.lost, r.lossRecorded
+	r.acct.Unlock()
+	if written != 20 || recorded != lost {
+		t.Fatalf("20 losses wrote %d records in %d rows, and %d of %d are counted recorded", written, len(ls), recorded, lost)
+	}
+}
+
+// A clock stepped back behind the watermark already handed out must still give a loss that ends after it starts.
+// The control API refuses an interval that ends before it starts, and the refused row would hold the source's mark
+// forever, so every later window of that gateway would stay incomplete.
+// Mutation that turns this red: end the loss at the raw clock reading.
+func TestALossAfterABackwardClockStepEndsAfterItStarts(t *testing.T) {
+	ctx := context.Background()
+	floor := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	behind := floor.Add(-time.Hour)
+
+	s := openTemp(t)
+	if err := s.beginRun(ctx, floor, behind); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.beginRun(ctx, floor, behind); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRecorder(s, 8, nil, nil)
+	t.Cleanup(r.Close)
+	r.acct.Lock()
+	r.reported = floor
+	r.acct.Unlock()
+	r.now = func() time.Time { return behind }
+	r.AddLost(1)
+	if err := r.RecordLosses(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := losses(ctx, s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) < 2 {
+		t.Fatalf("want the unclean-exit loss and the counted loss, got %+v", ls)
+	}
+	for _, l := range ls {
+		if !parseRFC(t, l.To).After(parseRFC(t, l.From)) {
+			t.Errorf("loss %d (%s) ends at %s, not after its start %s", l.ID, l.Reason, l.To, l.From)
+		}
 	}
 }

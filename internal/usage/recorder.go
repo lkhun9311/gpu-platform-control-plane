@@ -151,6 +151,8 @@ type Recorder struct {
 	floorUnknown bool
 	// lossRecorded is how much of lost is in the file as loss rows; while lost is ahead of it, Watermark stays put.
 	lossRecorded int64
+	// lossMu holds one RecordLosses from its read of lost to its raise of lossRecorded, across the file write.
+	lossMu sync.Mutex
 }
 
 // NewRecorder starts the writer over an in-memory queue; buffer is how many records may wait for it.

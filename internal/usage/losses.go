@@ -97,7 +97,7 @@ func (s *Store) beginRun(ctx context.Context, floor, now time.Time) error {
 	switch {
 	case err == nil:
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_losses (from_unix_nanos, to_unix_nanos, records, reason)
-			VALUES (?, ?, -1, ?)`, nanos(floor), now.UnixNano(), lossUncleanExit); err != nil {
+			VALUES (?, ?, -1, ?)`, nanos(floor), lossEnd(floor, now).UnixNano(), lossUncleanExit); err != nil {
 			return fmt.Errorf("record usage ledger %s unclean exit: %w", s.path, err)
 		}
 	case !errors.Is(err, sql.ErrNoRows):
@@ -113,9 +113,23 @@ func (s *Store) beginRun(ctx context.Context, floor, now time.Time) error {
 	return nil
 }
 
-func (s *Store) recordLoss(ctx context.Context, from, to time.Time, records int64, reason string) error {
+// lossEnd is where a loss that starts at from and is recorded at now ends: now, or just after from when the clock
+// stands at or behind it.
+// The control API refuses a span that ends before it starts, and that refusal would hold the source's mark for good.
+// A stamp is never placed below a watermark already sent, so a record of this process lost after a backward step
+// ended at from, inside the span.
+// A dead process's clock may have run ahead of this one's, and records it lost beyond now are then outside the span;
+// the span cannot say more than this process's clock knows.
+func lossEnd(from, now time.Time) time.Time {
+	if !now.After(from) {
+		return from.Add(time.Nanosecond)
+	}
+	return now
+}
+
+func (s *Store) recordLoss(ctx context.Context, from, now time.Time, records int64, reason string) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO ledger_losses (from_unix_nanos, to_unix_nanos, records, reason)
-		VALUES (?, ?, ?, ?)`, nanos(from), to.UnixNano(), records, reason); err != nil {
+		VALUES (?, ?, ?, ?)`, nanos(from), lossEnd(from, now).UnixNano(), records, reason); err != nil {
 		return fmt.Errorf("record usage ledger %s loss: %w", s.path, err)
 	}
 	return nil
@@ -165,7 +179,10 @@ func losses(ctx context.Context, q interface {
 // RecordLosses writes a loss row for every record counted lost since the last call, and only then lets Watermark move.
 // The row starts at the last watermark handed out, which Watermark has held since the first of those records was
 // counted, so every one of them ended at or after it.
+// Overlapping exports take turns here, so each loss is written and counted recorded once.
 func (r *Recorder) RecordLosses(ctx context.Context, s *Store) error {
+	r.lossMu.Lock()
+	defer r.lossMu.Unlock()
 	r.acct.Lock()
 	n, from := r.lost-r.lossRecorded, r.reported
 	r.acct.Unlock()
