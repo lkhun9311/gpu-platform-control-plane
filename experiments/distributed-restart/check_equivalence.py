@@ -324,6 +324,36 @@ def main() -> int:
             FAILURES.append(f"realtrain {name}")
 
     try:
+        bounded = realtrain_figures("terminate-wait", (150, 147), 150, 145, (140,), 0.25,
+                                    complete_ranks=(0,), cut="uid-cut's last stream exited 1")
+    except Exception as exc:  # noqa: BLE001 - the regression reports the scorer's refusal
+        bounded = f"{type(exc).__name__}: {exc}"
+    ok = isinstance(bounded, dict) and bounded.get("lost_steps_range") == [0, 0]
+    print(f"{'ok  ' if ok else 'FAIL'} realtrain a cut checkpoint record cannot lower the agreed resume bound: {bounded}")
+    if not ok:
+        FAILURES.append("realtrain resumed lockstep lower bound")
+
+    figures = [
+        {"checkpoint_mb": 1.0, "save_s": 0.1, "load_s": 0.2, "lost_work_s": 1.0, "lost_wall_s": 2.0},
+        {"checkpoint_mb": 3.0, "save_s": 0.3, "load_s": 0.4, "lost_work_s": None, "lost_wall_s": None},
+    ]
+    try:
+        parts = score_eks.realtrain_figure_summary(figures, bounded=True)
+    except Exception as exc:  # noqa: BLE001 - the regression reports the scorer's refusal
+        parts = [f"{type(exc).__name__}: {exc}"]
+    want_parts = [
+        "checkpoint MB median 2.000 MB, range 1.000 to 3.000 MB over 2 of 2 accepted",
+        "save median 0.200 s, range 0.100 to 0.300 s over 2 of 2 accepted",
+        "load median 0.300 s, range 0.200 to 0.400 s over 2 of 2 accepted",
+        "lost-work median 1.0 s, range 1.0 to 1.0 s over 1 of 2 accepted",
+        "lost-wall median 2.0 s, range 2.0 to 2.0 s over 1 of 2 accepted",
+    ]
+    ok = parts == want_parts
+    print(f"{'ok  ' if ok else 'FAIL'} realtrain summary gives every median its own sample count: {parts}")
+    if not ok:
+        FAILURES.append("realtrain figure sample counts")
+
+    try:
         published = realtrain_figures("terminate-wait", (149, 149), 150, 145, (140, 150), 0.25)
         published_result = published.get("lost_steps")
     except Exception as exc:  # noqa: BLE001 - the regression reports the scorer's refusal
@@ -357,6 +387,28 @@ def main() -> int:
     print(f"{'ok  ' if ok else 'FAIL'} terminate-wait refuses an instance already being reclaimed: {reclaim}")
     if not ok:
         FAILURES.append("terminate reclaim")
+
+    with tempfile.TemporaryDirectory() as raw:
+        case = score_eks.Case.__new__(score_eks.Case)
+        case.kind, case.dir = "terminate-wait", pathlib.Path(raw)
+        case.spec = {"target": {"node": "gpu-target"}}
+        response = {"TerminatingInstances": [{"PreviousState": {"Name": "running"}}]}
+        target = {"metadata": {"name": "gpu-target", "uid": "uid-target", "labels": {
+            "platform.lkhun9311.github.io/gpu": "true"}}}
+        other = {"metadata": {"name": "gpu-other", "uid": "uid-other", "labels": {
+            "platform.lkhun9311.github.io/gpu": "true"}}}
+        (case.dir / "terminate-instances.json").write_text(json.dumps(response))
+        (case.dir / "nodes-before.json").write_text(json.dumps({"items": [target, other]}))
+        (case.dir / "nodes-after.json").write_text(json.dumps({"items": []}))
+        try:
+            case.check_spot_reclaim()
+            reclaim = "accepted"
+        except score_eks.Verdict as exc:
+            reclaim = f"{exc.kind}: {exc.reason}"
+    ok = reclaim.startswith("VOID:") and "gpu-other" in reclaim and "gpu-target" not in reclaim
+    print(f"{'ok  ' if ok else 'FAIL'} a terminate case refuses a vanished non-target GPU node: {reclaim}")
+    if not ok:
+        FAILURES.append("terminate non-target reclaim")
 
     with tempfile.TemporaryDirectory() as raw:
         case = score_eks.Case.__new__(score_eks.Case)

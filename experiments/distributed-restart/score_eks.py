@@ -825,12 +825,13 @@ class Case:
         """Refuse a Spot reclaim because it is not the registered injected fault."""
         if STAGE != "realtrain":
             return
+        terminated_target = None
         if self.kind.startswith("terminate"):
             state = self.termination_previous_state()
             if state != "running":
                 void(f"the terminated instance's previous state was {state!r}, not 'running', so a Spot reclaim may "
                      "have preceded the registered termination")
-            return
+            terminated_target = (self.spec.get("target") or {}).get("node")
         before_path, after_path = self.dir / "nodes-before.json", self.dir / "nodes-after.json"
         if not before_path.exists() or not after_path.exists():
             return
@@ -843,7 +844,7 @@ class Case:
             gpu = (labels.get("platform.lkhun9311.github.io/gpu") == "true"
                    or labels.get("platform.lkhun9311.github.io/train") == "true"
                    or labels.get("eks.amazonaws.com/nodegroup") == "gpu")
-            if gpu and metadata.get("uid") not in after_uids:
+            if gpu and metadata.get("name") != terminated_target and metadata.get("uid") not in after_uids:
                 missing.append(metadata.get("name"))
         if missing:
             void(f"GPU nodes present before the fault are absent after it: {sorted(missing)}, so an unregistered Spot "
@@ -1257,6 +1258,8 @@ class Case:
                 void("a lockstep lost-work bound has no complete rank or cut-stream description")
             complete_step = min(rank_steps[rank] for rank in complete)
             lower_step = max(complete_step - 1, min(rank_steps))
+            if resumed_step <= complete_step:
+                lower_step = max(lower_step, resumed_step)
             if lower_step > complete_step:
                 void(f"the cut ranks' last records place the completed step above complete rank step {complete_step}")
             completed_range = [clamp_to_published(lower_step), clamp_to_published(complete_step)]
@@ -1337,6 +1340,25 @@ def carry_reference(name: str, case: "Case", accepted: bool, reference):
     return reference
 
 
+def realtrain_figure_summary(figures: list[dict], bounded: bool) -> list[str]:
+    """Format each real-training aggregate with the number of cases that supplied its values."""
+    labels = (("checkpoint_mb", "checkpoint MB", ".3f"), ("save_s", "save", ".3f"),
+              ("load_s", "load", ".3f"), ("lost_work_s", "lost-work", ".1f"),
+              ("lost_wall_s", "lost-wall", ".1f"))
+    parts = []
+    for key, title, fmt in labels:
+        values = [figure[key] for figure in figures if figure.get(key) is not None]
+        if not values:
+            suffix = "; lockstep bounds shown per case" if bounded and key in ("lost_work_s", "lost_wall_s") else ""
+            parts.append(f"{title} withheld{suffix}")
+            continue
+        unit = " MB" if key == "checkpoint_mb" else " s"
+        parts.append(f"{title} median {format(statistics.median(values), fmt)}{unit}, range "
+                     f"{format(min(values), fmt)} to {format(max(values), fmt)}{unit} over "
+                     f"{len(values)} of {len(figures)} accepted")
+    return parts
+
+
 def main(argv: list[str]) -> int:
     # --partial scores a run still in progress: a registered case with no directory yet is left out instead of VOID.
     partial = len(argv) == 3 and argv[1] == "--partial"
@@ -1411,20 +1433,8 @@ def main(argv: list[str]) -> int:
                       f"over {len(rec)} accepted; the {censored} FAILED censored at their budget, "
                       f"the {late} past their budget after a recovery, the {wrong} not recovered and the {counts['VOID']} VOID are not in these figures")
                 if STAGE == "realtrain":
-                    labels = (("checkpoint_mb", "checkpoint MB", ".3f"), ("save_s", "save", ".3f"),
-                              ("load_s", "load", ".3f"), ("lost_work_s", "lost-work", ".1f"),
-                              ("lost_wall_s", "lost-wall", ".1f"))
-                    parts = []
-                    for key, title, fmt in labels:
-                        values = [scored[n].figures[key] for n in mine if scored[n].figures.get(key) is not None]
-                        if not values:
-                            suffix = "; lockstep bounds shown per case" if bounded and key in ("lost_work_s", "lost_wall_s") else ""
-                            parts.append(f"{title} withheld{suffix}")
-                            continue
-                        unit = " MB" if key == "checkpoint_mb" else " s"
-                        parts.append(f"{title} median {format(statistics.median(values), fmt)}{unit}, range "
-                                     f"{format(min(values), fmt)} to {format(max(values), fmt)}{unit}")
-                    print(f"      {'; '.join(parts)} over {len(rec)} accepted")
+                    parts = realtrain_figure_summary([scored[n].figures for n in mine], bool(bounded))
+                    print(f"      {'; '.join(parts)}")
                     for name in mine:
                         figures = scored[name].figures
                         if figures.get("lost_steps_range") is not None:

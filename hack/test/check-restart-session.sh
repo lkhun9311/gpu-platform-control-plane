@@ -558,7 +558,7 @@ fi
 mkdir -p "$work/rules/fence"
 cat >"$work/rules/fence/aws.sh" <<'EOF'
 case "$*" in
-  "ec2 terminate-instances"*) echo '{"TerminatingInstances":[{"InstanceId":"i-0abc0123456789def","PreviousState":{"Name":"running"},"CurrentState":{"Name":"shutting-down"}}]}' ;;
+  "ec2 terminate-instances"*) echo "credential cache refreshed" >&2; echo '{"TerminatingInstances":[{"InstanceId":"i-0abc0123456789def","PreviousState":{"Name":"running"},"CurrentState":{"Name":"shutting-down"}}]}' ;;
   "ec2 describe-instances"*)
     n=$(grep -c 'describe-instances' "$STUB_CALLS")
     case "$n" in 1) echo shutting-down ;; 2) echo "throttled" >&2; exit 255 ;; *) echo terminated ;; esac ;;
@@ -568,10 +568,11 @@ out="$(lib fence 'restart_terminate_and_fence i-0abc0123456789def ip-10-0-64-12 
 marks="$(python3 -c 'import json, sys; print(" ".join(json.loads(l)["mark"] for l in open(sys.argv[1])))' "$work/out/fence/marks.jsonl")"
 annotations="$(grep -c 'annotate mltrainingjob rst-t1 platform.lkhun9311.github.io/fenced-nodes=ip-10-0-64-12' "$work/fence.calls")"
 previous="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["TerminatingInstances"][0]["PreviousState"]["Name"])' "$work/out/fence/terminate-instances.json")"
-if [[ "$marks" == "fault-start fault-end terminated-read fence-request fenced" && "$annotations" == 1 && "$out" == *"fenced"* && "$previous" == running ]]; then
-  ok "the node is fenced once after EC2 said terminated, and the running previous state is recorded: $marks"
+warning="$(cat "$work/out/fence/terminate-instances.stderr" 2>/dev/null)"
+if [[ "$marks" == "fault-start fault-end terminated-read fence-request fenced" && "$annotations" == 1 && "$out" == *"fenced"* && "$previous" == running && "$warning" == "credential cache refreshed" ]]; then
+  ok "the node is fenced once after EC2 said terminated, and stdout and stderr from termination are recorded separately: $marks"
 else
-  bad "the fencing order was '$marks' with $annotations annotation(s) and previous state '$previous': $out"
+  bad "the fencing order was '$marks' with $annotations annotation(s), previous state '$previous', and warning '$warning': $out"
 fi
 # The case loop does not sample while the fencing is waited for, so one sample follows the fencing at once.
 annotate_line="$(grep -n 'annotate mltrainingjob rst-t1' "$work/fence.calls" | cut -d: -f1)"

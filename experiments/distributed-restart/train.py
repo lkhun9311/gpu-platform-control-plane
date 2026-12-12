@@ -858,6 +858,9 @@ def train() -> int:
     epoch, position = 0, 0
     start_step = 0
     loaded = None
+    # The load timer covers checkpoint selection and agreement that waits for the slower rank.
+    # It also covers shard verification, rejected offers and restoration.
+    # The scorer uses the maximum over ranks, and this duration is not comparable with earlier stages' figures.
     load_started = time.monotonic() if LOAD_MODE != "none" else None
     chosen = choose(rank, world) if LOAD_MODE != "none" else None
     if chosen is not None:

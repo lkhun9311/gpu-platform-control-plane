@@ -84,7 +84,9 @@ For `hang` the 60 s timeout is a configured part of the recovery; for `terminate
 
 - checkpoint MB per case, the median attempt-1 shard size in decimal megabytes;
 - save s per case, the median attempt-1 checkpoint duration;
-- load s per case, the maximum attempt-2 restore duration over ranks;
+- load s per case is the maximum attempt-2 restart-state duration over ranks.
+  Each rank's timer covers checkpoint selection, rank agreement that waits for the slower peer, shard verification, rejected offers and restoration.
+  This duration measures the time a restart spends getting back its state and is not comparable with earlier stages' figures.
 - lost steps per case, the last step every rank completed minus the resumed checkpoint;
 - measured real step time per case, a complete attempt-1 rank's median consecutive-step interval minus that case's recorded per-step sleep;
 - lost-work s per case, `lost steps × measured real step time`, reported with both factors so it estimates discarded training work rather than apparatus delay;

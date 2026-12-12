@@ -1268,12 +1268,14 @@ restart_terminate_and_fence() {
     return 1
   }
   restart_mark "$dir" "fault-start"
-  out="$(timeout 60 aws ec2 terminate-instances --region "$RESTART_REGION" --instance-ids "$instance" --output json 2>&1)" || {
+  if ! timeout 60 aws ec2 terminate-instances --region "$RESTART_REGION" --instance-ids "$instance" --output json \
+    >"$dir/terminate-instances.json" 2>"$dir/terminate-instances.stderr"; then
+    out="$(<"$dir/terminate-instances.stderr")"
+    [[ -n "$out" ]] || out="$(<"$dir/terminate-instances.json")"
     restart_mark "$dir" "fault-refused"
     echo "terminate-instances on $instance failed: ${out:0:200}"
     return 1
-  }
-  printf '%s\n' "$out" >"$dir/terminate-instances.json"
+  fi
   restart_mark "$dir" "fault-end"
   while :; do
     state="$(timeout 30 aws ec2 describe-instances --region "$RESTART_REGION" --instance-ids "$instance" \
