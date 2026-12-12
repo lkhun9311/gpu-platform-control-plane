@@ -73,6 +73,8 @@ d = yaml.safe_load(open("hack/eks-serve/observe-study/engine.yaml"))
 d["spec"]["model"]["storageUri"] = f"stub://profile?tokens=128&ttft-ms=20&itl-ms=8&max-running={sys.argv[2]}&finish-reasons=on&metrics=on&usage=request"
 d["spec"]["image"] = f"benchharness:{sys.argv[1]}"
 d["spec"]["gpuCount"] = 0
+# The operator passes no port flag, and the stub listens on its own default.
+d["spec"]["port"] = 8090
 d["spec"].pop("gpuClass", None)
 d["spec"].pop("engine", None)
 print(yaml.safe_dump(d))
@@ -86,7 +88,7 @@ CONTEXT=$CTX EXDIR=$EXDIR REHEARSAL=1 REHEARSAL_SCALE=$SCALE ENGINE_FILE="$REC/e
 log "run"
 rc=0
 RUNNER="$EXDIR/observe-study/tooling/hack/eks-serve/observe-study/run.sh"
-CONTEXT=$CTX EXDIR=$EXDIR REHEARSAL=1 REHEARSAL_SCALE=$SCALE STUDY_DEADLINE=$(($(date +%s) + 3600)) TEARDOWN_RESERVE=60 \
+CONTEXT=$CTX EXDIR=$EXDIR REHEARSAL=1 REHEARSAL_SCALE=$SCALE ENGINE_WAIT_S=300 STUDY_DEADLINE=$(($(date +%s) + 3600)) TEARDOWN_RESERVE=60 \
   bash "$RUNNER" run >>"$LOG" 2>&1 || rc=$?
 log "run exit $rc; $(cat "$EXDIR/observe-study/STOPPED" 2>/dev/null)"
 

@@ -59,8 +59,10 @@ in_client() { k -n "$CLIENT_NS" exec client -- "$@"; }
 # A long exec, such as a 15 min hold, outlives the 30 s request timeout every other call keeps.
 in_client_long() { kubectl --context "$CONTEXT" -n "$CLIENT_NS" exec client -- "$@"; }
 
-[[ "$REHEARSAL" == 1 || -z "${REHEARSAL_SCALE:-}${ENGINE_FILE:-}" ]] ||
-  stop "REHEARSAL_SCALE and ENGINE_FILE replace the registered times and engine; only a rehearsal may set them"
+[[ "$REHEARSAL" == 1 || -z "${REHEARSAL_SCALE:-}${ENGINE_FILE:-}${ENGINE_WAIT_S:-}" ]] ||
+  stop "REHEARSAL_SCALE, ENGINE_FILE and ENGINE_WAIT_S replace the registered values; only a rehearsal may set them"
+# A real engine downloads its weights and compiles its graphs; a rehearsal's stand-in that is not up in minutes is broken.
+ENGINE_WAIT_S="${ENGINE_WAIT_S:-1800}"
 
 pin_tooling() {
   local head=$1 dirty=$2
@@ -244,7 +246,7 @@ print(sum(float(m.group(1)) for m in re.finditer(r"^vllm:num_requests_(?:running
 }
 
 engine_ready() {
-  local end=$(($(date +%s) + 1800)) pods
+  local end=$(($(date +%s) + ENGINE_WAIT_S)) pods
   while (($(date +%s) < end)); do
     pods="$(k -n "$SERVE_NS" get pod -l "app.kubernetes.io/instance=$NAME" -o name 2>>"$OUT/run.log" | wc -l)"
     ((pods >= 1)) && break
@@ -343,7 +345,7 @@ run() {
   log "run on $CONTEXT until $(date -u -d "@$STUDY_DEADLINE" +%H:%M:%SZ) less ${TEARDOWN_RESERVE}s"
   engine_ready || {
     k -n "$SERVE_NS" describe pod -l "app.kubernetes.io/instance=$NAME" >"$OUT/engine-describe.txt" 2>&1 || true
-    stop "the engine was not Ready within 1800 s (engine-describe.txt)"
+    stop "the engine was not Ready within $ENGINE_WAIT_S s (engine-describe.txt)"
   }
   k -n "$SERVE_NS" get deploy "$NAME" -o json >"$OUT/engine-deployment.json" 2>>"$OUT/run.log" || true
   cell_timeline
