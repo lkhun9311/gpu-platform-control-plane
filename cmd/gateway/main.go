@@ -678,7 +678,12 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 		log.Error(err, "metrics server did not shut down cleanly")
 	}
 	if linger > 0 {
-		lingerFor(open.Load, linger)
+		// The linger ends no later than the shared deadline, so time a slow metrics shutdown spent is taken from it.
+		end := time.Now().Add(linger)
+		if dl, ok := shutdownCtx.Deadline(); ok && dl.Before(end) {
+			end = dl
+		}
+		lingerUntil(open.Load, end)
 		log.Info("linger over; draining", "openConnections", open.Load())
 	}
 	if err := api.Shutdown(shutdownCtx); err != nil {
@@ -695,11 +700,10 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 	return nil
 }
 
-// lingerFor waits until open reports no connection or d has passed, whichever is first.
+// lingerUntil waits until open reports no connection or deadline has passed, whichever is first.
 // It polls rather than waiting on the connection hook, because a hook that blocked would stall net/http's own
 // accounting of the connection it reports.
-func lingerFor(open func() int64, d time.Duration) {
-	deadline := time.Now().Add(d)
+func lingerUntil(open func() int64, deadline time.Time) {
 	for open() > 0 && time.Now().Before(deadline) {
 		time.Sleep(min(50*time.Millisecond, time.Until(deadline)))
 	}

@@ -219,3 +219,56 @@ func TestHAOverlayGraceCoversTheStop(t *testing.T) {
 			preStop, linger, shutdownGrace, exitBudget, need, pod)
 	}
 }
+
+// TestLingerKeepsToTheStopDeadline pins that a slow metrics shutdown leaves the linger less time, not more.
+// Metrics shut down first, under the one deadline that covers linger and grace, and a scrape still being answered holds
+// that shutdown until the deadline.
+// A linger timed from its own start would then add its whole length after the deadline, and the stop would outlast
+// linger plus grace, which the overlay's termination grace is sized to cover.
+func TestLingerKeepsToTheStopDeadline(t *testing.T) {
+	const grace, linger = 600 * time.Millisecond, 900 * time.Millisecond
+	apiLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scraping := make(chan struct{})
+	hold := make(chan struct{})
+	defer close(hold)
+	metrics := &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(scraping)
+		<-hold
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, &http.Server{Handler: http.HandlerFunc(answer)}, apiLn, metrics, metricsLn, grace, linger, func() {})
+	}()
+	// An idle API connection keeps the linger from ending early, so only the deadline can end it.
+	k := dialKeepAlive(t, "http://"+apiLn.Addr().String())
+	if _, _, err := k.post(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		resp, err := http.Get("http://" + metricsLn.Addr().String() + "/metrics")
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	<-scraping
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not return")
+	}
+	// The deadline is linger plus grace from the signal; a quarter of the linger is the scheduling slack allowed.
+	if took, bound := time.Since(start), linger+grace+linger/4; took > bound {
+		t.Fatalf("serve returned %v after the signal, past linger plus grace (%v) by more than the slack", took, linger+grace)
+	}
+}
