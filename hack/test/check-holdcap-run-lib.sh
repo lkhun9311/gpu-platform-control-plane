@@ -478,6 +478,17 @@ else
   bad "run.sh does not release the collector on exit"
 fi
 
+# A stale named Pod must be gone before its manifest is applied, or apply reuses its old emptyDir and evidence.
+delete_line=$(grep -n 'delete pod collector --ignore-not-found --wait=false' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+wait_line=$(grep -n 'wait --for=delete pod/collector' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+apply_line=$(grep -n 'cat <<EOF | k apply -f -.*stop "collector Pod"' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+if [[ -n "$delete_line" && -n "$wait_line" && -n "$apply_line" ]] &&
+  ((delete_line < wait_line && wait_line < apply_line)); then
+  ok "run.sh deletes and waits for a stale collector before applying the collector Pod"
+else
+  bad "run.sh does not remove a stale collector before applying its replacement"
+fi
+
 # The sampler's grants live in the serving and gateway namespaces, which the study does not delete, so release removes them.
 if grep -q -- "-n serve-a delete rolebinding,role holdcap-sampler" "$work/kubectl-calls" &&
   grep -q -- "-n gpu-platform-control-plane-system delete rolebinding,role holdcap-sampler" "$work/kubectl-calls"; then
@@ -492,9 +503,10 @@ if grep -q -- "-n holdcap-study delete serviceaccount holdcap-sampler" "$work/ku
 else
   bad "release_collector leaves the sampler's account"
 fi
-if grep -q "WARNING: the study could not delete: Role and RoleBinding holdcap-sampler in serve-a;" "$OUT/RELEASE-INCOMPLETE" 2>/dev/null &&
+if grep -q "collector Pod in holdcap-study;" "$OUT/RELEASE-INCOMPLETE" 2>/dev/null &&
+  grep -q "Role and RoleBinding holdcap-sampler in serve-a;" "$OUT/RELEASE-INCOMPLETE" &&
   grep -q "ServiceAccount holdcap-sampler in holdcap-study;" "$OUT/RELEASE-INCOMPLETE"; then
-  ok "a release that cannot delete the grants writes RELEASE-INCOMPLETE naming each"
+  ok "a release that cannot delete the Pod or grants writes RELEASE-INCOMPLETE naming each"
 else
   bad "failed deletions were not reported: $(cat "$OUT/RELEASE-INCOMPLETE" 2>/dev/null)"
 fi

@@ -63,11 +63,25 @@ for flag in '--stop-file replay-\$CN.rc' '--until \$\(\(CELL_END - 300\)\)' '--d
 done
 
 # A reset can come after the collector ran the start, so the start must be safe to repeat, and it is repeated.
-if grep -qE '\{ mkdir started-\$CN 2>/dev/null \|\| exit 0; \}' <<<"$(grep -A1 'for attempt in 1 2 3; do' "$SRC")" ||
-	grep -qE 'mkdir started-\$CN 2>/dev/null \|\| exit 0' "$SRC" && grep -qE 'log "cell \$name: starting the replay, attempt \$attempt failed"' "$SRC"; then
+if grep -qE 'mkdir started-\$CN-\$RUN_NONCE 2>/dev/null \|\| exit 0' "$SRC" &&
+	grep -qE 'log "cell \$name: starting the replay, attempt \$attempt failed"' "$SRC"; then
 	ok "the replay start is idempotent and retried"
 else
 	bad "the replay start is a single exec, or repeating it would launch twice"
+fi
+if grep -qE '^RUN_NONCE=.*(/dev/urandom|uuidgen)' "$SRC" &&
+	grep -q 'run nonce \$RUN_NONCE' "$SRC" && grep -q 'started-\$CN-\$RUN_NONCE' "$SRC"; then
+	ok "the replay start marker includes a random nonce recorded for this run"
+else
+	bad "the replay start marker is not isolated by a recorded run nonce"
+fi
+
+# The injected-failure audit must reject a one-row sample file without asking max() for an empty gaps list.
+if awk '/if len\(rows\) < 2:/{guard=NR} /max\(gaps\)/{if (!first) first=NR} END{exit !(guard && first && guard < first)}' \
+	hack/eks-serve/holdcap-study/rehearse-kind.sh; then
+	ok "the rehearsal checks the sample count before computing the longest interval"
+else
+	bad "the rehearsal computes max(gaps) before rejecting a one-row sample file"
 fi
 if grep -qE 'in_collector sha256sum "/study/raw-' "$SRC"; then
 	bad "a single-shot checksum exec after the verified copy can still end the cell"

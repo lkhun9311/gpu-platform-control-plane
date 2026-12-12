@@ -250,8 +250,12 @@ for f in sorted(glob.glob(f"{sys.argv[1]}/**/cells/*/samples.jsonl", recursive=T
     rows = [json.loads(l) for l in open(f)]
     gaps = [(b["t"] - a["t"]) / 1e9 for a, b in zip(rows, rows[1:])]
     dashes = sum(1 for r in rows for k, v in r.items() if v == "-")
+    if len(rows) < 2:
+        print(f"{f.split('/')[-2]}: {len(rows)} samples, too few to measure intervals, unreadable fields {dashes}")
+        bad.append(f)
+        continue
     print(f"{f.split('/')[-2]}: {len(rows)} samples, longest interval {max(gaps):.2f} s, unreadable fields {dashes}")
-    if len(rows) < 2 or max(gaps) > 6.0 or dashes:
+    if max(gaps) > 6.0 or dashes:
         bad.append(f)
 sys.exit(1 if bad else 0)
 PY
