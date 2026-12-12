@@ -168,6 +168,15 @@ class ScoreCellsTest(unittest.TestCase):
     def test_a_cut_charged_to_the_wrong_side_fails(self):
         self.assertVerdict(cut(name="client-cancel"), "FAIL", "not the client")
 
+    def test_a_cut_recorded_as_failed_fails(self):
+        # A failed row without an engine count needs none, so the invoice could finalize with the stream billed as nothing.
+        c = cut(final=True, accuracy="unknown", cause="")
+        for r in c.ctl:
+            r["outcome"] = "failed"
+        for l in c.lines:
+            l["outcome"] = "failed"
+        self.assertVerdict(c, "FAIL", "not cut_short")
+
     def test_streams_that_finished_were_not_cut(self):
         self.assertVerdict(cut(done=True, accuracy="engine_final", final=True), "NOT_EXERCISED")
 

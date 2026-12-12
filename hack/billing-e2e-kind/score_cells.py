@@ -27,8 +27,8 @@ Registered expectations per cell:
   batch-kill     exercised only when the runner died in rateUsage after at least one committed chunk; then the
                  relaunch resumes from the committed position (the two executions' rateUsage reads sum to the rows)
                  and ends score.py PASS.
-  engine-cut,    exercised only for streams that had content and no [DONE]; each has one row and one line that is not
-  client-cancel  completed, cut by the upstream (engine-cut) or by the client (client-cancel); a cut whose row carries
+  engine-cut,    exercised only for streams that had content and no [DONE]; each has one row and one line, cut_short,
+  client-cancel  cut by the upstream (engine-cut) or by the client (client-cancel); a cut whose row carries
                  no engine count keeps the invoice not final with an INCOMPLETE reconciliation, and a cut that carries
                  a running engine count (engine_partial) is priced as the lower bound it is and may finalize.
   gw-replaced    exercised only when the witnesses were in the gateway's file, not in the control API, and the file was
@@ -292,9 +292,11 @@ def score_cell(d):
                 problems.append("%s: %d rows" % (a["rid"], len(rs)))
                 continue
             r = rs[0]
-            if r["outcome"] == "completed":
-                problems.append("%s: recorded completed" % a["rid"])
-            elif r["outcome"] == "cut_short" and not (r.get("cut_short") or "").startswith(want):
+            # A stream that had content and then stopped is cut_short and nothing else; failed or unknown would let a
+            # row with no engine count bill as nothing and still finalize.
+            if r["outcome"] != "cut_short":
+                problems.append("%s: recorded %s, not cut_short" % (a["rid"], r["outcome"]))
+            elif not (r.get("cut_short") or "").startswith(want):
                 problems.append("%s: cut by %r, not the %s" % (a["rid"], r.get("cut_short"), want))
             if needs_engine_count(r["outcome"], r.get("accuracy")):
                 uncounted_cut += 1
