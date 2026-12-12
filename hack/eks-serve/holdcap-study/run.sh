@@ -22,6 +22,9 @@
 #                    (docs/superpowers/specs/2026-12-12-holdcap-capacity-registration.md): per block those three cells,
 #                    the shared card in Off, and the shared cells and the contender alone again at 1.5 times the load,
 #                    scored by score_capacity.py
+#                    holdcap-reproduce-2026-12-13 runs the reproduction study
+#                    (docs/superpowers/specs/2026-12-13-holdcap-reproduce-registration.md): per block the shared card
+#                    under HoldCap and under Off at 1x only, scored by score_reproduce.py
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -365,6 +368,8 @@ log "gateway $GW_POD at $GW_IP; replay target $GW_URL"
 
 read -r E_POD _ _ _ _ E_NODE <<<"$(engine_pods_json | live_one)" || stop "not exactly one live engine Pod at the start"
 identity "$E_NODE" >"$OUT/identity-start.json" || stop "identity"
+# The node every cell's engine must run on, because the identity just frozen names it.
+STUDY_NODE="$E_NODE"
 # The gateway's revision is the one its Argo Application synced, by the name config/argocd/gateway.yaml gives it.
 # A cluster with Argo but no such Application is refused; only a cluster with no Argo at all (the kind rehearsal)
 # falls back to the tooling's commit, so a wrong name cannot hide behind the fallback.
@@ -385,6 +390,7 @@ set_arm() {
   # Cleared first, so a failure before the wait is not reported as a wait that ran out.
   ENGINE_WAIT=""
   ENGINE_READY_AT=""
+  ENGINE_MOVED=""
   if [[ -n "$STUDY_REHEARSAL" ]]; then
     "$HERE/rehearse-kind.sh" set-arm "$arm" >>"$OUT/run.log" 2>&1 || return 1
   else
@@ -411,6 +417,15 @@ set_arm() {
   local deadline=$((SECONDS + budget)) line st
   while ((SECONDS < deadline)); do
     sleep 10
+    # The node is read before the mode and EngineInForce gates, because a replacement Pod still pulling its image on a
+    # new card holds those gates closed for minutes, and that wait is what the check exists to cut short.
+    if line="$(engine_pods_json | live_one)"; then
+      read -r _ _ _ _ _ node <<<"$line"
+      if engine_node_moved "${STUDY_NODE:-}" "$node"; then
+        ENGINE_MOVED="$node"
+        return 1
+      fi
+    fi
     st="$(k -n "$SERVE_NS" get inferencedeployment "$SERVE_INFD" -o jsonpath='{.status.admission.mode} {.status.admission.observedGeneration} {.metadata.generation}' 2>/dev/null)" || continue
     read -r m og g <<<"$st"
     [[ "$m" == "$arm" && "$og" == "$g" ]] || continue
@@ -420,7 +435,11 @@ set_arm() {
       -o jsonpath='{.status.conditions[?(@.type=="EngineInForce")].status} {.status.conditions[?(@.type=="EngineInForce")].observedGeneration}' 2>>"$OUT/run.log")" || continue
     [[ "$ec" == "True $g" ]] || continue
     line="$(engine_pods_json | live_one)" || continue
-    read -r _ uid _ _ ready _ <<<"$line"
+    read -r _ uid _ _ ready node <<<"$line"
+    if engine_node_moved "${STUDY_NODE:-}" "$node"; then
+      ENGINE_MOVED="$node"
+      return 1
+    fi
     if [[ "$ready" == ready && "$uid" != "$before_uid" ]]; then
       # When the poll first saw it, so each cell's run.log line shows how long the engine took to load.
       ENGINE_READY_AT=$(date +%s)
@@ -462,6 +481,9 @@ for seed in "${SEEDS[@]}"; do
     cell_failed() { fail_cell "$name" "$D" "$REPLAY_STARTED" "$CELL_END" "$1" "$CN"; }
 
     if ! set_arm "$mode" "$PREV_ENGINE_UID"; then
+      if [[ -n "$ENGINE_MOVED" ]]; then
+        cell_failed "the GPU node changed: the study's engine ran on $STUDY_NODE and the new engine Pod is on $ENGINE_MOVED, a card the frozen identity does not name"
+      fi
       if [[ -n "$ENGINE_WAIT" ]]; then
         cell_failed "no fresh engine in mode $mode within its wait budget of ${ENGINE_WAIT}s (what this cell's budget left, capped at WAIT_ENGINE=${WAIT_ENGINE}s)"
       fi

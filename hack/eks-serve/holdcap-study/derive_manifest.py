@@ -29,7 +29,8 @@ STUDIES = ("holdcap-product-transfer-2026-10-15", "holdcap-product-transfer-r2-2
            "holdcap-product-transfer-bound-off-2026-10-21", "holdcap-product-repeat-2026-12-06",
            "holdcap-product-split-2026-12-07-r1", "holdcap-product-split-2026-12-07-r2",
            "holdcap-product-split-2026-12-07-r3", "holdcap-product-split-2026-12-07-r4",
-           "gpu-hours-saved-2026-12-12", "pooled-vs-dedicated-2026-12-12", "holdcap-capacity-2026-12-12")
+           "gpu-hours-saved-2026-12-12", "pooled-vs-dedicated-2026-12-12", "holdcap-capacity-2026-12-12",
+           "holdcap-reproduce-2026-12-13")
 # The pooled-against-dedicated study runs every engine Off and names its arms by topology, so its rows carry the
 # topology as their arm (internal/bench/study.go, StudyPooledDedicated); every other study names the engine's mode.
 STUDY_ARMS = {"pooled-vs-dedicated-2026-12-12": ("Dedicated2", "Pooled2")}

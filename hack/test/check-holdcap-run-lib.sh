@@ -221,6 +221,16 @@ if [[ "$(holdcap_repeats holdcap-capacity-2026-12-12)" == 1 &&
 else
   bad "capacity study parameters: $(holdcap_arms holdcap-capacity-2026-12-12) / $(arm_mode SharedOff) / $(holdcap_max_ttl holdcap-capacity-2026-12-12)"
 fi
+# The reproduction study's two shared arms per block, their order, scorer and the limits its cost section was computed for.
+if [[ "$(holdcap_repeats holdcap-reproduce-2026-12-13)" == 1 &&
+  "$(holdcap_arms holdcap-reproduce-2026-12-13)" == "Shared SharedOff" &&
+  "$(holdcap_registered_order holdcap-reproduce-2026-12-13)" == "SharedOff Shared SharedOff Shared SharedOff Shared " &&
+  "$(holdcap_cell_budget holdcap-reproduce-2026-12-13) $(holdcap_scorer holdcap-reproduce-2026-12-13)" == "1200 score_reproduce.py" &&
+  "$(holdcap_max_spot holdcap-reproduce-2026-12-13) $(holdcap_max_ttl holdcap-reproduce-2026-12-13)" == "0.68 260" ]]; then
+  ok "the reproduction study gets its registered arms, order, scorer and limits"
+else
+  bad "reproduction study parameters: $(holdcap_arms holdcap-reproduce-2026-12-13) / $(holdcap_max_ttl holdcap-reproduce-2026-12-13)"
+fi
 if ! holdcap_repeats no-such-study >/dev/null 2>&1; then
   ok "a study the runner does not know has no repetition count"
 else
@@ -281,11 +291,13 @@ set_arm_src="$(sed -n '/^set_arm() {$/,/^}$/p' hack/eks-serve/holdcap-study/run.
 if [[ -z "$set_arm_src" ]]; then
   bad "set_arm could not be found in run.sh"
 fi
-# run_set_arm runs set_arm in a subshell with stub answers and prints "<rc> <ENGINE_WAIT> <ENGINE_READY_AT>".
-# Its arguments are the seconds left before the cell's end, the mode the stub reports, and whether the patch succeeds.
+# run_set_arm runs set_arm in a subshell with stub answers and prints
+# "<rc> <ENGINE_WAIT> <ENGINE_READY_AT> <ENGINE_MOVED>".
+# Its arguments are the seconds left before the cell's end, the mode the stub reports, whether the patch succeeds, and
+# optionally the node the study started on; the stub's engine Pod is always on node-b.
 run_set_arm() {
   (
-    left=$1 stub_mode=$2 patch_rc=$3
+    left=$1 stub_mode=$2 patch_rc=$3 STUDY_NODE=${4:-}
     STUDY_REHEARSAL="" WAIT_ENGINE=1200 CELL_END=$(($(date +%s) + left)) OUT="$work/out"
     eval "$set_arm_src"
     k() {
@@ -300,7 +312,7 @@ run_set_arm() {
     engine_pods_json() { echo '{}'; }
     live_one() { echo "engine-2 uid-2 10.0.0.2 0 ready node-b"; }
     set_arm HoldCap uid-1
-    echo "$? ${ENGINE_WAIT:--} ${ENGINE_READY_AT:--}"
+    echo "$? ${ENGINE_WAIT:--} ${ENGINE_READY_AT:--} ${ENGINE_MOVED:--}"
   )
 }
 
@@ -333,9 +345,43 @@ else
   bad "the cell's stop does not quote ENGINE_WAIT, or still quotes WAIT_ENGINE as the wait"
 fi
 
+# A replaced GPU node stops the wait at once and names the node, instead of waiting out the budget on a new card.
+# On 2026-12-07 session 2's engine was rescheduled onto two new GPU nodes and the stop named only the wait.
+read -r rc _ ready_at moved <<<"$(run_set_arm 1500 HoldCap 0 node-a)"
+if [[ "$rc" == 1 && "$moved" == node-b && "$ready_at" == - ]]; then
+  ok "set_arm stops when the engine Pod is on another node than the study's"
+else
+  bad "set_arm with the engine on node-b and the study on node-a gave rc $rc, moved '$moved', ready at '$ready_at'"
+fi
+# The mode never arrives here, as while a replacement Pod pulls its image, and the move must still be seen.
+read -r rc _ ready_at moved <<<"$(run_set_arm 825 Off 0 node-a)"
+if [[ "$rc" == 1 && "$moved" == node-b ]]; then
+  ok "set_arm sees the move before the engine reports its mode"
+else
+  bad "set_arm with the mode never arriving and the engine on node-b gave rc $rc, moved '$moved'"
+fi
+read -r rc _ _ moved <<<"$(run_set_arm 1500 HoldCap 0 node-b)"
+if [[ "$rc" == 0 && "$moved" == - ]]; then
+  ok "an engine on the study's own node is not a move"
+else
+  bad "set_arm with the engine on the study's node gave rc $rc, moved '$moved'"
+fi
+if engine_node_moved node-a node-b && ! engine_node_moved node-a node-a && ! engine_node_moved node-a - &&
+  ! engine_node_moved "" node-b; then
+  ok "engine_node_moved counts only a scheduled Pod on a known, different node"
+else
+  bad "engine_node_moved misjudged a scheduled, unscheduled or unknown node"
+fi
+if [[ "$run_sh" == *'the GPU node changed: the study'"'"'s engine ran on $STUDY_NODE and the new engine Pod is on $ENGINE_MOVED'* &&
+  "$run_sh" == *'STUDY_NODE="$E_NODE"'* ]]; then
+  ok "the runner's stop names the study's node and the one the engine moved to"
+else
+  bad "the runner does not set STUDY_NODE from the starting identity or does not name the node change in its stop"
+fi
+
 # Each cell logs how long its engine took to be seen ready, from the cell's start, in one run.log line.
 t0=$(date +%s)
-read -r rc _ ready_at <<<"$(run_set_arm 1500 HoldCap 0)"
+read -r rc _ ready_at _ <<<"$(run_set_arm 1500 HoldCap 0)"
 if [[ "$rc" == 0 && "$ready_at" =~ ^[0-9]+$ ]] && ((ready_at >= t0 && ready_at <= $(date +%s))); then
   ok "set_arm records when it saw the fresh engine ready"
 else

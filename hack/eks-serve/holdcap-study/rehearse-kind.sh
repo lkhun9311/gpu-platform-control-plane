@@ -5,6 +5,7 @@
 #   STUDY_ID=gpu-hours-saved-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh   # the nine cells of that study
 #   STUDY_ID=holdcap-capacity-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh  # the capacity study's 21 cells
 #   STUB_TTFT_MS=3000 STUDY_ID=holdcap-capacity-2026-12-12 hack/eks-serve/holdcap-study/rehearse-kind.sh
+#   STUDY_ID=holdcap-reproduce-2026-12-13 hack/eks-serve/holdcap-study/rehearse-kind.sh  # the reproduction study's 6 cells
 #                                                            # the same with a stub slow enough that HoldCap refuses
 #   hack/eks-serve/holdcap-study/rehearse-kind.sh set-arm A  # used by run.sh during a rehearsal; not for operators
 #

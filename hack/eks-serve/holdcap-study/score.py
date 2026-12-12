@@ -67,7 +67,10 @@ BOUND = {"Off": {PREMIUM: "0", CONTENDER: "1"}, "HoldCap": {PREMIUM: "0", CONTEN
 SAVED = "gpu-hours-saved-2026-12-12"
 # The capacity study (score_capacity.py) builds its HoldCap and Off cells with this class on the same bound product too.
 CAPACITY = "holdcap-capacity-2026-12-12"
-PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, CAPACITY: BOUND, **{s: BOUND for s in SPLIT}}
+# The reproduction study (score_reproduce.py) runs the capacity study's two shared arms at 1x on the same bound product.
+REPRODUCE = "holdcap-reproduce-2026-12-13"
+PRIORITY_BY_STUDY = {BOUND_OFF: BOUND, REPEAT: BOUND, SAVED: BOUND, CAPACITY: BOUND, REPRODUCE: BOUND,
+                     **{s: BOUND for s in SPLIT}}
 
 
 def expected_priority(study: str, arm: str, tenant: str) -> str:
