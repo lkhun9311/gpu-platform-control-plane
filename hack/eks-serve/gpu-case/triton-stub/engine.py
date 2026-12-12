@@ -73,9 +73,15 @@ def main():
     # gate's plumbing runs in the rehearsal; they describe no engine.
     cfg = {"log_stats": True, "env": {},
            "model_config": {"model": "Qwen/Qwen2.5-3B-Instruct", "revision": REVISION, "tokenizer_revision": REVISION,
-                            "dtype": "torch.float16", "max_model_len": 16384, "generation_config": "vllm"},
-           "scheduler_config": {"max_num_seqs": 64, "max_num_batched_tokens": 512, "async_scheduling": False},
-           "cache_config": {"gpu_memory_utilization": 0.8, "enable_prefix_caching": False}}
+                            "dtype": "torch.float16", "max_model_len": 16384, "generation_config": "vllm",
+                            "seed": 0, "enforce_eager": False, "quantization": None},
+           "scheduler_config": {"max_num_seqs": 64, "max_num_batched_tokens": 512, "async_scheduling": False,
+                                "enable_chunked_prefill": True, "policy": "fcfs", "long_prefill_token_threshold": 0},
+           "cache_config": {"gpu_memory_utilization": 0.8, "enable_prefix_caching": False, "block_size": 16,
+                            "cache_dtype": "auto", "kv_cache_memory_bytes": None},
+           "parallel_config": {"tensor_parallel_size": 1, "pipeline_parallel_size": 1, "data_parallel_size": 1},
+           "compilation_config": {"mode": 3, "cudagraph_mode": "FULL_AND_PIECEWISE", "cudagraph_capture_sizes": [1],
+                                  "max_cudagraph_capture_size": 1}}
     print("(EngineCore pid=1) INFO stub Initializing a V1 LLM engine (stub) with config: model='Qwen/Qwen2.5-3B-Instruct'",
           flush=True)
     print("(EngineCore pid=1) GPUCASE-RESOLVED-CONFIG " + json.dumps(cfg), file=sys.stderr, flush=True)
