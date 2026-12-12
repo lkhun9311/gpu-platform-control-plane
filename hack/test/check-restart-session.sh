@@ -68,6 +68,7 @@ case "$tool $*" in
   "aws service-quotas get-service-quota"*) echo "${STUB_QUOTA:-128.0}" ;;
   "aws ec2 describe-instances"*) echo "${STUB_RUNNING:-[]}" ;;
   "aws ec2 describe-instance-types"*) echo '[["g5.xlarge", 4], ["g5.12xlarge", 48]]' ;;
+  "aws ec2 describe-spot-price-history"*) printf '[["ap-northeast-2a", "%s"]]\n' "${STUB_SPOT_PRICE:-0.4500}" ;;
   "aws pricing get-products"*)
     python3 -c '
 import json, sys
@@ -234,6 +235,7 @@ EOF
 }
 gh_rules destroy-active active 0
 gh_rules destroy-disabled disabled_manually 1
+gh_rules destroy-disabled-none disabled_manually 0
 gh_rules destroy-unreadable - 0
 gh_rules destroy-waiting disabled_manually 1
 # Every run is listed and each not completed counted, rather than asking status by status, so a run that changes status
@@ -248,6 +250,9 @@ fi
 # The retarget stage registers the workflow disabled, so an enabled one refuses it even at an hour the window allows.
 session "the retarget stage with the destroy enabled" "RESTART_STAGE=retarget registers the nightly destroy disabled for the session, and its state is 'active'" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-active" RESTART_STAGE=retarget TTL_MINUTES=340
 session "the corelimit stage with the destroy enabled" "RESTART_STAGE=corelimit registers the nightly destroy disabled for the session, and its state is 'active'" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-active" RESTART_STAGE=corelimit TTL_MINUTES=460
+session "the realtrain stage with the destroy enabled" "RESTART_STAGE=realtrain registers the nightly destroy disabled for the session" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-active" RESTART_STAGE=realtrain TTL_MINUTES=600
+session "the realtrain stage with no corpus" "RESTART_CORPUS is" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-disabled-none" RESTART_STAGE=realtrain TTL_MINUTES=600
+session "the realtrain stage with an expensive Spot price" "over the ceiling \$0.80" STUB_UTC_HM=02:00 STUB_RULES="$work/rules/destroy-disabled-none" STUB_SPOT_PRICE=0.9000 RESTART_STAGE=realtrain TTL_MINUTES=600
 session "the destroy enabled, within its window" "falls within two hours of this session's 300 min" STUB_UTC_HM=17:00 STUB_RULES="$work/rules/destroy-active"
 session "the destroy disabled by hand, a run queued" "1 destroy workflow run(s) are not completed" STUB_UTC_HM=17:00 STUB_RULES="$work/rules/destroy-disabled"
 if grep -qF "the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced" "$work/the destroy disabled by hand, a run queued/session.log"; then
@@ -383,6 +388,20 @@ if [[ "$out" == "retarget=1 0|corelimit=1 0|realtrain=1 0|full=0 0|smoke=0 0|" ]
   ok "retarget, corelimit and realtrain refuse an active nightly destroy, full and smoke do not"
 else
   bad "the destroy guard per stage: $out"
+fi
+# The paid GPU stage defaults to Spot because only real training has approval to use the cheaper capacity.
+out="$(lib capacity 'for st in realtrain full; do RESTART_STAGE=$st RESTART_ON_DEMAND=; echo -n "$st="; restart_capacity | tr -d "\n"; echo -n " "; done; RESTART_STAGE=realtrain RESTART_ON_DEMAND=yes; echo -n "override="; restart_capacity')"
+if [[ "$out" == "realtrain=SPOT full=ON_DEMAND override=ON_DEMAND" ]]; then
+  ok "realtrain defaults to Spot, its explicit override uses On-Demand, and full remains On-Demand"
+else
+  bad "the capacity per stage and override: $out"
+fi
+# An invalid override is refused because only an explicit yes may authorize On-Demand for the paid GPU stage.
+out="$(lib capacity-refusal 'RESTART_STAGE=realtrain RESTART_ON_DEMAND=no; restart_capacity_refusal; echo rc=$?')"
+if [[ "$out" == *"RESTART_ON_DEMAND must be yes or unset"* && "$out" == *"rc=1"* ]]; then
+  ok "RESTART_ON_DEMAND=no is refused"
+else
+  bad "the invalid capacity override: $out"
 fi
 # The retarget stage runs only on the operator it registers, and a promotion after the registration refuses the launch.
 # corelimit and realtrain adopt it; the nightly destroy guard reads the same restart_registered_stage, so this list is both.

@@ -113,6 +113,8 @@
 #                     720-minute credential is refused
 #   RESTART_CORPUS    with RESTART_STAGE=realtrain, the path of Tiny Shakespeare's input.txt on this machine, checked
 #                     against its pinned sha256 before anything is built
+# RESTART_ON_DEMAND explicitly approves On-Demand for RESTART_STAGE=realtrain because the paid GPU run otherwise uses Spot.
+# RESTART_MAX_SPOT_PRICE caps a realtrain Spot node-hour at 0.80 by default because a higher price must stop the purchase.
 
 set -euo pipefail
 
@@ -431,6 +433,7 @@ TRAIN_QUAL_PODS=2
 # Whether the operator named a ceiling, so a mode's own default applies only when nobody did.
 TRAIN_MAX_PRICE_SET="${TRAIN_MAX_PRICE:+1}"
 TRAIN_MAX_PRICE="${TRAIN_MAX_PRICE:-1.40}"
+RESTART_MAX_SPOT_PRICE="${RESTART_MAX_SPOT_PRICE:-0.80}"
 # Experiment C (TRAIN=allreduce): its price ceiling is the g5.12xlarge On-Demand list price read on 2026-10-26,
 # $6.97442, rounded up to the cent, so any rise in the price refuses and the budget the owner approved stays the one
 # that is spent (docs/superpowers/specs/2026-10-27-four-gpu-nccl-design.md, "Budget").
@@ -577,8 +580,6 @@ case "$TRAIN" in
     why="$(train_node_count_refusal "$TRAIN_NODES")" || die "$why"
     why="$(restart_zone_refusal "$TRAIN_AZ")" || die "$why"
     log "TRAIN_AZ: $why"
-    why="$(restart_corpus_refusal)" || die "$why"
-    log "$why"
     TRAIN_GPU_BUDGET="$(restart_gpu_budget 2>&1)" ||
       die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget, corelimit or realtrain: $TRAIN_GPU_BUDGET"
     # RESTART_OUT is set to this when the cases start, long after the purchase this refusal is for.
@@ -595,15 +596,28 @@ case "$TRAIN" in
     CREDENTIAL_PIN=yes
     why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
     log "$why"
+    why="$(restart_capacity_refusal)" || die "$why"
+    log "$why"
+    RESTART_CAPACITY="$(restart_capacity)"
+    RESTART_PRICE_CEILING="$TRAIN_MAX_PRICE"
     # Read before anything is built, and again at T4 and T5 before the nodes are bought: a cluster built for a session
     # that cannot buy its nodes is the session's cheapest way to waste money, not a free one.
-    why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
-    log "$why"
-    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || die "$why"
-    log "$why"
+    if [[ "$RESTART_CAPACITY" == SPOT ]]; then
+      RESTART_PRICE_CEILING="$RESTART_MAX_SPOT_PRICE"
+      why="$(train_spot_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
+      log "$why"
+      why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE")" || die "$why"
+      log "$why"
+    else
+      why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
+      log "$why"
+      why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || die "$why"
+      log "$why"
+    fi
     # Passed to every apply and destroy of the cluster root, the watchdog's included, so each plans the same resources.
     TF_TRAIN_VARS="-var=gpu_node_instance_type=$TRAIN_INSTANCE_TYPE -var=gpu_max_nodes=$TRAIN_NODES -var=gpu_availability_zone=$TRAIN_AZ -var=efs_enabled=true"
-    log "TRAIN=restart: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE in $TRAIN_AZ, price ceiling \$$TRAIN_MAX_PRICE, GPU budget ${TRAIN_GPU_BUDGET}s"
+    [[ "$RESTART_CAPACITY" != SPOT ]] || TF_TRAIN_VARS="$TF_TRAIN_VARS -var=gpu_capacity_type=SPOT"
+    log "TRAIN=restart: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE on $RESTART_CAPACITY in $TRAIN_AZ, price ceiling \$$RESTART_PRICE_CEILING, GPU budget ${TRAIN_GPU_BUDGET}s"
     # Logged, because the watchdog's destroy is built from them and is the one command no test can watch run.
     log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
     ;;
@@ -875,6 +889,10 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
   done
   [[ -n "$counts" ]] || die "GitHub listed no page of destroy runs, so none is shown to be finished"
   [[ "$destroy_runs" == 0 ]] || die "$destroy_runs destroy workflow run(s) are not completed; wait for them"
+  if [[ "$TRAIN" == restart ]]; then
+    why="$(restart_corpus_refusal)" || die "$why"
+    log "$why"
+  fi
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -1509,14 +1527,22 @@ train_run() {
   why="$(kc apply -f "$TRAIN_DIR/qualification.json" 2>&1)" || { bad "T3: the qualification job was refused: $why"; return 1; }
   why="$(train_qualification_held "$CLUSTER" "$TRAIN_NS" train-qualify "$WAIT_QUAL_HELD" "$TRAIN_QUAL_PODS")" || { bad "T3: $why"; return 1; }
   ok "T3: $why"
-  why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
+  if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
+    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE")" || { bad "T4: $why"; return 1; }
+  else
+    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
+  fi
   ok "T4: $why"
   printf '%s\n' "$why" >"$TRAIN_DIR/price.txt"
   local vcpu
   vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$TRAIN_INSTANCE_TYPE" \
     --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
   [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || { bad "T5: could not read $TRAIN_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"; return 1; }
-  why="$(train_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
+    why="$(train_spot_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  else
+    why="$(train_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  fi
   ok "T5: $why"
   # Z1: the zones of the subnets the group was created with, read from AWS before anything bills.
   why="$(train_group_subnet_zones "$CLUSTER" "$REGION" "$TRAIN_GROUP" "$TRAIN_AZ")" || { bad "Z1: $why"; return 1; }

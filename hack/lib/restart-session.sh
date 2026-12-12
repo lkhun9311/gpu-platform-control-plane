@@ -164,6 +164,24 @@ restart_apply_stage() {
   esac
 }
 
+# The owner allows Spot only for paid GPU runs, while On-Demand needs the explicit override.
+restart_capacity() {
+  if [[ "${RESTART_STAGE:-}" == realtrain && "${RESTART_ON_DEMAND:-}" != yes ]]; then
+    echo SPOT
+  else
+    echo ON_DEMAND
+  fi
+}
+
+# The realtrain capacity override accepts only yes because any other nonempty value could silently buy the wrong capacity.
+restart_capacity_refusal() {
+  if [[ "${RESTART_STAGE:-}" == realtrain && -n "${RESTART_ON_DEMAND:-}" && "${RESTART_ON_DEMAND:-}" != yes ]]; then
+    echo "RESTART_ON_DEMAND must be yes or unset; it is '${RESTART_ON_DEMAND}'"
+    return 1
+  fi
+  echo "the GPU nodes are bought on $(restart_capacity)"
+}
+
 # restart_corpus_refusal: why the stage cannot train, when it needs the corpus and RESTART_CORPUS is not the pinned one.
 # Checked before anything is bought, because train.py refuses any other bytes and every case would then fail at once.
 restart_corpus_refusal() {
