@@ -713,12 +713,17 @@ fault_block() {
   k -n tracing logs -f -l app=otel-collector -c collector --tail=20 >"$d/collector-old.log" 2>&1 &
   local follow=$!
   echo "fault_start $(nsnow)" >>"$d/fault.tsv"
-  k -n tracing scale deploy/otel-collector --replicas=0 >>"$LOG" 2>&1 || echo "scale_down_failed $(nsnow)" >>"$d/fault.tsv"
+  # The abrupt fault kills first and scales after: scaling first would let the ReplicaSet start a graceful stop, with
+  # its flush, before the kill reached the Pod.
+  # The replacement the ReplicaSet starts meanwhile holds nothing yet, and the scale-down removes it.
   if [ "$kind" = abrupt ]; then
-    k -n tracing delete pod -l app=otel-collector --grace-period=0 --force >>"$LOG" 2>&1 ||
+    if k -n tracing delete pod -l app=otel-collector --grace-period=0 --force >>"$LOG" 2>&1; then
+      echo "force_deleted $(nsnow)" >>"$d/fault.tsv"
+    else
       echo "force_delete_failed $(nsnow)" >>"$d/fault.tsv"
-    echo "force_deleted $(nsnow)" >>"$d/fault.tsv"
+    fi
   fi
+  k -n tracing scale deploy/otel-collector --replicas=0 >>"$LOG" 2>&1 || echo "scale_down_failed $(nsnow)" >>"$d/fault.tsv"
   end=$(( $(date +%s) + 120 ))
   while [ -n "$(collector_uids)" ] && [ "$(date +%s)" -lt "$end" ]; do sleep 0.5; done
   if [ -z "$(collector_uids)" ]; then echo "collector_gone $(nsnow)" >>"$d/fault.tsv"; fi
@@ -753,8 +758,9 @@ if [ -n "$BLOCKS" ]; then
   GW_POD=$(k -n "$SYS" get pod -l app.kubernetes.io/component=gateway -o jsonpath='{.items[0].metadata.name}')
   GW_IP=$(k -n "$SYS" get pod "$GW_POD" -o jsonpath='{.status.podIP}')
   log "== load: blocks '$BLOCKS' at $PACE_RPS req/s for ${BLOCK_S}s each, each followed by its settle, from the client Pod"
-  printf 'blocks=%s\npace_rps=%s\nblock_s=%s\nfault_at_s=%s\nfault_hold_s=%s\nsettle_s=%s\nconcurrency=%s\njaeger_memory=%s\ntarget=%s\n' \
-    "$BLOCKS" "$PACE_RPS" "$BLOCK_S" "$FAULT_AT_S" "$FAULT_HOLD_S" "$SETTLE_S" "$C" "$JAEGER_MEMORY" "$TARGET" >"$OUT/blocks.txt"
+  printf 'blocks=%s\npace_rps=%s\nblock_s=%s\nfault_at_s=%s\nfault_hold_s=%s\nsettle_s=%s\nconcurrency=%s\njaeger_memory=%s\ntarget=%s\nengine=%s\nmax_tokens=%s\n' \
+    "$BLOCKS" "$PACE_RPS" "$BLOCK_S" "$FAULT_AT_S" "$FAULT_HOLD_S" "$SETTLE_S" "$C" "$JAEGER_MEMORY" "$TARGET" "$ENGINE" \
+    "${MAX_TOKENS:-none}" >"$OUT/blocks.txt"
   LOAD_START=$(now)
   bi=0
   for kind in $BLOCKS; do

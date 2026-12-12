@@ -280,7 +280,8 @@ tests:
   # gateway-0: healthy until 5m, then the collector is gone for 2m: 30 spans a second fail and the rest wait in the queue
   # until it is full, then healthy again.
   # gateway-1: one failed batch of 9 at 5m, which must fire too, since any failed batch is a lost trace.
-  # gateway-2: a queue that grows by 1500 spans and drains again, with nothing failed, which must stay quiet.
+  # gateway-2: a queue and an in-flight batch that come to hold 2400 spans, more than the queue alone can, with nothing
+  # failed, which must stay quiet.
   - interval: 15s
     input_series:
       - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-0",stage="ended"}'
@@ -298,7 +299,7 @@ tests:
       - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-2",stage="ended"}'
         values: '0+675x60'
       - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-2",stage="exported"}'
-        values: '0+675x19 11325+675x4 15375+675x35'
+        values: '0+675x19 12900+75x3 13800+675x35'
       - series: 'gpuaas_gateway_trace_spans_total{namespace="gw",pod="gateway-2",stage="export_error"}'
         values: '0x60'
     alert_rule_test:
@@ -335,7 +336,7 @@ tests:
             exp_annotations:
               summary: "Gateway gateway-0 dropped trace spans from its export queue"
               description: >-
-                More spans ended in ten minutes than the export queue can hold beyond those exported or failed, so the
+                More spans ended in ten minutes than the export queue and the batch in flight can hold beyond those exported or failed, so the
                 queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped
       - eval_time: 14m
@@ -345,7 +346,7 @@ tests:
             exp_annotations:
               summary: "Gateway gateway-0 dropped trace spans from its export queue"
               description: >-
-                More spans ended in ten minutes than the export queue can hold beyond those exported or failed, so the
+                More spans ended in ten minutes than the export queue and the batch in flight can hold beyond those exported or failed, so the
                 queue dropped some. Their traces are incomplete or missing. Serving is not affected; check the collector.
               runbook_url: https://github.com/lkhun9311/gpu-platform-control-plane/blob/main/docs/runbook/OPERATOR_RUNBOOK.md#gatewaytracespansdropped
       - eval_time: 17m

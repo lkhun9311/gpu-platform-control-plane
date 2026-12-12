@@ -12,12 +12,12 @@ The pass is "loss is detected and its serving impact is bounded and explained", 
 
 One installation of [`hack/otel-load-kind.sh`](../../hack/otel-load-kind.sh), one gateway replica, tracing and usage export on.
 The registered run is on EKS from `STUDY=observe` ([`hack/eks-serve/observe-study/README.md`](../../hack/eks-serve/observe-study/README.md)) with `ENGINE=vllm`: tenant `otel-a` is the pinned vLLM engine on one A10G, with `max_tokens` 16 on every request, and `otel-b` the CPU stub.
-kind with two stubs is its rehearsal only.
+kind with two stubs is its rehearsal only, and the scorer calls any run whose `target`, `engine` or `max_tokens` differ from `contract.json` a rehearsal.
 The judged quantities live in the gateway's exporter and the collector, which the GPU does not change; the real engine is in the path so that the spans and latencies are those of a real stream.
 `BLOCKS="control graceful abrupt control graceful abrupt control graceful abrupt"`, `PACE_RPS=10`, `BLOCK_S=210`, `FAULT_AT_S=30`, `FAULT_HOLD_S=90`, `SETTLE_S=180`, `C=64`.
 - **control:** the collector is left alone.
 - **graceful:** the collector Deployment is scaled to 0 (SIGTERM, its own shutdown flush; its log to the end is kept as `collector-old.log`), held at 0 until 90 s after the fault began, scaled back to 1.
-- **abrupt:** as graceful, and its Pod is force-deleted with grace 0 at once, so whatever it held in memory is lost.
+- **abrupt:** its Pod is force-deleted with grace 0 first and the Deployment scaled to 0 after, so no graceful stop begins and whatever it held in memory is lost; then held and restored as graceful is.
 After each block the run waits until the gateway's span counters read the same on two scrapes 5 s apart.
 The client is paced: request j of a block is meant to start at j/10 s; its start and end are recorded in centiseconds of the client's uptime, mapped to host time by a bracketed reading before the block.
 
@@ -37,7 +37,7 @@ A trace is complete when Jaeger holds all nine registered gateway operations for
 | A4 detected | in every fault block with a missing span, the block's own `export_error` or inferred drop (ended − exported − export_error) is > 0 |
 | A5 associated | every incomplete trace of a fault block is meant to start inside its fault window |
 | A6 recovered | Ready ≤ 60 s after the restore; ≥ 200 requests over ≥ 30 s after the window; all of their traces complete |
-| A7 totals recovered | client = ledger by request id; the last usage counters, exported after the ledger settled, equal the ledger; one gateway process |
+| A7 totals recovered | client = ledger by request id, every load id with exactly one ledger row; the last usage counters, exported after the ledger settled, equal the ledger; one gateway process |
 
 Validity (INVALID, not FAIL): every planned request sent, ≤ 1% of a block's requests more than 100 ms late, every block settled with its counters read, ≥ 100 requests in each fault window, the gateway and Jaeger never restarted.
 Mechanism: if no fault block shows `export_error` > 0, the verdict is INCONCLUSIVE.

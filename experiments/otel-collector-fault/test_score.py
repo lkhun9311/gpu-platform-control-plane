@@ -67,7 +67,8 @@ def write(out, st):
     os.makedirs(os.path.join(out, "client-raw", "out"))
     s = st["settings"]
     with open(os.path.join(out, "blocks.txt"), "w") as f:
-        for k in ("blocks", "pace_rps", "block_s", "fault_at_s", "fault_hold_s", "settle_s", "concurrency"):
+        for k in ("blocks", "pace_rps", "block_s", "fault_at_s", "fault_hold_s", "settle_s", "concurrency", "target",
+                  "engine", "max_tokens"):
             f.write("%s=%s\n" % (k, s[k]))
     with open(os.path.join(out, "plan.tsv"), "w") as plan, open(os.path.join(out, "requests.jsonl"), "w") as req, \
             open(os.path.join(out, "traces.jsonl"), "w") as tr, \
@@ -102,7 +103,8 @@ def write(out, st):
         "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}},
         "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
                            "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
-        "gateway": {"restarts": "0"}}}
+        "gateway": {"restarts": "0"},
+        "ledger": {"load_ids_without_a_row": 0, "load_ids_with_more_than_one_row": 0}}}
     json.dump(v, open(os.path.join(out, "verdict.json"), "w"))
     open(os.path.join(out, "jaeger-restarts.txt"), "w").write(st["jaeger_restarts"] + "\n")
 
@@ -192,6 +194,24 @@ class ScoreTest(unittest.TestCase):
                                    "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
                 "gateway": {"restarts": "0"}}}
         self.assertFlagged(self.run_case(m), "FAIL", "A7")
+
+    def test_a7_a_missing_row_beside_a_duplicate_fails(self):
+        # The totals agree, as they would when one request's row is missing and another's is written twice.
+        def m(st):
+            st["verdict"] = {"checks": {
+                "client_vs_ledger": {"client": {"a": [1, 2, 3]}, "ledger": {"a": [1, 2, 3]}},
+                "otlp_vs_ledger": {"otlp": {"x": 1}, "ledger": {"x": 1}, "overflow": False, "gateway_instances": ["g"],
+                                   "latest_export_unix_ns": 2, "ledger_settled_unix_ns": 1},
+                "gateway": {"restarts": "0"},
+                "ledger": {"load_ids_without_a_row": 1, "load_ids_with_more_than_one_row": 1}}}
+        self.assertFlagged(self.run_case(m), "FAIL", "A7")
+
+    def test_a_kind_run_with_stubs_is_a_rehearsal(self):
+        # The registered timings on kind with two stubs are the rehearsal, never the registered GPU cell.
+        def m(st):
+            st["settings"]["target"] = "kind"
+            st["settings"]["engine"] = "stub"
+        self.assertEqual(self.run_case(m)["verdict"], "REHEARSAL-PASS")
 
     def test_a8_late_dispatch_invalidates(self):
         def m(st):
