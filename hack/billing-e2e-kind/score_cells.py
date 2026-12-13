@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Scores every cell of one hack/billing-e2e-kind.sh run and writes verdict.json and README.md into the run directory.
 
-Each cell is PASS, FAIL or NOT_EXERCISED, the last when the fault did not land where its question needs it, which is
-never read as a pass.
+Each cell is PASS, FAIL, HARNESS_ERROR or NOT_EXERCISED, the last when the fault did not land where its question
+needs it, which is never read as a pass.
+HARNESS_ERROR is a fault the harness itself recorded as untimely, which is the harness's defect and not the chain's,
+and is reported apart so it is neither read as a pass nor mistaken for a cell that could not be exercised.
+FAIL outranks it, because the billing invariants are checked whatever the fault did.
 The run is PASS only when every cell is PASS.
 
 Invariants checked in every cell, any violation is FAIL:
@@ -27,7 +30,9 @@ Registered expectations per cell:
   batch-kill     exercised only when the runner died in rateUsage after at least one committed chunk; then the
                  relaunch resumes from the committed position (the two executions' rateUsage reads sum to the rows)
                  and ends score.py PASS.
-  engine-cut,    exercised only for streams that had content and no [DONE]; each has one row and one line, cut_short,
+  engine-cut,    a harness error unless every stream had content, no [DONE] and a live client when the fault was due
+                 (streams_in_flight_at_fault) and none reached [DONE] after it (streams_done_after_fault);
+                 exercised only for streams that had content and no [DONE]; each has one row and one line, cut_short,
   client-cancel  cut by the upstream (engine-cut) or by the client (client-cancel); a cut whose row carries
                  no engine count keeps the invoice not final with an INCOMPLETE reconciliation, and a cut that carries
                  a running engine count (engine_partial) is priced as the lower bound it is and may finalize.
@@ -229,7 +234,7 @@ def held_open(f, d):
 def score_cell(d):
     settings = load(d, "settings.json")
     cell = os.path.basename(d.rstrip("/"))
-    reasons, checks, unexercised = [], {}, []
+    reasons, checks, unexercised, harness = [], {}, [], []
     if not isinstance(settings, dict):
         return {"cell": cell, "verdict": "FAIL", "reasons": ["settings.json is missing"], "checks": {}}
     fault = load(d, "fault.json", {}) or {}
@@ -296,6 +301,14 @@ def score_cell(d):
         if f["inv"].get("status") != "RECONCILED" or not f["final"]:
             reasons.append("the invoice is %s, final=%s" % (f["inv"].get("status"), f["final"]))
     elif cell in ("engine-cut", "client-cancel"):
+        # Both facts are read only when present, so a run from before the harness recorded them scores as it did.
+        live, late = fault.get("streams_in_flight_at_fault"), fault.get("streams_done_after_fault")
+        if fault.get("harness_error"):
+            harness.append(str(fault["harness_error"]))
+        if isinstance(live, int) and live < settings["n"]:
+            harness.append("%d of %d streams were in flight when the fault was due" % (live, settings["n"]))
+        if isinstance(late, int) and late > 0:
+            harness.append("%d stream(s) reached [DONE] after the fault, so it did not cut them" % late)
         targets = [a for a in at if a["served"] and not a["done"]]
         if not targets:
             unexercised.append("no stream had content and was then cut")
@@ -366,8 +379,9 @@ def score_cell(d):
     else:
         reasons.append("no expectation is registered for cell %s" % cell)
 
-    verdict = "FAIL" if reasons else ("NOT_EXERCISED" if unexercised else "PASS")
-    doc = {"cell": cell, "verdict": verdict, "reasons": reasons, "not_exercised": unexercised, "checks": checks}
+    verdict = "FAIL" if reasons else "HARNESS_ERROR" if harness else "NOT_EXERCISED" if unexercised else "PASS"
+    doc = {"cell": cell, "verdict": verdict, "reasons": reasons, "harness_errors": harness, "not_exercised": unexercised,
+           "checks": checks}
     with open(os.path.join(d, "cell-verdict.json"), "w") as fh:
         json.dump(doc, fh, indent=1, sort_keys=True, default=str)
     return doc
@@ -383,6 +397,8 @@ def main(out):
         verdict = "FAIL"
     elif any(d["verdict"] == "FAIL" for d in docs):
         verdict = "FAIL"
+    elif any(d["verdict"] == "HARNESS_ERROR" for d in docs):
+        verdict = "HARNESS_ERROR"
     elif all(d["verdict"] == "PASS" for d in docs):
         verdict = "PASS"
     else:
@@ -393,7 +409,7 @@ def main(out):
     print("verdict: %s" % verdict)
     for d in docs:
         print("  %-14s %s" % (d["cell"], d["verdict"]))
-        for r in d["reasons"] + d["not_exercised"]:
+        for r in d["reasons"] + d.get("harness_errors", []) + d["not_exercised"]:
             print("      - " + r)
     return 0 if verdict == "PASS" else 1
 
@@ -425,6 +441,8 @@ def write_readme(out, verdict, docs):
     for d in docs:
         for r in d["reasons"]:
             lines.append("- %s: %s" % (d["cell"], r))
+        for r in d.get("harness_errors", []):
+            lines.append("- %s (harness error): %s" % (d["cell"], r))
         for r in d["not_exercised"]:
             lines.append("- %s (not exercised): %s" % (d["cell"], r))
     lines += ["", "## What this run does not show", "",

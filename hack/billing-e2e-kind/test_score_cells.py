@@ -149,7 +149,7 @@ class ScoreCellsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             d = cell.save(root)
             doc = score_cells.score_cell(d)
-        return doc["verdict"], " ".join(doc["reasons"] + doc["not_exercised"])
+        return doc["verdict"], " ".join(doc["reasons"] + doc["harness_errors"] + doc["not_exercised"])
 
     def assertVerdict(self, cell, want, text=""):
         v, why = self.verdict(cell)
@@ -212,6 +212,45 @@ class ScoreCellsTest(unittest.TestCase):
 
     def test_streams_that_finished_were_not_cut(self):
         self.assertVerdict(cut(done=True, accuracy="engine_final", final=True), "NOT_EXERCISED")
+
+    def test_a_fault_due_after_the_streams_finished_is_a_harness_error(self):
+        # The EKS run of 2026-12-13: every stream had ended with [DONE] when the fault was due.
+        c = cut(done=True, accuracy="engine_final", final=True)
+        c.fault = {"streams_in_flight_at_fault": 0, "harness_error": "only 0 of 2 streams were in flight"}
+        self.assertVerdict(c, "HARNESS_ERROR", "only 0 of 2 streams were in flight")
+
+    def test_fewer_streams_in_flight_than_requested_is_a_harness_error_without_the_harness_saying_so(self):
+        c = cut(done=True, accuracy="engine_final", final=True)
+        c.fault = {"streams_in_flight_at_fault": 1}
+        self.assertVerdict(c, "HARNESS_ERROR", "1 of 2")
+
+    def test_a_stream_that_finished_after_the_fault_is_a_harness_error(self):
+        # A fault that left a stream time to reach [DONE], as a grace period longer than the stream would.
+        c = cut()
+        c.fault = {"streams_in_flight_at_fault": 2, "streams_done_after_fault": 1}
+        self.assertVerdict(c, "HARNESS_ERROR", "1 stream")
+
+    def test_a_timely_fault_scores_as_before(self):
+        c = cut()
+        c.fault = {"streams_in_flight_at_fault": 2, "streams_done_after_fault": 0}
+        self.assertVerdict(c, "PASS")
+
+    def test_a_harness_error_does_not_hide_a_billing_failure(self):
+        c = cut(final=True)
+        c.fault = {"streams_in_flight_at_fault": 1}
+        self.assertVerdict(c, "FAIL", "carry no engine count")
+
+    def test_a_run_with_a_harness_error_is_not_incomplete(self):
+        bad = cut(name="client-cancel", cause="client_cancelled", done=True, accuracy="engine_final", final=True)
+        bad.fault = {"streams_in_flight_at_fault": 0}
+        with tempfile.TemporaryDirectory() as root:
+            cut().save(root)
+            bad.save(root)
+            open(os.path.join(root, "cells.txt"), "w").write("engine-cut\nclient-cancel\n")
+            self.assertEqual(score_cells.main(root), 1)
+            got = json.load(open(os.path.join(root, "verdict.json")))
+        self.assertEqual(got["verdict"], "HARNESS_ERROR")
+        self.assertEqual(got["cells"], {"engine-cut": "PASS", "client-cancel": "HARNESS_ERROR"})
 
     def test_a_running_engine_count_may_finalize_as_a_lower_bound(self):
         self.assertVerdict(cut(accuracy="engine_partial", final=True), "PASS")
