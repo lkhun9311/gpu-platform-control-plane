@@ -619,6 +619,17 @@ else
   bad "a finished study was rescored or marked stopped: $(cat "$fh/out/verdicts.txt")"
 fi
 
+# The sampler's reads are checked from the collector before the replay is started, so a grant or route it lacks stops
+# the cell before the replay is bought rather than voiding it after (the 2026-12-13 cold review, P2-5).
+check_line=$(grep -n 'benchharness holdcap-sample --check' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+launch_line=$(grep -n 'nohup ./benchharness replay --manifest' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+if [[ -n "$check_line" && -n "$launch_line" ]] && ((check_line < launch_line)) &&
+  grep -q 'cell_failed "the sampler cannot make its reads' hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh checks the sampler's reads before it starts the replay, and fails the cell when they cannot be made"
+else
+  bad "run.sh starts the replay without checking the sampler can read"
+fi
+
 # The reads inside a cell that may fail transiently are guarded, so set -e cannot end the run before stop says why.
 if grep -q 'modes="$(backend_modes "$GW_IP")" || modes=""' hack/eks-serve/holdcap-study/run.sh &&
   grep -q 'E_IMAGE="$(engine_image)" || cell_failed "read the engine image"' hack/eks-serve/holdcap-study/run.sh; then

@@ -96,10 +96,50 @@ func bounded[T any](ctx context.Context, bound time.Duration, read func(context.
 
 // pair adapts a two-field read to bounded's single result.
 func pair(f func(context.Context) (string, string, error)) func(context.Context) ([2]string, error) {
-	return func(c context.Context) ([2]string, error) {
+	return retried(func(c context.Context) ([2]string, error) {
 		a, b, err := f(c)
 		return [2]string{a, b}, err
+	})
+}
+
+// retryPause is the wait between two attempts of one read inside its bound.
+const retryPause = 500 * time.Millisecond
+
+// retried repeats a failed read until it answers or its context ends, and returns the last error then.
+// A single transient API error was written as an unreadable sample, and an unreadable sample voids the cell, so one
+// refused call could void a whole replay that the next call, a moment later, would have read.
+// The read's bound still ends the retries, so a tick keeps its interval and a persistent failure stays unreadable.
+func retried[T any](read func(context.Context) (T, error)) func(context.Context) (T, error) {
+	return func(ctx context.Context) (T, error) {
+		for {
+			v, err := read(ctx)
+			if err == nil || ctx.Err() != nil {
+				return v, err
+			}
+			select {
+			case <-ctx.Done():
+				return v, err
+			case <-time.After(retryPause):
+			}
+		}
 	}
+}
+
+// samplerReady makes one tick's four reads and fails naming each it could not make.
+// The runner calls it before the replay, so an RBAC or connectivity failure is found before the replay is bought,
+// not after it, when every sample would already be unreadable.
+func samplerReady(ctx context.Context, r sampleReaders, bound time.Duration) error {
+	_, timings := sampleTick(ctx, r, time.Now().UnixNano(), bound)
+	var failed []string
+	for _, x := range timings {
+		if x.rc != 0 {
+			failed = append(failed, x.label)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("holdcap-sample: unreadable before the replay: %s", strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 // sampleTick runs the four reads at once, each within bound, and returns the sample stamped t with their timings.
@@ -140,10 +180,10 @@ func sampleTick(ctx context.Context, r sampleReaders, t int64, bound time.Durati
 		return err
 	})
 	run(2, "admission-status", func() error {
-		v, err := bounded(ctx, bound, func(c context.Context) ([3]string, error) {
+		v, err := bounded(ctx, bound, retried(func(c context.Context) ([3]string, error) {
 			a, b, d, err := r.Status(c)
 			return [3]string{a, b, d}, err
-		})
+		}))
 		if err == nil {
 			mu.Lock()
 			s.StatusMode, s.StatusObservedGeneration, s.Generation = v[0], v[1], v[2]
@@ -358,8 +398,22 @@ func holdcapSampleCmd(args []string) error {
 	until := fs.Int64("until", 0, "unix seconds at which sampling ends even if the replay has not")
 	interval := fs.Duration("interval", 5*time.Second, "time from one tick's start to the next")
 	bound := fs.Duration("read-timeout", 4*time.Second, "bound on each read")
+	check := fs.Bool("check", false, "make one tick's reads, fail naming any that cannot be made, and write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *check {
+		for name, v := range map[string]string{"serve-ns": *serveNS, "deployment": *deployment,
+			"gateway-ns": *gatewayNS, "gateway-metrics": *metricsURL} {
+			if v == "" {
+				return fmt.Errorf("holdcap-sample: --%s is required", name)
+			}
+		}
+		r, err := inClusterReaders(*serveNS, *deployment, *gatewayNS, *metricsURL)
+		if err != nil {
+			return err
+		}
+		return samplerReady(context.Background(), r, *bound)
 	}
 	for name, v := range map[string]string{"serve-ns": *serveNS, "deployment": *deployment, "gateway-ns": *gatewayNS,
 		"gateway-metrics": *metricsURL, "out": *out, "reads": *reads, "stop-file": *stopFile, "done": *done} {
