@@ -318,24 +318,32 @@ if tokens != want or done != 1:
 }
 
 # salvage_collector streams the collector's study directory as one tar to collector-salvage.tar, and keeps it only when
-# the stream ended cleanly and tar can list it, so a cut-off stream never stands in for the evidence.
+# every file the collector's own sha256 manifest lists comes out of the tar with that checksum.
+# A stream cut between two tar members lists cleanly and exits 0, so neither tar nor kubectl can say the tar is whole.
 salvage_collector() {
-  local end attempt left
+  local end attempt left check
   end=$(($(date +%s) + ${SALVAGE_SECONDS:-180}))
+  check="$(mktemp -d "$OUT/.salvage-check.XXXXXX")" || return 1
   for attempt in 1 2; do
     left=$((end - $(date +%s)))
     ((left > 0)) || break
     ((attempt == 1 && left > 1)) && left=$((left / 2))
+    rm -rf "${check:?}"/* 2>/dev/null || true
     if timeout -k 5 "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
       exec collector -- tar cf - -C /study . >"$OUT/collector-salvage.tar.part" 2>>"$OUT/run.log" &&
-      tar tf "$OUT/collector-salvage.tar.part" >/dev/null 2>>"$OUT/run.log"; then
+      timeout -k 5 30 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+        exec collector -- sh -c 'cd /study && for f in *; do [ -f "$f" ] && sha256sum "$f"; done' \
+        >"$check/MANIFEST" 2>>"$OUT/run.log" && [[ -s "$check/MANIFEST" ]] &&
+      tar xf "$OUT/collector-salvage.tar.part" -C "$check" 2>>"$OUT/run.log" &&
+      (cd "$check" && sha256sum -c --quiet MANIFEST) >>"$OUT/run.log" 2>&1; then
+      rm -rf "$check"
       mv -f "$OUT/collector-salvage.tar.part" "$OUT/collector-salvage.tar"
       log "salvaged the collector's files to collector-salvage.tar for $(tr '\n' ' ' <"$OUT/EXPORT-INCOMPLETE")"
       return 0
     fi
-    log "salvage of the collector's files, attempt $attempt failed"
+    log "salvage of the collector's files, attempt $attempt failed or did not match the collector's manifest"
   done
-  rm -f "$OUT/collector-salvage.tar.part"
+  rm -rf "$check" "$OUT/collector-salvage.tar.part"
   return 1
 }
 

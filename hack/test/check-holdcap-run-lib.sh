@@ -69,7 +69,16 @@ fi
 # The salvage streams the collector's whole study directory as one tar through exec; STUB_SALVAGE_FAIL refuses it.
 if [[ "\$*" == *" exec collector -- tar cf - -C /study ."* ]]; then
   [[ -z "\${STUB_SALVAGE_FAIL:-}" ]] || exit 1
+  # STUB_SALVAGE_SHORT leaves the last file out and still exits 0, as a stream dropped between members does.
+  if [[ -n "\${STUB_SALVAGE_SHORT:-}" ]]; then
+    exec tar cf - -C "$work/collector" \$(cd "$work/collector" && ls | sort | head -n -1)
+  fi
   exec tar cf - -C "$work/collector" .
+fi
+# The collector's manifest of its study directory, which the salvage is checked against.
+if [[ "\$*" == *" exec collector -- sh -c "* ]]; then
+  cd "$work/collector" && for f in *; do [ -f "\$f" ] && sha256sum "\$f"; done
+  exit 0
 fi
 while ((\$#)); do
   if [[ "\$1" == cp ]]; then
@@ -258,7 +267,16 @@ if tar tf "$OUT/collector-salvage.tar" 2>/dev/null | grep -q 'raw-855-Off.jsonl'
 else
   bad "no salvage before the collector was deleted: $(cat "$work/kubectl-calls")"
 fi
-rm -f "$OUT/collector-salvage.tar"
+# A stream cut between two tar members lists cleanly and exits 0, so only the collector's own manifest shows it short
+# (the review of 676a6ed0).
+rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
+(STUB_SALVAGE_SHORT=1 SALVAGE_SECONDS=6 release_collector)
+if [[ ! -e "$OUT/collector-salvage.tar" ]] && grep -q 'salvage' "$OUT/RELEASE-INCOMPLETE" 2>/dev/null; then
+  ok "a salvage missing a file is refused against the collector's manifest, not kept as whole"
+else
+  bad "a salvage missing its last file was kept as whole"
+fi
+rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
 (STUB_SALVAGE_FAIL=1 SALVAGE_SECONDS=5 release_collector)
 if [[ ! -e "$OUT/collector-salvage.tar" && ! -e "$OUT/collector-salvage.tar.part" ]] &&
   grep -q 'salvage' "$OUT/RELEASE-INCOMPLETE" 2>/dev/null; then
