@@ -556,10 +556,57 @@ if grep -q -- "-n holdcap-study delete pod collector" "$work/kubectl-calls" &&
 else
   bad "release_collector did not delete and wait: $(cat "$work/kubectl-calls")"
 fi
-if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; then
-  ok "run.sh releases the collector on every exit, a stop included"
+if grep -q "^trap 'finish_study \$?' EXIT$" hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh finishes the study, releasing the collector, on every exit, a stop included"
 else
-  bad "run.sh does not release the collector on exit"
+  bad "run.sh does not finish the study on exit"
+fi
+
+# The 2026-12-13 cold review (P2-4): a stop ended the run before any scoring, so a registered verdict the completed cells
+# already supported was left as a bare stop; every exit after the study began now scores what it has.
+fh="$work/finish"
+mkdir -p "$fh/here" "$fh/out/cells/851-HoldCap"
+cat >"$fh/here/score_reproduce.py" <<'PY'
+import os, sys
+print("verdict: not reproduced")
+print("cells seen: " + " ".join(sorted(os.listdir(os.path.join(sys.argv[1], "cells")))))
+PY
+echo '{"outcome":"complete"}' >"$fh/out/cells/851-HoldCap/cell.json"
+finish_case() { # $1 exit status, $2 stop reason or ""; prints nothing, leaves $fh/out as the exit left it
+  rm -f "$fh/out/STOPPED" "$fh/out/verdicts.txt" "$fh/out/verdict.txt"
+  [[ -z "$2" ]] || echo "$2" >"$fh/out/STOPPED"
+  (OUT="$fh/out"; HERE="$fh/here"; STUDY_ID="$REPRODUCE_STUDY_ID"; REPEATS=1; release_collector() { :; }
+   finish_study "$1")
+}
+finish_case 1 "cell 852-Off: the replay exited '1'"
+if grep -q '^verdict: not reproduced$' "$fh/out/verdict.txt" 2>/dev/null &&
+  grep -q "repetition 1: verdict: not reproduced (scored after a stop: cell 852-Off: the replay exited '1')" "$fh/out/verdicts.txt" &&
+  grep -q "cell 852-Off: the replay exited '1'" "$fh/out/STOPPED"; then
+  ok "a stopped study scores its completed cells and keeps the stop reason beside the verdict"
+else
+  bad "a stop left no verdict: $(cat "$fh/out/verdicts.txt" "$fh/out/verdict.txt" 2>&1)"
+fi
+finish_case 1 ""
+if grep -q 'exited 1 without a recorded stop' "$fh/out/STOPPED" 2>/dev/null && grep -q '^verdict: ' "$fh/out/verdict.txt"; then
+  ok "an exit no stop recorded is named as such and still scored"
+else
+  bad "an unrecorded exit was not named: $(cat "$fh/out/STOPPED" 2>&1)"
+fi
+finish_case 0 ""
+echo 'repetition 1: verdict: reproduced' >"$fh/out/verdicts.txt"
+(OUT="$fh/out"; HERE="$fh/here"; STUDY_ID="$REPRODUCE_STUDY_ID"; REPEATS=1; release_collector() { :; }; finish_study 0)
+if [[ "$(cat "$fh/out/verdicts.txt")" == 'repetition 1: verdict: reproduced' && ! -e "$fh/out/STOPPED" ]]; then
+  ok "a study that finished and scored itself is not scored again"
+else
+  bad "a finished study was rescored or marked stopped: $(cat "$fh/out/verdicts.txt")"
+fi
+
+# The reads inside a cell that may fail transiently are guarded, so set -e cannot end the run before stop says why.
+if grep -q 'modes="$(backend_modes "$GW_IP")" || modes=""' hack/eks-serve/holdcap-study/run.sh &&
+  grep -q 'E_IMAGE="$(engine_image)" || cell_failed "read the engine image"' hack/eks-serve/holdcap-study/run.sh; then
+  ok "the gateway-mode and engine-image reads in a cell are guarded against set -e"
+else
+  bad "a transient read in a cell can still end the run under set -e without a stop"
 fi
 
 # A stale named Pod must be gone before its manifest is applied, or apply reuses its old emptyDir and evidence.
