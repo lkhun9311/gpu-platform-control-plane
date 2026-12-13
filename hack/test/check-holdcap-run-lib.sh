@@ -66,11 +66,20 @@ if [[ "\$*" == *" exec collector -- sha256sum /study/"* ]]; then
   echo "\$(sha256sum <"$work/collector/\$f" | cut -d' ' -f1)  /study/\$f"
   exit 0
 fi
+# The salvage streams the collector's whole study directory as one tar through exec; STUB_SALVAGE_FAIL refuses it.
+if [[ "\$*" == *" exec collector -- tar cf - -C /study ."* ]]; then
+  [[ -z "\${STUB_SALVAGE_FAIL:-}" ]] || exit 1
+  exec tar cf - -C "$work/collector" .
+fi
 while ((\$#)); do
   if [[ "\$1" == cp ]]; then
     src="\${2#collector:/study/}"
     echo "\$src" >>"$work/cp-calls"
     sleep "\${STUB_SLEEP:-0}"
+    # STUB_STALL_ONCE stalls the first copy of a file for 30 s, as a stream that stops moving does, and lets the next through.
+    if [[ "\$src" == "\${STUB_STALL_ONCE:-}" && ! -e "$work/stalled-\$src" ]]; then
+      : >"$work/stalled-\$src"; sleep 30
+    fi
     # STUB_BREAK names a file whose copy is cut off part way: it writes a fragment and fails, as a dropped stream does.
     if [[ "\$src" == "\${STUB_BREAK:-}" ]]; then echo fragment >"\$3"; exit 1; fi
     # STUB_RESET_ONCE cuts the first copy of a file off as a dropped stream does, and lets the next one through.
@@ -190,6 +199,74 @@ if ((rc != 0)) && [[ ! -s "$work/cp-calls" ]]; then
 else
   bad "a copy started after the deadline (exit $rc, $(wc -l <"$work/cp-calls") call(s))"
 fi
+
+# The 2026-12-13 cold review (P1-3): one stalled copy could take the whole deadline, leaving its retries no time.
+# Each attempt is capped, so a stall is cut off and retried while the deadline still has room.
+CELL_DIR="$OUT/cells/854-Off"
+mkdir -p "$CELL_DIR"
+for f in raw-854-Off.jsonl raw-854-Off.jsonl.sender.json raw-854-Off.jsonl.status.json samples-854-Off.jsonl; do
+  echo "{\"f\":\"$f\"}" >"$work/collector/$f"
+done
+: >"$work/cp-calls"
+t0=$SECONDS
+COPY_ATTEMPT_MAX=2 STUB_STALL_ONCE=raw-854-Off.jsonl copy_verified raw-854-Off.jsonl "$CELL_DIR/raw.jsonl" "$(($(date +%s) + 40))"
+rc=$?
+if ((rc == 0 && SECONDS - t0 < 15)) && cmp -s "$CELL_DIR/raw.jsonl" "$work/collector/raw-854-Off.jsonl" &&
+  (($(grep -c '^raw-854-Off.jsonl$' "$work/cp-calls") == 2)); then
+  ok "a stalled copy is cut off at its attempt cap and retried within the deadline"
+else
+  bad "a stalled copy was not retried within its cap (exit $rc, $((SECONDS - t0))s, $(grep -c '^raw-854-Off.jsonl$' "$work/cp-calls") copies)"
+fi
+
+# The files the scorer reads go first, so a deadline that runs out costs the logs before it costs the rows or samples.
+order="$(sed -n '/^export_replay_files() {$/,/^}$/p' hack/eks-serve/holdcap-study/lib.sh | tr -s ' \\\n' ' ')"
+if [[ "$order" =~ raw-\$name\.jsonl:raw\.jsonl.*sender\.json.*status\.json.*samples-\$name\.jsonl.*sampler-reads.*replay-\$name\.log ]]; then
+  ok "the export copies the rows, sender, status and samples before the logs"
+else
+  bad "the export does not put the scoring files first: $order"
+fi
+
+# A failed cell's recovery has a budget of its own: the normal export may have used the whole cell deadline already.
+rm -f "$CELL_DIR"/raw.jsonl "$OUT/EXPORT-INCOMPLETE"
+RECOVERY_EXPORT_SECONDS=20 fail_cell 854-Off "$CELL_DIR" 1 "$(($(date +%s) - 1))" "copy the replay files off the collector"
+if [[ -s "$CELL_DIR/raw.jsonl" && -s "$CELL_DIR/samples.jsonl" && -s "$CELL_DIR/raw.jsonl.status.json" ]]; then
+  ok "a failed cell's recovery export runs on its own budget after the cell deadline has passed"
+else
+  bad "the recovery export had no time once the cell deadline had passed: $(ls "$CELL_DIR")"
+fi
+
+# When even the recovery cannot copy the files, the collector's whole study directory is salvaged in one stream before
+# the collector and its emptyDir are deleted, and the salvage is kept on the operator's disk.
+CELL_DIR="$OUT/cells/855-Off"
+mkdir -p "$CELL_DIR"
+echo '{"index":3}' >"$work/collector/raw-855-Off.jsonl"
+rm -f "$OUT/EXPORT-INCOMPLETE" "$OUT/collector-salvage.tar"
+t0=$SECONDS
+STUB_SLEEP=30 COPY_ATTEMPT_MAX=1 RECOVERY_EXPORT_SECONDS=3 fail_cell 855-Off "$CELL_DIR" 1 "$(($(date +%s) - 1))" "the replay exited '1'"
+if ((SECONDS - t0 < 15)) && grep -q '855-Off' "$OUT/EXPORT-INCOMPLETE" 2>/dev/null; then
+  ok "a recovery export that cannot finish is bounded and marks the evidence as left on the collector"
+else
+  bad "the failed recovery took $((SECONDS - t0))s or left no EXPORT-INCOMPLETE mark"
+fi
+: >"$work/kubectl-calls"
+(SALVAGE_SECONDS=20 release_collector)
+salvage_line=$(grep -n 'exec collector -- tar cf - -C /study .' "$work/kubectl-calls" | head -1 | cut -d: -f1)
+delete_line=$(grep -n 'delete pod collector' "$work/kubectl-calls" | head -1 | cut -d: -f1)
+if tar tf "$OUT/collector-salvage.tar" 2>/dev/null | grep -q 'raw-855-Off.jsonl' &&
+  [[ -n "$salvage_line" && -n "$delete_line" ]] && ((salvage_line < delete_line)); then
+  ok "release salvages the collector's files to collector-salvage.tar before deleting it"
+else
+  bad "no salvage before the collector was deleted: $(cat "$work/kubectl-calls")"
+fi
+rm -f "$OUT/collector-salvage.tar"
+(STUB_SALVAGE_FAIL=1 SALVAGE_SECONDS=5 release_collector)
+if [[ ! -e "$OUT/collector-salvage.tar" && ! -e "$OUT/collector-salvage.tar.part" ]] &&
+  grep -q 'salvage' "$OUT/RELEASE-INCOMPLETE" 2>/dev/null; then
+  ok "a failed salvage keeps no partial tar and is said in RELEASE-INCOMPLETE"
+else
+  bad "a failed salvage left a partial tar or was not reported"
+fi
+rm -f "$OUT/EXPORT-INCOMPLETE" "$OUT/RELEASE-INCOMPLETE"
 
 # The repeat runs three repetitions, each a run directory of its own that score.py reads as it reads run 3's.
 # Every earlier study keeps one repetition laid out as before, so its runner and its archives read as they did.
