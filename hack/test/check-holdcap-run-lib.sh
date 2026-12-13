@@ -77,6 +77,7 @@ if [[ "\$*" == *" exec collector -- tar cf - -C /study ."* ]]; then
 fi
 # The collector's manifest of its study directory, which the salvage is checked against.
 if [[ "\$*" == *" exec collector -- sh -c "* ]]; then
+  sleep "\${STUB_MANIFEST_SLEEP:-0}"
   cd "$work/collector" && for f in *; do [ -f "\$f" ] && sha256sum "\$f"; done
   exit 0
 fi
@@ -275,6 +276,16 @@ if [[ ! -e "$OUT/collector-salvage.tar" ]] && grep -q 'salvage' "$OUT/RELEASE-IN
   ok "a salvage missing a file is refused against the collector's manifest, not kept as whole"
 else
   bad "a salvage missing its last file was kept as whole"
+fi
+# The manifest read is bounded by the salvage's own budget too, so a slow one cannot hold the teardown past it
+# (the review of 2d0261a6).
+rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
+t0=$SECONDS
+(STUB_MANIFEST_SLEEP=8 SALVAGE_SECONDS=2 release_collector)
+if ((SECONDS - t0 < 6)) && [[ ! -e "$OUT/collector-salvage.tar" ]]; then
+  ok "a slow manifest read ends with the salvage budget"
+else
+  bad "the salvage ran $((SECONDS - t0))s against a 2s budget"
 fi
 rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
 (STUB_SALVAGE_FAIL=1 SALVAGE_SECONDS=5 release_collector)
