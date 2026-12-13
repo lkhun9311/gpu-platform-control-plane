@@ -55,6 +55,11 @@ def client_rows(out, settings, reasons):
     """Every planned request with the status, [DONE] and usage the client saw for it."""
     raw = os.path.join(out, "client-raw", "out")
     n, prefix = settings["n"], settings["request_id_prefix"]
+    if not os.path.isdir(raw):
+        # A committed archive loses client-raw/out to the repository's out/ ignore rule.
+        # Its client-requests.jsonl is this function's own earlier output, not evidence, so it is neither trusted nor rewritten.
+        reasons.append("client-raw/out is missing, so the client's requests cannot be re-read from what it received")
+        return [], []
     exits = {}
     for f in glob.glob(os.path.join(raw, "exit.*")):
         for line in open(f):
@@ -237,7 +242,8 @@ def score(out):
         reasons.append("the seeded price table has no row for %s" % model)
     elif not provisional:
         pin, pout = D(str(price[model]["input_usd_per_mtok"])), D(str(price[model]["output_usd_per_mtok"]))
-        exact = sum((D(r["prompt_tokens"]) * pin + D(r["completion_tokens"]) * pout) / D(10**6) for r in good)
+        # The start is a Decimal so that a run with no good request is scored as a failure rather than crashing on int.
+        exact = sum(((D(r["prompt_tokens"]) * pin + D(r["completion_tokens"]) * pout) / D(10**6) for r in good), D(0))
         payable = exact.quantize(D("0.01"), rounding=decimal.ROUND_HALF_EVEN)
         money = {"expected_exact_usd": str(exact), "expected_total_usd": str(payable),
                  "invoice_exact_usd": str(inv.get("amount_usd_exact")), "invoice_total_usd": str(inv.get("total_usd"))}

@@ -237,8 +237,10 @@ for i in range(4):
         events.append('data: {"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d}}' % (prompt[i], completion[i]))
     events.append("data: [DONE]")
     open(os.path.join(raw, "%d.body" % i), "w").write("\n\n".join(events) + "\n\n")
-open(os.path.join(raw, "exit.0"), "w").write("0 0\n2 0\n")
-open(os.path.join(raw, "exit.1"), "w").write("1 0\n3 0\n")
+# no-good-request: every client wget failed, so the expected money is a sum over nothing.
+bad_exit = 1 if defect == "no-good-request" else 0
+open(os.path.join(raw, "exit.0"), "w").write("0 %d\n2 %d\n" % (bad_exit, bad_exit))
+open(os.path.join(raw, "exit.1"), "w").write("1 %d\n3 %d\n" % (bad_exit, bad_exit))
 
 gw = [{"accuracy": "engine_final", "contentEvents": 0, "costUSD": None, "cutShort": "", "endedAt": "2026-12-12T09:59:57.123456789Z",
        "entryId": "smoke-entry", "inputTokens": 1, "model": model, "outcome": "completed", "outputTokens": 32,
@@ -314,6 +316,12 @@ job = {"succeeded": 1, "failed": 0}
 if defect == "job-failed":
     job = {"succeeded": 0, "failed": 1}
 dump("job.json", job)
+# A run whose raw client output did not survive (the repository's out/ ignore rule drops it from a committed archive)
+# keeps the client-requests.jsonl its first scoring wrote, which a re-score must neither crash on nor overwrite.
+if defect == "no-client-raw":
+    import shutil
+    shutil.rmtree(os.path.join(out, "client-raw", "out"))
+    open(os.path.join(out, "client-requests.jsonl"), "w").write("kept\n")
 PY
 
 # scored DEFECT WANT_RC WANT_TEXT: builds the run with DEFECT and checks the scorer's exit and its stated reason.
@@ -348,6 +356,13 @@ scored job-failed 1 "the rating Job did not succeed once"
 scored no-invoice 1 "invoice.json is empty"
 scored not-caught-up 1 "which the run does not accept as provisional"
 scored not-caught-up-accepted 0 "verdict: PASS-PROVISIONAL"
+scored no-client-raw 1 "client-raw/out is missing"
+scored no-good-request 1 "0 of 4 client requests were answered"
+if [ "$(cat "$TMP/run-no-client-raw/client-requests.jsonl" 2>/dev/null)" = kept ]; then
+  ok "no-client-raw: the scorer left the archived client-requests.jsonl as it was"
+else
+  bad "no-client-raw: the scorer overwrote the archived client-requests.jsonl"
+fi
 
 # --- the cell scorer, on cells built in test_score_cells.py, each defect turning a PASS into FAIL or NOT_EXERCISED.
 if python3 -I -B "$REPO/hack/billing-e2e-kind/test_score_cells.py" >"$TMP/cells.out" 2>&1; then
