@@ -1,0 +1,694 @@
+02:25:15Z study gateway-ha-2026-12-12 target kind reps 3 commit 6a61e8bdceecd6d2abdf91a1fd79bcaac1f47c84, uncommitted files under cmd internal experiments config hack/gateway-ha: 0
+02:25:15Z == build
++ make docker-build IMG=controller:gwha
+docker build -t controller:gwha .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.61kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 ...
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.3s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 DONE 1.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#5 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 13.81kB done
+#7 DONE 0.0s
+
+#8 [builder 3/7] COPY go.mod go.mod
+#8 CACHED
+
+#9 [builder 4/7] COPY go.sum go.sum
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 2/7] WORKDIR /workspace
+#11 CACHED
+
+#12 [builder 6/7] COPY . .
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o manager cmd/main.go
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/manager .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:72d3968a81b016edbbd1d3fbdc8990dd4a7b4631c68cd8c51e4384489122e8e8 done
+#15 exporting config sha256:d3bafd78640dbf3fd8d460c9158c4e5efbb5305ad5d27e430871044e5c1509a4 done
+#15 exporting attestation manifest sha256:9d2e0811c1e27e15c953be0f7d92a244e0f886247c36989d7b6d3a4252e9bae5
+#15 exporting attestation manifest sha256:9d2e0811c1e27e15c953be0f7d92a244e0f886247c36989d7b6d3a4252e9bae5 0.1s done
+#15 exporting manifest list sha256:b44796be9598240b9c6ba2b6f08bf8095f82d599cf884482d5c971ea973eefd6 0.0s done
+#15 naming to docker.io/library/controller:gwha done
+#15 unpacking to docker.io/library/controller:gwha done
+#15 DONE 0.1s
++ make docker-build-gateway GATEWAY_IMG=gateway:gwha
+docker build -t gateway:gwha -f Dockerfile.gateway .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 DONE 0.0s
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#7 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 13.81kB done
+#5 DONE 0.0s
+
+#8 [builder 4/7] COPY go.sum go.sum
+#8 CACHED
+
+#9 [builder 6/7] COPY . .
+#9 CACHED
+
+#10 [builder 2/7] WORKDIR /workspace
+#10 CACHED
+
+#11 [builder 3/7] COPY go.mod go.mod
+#11 CACHED
+
+#12 [builder 5/7] RUN go mod download
+#12 CACHED
+
+#13 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:7a7cea963f40eb6bb04824a601533c9f7eb91b3e535f802bbd27b76c24e49beb done
+#15 exporting config sha256:9333256446a14cd03d516a5e10c34b427b563c9eef27013323afd2762bff3014 done
+#15 exporting attestation manifest sha256:f837a8e48f34afe89e0973e0a18d3cc666dcb85708fa5b44f8f3afdb46447602 0.1s done
+#15 exporting manifest list sha256:09a9e42f7b8d87d878507cd9ee7359180c580dfb8e0792fbab840992560d8130
+#15 exporting manifest list sha256:09a9e42f7b8d87d878507cd9ee7359180c580dfb8e0792fbab840992560d8130 0.0s done
+#15 naming to docker.io/library/gateway:gwha done
+#15 unpacking to docker.io/library/gateway:gwha done
+#15 DONE 0.1s
++ make docker-build-benchharness BENCHHARNESS_IMG=benchharness:gwha
+docker build -t benchharness:gwha -f Dockerfile.benchharness .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.benchharness
+#1 transferring dockerfile: 1.87kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#2 DONE 0.0s
+
+#3 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#7 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#7 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 13.81kB done
+#5 DONE 0.0s
+
+#8 [builder 2/7] WORKDIR /workspace
+#8 CACHED
+
+#9 [builder 3/7] COPY go.mod go.mod
+#9 CACHED
+
+#10 [builder 5/7] RUN go mod download
+#10 CACHED
+
+#11 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o benchharness ./cmd/benchharness
+#11 CACHED
+
+#12 [builder 4/7] COPY go.sum go.sum
+#12 CACHED
+
+#13 [builder 6/7] COPY . .
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/benchharness .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:38d2aec71933328875ab0a822f5c23607bdaebcde50a237abb90124c2e07732e done
+#15 exporting config sha256:a694040c46b5731cb17e15119ec61ca7a8cc68f06b774d0d1bbd03aa7d7ab85d done
+#15 exporting attestation manifest sha256:fb82e927b08050442d9c4e6f84980fe3a83c7fe0fd5db659bb4ed295a000c6d7 0.1s done
+#15 exporting manifest list sha256:91e1e66088c2b9716ccaf5069aa2a9f7b788944c557492273bbc38268e20cc60
+#15 exporting manifest list sha256:91e1e66088c2b9716ccaf5069aa2a9f7b788944c557492273bbc38268e20cc60 0.0s done
+#15 naming to docker.io/library/benchharness:gwha done
+#15 unpacking to docker.io/library/benchharness:gwha done
+#15 DONE 0.1s
++ docker pull redis:7.4.7-alpine
+7.4.7-alpine: Pulling from library/redis
+Digest: sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+Status: Image is up to date for redis:7.4.7-alpine
+docker.io/library/redis:7.4.7-alpine
+02:25:20Z == cluster gwha
++ ko_create gwha ~/workspace/temp/tmp-disk/kind-owned-20261212T022515Z-1211977-30029 --kubeconfig ~/workspace/temp/tmp-disk/gwha-04apwO/kubeconfig --config ~/workspace/temp/tmp-disk/gwha-04apwO/kind.yaml
+Creating cluster "gwha" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦 📦 📦   ...
+ ✓ Preparing nodes 📦 📦 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Joining worker nodes 🚜  ...
+ ✓ Joining worker nodes 🚜
+Set kubectl context to "kind-gwha"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-gwha --kubeconfig ~/workspace/temp/tmp-disk/gwha-04apwO/kubeconfig
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/
++ kind load docker-image controller:gwha --name gwha
+Image: "controller:gwha" with ID "sha256:b44796be9598240b9c6ba2b6f08bf8095f82d599cf884482d5c971ea973eefd6" not yet present on node "gwha-control-plane", loading...
+Image: "controller:gwha" with ID "sha256:b44796be9598240b9c6ba2b6f08bf8095f82d599cf884482d5c971ea973eefd6" not yet present on node "gwha-worker", loading...
+Image: "controller:gwha" with ID "sha256:b44796be9598240b9c6ba2b6f08bf8095f82d599cf884482d5c971ea973eefd6" not yet present on node "gwha-worker2", loading...
++ kind load docker-image gateway:gwha --name gwha
+Image: "gateway:gwha" with ID "sha256:09a9e42f7b8d87d878507cd9ee7359180c580dfb8e0792fbab840992560d8130" not yet present on node "gwha-control-plane", loading...
+Image: "gateway:gwha" with ID "sha256:09a9e42f7b8d87d878507cd9ee7359180c580dfb8e0792fbab840992560d8130" not yet present on node "gwha-worker", loading...
+Image: "gateway:gwha" with ID "sha256:09a9e42f7b8d87d878507cd9ee7359180c580dfb8e0792fbab840992560d8130" not yet present on node "gwha-worker2", loading...
++ kind load docker-image benchharness:gwha --name gwha
+Image: "benchharness:gwha" with ID "sha256:91e1e66088c2b9716ccaf5069aa2a9f7b788944c557492273bbc38268e20cc60" not yet present on node "gwha-control-plane", loading...
+Image: "benchharness:gwha" with ID "sha256:91e1e66088c2b9716ccaf5069aa2a9f7b788944c557492273bbc38268e20cc60" not yet present on node "gwha-worker", loading...
+Image: "benchharness:gwha" with ID "sha256:91e1e66088c2b9716ccaf5069aa2a9f7b788944c557492273bbc38268e20cc60" not yet present on node "gwha-worker2", loading...
++ docker save --platform linux/amd64 -o ~/workspace/temp/tmp-disk/gwha-04apwO/redis.tar redis:7.4.7-alpine
++ kind load image-archive ~/workspace/temp/tmp-disk/gwha-04apwO/redis.tar --name gwha
+02:25:49Z == kueue, CRDs, operator
++ k apply --server-side -f https://github.com/kubernetes-sigs/kueue/releases/download/v0.18.3/manifests.yaml
+namespace/kueue-system serverside-applied
+customresourcedefinition.apiextensions.k8s.io/admissionchecks.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/clusterqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/cohorts.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/localqueues.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueclusters.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/multikueueconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/provisioningrequestconfigs.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/resourceflavors.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/topologies.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadpriorityclasses.kueue.x-k8s.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloads.kueue.x-k8s.io serverside-applied
+serviceaccount/kueue-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/kueue-leader-election-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-role serverside-applied
+role.rbac.authorization.k8s.io/kueue-manager-secrets-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-batch-user-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-clusterqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-cohort-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jaxjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-job-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-jobset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-leaderworkerset-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-localqueue-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-mpijob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-paddlejob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-cq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pending-workloads-lq-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-pytorchjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-raycluster-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-rayservice-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-resourceflavor-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-sparkapplication-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-tfjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-topology-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-trainjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-workload-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/kueue-xgboostjob-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-visibility-server-auth-reader serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-leader-election-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-clusterprofiles-rolebinding serverside-applied
+rolebinding.rbac.authorization.k8s.io/kueue-manager-secrets-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/kueue-metrics-auth-rolebinding serverside-applied
+configmap/kueue-manager-config serverside-applied
+secret/kueue-webhook-server-cert serverside-applied
+service/kueue-controller-manager-metrics-service serverside-applied
+service/kueue-visibility-server serverside-applied
+service/kueue-webhook-service serverside-applied
+deployment.apps/kueue-controller-manager serverside-applied
+apiservice.apiregistration.k8s.io/v1beta1.visibility.kueue.x-k8s.io serverside-applied
+apiservice.apiregistration.k8s.io/v1beta2.visibility.kueue.x-k8s.io serverside-applied
+mutatingwebhookconfiguration.admissionregistration.k8s.io/kueue-mutating-webhook-configuration serverside-applied
+validatingwebhookconfiguration.admissionregistration.k8s.io/kueue-validating-webhook-configuration serverside-applied
++ k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s
+deployment.apps/kueue-controller-manager condition met
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
+namespace/gpu-platform-control-plane-system created
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+Error from server (InternalError): Internal error occurred: failed calling webhook "mdeployment.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-apps-v1-deployment?timeout=10s": dial tcp 10.96.81.247:443: connect: connection refused
+namespace/gpu-platform-control-plane-system serverside-applied
+serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
+role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
+clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
+deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:gwha
+deployment.apps/gpu-platform-control-plane-controller-manager image updated
++ k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=180s
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+02:26:25Z == namespaces, Redis, client
++ k create namespace gateway-ha
+namespace/gateway-ha created
++ k label namespace gateway-ha gwha.lkhun9311.github.io/study=gateway-ha-2026-12-12
+namespace/gateway-ha labeled
++ k create namespace gateway-ha-serving
+namespace/gateway-ha-serving created
++ k label namespace gateway-ha-serving gwha.lkhun9311.github.io/study=gateway-ha-2026-12-12
+namespace/gateway-ha-serving labeled
+secret/gateway-api-keys created
+deployment.apps/gateway-redis created
+service/gateway-redis created
+pod/gwha-client created
++ k -n gateway-ha rollout status deploy/gateway-redis --timeout=180s
+Waiting for deployment "gateway-redis" rollout to finish: 0 of 1 updated replicas are available...
+deployment "gateway-redis" successfully rolled out
++ k -n gateway-ha wait --for=condition=Ready pod/gwha-client --timeout=180s
+pod/gwha-client condition met
++ k -n gateway-ha cp ~/workspace/temp/tmp-disk/gwha-04apwO/loadgen gwha-client:/tmp/loadgen
++ k -n gateway-ha exec gwha-client -- sh -c chmod +x /tmp/loadgen && mkdir -p /tmp/runs
+02:26:26Z == tenants and stubs
+gpuquotapolicy.platform.lkhun9311.github.io/gwha-tenant-load created
+gpuquotapolicy.platform.lkhun9311.github.io/gwha-tenant-rl created
+gpuquotapolicy.platform.lkhun9311.github.io/gwha-tenant-cap created
+gpuquotapolicy.platform.lkhun9311.github.io/gwha-tenant-grl created
+gpuquotapolicy.platform.lkhun9311.github.io/gwha-tenant-gcap created
+inferencedeployment.platform.lkhun9311.github.io/stub created
+inferencedeployment.platform.lkhun9311.github.io/stubcap created
+inferencedeployment.platform.lkhun9311.github.io/stublong created
++ k -n gateway-ha-serving rollout status deploy/stub --timeout=240s
+Waiting for deployment "stub" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "stub" rollout to finish: 1 of 2 updated replicas are available...
+deployment "stub" successfully rolled out
++ k -n gateway-ha-serving rollout status deploy/stubcap --timeout=240s
+deployment "stubcap" successfully rolled out
++ k -n gateway-ha-serving rollout status deploy/stublong --timeout=240s
+deployment "stublong" successfully rolled out
+02:26:27Z == rep 1 test D only
+serviceaccount/gwha-gateway serverside-applied
+role.rbac.authorization.k8s.io/gwha-gateway-secret-reader serverside-applied
+clusterrole.rbac.authorization.k8s.io/gwha-gateway-role serverside-applied
+rolebinding.rbac.authorization.k8s.io/gwha-gateway-secret-reader-binding serverside-applied
+clusterrolebinding.rbac.authorization.k8s.io/gwha-gateway-rolebinding serverside-applied
+service/gwha-gateway serverside-applied
+deployment.apps/gwha-gateway serverside-applied
+poddisruptionbudget.policy/gwha-gateway serverside-applied
++ k -n gateway-ha rollout status deploy/gwha-gateway --timeout=240s
+Waiting for deployment "gwha-gateway" rollout to finish: 0 out of 3 new replicas have been updated...
+Waiting for deployment "gwha-gateway" rollout to finish: 0 of 3 updated replicas are available...
+Waiting for deployment "gwha-gateway" rollout to finish: 1 of 3 updated replicas are available...
+Waiting for deployment "gwha-gateway" rollout to finish: 2 of 3 updated replicas are available...
+deployment "gwha-gateway" successfully rolled out
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+02:26:52Z arm tobe: 3 replica(s) serving
++ k -n gateway-ha rollout restart deploy/gateway-redis
+deployment.apps/gateway-redis restarted
++ k -n gateway-ha rollout status deploy/gateway-redis --timeout=120s
+Waiting for deployment "gateway-redis" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway-redis" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gateway-redis" rollout to finish: 1 old replicas are pending termination...
+deployment "gateway-redis" successfully rolled out
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+steps_run=1 rows=100 stopped="" interrupted=false
+tar: removing leading '/' from member names
++ k -n gateway-ha scale deploy/gateway-redis --replicas=0
+deployment.apps/gateway-redis scaled
++ k -n gateway-ha wait --for=delete pod -l app=gwha-redis --timeout=60s
+pod/gateway-redis-6b4596b6c9-v7cmc condition met
++ k -n gateway-ha scale deploy/gateway-redis --replicas=1
+deployment.apps/gateway-redis scaled
+error: unable to upgrade connection: container not found ("redis")
+error: unable to upgrade connection: container not found ("redis")
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r1.jsonl ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r1.jsonl
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r1.meta.json ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r1.meta.json
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r1.log ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r1.log
+tar: removing leading '/' from member names
+02:28:55Z   rediskill-tobe-r1: steps_run=1 rows=9000 stopped="" interrupted=false
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r1.jsonl ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r1.jsonl
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r1.meta.json ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r1.meta.json
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r1.log ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r1.log
+tar: removing leading '/' from member names
+02:28:55Z   rediskillcap-tobe-r1: steps_run=1 rows=9000 stopped="" interrupted=false
+02:28:55Z == rep 2 test D only
++ k -n gateway-ha rollout restart deploy/gateway-redis
+deployment.apps/gateway-redis restarted
++ k -n gateway-ha rollout status deploy/gateway-redis --timeout=120s
+Waiting for deployment "gateway-redis" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway-redis" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gateway-redis" rollout to finish: 1 old replicas are pending termination...
+deployment "gateway-redis" successfully rolled out
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+steps_run=1 rows=100 stopped="" interrupted=false
+tar: removing leading '/' from member names
++ k -n gateway-ha scale deploy/gateway-redis --replicas=0
+deployment.apps/gateway-redis scaled
++ k -n gateway-ha wait --for=delete pod -l app=gwha-redis --timeout=60s
+pod/gateway-redis-58884b9c54-ppccg condition met
++ k -n gateway-ha scale deploy/gateway-redis --replicas=1
+deployment.apps/gateway-redis scaled
+error: unable to upgrade connection: container not found ("redis")
+error: unable to upgrade connection: container not found ("redis")
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r2.jsonl ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r2.jsonl
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r2.meta.json ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r2.meta.json
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r2.log ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r2.log
+tar: removing leading '/' from member names
+02:30:59Z   rediskill-tobe-r2: steps_run=1 rows=9000 stopped="" interrupted=false
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r2.jsonl ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r2.jsonl
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r2.meta.json ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r2.meta.json
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r2.log ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r2.log
+tar: removing leading '/' from member names
+02:30:59Z   rediskillcap-tobe-r2: steps_run=1 rows=9000 stopped="" interrupted=false
+02:30:59Z == rep 3 test D only
++ k -n gateway-ha rollout restart deploy/gateway-redis
+deployment.apps/gateway-redis restarted
++ k -n gateway-ha rollout status deploy/gateway-redis --timeout=120s
+Waiting for deployment "gateway-redis" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "gateway-redis" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gateway-redis" rollout to finish: 1 old replicas are pending termination...
+deployment "gateway-redis" successfully rolled out
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+wget: server returned error: HTTP/1.1 503 Service Unavailable
+command terminated with exit code 1
+steps_run=1 rows=100 stopped="" interrupted=false
+tar: removing leading '/' from member names
++ k -n gateway-ha scale deploy/gateway-redis --replicas=0
+deployment.apps/gateway-redis scaled
++ k -n gateway-ha wait --for=delete pod -l app=gwha-redis --timeout=60s
+pod/gateway-redis-54668b7967-tsk4k condition met
++ k -n gateway-ha scale deploy/gateway-redis --replicas=1
+deployment.apps/gateway-redis scaled
+error: unable to upgrade connection: container not found ("redis")
+error: unable to upgrade connection: container not found ("redis")
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r3.jsonl ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r3.jsonl
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r3.meta.json ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r3.meta.json
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskill-tobe-r3.log ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskill-tobe-r3.log
+tar: removing leading '/' from member names
+02:33:03Z   rediskill-tobe-r3: steps_run=1 rows=9000 stopped="" interrupted=false
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r3.jsonl ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r3.jsonl
+tar: removing leading '/' from member names
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r3.meta.json ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r3.meta.json
++ k -n gateway-ha cp gwha-client:/tmp/runs/rediskillcap-tobe-r3.log ~/workspace/temp/tmp-disk/gwha-run-3d/runs/rediskillcap-tobe-r3.log
+02:33:03Z   rediskillcap-tobe-r3: steps_run=1 rows=9000 stopped="" interrupted=false
+02:33:03Z == manifest and score
+study gateway-ha-2026-12-12  run gwha-run-3d  commit 6a61e8bdceecd6d2abdf91a1fd79bcaac1f47c84  target kind  reps 3
+
+A. throughput ramp: max sustained RPS per repetition
+  comparison: inconclusive (max sustained RPS: 0 conclusive asis repetitions, under 2)
+
+B_podkill
+  podkill-asis-r1: {"refused": "podkill-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-asis-r2: {"refused": "podkill-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-asis-r3: {"refused": "podkill-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-tobe-r1: {"refused": "podkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-tobe-r2: {"refused": "podkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  podkill-tobe-r3: {"refused": "podkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  comparison: {"failed": {"verdict": "inconclusive", "why": "pod kill failed: 0 conclusive asis and 0 tobe repetitions, under 2"}, "recovery_s": {"verdict": "inconclusive", "why": "pod kill recovery_s: 0 conclusive asis and 0 tobe repetitions, under 2"}}
+  not_recovered_in_window: {"asis": 0, "tobe": 0}
+
+C_rolling
+  rolling-asis-r1: {"refused": "rolling-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-asis-r2: {"refused": "rolling-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-asis-r3: {"refused": "rolling-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-tobe-r1: {"refused": "rolling-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-tobe-r2: {"refused": "rolling-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  rolling-tobe-r3: {"refused": "rolling-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: {"asis": {"errors": [], "zero_downtime": "inconclusive"}, "tobe": {"errors": [], "zero_downtime": "inconclusive"}}
+
+D_rediskill
+  rediskill-tobe-r1: {"after_n": 6991, "availability": true, "baseline_errors": 0, "baseline_n": 1509, "completed_while_down": 0, "down": {"completed": 0, "n": 1044, "refused_by_gate": 1044}, "exposure": true, "failed": 1277, "failed_by": {"http_5xx:rate_limit_unavailable": 1277}, "outage_s": 11.231, "pass": true, "recovered_in_window": true, "recovery_s": 13.0, "refusals": {"rate_limit_unavailable": 1277}, "safety": true}
+  rediskill-tobe-r2: {"after_n": 6990, "availability": true, "baseline_errors": 0, "baseline_n": 1510, "completed_while_down": 0, "down": {"completed": 0, "n": 1043, "refused_by_gate": 1043}, "exposure": true, "failed": 1311, "failed_by": {"http_5xx:rate_limit_unavailable": 1311}, "outage_s": 11.774, "pass": true, "recovered_in_window": true, "recovery_s": 14.0, "refusals": {"rate_limit_unavailable": 1311}, "safety": true}
+  rediskill-tobe-r3: {"after_n": 6990, "availability": true, "baseline_errors": 0, "baseline_n": 1510, "completed_while_down": 0, "down": {"completed": 0, "n": 1044, "refused_by_gate": 1044}, "exposure": true, "failed": 1412, "failed_by": {"http_5xx:rate_limit_unavailable": 1412}, "outage_s": 11.818, "pass": true, "recovered_in_window": true, "recovery_s": 15.0, "refusals": {"rate_limit_unavailable": 1412}, "safety": true}
+  rediskillcap-tobe-r1: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 1045, "refused_by_gate": 1045}, "exposure": true, "failed": 2209, "failed_by": {"http_5xx:inflight_recovering": 1000, "http_5xx:inflight_unavailable": 1209}, "hold": {"completed": 0, "n": 914, "refused_by_gate": 914}, "outage_s": 11.231, "pass": true, "recovered_in_window": true, "recovery_s": 23.0, "refusals": {"inflight_recovering": 1000, "inflight_unavailable": 1209}, "safety": true}
+  rediskillcap-tobe-r2: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 1043, "refused_by_gate": 1043}, "exposure": true, "failed": 2278, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 1277}, "hold": {"completed": 0, "n": 912, "refused_by_gate": 912}, "outage_s": 11.774, "pass": true, "recovered_in_window": true, "recovery_s": 23.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 1277}, "safety": true}
+  rediskillcap-tobe-r3: {"after_n": 6995, "availability": true, "baseline_errors": 0, "baseline_n": 1505, "completed_in_hold": 0, "completed_while_down": 0, "down": {"completed": 0, "n": 1043, "refused_by_gate": 1043}, "exposure": true, "failed": 2330, "failed_by": {"http_5xx:inflight_recovering": 1001, "http_5xx:inflight_unavailable": 1329}, "hold": {"completed": 0, "n": 912, "refused_by_gate": 912}, "outage_s": 11.818, "pass": true, "recovered_in_window": true, "recovery_s": 24.0, "refusals": {"inflight_recovering": 1001, "inflight_unavailable": 1329}, "safety": true}
+  verdict: "pass"
+
+E_capkill
+  capkill-tobe-r1: {"refused": "capkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  capkill-tobe-r2: {"refused": "capkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  capkill-tobe-r3: {"refused": "capkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: "inconclusive"
+
+F_redisfreeze
+  redisfreeze-tobe-r1: {"refused": "redisfreeze-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreeze-tobe-r2: {"refused": "redisfreeze-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreeze-tobe-r3: {"refused": "redisfreeze-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreezecap-tobe-r1: {"refused": "redisfreezecap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreezecap-tobe-r2: {"refused": "redisfreezecap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  redisfreezecap-tobe-r3: {"refused": "redisfreezecap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: "inconclusive"
+
+G_ratelimit
+  ratelimit-asis-r1: {"refused": "ratelimit-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-asis-r2: {"refused": "ratelimit-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-asis-r3: {"refused": "ratelimit-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-tobe-r1: {"refused": "ratelimit-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-tobe-r2: {"refused": "ratelimit-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-tobe-r3: {"refused": "ratelimit-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-control-r1: {"refused": "ratelimit-control-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-control-r2: {"refused": "ratelimit-control-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  ratelimit-control-r3: {"refused": "ratelimit-control-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: {"asis": "inconclusive", "control": "inconclusive", "tobe": "inconclusive"}
+
+H_cap
+  cap-asis-r1: {"refused": "cap-asis-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-asis-r2: {"refused": "cap-asis-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-asis-r3: {"refused": "cap-asis-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-tobe-r1: {"refused": "cap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-tobe-r2: {"refused": "cap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-tobe-r3: {"refused": "cap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-control-r1: {"refused": "cap-control-r1: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-control-r2: {"refused": "cap-control-r2: no health gate record, so the arm may have been unhealthy when the run began"}
+  cap-control-r3: {"refused": "cap-control-r3: no health gate record, so the arm may have been unhealthy when the run began"}
+  verdict: {"asis": "inconclusive", "control": "inconclusive", "tobe": "inconclusive"}
+
+REFUSED: ramp-asis-r1: ramp-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-asis-r2: ramp-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-asis-r3: ramp-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-tobe-r1: ramp-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-tobe-r2: ramp-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-tobe-r3: ramp-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-direct-r1: ramp-direct-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-direct-r2: ramp-direct-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ramp-direct-r3: ramp-direct-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-asis-r1: podkill-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-asis-r2: podkill-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-asis-r3: podkill-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-tobe-r1: podkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-tobe-r2: podkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: podkill-tobe-r3: podkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-asis-r1: rolling-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-asis-r2: rolling-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-asis-r3: rolling-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-tobe-r1: rolling-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-tobe-r2: rolling-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: rolling-tobe-r3: rolling-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreeze-tobe-r1: redisfreeze-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreeze-tobe-r2: redisfreeze-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreeze-tobe-r3: redisfreeze-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreezecap-tobe-r1: redisfreezecap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreezecap-tobe-r2: redisfreezecap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: redisfreezecap-tobe-r3: redisfreezecap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: capkill-tobe-r1: capkill-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: capkill-tobe-r2: capkill-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: capkill-tobe-r3: capkill-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-asis-r1: ratelimit-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-asis-r2: ratelimit-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-asis-r3: ratelimit-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-tobe-r1: ratelimit-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-tobe-r2: ratelimit-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-tobe-r3: ratelimit-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-control-r1: ratelimit-control-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-control-r2: ratelimit-control-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: ratelimit-control-r3: ratelimit-control-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-asis-r1: cap-asis-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-asis-r2: cap-asis-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-asis-r3: cap-asis-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-tobe-r1: cap-tobe-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-tobe-r2: cap-tobe-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-tobe-r3: cap-tobe-r3: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-control-r1: cap-control-r1: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-control-r2: cap-control-r2: no health gate record, so the arm may have been unhealthy when the run began
+REFUSED: cap-control-r3: cap-control-r3: no health gate record, so the arm may have been unhealthy when the run began
+INCONCLUSIVE: A: max sustained RPS: 0 conclusive asis repetitions, under 2
+INCONCLUSIVE: B_podkill: asis's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: B_podkill: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: C_rolling: asis's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: C_rolling: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: D_rediskill: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: F_redisfreeze: tobe's median max sustained RPS is None, under 200, so a 100/s drill may be near overload
+INCONCLUSIVE: G_ratelimit: the control's verdict is inconclusive, not fail, so the test is not shown able to see over-admission
+INCONCLUSIVE: H_cap: the control's verdict is inconclusive, not fail, so the test is not shown able to see over-admission
+02:33:04Z scorer exit 1 (0: every registered number computed; 1: something refused or inconclusive)
+4d8053bbdef69c9adf9d2f83a4945f98efa85d45e88b6062a7e2c112fedd078d
+db5e0992bf532901753c5271e170ee116a903f109442efb31dcf5cd8d27810af
+e10f070a3dfd5ad7c1eb970ed0982ad8d36e5f5d1c66b18d63a3121c30a1fc59

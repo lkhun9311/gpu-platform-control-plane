@@ -1,0 +1,46 @@
+{
+  "ok": true,
+  "attempts": [
+    {
+      "host_ms": 1797038055039.712,
+      "pods_ok": true,
+      "endpoints_before": "3",
+      "endpoints_after": "3",
+      "pods_stable": true,
+      "probe_n": 100,
+      "probe_errors": 0
+    }
+  ],
+  "pods": {
+    "gwha-gateway-64b9d6b595-5z5nc": {
+      "uid": "ab1a1027-dc63-47e3-b6c6-389b1f292dfa",
+      "container": "containerd://ba48729d6c35f6e8b800e83c1166c67afb8a54c569a2027f83fae4ffba1ebd8f",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    },
+    "gwha-gateway-64b9d6b595-zgtkv": {
+      "uid": "7269bbe8-c27b-45f2-bace-9ec52d74c02d",
+      "container": "containerd://11c63317f0d155c99854674751764890892eddc226a95337aeb97370bb47be66",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    },
+    "gwha-gateway-64b9d6b595-zn88c": {
+      "uid": "94bc1eee-2825-409c-bdc0-ef48e5f51ac9",
+      "container": "containerd://c351240648e8e46e5cd6002df6d81aa6cab1f7aa21bedc87d063c261836d477f",
+      "restarts": 0,
+      "ready": true,
+      "waiting": null,
+      "terminating": false,
+      "last_reason": null,
+      "last_exit": null
+    }
+  }
+}

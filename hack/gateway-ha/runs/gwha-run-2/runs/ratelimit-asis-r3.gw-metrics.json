@@ -1,0 +1,17 @@
+{
+  "before": {
+    "gwha-gateway-689ff6787b-vw6rs": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 6980,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 6980
+    }
+  },
+  "after": {
+    "gwha-gateway-689ff6787b-vw6rs": {
+      "gpuaas_gateway_inflight_decisions_total{decision=\"admitted\",tenant=\"tenant-load\"}": 6980,
+      "gpuaas_gateway_rate_limited_total{tenant=\"tenant-rl\"}": 1191,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stub\",tenant=\"tenant-load\"}": 6980,
+      "gpuaas_gateway_requests_total{code=\"200\",model=\"stubcap\",tenant=\"tenant-rl\"}": 609,
+      "gpuaas_gateway_requests_total{code=\"429\",model=\"\",tenant=\"tenant-rl\"}": 1191
+    }
+  }
+}

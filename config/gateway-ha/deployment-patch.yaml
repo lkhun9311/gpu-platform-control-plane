@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: system
+spec:
+  replicas: 3
+  # The base's Recreate exists because two memory-store gateways would each keep their own buckets.
+  # On the shared store a surged Pod shares them, so a rollout can replace one Pod at a time and keep three serving.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    spec:
+      # The preStop sleep runs first, then the gateway's own 25 s drain and its 5 s exit budget.
+      terminationGracePeriodSeconds: 40
+      topologySpreadConstraints:
+      # One node's loss takes at most one more replica than any other node's.
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        # A node no gateway may run on, such as a tainted control plane, is not a domain the skew counts.
+        nodeTaintsPolicy: Honor
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: gpu-platform-control-plane
+            app.kubernetes.io/component: gateway
+      # Zones are preferred, not required, so a single-zone cluster still schedules all three.
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: gpu-platform-control-plane
+            app.kubernetes.io/component: gateway
+      containers:
+      - name: gateway
+        args:
+        - --rate-limit-store=redis
+        - --rate-limit-redis-addr=gateway-redis:6379
+        # Fail-closed: a replica that cannot reach Redis refuses with 503 instead of applying a limit only it can see.
+        - --rate-limit-redis-failure-policy=closed
+        - --tenant-max-inflight=*=100000
+        lifecycle:
+          # The Pod leaves the Service's endpoints while it sleeps, so new connections stop arriving before the
+          # gateway stops accepting them.
+          preStop:
+            sleep:
+              seconds: 5
