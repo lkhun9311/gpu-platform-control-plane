@@ -67,7 +67,7 @@ func ReadStore(ctx context.Context, s *Store, keep func(ExportedRecord) bool) (L
 	out := Ledgers{IDs: []string{s.ID()}}
 	after := int64(0)
 	for {
-		page, err := s.After(ctx, after, MaxExportLimit)
+		page, err := s.page(ctx, after, MaxExportLimit, false)
 		if err != nil {
 			return Ledgers{}, err
 		}

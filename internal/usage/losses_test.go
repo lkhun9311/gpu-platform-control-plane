@@ -461,3 +461,37 @@ func TestAFailedRecoveryKeepsTheMarkerThroughACleanEnd(t *testing.T) {
 		t.Fatalf("the unclean exit's marker is gone after a run whose start could not record it (%d markers)", open)
 	}
 }
+
+// A ledger written before the loss tables existed is at the same schema version, so OpenForRead accepts it.
+// The invoice and reconcile commands read only its records, as they always did, so its lack of loss tables must not
+// stop them, and the read must not add the tables either.
+// Mutation that turns this red: have ReadStore read through After, which queries ledger_losses and ledger_created.
+func TestReadStoreReadsALedgerOlderThanTheLossTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	w, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Append([]Record{storedRecord("a")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"ledger_losses", "ledger_created", "open_run"} {
+		if _, err := w.db.Exec(`DROP TABLE ` + table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = w.Close()
+	r, err := OpenForRead(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	in, err := ReadStore(context.Background(), r, nil)
+	if err != nil || len(in.Rows) != 1 {
+		t.Fatalf("read %d rows, %v; a ledger without loss tables must still be readable", len(in.Rows), err)
+	}
+	var n int
+	if err := r.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'ledger_losses'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the read left %d ledger_losses tables (%v)", n, err)
+	}
+}

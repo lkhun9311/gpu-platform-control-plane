@@ -157,8 +157,15 @@ type ExportPage struct {
 	CreatedAt string `json:"createdAt"`
 }
 
-// After returns up to limit records with Seq above after, in Seq order.
+// After returns up to limit records with Seq above after, in Seq order, with the file's losses and creation time.
 func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, error) {
+	return s.page(ctx, after, limit, true)
+}
+
+// page reads one export page; withLosses also reads the loss and creation tables in the same snapshot.
+// ReadStore passes false: the invoice and reconcile commands read only records, and a ledger written before those tables
+// existed is at the same schema version and has none, so requiring them would refuse a file they always could read.
+func (s *Store) page(ctx context.Context, after int64, limit int, withLosses bool) (ExportPage, error) {
 	page := ExportPage{LedgerID: s.id, Records: []ExportedRecord{}}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -177,11 +184,13 @@ func (s *Store) After(ctx context.Context, after int64, limit int) (ExportPage, 
 		return page, fmt.Errorf("usage export: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	if page.Losses, err = losses(ctx, tx); err != nil {
-		return page, err
-	}
-	if page.CreatedAt, err = created(ctx, tx); err != nil {
-		return page, err
+	if withLosses {
+		if page.Losses, err = losses(ctx, tx); err != nil {
+			return page, err
+		}
+		if page.CreatedAt, err = created(ctx, tx); err != nil {
+			return page, err
+		}
 	}
 	for rows.Next() {
 		var r ExportedRecord
