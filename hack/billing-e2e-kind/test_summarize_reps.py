@@ -86,6 +86,21 @@ class SummarizeRepsTest(unittest.TestCase):
         self.assertEqual((rc, s["verdict"]), (1, "FAIL"))
         self.assertIn("client-cancel", " ".join(s["problems"]))
 
+    def test_a_run_whose_cell_verdict_is_missing_or_not_pass_fails_the_set(self):
+        # verdict.json alone says PASS; the cell's own record is what the claim rests on.
+        for damage in ("missing", "FAIL"):
+            def build(base, damage=damage):
+                run(base, "full", full())
+                run(base, "cuts-01", {c: "PASS" for c in CUTS})
+                f = os.path.join(base, "cuts-01", "cells", "engine-cut", "cell-verdict.json")
+                if damage == "missing":
+                    os.remove(f)
+                else:
+                    json.dump({"verdict": "FAIL", "checks": {}}, open(f, "w"))
+            rc, s = self.summarize(build, 1)
+            self.assertEqual((rc, s["verdict"]), (1, "FAIL"), damage)
+            self.assertIn("cuts-01: engine-cut", " ".join(s["problems"]), damage)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,11 @@ cd "$(dirname "$0")/../.." || exit 1
 BASE=${BASE:?BASE names the directory the runs are written under}
 REPS=${REPS:-10}
 [[ $REPS =~ ^[0-9]+$ ]] && [ "$REPS" -ge 1 ] || { echo "REPS must be a whole number of at least 1, got '$REPS'" >&2; exit 2; }
+# Runs left in BASE by an earlier invocation would be summarized as this one's if every new run failed before scoring.
+if [ -d "$BASE" ] && [ -n "$(ls -A "$BASE")" ]; then
+  echo "BASE $BASE already holds files; each set of runs needs a directory of its own" >&2
+  exit 2
+fi
 # The full set is every cell the target allows, so an inherited CELLS must not narrow it.
 unset CELLS
 mkdir -p "$BASE/full" || exit 1

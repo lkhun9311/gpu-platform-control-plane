@@ -47,6 +47,9 @@ def main(base, reps):
         for cell in scored:
             cv = load(os.path.join(d, "cells", cell, "cell-verdict.json")) or {}
             verdict = cv.get("verdict", "ABSENT")
+            # The cell's own record is what the claim rests on, so a missing or disagreeing one fails the set.
+            if verdict != "PASS":
+                problems.append("%s: %s cell verdict %s" % (name, cell, verdict))
             cells[cell]["runs"] += 1
             cells[cell][verdict] += 1
             if cell in CUTS:

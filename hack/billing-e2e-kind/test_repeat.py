@@ -62,6 +62,18 @@ class RepeatTest(unittest.TestCase):
         rc, calls, s = self.go(1, cells="baseline")
         self.assertEqual(calls[0], "full cells=all")
 
+    def test_a_base_holding_earlier_runs_is_refused_before_anything_runs(self):
+        # An earlier PASS left in place would be summarized as this session's if every new run failed before scoring.
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "full"))
+        open(os.path.join(root, "full", "verdict.json"), "w").write('{"verdict": "PASS"}')
+        calls = os.path.join(root, "calls")
+        p = subprocess.run(["bash", os.path.join(HERE, "repeat.sh")], env=dict(os.environ, BASE=root, REPS="1", CALLS=calls),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertFalse(os.path.exists(calls))
+
     def test_reps_must_be_positive(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
