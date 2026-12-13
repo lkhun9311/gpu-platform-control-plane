@@ -189,6 +189,11 @@ def refused(row: dict) -> bool:
     return (row.get("httpStatus") or 0) >= 400
 
 
+def keys_identity() -> tuple[str, ...]:
+    """The sample fields that name the engine and gateway Pods a cell was measured on."""
+    return ("engineUID", "engineRestarts", "gatewayUID", "gatewayRestarts")
+
+
 class Cell:
     """One cell's evidence, checked for completeness on construction."""
 
@@ -330,12 +335,24 @@ class Cell:
             if x.get("statusObservedGeneration") != x.get("generation") or x.get("generation") in (None, "-"):
                 problems.append(f"a sample's status is for generation {x.get('statusObservedGeneration')!r} of {x.get('generation')!r}")
                 break
-            keys = ("engineUID", "engineRestarts", "gatewayUID", "gatewayRestarts")
+            keys = keys_identity()
             if first and any(x.get(k) != first.get(k) for k in keys):
                 problems.append("the engine or gateway Pod changed during the replay")
                 break
         if first and first.get("engineUID") != self.meta.get("enginePodUID"):
             problems.append("the sampled engine is not the cell's")
+        # A field the sampler could never read is "-" in every sample, which equals itself, so the change check above
+        # cannot see it; an unreadable field is no evidence that the Pod held, so it voids the cell.
+        unreadable = [k for k in keys_identity() if any(x.get(k) in (None, "", "-") for x in during)]
+        if unreadable:
+            problems.append(f"samples during the replay leave {', '.join(unreadable)} unreadable")
+        # The sampled gateway must be the one the run froze at its start, restarts included, or a constant wrong answer
+        # (another Pod, a stale list) would pass as an unchanged gateway.
+        gateway = ((identity_start or {}).get("pods") or {}).get("gateway") if isinstance(identity_start, dict) else None
+        if gateway and any(x.get("gatewayUID") != gateway.get("uid")
+                           or str(x.get("gatewayRestarts")) != str(gateway.get("restarts")) for x in during
+                           if x.get("gatewayUID") not in (None, "", "-")):
+            problems.append("a sample's gateway Pod or restart count is not the frozen gateway's")
         # HoldCap must run exactly the registered cap and Off none at all, since any cap changes Off's prefill.
         caps = CAP_VALUE.findall(self.meta.get("engineNonDefaultArgs") or "")
         if caps != (["384"] if self.arm == "HoldCap" else []):
