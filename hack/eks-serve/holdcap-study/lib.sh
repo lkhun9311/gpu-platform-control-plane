@@ -329,9 +329,10 @@ salvage_collector() {
     ((left > 0)) || break
     ((attempt == 1 && left > 1)) && left=$((left / 2))
     rm -rf "${check:?}"/* 2>/dev/null || true
+    # The manifest read takes what the budget has left after the stream, so the salvage never outlasts SALVAGE_SECONDS.
     if timeout -k 5 "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
       exec collector -- tar cf - -C /study . >"$OUT/collector-salvage.tar.part" 2>>"$OUT/run.log" &&
-      timeout -k 5 30 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+      left=$((end - $(date +%s))) && ((left > 0)) && timeout -k 5 "$((left < 30 ? left : 30))" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
         exec collector -- sh -c 'cd /study && for f in *; do [ -f "$f" ] && sha256sum "$f"; done' \
         >"$check/MANIFEST" 2>>"$OUT/run.log" && [[ -s "$check/MANIFEST" ]] &&
       tar xf "$OUT/collector-salvage.tar.part" -C "$check" 2>>"$OUT/run.log" &&
