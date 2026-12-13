@@ -271,3 +271,23 @@ func TestHoldcapSamplerReadinessNamesTheUnreadableReads(t *testing.T) {
 		t.Fatalf("readiness with an unreadable gateway gave %v, want an error naming gateway-pod alone", err)
 	}
 }
+
+// The kind rehearsal makes every n-th call of each read fail, so the in-cluster retries are exercised against a real
+// API server; with them the samples stay readable, and the count of injected failures is reported.
+func TestHoldcapSampleInjectedReadFailuresAreRetried(t *testing.T) {
+	r, injected := failEvery(fixedReaders(), 2)
+	for i := range 4 {
+		s, timings := sampleTick(context.Background(), r, int64(i), 3*time.Second)
+		if s.EngineUID == "-" || s.GatewayUID == "-" || s.StatusMode == "-" || s.BackendMode == "-" {
+			t.Fatalf("tick %d: an injected failure was not retried: %+v", i, s)
+		}
+		for _, x := range timings {
+			if x.rc != 0 {
+				t.Fatalf("tick %d: read %s failed despite its retry", i, x.label)
+			}
+		}
+	}
+	if got := injected(); got < 8 {
+		t.Fatalf("%d failures injected over four ticks of four reads at every second call, want at least 8", got)
+	}
+}

@@ -69,6 +69,13 @@ stop() {
 # Every exec is bounded by what its phase has left (lib.sh, bounded), since a stalled stream outlives --request-timeout.
 in_collector() { bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" exec collector -- "$@"; }
 
+# SAMPLER_FAULT makes the sampler fail every n-th call of each read, and only a kind rehearsal may ask for it; a run
+# that is not a rehearsal never passes the flag, whatever its environment holds.
+SAMPLER_FAULT=""
+if [[ "${STUDY_REHEARSAL:-}" == 1 && "${STUDY_INJECT_SAMPLER_EVERY:-}" =~ ^[1-9][0-9]*$ ]]; then
+  SAMPLER_FAULT="--fail-every $STUDY_INJECT_SAMPLER_EVERY"
+fi
+
 # engine_image prints the live engine Pod's image digest as the manifest records it, and fails when it cannot be read.
 engine_image() {
   local id
@@ -602,7 +609,7 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
         rm -f replay-$CN.rc samples-$CN.jsonl sampler-reads-$CN.tsv sampler-$CN.done && \
         (nohup ./benchharness holdcap-sample --serve-ns $SERVE_NS --deployment $SERVE_INFD --gateway-ns $GW_NS \
         --gateway-metrics http://$GW_IP:8081/metrics --out samples-$CN.jsonl --reads sampler-reads-$CN.tsv \
-        --stop-file replay-$CN.rc --done sampler-$CN.done --until $((CELL_END - 300)) >sampler-$CN.err 2>&1 &) && \
+        --stop-file replay-$CN.rc --done sampler-$CN.done --until $((CELL_END - 300)) $SAMPLER_FAULT >sampler-$CN.err 2>&1 &) && \
         (nohup ./benchharness replay --manifest manifest-$CN.json --require-provenance \
         --request-id-prefix study-$CN --target $GW_URL --api-keys premium-1=$PREMIUM_KEY,standard-noisy=$CONTENDER_KEY \
         --raw-out raw-$CN.jsonl >replay-$CN.log 2>&1; echo \$? >replay-$CN.rc) >/dev/null 2>&1 &"; then
