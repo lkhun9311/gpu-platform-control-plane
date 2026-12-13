@@ -71,6 +71,16 @@ class ReproduceRun(Run):
         with open(path, "w") as f:
             json.dump(meta, f)
 
+    def edit_samples(self, name, fn):
+        path = os.path.join(self.dir(name), "samples.jsonl")
+        with open(path) as f:
+            rows = [json.loads(line) for line in f]
+        for x in rows:
+            fn(x)
+        with open(path, "w") as f:
+            f.writelines(json.dumps(x) + "\n" for x in rows)
+        self.sums(self.dir(name))
+
     def judge(self, report=None):
         for name in os.listdir(os.path.join(self.run, "cells")):
             self.sums(os.path.join(self.run, "cells", name))
@@ -219,6 +229,32 @@ class CellCheckTest(unittest.TestCase):
     def test_a_missing_cell_is_invalid(self):
         shutil.rmtree(self.r.dir("853-HoldCap"))
         self.assertNotEqual(self.check("853-HoldCap"), [])
+
+    # A sampler that could never read the gateway wrote "-" in every sample, which compares equal to itself, so a
+    # check that only looked for a change passed it (the 2026-12-13 cold review, P1-1).
+    def test_a_cell_whose_gateway_was_never_readable_is_invalid(self):
+        self.r.edit_samples("851-HoldCap", lambda x: x.update(gatewayUID="-", gatewayRestarts="-"))
+        why = self.check("851-HoldCap")
+        self.assertTrue(any("unreadable" in w for w in why), why)
+
+    def test_a_cell_whose_engine_restarts_were_never_readable_is_invalid(self):
+        self.r.edit_samples("852-Off", lambda x: x.update(engineRestarts="-"))
+        why = self.check("852-Off")
+        self.assertTrue(any("unreadable" in w for w in why), why)
+
+    def test_a_cell_that_sampled_another_gateway_is_invalid(self):
+        self.r.edit_samples("851-HoldCap", lambda x: x.update(gatewayUID="other"))
+        why = self.check("851-HoldCap")
+        self.assertTrue(any("not the frozen gateway" in w for w in why), why)
+
+    def test_a_gateway_restart_count_other_than_the_frozen_one_is_invalid(self):
+        self.r.edit_samples("853-Off", lambda x: x.update(gatewayRestarts="1"))
+        why = self.check("853-Off")
+        self.assertTrue(any("not the frozen gateway" in w for w in why), why)
+
+    def test_string_restart_counts_as_the_sampler_writes_them_are_valid(self):
+        self.r.edit_samples("851-HoldCap", lambda x: x.update(gatewayRestarts="0", engineRestarts="0"))
+        self.assertEqual(self.check("851-HoldCap"), [])
 
     def test_the_runner_records_each_cell_card_uuid(self):
         # An instance ID does not name the physical card, so the runner reads the card's UUID from the engine container.
