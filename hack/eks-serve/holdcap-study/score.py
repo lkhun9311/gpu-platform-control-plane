@@ -199,13 +199,16 @@ class Cell:
 
     def __init__(self, run: str, seed: int, arm: str, trace_dir: str, study: str = STUDY,
                  name: str | None = None, trace_file: str | None = None,
-                 tolerated_refusals: dict[str, frozenset[str]] | None = None):
+                 tolerated_refusals: dict[str, frozenset[str]] | None = None, monotonic: bool = False):
         # arm is the engine's admission mode, which every validity check reads; name and trace_file let another
         # study's cell run in a mode under a name of its own and replay a trace other than the block's full one.
         # tolerated_refusals names, per tenant, the refusal reasons a study registers as its treatment's own outcome
         # rather than as a sign the arm did not run; none is tolerated unless a study names it.
         self.seed, self.arm, self.study = seed, arm, study
         self.tolerated_refusals = tolerated_refusals or {}
+        # monotonic reads each dispatch lag from the replay's monotonic clock, which a wall-clock step cannot move;
+        # the studies registered before that clock existed keep the wall-clock reading they were scored with.
+        self.monotonic = monotonic
         self.name = name or cell_name(seed, arm)
         self.dir = os.path.join(run, "cells", self.name)
         if not os.path.isdir(self.dir):
@@ -319,6 +322,16 @@ class Cell:
             raise Unscorable(f"cell {self.name}: the engine was not drained when its preemptions were read after the replay")
         return delta
 
+    def dispatch_lag(self, row: dict) -> int:
+        """How long after its scheduled instant the replay dispatched the row, in nanoseconds."""
+        if not self.monotonic:
+            return row["sendUnixNanos"] - scheduled(row)
+        c = row.get("clock")
+        ok = isinstance(c, dict) and c.get("originUnixNanos") == row.get("replayOriginUnixNanos")
+        if not ok or c.get("intendedNanos") != row["scheduledOffsetMs"] * 1_000_000 or not isinstance(c.get("sendNanos"), int):
+            raise Unscorable(f"cell {self.name}: row {row.get('index')} has no monotonic dispatch time")
+        return c["sendNanos"] - c["intendedNanos"]
+
     def validity(self, identity_start: dict) -> list[str]:
         problems = []
         start, end = self.window
@@ -372,7 +385,7 @@ class Cell:
         # The registration drains every cell, Off too, before its after metrics are read.
         if not self.drained():
             problems.append("the engine was not drained when the after metrics were read")
-        lags = [(row["tenant"], row["sendUnixNanos"] - scheduled(row)) for row in self.rows]
+        lags = [(row["tenant"], self.dispatch_lag(row)) for row in self.rows]
         if any(lag > DISPATCH_MAX_NS for _, lag in lags):
             problems.append("a request was dispatched more than 50 ms late")
         premium = [lag for tenant, lag in lags if tenant == PREMIUM]
