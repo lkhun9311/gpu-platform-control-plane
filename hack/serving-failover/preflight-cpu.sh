@@ -187,7 +187,7 @@ wait_for_pods() {
             return 1
           fi
           ;;
-        # Only a container past its pull ends the clock, so another waiting reason between retries does not restart it.
+        # Only a Pod with no waiting reason ends the clock, so another waiting reason between retries does not restart it.
         -) unset "pull_error_since[$pod]" ;;
       esac
       case "$phase" in

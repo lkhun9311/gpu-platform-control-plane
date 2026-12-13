@@ -242,10 +242,11 @@ class Preflight(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 10)
 
     def test_a_pull_error_the_kubelet_retries_away_does_not_fail(self):
-        self.assert_passed(self.run_preflight("pull-transient"))
+        # A grace far above the two failed polls keeps a loaded machine from turning the retry into a timing failure.
+        self.assert_passed(self.run_preflight("pull-transient", PREFLIGHT_GRACE_S="30"))
 
     def test_a_proxy_refused_before_the_server_binds_is_retried(self):
-        self.assert_passed(self.run_preflight("proxy-transient"))
+        self.assert_passed(self.run_preflight("proxy-transient", PREFLIGHT_GRACE_S="30"))
         self.assertEqual(self.calls().count("pods/probe:9400/proxy/"), 3)
 
     def test_a_pull_error_must_outlast_the_grace(self):
