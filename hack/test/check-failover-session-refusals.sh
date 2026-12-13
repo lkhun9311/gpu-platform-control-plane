@@ -19,6 +19,29 @@ tool=$(basename "$0")
 printf '%s %s\n' "$tool" "$*" >>"${STUB_CALLS:?the stub needs a call log}"
 case "$tool $*" in
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo stub ;;
+  "aws configure export-credentials"*)
+    printf '{"Version":"1","AccessKeyId":"ASIASTUB","SecretAccessKey":"stub-secret","SessionToken":"stub-token","Expiration":"%s"}\n' \
+      "$(date -u -d '+1000 minutes' +%Y-%m-%dT%H:%M:%SZ)" ;;
+  "aws sts get-caller-identity"*) sed -n 's/^LAB_ACCOUNT=//p' "$(dirname "$0")/../repo/hack/eks-gitops-session.sh" ;;
+  "aws eks list-clusters"*) echo None ;;
+  "aws ecr describe-repositories"*) echo gpu-platform-e2e/controller ;;
+  "aws ecr get-login-password"*) echo stub-password ;;
+  "aws lambda get-function"*) echo Active ;;
+  "aws ssm get-parameter"*"/session-reaper/last-ok"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
+  "aws ssm get-parameters-by-path"*) echo None ;;
+  "aws ssm get-parameter"*)
+    if [[ -f "$STUB_CALLS.lease" ]]; then cat "$STUB_CALLS.lease"; else echo ParameterNotFound >&2; exit 254; fi ;;
+  "aws ssm put-parameter"*)
+    args=("$@")
+    for ((i = 0; i < ${#args[@]}; i++)); do
+      [[ "${args[$i]}" != --value ]] || printf '%s' "${args[$((i + 1))]}" >"$STUB_CALLS.lease"
+    done
+    echo '{"Version":1}' ;;
+  "gh api repos/"*"/destroy.yml --jq .state"*) echo disabled_manually ;;
+  "gh api --paginate "*) echo 0 ;;
+  "docker login"*) exit 0 ;;
+  "docker build"*) [[ -z "${STUB_DOCKER_FAIL:-}" ]] || { echo "stub docker build failed" >&2; exit 1; } ;;
+  "docker push"*) exit 0 ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
 esac
 EOF
@@ -32,6 +55,9 @@ cp hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-le
 cp hack/eks-serve/release-study/lib.sh "$work/repo/hack/eks-serve/release-study/"
 # The refusal copy replaces only cgroup entry because no case is allowed to reach a paid phase.
 printf '\nphase_supervisor_enter() { return 0; }\n' >>"$work/repo/hack/lib/phase-supervisor.sh"
+git -C "$work/repo" init -q
+git -C "$work/repo" add -A
+git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
 
 session() {
   local name=$1 want=$2 out rc calls
@@ -39,10 +65,17 @@ session() {
   calls="$work/$name.calls"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=470 \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=801 \
     EXDIR="$work/$name" "$@" timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
-  if ((rc == 0)); then
+  local watchdog=""
+  watchdog="$(cat "$work/$name/ttl.pid" 2>/dev/null || true)"
+  if [[ "$watchdog" =~ ^[0-9]+$ ]]; then
+    kill -- "-$watchdog" 2>/dev/null || kill "$watchdog" 2>/dev/null || true
+  fi
+  if [[ -n "$watchdog" ]]; then
+    bad "$name armed a watchdog before refusing"
+  elif ((rc == 0)); then
     bad "$name exited successfully"
   elif [[ "$out" != *"$want"* ]]; then
     bad "$name did not say '$want': $(grep -m1 FATAL <<<"$out")"
@@ -54,11 +87,41 @@ session() {
 }
 
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
-session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 470" TTL_MINUTES=469
+session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 801" TTL_MINUTES=800
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes
 session "with TRAIN" "STUDY=failover refuses TRAIN=ddp" TRAIN=ddp
 session "with On-Demand" "STUDY=failover runs on Spot only" RELEASE_CAPACITY=ON_DEMAND
 session "with a higher Spot ceiling" 'STUDY=failover fixes a Spot ceiling of $0.68 an hour' MAX_SPOT_PRICE=0.69
+
+prebuild_case() {
+  local name=$1 want=$2 occupied=${3:-} out rc calls dir watchdog="" armed=""
+  calls="$work/$name.calls"
+  dir="$work/$name"
+  mkdir -p "$dir"
+  [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/run"
+  : >"$calls"
+  out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=801 EXDIR="$dir" \
+    timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
+  rc=$?
+  watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
+  [[ -z "$watchdog" ]] || armed=1
+  if [[ "$watchdog" =~ ^[0-9]+$ ]]; then
+    kill -- "-$watchdog" 2>/dev/null || kill "$watchdog" 2>/dev/null || true
+  fi
+  if ((rc == 0)); then
+    bad "$name exited successfully"
+  elif [[ "$out" != *"$want"* ]]; then
+    bad "$name did not say '$want': $(grep -m1 FATAL <<<"$out")"
+  elif [[ -n "$armed" || -e "$dir/ttl.pid" ]] || grep -q '^aws ssm put-parameter' "$calls"; then
+    bad "$name left a watchdog pid file or armed a session lease"
+  else
+    ok "$name"
+  fi
+}
+
+prebuild_case "occupied failover output" "failover: output path already exists" occupied
+prebuild_case "docker build failure" "failover: controller image build failed"
 
 handoff_dir="$work/handoff"
 handoff_function="$handoff_dir/failover-handoff.sh"
@@ -76,6 +139,9 @@ cat >"$handoff_dir/serving-failover/source/hack/serving-failover/run.sh" <<'EOF'
   printf 'DEADLINE=%s\n' "$DEADLINE"
   printf 'CTRL_WINDOW=%s\n' "$CTRL_WINDOW"
   printf 'PINNED_COMMIT=%s\n' "$PINNED_COMMIT"
+  printf 'ARMS=%s\n' "$ARMS"
+  printf 'TEARDOWN_RESERVE=%s\n' "$TEARDOWN_RESERVE"
+  printf 'KEEP=%s\n' "$KEEP"
   printf 'ARG=%s\n' "$1"
 } >"$HANDOFF_RECORD"
 EOF
@@ -88,7 +154,10 @@ CLUSTER=test-cluster
 FAILOVER_OPERATOR_IMAGE='registry.example/gpu-platform-e2e/controller@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 GPU_DEADLINE=$(($(date +%s) + 3600))
 HANDOFF_RECORD="$handoff_record"
-export HANDOFF_RECORD
+ARMS=wrong-order
+TEARDOWN_RESERVE=1
+KEEP=1
+export HANDOFF_RECORD ARMS TEARDOWN_RESERVE KEEP
 # The hand-off is sourced from the extracted production function and can reach only the local stub runner.
 # shellcheck source=/dev/null # the function is extracted at run time
 source "$handoff_function"
@@ -101,11 +170,15 @@ elif ! grep -Fxq 'TARGET=eks' "$handoff_record" ||
   ! grep -Fxq "DEADLINE=$((GPU_DEADLINE - 600))" "$handoff_record" ||
   ! grep -Fxq 'CTRL_WINDOW=300' "$handoff_record" ||
   ! grep -Fxq "PINNED_COMMIT=$(cat "$handoff_dir/serving-failover/tooling-commit.txt")" "$handoff_record" ||
+  ! grep -Fxq 'ARMS=N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3' "$handoff_record" ||
+  ! grep -Fxq 'TEARDOWN_RESERVE=600' "$handoff_record" ||
+  ! grep -Fxq 'KEEP=0' "$handoff_record" ||
   ! grep -Fxq "ARG=$EXDIR/serving-failover/run" "$handoff_record"; then
   bad "hand-off passed the wrong runner contract: $(tr '\n' ' ' <"$handoff_record")"
 else
   ok "hand-off"
 fi
+unset ARMS TEARDOWN_RESERVE KEEP
 
 prepare_body=$(awk '/^failover_prepare\(\) \{$/ { copying=1 } copying { print } copying && /^}$/ { exit }' hack/eks-gitops-session.sh)
 if [[ "$prepare_body" == *'git archive "$head" --'* ]] ||
@@ -172,6 +245,48 @@ if [[ -n "$off" && -n "$read_at" && -n "$up" ]] && ((off < read_at && read_at < 
   ok "failover turns Capacity Rebalance off before scale-up and reads it back after scale-up"
 else
   bad "failover did not turn Capacity Rebalance off around scale-up"
+fi
+
+failover_flow=$(awk '/^if \[\[ "\$STUDY" == failover \]\]; then$/ { copying=1 } copying && /^if \[\[ "\$SERVE" == yes/ { exit } copying { print }' hack/eks-gitops-session.sh)
+flow_dir="$work/failover-flow"
+mkdir -p "$flow_dir"
+flow_out="$(bash -c '
+STUDY=failover failures=0 GPU_INSTANCES_FILE=$1
+serve_step() { return 0; }
+gpu_up() { [[ -e "$GPU_INSTANCES_FILE" ]] && echo record-present || echo record-missing; return 1; }
+train_down() { :; }
+bad() { :; }
+'"$failover_flow" _ "$flow_dir/instances" 2>&1)"
+if [[ "$flow_out" == *record-present* ]]; then
+  ok "failover creates the instance record before scale-up"
+else
+  bad "failover called gpu_up before creating the instance record: $flow_out"
+fi
+
+step_function="$work/failover-step.sh"
+awk '/^failover_step\(\) \{$/ { copying=1 } copying { print } copying && /^}$/ { exit }' \
+  hack/eks-gitops-session.sh >"$step_function"
+step_dir="$work/failover-step"
+mkdir -p "$step_dir/serving-failover/source/hack/serving-failover"
+touch "$step_dir/serving-failover/source/hack/serving-failover/run.sh"
+step_deadline="$(bash -c '
+source "$1"
+EXDIR=$2
+GPU_DEADLINE=2000
+phase_mono() { echo 4000; }
+date() { if [[ "$*" == "+%s" ]]; then echo 1000; else echo stub-time; fi; }
+log() { :; }
+bad() { :; }
+ok() { :; }
+DEADLINE_RECORD=$2/deadline
+paid_phase() { printf "%s\n" "$2" >"$DEADLINE_RECORD"; return 1; }
+failover_step || true
+cat "$DEADLINE_RECORD"
+' _ "$step_function" "$step_dir" 2>/dev/null)"
+if [[ "$step_deadline" == 5000 ]]; then
+  ok "failover supervision keeps the paid phase alive until the GPU deadline"
+else
+  bad "failover paid phase deadline was $step_deadline, not the GPU deadline 5000"
 fi
 
 if ((fails > 0)); then

@@ -263,6 +263,34 @@ run_rep E1
             trace = f.read().splitlines()
         self.assertEqual(trace, ["check", "kill", "check", "sleep:5", "kill", "check", "sleep:5", "kill", "check", "started"])
 
+    def test_every_repetition_reapplies_operator_and_rollout_settings(self):
+        # Each cell must repeat the convergence setup rehearsed on kind even when the requested settings are unchanged.
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        rep = src[src.index("run_rep() {"):src.index("\n}\n", src.index("run_rep() {"))] + "\n}\n"
+        script = rep + r'''
+OUT=$1
+SAVED=$OUT/saved
+mkdir -p "$SAVED"
+DEADLINE=9999999999
+TEARDOWN_RESERVE=0
+set_operator() { printf 'operator:%s\n' "$1" >>"$OUT/trace"; printf '%s\n' "$1" >"$SAVED/operator-evict"; }
+set_rollout() { printf 'rollout:%s\n' "$1" >>"$OUT/trace"; printf '%s\n' "$1" >"$SAVED/rollout"; }
+rep_budget() { echo 0; }
+engine_pod() { return 1; }
+run_rep C1 >/dev/null || true
+run_rep C2 >/dev/null || true
+'''
+        out = os.path.join(self.tmp, "repeat-setup")
+        os.makedirs(out)
+        r = subprocess.run(["bash", "-c", script, "test", out], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, (r.stdout, r.stderr))
+        with open(os.path.join(out, "trace")) as f:
+            self.assertEqual(f.read().splitlines(),
+                             ["operator:no", "rollout:Recreate", "operator:no", "rollout:Recreate"])
+        self.assertNotIn('$SAVED/operator-evict', src)
+        self.assertNotIn('$SAVED/rollout', src)
+
     def test_watch_covers_explains_how_each_interval_handles_truncation(self):
         # The comment must identify the stamp precisely because different rules read different intervals.
         with open(os.path.join(HERE, "score.py")) as f:

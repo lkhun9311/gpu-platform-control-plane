@@ -376,7 +376,6 @@ PY
   else
     ! grep -q -- '--gpu-fault-evict-serving' <<<"$running" || { echo "the control's operator still evicts serving"; return 1; }
   fi
-  printf '%s\n' "$evict" >"$SAVED/operator-evict"
 }
 
 set_rollout() {
@@ -400,7 +399,6 @@ set_rollout() {
     Surge) [[ "$got" == RollingUpdate ]] ;;
     *) [[ "$got" == Recreate ]] ;;
   esac || { echo "the Deployment's strategy is $got, not the $want the arm needs"; return 1; }
-  printf '%s\n' "$want" >"$SAVED/rollout"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -657,17 +655,16 @@ rep_budget() {
 
 run_rep() {
   local tag=$1 arm=${1:0:1} rep=${1:1} dir eng old_name old_uid faulted other t_inj0 t_inj1 seen field value window_end
-  local want_operator=yes want_rollout=Recreate
   dir=$OUT/reps/$tag
   mkdir -p "$dir"
-  [[ "$arm" != C ]] || want_operator=no
-  [[ "$arm" != S ]] || want_rollout=Surge
-  if [[ "$(cat "$SAVED/operator-evict" 2>/dev/null)" != "$want_operator" ]]; then
-    set_operator "$want_operator" || { echo "operator for $arm"; return 1; }
-  fi
-  if [[ "$(cat "$SAVED/rollout" 2>/dev/null)" != "$want_rollout" ]]; then
-    set_rollout "$want_rollout" || { echo "rollout for $arm"; return 1; }
-  fi
+  case "$arm" in
+    C) set_operator no ;;
+    *) set_operator yes ;;
+  esac || { echo "operator for $arm"; return 1; }
+  case "$arm" in
+    S) set_rollout Surge ;;
+    *) set_rollout Recreate ;;
+  esac || { echo "rollout for $arm"; return 1; }
   # The arm's setup can take a cold start, so the measurement's own budget is checked again once it is done.
   if (($(date +%s) + $(rep_budget "$arm") + TEARDOWN_RESERVE > DEADLINE)); then
     echo "NOT RUN: after its setup, its measurement would pass the deadline"

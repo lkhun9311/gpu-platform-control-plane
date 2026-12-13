@@ -69,7 +69,7 @@
 #                     needs TTL_MINUTES of at least 252
 #                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
 #                     It runs the pinned serving failover study with the controller image built from HEAD.
-#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 470.
+#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 801.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -454,26 +454,34 @@ case "$STUDY" in
       die "STUDY=failover fixes a Spot ceiling of \$$FAILOVER_MAX_SPOT_PRICE an hour; MAX_SPOT_PRICE=$MAX_SPOT_PRICE is above it or not a price"
     # shellcheck source=hack/lib/train-session.sh
     . hack/lib/train-session.sh || die "could not source hack/lib/train-session.sh"
-    # run.sh prepare_eks contributes 600 + 2*120 + 300 + 300 + 2*1200 seconds from its exporter, deletion, quota, and prepull waits.
-    # run.sh prepare contributes 300 + 300+120 + 60+1500 + 2*60 + 4*60 seconds from its client, operator, engine, clear, and preflight waits.
-    # run.sh run_rep changes the operator at the six C/E boundaries, contributing 6*(300+120) seconds.
-    # run.sh run_rep changes the rollout only at S1, contributing 1500 seconds.
+    # run.sh prepare_eks caps exporter rollout at 600, two field reads at 120 each, deletion at 300, quota at 300, and two prepulls at 1200 each.
+    # run.sh prepare caps the client at 300, operator rollout and lease at 300 and 120, engine creation and convergence at 60 and 1500, two clear reads at 60 each, and four preflight reads at 60 each.
     # run.sh rep_budget contributes 2*285 + 3*535 + 6*1385 seconds for N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3.
-    # run.sh TEARDOWN_RESERVE contributes 600 seconds.
-    # failover_handoff contributes its 600-second margin.
-    # gpu_up and gpu_down contribute WAIT_GPU_NODE + WAIT_GPU_PLUGIN + WAIT_GPU_GONE + 300 seconds as in the release formula.
-    # The release-mode session formula contributes 3600 seconds for the session's pre-card and post-card work.
+    # Every run.sh repetition caps operator rollout and lease at 300 and 120 and rollout convergence at 1500.
+    # Every run.sh repetition caps four initial watch reads at 30 each and stop_load at LOAD_TIMEOUT_S+30, which is 60.
+    # The ten faulted run.sh repetitions cap their clear wait at 60, and the six E/S repetitions cap return_probe at 180.
+    # run.sh TEARDOWN_RESERVE is 600 seconds.
+    # gpu_up caps node arrival at WAIT_GPU_NODE and plugin readiness at WAIT_GPU_PLUGIN.
+    # failover_handoff gives run.sh a deadline 600 seconds before GPU_DEADLINE.
+    # gpu_min subtracts 600 seconds from the time left so the pre-card and post-card allowance reserves that exact gap.
+    # The session allowance gives 3000 seconds to pre-card work and only the 600-second GPU_DEADLINE-to-KILL_AT gap to post-card destroy.
+    # WAIT_GPU_GONE+300 is not added because the handoff gap already accounts for the interval after the runner deadline.
     FAILOVER_PREPARE_EKS_BUDGET=$((600 + 2 * 120 + 300 + 300 + 2 * 1200))
     FAILOVER_PREPARE_COMMON_BUDGET=$((300 + 300 + 120 + 60 + 1500 + 2 * 60 + 4 * 60))
-    FAILOVER_OPERATOR_SETUP_BUDGET=$((6 * (300 + 120)))
-    FAILOVER_ROLLOUT_SETUP_BUDGET=1500
     FAILOVER_REP_BUDGET=$((2 * 285 + 3 * 535 + 6 * 1385))
+    FAILOVER_OPERATOR_SETUP_BUDGET=$((11 * (300 + 120)))
+    FAILOVER_ROLLOUT_SETUP_BUDGET=$((11 * 1500))
+    FAILOVER_WATCH_SETUP_BUDGET=$((11 * 4 * 30))
+    FAILOVER_STOP_LOAD_BUDGET=$((11 * (30 + 30)))
+    FAILOVER_CLEAR_BUDGET=$((10 * 60))
+    FAILOVER_RETURN_PROBE_BUDGET=$((6 * 180))
     FAILOVER_TEARDOWN_RESERVE=600
     FAILOVER_HANDOFF_MARGIN=600
-    FAILOVER_SESSION_ALLOWANCE=3600
-    FAILOVER_RUNNER_BUDGET=$((FAILOVER_PREPARE_EKS_BUDGET + FAILOVER_PREPARE_COMMON_BUDGET + FAILOVER_OPERATOR_SETUP_BUDGET + FAILOVER_ROLLOUT_SETUP_BUDGET + FAILOVER_REP_BUDGET + FAILOVER_TEARDOWN_RESERVE))
-    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + FAILOVER_RUNNER_BUDGET + FAILOVER_HANDOFF_MARGIN + WAIT_GPU_GONE + 300))
-    FAILOVER_MIN_TTL=$(((SERVE_BUDGET + FAILOVER_SESSION_ALLOWANCE + 59) / 60))
+    FAILOVER_PRE_CARD_ALLOWANCE=3000
+    FAILOVER_POST_CARD_ALLOWANCE=600
+    FAILOVER_RUNNER_BUDGET=$((FAILOVER_PREPARE_EKS_BUDGET + FAILOVER_PREPARE_COMMON_BUDGET + FAILOVER_REP_BUDGET + FAILOVER_OPERATOR_SETUP_BUDGET + FAILOVER_ROLLOUT_SETUP_BUDGET + FAILOVER_WATCH_SETUP_BUDGET + FAILOVER_STOP_LOAD_BUDGET + FAILOVER_CLEAR_BUDGET + FAILOVER_RETURN_PROBE_BUDGET + FAILOVER_TEARDOWN_RESERVE))
+    SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + FAILOVER_RUNNER_BUDGET + FAILOVER_HANDOFF_MARGIN))
+    FAILOVER_MIN_TTL=$(((SERVE_BUDGET + FAILOVER_PRE_CARD_ALLOWANCE + FAILOVER_POST_CARD_ALLOWANCE + 59) / 60))
     ((TTL_MINUTES >= FAILOVER_MIN_TTL)) ||
       die "STUDY=failover needs TTL_MINUTES of at least $FAILOVER_MIN_TTL for its waits; it is $TTL_MINUTES"
     [[ "${KEEP_UP:-}" != yes ]] || die "STUDY=failover refuses KEEP_UP=yes because its cluster changes must be torn down"
@@ -1109,6 +1117,58 @@ if [[ "$TENANT_BOUNDARY" == yes ]]; then
   log "TENANT_BOUNDARY=yes: $gate"
 fi
 
+# --- STUDY=failover preparation, completed before the lease and watchdog are armed ---------------------
+
+# failover_prepare pins the runner and builds the controller before the session leaves any safety record behind.
+FAILOVER_OPERATOR_IMAGE=""
+failover_prepare() {
+  local root="$EXDIR/serving-failover" source="$EXDIR/serving-failover/source"
+  local head launched_at registry repository tag digest image
+  [[ ! -e "$root/run" ]] || { bad "failover: output path already exists at $root/run"; return 1; }
+  head="$(git rev-parse HEAD 2>&1)" || { bad "failover: could not read HEAD: $head"; return 1; }
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { bad "failover: HEAD is not a commit hash: $head"; return 1; }
+  launched_at=$(date +%s)
+  mkdir -p "$source" || { bad "failover: could not make the pinned runner and image source"; return 1; }
+  printf '%s\n' "$head" >"$root/tooling-commit.txt" || { bad "failover: could not record $head"; return 1; }
+  git archive "$head" | tar -x -C "$source" || { bad "failover: could not stage the pinned source from $head"; return 1; }
+  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
+  repository=gpu-platform-e2e/controller
+  tag="failover-${head:0:12}-${launched_at}"
+  image="$registry/$repository:$tag"
+  aws ecr describe-repositories --region "$REGION" --repository-names "$repository" \
+    --query 'repositories[0].repositoryName' --output text >>"$root/image.log" 2>&1 || {
+    bad "failover: ECR repository $repository is unavailable"
+    return 1
+  }
+  aws ecr get-login-password --region "$REGION" 2>>"$root/image.log" |
+    docker login --username AWS --password-stdin "$registry" >>"$root/image.log" 2>&1 || {
+    bad "failover: docker could not log in to the controller registry"
+    return 1
+  }
+  DOCKER_BUILDKIT=0 docker build --cpuset-cpus "${CPUSET:-16-31}" --build-arg TARGETARCH=amd64 \
+    -t "$image" -f "$source/Dockerfile" "$source" >>"$root/image.log" 2>&1 || {
+    bad "failover: controller image build failed"
+    return 1
+  }
+  docker push "$image" >>"$root/image.log" 2>&1 || { bad "failover: controller image push failed"; return 1; }
+  digest="$(aws ecr describe-images --region "$REGION" --repository-name "$repository" --image-ids imageTag="$tag" \
+    --query 'imageDetails[0].imageDigest' --output text 2>>"$root/image.log")" || {
+    bad "failover: could not resolve the pushed controller digest"
+    return 1
+  }
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { bad "failover: ECR returned an invalid controller digest"; return 1; }
+  FAILOVER_OPERATOR_IMAGE="$registry/$repository@$digest"
+  printf '%s\n' "$FAILOVER_OPERATOR_IMAGE" >"$root/operator-image.txt" || {
+    bad "failover: could not record the controller image"
+    return 1
+  }
+  ok "failover: pinned tooling and controller image from $head"
+}
+
+if [[ "$STUDY" == failover ]] && ! failover_prepare; then
+  die "the failover runner or controller image could not be prepared before cluster apply"
+fi
+
 # --- The session lease, armed before the kill switch and before anything is created --------------------
 #
 # Before the watchdog, because a refusal here must leave nothing armed: a watchdog armed and then left by this refusal
@@ -1209,56 +1269,7 @@ disarm() {
   }
 }
 
-# failover_prepare pins the runner and builds the controller before the cluster starts billing.
-FAILOVER_OPERATOR_IMAGE=""
-failover_prepare() {
-  local root="$EXDIR/serving-failover" source="$EXDIR/serving-failover/source"
-  local head launched_at registry repository tag digest image
-  head="$(git rev-parse HEAD 2>&1)" || { bad "failover: could not read HEAD: $head"; return 1; }
-  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { bad "failover: HEAD is not a commit hash: $head"; return 1; }
-  launched_at=$(date +%s)
-  mkdir -p "$source" || { bad "failover: could not make the pinned runner and image source"; return 1; }
-  printf '%s\n' "$head" >"$root/tooling-commit.txt" || { bad "failover: could not record $head"; return 1; }
-  git archive "$head" | tar -x -C "$source" || { bad "failover: could not stage the pinned source from $head"; return 1; }
-  registry="$LAB_ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
-  repository=gpu-platform-e2e/controller
-  tag="failover-${head:0:12}-${launched_at}"
-  image="$registry/$repository:$tag"
-  aws ecr describe-repositories --region "$REGION" --repository-names "$repository" \
-    --query 'repositories[0].repositoryName' --output text >>"$root/image.log" 2>&1 || {
-    bad "failover: ECR repository $repository is unavailable"
-    return 1
-  }
-  aws ecr get-login-password --region "$REGION" 2>>"$root/image.log" |
-    docker login --username AWS --password-stdin "$registry" >>"$root/image.log" 2>&1 || {
-    bad "failover: docker could not log in to the controller registry"
-    return 1
-  }
-  DOCKER_BUILDKIT=0 docker build --cpuset-cpus "${CPUSET:-16-31}" --build-arg TARGETARCH=amd64 \
-    -t "$image" -f "$source/Dockerfile" "$source" >>"$root/image.log" 2>&1 || {
-    bad "failover: controller image build failed"
-    return 1
-  }
-  docker push "$image" >>"$root/image.log" 2>&1 || { bad "failover: controller image push failed"; return 1; }
-  digest="$(aws ecr describe-images --region "$REGION" --repository-name "$repository" --image-ids imageTag="$tag" \
-    --query 'imageDetails[0].imageDigest' --output text 2>>"$root/image.log")" || {
-    bad "failover: could not resolve the pushed controller digest"
-    return 1
-  }
-  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { bad "failover: ECR returned an invalid controller digest"; return 1; }
-  FAILOVER_OPERATOR_IMAGE="$registry/$repository@$digest"
-  printf '%s\n' "$FAILOVER_OPERATOR_IMAGE" >"$root/operator-image.txt" || {
-    bad "failover: could not record the controller image"
-    return 1
-  }
-  ok "failover: pinned tooling and controller image from $head"
-}
-
 # --- Build ---------------------------------------------------------------------------------------------
-
-if [[ "$STUDY" == failover ]] && ! failover_prepare; then
-  die "the failover runner or controller image could not be prepared before cluster apply"
-fi
 
 log "terraform init (cluster)"
 terraform -chdir="$CLUSTER_DIR" init -input=false -reconfigure \
@@ -1423,7 +1434,8 @@ failover_handoff() {
   local out="$EXDIR/serving-failover/run" deadline=$((GPU_DEADLINE - 600)) pinned
   pinned=$(cat "$EXDIR/serving-failover/tooling-commit.txt") || return 1
   TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" \
-    DEADLINE="$deadline" CTRL_WINDOW=300 PINNED_COMMIT="$pinned" bash "$runner" "$out"
+    DEADLINE="$deadline" CTRL_WINDOW=300 PINNED_COMMIT="$pinned" ARMS="N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3" \
+    TEARDOWN_RESERVE=600 KEEP=0 bash "$runner" "$out"
 }
 
 # failover_step supervises the paid runner and reports the first verdict or stop reason it left.
@@ -1432,7 +1444,7 @@ failover_step() {
   local out="$EXDIR/serving-failover/run" deadline summary
   [[ -f "$runner" ]] || { bad "failover: no pinned runner at $runner"; return 1; }
   [[ ! -e "$out" ]] || { bad "failover: output path already exists at $out"; return 1; }
-  deadline=$(($(phase_mono) + GPU_DEADLINE - 600 - $(date +%s)))
+  deadline=$(($(phase_mono) + GPU_DEADLINE - $(date +%s)))
   log "study: failover, until $(date -u -d "@$((GPU_DEADLINE - 600))" +%H:%M:%SZ)"
   if paid_phase failover "$deadline" failover_handoff >>"$EXDIR/session.log" 2>&1; then
     summary="$(head -1 "$out/verdict.txt" 2>/dev/null || head -1 "$out/STOPPED" 2>/dev/null || echo 'no verdict recorded')"
@@ -2362,6 +2374,8 @@ if [[ "$STUDY" == failover ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and failover is not measured"
   elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
     bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
+  elif ! : >>"$GPU_INSTANCES_FILE"; then
+    bad "the GPU instance record could not be created, so no card is bought"
   elif gpu_up; then
     failover_step || true
   fi
