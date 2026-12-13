@@ -59,7 +59,8 @@ R=$TMP/repo
 mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/services/billing" "$TMP/bin"
 cp "$REPO/hack/billing-e2e-kind.sh" "$R/hack/"
 cp "$REPO/hack/lib/kind-owned.sh" "$R/hack/lib/"
-cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" "$R/hack/billing-e2e-kind/"
+cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" "$REPO/hack/billing-e2e-kind/load.sh" \
+  "$REPO/hack/billing-e2e-kind/streams-in-flight.sh" "$R/hack/billing-e2e-kind/"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
 cp "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 chmod +x "$R"/services/*/gradlew
@@ -114,6 +115,13 @@ refused low-memory "MemAvailable is" MIN_AVAIL_GIB=100000000
 refused list-fails "could not list the kind clusters" FAIL_LIST=1 MIN_AVAIL_GIB=0
 refused name-taken "a kind cluster named billing-e2e already exists" LISTED="platform billing-e2e" MIN_AVAIL_GIB=0
 refused other-cluster "other kind clusters exist" LISTED=platform MIN_AVAIL_GIB=0
+# The two scripts the client Pod runs are read before anything is built, so a run without them stops at once and not
+# after its cluster and images exist.
+for f in load.sh streams-in-flight.sh; do
+  mv "$R/hack/billing-e2e-kind/$f" "$TMP/$f.saved"
+  refused "no-$f" "cannot read hack/billing-e2e-kind/$f" MIN_AVAIL_GIB=0
+  mv "$TMP/$f.saved" "$R/hack/billing-e2e-kind/$f"
+done
 echo "# a local edit" >>"$R/hack/lib/kind-owned.sh"
 refused dirty "uncommitted changes" MIN_AVAIL_GIB=0
 git -C "$R" checkout -q -- hack/lib/kind-owned.sh

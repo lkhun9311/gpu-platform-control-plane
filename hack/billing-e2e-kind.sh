@@ -133,6 +133,11 @@ done
 for tool in kubectl jq python3 git base64; do
   command -v "$tool" >/dev/null || die_early "missing $tool"
 done
+# The two scripts the client Pod runs are read here, so a run without them stops before its cluster and images exist.
+LOAD_SH=$(cat hack/billing-e2e-kind/load.sh 2>/dev/null) && [ -n "$LOAD_SH" ] ||
+  die_early "cannot read hack/billing-e2e-kind/load.sh, the client's load"
+INFLIGHT_SH=$(cat hack/billing-e2e-kind/streams-in-flight.sh 2>/dev/null) && [ -n "$INFLIGHT_SH" ] ||
+  die_early "cannot read hack/billing-e2e-kind/streams-in-flight.sh, the cut cells' precheck"
 # The record names a commit, so what was built, or on EKS what scored and drove the cells, must be that commit.
 dirty=$(git status --porcelain -- cmd internal api config services Dockerfile Dockerfile.gateway \
   Dockerfile.benchharness hack/billing-e2e-kind.sh hack/billing-e2e-kind hack/lib) || die_early "could not read the tree's state"
@@ -584,8 +589,7 @@ selector() {
 # 2j+1 share the id <prefix>-j and differ in prompt length, so the two can be told apart by their token counts.
 # -S puts the status line on stderr for a success and a refusal alike, and the exit code is kept apart, so a
 # connection that never got a status is not read as one.
-LOAD_SH=$(cat hack/billing-e2e-kind/load.sh) || exit 1
-INFLIGHT_SH=$(cat hack/billing-e2e-kind/streams-in-flight.sh) || exit 1
+# LOAD_SH is hack/billing-e2e-kind/load.sh, read with the refusals above.
 
 # --- one cell ------------------------------------------------------------------------------------------------------
 # cell_open NAME N C MODEL MAXTOK DUP: a fresh window that opens two whole seconds from now, so nothing of the cell
