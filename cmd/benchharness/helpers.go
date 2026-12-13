@@ -967,7 +967,13 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			if profile.usage {
 				prompt = int64(promptTokens)
 			}
-			profile.iterLog.request(prompt, profile.tokens)
+			// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
+			// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
+			logged := profile.tokens
+			if profile.eosAfter > 0 {
+				logged = tokens
+			}
+			profile.iterLog.request(prompt, logged)
 		}
 		for i := range tokens {
 			if i > 0 && !wait(profile.itl) {

@@ -4,6 +4,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,5 +80,38 @@ func TestStubWithoutEOSAfterIgnoresMinTokens(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	if n := strings.Count(string(b), `"content":"x"`); n != 9 {
 		t.Fatalf("%d content chunks, want the profile's 9", n)
+	}
+}
+
+// The iteration log reports the steps a shortened response took, not the profile's full count, so a rehearsal that
+// reads those lines sees the work the usage chunk reports.
+func TestStubEOSAfterLogsTheStepsItServed(t *testing.T) {
+	var p stubProfile
+	if err := p.applyModelPath("stub://profile?tokens=50&ttft-ms=0&itl-ms=0&eos-after=6"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(t.TempDir(), "engine.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.iterLog = &stubIterLog{out: f}
+	srv := httptest.NewServer(stubMux(p, newStubStats()))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json",
+		strings.NewReader(`{"messages":[{"content":"abcd"}],"stream":true,"max_tokens":50}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(b), "1 generation requests"); n != 5 {
+		t.Fatalf("%d generation steps logged for a six-token response, want 5", n)
 	}
 }
