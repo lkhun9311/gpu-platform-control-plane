@@ -167,6 +167,10 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
 
 def failure_kind(r: dict) -> str:
     """Why a request was not served, in the words a reader of the raw rows would find for it."""
+    # The sender writes status 0 when no response came back, with the cause in errorKind; only a real response is
+    # named by its status.
+    if not r.get("httpStatus"):
+        return str(r.get("errorKind") or "no response")
     if r.get("httpStatus") != 200:
         return f"HTTP {r.get('httpStatus')}"
     if r.get("errorKind"):
@@ -218,18 +222,11 @@ def guardrail_lines(built: dict[str, score.Cell]) -> list[str]:
         hc, off = built.get(f"{seed}-HoldCap"), built.get(f"{seed}-Off")
         if hc is None or off is None:
             out.append(f"block {seed} earlier guardrails (reported, not judged): a cell is missing")
+        else:
+            out.append(paired_guardrails(seed, hc, off))
+        # Off's own attainment needs no HoldCap cell, so it is reported whenever the Off cell is there.
+        if off is None:
             continue
-        try:
-            gaps = [premium_gap_p99_us(c) for c in (hc, off)]
-            p50 = [score_saved.Tenant(c.rows, CONTENDER, monotonic=True).p50 for c in (hc, off)]
-            p95 = score_saved.Tenant(hc.rows, CONTENDER, monotonic=True).p95
-            out.append(f"block {seed} earlier guardrails (reported, not judged): premium content-event gap p99 "
-                       f"HoldCap {gaps[0]:.0f} / Off {gaps[1]:.0f} us = {gaps[0] / gaps[1]:.3f} "
-                       f"(the 2026-10 bound {score.GAP_RATIO_MAX}); contender p50 HoldCap / Off {p50[0]:.0f} / "
-                       f"{p50[1]:.0f} ms = {p50[0] / p50[1]:.3f} (the 2026-10 bound {score.P50_RATIO_MAX}); "
-                       f"HoldCap contender p95 {p95:.0f} ms (the 2026-10 bound {score.P95_MAX_MS})")
-        except (Unscorable, ZeroDivisionError) as exc:
-            out.append(f"block {seed} earlier guardrails (reported, not judged): unreadable, {exc}")
         try:
             tenants = [score_saved.Tenant(off.rows, t, monotonic=True) for t in (PREMIUM, CONTENDER)]
             out.append(f"block {seed} Off against the 2026-12-11 SLO (reported, not judged): "
@@ -238,6 +235,21 @@ def guardrail_lines(built: dict[str, score.Cell]) -> list[str]:
         except Unscorable as exc:
             out.append(f"block {seed} Off against the 2026-12-11 SLO (reported, not judged): unreadable, {exc}")
     return out
+
+
+def paired_guardrails(seed: int, hc: score.Cell, off: score.Cell) -> str:
+    """One block's earlier streaming and contender bounds, HoldCap against Off."""
+    try:
+        gaps = [premium_gap_p99_us(c) for c in (hc, off)]
+        p50 = [score_saved.Tenant(c.rows, CONTENDER, monotonic=True).p50 for c in (hc, off)]
+        p95 = score_saved.Tenant(hc.rows, CONTENDER, monotonic=True).p95
+        return (f"block {seed} earlier guardrails (reported, not judged): premium content-event gap p99 "
+                f"HoldCap {gaps[0]:.0f} / Off {gaps[1]:.0f} us = {gaps[0] / gaps[1]:.3f} "
+                f"(the 2026-10 bound {score.GAP_RATIO_MAX}); contender p50 HoldCap / Off {p50[0]:.0f} / "
+                f"{p50[1]:.0f} ms = {p50[0] / p50[1]:.3f} (the 2026-10 bound {score.P50_RATIO_MAX}); "
+                f"HoldCap contender p95 {p95:.0f} ms (the 2026-10 bound {score.P95_MAX_MS})")
+    except (Unscorable, ZeroDivisionError) as exc:
+        return f"block {seed} earlier guardrails (reported, not judged): unreadable, {exc}"
 
 
 def premium_gap_p99_us(c: score.Cell) -> float:
