@@ -148,11 +148,14 @@ refuse_used_output() {
 # timeout does not end a stalled stream, and a fresh timeout per file would let four stalls run past the cell's end.
 # A file is copied beside its destination and moved in only when whole, so a retry cut off part way never replaces
 # rows an earlier copy already brought back.
+# The files the scorer reads come first, so a deadline that runs out costs the logs before the rows or the samples.
+# A file already in place was verified when it was moved there, so a recovery after a partial export skips it.
 export_replay_files() {
   local name=$1 dir=$2 deadline=$3 pair rc=0
   for pair in "raw-$name.jsonl:raw.jsonl" "raw-$name.jsonl.sender.json:raw.jsonl.sender.json" \
-    "raw-$name.jsonl.status.json:raw.jsonl.status.json" "replay-$name.log:replay.log" \
-    "samples-$name.jsonl:samples.jsonl" "sampler-reads-$name.tsv:sampler-reads.tsv" "sampler-$name.err:sampler.err"; do
+    "raw-$name.jsonl.status.json:raw.jsonl.status.json" "samples-$name.jsonl:samples.jsonl" \
+    "sampler-reads-$name.tsv:sampler-reads.tsv" "replay-$name.log:replay.log" "sampler-$name.err:sampler.err"; do
+    [[ -e "$dir/${pair##*:}" ]] && continue
     copy_verified "${pair%%:*}" "$dir/${pair##*:}" "$deadline" || rc=1
   done
   return "$rc"
@@ -181,17 +184,21 @@ metrics_whole() {
 # On 2026-12-12 one API-server stream reset during a copy stopped a registered study; a reset is retried, and since a
 # dropped stream can also end in a short file with a zero exit, the checksum, not kubectl's status, decides.
 # A copy that never matches is removed, so a partial file is never kept and an earlier whole one is never replaced.
+# Each attempt is also capped at COPY_ATTEMPT_MAX seconds, because a stalled stream would otherwise hold the whole
+# deadline and leave its retries none; a whole raw file copies in seconds, so the cap cuts off only a stall.
 copy_verified() {
-  local src=$1 dest=$2 deadline=$3 attempt left want got
+  local src=$1 dest=$2 deadline=$3 attempt left cap want got
   for attempt in 1 2 3; do
     left=$((deadline - $(date +%s)))
     ((left > 0)) || return 1
+    cap=$((left < ${COPY_ATTEMPT_MAX:-90} ? left : ${COPY_ATTEMPT_MAX:-90}))
     # kubectl itself, not the k wrapper, because timeout runs a program and k is a shell function.
-    if timeout "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+    if timeout -k 5 "$cap" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
       cp "collector:/study/$src" "$dest.part" >>"$OUT/run.log" 2>&1; then
       left=$((deadline - $(date +%s)))
       ((left > 0)) || { rm -f "$dest.part"; return 1; }
-      want="$(timeout "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+      cap=$((left < ${COPY_ATTEMPT_MAX:-90} ? left : ${COPY_ATTEMPT_MAX:-90}))
+      want="$(timeout -k 5 "$cap" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
         exec collector -- sha256sum "/study/$src" 2>>"$OUT/run.log" | cut -d' ' -f1)"
       got="$(sha256sum <"$dest.part" | cut -d' ' -f1)"
       if [[ -n "$want" && "$want" == "$got" ]]; then
@@ -209,16 +216,24 @@ copy_verified() {
 }
 
 # fail_cell records the cell as failed and ends the study.
-# Once its replay has started, the rows it measured are copied off first, by the deadline the caller gives: the
-# session's teardown deletes the collector, and a failure after the replay would otherwise leave no evidence of what
-# was measured.
+# Once its replay has started, the rows it measured are copied off first: the session's teardown deletes the
+# collector, and a failure after the replay would otherwise leave no evidence of what was measured.
+# The copy runs by the caller's deadline or RECOVERY_EXPORT_SECONDS from now, whichever is later, because the failure
+# may be the normal export itself running out the cell's deadline, which would leave the recovery no time at all.
+# RECOVERY_EXPORT_SECONDS is the 120 s collector_budget keeps back from every cell for this export.
+# A recovery that still cannot copy every file marks EXPORT-INCOMPLETE, so release_collector salvages the collector's
+# files before deleting it.
 # The optional sixth argument is the cell's name on the collector, when a repetition gives it one of its own.
 fail_cell() {
-  local name=$1 dir=$2 replay_started=$3 deadline=$4 why=$5 on_collector=${6:-$1}
+  local name=$1 dir=$2 replay_started=$3 deadline=$4 why=$5 on_collector=${6:-$1} recovery
   meta "{\"cell\":\"$name\",\"outcome\":\"failed: $why\"}"
   if [[ "$replay_started" == 1 ]]; then
-    export_replay_files "$on_collector" "$dir" "$deadline" ||
+    recovery=$(($(date +%s) + ${RECOVERY_EXPORT_SECONDS:-120}))
+    ((deadline > recovery)) && recovery=$deadline
+    if ! export_replay_files "$on_collector" "$dir" "$recovery"; then
       log "cell $name: not every replay file could be copied off the collector after the failure"
+      echo "$on_collector" >>"$OUT/EXPORT-INCOMPLETE" || true
+    fi
   fi
   { engine_pods_json; k -n "$SERVE_NS" get events --sort-by=.lastTimestamp; } >"$dir/failure-state.txt" 2>&1 || true
   failure_diagnostics "$dir"
@@ -302,6 +317,28 @@ if tokens != want or done != 1:
 ' "$1"
 }
 
+# salvage_collector streams the collector's study directory as one tar to collector-salvage.tar, and keeps it only when
+# the stream ended cleanly and tar can list it, so a cut-off stream never stands in for the evidence.
+salvage_collector() {
+  local end attempt left
+  end=$(($(date +%s) + ${SALVAGE_SECONDS:-180}))
+  for attempt in 1 2; do
+    left=$((end - $(date +%s)))
+    ((left > 0)) || break
+    ((attempt == 1 && left > 1)) && left=$((left / 2))
+    if timeout -k 5 "$left" kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" \
+      exec collector -- tar cf - -C /study . >"$OUT/collector-salvage.tar.part" 2>>"$OUT/run.log" &&
+      tar tf "$OUT/collector-salvage.tar.part" >/dev/null 2>>"$OUT/run.log"; then
+      mv -f "$OUT/collector-salvage.tar.part" "$OUT/collector-salvage.tar"
+      log "salvaged the collector's files to collector-salvage.tar for $(tr '\n' ' ' <"$OUT/EXPORT-INCOMPLETE")"
+      return 0
+    fi
+    log "salvage of the collector's files, attempt $attempt failed"
+  done
+  rm -f "$OUT/collector-salvage.tar.part"
+  return 1
+}
+
 # collector_budget prints the seconds a call may take: what the current cell has left, or outside a cell what the study
 # has before its teardown reserve, less 120 s kept for the failure export, and never under 5.
 # kubectl's --request-timeout does not end an exec stream, so without this a stalled exec held a cell past its end.
@@ -322,8 +359,15 @@ bounded() {
 # It holds a whole CPU of the node, and on 2026-12-12 it kept running after the study stopped, into the phases that
 # shared that node; run.sh calls it on every exit, after any failed cell has copied its files off.
 # It also removes the sampler's Roles and account, so a stopped study leaves no grant behind, and says so if it cannot.
+# When a failed cell's files could not all be copied off (EXPORT-INCOMPLETE), the collector's whole study directory is
+# first streamed to collector-salvage.tar on the operator's disk, because deleting the Pod deletes its emptyDir and with
+# it the only copy of what was measured.
+# The salvage has a budget of its own, SALVAGE_SECONDS, in attempts of at most half of it, so one stall cannot take it.
 release_collector() {
   local ns left="" pod_left=""
+  if [[ -s "$OUT/EXPORT-INCOMPLETE" ]]; then
+    salvage_collector || left+=" a salvage of the collector's files (see run.log);"
+  fi
   kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod collector --ignore-not-found \
     --wait=false >>"$OUT/run.log" 2>&1 || pod_left=1
   timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
