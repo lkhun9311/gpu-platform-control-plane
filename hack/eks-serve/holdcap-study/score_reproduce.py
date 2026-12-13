@@ -145,6 +145,8 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
                                   f"{score_saved.Tenant(off.rows, CONTENDER, monotonic=True).detail}")
                 except Unscorable as exc:
                     report.append(f"block {seed} contender cost (reported, not judged): unreadable, {exc}")
+        report += guardrail_lines(built)
+        report += service_failure_lines(run, expected, built)
         report.append("GPU utilisation: not recorded; the study's runner scrapes no DCGM exporter")
     why = []
     if extra:
@@ -161,6 +163,89 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
     if why or outcomes != ["ok"] * len(SEEDS):
         return "inconclusive", why + lines
     return "reproduced", lines
+
+
+def failure_kind(r: dict) -> str:
+    """Why a request was not served, in the words a reader of the raw rows would find for it."""
+    if r.get("httpStatus") != 200:
+        return f"HTTP {r.get('httpStatus')}"
+    if r.get("errorKind"):
+        return str(r["errorKind"])
+    if r.get("streamError"):
+        return "stream error"
+    if r.get("streamTerminated") is not True:
+        return "unterminated"
+    if not r.get("firstTokenUnixNanos"):
+        return "no content"
+    return "engine output short of its limit"
+
+
+def service_failure_lines(run: str, expected: list[str], built: dict[str, score.Cell]) -> list[str]:
+    """Each cell's requests the service did not serve, by tenant and cause, whether or not the cell is valid.
+
+    Validity decides whether a cell identifies the treatment; a failed request is what the service did either way, so
+    an invalid cell must not hide it (the 2026-12-13 cold review, P2-7).
+    The verdict's precedence is not changed by these lines.
+    """
+    out = []
+    for name in expected:
+        if name in built:
+            rows = built[name].rows
+        else:
+            try:
+                rows = score.read_jsonl(os.path.join(run, "cells", name, "raw.jsonl"))
+            except Unscorable:
+                out.append(f"{name} service failures (reported beside validity): no rows to read")
+                continue
+        parts = []
+        for tenant, label in ((PREMIUM, "premium"), (CONTENDER, "contender")):
+            mine = [r for r in rows if r.get("tenant") == tenant]
+            failed = [failure_kind(r) for r in mine if not score_saved.served(r)]
+            kinds = ", ".join(f"{k}: {failed.count(k)}" for k in sorted(set(failed)))
+            parts.append(f"{label} {len(failed)} of {len(mine)} not served" + (f" ({kinds})" if kinds else ""))
+        out.append(f"{name} service failures (reported beside validity): " + "; ".join(parts))
+    return out
+
+
+def guardrail_lines(built: dict[str, score.Cell]) -> list[str]:
+    """The earlier product study's streaming and contender bounds, and Off's own SLO attainment, per block.
+
+    None of them decides the verdict; the registration moved them to the report, and a reader needs them beside the
+    premium margin to see what the margin cost (the 2026-12-13 cold review, P2-9 and P2-11).
+    """
+    out = []
+    for seed in SEEDS:
+        hc, off = built.get(f"{seed}-HoldCap"), built.get(f"{seed}-Off")
+        if hc is None or off is None:
+            out.append(f"block {seed} earlier guardrails (reported, not judged): a cell is missing")
+            continue
+        try:
+            gaps = [premium_gap_p99_us(c) for c in (hc, off)]
+            p50 = [score_saved.Tenant(c.rows, CONTENDER, monotonic=True).p50 for c in (hc, off)]
+            p95 = score_saved.Tenant(hc.rows, CONTENDER, monotonic=True).p95
+            out.append(f"block {seed} earlier guardrails (reported, not judged): premium content-event gap p99 "
+                       f"HoldCap {gaps[0]:.0f} / Off {gaps[1]:.0f} us = {gaps[0] / gaps[1]:.3f} "
+                       f"(the 2026-10 bound {score.GAP_RATIO_MAX}); contender p50 HoldCap / Off {p50[0]:.0f} / "
+                       f"{p50[1]:.0f} ms = {p50[0] / p50[1]:.3f} (the 2026-10 bound {score.P50_RATIO_MAX}); "
+                       f"HoldCap contender p95 {p95:.0f} ms (the 2026-10 bound {score.P95_MAX_MS})")
+        except (Unscorable, ZeroDivisionError) as exc:
+            out.append(f"block {seed} earlier guardrails (reported, not judged): unreadable, {exc}")
+        try:
+            tenants = [score_saved.Tenant(off.rows, t, monotonic=True) for t in (PREMIUM, CONTENDER)]
+            out.append(f"block {seed} Off against the 2026-12-11 SLO (reported, not judged): "
+                       f"{'meets' if all(t.ok for t in tenants) else 'misses'}; "
+                       + "; ".join(f"{t.tenant} {t.detail}" for t in tenants))
+        except Unscorable as exc:
+            out.append(f"block {seed} Off against the 2026-12-11 SLO (reported, not judged): unreadable, {exc}")
+    return out
+
+
+def premium_gap_p99_us(c: score.Cell) -> float:
+    """The p99 of the gaps between premium content events, over every served premium request."""
+    gaps = [g for r in c.rows if r["tenant"] == PREMIUM and score_saved.served(r) for g in r.get("contentGapsMicros") or []]
+    if not gaps:
+        raise Unscorable(f"{c.name}: no premium content-event gaps")
+    return nearest_rank(gaps, 0.99)
 
 
 def score_run(run: str, diagnostic: str = score.DEFAULT_TRACES,
