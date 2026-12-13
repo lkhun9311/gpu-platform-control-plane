@@ -29,7 +29,8 @@ EVENT_WINDOW_NS = 10_000_000
 EVENT_MIN_ROWS = 5
 # The product study's runs whose Off binds the tier, so their Off cells measure the same treatment.
 BOUND_OFF_STUDIES = (score.BOUND_OFF, score.REPEAT) + score.SPLIT
-CELL_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z\s+== cell \d+: (?:repetition [^,]+, )?(\S+), to end by")
+CELL_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z\s+== cell \d+: "
+                       r"(?:repetition (\d+) of (\d+), )?(\S+), to end by")
 ASSIGNED = re.compile(r"Successfully assigned \S+ to (\S+)")
 
 
@@ -85,7 +86,10 @@ def cell_starts(run_log: str) -> dict[str, float]:
         m = CELL_LINE.match(line)
         if m:
             t = datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
-            out[m.group(3)] = t.timestamp() + float(m.group(2) or 0)
+            # A run of several repetitions repeats each cell name, so its cells are named by their repetition
+            # directory, as cell_records names them.
+            name = m.group(5) if int(m.group(4) or 1) == 1 else f"repeat-{m.group(3)}/{m.group(5)}"
+            out[name] = t.timestamp() + float(m.group(2) or 0)
     return out
 
 
@@ -118,20 +122,37 @@ def read(path: str) -> str:
         return ""
 
 
+def repetitions(run: str) -> list[str]:
+    """The run's repetition directories relative to it: "" for a run of one, repeat-<k> for each of several."""
+    if os.path.isdir(os.path.join(run, "cells")):
+        return [""]
+    reps = [d for d in os.listdir(run) if re.fullmatch(r"repeat-\d+", d)] if os.path.isdir(run) else []
+    return sorted(reps, key=lambda d: int(d.split("-")[1]))
+
+
+def cell_dir(run: str, name: str) -> str:
+    """The directory of a cell named as cell_records names it."""
+    rep, _, cell = name.rpartition("/")
+    return os.path.join(run, rep, "cells", cell)
+
+
 def cell_records(run: str) -> dict[str, dict]:
+    """Every cell's record, named <cell> in a run of one and repeat-<k>/<cell> in a run of several."""
     out = {}
-    cells = os.path.join(run, "cells")
-    for name in sorted(os.listdir(cells)) if os.path.isdir(cells) else []:
-        try:
-            out[name] = score.read_json(os.path.join(cells, name, "cell.json"))
-        except Unscorable:
-            out[name] = {}
+    for rep in repetitions(run):
+        cells = os.path.join(run, rep, "cells")
+        for name in sorted(os.listdir(cells)) if os.path.isdir(cells) else []:
+            key = f"{rep}/{name}" if rep else name
+            try:
+                out[key] = score.read_json(os.path.join(cells, name, "cell.json"))
+            except Unscorable:
+                out[key] = {}
     return out
 
 
 def cell_rows(run: str, name: str) -> list[dict] | None:
     try:
-        return score.read_jsonl(os.path.join(run, "cells", name, "raw.jsonl"))
+        return score.read_jsonl(os.path.join(cell_dir(run, name), "raw.jsonl"))
     except Unscorable:
         return None
 

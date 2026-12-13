@@ -73,8 +73,8 @@ def engine_tokens(cell_dir: str) -> tuple[float, float]:
 
 
 def arm_of(name: str) -> str:
-    """The arm a cell belongs to, its block stripped: 851-Shared-x150 is Shared-x150."""
-    return name.partition("-")[2]
+    """The arm a cell belongs to, its block and repetition stripped: repeat-2/851-Shared-x150 is Shared-x150."""
+    return name.rpartition("/")[2].partition("-")[2]
 
 
 def account(session: str) -> tuple[list[str], bool]:
@@ -88,6 +88,9 @@ def account(session: str) -> tuple[list[str], bool]:
         card, ok = None, False
         lines.append(f"card: refused, {exc}")
     records = diagnose.cell_records(run)
+    # A run whose cells are in neither layout would otherwise report no replay at all, which reads as an idle card.
+    if not records:
+        return lines + [f"cells: refused, {run} holds no cells, in cells/ or under repeat-<k>/cells"], False
     load = diagnose.engine_load_seconds(diagnose.read(os.path.join(run, "run.log")), records)
     replay, tokens = {}, {}
     for cell, rec in records.items():
@@ -98,7 +101,7 @@ def account(session: str) -> tuple[list[str], bool]:
             continue
         replay[cell] = replay_window(rows)
         try:
-            tokens[cell] = engine_tokens(os.path.join(run, "cells", cell))
+            tokens[cell] = engine_tokens(diagnose.cell_dir(run, cell))
         except Unscorable as exc:
             ok = False
             lines.append(f"{cell}: engine tokens refused, {exc}")

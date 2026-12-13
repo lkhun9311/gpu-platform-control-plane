@@ -202,6 +202,48 @@ class ArchiveTest(unittest.TestCase):
                             for line in lines), lines)
 
 
+class RepeatedGpuTimeTest(unittest.TestCase):
+    """A run of more than one repetition writes its cells under repeat-<k>, which the account must read, not skip."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        src = os.path.join(RUNS, "eks-session-20261211T161335Z")
+        if not os.path.isdir(src):
+            self.skipTest("archives not present")
+        self.session = os.path.join(self.tmp, "eks-session-20261211T161335Z")
+        shutil.copytree(src, self.session)
+        study = os.path.join(self.session, "holdcap-study")
+        for k in (1, 2):
+            shutil.copytree(os.path.join(study, "cells"), os.path.join(study, f"repeat-{k}", "cells"))
+        shutil.rmtree(os.path.join(study, "cells"))
+        path = os.path.join(study, "run.log")
+        with open(path) as f:
+            log = f.read()
+        with open(path, "w") as f:
+            f.write(log.replace("repetition 1 of 1", "repetition 1 of 2")
+                    + log.replace("repetition 1 of 1", "repetition 2 of 2"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    # The 2026-12-13 review found the account read only cells/ and so reported no replay at all for a repeated run.
+    def test_both_repetitions_are_counted(self):
+        lines, ok = gpu_time.account(self.session)
+        self.assertTrue(ok, lines)
+        self.assertTrue(any(line.startswith("arm Shared: 6 replay(s), 2554 replay seconds; generated tokens 1511904")
+                            for line in lines), lines)
+        self.assertTrue(any(line.startswith("engine loads and warm-ups: ") and " over 18 cell(s)" in line
+                            for line in lines), lines)
+
+    def test_a_run_with_neither_cells_nor_repetitions_is_refused(self):
+        study = os.path.join(self.session, "holdcap-study")
+        for k in (1, 2):
+            shutil.rmtree(os.path.join(study, f"repeat-{k}"))
+        lines, ok = gpu_time.account(self.session)
+        self.assertFalse(ok, lines)
+        self.assertTrue(any("no cells" in line for line in lines), lines)
+
+
 class CombinedTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
