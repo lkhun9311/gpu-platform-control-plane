@@ -36,6 +36,9 @@ KUEUE_VERSION=v0.18.3
 STUB_TTFT_MS="${STUB_TTFT_MS:-80}"
 [[ "$STUB_TTFT_MS" =~ ^[0-9]+$ ]] || { echo "STUB_TTFT_MS must be a whole number of milliseconds" >&2; exit 2; }
 STUB_ARGS="--port=8000 --metrics --tokens-from-request --ttft-ms=$STUB_TTFT_MS --itl-ms=20"
+# With failures injected, the stub also answers every request of at most 16 tokens, each contender's, in one content
+# frame, so a contender with no content gaps crosses the runner and the scorer end to end (the 2026-12-13 review, P1-2).
+[[ -z "${STUDY_INJECT_EXEC_FAILURES:-}" ]] || STUB_ARGS+=" --stub-coalesce-up-to=16"
 
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
 
@@ -197,6 +200,14 @@ case " $args" in
   *" exec collector -- sha256sum /study/sample"*) kind=checksum ;;
 *" cp collector:/study/raw-"* | *" cp collector:/study/replay-"* | *" cp collector:/study/sample"*) kind=copy ;;
 esac
+# The fourth copy stalls for 60 s before it runs, as a stream that stops moving does; the runner's 20 s cap on an
+# attempt must cut it off and retry it inside the cell's deadline (the 2026-12-13 review, P1-3).
+if [[ "$kind" == copy && "$(($(cat "@DIR@/count-copy" 2>/dev/null || echo 0) + 1))" == 4 ]]; then
+  echo 4 >"@DIR@/count-copy"
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) copy-stall 4 $args" >>"@DIR@/injected.log"
+  sleep 60
+  exec @REAL@ "$@"
+fi
 if [[ -n "$kind" ]]; then
   # Each kind keeps its own count, so every kind is hit however many calls of another kind a cell makes.
   n=$(($(cat "@DIR@/count-$kind" 2>/dev/null || echo 0) + 1))
@@ -217,6 +228,9 @@ exec @REAL@ "$@"
 SHIM
   chmod +x "$INJECT_DIR/bin/kubectl"
   export PATH="$INJECT_DIR/bin:$PATH"
+  # The copy cap is lowered so the stall above is cut off in seconds, and the sampler fails every third call of each
+  # of its in-cluster reads before it reaches the API, which its retries must absorb (the 2026-12-13 review, P2-5).
+  export COPY_ATTEMPT_MAX=20 STUDY_INJECT_SAMPLER_EVERY=3
   log "injecting a reset into every third call of each kind on the cells' replay path"
 fi
 if ! "$HERE/run.sh"; then
@@ -259,5 +273,22 @@ for f in sorted(glob.glob(f"{sys.argv[1]}/**/cells/*/samples.jsonl", recursive=T
         bad.append(f)
 sys.exit(1 if bad else 0)
 PY
-  log "injected $injected failures; every cell kept every sample"
+  grep -q ' copy-stall ' "$INJECT_DIR/injected.log" || die "no copy was stalled"
+  python3 - "$EXDIR/holdcap-study" <<'PY' || die "a sampler injected no read failure, or a contender was not answered in one frame"
+import glob, json, sys
+bad = []
+for d in sorted(glob.glob(f"{sys.argv[1]}/**/cells/*/", recursive=True)):
+    err = open(d + "sampler.err").read() if glob.glob(d + "sampler.err") else ""
+    injected = [l for l in err.splitlines() if l.startswith("holdcap-sample: injected ")]
+    n = int(injected[-1].split()[2]) if injected else 0
+    rows = [json.loads(l) for l in open(d + "raw.jsonl")]
+    single = sum(1 for r in rows if r["tenant"] == "standard-noisy" and r.get("engineOutputTokens") == 16
+                 and not r.get("contentGapsMicros"))
+    contenders = sum(1 for r in rows if r["tenant"] == "standard-noisy")
+    print(f"{d.rstrip('/').split('/')[-1]}: {n} injected sampler read failures; {single} of {contenders} contenders in one frame")
+    if n == 0 or single == 0:
+        bad.append(d)
+sys.exit(1 if bad else 0)
+PY
+  log "injected $injected failures, a stalled copy, sampler read failures and single-frame contenders; every cell kept every sample"
 fi

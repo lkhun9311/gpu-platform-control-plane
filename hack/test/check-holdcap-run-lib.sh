@@ -641,6 +641,27 @@ else
   bad "run.sh starts the replay without checking the sampler can read"
 fi
 
+# The sampler's fault flag is the rehearsal's alone: run.sh sets it only behind STUDY_REHEARSAL=1, so a registered run
+# cannot inject failures into its own samples from a stray environment variable.
+fault_src="$(sed -n '/^SAMPLER_FAULT=""$/,/^fi$/p' hack/eks-serve/holdcap-study/run.sh)"
+for env in "STUDY_REHEARSAL=1 STUDY_INJECT_SAMPLER_EVERY=3" "STUDY_INJECT_SAMPLER_EVERY=3" "STUDY_REHEARSAL=1 STUDY_INJECT_SAMPLER_EVERY=x"; do
+  got="$(env -i $env bash -c "$fault_src"'; echo "[$SAMPLER_FAULT]"')"
+  case "$env" in
+  "STUDY_REHEARSAL=1 STUDY_INJECT_SAMPLER_EVERY=3") want="[--fail-every 3]" ;;
+  *) want="[]" ;;
+  esac
+  if [[ -n "$fault_src" && "$got" == "$want" ]]; then
+    ok "with $env the sampler's fault flag is $want"
+  else
+    bad "with $env the sampler's fault flag is $got, want $want"
+  fi
+done
+if (($(grep -c -- '--fail-every' hack/eks-serve/holdcap-study/run.sh) == 1)); then
+  ok "run.sh names the fault flag in one place only"
+else
+  bad "run.sh names --fail-every outside its rehearsal guard"
+fi
+
 # The reads inside a cell that may fail transiently are guarded, so set -e cannot end the run before stop says why.
 if grep -q 'modes="$(backend_modes "$GW_IP")" || modes=""' hack/eks-serve/holdcap-study/run.sh &&
   grep -q 'E_IMAGE="$(engine_image)" || cell_failed "read the engine image"' hack/eks-serve/holdcap-study/run.sh; then

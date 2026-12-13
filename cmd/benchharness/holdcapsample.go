@@ -125,6 +125,57 @@ func retried[T any](read func(context.Context) (T, error)) func(context.Context)
 	}
 }
 
+// failEvery wraps each reader so its every n-th call fails before reaching the API, and returns how many failed so.
+// Only the kind rehearsal sets it (--fail-every), so the retries above are exercised against a real API server; a
+// registered run never passes the flag.
+func failEvery(r sampleReaders, n int) (sampleReaders, func() int64) {
+	var mu sync.Mutex
+	calls := map[string]int{}
+	var injected int64
+	fail := func(name string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		calls[name]++
+		if calls[name]%n == 0 {
+			injected++
+			return true
+		}
+		return false
+	}
+	errInjected := errors.New("injected read failure (rehearsal)")
+	engine, gateway, status, modes := r.Engine, r.Gateway, r.Status, r.Modes
+	return sampleReaders{
+			Engine: func(c context.Context) (string, string, error) {
+				if fail("engine") {
+					return "", "", errInjected
+				}
+				return engine(c)
+			},
+			Gateway: func(c context.Context) (string, string, error) {
+				if fail("gateway") {
+					return "", "", errInjected
+				}
+				return gateway(c)
+			},
+			Status: func(c context.Context) (string, string, string, error) {
+				if fail("status") {
+					return "", "", "", errInjected
+				}
+				return status(c)
+			},
+			Modes: func(c context.Context) (string, string, error) {
+				if fail("modes") {
+					return "", "", errInjected
+				}
+				return modes(c)
+			},
+		}, func() int64 {
+			mu.Lock()
+			defer mu.Unlock()
+			return injected
+		}
+}
+
 // samplerReady makes one tick's four reads and fails naming each it could not make.
 // The runner calls it before the replay, so an RBAC or connectivity failure is found before the replay is bought,
 // not after it, when every sample would already be unreadable.
@@ -398,6 +449,7 @@ func holdcapSampleCmd(args []string) error {
 	until := fs.Int64("until", 0, "unix seconds at which sampling ends even if the replay has not")
 	interval := fs.Duration("interval", 5*time.Second, "time from one tick's start to the next")
 	bound := fs.Duration("read-timeout", 4*time.Second, "bound on each read")
+	every := fs.Int("fail-every", 0, "rehearsal only: fail every n-th call of each read before it reaches the API")
 	check := fs.Bool("check", false, "make one tick's reads, fail naming any that cannot be made, and write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -428,6 +480,10 @@ func holdcapSampleCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	injected := func() int64 { return 0 }
+	if *every > 0 {
+		r, injected = failEvery(r, *every)
+	}
 	o, err := os.OpenFile(*out, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
@@ -448,6 +504,10 @@ func holdcapSampleCmd(args []string) error {
 	}, o, rd)
 	if err != nil {
 		return err
+	}
+	if *every > 0 {
+		// The rehearsal reads this line from sampler.err to show the failures were injected and not merely enabled.
+		fmt.Fprintf(os.Stderr, "holdcap-sample: injected %d read failures, every %d-th call of each read\n", injected(), *every)
 	}
 	if err := o.Sync(); err != nil {
 		return err
