@@ -289,11 +289,39 @@ else
 fi
 
 failover_flow=$(awk '/^if \[\[ "\$STUDY" == failover \]\]; then$/ { copying=1 } copying && /^if \[\[ "\$SERVE" == yes/ { exit } copying { print }' hack/eks-gitops-session.sh)
+preflight_body=$(awk '/^failover_preflight\(\) \{$/{ copying=1 } copying { print } copying && /^}$/ { exit }' hack/eks-gitops-session.sh)
+if [[ "$preflight_body" == *'failover_preflight() {'* &&
+  "$preflight_body" == *'runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"'* &&
+  "$preflight_body" == *'timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out"'* ]]; then
+  ok "failover_preflight runs the pinned CPU preflight under a timeout"
+else
+  bad "failover_preflight must run the pinned CPU preflight under a timeout"
+fi
+# The outer timeout must outlast every check bound and the namespace cleanup, or it would cut the cleanup it relies on.
+script_bounds=$(($(sed -n 's/^ *run_check [a-z-]* \([0-9][0-9]*\) .*/\1/p' hack/serving-failover/preflight-cpu.sh | paste -sd+)))
+cleanup_bound=$(sed -n 's/^  timeout --signal=KILL \([0-9][0-9]*\) bash.*delete namespace.*/\1/p' hack/serving-failover/preflight-cpu.sh)
+outer_bound=$(bash -c "$(grep -m1 '^FAILOVER_PREFLIGHT_BOUND=' hack/eks-gitops-session.sh); echo \$FAILOVER_PREFLIGHT_BOUND")
+if [[ -n "$script_bounds" && -n "$cleanup_bound" && -n "$outer_bound" ]] && ((outer_bound >= script_bounds + cleanup_bound)); then
+  ok "the session's preflight bound $outer_bound s covers the script's $script_bounds s of checks and $cleanup_bound s of cleanup"
+else
+  bad "the session's preflight bound '${outer_bound}' must cover the script's '${script_bounds}' s of checks and '${cleanup_bound}' s of cleanup"
+fi
+if grep -q 'for t in jq timeout python3; do' hack/eks-gitops-session.sh && grep -q 'die "STUDY=failover needs \$t"' hack/eks-gitops-session.sh; then
+  ok "STUDY=failover refuses a missing jq, timeout or python3 before anything is created"
+else
+  bad "STUDY=failover must refuse a missing jq, timeout or python3 before anything is created"
+fi
+if [[ "$failover_flow" == *'serve_step serve-rehearse; then'*'elif ! failover_preflight; then'*'>>"$GPU_INSTANCES_FILE"; then'*'elif gpu_up; then'* ]]; then
+  ok "the failover CPU preflight gates the instance record and GPU scale-up after serve-rehearse"
+else
+  bad "the failover CPU preflight must run after serve-rehearse and before the instance record and GPU scale-up"
+fi
 flow_dir="$work/failover-flow"
 mkdir -p "$flow_dir"
 flow_out="$(bash -c '
 STUDY=failover failures=0 GPU_INSTANCES_FILE=$1
 serve_step() { return 0; }
+failover_preflight() { return 0; }
 gpu_up() { [[ -e "$GPU_INSTANCES_FILE" ]] && echo record-present || echo record-missing; return 1; }
 train_down() { :; }
 bad() { :; }
@@ -302,6 +330,20 @@ if [[ "$flow_out" == *record-present* ]]; then
   ok "failover creates the instance record before scale-up"
 else
   bad "failover called gpu_up before creating the instance record: $flow_out"
+fi
+flow_out="$(bash -c '
+STUDY=failover failures=0 GPU_INSTANCES_FILE=$1
+serve_step() { return 0; }
+failover_preflight() { return 1; }
+gpu_up() { echo gpu-up; }
+failover_step() { :; }
+train_down() { echo teardown; }
+bad() { :; }
+'"$failover_flow" _ "$flow_dir/refused-instances" 2>&1)"
+if [[ "$flow_out" == *teardown* && "$flow_out" != *gpu-up* && ! -e "$flow_dir/refused-instances" ]]; then
+  ok "a failed CPU preflight reaches teardown before any GPU scale-up"
+else
+  bad "a failed CPU preflight must reach teardown without an instance record or gpu_up: $flow_out"
 fi
 
 step_function="$work/failover-step.sh"

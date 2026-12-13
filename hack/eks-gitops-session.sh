@@ -211,6 +211,13 @@ export AWS_REGION="$REGION"
 for t in terraform kubectl aws helm; do
   command -v "$t" >/dev/null 2>&1 || die "missing tool: $t"
 done
+# The failover CPU preflight reads the cluster with jq and bounds each check with timeout, so a missing tool refuses here
+# and not after the cluster is billing.
+if [[ "${STUDY:-}" == failover ]]; then
+  for t in jq timeout python3; do
+    command -v "$t" >/dev/null 2>&1 || die "STUDY=failover needs $t"
+  done
+fi
 
 # The endpoint is private by default, so this machine has to be named to reach the API at all.
 #
@@ -476,6 +483,8 @@ case "$STUDY" in
     FAILOVER_RETURN_PROBE_BUDGET=$((6 * 180))
     FAILOVER_TEARDOWN_RESERVE=600
     FAILOVER_HANDOFF_MARGIN=600
+    # The CPU preflight's 1,560 s bound shares the 3,000 s pre-card allowance, because four past sessions took 14 to 16 minutes from terraform apply to the scale call.
+    # If those steps overrun the allowance, gpu_up's remaining-time gate refuses before buying, so the TTL and worst case stay as derived.
     FAILOVER_PRE_CARD_ALLOWANCE=3000
     FAILOVER_SCALE_DOWN_BUDGET=$((WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))
     FAILOVER_POST_CARD_ALLOWANCE=$FAILOVER_SCALE_DOWN_BUDGET
@@ -1464,6 +1473,26 @@ failover_step() {
   return 1
 }
 
+# failover_preflight runs the pinned CPU-only checks, so a cluster that would refuse the study refuses it before a card bills.
+# Its bound is the script's seven check bounds (30+30+60+300+60+300+600), its 120 s namespace cleanup and 60 s of slack,
+# so the outer timeout never cuts the cleanup that keeps the probe namespace from outliving the check.
+FAILOVER_PREFLIGHT_BOUND=$((30 + 30 + 60 + 300 + 60 + 300 + 600 + 120 + 60))
+failover_preflight() {
+  local runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"
+  local out="$EXDIR/serving-failover/preflight" reason=""
+  [[ -f "$runner" ]] || { bad "failover CPU preflight: no pinned runner at $runner; no card is bought"; return 1; }
+  if TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" DEADLINE="$KILL_AT" \
+    timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out" >>"$EXDIR/session.log" 2>&1; then
+    ok "failover CPU preflight"
+    return 0
+  fi
+  if [[ -f "$out/FAILED" ]]; then
+    IFS= read -r reason <"$out/FAILED" || true
+  fi
+  bad "failover CPU preflight: ${reason:-no reason recorded}; no card is bought"
+  return 1
+}
+
 # gpu_up runs as a condition, which switches errexit off inside it, so every command here is checked by hand:
 # a guard whose query failed must refuse, never read the failure as an empty answer.
 gpu_up() {
@@ -2385,6 +2414,9 @@ if [[ "$STUDY" == failover ]]; then
     bad "the GitOps baseline failed ($failures check(s)), so no GPU is bought and failover is not measured"
   elif ! serve_step serve-sync || ! serve_step serve-rehearse; then
     bad "the serving bundle failed what this cluster can show without a GPU, so no card is bought"
+  elif ! failover_preflight; then
+    # The preflight records its own failure before this branch falls through to teardown.
+    :
   elif ! : >>"$GPU_INSTANCES_FILE"; then
     bad "the GPU instance record could not be created, so no card is bought"
   elif gpu_up; then

@@ -34,6 +34,8 @@ OUT=$(realpath -m -- "${1:?usage: run.sh <out-dir>}") || exit 2
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 cd "$REPO" || exit 2
+# shellcheck source=hack/serving-failover/lib.sh
+source "$HERE/lib.sh" || exit 2
 
 TARGET=${TARGET:?TARGET must be eks or kind}
 CONTEXT=${CONTEXT:?CONTEXT must name the cluster}
@@ -47,8 +49,6 @@ REP_ROLL_WAIT_S=600
 SYS=gpu-platform-control-plane-system
 RUNNER_NS=failover-client
 GPU_LABEL=platform.lkhun9311.github.io/gpu
-# The release study's pinned client image; the kind rehearsal passes its side-loaded copy of the same image.
-CLIENT_IMAGE=${CLIENT_IMAGE:-python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016}
 # The registered timings; score.py holds the same numbers as its bounds.
 STEADY_S=35
 SUSTAIN_S=120
@@ -66,7 +66,7 @@ case "$TARGET" in
     OPERATOR_IMAGE=${OPERATOR_IMAGE:?TARGET=eks needs OPERATOR_IMAGE, the operator built from this commit}
     MODE=dcgm NS=serve-a TENANT=serve-a ENGINE=failover MODEL=qwen25-failover PORT=8000
     EXPORTER_SELECTOR=app.kubernetes.io/component=dcgm-exporter
-    PROBE_IMAGE=nvcr.io/nvidia/k8s/cuda-sample:vectoradd-cuda12.5.0@sha256:7c7540bdf1f942d4fb6db97069fd6c289471b54ac29e3c7fcdf914cf77af7d41
+    PROBE_IMAGE=$EKS_PROBE_IMAGE
     PROBE_PASS="Test PASSED"
     ROLL_WAIT_S=1500
     ;;
@@ -481,13 +481,13 @@ EOF
 
 # operator_can_move: the operator's account may do everything displaceServing does, read back through the API server.
 operator_can_move() {
-  local sa verb
+  local sa
+  local -a permission
   sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
-  # Eviction is a subresource, named with --subresource; "pods/eviction" would be read as a Pod named eviction.
-  for verb in "create pods --subresource=eviction" "get deployments.apps" "patch deployments.apps" "get replicasets.apps"; do
-    # shellcheck disable=SC2086 # the verb and resource are two words on purpose
-    [[ "$(k auth can-i $verb -A --as "system:serviceaccount:$SYS:$sa")" == yes ]] || { log "operator cannot $verb"; return 1; }
-  done
+  while IFS=' ' read -r -a permission; do
+    [[ "$(k auth can-i "${permission[@]}" -A --as "system:serviceaccount:$SYS:$sa")" == yes ]] ||
+      { log "operator cannot ${permission[*]}"; return 1; }
+  done < <(operator_move_checks)
 }
 
 # grant_operator_moves: main's operator role predates serving eviction, and Argo, which would install this branch's role,
@@ -496,21 +496,7 @@ grant_operator_moves() {
   local sa
   sa=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.serviceAccountName}') && [[ -n "$sa" ]] || return 1
   touch "$SAVED/rbac-created"
-  k apply -f - >>"$LOG" 2>&1 <<EOF
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: failover-serving-eviction}
-rules:
-  - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
-  - {apiGroups: [apps], resources: [deployments], verbs: [get, patch]}
-  - {apiGroups: [apps], resources: [replicasets], verbs: [get]}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: failover-serving-eviction}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: failover-serving-eviction}
-subjects: [{kind: ServiceAccount, name: $sa, namespace: $SYS}]
-EOF
+  eviction_rbac_manifest "$sa" "$SYS" | k apply -f - >>"$LOG" 2>&1
 }
 
 prepare_eks() {
@@ -607,8 +593,7 @@ EOF
 
 engine_spec() {
   case "$TARGET" in
-    eks) sed -e "s/^  name: release$/  name: $ENGINE/" -e "s/name: qwen25-release/name: $MODEL/" -e "s/rollout: Surge/rollout: $1/" \
-      "$REPO/hack/eks-serve/release-study/releases-surge/v1.yaml" ;;
+    eks) eks_engine_spec "$ENGINE" "$MODEL" "$1" ;;
     kind) cat <<EOF ;;
 apiVersion: platform.lkhun9311.github.io/v1
 kind: InferenceDeployment

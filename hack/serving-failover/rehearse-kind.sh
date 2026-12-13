@@ -120,6 +120,11 @@ spec: {nodeName: $n}
 EOF
 done
 
+log "CPU preflight"
+# The session runs the same checks before it buys a card, so the rehearsal runs them first, against the image it loaded.
+TARGET=kind CONTEXT=$CONTEXT OPERATOR_IMAGE=controller:$TAG CLIENT_IMAGE=failover-client:$TAG DEADLINE=$(($(date +%s) + 1800)) \
+  bash hack/serving-failover/preflight-cpu.sh "$OUT/preflight" || die "CPU preflight: $(head -1 "$OUT/preflight/FAILED" 2>/dev/null || echo 'no reason recorded')"
+
 log "runner"
 {
   echo "commit=$(git rev-parse HEAD)"
