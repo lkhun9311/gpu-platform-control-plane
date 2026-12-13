@@ -74,8 +74,9 @@ while ((\$#)); do
     # STUB_BREAK names a file whose copy is cut off part way: it writes a fragment and fails, as a dropped stream does.
     if [[ "\$src" == "\${STUB_BREAK:-}" ]]; then echo fragment >"\$3"; exit 1; fi
     # STUB_RESET_ONCE cuts the first copy of a file off as a dropped stream does, and lets the next one through.
+    # The marker is written by the shell itself, not by touch, so a process that fails to start cannot reset twice.
     if [[ "\$src" == "\${STUB_RESET_ONCE:-}" && ! -e "$work/reset-\$src" ]]; then
-      touch "$work/reset-\$src"; echo fragment >"\$3"; exit 1
+      : >"$work/reset-\$src"; echo fragment >"\$3"; exit 1
     fi
     # STUB_TRUNCATE writes a fragment and reports success, a partial copy no exit status reveals.
     if [[ "\$src" == "\${STUB_TRUNCATE:-}" ]]; then echo fragment >"\$3"; exit 0; fi
@@ -86,6 +87,12 @@ done
 exit 1
 STUB
 PATH="$work/bin:$PATH"
+# A touch that always fails, put first on PATH for the reset-once cases.
+# On 2026-12-12 one run counted three metrics reads for one reset, and a stub whose reset marker was never written
+# gives exactly that, with the failure hidden in run.log; a stub must keep its state without a process that can fail.
+mkdir -p "$work/failbin"
+printf '#!/bin/sh\necho "touch: refused by the check" >&2\nexit 126\n' >"$work/failbin/touch"
+chmod +x "$work/failbin/touch"
 CONTEXT=stub
 k() { kubectl --context "$CONTEXT" "$@"; }
 log() { echo "$*" >>"$OUT/run.log"; }
@@ -144,7 +151,7 @@ for f in raw-853-DedicatedPremium.jsonl raw-853-DedicatedPremium.jsonl.sender.js
   printf 'whole %s\n' "$f" >"$work/collector/$f"
 done
 : >"$work/cp-calls"
-STUB_RESET_ONCE=raw-853-DedicatedPremium.jsonl export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))"
+PATH="$work/failbin:$PATH" STUB_RESET_ONCE=raw-853-DedicatedPremium.jsonl export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))"
 rc=$?
 if [[ "$rc" == 0 && "$(cat "$CELL_DIR/raw.jsonl")" == "whole raw-853-DedicatedPremium.jsonl" ]] &&
   [[ "$(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls")" == 2 ]] && ! ls "$CELL_DIR" | grep -q part; then
@@ -528,18 +535,19 @@ else
 fi
 
 # Each before and after metrics page is one exec through the API server; a reset is retried and never kept half read.
+# metrics_whole calls metrics_of in this shell, so the reset is kept in a variable, which no failed process can lose.
 metrics_of() {
   echo "$1" >>"$work/metrics-calls"
-  if [[ ! -e "$work/metrics-reset" ]]; then
-    touch "$work/metrics-reset"
+  if [[ -z "$metrics_reset" ]]; then
+    metrics_reset=1
     echo 'partial'
     return 1
   fi
   echo 'vllm:num_requests_running 0'
 }
 : >"$work/metrics-calls"
-rm -f "$work/metrics-reset"
-if metrics_whole 10.0.0.1:8000 "$work/engine.prom" && [[ "$(cat "$work/engine.prom")" == "vllm:num_requests_running 0" ]] &&
+metrics_reset=""
+if PATH="$work/failbin:$PATH" metrics_whole 10.0.0.1:8000 "$work/engine.prom" && [[ "$(cat "$work/engine.prom")" == "vllm:num_requests_running 0" ]] &&
   [[ "$(wc -l <"$work/metrics-calls")" == 2 && ! -e "$work/engine.prom.part" ]]; then
   ok "a metrics read cut off once is retried and the whole page kept"
 else
