@@ -339,6 +339,34 @@ salvage_collector() {
   return 1
 }
 
+# finish_study runs on every exit of run.sh once the collector exists: it releases the collector, and when the run ended
+# before its own scoring, scores each repetition's completed cells, so a verdict those cells already support is written
+# instead of a bare stop (the 2026-12-13 cold review, P2-4).
+# The stop reason stays in STOPPED and is repeated beside each verdict, so an apparatus failure and the verdict of the
+# cells before it are both on record and neither stands in for the other.
+# An exit no stop recorded, set -e on a failed read for one, is named in STOPPED, since otherwise nothing says why.
+# A run that reached its own scoring has verdicts.txt, and is not scored a second time.
+finish_study() {
+  local rc=$1 rep rd scorer why src
+  release_collector
+  if [[ "$rc" != 0 && ! -s "$OUT/STOPPED" ]]; then
+    printf 'the runner exited %s without a recorded stop; see run.log\n' "$rc" >"$OUT/STOPPED"
+  fi
+  [[ -e "$OUT/verdicts.txt" || ! -s "$OUT/STOPPED" ]] && return 0
+  why="$(head -1 "$OUT/STOPPED")"
+  scorer="$(holdcap_scorer "$STUDY_ID")"
+  : >"$OUT/verdicts.txt"
+  for ((rep = 1; rep <= REPEATS; rep++)); do
+    rd="$(repetition_dir "$OUT" "$rep" "$REPEATS")"
+    # A repetition with no cell record measured nothing, and a verdict of all-missing cells would say nothing more.
+    src="$(find "$rd/cells" -mindepth 2 -maxdepth 2 -name cell.json 2>/dev/null | head -1)"
+    [[ -n "$src" ]] || continue
+    timeout 600 python3 "$HERE/$scorer" "$rd" >"$rd/verdict.txt" 2>"$rd/score.err" || true
+    printf 'repetition %s: %s (scored after a stop: %s)\n' "$rep" "$(head -1 "$rd/verdict.txt")" "$why" >>"$OUT/verdicts.txt"
+  done
+  cat "$OUT/verdicts.txt" >>"$OUT/run.log" 2>/dev/null || true
+}
+
 # collector_budget prints the seconds a call may take: what the current cell has left, or outside a cell what the study
 # has before its teardown reserve, less 120 s kept for the failure export, and never under 5.
 # kubectl's --request-timeout does not end an exec stream, so without this a stalled exec held a cell past its end.

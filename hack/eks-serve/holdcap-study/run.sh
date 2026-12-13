@@ -69,6 +69,13 @@ stop() {
 # Every exec is bounded by what its phase has left (lib.sh, bounded), since a stalled stream outlives --request-timeout.
 in_collector() { bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" exec collector -- "$@"; }
 
+# engine_image prints the live engine Pod's image digest as the manifest records it, and fails when it cannot be read.
+engine_image() {
+  local id
+  id="$(engine_pods_json | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin)["items"] if not p["metadata"].get("deletionTimestamp")][0]; print(p["status"]["containerStatuses"][0]["imageID"].split("://")[-1])')" || return 1
+  rehearsal_ref "$id" engine
+}
+
 # The arm order the registration fixes: sha256("<seed>/<arm>") ascending.
 order() {
   local seed=$1
@@ -252,8 +259,8 @@ k -n "$SERVE_NS" get resourcequota -o yaml >"$OUT/resourcequotas.yaml"
 
 log "collector"
 # The collector is the study's own Pod, so the study removes it on every exit, a stop included, rather than leaving a
-# whole CPU taken on the node for whatever runs after it.
-trap release_collector EXIT
+# whole CPU taken on the node for whatever runs after it; finish_study also scores what a stopped run completed.
+trap 'finish_study $?' EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
 # An earlier interrupted study may have left this named Pod and its emptyDir behind.
 # Remove it before apply so this run cannot inherit any replay files from it.
@@ -508,7 +515,8 @@ for seed in "${SEEDS[@]}"; do
     fi
     modes=""
     for _ in $(seq 1 30); do
-      modes="$(backend_modes "$GW_IP")"
+      # One failed read is retried by this loop; under set -e an unguarded one would end the run with no stop.
+      modes="$(backend_modes "$GW_IP")" || modes=""
       [[ "$modes" == "$([[ $mode == HoldCap ]] && echo hold-cap || echo gateway) off" ]] && break
       sleep 2
     done
@@ -557,7 +565,7 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     trace_args=()
     trace="$(arm_trace "$arm" "$i")"
     [[ "$trace" == "trace-off-$i.jsonl" ]] || trace_args=(--trace "$OUT/traces/$trace")
-    E_IMAGE="$(rehearsal_ref "$(engine_pods_json | python3 -c 'import json,sys; p=[p for p in json.load(sys.stdin)["items"] if not p["metadata"].get("deletionTimestamp")][0]; print(p["status"]["containerStatuses"][0]["imageID"].split("://")[-1])')" engine)"
+    E_IMAGE="$(engine_image)" || cell_failed "read the engine image"
     python3 "$HERE/derive_manifest.py" "$archived" "$D/manifest.json" --arm "$mode" --gateway-url "$GW_URL" \
       --gateway-sha "$GATEWAY_SHA" --gateway-image "$GATEWAY_IMAGE" --engine-image "$E_IMAGE" --study "$STUDY_ID" \
       "${trace_args[@]}" ||
