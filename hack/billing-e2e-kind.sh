@@ -16,8 +16,9 @@
 #   api-restart    the control API Pod is killed while its cursor is inside the cell's rows
 #   ingest-lag     the control API cannot reach the gateway's ledger; billing runs, then runs again once it can
 #   batch-kill     billing's runner is killed after a committed chunk, and relaunched with the same parameters
-#   engine-cut     the engine Pod of long streams is deleted once every stream has content
-#   client-cancel  the client kills its long streams once every stream has content
+#   engine-cut     the engine Pod of long streams is deleted once every stream is in flight
+#   client-cancel  the client kills its long streams once every stream is in flight
+#                  (both inject nothing, and score HARNESS_ERROR, unless every stream is in flight just before)
 #   gw-replaced    rows the control API has not read are in the gateway's file when the gateway Pod and its volume go
 #   gw-killed      the gateway process is SIGKILLed in place with long streams in flight (kind only: it needs the node)
 #   after-gap      none: a window after every fault, which must finalize, so a guard that blocks forever fails
@@ -30,8 +31,10 @@
 # A harness-only Service reads the gateway's ledger, so the control API's own path to it can be cut without blinding
 # the harness.
 #
-# On kind the stub engine stands in for vLLM: qwen-billing answers 32 tokens, qwen-long 2000 tokens 5 ms apart.
-# On EKS both are the engine the integration run deployed, and a long stream is one asking for LONG_MAX_TOKENS.
+# On kind the stub engine stands in for vLLM: qwen-billing answers 32 tokens, and qwen-long ends a stream at
+# end-of-sequence after 60 tokens 10 ms apart, as vLLM did on an A10G, unless min_tokens holds it open to 2000.
+# On EKS both are the engine the integration run deployed.
+# A long stream asks for LONG_MAX_TOKENS as both max_tokens and min_tokens, so it lasts long enough to be cut.
 # TARGET=eks creates nothing outside a client namespace and a read Service of its own, and deletes only those; the
 # faults act on workloads it adopts from the named run (the gateway, control API and engine Pods, the control API's
 # usage Service, which it restores), and it refuses a stack whose binaries lack the loss rows and gaps it scores.
@@ -107,7 +110,7 @@ else
   LONG_MODEL=qwen-long-stub
   LONG_MAX_TOKENS=2000
   STUB_URI="stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request"
-  LONG_URI="stub://profile?tokens=2000&ttft-ms=5&itl-ms=5&usage=request"
+  LONG_URI="stub://profile?tokens=2000&ttft-ms=5&itl-ms=10&eos-after=60&usage=request"
   ENGINE_DESC="CPU stub ($STUB_URI; long streams $LONG_URI), no GPU"
   CELLS=${CELLS:-$ALL_CELLS}
   ENGINE_ROLLOUT=180
@@ -581,32 +584,8 @@ selector() {
 # 2j+1 share the id <prefix>-j and differ in prompt length, so the two can be told apart by their token counts.
 # -S puts the status line on stderr for a success and a refusal alike, and the exit code is kept apart, so a
 # connection that never got a status is not read as one.
-LOAD_SH='out=$1 n=$2 c=$3 prefix=$4 key=$5 model=$6 target=$7 maxtok=$8 dup=$9
-mkdir -p "$out"
-w=0
-while [ "$w" -lt "$c" ]; do
-  (i=$w
-  while [ "$i" -lt "$n" ]; do
-    if [ "$dup" = 1 ]; then
-      rid=$prefix-$((i / 2))
-      case $((i % 2)) in 0) plen=4 ;; *) plen=400 ;; esac
-    else
-      rid=$prefix-$i
-      case $((i % 4)) in 0) plen=4 ;; 1) plen=64 ;; 2) plen=400 ;; *) plen=1600 ;; esac
-    fi
-    content=$(head -c "$plen" /dev/zero | tr "\0" x)
-    mt=""
-    [ "$maxtok" -gt 0 ] && mt=",\"max_tokens\":$maxtok"
-    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}$mt}"
-    wget -S -T 120 -O "$out/$i.body" --header "Authorization: Bearer $key" --header "Content-Type: application/json" \
-      --header "X-Request-Id: $rid" --post-data "$body" "$target" 2>"$out/$i.hdr"
-    echo "$i $?" >>"$out/exit.$w"
-    i=$((i + c))
-  done) &
-  w=$((w + 1))
-done
-wait
-touch "$out/done"'
+LOAD_SH=$(cat hack/billing-e2e-kind/load.sh) || exit 1
+INFLIGHT_SH=$(cat hack/billing-e2e-kind/streams-in-flight.sh) || exit 1
 
 # --- one cell ------------------------------------------------------------------------------------------------------
 # cell_open NAME N C MODEL MAXTOK DUP: a fresh window that opens two whole seconds from now, so nothing of the cell
@@ -639,6 +618,23 @@ wait_content() {
   local end=$(( $(date +%s) + $1 )) got=0
   while [ "$(date +%s)" -lt "$end" ]; do
     got=$(streams_with_content) || got=0
+    [ "${got:-0}" -ge "$CN" ] && break
+    sleep 0.5
+  done
+  echo "${got:-0}"
+}
+# streams_in_flight: how many of the cell's attempts a fault can still cut, as streams-in-flight.sh counts them.
+streams_in_flight() { cx sh -c "$INFLIGHT_SH" in-flight "/work/$CELL" 2>>"$LOG"; }
+# streams_done: how many of the cell's attempts have received [DONE].
+streams_done() {
+  cx sh -c "n=0; for f in /work/$CELL/*.body; do grep -q '^data: \[DONE\]' \"\$f\" 2>/dev/null && n=\$((n+1)); done; echo \$n" 2>>"$LOG"
+}
+# wait_in_flight SECONDS: waits until every attempt is in flight; prints how many were at the end.
+# Waiting on content alone also counts streams that have finished, which is how both cut cells missed on EKS.
+wait_in_flight() {
+  local end=$(( $(date +%s) + $1 )) got=0
+  while [ "$(date +%s)" -lt "$end" ]; do
+    got=$(streams_in_flight) || got=0
     [ "${got:-0}" -ge "$CN" ] && break
     sleep 0.5
   done
@@ -866,19 +862,38 @@ for cell in $CELLS; do
     cell_open "$cell" 8 8 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
     load &
     lp=$!
-    got=$(wait_content 300)
-    fact streams_with_content_at_fault "$got"
+    wait_in_flight 300 >/dev/null
+    fact streams_with_content_at_fault "$(streams_with_content || echo 0)"
+    cut=""
     if [ "$cell" = engine-cut ]; then
+      # The Pod is read before the precheck, so nothing but the fault itself stands between the count and the cut.
       esel=$(selector "$LONG_DEPLOY" "$ENGINE_NS")
       pod=$(k -n "$ENGINE_NS" get pods -l "$esel" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+    fi
+    # The precheck: a fault is injected only while every stream has content, no [DONE] and a live client.
+    # Otherwise it would land on finished streams and the cell would read NOT_EXERCISED, which says the chain could
+    # not be tested when it is the harness that missed; the scorer reports it as a harness error instead.
+    live=$(streams_in_flight) || live=0
+    fact streams_in_flight_at_fault "${live:-0}"
+    if [ "${live:-0}" -lt "$CN" ]; then
+      fact harness_error "\"only ${live:-0} of $CN streams were in flight when the fault was due, so it was not injected\""
+      log "$cell: HARNESS ERROR, only ${live:-0} of $CN streams in flight; no fault injected"
+    elif [ "$cell" = engine-cut ]; then
+      # Grace 1 and not a forced delete: the API keeps the Pod, and with it the GPU, until the kubelet has killed it,
+      # so the replacement cannot be admitted onto a device the old container still holds.
+      # A stream that outlived the grace period would show up below as one that reached [DONE].
       k -n "$ENGINE_NS" delete pod "$pod" --grace-period=1 --wait=false >>"$LOG" 2>&1 || die "delete the engine Pod $pod"
       fact engine_pod "\"$pod\""
+      cut=1
     else
       cx killall wget >>"$LOG" 2>&1 || log "client-cancel: killall wget found nothing"
+      cut=1
     fi
-    log "$cell: fault at $got of 8 streams with content"
+    log "$cell: fault at ${live:-0} of $CN streams in flight"
     wait "$lp"
-    if [ "$cell" = engine-cut ]; then
+    # Every stream was in flight at the precheck, so any [DONE] now arrived after the fault, which therefore missed it.
+    [ -n "$cut" ] && fact streams_done_after_fault "$(streams_done || echo null)"
+    if [ "$cell" = engine-cut ] && [ -n "$cut" ]; then
       for _ in $(seq 1 30); do k -n "$ENGINE_NS" get pods -l "$esel" -o name 2>/dev/null | grep -qv "$pod" && break; sleep 2; done
       k -n "$ENGINE_NS" rollout status "deploy/$LONG_DEPLOY" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "engine back after the cut"
       # A wait by selector also names the Pod still terminating and then waits for a Ready it never reports.
