@@ -163,7 +163,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	maxIdle := fs.Int("max-idle-conns", 2048, "idle keep-alive connections kept to the target")
 	probe := fs.Bool("probe", false,
 		"count a 200 read whole as completed rather than parse a stream, for a -url the engine never sees, such as "+
-			"the gateway's /readyz, so a stopping gateway's connection handling can be read at a rate the engine could not serve")
+			"the gateway's /readyz, so a stopping gateway's connection handling can be read at a rate the engine "+
+			"could not serve")
 	fresh := fs.Bool("fresh-conns", false,
 		"open a new connection for every request, "+
 			"so a Service spreads requests over its endpoints rather than its few idle connections")
@@ -366,7 +367,9 @@ func newClient(maxIdle int, fresh bool, dial func(context.Context, string, strin
 // The probe sends the same POST with the same body as a chat request, because Go's transport resends a GET, or a POST
 // with no body, on its own when a reused connection turns out closed, and that resend would hide the very failure the
 // probe exists to count.
-func send(ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration, probe bool) (r sent) {
+func send(
+	ctx context.Context, client *http.Client, url, key string, body []byte, timeout time.Duration, probe bool,
+) (r sent) {
 	r = sent{}
 	r.TTFBMs, r.TTFTMs = -1, -1
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)

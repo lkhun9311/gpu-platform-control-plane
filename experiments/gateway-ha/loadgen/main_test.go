@@ -370,7 +370,9 @@ func TestFreshConnsDialsPerRequest(t *testing.T) {
 // A probe reads a plain 200 as completed and, like a chat request, is never resent after a reused connection fails.
 // Mutation that turns this red: send the probe without a body, which Go's transport may resend on a new connection.
 func TestAProbeCompletesOnAPlain200AndIsNeverReplayed(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
 	defer srv.Close()
 	var dials, writes atomic.Int32
 	d := &net.Dialer{}
@@ -389,7 +391,8 @@ func TestAProbeCompletesOnAPlain200AndIsNeverReplayed(t *testing.T) {
 	}
 	second := send(context.Background(), client, srv.URL, "", body, 5*time.Second, true)
 	if second.Outcome != outcomeTransport || dials.Load() != 1 || second.Attempts != 1 {
-		t.Fatalf("second probe %+v after %d dial(s); a replay would complete it on a second connection", second.Row, dials.Load())
+		t.Fatalf("second probe %+v after %d dial(s); a replay would complete it on a second connection",
+			second.Row, dials.Load())
 	}
 }
 
@@ -407,7 +410,8 @@ func TestIgnoreEOSIsSentOnlyWhenAsked(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
-		args := []string{"-url", srv.URL, "-model", "m", "-rates", "20", "-step", "100ms", "-out", filepath.Join(t.TempDir(), "r.jsonl")}
+		args := []string{"-url", srv.URL, "-model", "m", "-rates", "20", "-step", "100ms",
+			"-out", filepath.Join(t.TempDir(), "r.jsonl")}
 		if want {
 			args = append(args, "-ignore-eos")
 		}
