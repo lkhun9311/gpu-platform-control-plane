@@ -143,6 +143,39 @@ class ReproduceTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("block 851 contender cost (reported, not judged): HoldCap "), lines[0])
         self.assertIn(" against Off ", lines[0])
 
+    # The 2026-12-13 cold review (P2-11): the earlier guardrails are reported beside the verdict, not dropped.
+    def test_the_earlier_guardrails_are_reported_per_block(self):
+        report = []
+        self.r.judge(report)
+        lines = [line for line in report if "earlier guardrails" in line]
+        self.assertEqual(len(lines), 3, report)
+        self.assertIn("block 851 earlier guardrails (reported, not judged): premium content-event gap p99 HoldCap ", lines[0])
+        self.assertIn("(the 2026-10 bound 1.25)", lines[0])
+        self.assertIn("contender p50 HoldCap / Off ", lines[0])
+        self.assertIn("(the 2026-10 bound 1.5)", lines[0])
+
+    # P2-9: Off's own attainment of the SLO is published, since R3 is relative and does not say Off missed it.
+    def test_off_attainment_of_the_slo_is_reported(self):
+        report = []
+        self.r.judge(report)
+        lines = [line for line in report if "Off against the 2026-12-11 SLO" in line]
+        self.assertEqual(len(lines), 3, report)
+        self.assertTrue(lines[0].startswith("block 851 Off against the 2026-12-11 SLO (reported, not judged): misses; "), lines[0])
+
+    # P2-7: requests the service failed are counted beside the validity check, so a cell voided as invalid still shows
+    # the failures it observed.
+    def test_service_failures_are_reported_even_for_an_invalid_cell(self):
+        def fail(r, k):
+            if r["tenant"] == P and k < 3:
+                r["httpStatus"] = 502
+                r.pop("admissionReason", None)
+        self.r.edit_rows("852-HoldCap", fail)
+        report = []
+        verdict, lines = self.r.judge(report)
+        self.assertEqual(verdict, "inconclusive", lines)
+        self.assertIn("852-HoldCap service failures (reported beside validity): premium 3 of 300 not served "
+                      "(HTTP 502: 3); contender 0 of 30 not served", report)
+
     def test_an_unreadable_contender_report_leaves_the_verdict(self):
         # The contender figure reads the monotonic last-content time, so a clock without it is the unreadable case.
         def drop(r, k):
