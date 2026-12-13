@@ -291,6 +291,52 @@ run_rep C2 >/dev/null || true
         self.assertNotIn('$SAVED/operator-evict', src)
         self.assertNotIn('$SAVED/rollout', src)
 
+    def test_repetition_rollouts_have_a_ten_minute_cap(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        self.assertIn("REP_ROLL_WAIT_S=600", src)
+        rep = src[src.index("run_rep() {"):src.index("\n}\n", src.index("run_rep() {"))]
+        self.assertIn('set_rollout Surge "$REP_ROLL_WAIT_S"', rep)
+        self.assertIn('set_rollout Recreate "$REP_ROLL_WAIT_S"', rep)
+        prepare = src[src.index("prepare() {"):src.index("# One repetition.")]
+        self.assertIn("set_rollout Recreate", prepare)
+        self.assertNotIn("REP_ROLL_WAIT_S", prepare)
+
+    def test_a_rollout_timeout_is_a_not_run(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        start = src.index("set_rollout() {")
+        rollout = src[start:src.index("\n}\n", start) + 3]
+        start = src.index("run_rep() {")
+        rep = src[start:src.index("\n}\n", start) + 3]
+        script = rollout + rep + r'''
+TARGET=kind
+NS=test
+ENGINE=engine
+LOG=/dev/null
+ROLL_WAIT_S=300
+REP_ROLL_WAIT_S=600
+OUT=$1
+mkdir -p "$OUT/reps"
+k() { return 0; }
+wait_until() { return 1; }
+converged() { return 0; }
+set_operator() { return 0; }
+run_rep E1
+'''
+        r = subprocess.run(["bash", "-c", script, "test", self.tmp], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 2, (r.stdout, r.stderr))
+        self.assertTrue(r.stdout.startswith("NOT RUN: the engine did not settle within 600 s"), r.stdout)
+        self.assertIn('echo "NOT RUN: $rollout_why"', rep)
+        self.assertIn("return 2", rep)
+
+    def test_not_run_records_include_the_reason(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        loop = src[src.index("for tag in $ARMS; do"):src.index("done\nnode_uids")]
+        self.assertIn('log "$tag $why"', loop)
+        self.assertIn('echo "$tag $why" >>"$OUT/not-run.txt"', loop)
+
     def test_watch_covers_explains_how_each_interval_handles_truncation(self):
         # The comment must identify the stamp precisely because different rules read different intervals.
         with open(os.path.join(HERE, "score.py")) as f:

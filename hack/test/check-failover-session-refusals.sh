@@ -20,11 +20,15 @@ printf '%s %s\n' "$tool" "$*" >>"${STUB_CALLS:?the stub needs a call log}"
 case "$tool $*" in
   "kubectl version"* | "helm version"* | "terraform version"* | "aws --version"*) echo stub ;;
   "aws configure export-credentials"*)
+    life='+1000 minutes'
+    if [[ -n "${STUB_CRED_LATER_SECONDS:-}" && -e "$STUB_CALLS.cred" ]]; then life="+$STUB_CRED_LATER_SECONDS seconds"; fi
+    : >"$STUB_CALLS.cred"
     printf '{"Version":"1","AccessKeyId":"ASIASTUB","SecretAccessKey":"stub-secret","SessionToken":"stub-token","Expiration":"%s"}\n' \
-      "$(date -u -d '+1000 minutes' +%Y-%m-%dT%H:%M:%SZ)" ;;
+      "$(date -u -d "$life" +%Y-%m-%dT%H:%M:%SZ)" ;;
   "aws sts get-caller-identity"*) sed -n 's/^LAB_ACCOUNT=//p' "$(dirname "$0")/../repo/hack/eks-gitops-session.sh" ;;
   "aws eks list-clusters"*) echo None ;;
   "aws ecr describe-repositories"*) echo gpu-platform-e2e/controller ;;
+  "aws ecr describe-images"*) printf 'sha256:%064d\n' 0 ;;
   "aws ecr get-login-password"*) echo stub-password ;;
   "aws lambda get-function"*) echo Active ;;
   "aws ssm get-parameter"*"/session-reaper/last-ok"*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
@@ -39,8 +43,8 @@ case "$tool $*" in
     echo '{"Version":1}' ;;
   "gh api repos/"*"/destroy.yml --jq .state"*) echo disabled_manually ;;
   "gh api --paginate "*) echo 0 ;;
-  "docker login"*) exit 0 ;;
-  "docker build"*) [[ -z "${STUB_DOCKER_FAIL:-}" ]] || { echo "stub docker build failed" >&2; exit 1; } ;;
+  "docker login"*) cat >/dev/null; exit 0 ;;
+  "docker build"*) sleep "${STUB_DOCKER_SLEEP:-0}"; [[ -z "${STUB_DOCKER_FAIL:-}" ]] || { echo "stub docker build failed" >&2; exit 1; } ;;
   "docker push"*) exit 0 ;;
   *) echo "stub $tool refuses $*" >&2; exit 1 ;;
 esac
@@ -65,7 +69,7 @@ session() {
   calls="$work/$name.calls"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=801 \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 \
     EXDIR="$work/$name" "$@" timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   local watchdog=""
@@ -87,7 +91,7 @@ session() {
 }
 
 session "without confirmation" "SESSION_CONFIRM=yes is required" SESSION_CONFIRM=
-session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 801" TTL_MINUTES=800
+session "short TTL" "STUDY=failover needs TTL_MINUTES of at least 638" TTL_MINUTES=637
 session "with KEEP_UP" "STUDY=failover refuses KEEP_UP=yes" KEEP_UP=yes
 session "with TRAIN" "STUDY=failover refuses TRAIN=ddp" TRAIN=ddp
 session "with On-Demand" "STUDY=failover runs on Spot only" RELEASE_CAPACITY=ON_DEMAND
@@ -101,7 +105,7 @@ prebuild_case() {
   [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/run"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 \
-    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=801 EXDIR="$dir" \
+    SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" \
     timeout 30 bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
   rc=$?
   watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
@@ -122,6 +126,27 @@ prebuild_case() {
 
 prebuild_case "occupied failover output" "failover: output path already exists" occupied
 prebuild_case "docker build failure" "failover: controller image build failed"
+
+# Preparation can consume the pin's remaining margin, so the lease must stay absent when the second lifetime check refuses.
+name="credential expires during preparation"
+calls="$work/$name.calls"
+dir="$work/$name"
+mkdir -p "$dir"
+: >"$calls"
+out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" \
+  STUB_CRED_LATER_SECONDS=$(((638 + 40) * 60 + 3)) STUB_DOCKER_SLEEP=4 SESSION_CONFIRM=yes AWS_PROFILE=stub \
+  EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" timeout 30 \
+  bash "$work/repo/hack/eks-gitops-session.sh" 2>&1)"
+watchdog="$(cat "$dir/ttl.pid" 2>/dev/null || true)"
+if [[ "$watchdog" =~ ^[0-9]+$ ]]; then
+  kill -- "-$watchdog" 2>/dev/null || kill "$watchdog" 2>/dev/null || true
+fi
+if [[ "$out" == *"FATAL: the pinned credential would not outlast the session after failover preparation"* ]] &&
+  [[ ! -e "$calls.lease" && ! -e "$dir/ttl.pid" ]]; then
+  ok "$name leaves no lease or watchdog"
+else
+  bad "$name left safety state or said: $(grep -m1 FATAL <<<"$out")"
+fi
 
 handoff_dir="$work/handoff"
 handoff_function="$handoff_dir/failover-handoff.sh"
@@ -187,6 +212,12 @@ if [[ "$prepare_body" == *'git archive "$head" --'* ]] ||
 else
   ok "failover_prepare extracts the full archived tree"
 fi
+# A clean extraction root prevents files removed from the pinned commit from surviving a reused evidence directory.
+if [[ "$prepare_body" == *'rm -rf "$source"'*'mkdir -p "$source"'*'git archive "$head" | tar -x -C "$source"'* ]]; then
+  ok "failover_prepare removes a reused source tree before extraction"
+else
+  bad "failover_prepare can retain files from a reused source tree"
+fi
 if [[ "$prepare_body" == *'launched_at=$(date +%s)'* ]] &&
   [[ "$prepare_body" == *'tag="failover-${head:0:12}-${launched_at}"'* ]]; then
   ok "the controller image tag includes the commit prefix and launch timestamp"
@@ -205,7 +236,7 @@ rebalance_dir="$work/rebalance"
 mkdir -p "$rebalance_dir/hack/lib" "$rebalance_dir/ex"
 cp hack/lib/capacity-rebalance.sh "$rebalance_dir/hack/lib/"
 cat >"$rebalance_dir/hack/lib/gpu-ttl.sh" <<'EOF'
-ttl_arm() { TTL_SCHEDULE_NAME=stub-ttl; }
+ttl_arm() { TTL_SCHEDULE_NAME=stub-ttl; printf '%s\n' "$3" >"$TTL_MINUTES_RECORD"; }
 EOF
 (
   session_source="$PWD/hack/eks-gitops-session.sh"
@@ -214,8 +245,9 @@ EOF
 EXDIR=$1
 STUDY=failover RELEASE_CAPACITY=SPOT NODEGROUP=gpu CLUSTER=stub SERVE_CARDS=2
 MAX_SPOT_PRICE=0.68 REGION=test-region SERVE_INSTANCE_TYPE=g5.xlarge
-KILL_AT=$(($(date +%s) + 600 * 60)) SERVE_BUDGET=100 WAIT_GPU_NODE=0
-TTL_ROLE_ARN=stub LEASE_KEY=stub GPU_TTL_FILE=$EXDIR/gpu-ttl
+KILL_AT=37000 SERVE_BUDGET=100 WAIT_GPU_NODE=0 FAILOVER_SCALE_DOWN_BUDGET=690
+date() { if [[ "$*" == "+%s" ]]; then echo 1000; else command date "$@"; fi; }
+TTL_ROLE_ARN=stub LEASE_KEY=stub GPU_TTL_FILE=$EXDIR/gpu-ttl TTL_MINUTES_RECORD=$EXDIR/gpu-minutes
 log() { :; }
 ok() { :; }
 bad() { printf "%s\n" "$*" >>"$EXDIR/bad"; }
@@ -241,10 +273,19 @@ read_at=$(grep -n -- 'autoscaling describe-auto-scaling-groups' "$rebalance_dir/
 up=$(grep -n -- 'eks update-nodegroup-config' "$rebalance_dir/ex/calls" 2>/dev/null | head -1 | cut -d: -f1)
 if [[ -n "$off" && -n "$read_at" && -n "$up" ]] && ((off < read_at && read_at < up)) &&
   grep -qx 'eks-gpu-stub-asg CapacityRebalance=False' "$rebalance_dir/ex/capacity-rebalance.txt" &&
-  grep -qx 'after-scale-up eks-gpu-stub-asg CapacityRebalance=False' "$rebalance_dir/ex/capacity-rebalance.txt"; then
+  grep -qx 'after-scale-up eks-gpu-stub-asg CapacityRebalance=False' "$rebalance_dir/ex/capacity-rebalance.txt" &&
+  grep -qx '588' "$rebalance_dir/ex/gpu-minutes"; then
   ok "failover turns Capacity Rebalance off before scale-up and reads it back after scale-up"
 else
-  bad "failover did not turn Capacity Rebalance off around scale-up"
+  bad "failover did not turn Capacity Rebalance off around scale-up or reserve 12 minutes for scale-down"
+fi
+
+# The failover TTL includes the same supervised scale-down interval that separates its GPU and watchdog deadlines.
+if grep -Fq 'FAILOVER_SCALE_DOWN_BUDGET=$((WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))' hack/eks-gitops-session.sh &&
+  grep -Fq 'FAILOVER_POST_CARD_ALLOWANCE=$FAILOVER_SCALE_DOWN_BUDGET' hack/eks-gitops-session.sh; then
+  ok "failover TTL includes the supervised scale-down budget"
+else
+  bad "failover TTL omits the supervised scale-down budget"
 fi
 
 failover_flow=$(awk '/^if \[\[ "\$STUDY" == failover \]\]; then$/ { copying=1 } copying && /^if \[\[ "\$SERVE" == yes/ { exit } copying { print }' hack/eks-gitops-session.sh)

@@ -43,6 +43,7 @@ CTRL_WINDOW=${CTRL_WINDOW:-300}
 # The control's 300 s is registered; only the rehearsal may shorten it, and score.py refuses a shorter paid control.
 [[ "${TARGET:-}" != eks ]] || ((CTRL_WINDOW >= 300)) || { echo "TARGET=eks needs CTRL_WINDOW of at least the registered 300 s" >&2; exit 2; }
 TEARDOWN_RESERVE=${TEARDOWN_RESERVE:-600}
+REP_ROLL_WAIT_S=600
 SYS=gpu-platform-control-plane-system
 RUNNER_NS=failover-client
 GPU_LABEL=platform.lkhun9311.github.io/gpu
@@ -379,7 +380,7 @@ PY
 }
 
 set_rollout() {
-  local want=$1
+  local want=$1 wait_s=${2:-$ROLL_WAIT_S}
   case "$TARGET" in
     eks) k -n "$NS" patch inferencedeployment "$ENGINE" --type merge -p "{\"spec\":{\"engine\":{\"rollout\":\"$want\"}}}" >>"$LOG" 2>&1 || return 1 ;;
     kind)
@@ -392,7 +393,7 @@ set_rollout() {
   esac
   local strategy=Recreate
   [[ "$want" != Surge ]] || strategy=RollingUpdate
-  wait_until "$ROLL_WAIT_S" converged "$strategy" || { echo "the engine did not settle on $want within $ROLL_WAIT_S s"; return 1; }
+  wait_until "$wait_s" converged "$strategy" || { echo "the engine did not settle within $wait_s s on $want"; return 2; }
   local got
   got=$(k -n "$NS" get deploy "$ENGINE" -o jsonpath='{.spec.strategy.type}')
   case "$want" in
@@ -655,6 +656,7 @@ rep_budget() {
 
 run_rep() {
   local tag=$1 arm=${1:0:1} rep=${1:1} dir eng old_name old_uid faulted other t_inj0 t_inj1 seen field value window_end
+  local rollout_why rollout_rc
   dir=$OUT/reps/$tag
   mkdir -p "$dir"
   case "$arm" in
@@ -662,9 +664,15 @@ run_rep() {
     *) set_operator yes ;;
   esac || { echo "operator for $arm"; return 1; }
   case "$arm" in
-    S) set_rollout Surge ;;
-    *) set_rollout Recreate ;;
-  esac || { echo "rollout for $arm"; return 1; }
+    S) rollout_why=$(set_rollout Surge "$REP_ROLL_WAIT_S") ;;
+    *) rollout_why=$(set_rollout Recreate "$REP_ROLL_WAIT_S") ;;
+  esac
+  rollout_rc=$?
+  case "$rollout_rc" in
+    0) ;;
+    2) echo "NOT RUN: $rollout_why"; return 2 ;;
+    *) echo "rollout for $arm: $rollout_why"; return 1 ;;
+  esac
   # The arm's setup can take a cold start, so the measurement's own budget is checked again once it is done.
   if (($(date +%s) + $(rep_budget "$arm") + TEARDOWN_RESERVE > DEADLINE)); then
     echo "NOT RUN: after its setup, its measurement would pass the deadline"
@@ -919,7 +927,7 @@ for tag in $ARMS; do
   why=$(run_rep_guarded "$tag")
   case $? in
     0) ;;
-    2) log "$tag $why"; echo "$tag" >>"$OUT/not-run.txt"; rm -rf "$OUT/reps/$tag" ;;
+    2) log "$tag $why"; echo "$tag $why" >>"$OUT/not-run.txt"; rm -rf "$OUT/reps/$tag" ;;
     *) log "$tag stopped: $why"; echo "$tag $why" >>"$OUT/rep-stops.txt"; stop_watches ;;
   esac
 done

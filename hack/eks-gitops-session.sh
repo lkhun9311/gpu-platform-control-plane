@@ -69,7 +69,7 @@
 #                     needs TTL_MINUTES of at least 252
 #                     STUDY=failover buys two cards of one type on Spot in the `gpu` group.
 #                     It runs the pinned serving failover study with the controller image built from HEAD.
-#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 801.
+#                     It implies SERVE=yes, refuses every other paid mode and KEEP_UP, and needs TTL_MINUTES of at least 638.
 #   INTEGRATION_ONLY  with INTEGRATION=yes and STUDY=holdcap, skip the registered cells and run only the integration
 #                     phases on the study's serve-ready engine while keeping its STUDY_ID and Spot ceiling (default no)
 #   INTEGRATION_AFTER with INTEGRATION=yes, keep the integration stack and run this command against it before teardown
@@ -457,20 +457,19 @@ case "$STUDY" in
     # run.sh prepare_eks caps exporter rollout at 600, two field reads at 120 each, deletion at 300, quota at 300, and two prepulls at 1200 each.
     # run.sh prepare caps the client at 300, operator rollout and lease at 300 and 120, engine creation and convergence at 60 and 1500, two clear reads at 60 each, and four preflight reads at 60 each.
     # run.sh rep_budget contributes 2*285 + 3*535 + 6*1385 seconds for N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3.
-    # Every run.sh repetition caps operator rollout and lease at 300 and 120 and rollout convergence at 1500.
+    # Each repetition reserves 600 seconds for convergence because a slower setup is recorded as not run.
     # Every run.sh repetition caps four initial watch reads at 30 each and stop_load at LOAD_TIMEOUT_S+30, which is 60.
     # The ten faulted run.sh repetitions cap their clear wait at 60, and the six E/S repetitions cap return_probe at 180.
     # run.sh TEARDOWN_RESERVE is 600 seconds.
     # gpu_up caps node arrival at WAIT_GPU_NODE and plugin readiness at WAIT_GPU_PLUGIN.
-    # failover_handoff gives run.sh a deadline 600 seconds before GPU_DEADLINE.
-    # gpu_min subtracts 600 seconds from the time left so the pre-card and post-card allowance reserves that exact gap.
-    # The session allowance gives 3000 seconds to pre-card work and only the 600-second GPU_DEADLINE-to-KILL_AT gap to post-card destroy.
-    # WAIT_GPU_GONE+300 is not added because the handoff gap already accounts for the interval after the runner deadline.
+    # failover_handoff leaves 600 seconds before GPU_DEADLINE so the runner can use its teardown reserve.
+    # The TTL must preserve the supervised scale-down after GPU_DEADLINE because the failover paid phase may use all earlier time.
+    # Rounding the scale-down interval to whole minutes keeps GPU_DEADLINE far enough ahead of KILL_AT for every request allowance.
     FAILOVER_PREPARE_EKS_BUDGET=$((600 + 2 * 120 + 300 + 300 + 2 * 1200))
     FAILOVER_PREPARE_COMMON_BUDGET=$((300 + 300 + 120 + 60 + 1500 + 2 * 60 + 4 * 60))
     FAILOVER_REP_BUDGET=$((2 * 285 + 3 * 535 + 6 * 1385))
     FAILOVER_OPERATOR_SETUP_BUDGET=$((11 * (300 + 120)))
-    FAILOVER_ROLLOUT_SETUP_BUDGET=$((11 * 1500))
+    FAILOVER_ROLLOUT_SETUP_BUDGET=$((11 * 600))
     FAILOVER_WATCH_SETUP_BUDGET=$((11 * 4 * 30))
     FAILOVER_STOP_LOAD_BUDGET=$((11 * (30 + 30)))
     FAILOVER_CLEAR_BUDGET=$((10 * 60))
@@ -478,7 +477,8 @@ case "$STUDY" in
     FAILOVER_TEARDOWN_RESERVE=600
     FAILOVER_HANDOFF_MARGIN=600
     FAILOVER_PRE_CARD_ALLOWANCE=3000
-    FAILOVER_POST_CARD_ALLOWANCE=600
+    FAILOVER_SCALE_DOWN_BUDGET=$((WAIT_GPU_GONE + SESSION_SCALE_DOWN_EXTRA))
+    FAILOVER_POST_CARD_ALLOWANCE=$FAILOVER_SCALE_DOWN_BUDGET
     FAILOVER_RUNNER_BUDGET=$((FAILOVER_PREPARE_EKS_BUDGET + FAILOVER_PREPARE_COMMON_BUDGET + FAILOVER_REP_BUDGET + FAILOVER_OPERATOR_SETUP_BUDGET + FAILOVER_ROLLOUT_SETUP_BUDGET + FAILOVER_WATCH_SETUP_BUDGET + FAILOVER_STOP_LOAD_BUDGET + FAILOVER_CLEAR_BUDGET + FAILOVER_RETURN_PROBE_BUDGET + FAILOVER_TEARDOWN_RESERVE))
     SERVE_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + FAILOVER_RUNNER_BUDGET + FAILOVER_HANDOFF_MARGIN))
     FAILOVER_MIN_TTL=$(((SERVE_BUDGET + FAILOVER_PRE_CARD_ALLOWANCE + FAILOVER_POST_CARD_ALLOWANCE + 59) / 60))
@@ -1128,6 +1128,8 @@ failover_prepare() {
   head="$(git rev-parse HEAD 2>&1)" || { bad "failover: could not read HEAD: $head"; return 1; }
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { bad "failover: HEAD is not a commit hash: $head"; return 1; }
   launched_at=$(date +%s)
+  # A clean extraction root keeps files absent from this commit out of a reused evidence directory.
+  rm -rf "$source" || { bad "failover: could not remove the previous pinned source"; return 1; }
   mkdir -p "$source" || { bad "failover: could not make the pinned runner and image source"; return 1; }
   printf '%s\n' "$head" >"$root/tooling-commit.txt" || { bad "failover: could not record $head"; return 1; }
   git archive "$head" | tar -x -C "$source" || { bad "failover: could not stage the pinned source from $head"; return 1; }
@@ -1167,6 +1169,12 @@ failover_prepare() {
 
 if [[ "$STUDY" == failover ]] && ! failover_prepare; then
   die "the failover runner or controller image could not be prepared before cluster apply"
+fi
+# Preparation can consume the credential margin, so refusal here must precede every safety record.
+if [[ "$STUDY" == failover && -n "$CREDENTIAL_PIN" ]]; then
+  why="$(restart_credential_expiry_refusal $((TTL_MINUTES + KILL_DESTROY_MINUTES)) \
+    <<<"{\"Expiration\": \"${AWS_CREDENTIAL_EXPIRATION:-}\"}")" ||
+    die "the pinned credential would not outlast the session after failover preparation: $why"
 fi
 
 # --- The session lease, armed before the kill switch and before anything is created --------------------
@@ -1506,9 +1514,12 @@ gpu_up() {
 
   # The AWS deadline fires before the laptop watchdog, so the card is the first thing to go whichever clock
   # wins, and it must leave the serving steps their whole budget.
-  local left_min gpu_min
+  local left_min gpu_min gpu_gap_min=10
   left_min=$(((KILL_AT - $(date +%s)) / 60))
-  gpu_min=$((left_min - 10))
+  if [[ "$STUDY" == failover ]]; then
+    gpu_gap_min=$(((FAILOVER_SCALE_DOWN_BUDGET + 59) / 60))
+  fi
+  gpu_min=$((left_min - gpu_gap_min))
   if ((gpu_min * 60 < SERVE_BUDGET)); then
     bad "the watchdog fires in ${left_min} min, leaving the card ${gpu_min} min against the ${SERVE_BUDGET}s its steps may take; raise TTL_MINUTES"
     return 1
