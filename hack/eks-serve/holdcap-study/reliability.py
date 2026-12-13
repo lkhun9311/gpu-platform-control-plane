@@ -99,15 +99,18 @@ def session_figures(session: str, traces: str) -> dict:
     out = {"session": os.path.basename(os.path.normpath(session)), "verdict": verdict, "p99": None, "ratio": None,
            "cards": cards(run), "instance": None}
     try:
-        out["instance"] = read_identity(run).get("node") or None
+        identity = read_identity(run)
     except Unscorable:
-        pass
+        return out
+    if not isinstance(identity, dict):
+        return out
+    out["instance"] = identity.get("node") or None
     p99s, ratios = [], []
     for seed in score_reproduce.SEEDS:
         try:
             hc = score_reproduce.cell(run, seed, "HoldCap", traces)
             off = score_reproduce.cell(run, seed, "Off", traces)
-            if hc.validity(read_identity(run)) or off.validity(read_identity(run)):
+            if hc.validity(identity) or off.validity(identity):
                 return out
             hc_p99, _ = score_reproduce.premium(hc)
             off_p99, _ = score_reproduce.premium(off)
@@ -189,11 +192,11 @@ def resolve_runs(paths: list[str]) -> list[str]:
     seen, out = set(), []
     for p in paths:
         run = os.path.join(p, "holdcap-study")
-        run = os.path.realpath(run if os.path.isdir(run) else p)
-        if run in seen:
+        canonical_run = os.path.realpath(run if os.path.isdir(run) else p)
+        if canonical_run in seen:
             raise SystemExit(f"reliability.py: {p} is a run already given; each session counts once")
-        seen.add(run)
-        out.append(run)
+        seen.add(canonical_run)
+        out.append(p)
     return out
 
 
