@@ -163,7 +163,11 @@ var pageFields = jsonFieldNames(reflect.TypeFor[ExportPage]())
 // requiredPageFields are the page fields that must be present.
 // The watermark is absent whenever the recorder cannot vouch for one, and an invoice read from the export does not use
 // it, so its absence is not a cut page.
-var requiredPageFields = slices.DeleteFunc(slices.Clone(pageFields), func(n string) bool { return n == "watermark" })
+// Losses and the creation time are absent from a gateway older than the loss rows, and an invoice read from the export does not use them
+// either: they qualify the watermark, which only the control API's completeness mark reads.
+var requiredPageFields = slices.DeleteFunc(slices.Clone(pageFields), func(n string) bool {
+	return n == "watermark" || n == "losses" || n == "createdAt"
+})
 
 // decodePage decodes one page after checking that every field is present.
 func decodePage(raw json.RawMessage) (ExportPage, error) {

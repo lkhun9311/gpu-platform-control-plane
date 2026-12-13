@@ -68,6 +68,42 @@ class MoneyTest {
         assertThatThrownBy { rater.rate(MeteredRow("x", "m", 1, 0, Instant.EPOCH, "ok", "engine_final")) }.hasMessageContaining("never records")
     }
 
+    /**
+     * A control API older than the accuracy field sends rows with tokens and no accuracy.
+     * Those tokens are not known to be an engine count, so the row becomes a zero line that stays provisional, and the
+     * run records the window INCOMPLETE rather than aborting before it can say why.
+     * Mutation that turns this red: refuse tokens on a row with no accuracy, as on one that says it has no count.
+     */
+    @Test
+    fun `a row from before the accuracy field is a provisional zero line, not a refusal`() {
+        val reasons = mutableListOf<String>()
+        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2")))) { reasons.add(it) }
+        val line = rater.rate(MeteredRow("legacy", "m", 500, 250, Instant.EPOCH, "completed", null))
+        assertThat(line.amountUsd).isEqualByComparingTo("0")
+        assertThat(line.accuracy).isNull()
+        assertThat(needsEngineCount(line.outcome, line.accuracy)).isTrue()
+        assertThat(reasons).containsExactly("legacy_accuracy")
+        // A row that says it has no engine count and still carries tokens is not what the rule assumes.
+        assertThatThrownBy { rater.rate(MeteredRow("e", "m", 1, 0, Instant.EPOCH, "completed", "estimated")) }
+            .hasMessageContaining("without an engine count")
+    }
+
+    @Test
+    fun `legacy refused tokens are zeroed visibly while ordinary rows do not increment the counter`() {
+        val reasons = mutableListOf<String>()
+        val rater = TokenRater(7, listOf(TokenPrice("m", BigDecimal("1"), BigDecimal("2")))) { reasons.add(it) }
+
+        val ordinary = rater.rate(MeteredRow("ordinary", "m", 5, 2, Instant.EPOCH, "completed", "engine_final"))
+        assertThat(ordinary.amountUsd).isGreaterThan(BigDecimal.ZERO)
+        assertThat(reasons).isEmpty()
+
+        val legacy = rater.rate(MeteredRow("legacy-refused", "m", 5, 2, Instant.EPOCH, "refused", null))
+        assertThat(legacy.inputTokens).isZero()
+        assertThat(legacy.outputTokens).isZero()
+        assertThat(legacy.amountUsd).isEqualByComparingTo("0")
+        assertThat(reasons).containsExactly("refused_legacy")
+    }
+
     @Test
     fun `reconciliation is exact equality of all three totals`() {
         assertThat(reconcile(UsageTotals(3, 10, 20), UsageTotals(3, 10, 20))).isEqualTo(ReconcileStatus.RECONCILED)

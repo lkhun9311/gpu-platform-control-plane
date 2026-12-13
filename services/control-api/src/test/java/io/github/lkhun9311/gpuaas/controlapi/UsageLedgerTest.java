@@ -7,6 +7,7 @@ import io.github.lkhun9311.gpuaas.controlapi.config.ControlApiProperties;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayLedger;
 import io.github.lkhun9311.gpuaas.controlapi.usage.GatewayUsageClient;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsageLedger;
+import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePageAppender;
 import io.github.lkhun9311.gpuaas.controlapi.usage.UsagePuller;
 import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.nio.file.Path;
@@ -39,6 +40,7 @@ class UsageLedgerTest extends PostgresTest {
     @Autowired GatewayUsageClient client;
     @Autowired JdbcClient jdbc;
     @Autowired IngestMarks marks;
+    @Autowired UsagePageAppender appender;
     @TempDir Path tmp;
 
     /**
@@ -300,7 +302,7 @@ class UsageLedgerTest extends PostgresTest {
             UsageLedger.Cursor now = ledger.cursor(name).orElseThrow();
             UsageLedger.Cursor stale = new UsageLedger.Cursor(name, now.ledgerId(), now.lastSeq() - 5, now.resets());
             GatewayLedger.Page page = new GatewayLedger.Page(now.ledgerId(), 11,
-                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))), null);
+                    List.of(row(11, "stale-t", 1, 2, T0.plusSeconds(500))), null, null, null);
 
             assertThat(ledger.appendPage(name, stale, page, false)).isEmpty();
             assertThat(ledger.totals("stale-t", T0.minusHours(1), T0.plusHours(2)).requests()).isEqualTo(10);
@@ -405,17 +407,248 @@ class UsageLedgerTest extends PostgresTest {
         }
     }
 
+    /**
+     * A gateway Pod replaced with its volume takes every row it had not yet been read for, and the new file's first
+     * watermark soon passes them, so the mark alone would vouch for a window that lost rows.
+     * The span from the old mark to the new file's first mark is recorded as a gap, and a window that overlaps it is
+     * complete only up to its start.
+     *
+     * <p>Mutation that turns this red: skip the gap on a reset, and the window reads as complete through the new mark.
+     */
+    @Test
+    void aReplacedLedgerLeavesAGapFromTheOldMarkToTheNewFilesFirstMark() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "gap-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            OffsetDateTime t2 = T0.plusHours(2);
+            gw.add("gap-t", 1, 2, T0.plusMinutes(1));
+            puller(gw, name, 100, t1).pull(src);
+            // Rows the old process wrote after that pull, never read, gone with its volume.
+            gw.add("gap-t", 1, 2, t1.plusMinutes(5));
+            gw.replaceLedger(List.of());
+            gw.add("gap-t", 1, 2, t1.plusMinutes(30));
+            puller(gw, name, 100, t2).pull(src);
+
+            assertThat(marks.ingestedThrough(one)).contains(t2);
+            assertThat(marks.gapStart(one, t1.minusMinutes(10), t1.plusMinutes(10))).contains(t1);
+            assertThat(marks.gapStart(one, T0, t1.minusMinutes(1))).isEmpty();
+            // The gap closes at the new file's first mark or this database's clock, whichever is later, so only a window
+            // after both is clear of it.
+            OffsetDateTime later = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1);
+            assertThat(marks.gapStart(one, later, later.plusMinutes(10))).isEmpty();
+            assertThat(jdbc.sql("SELECT to_at FROM ingest_gaps WHERE source = ? AND gap_key LIKE 'replaced:%'").param(name)
+                    .query(OffsetDateTime.class).single()).isAfterOrEqualTo(t2);
+        }
+    }
+
+    /**
+     * A loss row the gateway wrote, after a killed process or records it counted lost, becomes a gap once, however many
+     * pages carry it.
+     *
+     * <p>Mutation that turns this red: ignore the page's losses.
+     */
+    @Test
+    void aLossTheGatewayReportsBecomesOneGap() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "loss-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            gw.add("loss-t", 1, 2, T0.plusMinutes(1));
+            gw.losses.add(new GatewayLedger.Loss(1, T0.plusMinutes(10).toString(), T0.plusMinutes(12).toString(), -1,
+                    "killed"));
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+
+            assertThat(marks.gapStart(one, T0.plusMinutes(11), T0.plusMinutes(20))).contains(T0.plusMinutes(10));
+            assertThat(marks.gapStart(one, T0.plusMinutes(12), T0.plusMinutes(20))).isEmpty();
+            assertThat(jdbc.sql("SELECT count(*) FROM ingest_gaps WHERE source = ? AND gap_key NOT LIKE 'before:%'").param(name).query(Long.class).single())
+                    .isEqualTo(1);
+        }
+    }
+
+    /**
+     * The gateway serves every loss row on every page, so a long-lived file's whole history arrives at each catch-up;
+     * only losses not yet recorded are written, or the work of every pull grows with that history.
+     *
+     * <p>Mutation that turns this red: write every loss of the page at every catch-up.
+     */
+    @Test
+    void eachLossIsWrittenOnceHoweverOftenItIsServed() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "losses-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+            IngestMarks counting = new IngestMarks() {
+                public void markCaughtUp(String source, OffsetDateTime w) { marks.markCaughtUp(source, w); }
+                public java.util.Optional<OffsetDateTime> ingestedThrough(List<String> s) { return marks.ingestedThrough(s); }
+                public java.util.Optional<OffsetDateTime> caughtUp(String source) { return marks.caughtUp(source); }
+                public java.util.OptionalLong lossesRecordedThrough(String source, String ledgerId) {
+                    return marks.lossesRecordedThrough(source, ledgerId);
+                }
+                public void recordGap(String source, String key, OffsetDateTime from, OffsetDateTime to, Long records,
+                        String reason) {
+                    if (key.startsWith(gw.ledgerId() + ":")) {
+                        writes.incrementAndGet();
+                    }
+                    marks.recordGap(source, key, from, to, records, reason);
+                }
+                public java.util.Optional<OffsetDateTime> gapStart(List<String> s, OffsetDateTime f, OffsetDateTime t) {
+                    return marks.gapStart(s, f, t);
+                }
+            };
+            gw.add("losses-t", 1, 2, T0.plusMinutes(1));
+            for (int i = 1; i <= 3; i++) {
+                gw.losses.add(new GatewayLedger.Loss(i, T0.plusMinutes(10 * i).toString(),
+                        T0.plusMinutes(10 * i + 1).toString(), 1, "queue full"));
+            }
+            UsagePuller p = puller(gw, name, 100, T0.plusHours(1), counting);
+            p.pull(src);
+            p.pull(src);
+            assertThat(writes.get()).isEqualTo(3);
+            gw.losses.add(new GatewayLedger.Loss(4, T0.plusMinutes(50).toString(), T0.plusMinutes(51).toString(), 1,
+                    "queue full"));
+            p.pull(src);
+            assertThat(writes.get()).isEqualTo(4);
+            assertThat(marks.gapStart(List.of(name), T0.plusMinutes(50), T0.plusMinutes(55))).contains(T0.plusMinutes(50));
+        }
+    }
+
+    /**
+     * A source met for the first time may have had an earlier file, replaced before anyone read it, whose rows are gone;
+     * the new file can vouch only for time after it was created, so the span before is a gap.
+     * A gateway too old to send its creation time vouches for nothing before the first mark.
+     *
+     * <p>Mutation that turns this red: record no gap on first contact.
+     */
+    @Test
+    void aFirstContactCannotVouchForTimeBeforeTheFile() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "first-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            gw.createdAt = T0.toString();
+            gw.add("first-t", 1, 2, T0.plusMinutes(1));
+            puller(gw, name, 100, T0.plusHours(1)).pull(src);
+            assertThat(marks.gapStart(one, T0.minusHours(1), T0.minusMinutes(30))).isPresent();
+            assertThat(marks.gapStart(one, T0, T0.plusMinutes(30))).isEmpty();
+
+            try (FakeGateway old = new FakeGateway()) {
+                String n2 = "first-old-" + UUID.randomUUID();
+                old.createdAt = null;
+                old.add("first-t", 1, 2, T0.plusMinutes(1));
+                puller(old, n2, 100, T0.plusHours(1)).pull(old.source(n2, tmp));
+                assertThat(marks.gapStart(List.of(n2), T0, T0.plusMinutes(30))).isPresent();
+            }
+        }
+    }
+
+    /**
+     * Rows retention deleted before they were read leave a jump in the numbering after the cursor, and the rows they
+     * held ended after the mark, so the span from the mark is a gap.
+     *
+     * <p>Mutation that turns this red: read past a jump in seq as if it were the next row.
+     */
+    @Test
+    void rowsPrunedBeforeTheyWereReadLeaveAGap() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "prune-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 5; i++) {
+                gw.add("prune-t", 1, 2, T0.plusMinutes(i));
+            }
+            puller(gw, name, 100, t1).pull(src);
+            for (int i = 0; i < 5; i++) {
+                gw.add("prune-t", 1, 2, t1.plusMinutes(i + 1));
+            }
+            gw.prune(6, 8);
+            puller(gw, name, 100, t1.plusHours(1)).pull(src);
+            assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).contains(t1);
+            assertThat(marks.gapStart(one, T0, t1.minusMinutes(1))).isEmpty();
+        }
+    }
+
+    /**
+     * Retention deletes by end time, and rows are numbered in the order they were written, which is not always the order
+     * they ended in, so it can delete a row between two it keeps.
+     * Such a hole is inside a page, past its first row, and is as lost as one before it.
+     *
+     * <p>Mutation that turns this red: look for a jump in seq only between the cursor and the page's first row.
+     */
+    @Test
+    void aRowPrunedBetweenTwoKeptRowsLeavesAGap() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "hole-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 5; i++) {
+                gw.add("hole-t", 1, 2, T0.plusMinutes(i));
+            }
+            puller(gw, name, 100, t1).pull(src);
+            for (int i = 0; i < 5; i++) {
+                gw.add("hole-t", 1, 2, t1.plusMinutes(i + 1));
+            }
+            gw.prune(8, 8);
+            puller(gw, name, 100, t1.plusHours(1)).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(10);
+            assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).contains(t1);
+        }
+    }
+
+    /**
+     * A pull holding a cursor another reader has since moved past rows that retention then deleted sees a jump in seq,
+     * and those rows are not lost: the other reader copied them.
+     * Its page is refused by the cursor check, and the gap it inferred from the stale cursor must go with it, or every
+     * window over those rows stays incomplete for good.
+     *
+     * <p>Mutation that turns this red: record the inferred gap before, and apart from, the cursor-checked append.
+     */
+    @Test
+    void aStaleCursorLeavesNoGapForRowsAnotherReaderCopied() {
+        try (FakeGateway gw = new FakeGateway()) {
+            String name = "stale-" + UUID.randomUUID();
+            ControlApiProperties.Source src = gw.source(name, tmp);
+            List<String> one = List.of(name);
+            OffsetDateTime t1 = T0.plusHours(1);
+            for (int i = 0; i < 5; i++) {
+                gw.add("stale-t", 1, 2, T0.plusMinutes(i));
+            }
+            puller(gw, name, 100, t1).pull(src);
+            for (int i = 0; i < 5; i++) {
+                gw.add("stale-t", 1, 2, t1.plusMinutes(i + 1));
+            }
+            UsageLedger.Cursor read = ledger.cursor(name).orElseThrow();
+            // The other replica copies rows 6 to 8 while this pull waits for its page, and retention then deletes them.
+            gw.beforePage = () -> {
+                assertThat(ledger.appendPage(name, read, new GatewayLedger.Page(gw.ledgerId(), 10, gw.rows(6, 8), null,
+                        List.of(), "2000-01-01T00:00:00Z"), false)).isPresent();
+                gw.prune(6, 8);
+            };
+            puller(gw, name, 100, t1.plusHours(1)).pull(src);
+            assertThat(ledger.cursor(name).orElseThrow().lastSeq()).isEqualTo(10);
+            assertThat(marks.gapStart(one, t1, t1.plusMinutes(10))).isEmpty();
+        }
+    }
+
     private UsagePuller puller(FakeGateway gw, String name, int pageSize) {
         return puller(gw, name, pageSize, T0);
     }
 
-    /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
     private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now) {
+        return puller(gw, name, pageSize, now, marks);
+    }
+
+    /** A puller over gw, whose watermark is set to now: the gateway's clock with nothing queued. */
+    private UsagePuller puller(FakeGateway gw, String name, int pageSize, OffsetDateTime now, IngestMarks marks) {
         gw.now = now;
         ControlApiProperties props = new ControlApiProperties(List.of(),
                 new ControlApiProperties.KeySnapshot(false, "ns", "s", Duration.ofHours(1)),
                 new ControlApiProperties.Usage(List.of(), Duration.ofHours(1), pageSize));
-        return new UsagePuller(props, client, ledger, marks);
+        return new UsagePuller(props, client, ledger, marks, appender);
     }
 
     static GatewayLedger.Row row(long seq, String tenant, long in, long out, OffsetDateTime ended) {

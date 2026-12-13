@@ -1005,8 +1005,14 @@ func usageExitSteps(ledger *gateway.UsageLedger) []exitStep {
 				return fmt.Errorf("the usage ledger writer did not finish before exit; %d records lost in this process, "+
 					"%d left in the spool for the next start", ledger.Recorder.Lost(), ledger.Recorder.Deferred())
 			}
+			// The run ends cleanly only here, after the writer finished: losses counted in this process go into the file
+			// first, and a failure leaves the open-run marker, so the next start records the loss from the floor instead.
+			endErr := ledger.Recorder.EndRun(ctx, ledger.Store)
 			if err := ledger.Store.Close(); err != nil {
-				return err
+				return errors.Join(endErr, err)
+			}
+			if endErr != nil {
+				return endErr
 			}
 			lost, deferred := ledger.Recorder.Lost(), ledger.Recorder.Deferred()
 			if lost > 0 || deferred > 0 {

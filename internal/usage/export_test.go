@@ -144,6 +144,9 @@ const exportGolden = "testdata/export-page.json"
 // goldenLedgerID stands in for the ledger id, which is minted per file and so cannot be pinned.
 const goldenLedgerID = "LEDGER_ID"
 
+// goldenCreatedAt stands in for the file's creation time, a valid instant so the control API can parse the golden.
+const goldenCreatedAt = "2026-12-02T09:00:00Z"
+
 // The test above decodes into the type the handler encodes, so a renamed JSON tag passes it.
 // This one compares the handler's bytes with a file no Go type produced, so a renamed, added or dropped field fails.
 // Run with UPDATE_EXPORT_GOLDEN=1 to rewrite the golden after an intended change, which the control API must follow.
@@ -154,6 +157,10 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 	traced := priced(rec("1", "t", OutcomeCompleted, 10, 20, t0), 0.5)
 	traced.TraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 	mustAppend(t, s, traced, rec("2", "t", OutcomeCutShort, 0, 7, t0))
+	// One loss row, so the control API's reader of the losses is pinned by the same file.
+	if err := s.recordLoss(context.Background(), t0, t0.Add(30*time.Second), 3, lossCounted); err != nil {
+		t.Fatal(err)
+	}
 	// A fixed watermark, so the field is in the golden and the control API's reader of it is pinned too.
 	wm := func() (time.Time, bool) { return t0.Add(time.Minute), true }
 	rr := httptest.NewRecorder()
@@ -168,6 +175,10 @@ func TestExportWireFormatMatchesGolden(t *testing.T) {
 	// Only a ledgerId under its own name is replaced, so a renamed key still differs from the golden.
 	if _, ok := got["ledgerId"]; ok {
 		got["ledgerId"] = goldenLedgerID
+	}
+	// The creation time is the time of the test's open, so it too is replaced, under its own name only.
+	if _, ok := got["createdAt"]; ok {
+		got["createdAt"] = goldenCreatedAt
 	}
 	if os.Getenv("UPDATE_EXPORT_GOLDEN") != "" {
 		b, err := json.MarshalIndent(got, "", "  ")

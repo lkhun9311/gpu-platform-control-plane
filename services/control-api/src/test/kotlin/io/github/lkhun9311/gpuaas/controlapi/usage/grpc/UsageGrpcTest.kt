@@ -357,6 +357,32 @@ class UsageGrpcTest : PostgresTest() {
             .isFalse()
     }
 
+    /**
+     * A window that overlaps a gap is complete only up to the gap's start, so billing, which refuses to finalize a
+     * window whose ingested-through time is before its end, keeps that invoice open; a window clear of every gap keeps
+     * the plain mark.
+     * An open gap, whose source has not vouched again, overlaps every window after its start.
+     *
+     * Mutation that turns this red: return the mark without consulting the gaps.
+     */
+    @Test
+    fun aGapOverlappingTheWindowCapsItsMark() {
+        val a = "gp-" + UUID.randomUUID()
+        val q = usageOver(listOf(a))
+        jdbc.sql("INSERT INTO ingest_cursors (source, ledger_id, last_seq) VALUES (?, 'L', 0)").param(a).update()
+        marks.markCaughtUp(a, T0.plusHours(3))
+        marks.recordGap(a, "k1", T0.plusHours(1), T0.plusHours(2), 4L, "test")
+        fun through(from: OffsetDateTime, to: OffsetDateTime) = q.markedUsage(tenant, from, to).ingestedThrough()
+
+        assertThat(through(T0, T0.plusMinutes(90))).isEqualTo(T0.plusHours(1))
+        assertThat(through(T0.plusMinutes(30), T0.plusMinutes(70))).isEqualTo(T0.plusHours(1))
+        assertThat(through(T0.plusHours(2), T0.plusMinutes(150))).isEqualTo(T0.plusHours(3))
+        assertThat(through(T0, T0.plusMinutes(59))).isEqualTo(T0.plusHours(3))
+
+        marks.recordGap(a, "k2", T0.plusMinutes(160), null, null, "test")
+        assertThat(through(T0.plusMinutes(170), T0.plusMinutes(175))).isEqualTo(T0.plusMinutes(160))
+    }
+
     private fun usageOver(sources: List<String>): TenantUsageQuery {
         val p = ControlApiProperties(
             listOf(),

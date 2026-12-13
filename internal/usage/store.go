@@ -196,6 +196,14 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("usage ledger %s watermark floor table: %w", path, err)
 	}
+	if _, err := db.Exec(lossesSchema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("usage ledger %s loss tables: %w", path, err)
+	}
+	if err := s.stampCreated(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 

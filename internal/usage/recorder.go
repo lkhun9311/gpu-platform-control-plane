@@ -149,6 +149,16 @@ type Recorder struct {
 	reported time.Time
 	// floorUnknown is set when that floor could not be read, and then no watermark is reported.
 	floorUnknown bool
+	// lossRecorded is how much of lost is in the file as loss rows; while lost is ahead of it, Watermark stays put.
+	lossRecorded int64
+	// runBegun is set once the start recorded any unclean exit before it and marked the file as held, so only then may a
+	// clean end clear the marker; a start that failed leaves the marker, and with it the earlier loss, to the next one.
+	runBegun bool
+	// latestEnd is the latest EndedAt this process registered, so a loss row can cover every record it may have lost
+	// even when the clock has since stepped back below that record's end.
+	latestEnd time.Time
+	// lossMu holds one RecordLosses from its read of lost to its raise of lossRecorded, across the file write.
+	lossMu sync.Mutex
 }
 
 // NewRecorder starts the writer over an in-memory queue; buffer is how many records may wait for it.
@@ -201,6 +211,15 @@ func (r *Recorder) startAtFloor(store *Store) {
 		return
 	}
 	r.reported = floor
+	// A file a previous process still held when it died gets its loss row now, before this process vouches for anything.
+	if err := store.beginRun(context.Background(), floor, time.Now()); err != nil {
+		r.floorUnknown = true
+		if r.onError != nil {
+			r.onError(err)
+		}
+		return
+	}
+	r.runBegun = true
 }
 
 func (r *Recorder) start() {
@@ -480,6 +499,10 @@ func (r *Recorder) track(rec Record) {
 		r.unsettled = map[string][]time.Time{}
 	}
 	r.unsettled[rec.EntryID] = append(r.unsettled[rec.EntryID], rec.EndedAt)
+	// Round(0) drops the monotonic reading, so the comparison here and the loss bound are by wall-clock time.
+	if end := rec.EndedAt.Round(0); end.After(r.latestEnd) {
+		r.latestEnd = end
+	}
 }
 
 // untrack forgets one registration of rec, or, for a record this process never registered, one of unknown age.
@@ -517,6 +540,14 @@ func (r *Recorder) Watermark() (time.Time, bool) {
 	defer r.acct.Unlock()
 	if r.closed || r.abandoned || r.unknownAge > 0 || r.floorUnknown {
 		return time.Time{}, false
+	}
+	if r.lost > r.lossRecorded {
+		// A lost record ended at or after the last watermark sent, and moving past it before its loss row is in the file
+		// would vouch for a span that is missing a row.
+		if r.reported.IsZero() {
+			return time.Time{}, false
+		}
+		return r.reported, true
 	}
 	w := r.clock().Round(0)
 	if w.Before(r.reported) {

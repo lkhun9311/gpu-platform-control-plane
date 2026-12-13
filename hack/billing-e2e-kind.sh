@@ -1,35 +1,45 @@
 #!/usr/bin/env bash
 #
-# The usage-to-invoice chain on kind, once, end to end: streamed requests through the gateway with its usage ledger
-# on, the control API pulling that ledger into Postgres, and billing's rating Job reading the control API over gRPC as
-# a USAGE_READER account and writing an invoice.
+# The usage-to-invoice chain under faults: streamed requests through the gateway with its usage ledger on, the control
+# API pulling that ledger into Postgres, and billing's rating Job reading the control API over gRPC as a USAGE_READER
+# account and writing one invoice per cell.
 #
-#   bash hack/billing-e2e-kind.sh               writes results/billing-e2e-kind/<UTC time>/ and deletes its cluster
-#   N=500 C=16 KEEP=1 bash hack/billing-e2e-kind.sh    more load, and the cluster is kept for inspection
+#   bash hack/billing-e2e-kind.sh                       every cell on a fresh kind cluster, deleted at the end
+#   CELLS="baseline engine-cut" bash hack/billing-e2e-kind.sh       a subset, in the order given
+#   TARGET=eks KCTX=<context> EKSINT_RUN=<run id> bash hack/billing-e2e-kind.sh
+#                                                       the same cells on the stack hack/eks-integration/run.sh left with
+#                                                       KEEP=1, against the real vLLM it serves
 #
-# Billing's own reconciliation compares its lines with the control API's ledger, which is the very ledger it rated,
-# so a row lost before the control API, or a token count wrong at the gateway, passes it.
-# This run adds the check that comparison lacks: a client Pod inside the cluster counts its own requests and the
-# usage each stream carried, and hack/billing-e2e-kind/score.py joins every request id to its gateway row, the same
-# entry id in the control API's ledger, and its invoice line, and recomputes the invoice's money from the client's
-# tokens and the seeded price.
-# It passes only when the invoice is RECONCILED and final and every one of those equalities holds.
-# If the control API is not caught up through the window's end within CAUGHT_UP_WAIT seconds, the Job runs anyway, and
-# the invoice must then be non-final and in a state ACCEPT_NOT_CAUGHT_UP names (comma-separated, empty by default).
-# The default refuses every such state, because today's code leaves the invoice OPEN and fails the Job; name the
-# provisional state there once billing documents one.
+# Each cell is one window and one invoice, and each injects one fault while its load runs:
+#   baseline       none, N requests
+#   dup-id         pairs of requests that share one X-Request-Id, with prompts of different lengths
+#   api-restart    the control API Pod is killed while its cursor is inside the cell's rows
+#   ingest-lag     the control API cannot reach the gateway's ledger; billing runs, then runs again once it can
+#   batch-kill     billing's runner is killed after a committed chunk, and relaunched with the same parameters
+#   engine-cut     the engine Pod of long streams is deleted once every stream has content
+#   client-cancel  the client kills its long streams once every stream has content
+#   gw-replaced    rows the control API has not read are in the gateway's file when the gateway Pod and its volume go
+#   gw-killed      the gateway process is SIGKILLed in place with long streams in flight (kind only: it needs the node)
+#   after-gap      none: a window after every fault, which must finalize, so a guard that blocks forever fails
+# hack/billing-e2e-kind/score_cells.py scores every cell against the expectations registered in its docstring, and the
+# baseline-shaped cells also through hack/billing-e2e-kind/score.py, which joins every client request to its gateway
+# row, control API row and invoice line and recomputes the money from the client's own tokens.
 #
-# The window is cut around the load: it opens after the smoke requests end and closes after the gateway's ledger stops
-# moving, so the smoke rows are left out of the invoice by the window itself and the client's count is the whole of it.
-# A price row and a USD/KRW rate are seeded into billing's Postgres, and the Job's settle-after is cut from 2h to 10s.
+# The client is a Pod inside the cluster, because through a port-forward a client's closed connection does not reach
+# the server, and it counts its own requests and the usage each stream carried.
+# A harness-only Service reads the gateway's ledger, so the control API's own path to it can be cut without blinding
+# the harness.
 #
-# Expected cost on this host, estimated from the parts and not yet measured: 15 to 25 minutes wall time, of which the
-# five image builds and two Gradle bootJars take about half on a cold cache, and about 4 GiB of memory at peak (the
-# kind node with Kueue, the operator, the gateway, the stub, two Postgres, the control API's JVM and billing's JVM at
-# once), plus up to about 2 GiB more while Gradle builds.
+# On kind the stub engine stands in for vLLM: qwen-billing answers 32 tokens, qwen-long 2000 tokens 5 ms apart.
+# On EKS both are the engine the integration run deployed, and a long stream is one asking for LONG_MAX_TOKENS.
+# TARGET=eks creates nothing outside a client namespace and a read Service of its own, and deletes only those; the
+# faults act on workloads it adopts from the named run (the gateway, control API and engine Pods, the control API's
+# usage Service, which it restores), and it refuses a stack whose binaries lack the loss rows and gaps it scores.
+#
+# Expected cost on this host, estimated from the parts: about 35 to 45 minutes wall time (builds about 10 on a cold
+# cache, each cell 1 to 4, batch-kill longest for its stale-after wait), about 4.5 GiB of memory at peak.
 # It refuses to start under MIN_AVAIL_GIB (default 8) of MemAvailable, and while another kind cluster exists unless
 # ALLOW_OTHER_KIND=1, because two clusters at once on this host have run it out of memory before.
-#
 # The cluster is its own (billing-e2e, no host ports), created fresh and deleted by the exit trap unless KEEP=1.
 # A cluster of that name that already exists is refused, never deleted: it is someone else's.
 set -uo pipefail
@@ -38,8 +48,8 @@ set -uo pipefail
 . "$(dirname "$0")/lib/kind-owned.sh" || exit 2
 cd "$(dirname "$0")/.." || exit 1
 
+TARGET=${TARGET:-kind}
 CLUSTER=billing-e2e
-KCTX=kind-$CLUSTER
 KEEP=${KEEP:-0}
 N=${N:-200}
 C=${C:-8}
@@ -47,18 +57,10 @@ MIN_AVAIL_GIB=${MIN_AVAIL_GIB:-8}
 ALLOW_OTHER_KIND=${ALLOW_OTHER_KIND:-0}
 ACCEPT_NOT_CAUGHT_UP=${ACCEPT_NOT_CAUGHT_UP:-}
 CAUGHT_UP_WAIT=${CAUGHT_UP_WAIT:-120}
+ALL_CELLS="baseline dup-id api-restart ingest-lag batch-kill engine-cut client-cancel gw-replaced gw-killed after-gap"
 # The CPUs this rehearsal's builds and cluster may use; the host is shared with other work.
 CPUSET=${CPUSET:-16-31}
-NS=gpu-platform-control-plane-system
-SERVING_NS=load-ns
-CNS=control-api
-BNS=billing
-CLIENT_NS=billing-e2e-client
 TAG=billing-e2e
-TENANT=load
-MODEL=qwen2.5-3b-instruct
-NAME=qwen-billing
-STUB_URI="stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request"
 # A rehearsal price and rate, chosen so a few hundred requests come to whole cents; neither is a list or market figure.
 PRICE_VERSION=1
 PRICE_IN=3.000000
@@ -67,50 +69,160 @@ KRW_PER_USD=1400.000000
 SETTLE_AFTER=10s
 ADMIN=root
 READER=billing
-
+CNS=control-api
+BNS=billing
+billing_migrations() {
+  local migration version
+  for migration in services/billing/src/main/resources/db/migration/V*__*.sql; do
+    [ -e "$migration" ] || continue
+    version=${migration##*/V}
+    printf '%s\n' "${version%%__*}"
+  done
+}
+if [ "$TARGET" = eks ]; then
+  # The names hack/eks-integration/run.sh gives its trace-bill stack.
+  KCTX=${KCTX:-}
+  EKSINT_RUN=${EKSINT_RUN:-}
+  NS=${GW_NS:-eksint-gateway}
+  GW_DEPLOY=${GW_DEPLOY:-eksint-gateway}
+  ENGINE_NS=${ENGINE_NS:-eksint-engine}
+  ENGINE_DEPLOY=${ENGINE_DEPLOY:-eksint-vllm}
+  LONG_DEPLOY=$ENGINE_DEPLOY
+  TENANT=${TENANT:-eksint}
+  MODEL=${MODEL:-Qwen/Qwen2.5-3B-Instruct}
+  LONG_MODEL=$MODEL
+  LONG_MAX_TOKENS=${LONG_MAX_TOKENS:-1500}
+  ENGINE_DESC="vLLM, the integration run's engine deployment $ENGINE_NS/$ENGINE_DEPLOY"
+  CELLS=${CELLS:-${ALL_CELLS/ gw-killed/}}
+  ENGINE_ROLLOUT=${ENGINE_ROLLOUT:-1200}
+else
+  KCTX=kind-$CLUSTER
+  NS=gpu-platform-control-plane-system
+  GW_DEPLOY=gateway
+  ENGINE_NS=load-ns
+  ENGINE_DEPLOY=qwen-billing
+  LONG_DEPLOY=qwen-long
+  TENANT=load
+  MODEL=qwen2.5-3b-instruct
+  LONG_MODEL=qwen-long-stub
+  LONG_MAX_TOKENS=2000
+  STUB_URI="stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request"
+  LONG_URI="stub://profile?tokens=2000&ttft-ms=5&itl-ms=5&usage=request"
+  ENGINE_DESC="CPU stub ($STUB_URI; long streams $LONG_URI), no GPU"
+  CELLS=${CELLS:-$ALL_CELLS}
+  ENGINE_ROLLOUT=180
+fi
 die_early() { echo "ABORT: $*" >&2; exit 2; }
 
 # Every refusal below runs before anything is built, created or written.
+case $TARGET in kind | eks) ;; *) die_early "TARGET must be kind or eks, got '$TARGET'" ;; esac
 [[ $N =~ ^[0-9]+$ ]] && [ "$N" -ge 1 ] && [ "$N" -le 5000 ] || die_early "N must be a whole number from 1 to 5000, got '$N'"
 [[ $C =~ ^[0-9]+$ ]] && [ "$C" -ge 1 ] && [ "$C" -le "$N" ] || die_early "C must be a whole number from 1 to N, got '$C'"
 [[ $MIN_AVAIL_GIB =~ ^[0-9]+$ ]] || die_early "MIN_AVAIL_GIB must be a whole number of GiB, got '$MIN_AVAIL_GIB'"
 [[ $CAUGHT_UP_WAIT =~ ^[0-9]+$ ]] || die_early "CAUGHT_UP_WAIT must be a whole number of seconds, got '$CAUGHT_UP_WAIT'"
-for tool in docker kind kubectl jq python3 git base64; do
+[[ $LONG_MAX_TOKENS =~ ^[0-9]+$ ]] || die_early "LONG_MAX_TOKENS must be a whole number, got '$LONG_MAX_TOKENS'"
+[ -n "$CELLS" ] || die_early "CELLS is empty"
+for cell in $CELLS; do
+  grep -qw -- "$cell" <<<"$ALL_CELLS" || die_early "CELLS names '$cell'; known: $ALL_CELLS"
+  # Killing the gateway process in place needs a shell on its node, which the harness has only on kind.
+  [ "$TARGET" = kind ] || [ "$cell" != gw-killed ] || die_early "gw-killed needs the node's shell and runs on kind only"
+done
+for tool in kubectl jq python3 git base64; do
   command -v "$tool" >/dev/null || die_early "missing $tool"
 done
-# The record names a commit, so what was built must be that commit.
+# The record names a commit, so what was built, or on EKS what scored and drove the cells, must be that commit.
 dirty=$(git status --porcelain -- cmd internal api config services Dockerfile Dockerfile.gateway \
   Dockerfile.benchharness hack/billing-e2e-kind.sh hack/billing-e2e-kind hack/lib) || die_early "could not read the tree's state"
 [ -z "$dirty" ] || die_early "uncommitted changes under the built or rehearsed paths; the rehearsed code must be a commit:
 $dirty"
-mem_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-[[ $mem_kb =~ ^[0-9]+$ ]] || die_early "could not read MemAvailable from /proc/meminfo"
-[ "$mem_kb" -ge $((10#$MIN_AVAIL_GIB * 1024 * 1024)) ] ||
-  die_early "MemAvailable is $((mem_kb / 1024 / 1024)) GiB, below MIN_AVAIL_GIB=$MIN_AVAIL_GIB"
-# The list is read whole before grep, because under pipefail grep -q's early exit can SIGPIPE kind and turn a match
-# into a failed pipeline, which would read an existing cluster as absent.
-listed=$(kind get clusters 2>&1) || die_early "could not list the kind clusters: ${listed:0:200}"
-listed=$(grep -v '^No kind clusters found\.$' <<<"$listed")
-if grep -qxF -- "$CLUSTER" <<<"$listed"; then
-  die_early "a kind cluster named $CLUSTER already exists; delete it yourself if it is yours"
-fi
-if [ -n "$listed" ] && [ "$ALLOW_OTHER_KIND" != 1 ]; then
-  die_early "other kind clusters exist ($(tr '\n' ' ' <<<"$listed")); one at a time on this host, or set ALLOW_OTHER_KIND=1"
+listed=""
+mem_kb=""
+if [ "$TARGET" = eks ]; then
+  # The context is never guessed: the default one on this host is a dead cluster, and another session's may be live.
+  [ -n "$KCTX" ] || die_early "TARGET=eks needs KCTX, the integration cluster's kube context, named explicitly"
+  [[ $EKSINT_RUN =~ ^[a-z0-9-]+$ ]] || die_early "TARGET=eks needs EKSINT_RUN, the integration run id the stack is labelled with"
+else
+  for tool in docker kind; do
+    command -v "$tool" >/dev/null || die_early "missing $tool"
+  done
+  mem_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+  [[ $mem_kb =~ ^[0-9]+$ ]] || die_early "could not read MemAvailable from /proc/meminfo"
+  [ "$mem_kb" -ge $((10#$MIN_AVAIL_GIB * 1024 * 1024)) ] ||
+    die_early "MemAvailable is $((mem_kb / 1024 / 1024)) GiB, below MIN_AVAIL_GIB=$MIN_AVAIL_GIB"
+  # The list is read whole before grep, because under pipefail grep -q's early exit can SIGPIPE kind and turn a match
+  # into a failed pipeline, which would read an existing cluster as absent.
+  listed=$(kind get clusters 2>&1) || die_early "could not list the kind clusters: ${listed:0:200}"
+  listed=$(grep -v '^No kind clusters found\.$' <<<"$listed")
+  if grep -qxF -- "$CLUSTER" <<<"$listed"; then
+    die_early "a kind cluster named $CLUSTER already exists; delete it yourself if it is yours"
+  fi
+  if [ -n "$listed" ] && [ "$ALLOW_OTHER_KIND" != 1 ]; then
+    die_early "other kind clusters exist ($(tr '\n' ' ' <<<"$listed")); one at a time on this host, or set ALLOW_OTHER_KIND=1"
+  fi
 fi
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
-OUT=${OUT:-results/billing-e2e-kind/$TS}
+if [ "$TARGET" = eks ]; then
+  OUT=${OUT:-results/billing-faults-eks/$TS}
+else
+  OUT=${OUT:-results/billing-e2e-kind/$TS}
+fi
 mkdir -p "$OUT" || exit 1
 LOG=$OUT/log.txt
 WORK=$(mktemp -d)
 chmod 700 "$WORK"
 CREATED=""
+# What this run made on a cluster it did not create, deleted at exit, and the adopted Service it must put back.
+OWN_NS=""
+OWN_SVC=""
+USAGE_SVC_SAVED=""
+USAGE_SVC_CUT=""
 now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
 log() { echo "$(now) $*" | tee -a "$LOG"; }
 step() { echo -e "\n===== $* ($(date -u +%H:%M:%S)) =====" | tee -a "$LOG"; }
 run() { echo "+ $*" >>"$LOG"; "$@" >>"$LOG" 2>&1; }
 k() { kubectl --context "$KCTX" "$@"; }
+# save_usage_service keeps the control API's Service to the gateway ledger, so a cell that cuts it can put back the
+# same object, and the exit trap can too.
+save_usage_service() {
+  k -n "$NS" get service gateway-usage -o json | jq 'del(.metadata.resourceVersion, .metadata.uid,
+    .metadata.creationTimestamp, .metadata.managedFields, .spec.clusterIP, .spec.clusterIPs, .status)' \
+    >"$WORK/usage-service.json" && USAGE_SVC_SAVED=1
+}
+# cut_usage_service takes away the control API's path to the gateway's ledger and confirms it is gone.
+# A connection the control API pooled before the cut can outlive the Service through conntrack, so the control API is
+# restarted, which ends its connections with its process.
+# The cut is then confirmed by a probe request whose row the control API does not copy within several pull intervals.
+# It runs before a cell's window opens, so the probe's row is outside the window.
+cut_usage_service() {
+  local before after
+  [ -n "$USAGE_SVC_SAVED" ] || return 1
+  USAGE_SVC_CUT=1
+  k -n "$NS" delete service gateway-usage --wait=true >>"$LOG" 2>&1 || return 1
+  k -n "$CNS" rollout restart deploy/control-api >>"$LOG" 2>&1 || return 1
+  k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || return 1
+  before=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || return 1
+  chat || { log "the probe request through the gateway failed"; return 1; }
+  sleep 20
+  after=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || return 1
+  if [ "$before" != "$after" ]; then
+    log "the control API still copied rows after the cut: cursor $before -> $after"
+    return 1
+  fi
+  log "gateway-usage cut: the control API's cursor stayed at $after across a probe request and 20 s"
+}
+restore_usage_service() {
+  k apply -f "$WORK/usage-service.json" >>"$LOG" 2>&1 && USAGE_SVC_CUT=""
+}
 cleanup() {
+  if [ -n "$USAGE_SVC_CUT" ]; then
+    cp "$WORK/usage-service.json" "$OUT/usage-service.json" 2>/dev/null
+    restore_usage_service || log "could not put back $NS/gateway-usage; it is in $OUT/usage-service.json"
+  fi
+  if [ "$TARGET" = eks ]; then
+    [ -z "$OWN_SVC" ] || k -n "$NS" delete service "$OWN_SVC" --ignore-not-found >>"$LOG" 2>&1 || log "could not delete $NS/$OWN_SVC"
+    [ -z "$OWN_NS" ] || k delete namespace "$OWN_NS" --wait=false >>"$LOG" 2>&1 || log "could not delete namespace $OWN_NS"
+  fi
   rm -rf "$WORK"
   if [ -n "$CREATED" ]; then
     if [ "$KEEP" = 1 ]; then
@@ -126,34 +238,44 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 die() {
   log "FAILED at: $*"
-  if [ -n "$CREATED" ]; then
-    { k -n "$NS" logs deploy/gateway --tail=100; k -n "$CNS" logs deploy/control-api --tail=300
+  if [ -n "$CREATED" ] || [ "$TARGET" = eks ]; then
+    { k -n "$NS" logs "deploy/$GW_DEPLOY" --tail=100; k -n "$CNS" logs deploy/control-api --tail=300
       k -n "$BNS" logs -l app=billing-rate --tail=300; k get pods -A -o wide; } >"$OUT/failure-cluster.txt" 2>&1
   fi
   exit 1
 }
 
-# Passwords and the issued key are made here and passed only to the cluster; none is written to the record.
-ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-READER_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-USAGE_TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-ADMIN_B64=$(printf '%s:%s' "$ADMIN" "$ADMIN_PW" | base64 -w0)
 RUN_ID=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 RID_PREFIX=billing-e2e-$RUN_ID
 API=http://control-api.$CNS.svc:8080
-GW=http://gateway.$NS.svc:8080/v1/chat/completions
-USAGE=http://gateway-usage.$NS.svc:8081
+GW=http://$GW_DEPLOY.$NS.svc:8080/v1/chat/completions
+# The harness reads the gateway's ledger through a Service of its own, so cutting gateway-usage, the control API's
+# path, leaves the harness able to see what the control API cannot.
+# Named by the run, and created rather than applied, so the harness never adopts and later deletes a Service of the
+# same name that someone else made.
+READ_SVC=ledger-read-$RUN_ID
+LEDGER=http://$READ_SVC.$NS.svc:8081
+SERVING_NS=$ENGINE_NS
+NAME=$ENGINE_DEPLOY
 
 step "0. provenance"
 {
   echo "commit=$(git rev-parse HEAD)"
-  echo "run_id=$RUN_ID n=$N c=$C"
-  echo "stub=$STUB_URI"
+  echo "target=$TARGET run_id=$RUN_ID n=$N c=$C cells=$CELLS"
+  echo "engine=$ENGINE_DESC"
   echo "other_kind_clusters=$(tr '\n' ' ' <<<"$listed")"
   echo "mem_available_kib=$mem_kb"
+  if [ "$TARGET" = eks ]; then echo "eksint_run=$EKSINT_RUN"; fi
 } >"$OUT/provenance.txt"
 cat "$OUT/provenance.txt" >>"$LOG"
 
+if [ "$TARGET" = kind ]; then
+# Passwords and the issued key are made here and passed only to the cluster; none is written to the record.
+ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+READER_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+USAGE_TOKEN=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+USAGE=http://gateway-usage.$NS.svc:8081
+CLIENT_NS=billing-e2e-client
 step "1. jars and images (tag $TAG)"
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "control API bootJar"
 (cd services/billing && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "billing bootJar"
@@ -223,6 +345,7 @@ spec:
   selector: {app.kubernetes.io/name: gpu-platform-control-plane, app.kubernetes.io/component: gateway}
   ports: [{name: metrics, port: 8081, targetPort: 8081}]
 EOF
+save_usage_service || die "save the gateway-usage Service"
 
 step "5. the tenant's policy and the stub engine"
 k create namespace "$SERVING_NS" >>"$LOG" 2>&1 || die "namespace $SERVING_NS"
@@ -251,9 +374,25 @@ spec:
   port: 8090
   admission:
     mode: "Off"
+---
+apiVersion: platform.lkhun9311.github.io/v1
+kind: InferenceDeployment
+metadata: {name: $LONG_DEPLOY, namespace: $SERVING_NS}
+spec:
+  model:
+    name: $LONG_MODEL
+    storageUri: "$LONG_URI"
+  image: benchharness:$TAG
+  gpuCount: 0
+  replicas: 1
+  port: 8090
+  admission:
+    mode: "Off"
 EOF
-for _ in $(seq 1 40); do k -n "$SERVING_NS" get deploy "$NAME" >/dev/null 2>&1 && break; sleep 3; done
-k -n "$SERVING_NS" rollout status "deploy/$NAME" --timeout=180s >>"$LOG" 2>&1 || die "stub rollout"
+for d in "$NAME" "$LONG_DEPLOY"; do
+  for _ in $(seq 1 40); do k -n "$SERVING_NS" get deploy "$d" >/dev/null 2>&1 && break; sleep 3; done
+  k -n "$SERVING_NS" rollout status "deploy/$d" --timeout=180s >>"$LOG" 2>&1 || die "stub $d rollout"
+done
 
 step "6. the control API and its Postgres, with an admin and a usage-reader account"
 k create namespace "$CNS" >>"$LOG" 2>&1 || die "namespace $CNS"
@@ -302,25 +441,86 @@ wait_job() {
 # rate rows can then be seeded into the tables Flyway made, rather than into a schema written by hand.
 job_from_cronjob billing-migrate '(.spec.template.spec.containers[0].env |= map(if .name == "BILLING_RUN_ENABLED" then .value = "false" else . end))' ||
   die "billing migrate Job"
+mapfile -t expected_migrations < <(billing_migrations)
+migration_versions=$(printf "'%s'," "${expected_migrations[@]}")
+migration_versions=${migration_versions%,}
+migration_count=${#expected_migrations[@]}
 migrated=""
 for _ in $(seq 1 60); do
-  migrated=$(bpsql "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1', '2')" 2>>"$LOG") || migrated=""
-  [ "$migrated" = 2 ] && break
+  migrated=$(bpsql "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ($migration_versions)" 2>>"$LOG") || migrated=""
+  [ "$migrated" = "$migration_count" ] && break
   sleep 5
 done
-[ "$migrated" = 2 ] || die "billing's Flyway migrations V1 and V2 did not both succeed"
+[ "$migrated" = "$migration_count" ] || die "billing's Flyway migrations did not all succeed: expected versions ${expected_migrations[*]}"
 log "billing schema migrated; the migrate Job ended as $(wait_job billing-migrate 30) (succeeded/failed)"
 k -n "$BNS" delete job billing-migrate --wait=true >>"$LOG" 2>&1 || die "delete the migrate Job"
 RATE_DATE=$(date -u -d yesterday +%Y-%m-%d)
 bpsql "BEGIN;
 INSERT INTO token_price_versions (version, description) VALUES ($PRICE_VERSION, 'kind rehearsal price, not a list price');
 INSERT INTO token_prices (version, model, input_usd_per_mtok, output_usd_per_mtok) VALUES ($PRICE_VERSION, '$MODEL', $PRICE_IN, $PRICE_OUT);
+INSERT INTO token_prices (version, model, input_usd_per_mtok, output_usd_per_mtok) VALUES ($PRICE_VERSION, '$LONG_MODEL', $PRICE_IN, $PRICE_OUT);
 INSERT INTO fx_rates (base, quote, rate_date, version, krw_per_usd, source, source_date)
   VALUES ('USD', 'KRW', DATE '$RATE_DATE', 1, $KRW_PER_USD, 'kind rehearsal fixed rate, not a market rate', DATE '$RATE_DATE');
 COMMIT;" >>"$LOG" 2>&1 || die "seed the price and the rate"
 
-step "8. the client Pod, the tenant and its key, issued through the control API"
+else
+step "1-7. attach to the integration run $EKSINT_RUN on $KCTX"
+# The stack must be the named run's, and its binaries must carry what the cells score: the gateway's loss rows and
+# creation time, and the control API's gaps; an older stack would score the old behaviour as the new.
+# Only the control API's gaps migration is read; it stands for the gateway too, because the integration run builds every
+# image from one commit, and the two changes landed together.
+for ns in "$NS" "$ENGINE_NS" "$CNS" "$BNS"; do
+  got=$(k get namespace "$ns" -o jsonpath='{.metadata.labels.eksint\.lkhun9311\.github\.io/run}' 2>>"$LOG") ||
+    die "namespace $ns is not on $KCTX"
+  [ "$got" = "$EKSINT_RUN" ] || die "namespace $ns belongs to run '$got', not $EKSINT_RUN"
+done
+k -n "$NS" get service gateway-usage >/dev/null 2>&1 || die "$NS has no gateway-usage Service; was the run kept with KEEP=1?"
+save_usage_service || die "save $NS/gateway-usage"
+# The admin account is read from the control API's own config Secret, and the usage token from the gateway's.
+acct=$(k -n "$CNS" get secret control-api-config -o jsonpath='{.data.application\.yaml}' | base64 -d |
+  python3 -I -c 'import sys, yaml
+u = [x for x in yaml.safe_load(sys.stdin)["control-api"]["users"] if x["role"] == "ADMIN"][0]
+print(u["name"] + "\t" + u["password"].removeprefix("{noop}"))') || die "read the control API's admin account"
+ADMIN=$(cut -f1 <<<"$acct")
+ADMIN_PW=$(cut -f2 <<<"$acct")
+USAGE_TOKEN=$(k -n "$NS" get secret usage-token -o jsonpath='{.data.token}' | base64 -d) || die "read the usage token"
+[ -n "$ADMIN_PW" ] && [ -n "$USAGE_TOKEN" ] || die "the stack's Secrets gave an empty password or token"
+# The migration is found by its description, not its version: another branch's control API has its own version 3
+# (usage trace id), which a check by number would accept as this one, and a merge may renumber either of them.
+gaps=$(k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE success AND description = 'ingest gaps'" 2>>"$LOG") || gaps=""
+[ "$gaps" = 1 ] ||
+  die "the control API's database has no successful ingest gaps migration, so its image predates the fix and its gaps cannot be scored"
+CLIENT_NS=billing-faults-$RUN_ID
 k create namespace "$CLIENT_NS" >>"$LOG" 2>&1 || die "namespace $CLIENT_NS"
+OWN_NS=$CLIENT_NS
+# The run's label lets the integration session's teardown find it too, if this script is killed before its own trap.
+k label namespace "$CLIENT_NS" "eksint.lkhun9311.github.io/run=$EKSINT_RUN" >>"$LOG" 2>&1 || die "label $CLIENT_NS"
+bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
+for m in "$MODEL" "$LONG_MODEL"; do
+  [ "$(bpsql "SELECT count(*) FROM token_prices WHERE version = $PRICE_VERSION AND model = '$m'" 2>>"$LOG")" = 1 ] ||
+    die "billing has no price for $m at version $PRICE_VERSION"
+done
+RATE_DATE=$(date -u -d yesterday +%Y-%m-%d)
+fi
+GW_SEL=$(k -n "$NS" get deploy "$GW_DEPLOY" -o json |
+  jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")') && [ -n "$GW_SEL" ] ||
+  die "read the gateway's selector"
+k create -f - >>"$LOG" 2>&1 <<EOF || die "the harness's ledger Service (create refuses a name that exists)"
+apiVersion: v1
+kind: Service
+metadata: {name: $READ_SVC, namespace: $NS, labels: {eksint.lkhun9311.github.io/run: "${EKSINT_RUN:-kind}"}}
+spec:
+  selector: $(jq -cn --arg s "$GW_SEL" '$s | split(",") | map(split("=") | {(.[0]): .[1]}) | add')
+  ports: [{name: metrics, port: 8081, targetPort: 8081}]
+EOF
+OWN_SVC=$READ_SVC
+ADMIN_B64=$(printf '%s:%s' "$ADMIN" "$ADMIN_PW" | base64 -w0)
+cpsql() { k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -v ON_ERROR_STOP=1 -tAc "$1"; }
+bpsql() { k -n "$BNS" exec deploy/billing-postgres -- psql -U billing -d billing -v ON_ERROR_STOP=1 -tAc "$1"; }
+
+step "8. the client Pod, the tenant and its key, issued through the control API"
+[ "$TARGET" = eks ] || k create namespace "$CLIENT_NS" >>"$LOG" 2>&1 || die "namespace $CLIENT_NS"
 # A bare Pod is refused until the fresh namespace's default ServiceAccount exists.
 for _ in $(seq 60); do k -n "$CLIENT_NS" get serviceaccount default >/dev/null 2>&1 && break; sleep 1; done
 # The client is a Pod in the cluster, because through a port-forward a client's closed connection does not reach the
@@ -338,7 +538,8 @@ api() {
   fi
 }
 for _ in $(seq 1 60); do cx wget -q -O /dev/null -T 5 "$API/actuator/health/readiness" 2>>"$LOG" && break; sleep 2; done
-api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"Billing e2e\"}" >>"$LOG" || die "tenant $TENANT"
+# On EKS the integration run made the tenant already.
+[ "$TARGET" = eks ] || api POST /api/v1/tenants "{\"id\":\"$TENANT\",\"displayName\":\"Billing e2e\"}" >>"$LOG" || die "tenant $TENANT"
 LOAD_KEY=$(api POST "/api/v1/tenants/$TENANT/keys" '{"scopes":["inference"]}' | jq -r .secret) || die "issue the key"
 [ -n "$LOAD_KEY" ] && [ "$LOAD_KEY" != null ] || die "the control API returned no key"
 
@@ -352,118 +553,413 @@ ok=""
 for _ in $(seq 1 40); do smoke=$((smoke + 1)); chat && { ok=1; break; }; sleep 3; done
 [ -n "$ok" ] || die "the gateway did not serve the issued key after $smoke tries"
 log "smoke: served on try $smoke"
-# The window opens two whole seconds after the last smoke request ended, so every smoke row ended before it.
-FROM_S=$(( $(date +%s) + 2 ))
-while [ "$(date +%s)" -le "$FROM_S" ]; do sleep 1; done
-FROM=$(date -u -d "@$FROM_S" +%Y-%m-%dT%H:%M:%SZ)
 
-step "10. load: $N streamed requests at concurrency $C from the client Pod"
-# Worker w sends requests w, w+C, w+2C, ... one after another, so at most C are in flight.
-# Prompt lengths cycle so the token counts differ across requests; each request asks for usage in its own stream.
+# job_from_cronjob NAME JQ: a Job built from the CronJob's own template, so the run uses the shipped Pod spec.
+# backoffLimit 0 makes the first attempt's exit the Job's result, so a retry cannot turn one failure into a pass.
+job_from_cronjob() {
+  k -n "$BNS" create job "$1" --from=cronjob/billing-rate --dry-run=client -o json |
+    jq ".spec.backoffLimit = 0 | $2" | k apply -f - >>"$LOG" 2>&1
+}
+# wait_job NAME SECONDS: prints succeeded/failed once either is set, or the last reading at the timeout.
+wait_job() {
+  local end=$(( $(date +%s) + $2 )) s=""
+  while [ "$(date +%s)" -lt "$end" ]; do
+    s=$(k -n "$BNS" get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>>"$LOG") || s=""
+    case $s in 1/* | */[1-9]*) break ;; esac
+    sleep 3
+  done
+  echo "$s"
+}
+# selector DEPLOY NS: the Deployment's matchLabels as a label selector, so the harness acts on its Pods and no others.
+selector() {
+  k -n "$2" get deploy "$1" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")'
+}
+
+# The load runs inside the client Pod.
+# Worker w sends attempts w, w+C, w+2C, ... one after another, so at most C are in flight.
+# Each attempt keeps its own files, named by its index, whatever X-Request-Id it carries: with dup set, attempts 2j and
+# 2j+1 share the id <prefix>-j and differ in prompt length, so the two can be told apart by their token counts.
 # -S puts the status line on stderr for a success and a refusal alike, and the exit code is kept apart, so a
 # connection that never got a status is not read as one.
-LOAD_SH='n=$1 c=$2 prefix=$3 key=$4 model=$5 target=$6
-mkdir -p /work/out
+LOAD_SH='out=$1 n=$2 c=$3 prefix=$4 key=$5 model=$6 target=$7 maxtok=$8 dup=$9
+mkdir -p "$out"
 w=0
 while [ "$w" -lt "$c" ]; do
   (i=$w
   while [ "$i" -lt "$n" ]; do
-    case $((i % 4)) in 0) plen=4 ;; 1) plen=64 ;; 2) plen=400 ;; *) plen=1600 ;; esac
+    if [ "$dup" = 1 ]; then
+      rid=$prefix-$((i / 2))
+      case $((i % 2)) in 0) plen=4 ;; *) plen=400 ;; esac
+    else
+      rid=$prefix-$i
+      case $((i % 4)) in 0) plen=4 ;; 1) plen=64 ;; 2) plen=400 ;; *) plen=1600 ;; esac
+    fi
     content=$(head -c "$plen" /dev/zero | tr "\0" x)
-    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-    wget -S -T 60 -O "/work/out/$i.body" --header "Authorization: Bearer $key" --header "Content-Type: application/json" \
-      --header "X-Request-Id: $prefix-$i" --post-data "$body" "$target" 2>"/work/out/$i.hdr"
-    echo "$i $?" >>"/work/out/exit.$w"
+    mt=""
+    [ "$maxtok" -gt 0 ] && mt=",\"max_tokens\":$maxtok"
+    body="{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"$content\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}$mt}"
+    wget -S -T 120 -O "$out/$i.body" --header "Authorization: Bearer $key" --header "Content-Type: application/json" \
+      --header "X-Request-Id: $rid" --post-data "$body" "$target" 2>"$out/$i.hdr"
+    echo "$i $?" >>"$out/exit.$w"
     i=$((i + c))
   done) &
   w=$((w + 1))
 done
 wait
-touch /work/out/done'
-LOAD_START=$(now)
-timeout 900 kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "$LOAD_SH" load "$N" "$C" "$RID_PREFIX" \
-  "$LOAD_KEY" "$MODEL" "$GW" >>"$LOG" 2>&1 || log "the load command exited non-zero; what the client wrote is still scored"
-log "load from $LOAD_START to $(now)"
-mkdir -p "$OUT/client-raw"
-cx tar cf - -C /work out | tar xf - -C "$OUT/client-raw" || die "copy the client's files"
+touch "$out/done"'
 
-step "11. wait for the gateway's ledger to stop moving, then close the window"
-records_page() {
-  cx wget -q -O - -T 10 --header "Authorization: Bearer $USAGE_TOKEN" "$USAGE/usage/records?after=$1&limit=5000" 2>>"$LOG"
+# --- one cell ------------------------------------------------------------------------------------------------------
+# cell_open NAME N C MODEL MAXTOK DUP: a fresh window that opens two whole seconds from now, so nothing of the cell
+# before ended inside it.
+cell_open() {
+  CELL=$1 CN=$2 CC=$3 CMODEL=$4 CMAXTOK=$5 CDUP=$6
+  CD=$OUT/cells/$CELL
+  CPREFIX=$RID_PREFIX-$CELL
+  mkdir -p "$CD" || die "make $CD"
+  echo '{}' >"$CD/fault.json"
+  step "cell $CELL: $CN requests of $CMODEL at concurrency $CC"
+  FROM_S=$(( $(date +%s) + 2 ))
+  while [ "$(date +%s)" -le "$FROM_S" ]; do sleep 1; done
+  FROM=$(date -u -d "@$FROM_S" +%Y-%m-%dT%H:%M:%SZ)
+  CAUGHT=false
 }
-prev=""
-settled=""
-end=$(( $(date +%s) + 120 ))
-while [ "$(date +%s)" -lt "$end" ]; do
-  cur=$(records_page 0 | jq -r .maxSeq) || cur=""
-  if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then settled=$cur; break; fi
-  prev=$cur
-  sleep 5
-done
-[ -n "$settled" ] || die "the gateway's ledger did not stop moving within 120s"
-TO_S=$(( $(date +%s) + 2 ))
-while [ "$(date +%s)" -le "$TO_S" ]; do sleep 1; done
-TO=$(date -u -d "@$TO_S" +%Y-%m-%dT%H:%M:%SZ)
-log "gateway ledger settled at seq $settled; window [$FROM, $TO)"
-after=0
-: >"$OUT/gateway-records.jsonl"
-while :; do
-  records_page "$after" >"$WORK/page.json" || die "read /usage/records after $after"
-  jq -c '.records[]' "$WORK/page.json" >>"$OUT/gateway-records.jsonl" || die "parse /usage/records"
-  last=$(jq -r '.records[-1].seq // empty' "$WORK/page.json") || die "parse /usage/records"
-  [ -n "$last" ] || break
-  after=$last
+# fact KEY JSON: records one observation of the fault in fault.json.
+fact() { jq --arg k "$1" --argjson v "$2" '.[$k] = $v' "$CD/fault.json" >"$CD/fault.tmp" && mv "$CD/fault.tmp" "$CD/fault.json"; }
+load() {
+  timeout 900 kubectl --context "$KCTX" -n "$CLIENT_NS" exec client -- sh -c "$LOAD_SH" load "/work/$CELL" "$CN" "$CC" \
+    "$CPREFIX" "$LOAD_KEY" "$CMODEL" "$GW" "$CMAXTOK" "$CDUP" >>"$LOG" 2>&1 ||
+    log "the load command exited non-zero; what the client wrote is still scored"
+}
+# streams_with_content: how many of the cell's attempts have received at least one content chunk so far.
+streams_with_content() {
+  cx sh -c "n=0; for f in /work/$CELL/*.body; do grep -q '\"content\":\"[^\"]' \"\$f\" 2>/dev/null && n=\$((n+1)); done; echo \$n" 2>>"$LOG"
+}
+# wait_content SECONDS: waits until every attempt has content; prints how many had it at the end.
+wait_content() {
+  local end=$(( $(date +%s) + $1 )) got=0
+  while [ "$(date +%s)" -lt "$end" ]; do
+    got=$(streams_with_content) || got=0
+    [ "${got:-0}" -ge "$CN" ] && break
+    sleep 0.5
+  done
+  echo "${got:-0}"
+}
+ledger_page() {
+  cx wget -q -O - -T 10 --header "Authorization: Bearer $USAGE_TOKEN" "$LEDGER/usage/records?after=$1&limit=5000" 2>>"$LOG"
+}
+# dump_ledger FILE: every row the gateway's current file holds, one per line.
+dump_ledger() {
+  local after=0 last
+  : >"$1"
+  while :; do
+    ledger_page "$after" >"$WORK/page.json" || return 1
+    jq -c '.records[]' "$WORK/page.json" >>"$1" || return 1
+    last=$(jq -r '.records[-1].seq // empty' "$WORK/page.json") || return 1
+    [ -n "$last" ] || break
+    after=$last
+  done
+  jq -c '{ledgerId, createdAt, losses, maxSeq}' "$WORK/page.json" >"${1%.jsonl}-file.json"
+}
+cell_close() {
+  local prev="" cur settled="" end=$(( $(date +%s) + 120 ))
+  cx tar cf - -C "/work/$CELL" . 2>>"$LOG" | { mkdir -p "$CD/client-raw/out" && tar xf - -C "$CD/client-raw/out"; } ||
+    die "copy the client's files of $CELL"
+  while [ "$(date +%s)" -lt "$end" ]; do
+    cur=$(ledger_page 0 | jq -r .maxSeq) || cur=""
+    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then settled=$cur; break; fi
+    prev=$cur
+    sleep 5
+  done
+  [ -n "$settled" ] || die "the gateway's ledger did not stop moving within 120s in $CELL"
+  TO_S=$(( $(date +%s) + 2 ))
+  while [ "$(date +%s)" -le "$TO_S" ]; do sleep 1; done
+  TO=$(date -u -d "@$TO_S" +%Y-%m-%dT%H:%M:%SZ)
+  log "$CELL: gateway ledger settled at seq $settled; window [$FROM, $TO)"
+  dump_ledger "$CD/gateway-records.jsonl" || die "read the gateway's ledger in $CELL"
+}
+# wait_caught SECONDS: whether the control API's mark passed the window's end within that time.
+wait_caught() {
+  local end=$(( $(date +%s) + $1 )) mark
+  CAUGHT=false
+  while [ "$(date +%s)" -lt "$end" ]; do
+    mark=$(cpsql "SELECT caught_up_at >= TIMESTAMPTZ '$TO' FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || mark=""
+    [ "$mark" = t ] && { CAUGHT=true; break; }
+    sleep 2
+  done
+  log "$CELL: control API caught up through $TO: $CAUGHT"
+}
+# rate JOB JQ: launches billing's Job for the window with JQ applied, waits for it, and records its state and log.
+rate() {
+  local job=$1 extra=${2:-.} st
+  while [ "$(date +%s)" -le $(( TO_S + 11 )) ]; do sleep 1; done
+  job_from_cronjob "$job" "(.spec.template.spec.containers[0].args = [\"--from=$FROM\", \"--to=$TO\", \"--tenant=$TENANT\"])
+    | (.spec.template.spec.containers[0].env += [{\"name\": \"BILLING_SETTLE_AFTER\", \"value\": \"$SETTLE_AFTER\"}]) | $extra" ||
+    die "billing Job $job"
+  [ "${3:-}" = nowait ] && return 0
+  st=$(wait_job "$job" 600)
+  log "$CELL: rating Job $job: $st (succeeded/failed)"
+  job_record "$job" "$st"
+}
+job_record() {
+  k -n "$BNS" logs "job/$1" >"$CD/$1.log" 2>&1 || log "could not read $1's log"
+  jq -n --arg s "$2" '($s | split("/")) as $p | {succeeded: (($p[0] // "") | if . == "" then 0 else tonumber end),
+    failed: (($p[1] // "") | if . == "" then 0 else tonumber end)}' >"$CD/job.json" || die "record the Job state"
+  cp "$CD/job.json" "$CD/$1.json"
+}
+# archive DIR: the invoice, its lines and reconciliations, both ledgers, the gaps and the batch tables, as they stand.
+archive() {
+  local d=${1:-$CD} W="tenant_id = '$TENANT' AND window_from = TIMESTAMPTZ '$FROM' AND window_to = TIMESTAMPTZ '$TO'"
+  mkdir -p "$d"
+  bpsql "SELECT row_to_json(i) FROM invoices i WHERE $W" >"$d/invoice.json" 2>>"$LOG" || die "read the invoice"
+  bpsql "SELECT coalesce(json_agg(l ORDER BY entry_id), '[]') FROM invoice_lines l WHERE $W" >"$d/invoice-lines.json" 2>>"$LOG" || die "read the lines"
+  bpsql "SELECT coalesce(json_agg(r ORDER BY id), '[]') FROM invoice_reconciliations r WHERE $W" >"$d/reconciliations.json" 2>>"$LOG" || die "read the reconciliations"
+  bpsql "SELECT coalesce(json_agg(p), '[]') FROM token_prices p" >"$d/prices.json" 2>>"$LOG" || die "read the prices"
+  bpsql "SELECT row_to_json(f) FROM fx_rates f WHERE version = 1 AND rate_date = DATE '$RATE_DATE'" >"$d/fx.json" 2>>"$LOG" || die "read the rate"
+  bpsql "SELECT coalesce(json_agg(x ORDER BY job_execution_id, step_execution_id), '[]') FROM (
+    SELECT e.job_execution_id, e.status AS job_status, e.create_time, s.step_execution_id, s.step_name, s.status,
+      s.commit_count, s.read_count, s.write_count, s.rollback_count, s.exit_code
+    FROM batch_job_execution e JOIN batch_step_execution s USING (job_execution_id)
+    WHERE e.job_execution_id IN (SELECT job_execution_id FROM batch_job_execution_params
+                                 WHERE parameter_name = 'windowFrom' AND parameter_value = '$FROM')) x" \
+    >"$d/batch.json" 2>>"$LOG" || log "could not read the batch tables"
+  cpsql "SELECT coalesce(json_agg(u ORDER BY ended_at), '[]') FROM (SELECT entry_id, request_id, tenant_id, model, outcome,
+    cut_short, accuracy, input_tokens, output_tokens, ended_at FROM usage_ledger WHERE tenant_id = '$TENANT') u" >"$d/control-api-ledger.json" 2>>"$LOG" ||
+    die "read the control API's ledger"
+  cpsql "SELECT row_to_json(c) FROM ingest_cursors c WHERE source = 'gateway'" >"$d/ingest-cursor.json" 2>>"$LOG" || die "read the cursor"
+  cpsql "SELECT coalesce(json_agg(g ORDER BY from_at), '[]') FROM ingest_gaps g WHERE source = 'gateway'" >"$d/ingest-gaps.json" 2>>"$LOG" ||
+    die "read the gaps"
+  jq -n --arg commit "$(git rev-parse HEAD)" --arg tenant "$TENANT" --arg model "$CMODEL" --argjson n "$CN" --argjson c "$CC" \
+    --arg from "$FROM" --arg to "$TO" --arg prefix "$CPREFIX" --argjson pv "$PRICE_VERSION" --arg stub "$ENGINE_DESC" \
+    --arg settle "$SETTLE_AFTER" --argjson caught "$CAUGHT" --arg accept "$ACCEPT_NOT_CAUGHT_UP" --argjson smoke "$smoke" \
+    --arg cell "$CELL" --arg target "$TARGET" --argjson dup "$CDUP" --argjson maxtok "$CMAXTOK" '
+    {commit: $commit, clean: true, tenant: $tenant, model: $model, n: $n, c: $c, window_from: $from, window_to: $to,
+     request_id_prefix: $prefix, price_version: $pv, stub_uri: $stub, settle_after: $settle, smoke_tries: $smoke,
+     caught_up_at_launch: $caught, accept_not_caught_up: ($accept | split(",") | map(select(. != ""))),
+     cell: $cell, target: $target, dup_pairs: ($dup == 1), max_tokens: $maxtok}' >"$d/settings.json" || die "record the settings"
+}
+# kill_container POD NS: SIGKILL the Pod's first container where the harness has the node (kind), or force-delete the
+# Pod where it does not (EKS), which the kubelet ends with the shortest grace it allows; fault.json says which.
+kill_container() {
+  local pod=$1 ns=$2 cid
+  if [ "$TARGET" = kind ]; then
+    cid=$(docker exec "$CLUSTER-control-plane" crictl ps -q --label "io.kubernetes.pod.name=$pod" --label "io.kubernetes.pod.namespace=$ns" | head -1)
+    [ -n "$cid" ] || return 1
+    docker exec "$CLUSTER-control-plane" crictl stop -t 0 "$cid" >>"$LOG" 2>&1 && echo sigkill
+  else
+    k -n "$ns" delete pod "$pod" --grace-period=0 --force >>"$LOG" 2>&1 && echo force-delete
+  fi
+}
+
+step "10. the cells: $CELLS"
+mkdir -p "$OUT/cells"
+: >"$OUT/cells.txt"
+GW_POD_SEL=$GW_SEL
+for cell in $CELLS; do
+  echo "$cell" >>"$OUT/cells.txt"
+  case $cell in
+  baseline | after-gap)
+    n=$N
+    [ "$cell" = after-gap ] && n=$(( N < 50 ? N : 50 ))
+    cell_open "$cell" "$n" "$C" "$MODEL" 0 0
+    load
+    cell_close
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate "br-$RUN_ID-$cell"
+    archive
+    ;;
+  dup-id)
+    cell_open dup-id 20 4 "$MODEL" 0 1
+    load
+    cell_close
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate br-$RUN_ID-dup-id
+    archive
+    ;;
+  api-restart)
+    cell_open api-restart 300 8 "$MODEL" 0 0
+    start=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || start=0
+    load &
+    lp=$!
+    at=""
+    # The kill waits until the control API has copied some of this cell's rows and the load is still running, so its
+    # cursor stops inside them.
+    for _ in $(seq 1 600); do
+      cur=$(cpsql "SELECT last_seq FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || cur=""
+      if [[ $cur =~ ^[0-9]+$ ]] && [ "$cur" -ge $(( start + 40 )) ] && kill -0 "$lp" 2>/dev/null; then at=$cur; break; fi
+      kill -0 "$lp" 2>/dev/null || break
+      sleep 0.3
+    done
+    pod=$(k -n "$CNS" get pods -l app=control-api -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+    how=""
+    [ -n "$at" ] && how=$(kill_container "$pod" "$CNS")
+    log "api-restart: cursor $start before the load, $at at the kill of $pod ($how)"
+    wait "$lp"
+    end_seq=$(ledger_page 0 | jq -r .maxSeq)
+    fact start_seq "${start:-0}"
+    fact cursor_at_kill "${at:-null}"
+    fact killed_pod "\"$pod\""
+    fact how "\"${how:-none}\""
+    fact gateway_max_seq_after_load "${end_seq:-null}"
+    k -n "$CNS" rollout status deploy/control-api --timeout=300s >>"$LOG" 2>&1 || die "control API back after the kill"
+    newpod=$(k -n "$CNS" get pods -l app=control-api -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+    restarts=$(k -n "$CNS" get pods -l app=control-api -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>>"$LOG")
+    fact pod_after "\"$newpod\""
+    fact restarts_after "${restarts:-null}"
+    cell_close
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate br-$RUN_ID-api-restart
+    archive
+    ;;
+  ingest-lag)
+    cut_usage_service || die "cut gateway-usage"
+    cell_open ingest-lag 100 8 "$MODEL" 0 0
+    load
+    cell_close
+    wait_caught 20
+    fact caught_at_first_launch "$CAUGHT"
+    rate br-$RUN_ID-ingest-lag-1
+    mkdir -p "$CD/first"
+    cp "$CD/job.json" "$CD/first/job.json"
+    archive "$CD/first"
+    restore_usage_service || die "put back gateway-usage"
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate br-$RUN_ID-ingest-lag-2
+    archive
+    ;;
+  batch-kill)
+    cell_open batch-kill 600 8 "$MODEL" 0 0
+    load
+    cell_close
+    wait_caught "$CAUGHT_UP_WAIT"
+    # Chunks of one row make the rating step long enough to land in, and the runner's deadline and the stale-after
+    # are cut together, keeping stale-after above the deadline as the release of a dead runner's execution requires.
+    BK='(.spec.activeDeadlineSeconds = 120) | (.spec.template.spec.activeDeadlineSeconds = 120)
+      | (.spec.template.spec.containers[0].env += [{"name": "BILLING_CHUNK_SIZE", "value": "1"},
+                                                   {"name": "BILLING_RUN_STALE_AFTER", "value": "150s"}])'
+    rate br-$RUN_ID-batch-kill-1 "$BK" nowait
+    landed=""
+    for _ in $(seq 1 1200); do
+      row=$(bpsql "SELECT s.status || ' ' || s.commit_count || ' ' || s.read_count FROM batch_step_execution s
+        WHERE s.step_name = 'rateUsage' AND s.job_execution_id = (SELECT max(job_execution_id) FROM batch_job_execution)" 2>>"$LOG") || row=""
+      st=$(k -n "$BNS" get job br-$RUN_ID-batch-kill-1 -o jsonpath='{.status.succeeded}/{.status.failed}' 2>>"$LOG")
+      case $st in 1/* | */[1-9]*) break ;; esac
+      if [ "${row%% *}" = STARTED ] && [ "$(cut -d' ' -f2 <<<"$row")" -ge 1 ]; then
+        pod=$(k -n "$BNS" get pods -l job-name=br-$RUN_ID-batch-kill-1 -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+        how=$(kill_container "$pod" "$BNS") && landed=$row
+        break
+      fi
+      sleep 0.2
+    done
+    log "batch-kill: kill at rateUsage '$landed' (${how:-none})"
+    fact killed_at "\"${landed:-none}\""
+    fact how "\"${how:-none}\""
+    job_record br-$RUN_ID-batch-kill-1 "$(wait_job br-$RUN_ID-batch-kill-1 300)"
+    mkdir -p "$CD/first"
+    cp "$CD/job.json" "$CD/first/job.json"
+    archive "$CD/first"
+    # The relaunch waits out the stale-after from the dead execution's creation, so RateLauncher may release it.
+    sleep 160
+    rate br-$RUN_ID-batch-kill-2 "$BK"
+    archive
+    ;;
+  engine-cut | client-cancel)
+    cell_open "$cell" 8 8 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
+    load &
+    lp=$!
+    got=$(wait_content 300)
+    fact streams_with_content_at_fault "$got"
+    if [ "$cell" = engine-cut ]; then
+      esel=$(selector "$LONG_DEPLOY" "$ENGINE_NS")
+      pod=$(k -n "$ENGINE_NS" get pods -l "$esel" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+      k -n "$ENGINE_NS" delete pod "$pod" --grace-period=1 --wait=false >>"$LOG" 2>&1 || die "delete the engine Pod $pod"
+      fact engine_pod "\"$pod\""
+    else
+      cx killall wget >>"$LOG" 2>&1 || log "client-cancel: killall wget found nothing"
+    fi
+    log "$cell: fault at $got of 8 streams with content"
+    wait "$lp"
+    if [ "$cell" = engine-cut ]; then
+      for _ in $(seq 1 30); do k -n "$ENGINE_NS" get pods -l "$esel" -o name 2>/dev/null | grep -qv "$pod" && break; sleep 2; done
+      k -n "$ENGINE_NS" rollout status "deploy/$LONG_DEPLOY" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "engine back after the cut"
+      # A wait by selector also names the Pod still terminating and then waits for a Ready it never reports.
+      # So the cut Pod must be gone before the selector is read.
+      k -n "$ENGINE_NS" wait --for=delete "pod/$pod" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "cut engine Pod $pod gone"
+      k -n "$ENGINE_NS" wait --for=condition=Ready pod -l "$esel" --timeout="${ENGINE_ROLLOUT}s" >>"$LOG" 2>&1 || die "engine Ready after the cut"
+    fi
+    cell_close
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate "br-$RUN_ID-$cell"
+    archive
+    ;;
+  gw-replaced)
+    cut_usage_service || die "cut gateway-usage"
+    cell_open gw-replaced 20 4 "$MODEL" 0 0
+    load
+    # The witnesses are in the gateway's file and not in the control API's ledger when the file goes.
+    dump_ledger "$CD/gateway-records-before.jsonl" || die "read the gateway's ledger before the replacement"
+    held=$(jq -r --arg p "$CPREFIX-" 'select(.requestId | startswith($p)) | .requestId' "$CD/gateway-records-before.jsonl" | wc -l)
+    copied=$(cpsql "SELECT count(*) FROM usage_ledger WHERE request_id LIKE '$CPREFIX-%'" 2>>"$LOG")
+    pod=$(k -n "$NS" get pods -l "$GW_POD_SEL" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+    fact witnesses_in_gateway_file "$held"
+    fact witnesses_in_control_api "${copied:-null}"
+    fact gateway_pod "\"$pod\""
+    fact ledger_before "$(jq -c .ledgerId "$CD/gateway-records-before-file.json")"
+    k -n "$NS" delete pod "$pod" --wait=true >>"$LOG" 2>&1 || die "delete the gateway Pod"
+    k -n "$NS" rollout status "deploy/$GW_DEPLOY" --timeout=300s >>"$LOG" 2>&1 || die "gateway back after the replacement"
+    restore_usage_service || die "put back gateway-usage"
+    for _ in $(seq 1 40); do chat && break; sleep 3; done
+    cell_close
+    fact ledger_after "$(jq -c .ledgerId "$CD/gateway-records-file.json")"
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate br-$RUN_ID-gw-replaced
+    archive
+    ;;
+  gw-killed)
+    cell_open gw-killed 4 4 "$LONG_MODEL" "$LONG_MAX_TOKENS" 0
+    dump_ledger "$WORK/gw-before.jsonl" || die "read the gateway's ledger"
+    fact ledger_before "$(jq -c .ledgerId "$WORK/gw-before-file.json")"
+    load &
+    lp=$!
+    got=$(wait_content 120)
+    pod=$(k -n "$NS" get pods -l "$GW_POD_SEL" -o jsonpath='{.items[0].metadata.name}' 2>>"$LOG")
+    before=$(k -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].restartCount}')
+    # SIGKILL to the gateway's process inside its container: the Pod and its volume stay, and the process gets no
+    # chance to write, count or drain anything.
+    cid=$(docker exec "$CLUSTER-control-plane" crictl ps -q --label "io.kubernetes.pod.name=$pod" | head -1)
+    pid=$(docker exec "$CLUSTER-control-plane" crictl inspect -o go-template --template '{{.info.pid}}' "$cid" 2>>"$LOG")
+    [[ $pid =~ ^[0-9]+$ ]] || die "find the gateway's process"
+    docker exec "$CLUSTER-control-plane" kill -9 "$pid" >>"$LOG" 2>&1 || die "kill the gateway's process"
+    log "gw-killed: SIGKILL to pid $pid of $pod with $got of 4 streams carrying content"
+    fact streams_with_content_at_fault "$got"
+    fact gateway_pod "\"$pod\""
+    fact restarts_before "${before:-null}"
+    wait "$lp"
+    for _ in $(seq 1 60); do
+      after=$(k -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>>"$LOG")
+      ready=$(k -n "$NS" get pod "$pod" -o jsonpath='{.status.containerStatuses[0].ready}' 2>>"$LOG")
+      [ "${after:-0}" -gt "${before:-0}" ] && [ "$ready" = true ] && break
+      sleep 2
+    done
+    fact restarts_after "${after:-null}"
+    for _ in $(seq 1 40); do chat && break; sleep 3; done
+    cell_close
+    fact ledger_after "$(jq -c .ledgerId "$CD/gateway-records-file.json")"
+    wait_caught "$CAUGHT_UP_WAIT"
+    rate br-$RUN_ID-gw-killed
+    archive
+    ;;
+  esac
 done
 
-step "12. wait for the control API to vouch for the window, then rate it"
-caught=false
-end=$(( $(date +%s) + CAUGHT_UP_WAIT ))
-while [ "$(date +%s)" -lt "$end" ]; do
-  mark=$(cpsql "SELECT caught_up_at >= TIMESTAMPTZ '$TO' FROM ingest_cursors WHERE source = 'gateway'" 2>>"$LOG") || mark=""
-  [ "$mark" = t ] && { caught=true; break; }
-  sleep 2
-done
-log "control API caught up through $TO before the Job: $caught"
-# The Job's validator refuses a window that ended less than settle-after ago.
-while [ "$(date +%s)" -le $(( TO_S + 11 )) ]; do sleep 1; done
-job_from_cronjob billing-rate-e2e "(.spec.template.spec.containers[0].args = [\"--from=$FROM\", \"--to=$TO\", \"--tenant=$TENANT\"])
-  | (.spec.template.spec.containers[0].env += [{\"name\": \"BILLING_SETTLE_AFTER\", \"value\": \"$SETTLE_AFTER\"}])" ||
-  die "billing rate Job"
-job_state=$(wait_job billing-rate-e2e 600)
-log "rating Job: $job_state (succeeded/failed)"
-k -n "$BNS" logs job/billing-rate-e2e >"$OUT/billing-job.log" 2>&1 || log "could not read the rating Job's log"
-jq -n --arg s "$job_state" '($s | split("/")) as $p | {succeeded: (($p[0] // "") | if . == "" then 0 else tonumber end),
-  failed: (($p[1] // "") | if . == "" then 0 else tonumber end)}' >"$OUT/job.json" || die "record the Job state"
-
-step "13. archive the ledgers, the invoice and the images"
-W="tenant_id = '$TENANT' AND window_from = TIMESTAMPTZ '$FROM' AND window_to = TIMESTAMPTZ '$TO'"
-bpsql "SELECT row_to_json(i) FROM invoices i WHERE $W" >"$OUT/invoice.json" 2>>"$LOG" || die "read the invoice"
-bpsql "SELECT coalesce(json_agg(l ORDER BY entry_id), '[]') FROM invoice_lines l WHERE $W" >"$OUT/invoice-lines.json" 2>>"$LOG" || die "read the lines"
-bpsql "SELECT coalesce(json_agg(r ORDER BY id), '[]') FROM invoice_reconciliations r WHERE $W" >"$OUT/reconciliations.json" 2>>"$LOG" || die "read the reconciliations"
-bpsql "SELECT coalesce(json_agg(p), '[]') FROM token_prices p" >"$OUT/prices.json" 2>>"$LOG" || die "read the prices"
-bpsql "SELECT row_to_json(f) FROM fx_rates f WHERE version = 1 AND rate_date = DATE '$RATE_DATE'" >"$OUT/fx.json" 2>>"$LOG" || die "read the rate"
-cpsql "SELECT coalesce(json_agg(u ORDER BY ended_at), '[]') FROM (SELECT entry_id, request_id, tenant_id, model, outcome,
-  input_tokens, output_tokens, ended_at FROM usage_ledger WHERE tenant_id = '$TENANT') u" >"$OUT/control-api-ledger.json" 2>>"$LOG" ||
-  die "read the control API's ledger"
-cpsql "SELECT row_to_json(c) FROM ingest_cursors c WHERE source = 'gateway'" >"$OUT/ingest-cursor.json" 2>>"$LOG" || die "read the cursor"
-api GET "/api/v1/tenants/$TENANT/usage?from=$FROM&to=$TO" >"$OUT/control-api-usage.json" || die "read the control API's totals"
-api GET "/api/v1/usage/reconciliation?source=gateway&from=$FROM&to=$TO" >"$OUT/control-api-reconciliation.json" ||
-  die "read the control API's own reconciliation"
+step "11. images and logs"
 # Each Pod's image and the digest its node ran, so the record says which image bytes produced the numbers.
 k get pods -A -o json | jq -r '.items[] | .metadata as $m | .status.containerStatuses[]? |
   [$m.namespace, $m.name, .name, .image, .imageID] | @tsv' >"$OUT/images.tsv" || die "record the image digests"
-k -n "$NS" logs deploy/gateway --tail=300 >"$OUT/gateway.log" 2>&1
+k -n "$NS" logs "deploy/$GW_DEPLOY" --tail=300 >"$OUT/gateway.log" 2>&1
 k -n "$CNS" logs deploy/control-api --tail=300 >"$OUT/control-api.log" 2>&1
-jq -n --arg commit "$(git rev-parse HEAD)" --arg tenant "$TENANT" --arg model "$MODEL" --argjson n "$N" --argjson c "$C" \
-  --arg from "$FROM" --arg to "$TO" --arg prefix "$RID_PREFIX" --argjson pv "$PRICE_VERSION" --arg stub "$STUB_URI" \
-  --arg settle "$SETTLE_AFTER" --argjson caught "$caught" --arg accept "$ACCEPT_NOT_CAUGHT_UP" --argjson smoke "$smoke" '
-  {commit: $commit, clean: true, tenant: $tenant, model: $model, n: $n, c: $c, window_from: $from, window_to: $to,
-   request_id_prefix: $prefix, price_version: $pv, stub_uri: $stub, settle_after: $settle, smoke_tries: $smoke,
-   caught_up_at_launch: $caught, accept_not_caught_up: ($accept | split(",") | map(select(. != "")))}' \
-  >"$OUT/settings.json" || die "record the settings"
 
-step "14. score"
-python3 hack/billing-e2e-kind/score.py "$OUT" | tee -a "$LOG"
+step "12. score"
+python3 hack/billing-e2e-kind/score_cells.py "$OUT" | tee -a "$LOG"
 rc=${PIPESTATUS[0]}
 log "record: $OUT"
 exit "$rc"

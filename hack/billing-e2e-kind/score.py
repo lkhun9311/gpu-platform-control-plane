@@ -293,7 +293,7 @@ def write_readme(out, settings, doc):
         "## Setup",
         "",
         "- Commit `%s`, tree %s under the built paths." % (s.get("commit", "?"), "clean" if s.get("clean") else "NOT clean"),
-        s.get("setup_line") or "- One kind node, CPU stub engine (`%s`), no GPU." % s.get("stub_uri", "?"),
+        s.get("setup_line") or "- %s; engine: %s." % ("EKS" if s.get("target") == "eks" else "One kind node", s.get("stub_uri", "?")),
         "- Tenant `%s`, model `%s`, %s streamed requests at concurrency %s from a client Pod inside the cluster."
         % (s.get("tenant"), s.get("model"), s.get("n"), s.get("c")),
         "- Window `[%s, %s)`, price version %s, settle-after shortened to %s for the rehearsal."
@@ -328,8 +328,12 @@ def write_readme(out, settings, doc):
         "",
         "## What was not shown",
         "",
-        s.get("not_shown_line") or "- A GPU engine, a real tokenizer, or more than one tenant, model, window or price version.",
-        "- A rerun, a restart from a cursor, a late row (the MISMATCH path), or any injected failure.",
+        s.get("not_shown_line") or ("- More than one tenant or price version." if s.get("target") == "eks" else
+        "- A GPU engine, a real tokenizer, or more than one tenant, model, window or price version."),
+        "- A rerun, a restart from a cursor, a late row (the MISMATCH path), or any injected failure."
+        if s.get("cell") in (None, "baseline") else
+        "- On its own, what the fault did: this is one cell of a fault run, and the fault, its observations and the "
+        "cell's own verdict are in fault.json, cell-verdict.json and the run's README.md.",
         "- The 2-hour settle-after of the shipped CronJob; this run used %s." % s.get("settle_after", "?"),
         "- A market exchange rate or a list price: both were seeded for the run.",
         "- bcrypt for the usage-reader password; the rehearsal's account list uses `{noop}`.",

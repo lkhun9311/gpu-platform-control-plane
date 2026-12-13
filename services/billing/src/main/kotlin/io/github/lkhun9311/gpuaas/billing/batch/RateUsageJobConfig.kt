@@ -175,9 +175,19 @@ class RateUsageJobConfig(
 
     @Bean
     @StepScope
-    fun ratingProcessor(prices: TokenPriceSource, @Value("#{stepExecution}") step: StepExecution): ItemProcessor<MeteredRow, RatedLine> {
+    fun ratingProcessor(
+        prices: TokenPriceSource,
+        @Value("#{stepExecution}") step: StepExecution,
+    ): ItemProcessor<MeteredRow, RatedLine> {
         val version = RateParams.of(step.jobParameters).priceVersion
-        val rater = TokenRater(version, prices.prices(version))
+        // The count goes into the step's ExecutionContext because the job is a short-lived process with no metrics
+        // exporter, and the context is what Spring Batch writes to its tables.
+        // It is at least once: a chunk rolled back and rated again on restart counts its rows again, which can only
+        // overstate how many legacy rows were zeroed, never hide one.
+        val rater = TokenRater(version, prices.prices(version)) { reason ->
+            val key = "${TokenRater.ZEROED_TOKENS_KEY}.$reason"
+            step.executionContext.putLong(key, step.executionContext.getLong(key, 0L) + 1L)
+        }
         return ItemProcessor { rater.rate(it) }
     }
 

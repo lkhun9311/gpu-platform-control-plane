@@ -8,6 +8,7 @@
 #      taken, or another cluster present each stop it before anything is built or written, and nothing is created;
 #   2. ALLOW_OTHER_KIND=1 lets it past the other-cluster refusal to its builds;
 #   3. a failed kind create leaves every node alone, because only a cluster this run made is ever deleted.
+# The cell scorer runs on cell directories built by hack/billing-e2e-kind/test_score_cells.py.
 # The scorer runs on a run directory built here in the shapes its producers write (busybox wget -S, the gateway's
 # /usage/records page, Postgres row_to_json), once whole and once per defect, and each defect must turn it FAIL.
 set -uo pipefail
@@ -18,12 +19,47 @@ fail=0
 ok() { echo "ok: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
+# Extracting the shipped function keeps this check independent of a cluster while exercising the production definition.
+extract_function() {
+  awk -v fn="$1" '
+    $0 ~ "^" fn "\\(\\) \\{" { inside = 1 }
+    inside { print }
+    inside && /^}/ { exit }
+  ' "$2"
+}
+migration_function=$TMP/billing-migrations.sh
+extract_function billing_migrations "$REPO/hack/billing-e2e-kind.sh" >"$migration_function"
+expected_migrations=$(cd "$REPO" && for f in services/billing/src/main/resources/db/migration/V*__*.sql; do
+  v=${f##*/V}
+  printf '%s\n' "${v%%__*}"
+done)
+migration_function_matches() {
+  actual_migrations=$(cd "$REPO" && source "$migration_function" && billing_migrations)
+  [ "$actual_migrations" = "$expected_migrations" ]
+}
+if migration_function_matches; then
+  ok "billing_migrations lists exactly the migration files' versions"
+else
+  bad "billing_migrations listed '$actual_migrations', expected '$expected_migrations'"
+fi
+cp "$migration_function" "$migration_function.saved"
+printf '%s\n' 'billing_migrations() {' '  printf '\''%s\n'\'' 1 2' '}' >"$migration_function"
+if migration_function_matches; then
+  bad "a billing_migrations function hard-coded to versions 1 and 2 passed the directory check"
+else
+  ok "the migration directory check rejects versions hard-coded to 1 and 2"
+fi
+mv "$migration_function.saved" "$migration_function"
+if ! migration_function_matches; then
+  bad "billing_migrations was not restored after the mutation"
+fi
+
 # --- the script's refusals.
 R=$TMP/repo
 mkdir -p "$R/hack/lib" "$R/hack/billing-e2e-kind" "$R/services/control-api" "$R/services/billing" "$TMP/bin"
 cp "$REPO/hack/billing-e2e-kind.sh" "$R/hack/"
 cp "$REPO/hack/lib/kind-owned.sh" "$R/hack/lib/"
-cp "$REPO/hack/billing-e2e-kind/score.py" "$R/hack/billing-e2e-kind/"
+cp "$REPO/hack/billing-e2e-kind/score.py" "$REPO/hack/billing-e2e-kind/score_cells.py" "$R/hack/billing-e2e-kind/"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "gradlew $*" >>"$CALLS"' 'exit 0' >"$R/services/control-api/gradlew"
 cp "$R/services/control-api/gradlew" "$R/services/billing/gradlew"
 chmod +x "$R"/services/*/gradlew
@@ -103,6 +139,67 @@ else
   bad "a failed create: exit $rc, calls $(tr '\n' ';' <"$CALLS" | cut -c1-400)"
 fi
 rm -rf "$R/results"
+
+# --- TARGET=eks: the stack must carry the control API's ingest gaps migration, whatever version number it has.
+# Another branch's control API also has a version 3 (usage trace id), so a check by number alone admits a stack whose
+# binaries lack the gaps the cells score, and the run would then record old behaviour under this commit.
+# kubectl answers as the integration stack would, and runs each psql query against a Flyway history in SQLite.
+mkdir -p "$TMP/eksbin"
+cat >"$TMP/eksbin/kubectl" <<'PY'
+#!/usr/bin/env python3
+import base64, os, sqlite3, sys
+args = sys.argv[1:]
+with open(os.environ["CALLS"], "a") as f:
+    f.write("kubectl " + " ".join(args) + "\n")
+s = " ".join(args)
+if "get namespace" in s:
+    print(os.environ["EKSINT_RUN"], end="")
+elif "get service gateway-usage -o json" in s:
+    print('{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "gateway-usage", "namespace": "eksint-gateway"}, "spec": {}}')
+elif "get service gateway-usage" in s:
+    pass
+elif "secret control-api-config" in s:
+    print(base64.b64encode(b'control-api:\n  users:\n    - {name: root, password: "{noop}pw", role: ADMIN}\n').decode(), end="")
+elif "secret usage-token" in s:
+    print(base64.b64encode(b"tok").decode(), end="")
+elif "psql" in s and "flyway_schema_history" in args[-1]:
+    base = [("1", "control api", 1), ("2", "ingest caught up", 1)]
+    history = {
+        "trace": base + [("3", "usage trace id", 1)],
+        "gaps": base + [("3", "ingest gaps", 1)],
+        "both": base + [("3", "usage trace id", 1), ("4", "ingest gaps", 1)],
+        "gaps-failed": base + [("3", "ingest gaps", 0)],
+    }[os.environ["HISTORY"]]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE flyway_schema_history (version TEXT, description TEXT, success BOOLEAN)")
+    db.executemany("INSERT INTO flyway_schema_history VALUES (?, ?, ?)", history)
+    print(db.execute(args[-1]).fetchone()[0])
+else:
+    sys.exit(1)
+PY
+chmod +x "$TMP/eksbin/kubectl"
+# attached NAME HISTORY: runs TARGET=eks against that history; it went past the stack checks if it made its namespace.
+attached() {
+  attempt "$1" PATH="$TMP/eksbin:$TMP/bin:$PATH" TARGET=eks KCTX=stack EKSINT_RUN=run-1 HISTORY="$2"
+  rm -rf "$R/results"
+  grep -q '^kubectl --context stack create namespace' "$CALLS"
+}
+for h in trace gaps-failed; do
+  if attached "eks-$h" "$h"; then
+    bad "TARGET=eks with history '$h' went past the stack checks: $(tr '\n' ';' <"$CALLS" | cut -c1-300)"
+  elif [ "$rc" = 1 ] && grep -qF "has no successful ingest gaps migration" <<<"$out"; then
+    ok "TARGET=eks refuses a control API whose history '$h' holds no successful ingest gaps migration"
+  else
+    bad "TARGET=eks with history '$h': exit $rc without the ingest gaps refusal: ${out:0:300}"
+  fi
+done
+for h in gaps both; do
+  if attached "eks-$h" "$h"; then
+    ok "TARGET=eks attaches to a control API whose history '$h' holds the ingest gaps migration"
+  else
+    bad "TARGET=eks with history '$h' did not reach its namespace: exit $rc: ${out:0:300}"
+  fi
+done
 
 # --- the scorer.
 cat >"$TMP/mk.py" <<'PY'
@@ -251,6 +348,13 @@ scored job-failed 1 "the rating Job did not succeed once"
 scored no-invoice 1 "invoice.json is empty"
 scored not-caught-up 1 "which the run does not accept as provisional"
 scored not-caught-up-accepted 0 "verdict: PASS-PROVISIONAL"
+
+# --- the cell scorer, on cells built in test_score_cells.py, each defect turning a PASS into FAIL or NOT_EXERCISED.
+if python3 -I -B "$REPO/hack/billing-e2e-kind/test_score_cells.py" >"$TMP/cells.out" 2>&1; then
+  ok "score_cells.py: $(tail -3 "$TMP/cells.out" | grep -o 'Ran [0-9]* tests')"
+else
+  bad "score_cells.py: $(tail -20 "$TMP/cells.out" | tr '\n' ';')"
+fi
 
 if [ "$fail" != 0 ]; then echo "check-billing-e2e-kind: FAILED"; exit 1; fi
 echo "check-billing-e2e-kind: every refusal held and every scorer defect failed"

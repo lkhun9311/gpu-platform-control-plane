@@ -1,0 +1,37 @@
+{
+ "cell": "engine-cut",
+ "checks": {
+  "cut": {
+   "accuracies": {
+    "estimated": 8
+   },
+   "causes": {
+    "upstream_aborted": 8
+   },
+   "problems": [],
+   "rows_without_engine_count": 8,
+   "targets": 8
+  },
+  "fault": {
+   "engine_pod": "qwen-long-68b65f44d5-rmqtk",
+   "streams_with_content_at_fault": 8
+  },
+  "invariants": {
+   "final": false,
+   "gaps_over_window": [],
+   "lines": 8,
+   "mispriced_lines": 0,
+   "served_attempts": 8,
+   "served_attempts_without_a_line": 0,
+   "status": "OPEN",
+   "uncounted_lines": 8
+  },
+  "job": {
+   "failed": 1,
+   "succeeded": 0
+  }
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}
