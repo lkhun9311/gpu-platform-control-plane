@@ -180,6 +180,9 @@ bad() {
   printf '   FAIL %s\n' "$*" | tee -a "$EXDIR/session.log" >&2
   failures=$((failures + 1))
 }
+# Claim tracking is shared so contract-only boundary sessions can declare that no claim is expected.
+# shellcheck source=hack/lib/claim-volumes.sh
+. hack/lib/claim-volumes.sh || die "could not source hack/lib/claim-volumes.sh"
 
 [[ "${SESSION_CONFIRM:-}" == "yes" ]] || die "SESSION_CONFIRM=yes is required; this spends money"
 [[ -n "${AWS_PROFILE:-}" ]] || die "AWS_PROFILE is required (gpu-lab; gpu-lab-ro cannot decrypt the state)"
@@ -2225,75 +2228,12 @@ parameters: {type: gp3, encrypted: "true"}
 EOF
 }
 
-# record_claim_volumes RAW SECONDS NS...: every EBS volume a claim in the namespaces has been bound to, appended to RAW
-# every 10 s, because a harness deletes its namespaces on exit and the volume ID would go with the PersistentVolume.
-# It stops by itself after SECONDS, so a session that dies meanwhile does not leave it polling.
-record_claim_volumes() {
-  local raw="$1" end=$(($(date +%s) + $2)) ns
-  shift 2
-  while (($(date +%s) < end)); do
-    for ns in "$@"; do
-      kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace==\"$ns\")]}{.spec.csi.volumeHandle}{\"\\n\"}{end}" \
-        >>"$raw" 2>/dev/null || true
-    done
-    sleep 10
-  done
-}
-
 e2e_record_volumes() { record_claim_volumes "$E2E_VOLUMES.raw" $((E2E_BUDGET + 300)) control-api; }
-
-# e2e_volume_state ID: the volume's state, or `deleted` once EC2 no longer knows it, or nothing if EC2 could not answer.
-e2e_volume_state() {
-  local out
-  if out="$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$1" --query 'Volumes[0].State' --output text 2>&1)"; then
-    echo "$out"
-  elif [[ "$out" == *InvalidVolume.NotFound* ]]; then
-    echo deleted
-  fi
-}
-
-# release_claim_volumes LABEL DIR SINCE NS...: waits until every volume recorded in DIR/volumes.txt.raw, or tagged
-# by the CSI driver for a claim in NS and created since SINCE, is deleted, and returns non-zero with a FAIL otherwise.
-# The volumes go before the cluster does, because one the CSI driver has not yet deleted when its node goes is left
-# detached, untagged by Terraform, and billing.
-# Every namespace NS must already be deleting; the caller deletes them, because only it knows which it created.
-release_claim_volumes() {
-  local label="$1" dir="$2" since="$3" v state end ns
-  shift 3
-  # The CSI driver tags each volume with its claim's namespace, which finds one the watcher's 10s polls missed.
-  # Only volumes created since the harness started count: the session refuses to start beside any other cluster, so
-  # those are this run's, and an older one left by another cluster is not waited on here.
-  for ns in "$@"; do
-    aws ec2 describe-volumes --region "$REGION" \
-      --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$ns" \
-      --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$dir/clear.log" |
-      awk -v since="$since" '($2 "") >= (since "") {print $1}' >>"$dir/volumes.txt.raw" || true
-  done
-  sort -u "$dir/volumes.txt.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$dir/volumes.txt" || true
-  if [[ ! -s "$dir/volumes.txt" ]]; then
-    bad "$label: no volume of the claim in $* was recorded, so none can be shown deleted"
-    return 1
-  fi
-  end=$(($(date +%s) + 300))
-  while read -r v; do
-    while :; do
-      state="$(e2e_volume_state "$v")"
-      [[ "$state" == deleted ]] && break
-      if (($(date +%s) >= end)); then
-        bad "$label: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
-        return 1
-      fi
-      sleep 10
-    done
-    printf '%s\tdeleted\t%s\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$dir/volumes-deleted.tsv"
-    ok "$label: volume $v of the claim in $* deleted"
-  done <"$dir/volumes.txt"
-}
 
 e2e_release_volumes() {
   kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
   e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
-  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" control-api || return 1
+  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" expected control-api || return 1
   kc delete storageclass "$E2E_SC" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || true
 }
 
@@ -2555,7 +2495,7 @@ for d in yaml.safe_load_all(sys.stdin):
 }
 
 boundary_run() {
-  local registry watcher started
+  local registry watcher started claim_expectation=not-expected
   mkdir -p "$BOUNDARY_DIR"
   if ! { : >"$BOUNDARY_DIR/volumes.txt.raw" && : >"$BOUNDARY_DIR/volumes.txt" && : >"$BOUNDARY_DIR/volumes-deleted.tsv"; }; then
     bad "boundary: could not empty the volume records in $BOUNDARY_DIR"
@@ -2591,7 +2531,8 @@ boundary_run() {
   for sel in $(boundary_selectors "$BOUNDARY_DIR"/*/created-namespaces.txt); do
     e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces of $sel are still deleting"
   done
-  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" serve-a train-a || true
+  [[ " $BOUNDARY_SUITES " != *" lab "* && " $BOUNDARY_SUITES " != *" attacks "* ]] || claim_expectation=expected
+  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" "$claim_expectation" serve-a train-a || true
   kc delete storageclass "$BOUNDARY_SC" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true

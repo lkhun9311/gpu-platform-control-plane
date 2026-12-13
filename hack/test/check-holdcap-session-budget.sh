@@ -35,7 +35,7 @@ for t in aws terraform kubectl helm gh; do ln -s stub "$work/bin/$t"; done
 repo="$work/repo"
 mkdir -p "$repo/hack/lib" "$repo/hack/eks-serve/holdcap-study"
 cp hack/eks-gitops-session.sh "$repo/hack/"
-cp hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
+cp hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh hack/lib/restart-session.sh hack/lib/phase-supervisor.sh \
   hack/lib/train-session.sh hack/lib/gpu-ttl.sh "$repo/hack/lib/"
 cp hack/eks-serve/holdcap-study/lib.sh "$repo/hack/eks-serve/holdcap-study/"
 
