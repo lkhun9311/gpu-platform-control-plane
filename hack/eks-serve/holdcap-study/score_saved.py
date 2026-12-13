@@ -64,18 +64,51 @@ def served(row: dict) -> bool:
     )
 
 
-def premium_ttft_ms(rows: list[dict]) -> list[float]:
-    """Each premium request's time from its scheduled instant to its first content event; +inf when not served."""
-    return [(r["firstTokenUnixNanos"] - scheduled(r)) / 1e6 if served(r) else math.inf
-            for r in rows if r["tenant"] == PREMIUM]
+def monotonic_ns(r: dict, event: str) -> int | None:
+    """The row's event time after its intended instant on the replay's monotonic clock, or None when not recorded.
+
+    The clock must count from the replay's own origin and place the intended instant at the trace's offset, or its
+    elapsed times belong to another schedule.
+    """
+    c = r.get("clock")
+    if not isinstance(c, dict) or c.get("originUnixNanos") != r.get("replayOriginUnixNanos"):
+        return None
+    intended, at = c.get("intendedNanos"), c.get(event)
+    if intended != r.get("scheduledOffsetMs", -1) * 1_000_000 or not isinstance(at, int):
+        return None
+    return at - intended
 
 
-def contender_latency_ms(rows: list[dict]) -> list[float]:
+def premium_ttft_ms(rows: list[dict], monotonic: bool = False) -> list[float]:
+    """Each premium request's time from its scheduled instant to its first content event; +inf when not served.
+
+    With monotonic, the replay's monotonic clock gives the time, since a wall-clock step moves the stamps and not the
+    elapsed time; a served row without that clock is refused rather than read from the wall.
+    """
+    out = []
+    for r in rows:
+        if r["tenant"] != PREMIUM:
+            continue
+        if not served(r):
+            out.append(math.inf)
+        elif monotonic:
+            ns = monotonic_ns(r, "firstContentNanos")
+            if ns is None:
+                raise Unscorable(f"premium row {r.get('index')} was served but recorded no monotonic first-content time")
+            out.append(ns / 1e6)
+        else:
+            out.append((r["firstTokenUnixNanos"] - scheduled(r)) / 1e6)
+    return out
+
+
+def contender_latency_ms(rows: list[dict], monotonic: bool = False) -> list[float]:
     """Each contender request's time from its scheduled instant to its last content event; +inf when not served.
 
-    The last event is the first plus the recorded gaps, with the microsecond each gap's truncation can lose added back,
-    as score.py computes it.
-    A served row without its gaps has no last event to read, which makes the cell unscorable rather than fast.
+    With monotonic, the clock's last-content time decides, which also covers a whole answer in one content frame.
+    Without it the last event is the first plus the recorded gaps, with the microsecond each gap's truncation can lose
+    added back, as score.py computes it; one content frame has no gaps, so its last event is its first.
+    A served row with several frames and no gaps has no last event to read, which makes the cell unscorable rather
+    than fast.
     """
     out = []
     for r in rows:
@@ -84,10 +117,17 @@ def contender_latency_ms(rows: list[dict]) -> list[float]:
         if not served(r):
             out.append(math.inf)
             continue
-        gaps = r.get("contentGapsMicros")
-        if gaps is None:
-            raise Unscorable(f"contender row {r.get('index')} was served but recorded no content gaps")
-        latency = r["firstTokenUnixNanos"] + (sum(gaps) + len(gaps)) * 1000 - scheduled(r)
+        if monotonic:
+            latency = monotonic_ns(r, "lastContentNanos")
+            if latency is None:
+                raise Unscorable(f"contender row {r.get('index')} was served but recorded no monotonic last-content time")
+        else:
+            gaps = r.get("contentGapsMicros")
+            if gaps is None and r.get("outputTokens") == 1:
+                gaps = []
+            if gaps is None:
+                raise Unscorable(f"contender row {r.get('index')} was served but recorded no content gaps")
+            latency = r["firstTokenUnixNanos"] + (sum(gaps) + len(gaps)) * 1000 - scheduled(r)
         out.append(latency / 1e6 if latency <= TIMEOUT_NS else math.inf)
     return out
 
@@ -95,10 +135,10 @@ def contender_latency_ms(rows: list[dict]) -> list[float]:
 class Tenant:
     """One tenant's SLO figures in one cell."""
 
-    def __init__(self, rows: list[dict], tenant: str):
+    def __init__(self, rows: list[dict], tenant: str, monotonic: bool = False):
         self.tenant = tenant
         if tenant == PREMIUM:
-            ttft = premium_ttft_ms(rows)
+            ttft = premium_ttft_ms(rows, monotonic)
             if not ttft:
                 raise Unscorable("no premium rows")
             self.n = len(ttft)
@@ -108,7 +148,7 @@ class Tenant:
             self.detail = (f"TTFT p99 {self.p99:.1f} ms (limit {PREMIUM_TTFT_P99_MAX_MS:.0f}), "
                            f"served {self.served:.4f} (at least {PREMIUM_SERVED_MIN}) of {self.n}")
         else:
-            lat = contender_latency_ms(rows)
+            lat = contender_latency_ms(rows, monotonic)
             if not lat:
                 raise Unscorable("no contender rows")
             self.n = len(lat)

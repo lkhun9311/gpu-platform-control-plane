@@ -26,6 +26,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(HERE, "runs")
 
 
+def wall_clock(r: dict) -> dict:
+    """The clock a replay would record for a row whose wall-clock stamps are exact."""
+    origin = r["replayOriginUnixNanos"]
+    first = r["firstTokenUnixNanos"] - origin
+    gaps = r.get("contentGapsMicros") or []
+    return {"originUnixNanos": origin, "intendedNanos": r["scheduledOffsetMs"] * 10**6,
+            "sendNanos": r["sendUnixNanos"] - origin, "transportWriteNanos": r["sendUnixNanos"] - origin,
+            "firstContentNanos": first, "lastContentNanos": first + (sum(gaps) + len(gaps)) * 1000,
+            "terminalNanos": r["returnedUnixNanos"] - origin}
+
+
 class ReproduceRun(Run):
     """The capacity fixture's Shared and SharedOff cells, restamped with the reproduction study."""
 
@@ -70,6 +81,22 @@ class ReproduceRun(Run):
         meta["cell"] = name
         with open(path, "w") as f:
             json.dump(meta, f)
+
+    def sums(self, d):
+        # The reproduction scores the replay's monotonic clock, so every row gets one derived from its wall times at
+        # the moment its sums are taken, unless a test pinned a clock of its own to differ from them.
+        path = os.path.join(d, "raw.jsonl")
+        if os.path.exists(path):
+            with open(path) as f:
+                rows = [json.loads(line) for line in f]
+            for r in rows:
+                if not r.pop("pinnedClock", False):
+                    r["clock"] = wall_clock(r)
+                else:
+                    r["pinnedClock"] = True
+            with open(path, "w") as f:
+                f.writelines(json.dumps(r) + "\n" for r in rows)
+        super().sums(d)
 
     def edit_samples(self, name, fn):
         path = os.path.join(self.dir(name), "samples.jsonl")
@@ -117,9 +144,12 @@ class ReproduceTest(unittest.TestCase):
         self.assertIn(" against Off ", lines[0])
 
     def test_an_unreadable_contender_report_leaves_the_verdict(self):
+        # The contender figure reads the monotonic last-content time, so a clock without it is the unreadable case.
         def drop(r, k):
             if r["tenant"] == score.CONTENDER:
-                r.pop("contentGapsMicros", None)
+                r["clock"] = wall_clock(r)
+                del r["clock"]["lastContentNanos"]
+                r["pinnedClock"] = True
         self.r.edit_rows("852-Off", drop)
         report = []
         verdict, lines = self.r.judge(report)
@@ -189,6 +219,50 @@ class ReproduceTest(unittest.TestCase):
         shutil.rmtree(self.r.dir("853-HoldCap"))
         self.r.edit_rows("851-HoldCap", slow_premium(650, 10))
         self.assertEqual(self.verdict()[0], "not reproduced")
+
+    # One content frame carrying all 16 tokens is a whole answer with no gaps to serialise, so the contender's last
+    # content time must come from the clock, not from the gaps (the 2026-12-13 cold review, P1-2).
+    def test_a_single_frame_contender_is_scored_from_its_last_content_time(self):
+        def one_frame(r, k):
+            if r["tenant"] == score.CONTENDER and k == 0:
+                r.pop("contentGapsMicros")
+                r["outputTokens"] = 1
+        self.r.edit_rows("851-HoldCap", one_frame)
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "reproduced", text)
+
+    # A wall-clock step during the replay moves the wall stamps and not the elapsed time, so the latency must come from
+    # the monotonic clock the replay records (P2-6).
+    def test_a_wall_clock_step_does_not_move_the_premium_p99(self):
+        def step(r, k):
+            if r["tenant"] == P and k < 10:
+                r["clock"] = wall_clock(r)
+                r["pinnedClock"] = True
+                r["firstTokenUnixNanos"] += 2_000 * 10**6
+        self.r.edit_rows("852-HoldCap", step)
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "reproduced", text)
+        self.assertIn("block 852 ok  R2 shared premium TTFT p99 400.0 ms", text)
+
+    def test_a_row_without_a_monotonic_clock_is_refused_not_read_from_the_wall(self):
+        def unclock(r, k):
+            if r["tenant"] == P and k == 0:
+                r["clock"] = {"originUnixNanos": r["replayOriginUnixNanos"]}
+                r["pinnedClock"] = True
+        self.r.edit_rows("853-HoldCap", unclock)
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "inconclusive", text)
+        self.assertIn("block 853 void: 853-HoldCap unscorable: cell 853-HoldCap: row 0 has no monotonic dispatch time", text)
+
+    def test_a_late_dispatch_by_the_monotonic_clock_is_invalid_whatever_the_wall_says(self):
+        def late(r, k):
+            if k == 0:
+                r["clock"] = wall_clock(r)
+                r["clock"]["sendNanos"] += 60_000_000
+                r["pinnedClock"] = True
+        self.r.edit_rows("851-Off", late)
+        verdict, text = self.verdict()
+        self.assertIn("dispatched more than 50 ms late", text)
 
     def test_the_order_is_the_registered_one(self):
         with open(os.path.join(HERE, "lib.sh")) as f:

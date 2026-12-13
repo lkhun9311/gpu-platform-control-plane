@@ -40,19 +40,19 @@ VOID = "void"
 def cell(run: str, seed: int, arm: str, traces: str) -> score.Cell:
     mode = ARMS[arm]
     return score.Cell(run, seed, mode, traces, STUDY, name=f"{seed}-{arm}",
-                      tolerated_refusals=score_capacity.TOLERATED if mode == "HoldCap" else None)
+                      tolerated_refusals=score_capacity.TOLERATED if mode == "HoldCap" else None, monotonic=True)
 
 
 def premium(c: score.Cell) -> tuple[float, float]:
     """(premium TTFT p99 ms, share served) by the engine-token definition."""
-    values = score_saved.premium_ttft_ms(c.rows)
+    values = score_saved.premium_ttft_ms(c.rows, monotonic=True)
     return nearest_rank(values, 0.99), sum(not math.isinf(v) for v in values) / len(values)
 
 
 def absolute(seed: int, shared: score.Cell) -> tuple[bool, float, list[str]]:
     """(R1 and R2 both hold, the HoldCap premium p99, their lines), read from the HoldCap cell alone."""
     hc_p99, _ = premium(shared)
-    tenants = [score_saved.Tenant(shared.rows, t) for t in (PREMIUM, CONTENDER)]
+    tenants = [score_saved.Tenant(shared.rows, t, monotonic=True) for t in (PREMIUM, CONTENDER)]
     slo = all(t.ok for t in tenants)
     lines = [f"block {seed} {'ok ' if slo else 'BAD'} R1 shared card meets the 2026-12-11 SLO: "
              + "; ".join(f"{t.tenant} {t.detail}" for t in tenants),
@@ -136,8 +136,8 @@ def judge(run: str, traces: str, identity_start: dict, report: list[str] | None 
                 # A row this report cannot read leaves the verdict standing; the report says so instead.
                 try:
                     report.append(f"block {seed} contender cost (reported, not judged): HoldCap "
-                                  f"{score_saved.Tenant(hc.rows, CONTENDER).detail} against Off "
-                                  f"{score_saved.Tenant(off.rows, CONTENDER).detail}")
+                                  f"{score_saved.Tenant(hc.rows, CONTENDER, monotonic=True).detail} against Off "
+                                  f"{score_saved.Tenant(off.rows, CONTENDER, monotonic=True).detail}")
                 except Unscorable as exc:
                     report.append(f"block {seed} contender cost (reported, not judged): unreadable, {exc}")
         report.append("GPU utilisation: not recorded; the study's runner scrapes no DCGM exporter")
