@@ -136,9 +136,9 @@ check_exec_proxy() {
   [[ "$output" == exec-ok ]] || { echo "probe exec did not print exec-ok"; return 1; }
   step "read probe Pod proxy"
   # Ready means the container started, not that http.server has bound its port, so the first refusals are retried.
-  local until=$((SECONDS + PREFLIGHT_GRACE_S))
+  local give_up=$((SECONDS + PREFLIGHT_GRACE_S))
   until output=$(k get --raw "/api/v1/namespaces/$NS/pods/probe:$PROBE_PORT/proxy/") && [[ -n "$output" ]]; do
-    ((SECONDS < until)) || { echo "probe Pod proxy gave no response for ${PREFLIGHT_GRACE_S} s"; return 1; }
+    ((SECONDS < give_up)) || { echo "probe Pod proxy gave no response for ${PREFLIGHT_GRACE_S} s"; return 1; }
     sleep 2
   done
   echo "exec and Pod proxy responded"
@@ -187,7 +187,8 @@ wait_for_pods() {
             return 1
           fi
           ;;
-        *) unset "pull_error_since[$pod]" ;;
+        # Only a container past its pull ends the clock, so another waiting reason between retries does not restart it.
+        -) unset "pull_error_since[$pod]" ;;
       esac
       case "$phase" in
         Failed)

@@ -308,10 +308,10 @@ if [[ -n "$script_bounds" && -n "$cleanup_bound" && -n "$outer_bound" ]] && ((ou
 else
   bad "the session's preflight bound '${outer_bound}' must cover the script's '${script_bounds}' s of checks and '${cleanup_bound}' s of cleanup"
 fi
-if grep -q 'for t in jq timeout; do' hack/eks-gitops-session.sh && grep -q 'die "STUDY=failover needs \$t"' hack/eks-gitops-session.sh; then
-  ok "STUDY=failover refuses a missing jq or timeout before anything is created"
+if grep -q 'for t in jq timeout python3; do' hack/eks-gitops-session.sh && grep -q 'die "STUDY=failover needs \$t"' hack/eks-gitops-session.sh; then
+  ok "STUDY=failover refuses a missing jq, timeout or python3 before anything is created"
 else
-  bad "STUDY=failover must refuse a missing jq or timeout before anything is created"
+  bad "STUDY=failover must refuse a missing jq, timeout or python3 before anything is created"
 fi
 if [[ "$failover_flow" == *'serve_step serve-rehearse; then'*'elif ! failover_preflight; then'*'>>"$GPU_INSTANCES_FILE"; then'*'elif gpu_up; then'* ]]; then
   ok "the failover CPU preflight gates the instance record and GPU scale-up after serve-rehearse"
@@ -346,6 +346,31 @@ if [[ "$flow_out" == *teardown* && "$flow_out" != *gpu-up* && ! -e "$flow_dir/re
   ok "a failed CPU preflight reaches teardown before any GPU scale-up"
 else
   bad "a failed CPU preflight must reach teardown without an instance record or gpu_up: $flow_out"
+fi
+
+# The preflight and the paid runner must check and use one client image, whatever the launching shell exported.
+handoff_body=$(awk '/^failover_handoff\(\) \{$/{ copying=1 } copying { print } copying && /^}$/ { exit }' hack/eks-gitops-session.sh)
+if [[ "$handoff_body" == *'CLIENT_IMAGE="" bash "$runner" "$out"'* && "$preflight_body" == *'CLIENT_IMAGE=""'* ]]; then
+  ok "the preflight and the paid runner both take the pinned client image"
+else
+  bad "the preflight and the paid runner must both clear CLIENT_IMAGE to take the pinned default"
+fi
+# A refusal or a timeout leaves no FAILED, so the session must still say how the preflight ended.
+pf_dir="$work/preflight-exit"
+mkdir -p "$pf_dir/serving-failover/source/hack/serving-failover"
+printf 'exit 2\n' >"$pf_dir/serving-failover/source/hack/serving-failover/preflight-cpu.sh"
+pf_out="$(bash -c '
+eval "$1"
+EXDIR=$2 CLUSTER=stub FAILOVER_OPERATOR_IMAGE=stub KILL_AT=1 FAILOVER_PREFLIGHT_BOUND=30
+bad() { echo "BAD $*"; }
+ok() { echo "OK $*"; }
+failover_preflight
+echo "rc=$?"
+' _ "$preflight_body" "$pf_dir" 2>&1)"
+if [[ "$pf_out" == *"BAD failover CPU preflight: exit 2 with no recorded check"* && "$pf_out" == *rc=1* ]]; then
+  ok "a preflight that exits without FAILED is reported by its exit status"
+else
+  bad "a preflight that exits without FAILED must be reported by its exit status: $pf_out"
 fi
 
 step_function="$work/failover-step.sh"

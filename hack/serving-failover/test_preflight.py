@@ -110,6 +110,8 @@ elif args[:2] == ["get", "pods"] and namespace == "failover-preflight":
             phase, waiting = "Pending", "ImagePullBackOff"
         elif bad == "pull-transient" and attempt(name) <= 2:
             phase, waiting = "Pending", "ErrImagePull"
+        elif bad == "pull-flapping":
+            phase, waiting = "Pending", ("ErrImagePull" if attempt(name) % 2 else "ContainerCreating")
         pods.append({"metadata": {"name": name}, "spec": {"containers": [{"image": images[name]}]}, "status": {
             "phase": phase, "containerStatuses": [{"imageID": "sha256:" + name,
                                                    "state": {"waiting": {"reason": waiting}}}]}})
@@ -250,6 +252,9 @@ class Preflight(unittest.TestCase):
         start = time.monotonic()
         self.assert_failed(self.run_preflight("prepull"), "prepull", "ImagePullBackOff for 3 s")
         self.assertGreaterEqual(time.monotonic() - start, 3)
+
+    def test_a_pull_error_between_other_waiting_reasons_still_fails(self):
+        self.assert_failed(self.run_preflight("pull-flapping"), "prepull", "ErrImagePull for 3 s")
 
     def test_deadline_stops_a_blocked_request(self):
         start = time.monotonic()

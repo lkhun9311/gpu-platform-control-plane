@@ -211,10 +211,10 @@ export AWS_REGION="$REGION"
 for t in terraform kubectl aws helm; do
   command -v "$t" >/dev/null 2>&1 || die "missing tool: $t"
 done
-# The failover CPU preflight reads the cluster with jq and bounds each check with timeout, so a missing tool refuses here
-# and not after the cluster is billing.
+# The failover CPU preflight reads the cluster with jq and bounds each check with timeout, and gpu_up and the paid runner
+# parse with python3 on this host, so a missing tool refuses here and not after the cluster or the cards are billing.
 if [[ "${STUDY:-}" == failover ]]; then
-  for t in jq timeout; do
+  for t in jq timeout python3; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=failover needs $t"
   done
 fi
@@ -1454,7 +1454,7 @@ failover_handoff() {
   pinned=$(cat "$EXDIR/serving-failover/tooling-commit.txt") || return 1
   TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" \
     DEADLINE="$deadline" CTRL_WINDOW=300 PINNED_COMMIT="$pinned" ARMS="N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3" \
-    TEARDOWN_RESERVE=600 KEEP=0 bash "$runner" "$out"
+    TEARDOWN_RESERVE=600 KEEP=0 CLIENT_IMAGE="" bash "$runner" "$out"
 }
 
 # failover_step supervises the paid runner and reports the first verdict or stop reason it left.
@@ -1483,8 +1483,8 @@ failover_preflight() {
   local runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"
   local out="$EXDIR/serving-failover/preflight" reason="" rc=0
   [[ -f "$runner" ]] || { bad "failover CPU preflight: no pinned runner at $runner; no card is bought"; return 1; }
-  # Every input is passed explicitly, and an empty CLIENT_IMAGE selects the pinned default, so nothing in the launching
-  # shell's environment can change what is checked.
+  # An empty CLIENT_IMAGE selects the pinned default here and in failover_handoff alike, so the image the preflight pulls
+  # is the one the paid runner's client uses, whatever the launching shell exported.
   TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" DEADLINE="$KILL_AT" \
     PREFLIGHT_GRACE_S=120 ENGINE_NS=serve-a CLIENT_IMAGE="" \
     timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out" >>"$EXDIR/session.log" 2>&1 || rc=$?
