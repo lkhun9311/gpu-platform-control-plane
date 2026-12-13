@@ -352,6 +352,10 @@ type stubProfile struct {
 	// reached the request's max_tokens, "stop" otherwise.
 	// The version study refuses a completion without one.
 	finishReasons bool
+	// coalesceUpTo sends a response of at most this many tokens as one content frame, after the time its frames would
+	// have taken, as an engine stream that falls behind delivers a whole short answer; zero sends one frame per token.
+	// The hold-cap rehearsal sets it so a contender answered in one frame crosses the runner and the scorer.
+	coalesceUpTo int
 	// capacity, when set, lets only so many requests run at once and queues the rest, as an engine's batch does.
 	capacity *stubCapacity
 	// requestLog, when set, records where each request landed and which destination the picker named for it.
@@ -678,6 +682,7 @@ func stubServe(args []string) error {
 	kvTokens := fs.Int("stub-kv-capacity-tokens", 393232, "with --enable-prefix-caching: the modelled cache's capacity in tokens (default the A10G engine's measured capacity)")
 	prefillUs := fs.Int("stub-prefill-us-per-token", 0, "with --enable-prefix-caching: microseconds of prefill per uncached token, added before the first token")
 	serialPrefill := fs.Bool("stub-serial-prefill", false, "with --enable-prefix-caching: prefill one request at a time, as one engine's steps do")
+	coalesceUpTo := fs.Int("stub-coalesce-up-to", 0, "send a response of at most this many tokens as one content frame; 0 never coalesces")
 	finishReasons := fs.Bool("stub-finish-reasons", false, "end each response's last content chunk with vLLM's finish reason, as the version study requires")
 	maxRunning := fs.Int("stub-max-running", 0, "run at most this many requests at once and queue the rest, reported in vLLM's running and waiting gauges; 0 is unlimited")
 	requestLog := fs.String("stub-request-log", "", "print one JSON line per request with its ID, the inference-extension destination header it carried, and this address; the address is the value given, and $POD_IP:<port> when it is \"pod\"")
@@ -744,6 +749,7 @@ func stubServe(args []string) error {
 		profile.prefill = &stubPrefill{perToken: time.Duration(*prefillUs) * time.Microsecond, isSerial: *serialPrefill}
 	}
 	profile.finishReasons = *finishReasons
+	profile.coalesceUpTo = *coalesceUpTo
 	if *maxRunning < 0 {
 		return fmt.Errorf("--stub-max-running %d is negative", *maxRunning)
 	}
@@ -975,7 +981,18 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			}
 			profile.iterLog.request(prompt, logged)
 		}
-		for i := range tokens {
+		frames := tokens
+		if profile.coalesceUpTo > 0 && tokens <= profile.coalesceUpTo && profile.pilot == nil {
+			if !wait(time.Duration(tokens-1)*profile.itl) || !emit(stubChunk(profile.model,
+				fmt.Sprintf("{\"choices\":[{\"delta\":{\"content\":%q}}]}", strings.Repeat("x", tokens)))) {
+				return
+			}
+			for range tokens {
+				stats.noteContent()
+			}
+			frames = 0
+		}
+		for i := range frames {
 			if i > 0 && !wait(profile.itl) {
 				return
 			}
