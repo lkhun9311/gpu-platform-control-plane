@@ -80,7 +80,10 @@ def cell_figures(rows: list[dict], study: str) -> dict:
     """
     out = {"p99": None, "own_p99": None, "served": None, "p95": None, "within": None, "n_premium": 0,
            "n_contender": 0}
-    premium = score_saved.premium_ttft_ms(rows)
+    # The reproduction scores the replay's monotonic clock, so its row here must too, or the table would print a
+    # figure other than the one its verdict read; the earlier studies keep the wall-clock reading they were scored with.
+    monotonic = study == score.REPRODUCE
+    premium = score_saved.premium_ttft_ms(rows, monotonic)
     if premium:
         out["p99"] = nearest_rank(premium, 0.99)
         out["own_p99"] = out["p99"]
@@ -89,7 +92,7 @@ def cell_figures(rows: list[dict], study: str) -> dict:
                                            else math.inf for r in rows if r["tenant"] == PREMIUM], 0.99)
         out["served"] = sum(not math.isinf(x) for x in premium) / len(premium)
         out["n_premium"] = len(premium)
-    contender = score_saved.contender_latency_ms(rows)
+    contender = score_saved.contender_latency_ms(rows, monotonic)
     if contender:
         out["p95"] = nearest_rank(contender, 0.95)
         out["within"] = sum(x <= score_saved.CONTENDER_DEADLINE_MS for x in contender) / len(contender)

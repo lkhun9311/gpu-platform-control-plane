@@ -70,7 +70,12 @@ def block(seed: int, shared: score.Cell, off: score.Cell | None) -> tuple[str, l
     held, hc_p99, lines = absolute(seed, shared)
     if off is None:
         return ("failed" if not held else VOID), lines + [f"block {seed} R3 unusable: the Off cell is not valid"]
-    off_p99, off_served = premium(off)
+    # An Off row whose content time was not recorded makes the denominator unreadable, which is the same state as an
+    # invalid Off cell: R3 cannot be read, and the HoldCap lines above still stand.
+    try:
+        off_p99, off_served = premium(off)
+    except Unscorable as exc:
+        return ("failed" if not held else VOID), lines + [f"block {seed} R3 unusable: the Off cell is unreadable, {exc}"]
     # A denominator with failures read as infinite, or with premium requests not served, would make any finite shared
     # p99 look like an improvement, so the relative line refuses it instead.
     if not (math.isfinite(off_p99) and off_p99 > 0 and off_served >= score_saved.PREMIUM_SERVED_MIN):

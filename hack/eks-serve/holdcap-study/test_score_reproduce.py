@@ -264,6 +264,34 @@ class ReproduceTest(unittest.TestCase):
         verdict, text = self.verdict()
         self.assertIn("dispatched more than 50 ms late", text)
 
+    # The review of 8856b9a7: an Off row without its content time is an unusable denominator, which must leave a
+    # HoldCap miss standing rather than void the block.
+    def test_a_holdcap_miss_stands_beside_an_off_without_its_content_time(self):
+        def unclock(r, k):
+            if r["tenant"] == P and k == 0:
+                r["clock"] = wall_clock(r)
+                del r["clock"]["firstContentNanos"]
+                r["pinnedClock"] = True
+        self.r.edit_rows("851-Off", unclock)
+        self.r.edit_rows("851-HoldCap", slow_premium(650, 10))
+        verdict, text = self.verdict()
+        self.assertEqual(verdict, "not reproduced", text)
+        self.assertIn("block 851 BAD R2", text)
+        self.assertIn("block 851 R3 unusable", text)
+
+    # The combined table must show the figure the verdict read, or a wall-clock step would print 2,400 ms beside a
+    # verdict that read 400 ms.
+    def test_the_combined_table_reads_the_reproductions_clock(self):
+        def step(r, k):
+            if r["tenant"] == P and k < 10:
+                r["clock"] = wall_clock(r)
+                r["pinnedClock"] = True
+                r["firstTokenUnixNanos"] += 2_000 * 10**6
+        self.r.edit_rows("852-HoldCap", step)
+        self.r.judge()
+        rows = [json.loads(line) for line in open(os.path.join(self.r.dir("852-HoldCap"), "raw.jsonl"))]
+        self.assertEqual(combined.cell_figures(rows, score_reproduce.STUDY)["p99"], 400.0)
+
     def test_the_order_is_the_registered_one(self):
         with open(os.path.join(HERE, "lib.sh")) as f:
             self.assertIn('"$REPRODUCE_STUDY_ID") echo "Off HoldCap HoldCap Off HoldCap Off " ;;', f.read())
