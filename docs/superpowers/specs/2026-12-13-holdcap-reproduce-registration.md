@@ -4,9 +4,9 @@ Written 2026-12-12, before any card was bought for it and before the 2026-12-12 
 Amended the same day, still before any run, after a review of the finished cell: the arms are named by mode so their order is mixed, a HoldCap cell's own misses refute without its Off cell, and the runner checks more of each cell before buying the next.
 Amended again on 2026-12-13, still before any run, after the 2026-12-12 capacity session: the cell is now sampled inside the cluster, every file comes off the collector by a verified copy, and the void and stop rules that follow from both are written out below.
 Amended a third time on 2026-12-13, still before any run, after an independent adversarial review: latencies and dispatch are read from the replay's monotonic clock, every sampled Pod field must be readable and the gateway must be the frozen one, the sampler's reads are retried and checked before the replay, the failure export has its own budget and a salvage, a stop still scores the completed cells, more is reported beside the verdict, and the claim, the cost and the earlier attempts are stated more narrowly below.
-Amended a fourth time on 2026-12-13, still before any run, on the owner's direction that the evidence must not rest on one card or one repetition: the study is now **twenty independent sessions**, each on its own fresh g5.xlarge Spot instance, with a registered reliability verdict across them (`reliability.py`, "Reliability across sessions" below); each session's own verdict is unchanged.
+Amended a fourth time on 2026-12-13, still before any run, on the owner's direction that the evidence must not rest on one card or one repetition: the study is now **thirty-five independent sessions**, each on its own fresh g5.xlarge Spot instance, with a registered reliability verdict across them (`reliability.py`, "Reliability across sessions" below); each session's own verdict is unchanged.
 Status: **registered, not run.**
-It runs as twenty paid sessions of its own, each a whole lifecycle of `hack/eks-gitops-session.sh`, Spot only; it is no longer a phase of the combined session.
+It runs as thirty-five paid sessions of its own, each a whole lifecycle of `hack/eks-gitops-session.sh`, Spot only; it is no longer a phase of the combined session.
 Every rule below is fixed before the run; the scorer, `hack/eks-serve/holdcap-study/score_reproduce.py`, applies them to the raw rows and nothing else.
 
 **Study ID:** `holdcap-reproduce-2026-12-13` (`internal/bench/study.go`, `StudyHoldCapReproduce`); every raw row and sender record is stamped with it.
@@ -103,18 +103,21 @@ This is each session's verdict; the study's headline is the reliability verdict 
 Requests inside one session share one card, one engine queue and one day, so their thousands are not independent replications, and the three blocks are three workloads, not three repeats.
 The unit of replication is therefore the **session**: a fresh Spot instance bought, served, measured with the six cells above, and released.
 
-- **Twenty sessions are registered**, run one after another by the queue runner, each from the same commit and command; every session launched under this registration is passed to `reliability.py`, a failed or stopped one included, and none is rerun or dropped.
+- **Thirty-five sessions are registered**, run one after another by the queue runner, each from the same commit and command; every session launched under this registration is passed to `reliability.py`, a failed or stopped one included, and none is rerun or dropped.
+  Each session must be its own instance: two sessions whose starting identity names one instance, or one run passed twice, make the set unreadable.
 - Per session, the statistic is the **worst block**: the largest HoldCap premium p99 of its three blocks, and the largest HoldCap / Off ratio; a session is **complete** when all six cells are valid.
-- **reliable** if all twenty sessions were passed, none is "not reproduced", at least fifteen are complete, and over the complete sessions the one-sided normal tolerance bound, mean + k × sd with k the exact factor for 99% coverage at 95% confidence (3.295 at n = 20, 3.520 at n = 15), is at most **541.7 ms** for the worst-block p99 and at most **0.5** for the worst-block ratio.
+- **reliable** if all thirty-five sessions were passed, none is "not reproduced", at least thirty are complete, and over the complete sessions two one-sided normal tolerance bounds hold: mean + k × sd is at most **541.7 ms** for the worst-block p99 and at most **0.5** for the worst-block ratio.
+  Each bound takes half of the claim's tail and half of its risk, 99.5% coverage at 97.5% confidence, with k the exact factor (3.464 at n = 35, 3.560 at n = 30); by the union bound the two together keep at least 99% of sessions under both lines with at least 95% confidence, which two bounds at 99% and 95% each would not.
   In words: with 95% confidence, at least 99% of fresh-instance sessions keep every block's HoldCap premium p99 within R2 and at most half of Off's.
 - **not reliable** if any session is "not reproduced", or either bound is over its line.
-- **inconclusive** otherwise (fewer than fifteen complete, or fewer than twenty sessions passed with no refutation).
-- Reported beside it, distribution-free: the count of launched sessions that did not reproduce, an incomplete one counted as a failure, with its one-sided 95% Clopper-Pearson upper bound (0.139 after none of twenty), and the number of distinct card UUIDs, since Spot may hand the same physical card to two sessions.
+- **inconclusive** otherwise (fewer than thirty complete, fewer than thirty-five sessions passed with no refutation, or two sessions on one instance).
+- Reported beside it, distribution-free: the count of launched sessions that did not reproduce, an incomplete one counted as a failure, with its one-sided 95% Clopper-Pearson upper bound (0.082 after none of thirty-five), and the number of distinct card UUIDs, since Spot may hand the same physical card to two sessions.
 
-**Why twenty.** The six earlier sessions whose three HoldCap blocks are all present (the bound-Off October run, the December splits and the 2026-12-11 run) put the worst-block p99 at a mean of 447.1 ms and a standard deviation of 15.4 ms.
-A simulation of the rule (20,000 draws per case, normal sessions) gives its power to return "reliable" when HoldCap is as before: at 15.4 ms of spread, 1.000 with twenty sessions and 0.948 with eight; at 20 ms, 0.990 with twenty and 0.946 with fifteen; at 25 ms and a mean of 455 ms, 0.670 with twenty.
-Twenty is the smallest count tried that keeps the power at or above 0.99 when the spread is a third wider than the six sessions showed; the tolerance bound assumes a normal spread of sessions, which six earlier values cannot test, so the ordered twenty values are published with it.
-Twenty sessions in sequence take about 80 to 87 hours of calendar time at 4.0 to 4.33 hours each; the session script refuses a second cluster, so they cannot run side by side without a harness change this registration does not make.
+**Why thirty-five.** The six earlier sessions with HoldCap cells under a bound Off, those of 2026-10-21, 2026-12-07 (two), 2026-12-08, 2026-12-09 and 2026-12-11 (the second of 2026-12-07 has two of its three blocks), put the worst-block p99 at a mean of 447.1 ms and a standard deviation of 15.4 ms.
+A simulation of the joint rule (20,000 normal draws per case) gives its power to return "reliable" when HoldCap is as before: at 15.4 ms of spread, 1.000 from twenty sessions up; at 20 ms, 0.872 with twenty, 0.979 with thirty and 0.993 with thirty-five; at 25 ms and a mean of 455 ms, 0.533 with thirty-five.
+Thirty-five is the smallest count tried that keeps the power at or above 0.99 when the spread is a third wider than the six sessions showed; the ratio's spread is so small (0.280 to 0.297 over 13 earlier pairs) that its bound costs no power.
+The tolerance bounds assume a normal spread of sessions, which six earlier values cannot test, so the ordered thirty-five values are published with them.
+Thirty-five sessions in sequence take about 140 to 152 hours of calendar time at 4.0 to 4.33 hours each; the session script refuses a second cluster, so they cannot run side by side without a harness change this registration does not make.
 
 ## Predictions, made now
 
@@ -155,11 +158,11 @@ The worst case above prices the registered waits; the session's backstops can ru
 The card can run to its AWS-side deadline, TTL − 5 − 10 = 245 minutes at $0.68 ($2.78); the cluster to its reaper, TTL + 55 = 315 minutes at $0.367 an hour with the NAT hour ($1.93); with the same NAT data ($3.32) that is **$8.03 a session**.
 A Spot interruption can start a replacement that pulls the image and the model again, up to another $0.97 of NAT data, so a session's exposure is **about $9.00**.
 
-| Twenty sessions | Total |
+| Thirty-five sessions | Total |
 |---|---:|
-| Expected, at about $4.9 a session | about $98 |
-| Registered waits at their limits, $7.41 a session | $148.20 |
-| Backstops with a replacement pull in every session, $9.00 a session | $180.00 |
+| Expected, at about $4.9 a session | about $172 |
+| Registered waits at their limits, $7.41 a session | $259.35 |
+| Backstops with a replacement pull in every session, $9.00 a session | $315.00 |
 
 These are estimates from list prices and earlier sessions, not a bill; each session's `instances.tsv`, Spot price history and the NAT data processing in the bill give what was paid, and a scale-request interval is not a measured GPU-hour.
 
@@ -179,7 +182,7 @@ systemd-run --user --unit=holdcap-reproduce-1 -p KillMode=process --working-dire
 
 Run from a clean checkout of the commit to be recorded; the runner records the commit and the number of dirty files.
 
-The twenty sessions are twenty such lifecycles in sequence, one queue row each; a row differs from the others only in `HOLDCAP_RELIABILITY_SESSION=<k>`, which nothing reads but which keeps each approved row distinct.
+The thirty-five sessions are thirty-five such lifecycles in sequence, one queue row each; a row differs from the others only in `HOLDCAP_RELIABILITY_SESSION=<k>`, which nothing reads but which keeps each approved row distinct.
 
 Inside a combined session, the session script above is a whole lifecycle of its own (it buys, runs one study and releases), so the combined session calls the runner directly instead, once its own lifecycle has bought one g5.xlarge in `gpu_single`, put this branch's serving bundle in force and passed serve-ready:
 
@@ -189,7 +192,7 @@ CONTEXT=<cluster context> EXDIR=<a directory of this phase's own, empty> STUDY_D
 
 The phase needs 6 × 1,200 s plus 600 s of `STUDY_DEADLINE` after its start, 130 minutes, and the combined session owns the budget, the card and the teardown.
 
-Scoring, the reliability verdict over all twenty sessions, and the combined table afterwards:
+Scoring, the reliability verdict over all thirty-five sessions, and the combined table afterwards:
 
 ```
 python3 hack/eks-serve/holdcap-study/score_reproduce.py <EXDIR>/holdcap-study
@@ -221,7 +224,7 @@ One session's "reproduced" says only that the registered margins held on three f
 - **Not the earlier study's contender guarantees.** The product study also judged contender latency against Off, premium streaming gaps, refusals and preemptions; this study reports them and judges none.
   So the claim is about the HoldCap bundle against Off, and Off's own SLO attainment is published so a reader can see whether Off missed the SLO at all.
 - **Not distinct physical cards by construction.** A new instance is not proof of new hardware; each cell records its card's UUID, and the number of distinct cards is published with the verdict.
-- **Not reliability beyond what the bound states.** The tolerance bound assumes sessions spread normally; twenty values can show a gross departure but cannot prove the shape, so they are published in order.
+- **Not reliability beyond what the bound states.** The tolerance bound assumes sessions spread normally; thirty-five values can show a gross departure but cannot prove the shape, so they are published in order.
   The sessions run on consecutive days in one region; a slower region, another quarter's Spot fleet or another driver is outside them.
 - **Not delivered-load equivalence.** The arms replay the same schedule and dispatch is checked against it, but time inside the HTTP client is not, and on 2026-12-11 requests dispatched 4 ms late had their write callback 53 ms late; the write-callback lateness is reported per cell, and the sampler shares the collector's CPU with the replay, so an admission cause is not attributed to every millisecond of difference.
 - **Not capacity, a load ladder, overload or unseen traffic.** Every session replays the same three frozen traces at about 9.6 to 9.9 requests a second.
