@@ -573,6 +573,21 @@ print(uids == {sys.argv[1]})' "$E_UID")" == True ]] || cell_failed "the Service 
     bounded kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" cp "$D/manifest.json" "collector:/study/manifest-$CN.json" >>"$OUT/run.log" 2>&1 || cell_failed "copy manifest"
 
 
+    # The sampler's four reads are made once from the collector before the replay, so a grant or route it lacks fails
+    # the cell here rather than voiding it after the replay was bought; an exec that does not reach it is retried.
+    ready=""
+    for attempt in 1 2 3; do
+      if ready_why="$(in_collector sh -c "cd /study && ./benchharness holdcap-sample --check --serve-ns $SERVE_NS \
+        --deployment $SERVE_INFD --gateway-ns $GW_NS --gateway-metrics http://$GW_IP:8081/metrics" 2>&1)"; then
+        ready=1
+        break
+      fi
+      log "cell $name: sampler readiness, attempt $attempt: $ready_why"
+      sleep 2
+    done
+    # The reason goes into cell.json as written, so the API server's quotes and the error's lines are taken out of it.
+    ready_why="$(tr '\n"\\' '   ' <<<"$ready_why")"
+    [[ -n "$ready" ]] || cell_failed "the sampler cannot make its reads: $ready_why"
     meta "{\"cell\":\"$name\",\"outcome\":\"running\",\"startedUnixNanos\":$(date +%s%N),\"enginePodUID\":\"$E_UID\",\"engineNode\":\"$E_NODE\",\"engineNonDefaultArgs\":$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$args")}"
     REPLAY_STARTED=1
     # The sampler starts in the same exec as the replay and runs inside the collector, so no read of the cell's state

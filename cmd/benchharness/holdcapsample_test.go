@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -221,5 +222,52 @@ func TestHoldcapSamplerSlowTickKeepsTheInterval(t *testing.T) {
 			t.Fatalf("interval %s after a 2 s tick, want 5 s", time.Duration(s.T-prev))
 		}
 		prev = s.T
+	}
+}
+
+// A transient API error inside the read's bound is retried, not written as an unreadable sample that voids the cell
+// (the 2026-12-13 cold review, P2-5: Pod-list and status reads made a single call).
+func TestHoldcapSampleTransientReadErrorIsRetriedWithinItsBound(t *testing.T) {
+	r := fixedReaders()
+	calls := map[string]int{}
+	var mu sync.Mutex
+	flaky := func(label string) func() error {
+		return func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			calls[label]++
+			if calls[label] <= 2 {
+				return errors.New("the server is currently unable to handle the request")
+			}
+			return nil
+		}
+	}
+	engine, gateway, status := flaky("engine"), flaky("gateway"), flaky("status")
+	r.Engine = func(context.Context) (string, string, error) { return "engine-uid", "0", engine() }
+	r.Gateway = func(context.Context) (string, string, error) { return "gateway-uid", "1", gateway() }
+	r.Status = func(context.Context) (string, string, string, error) { return "HoldCap", "3", "3", status() }
+	s, timings := sampleTick(context.Background(), r, 1, 4*time.Second)
+	if s.EngineUID != "engine-uid" || s.GatewayUID != "gateway-uid" || s.StatusMode != "HoldCap" {
+		t.Fatalf("a read that failed twice and then answered within its bound was recorded unreadable: %+v", s)
+	}
+	for _, x := range timings {
+		if x.rc != 0 {
+			t.Errorf("read %s recorded exit %d although it answered within its bound", x.label, x.rc)
+		}
+	}
+}
+
+// The readiness check names every read the sampler cannot make, before a replay is bought on top of it.
+func TestHoldcapSamplerReadinessNamesTheUnreadableReads(t *testing.T) {
+	if err := samplerReady(context.Background(), fixedReaders(), time.Second); err != nil {
+		t.Fatalf("readers that all answer failed the readiness check: %v", err)
+	}
+	r := fixedReaders()
+	r.Gateway = func(context.Context) (string, string, error) {
+		return "", "", errors.New(`pods is forbidden: User cannot list resource "pods"`)
+	}
+	err := samplerReady(context.Background(), r, 600*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "gateway-pod") || strings.Contains(err.Error(), "engine-pod") {
+		t.Fatalf("readiness with an unreadable gateway gave %v, want an error naming gateway-pod alone", err)
 	}
 }
