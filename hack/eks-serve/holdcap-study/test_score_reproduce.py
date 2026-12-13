@@ -176,6 +176,25 @@ class ReproduceTest(unittest.TestCase):
         self.assertIn("852-HoldCap service failures (reported beside validity): premium 3 of 300 not served "
                       "(HTTP 502: 3); contender 0 of 30 not served", report)
 
+    # The review of a5e66fb7: Off's attainment needs no HoldCap cell, so a missing HoldCap cell must not hide it.
+    def test_off_attainment_is_reported_without_its_holdcap_cell(self):
+        shutil.rmtree(self.r.dir("851-HoldCap"))
+        report = []
+        self.r.judge(report)
+        self.assertTrue(any(line.startswith("block 851 Off against the 2026-12-11 SLO (reported, not judged): ")
+                            for line in report), report)
+
+    # A request with no HTTP response carries status 0 and its cause in errorKind, which the breakdown must keep.
+    def test_a_failure_without_a_response_keeps_its_recorded_cause(self):
+        def timeout(r, k):
+            if r["tenant"] == P and k < 2:
+                r.update(httpStatus=0, errorKind="timeout")
+        self.r.edit_rows("853-Off", timeout)
+        report = []
+        self.r.judge(report)
+        self.assertIn("853-Off service failures (reported beside validity): premium 2 of 300 not served (timeout: 2); "
+                      "contender 0 of 30 not served", report)
+
     def test_an_unreadable_contender_report_leaves_the_verdict(self):
         # The contender figure reads the monotonic last-content time, so a clock without it is the unreadable case.
         def drop(r, k):
