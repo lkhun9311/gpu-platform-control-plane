@@ -24,12 +24,14 @@ import score  # noqa: E402
 import score_reproduce  # noqa: E402
 from score import Unscorable  # noqa: E402
 
-# Registered before any session: twenty sessions, at least fifteen of them complete for a verdict.
-SESSIONS_REGISTERED = 20
-COMPLETE_MIN = 15
-# The one-sided normal tolerance bound: with 95% confidence, at least 99% of fresh-instance sessions lie under it.
-COVERAGE = 0.99
-CONFIDENCE = 0.95
+# Registered before any session: thirty-five sessions, at least thirty of them complete for a verdict.
+SESSIONS_REGISTERED = 35
+COMPLETE_MIN = 30
+# Each of the two one-sided normal tolerance bounds, on the worst-block p99 and on the worst-block ratio, takes half the
+# tail and half the risk: 99.5% coverage at 97.5% confidence each, so by the union bound at least 99% of sessions are
+# under both lines with at least 95% confidence; two bounds at 99% and 95% each would establish only 98% jointly.
+COVERAGE = 0.995
+CONFIDENCE = 0.975
 
 
 def chi2_pdf(u: float, nu: int) -> float:
@@ -74,7 +76,7 @@ def tolerance_factor(n: int, coverage: float = COVERAGE, confidence: float = CON
     return (lo + hi) / 2 / math.sqrt(n)
 
 
-def binomial_upper(failures: int, n: int, confidence: float = CONFIDENCE) -> float:
+def binomial_upper(failures: int, n: int, confidence: float = 0.95) -> float:
     """The one-sided Clopper-Pearson upper bound on a failure probability after `failures` of `n`."""
     if failures >= n:
         return 1.0
@@ -95,7 +97,11 @@ def session_figures(session: str, traces: str) -> dict:
     run = run if os.path.isdir(run) else session
     verdict, lines = score_reproduce.score_run(run, traces)
     out = {"session": os.path.basename(os.path.normpath(session)), "verdict": verdict, "p99": None, "ratio": None,
-           "cards": cards(run)}
+           "cards": cards(run), "instance": None}
+    try:
+        out["instance"] = read_identity(run).get("node") or None
+    except Unscorable:
+        pass
     p99s, ratios = [], []
     for seed in score_reproduce.SEEDS:
         try:
@@ -142,6 +148,11 @@ def judge(figures: list[dict]) -> tuple[str, list[str]]:
         lines.append(f"session {f['session']}: {f['verdict']}"
                      + (f", worst block HoldCap p99 {f['p99']:.1f} ms, worst HoldCap / Off {f['ratio']:.3f}"
                         if f["p99"] is not None else ", not complete"))
+    # The instance is the unit of replication, so two sessions that name one instance, or one run passed twice, are
+    # one observation and the set cannot be read.
+    instances = [f.get("instance") for f in figures if f.get("instance")]
+    if len(set(instances)) != len(instances):
+        return "inconclusive", lines + ["two sessions name the same instance; each session must be its own instance"]
     n, launched = len(complete), len(figures)
     lines.append(f"sessions: {launched} launched of {SESSIONS_REGISTERED} registered, {n} complete")
     # The distribution-free reading counts every launched session that did not reproduce, incomplete ones included.
@@ -167,17 +178,30 @@ def judge(figures: list[dict]) -> tuple[str, list[str]]:
         bound = mean + k * sd
         held = bound <= line
         ok = ok and held
-        lines.append(f"{'ok ' if held else 'BAD'} worst-block {key} tolerance bound (95% confidence, 99% of sessions): "
+        lines.append(f"{'ok ' if held else 'BAD'} worst-block {key} tolerance bound (97.5% confidence, 99.5% of sessions): "
                      f"mean {mean:{fmt}}{unit} + {k:.3f} x sd {sd:{fmt}}{unit} = {bound:{fmt}}{unit} "
                      f"against {line}{unit}")
     return ("reliable" if ok else "not reliable"), lines
+
+
+def resolve_runs(paths: list[str]) -> list[str]:
+    """The study directory of each path given, refusing any given twice, as itself or as its session directory."""
+    seen, out = set(), []
+    for p in paths:
+        run = os.path.join(p, "holdcap-study")
+        run = os.path.realpath(run if os.path.isdir(run) else p)
+        if run in seen:
+            raise SystemExit(f"reliability.py: {p} is a run already given; each session counts once")
+        seen.add(run)
+        out.append(run)
+    return out
 
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__)
         return 2
-    figures = [session_figures(s, score.DEFAULT_TRACES) for s in argv[1:]]
+    figures = [session_figures(s, score.DEFAULT_TRACES) for s in resolve_runs(argv[1:])]
     verdict, lines = judge(figures)
     print(f"verdict: {verdict}")
     for line in lines:
