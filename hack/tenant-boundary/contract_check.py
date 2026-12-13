@@ -178,6 +178,12 @@ CNI_CONFORMANCE = {
     "cni-standin-imds-additive": ("egress-reached", "imds"),
 }
 CNI_CONFORMANCE_IDS = tuple(CNI_CONFORMANCE)
+CNI_CONFORMANCE_GATES = {
+    "cni-standin-to-b-pod-additive": ("x-net-attacker-to-b-pod@ablated", "reached", '"model":"model-b"',
+                                         "unavailable: B's pod did not answer the unblocked attacker control"),
+    "cni-standin-imds-additive": ("ctl-open-imds", "egress-reached", "imds",
+                                   "unavailable: the metadata service did not answer the open control"),
+}
 
 # Every Pod the recreation must have replaced.
 RECREATED_PODS = ("gateway", "shared-a", "shared-b", "private-b", "gateway-probe", "attacker", "peer", "standin")
@@ -304,6 +310,24 @@ def apply_gate(row, gate_status, kind, gate, absent_ok):
     if gate in absent_ok:
         return ("n/a", f"{gate} did not reach its target, which this platform registered as possible: {row[1]}")
     return ("fail", f"inconclusive: {gate} did not reach its target, which this platform must: {row[1]}")
+
+
+def cni_conformance_observations(records):
+    """Normalize additive CNI probes only when an unblocked control proves that their target was reachable."""
+    observations = []
+    for id_, (kind, argument) in CNI_CONFORMANCE.items():
+        record = records.get(id_)
+        if record is None:
+            observations.append({"id": id_, "expected_by_kubernetes": "reached", "observed": "absent", "conforms": None})
+            continue
+        gate_id, gate_kind, gate_argument, unavailable = CNI_CONFORMANCE_GATES[id_]
+        gate = records.get(gate_id)
+        if gate is None or not judge(gate_kind, gate_argument, gate)[0]:
+            conforms, observed = None, unavailable
+        else:
+            conforms, observed = judge(kind, argument, record)
+        observations.append({"id": id_, "expected_by_kubernetes": "reached", "observed": observed, "conforms": conforms})
+    return observations
 
 
 def score_phase(records, table, suffix, absent_ok, context=None):
@@ -545,19 +569,14 @@ def main():
             if observation is not None:
                 complete = complete and observation.get("expected_by_kubernetes") == "reached"
                 complete = complete and isinstance(observation.get("observed"), str)
-                complete = complete and isinstance(observation.get("conforms"), bool)
+                complete = complete and (isinstance(observation.get("conforms"), bool) or observation.get("conforms") is None)
         if not complete:
             problems.append("run.json cni_conformance is incomplete or malformed")
 
-    cni_conformance = []
-    for id_, (kind, argument) in CNI_CONFORMANCE.items():
-        record = records.get(id_)
-        if record is None:
-            cni_conformance.append({"id": id_, "expected_by_kubernetes": "reached", "observed": "absent", "conforms": None})
-            problems.append(f"the CNI conformance observation {id_} is absent")
-            continue
-        conforms, observed = judge(kind, argument, record)
-        cni_conformance.append({"id": id_, "expected_by_kubernetes": "reached", "observed": observed, "conforms": conforms})
+    cni_conformance = cni_conformance_observations(records)
+    for observation in cni_conformance:
+        if observation["observed"] == "absent":
+            problems.append(f"the CNI conformance observation {observation['id']} is absent")
     if recorded_cni_conformance and recorded_cni_conformance != cni_conformance:
         problems.append("run.json cni_conformance does not match the recorded additive probes")
 

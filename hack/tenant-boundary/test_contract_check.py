@@ -217,11 +217,36 @@ class GoodRun(Base):
         self.assertEqual((rc, verdict["verdict"]), (0, "PASS"), verdict["problems"])
         self.assertFalse(verdict["cni_conformance"][0]["conforms"])
 
+    def test_cni_imds_is_unavailable_when_the_open_control_fails(self):
+        self.set("ctl-open-imds", rc=1, err=TIMEOUT)
+        records = {record["id"]: record for record in self.records}
+        self.run_json["cni_conformance"] = cc.cni_conformance_observations(records)
+        rc, verdict = self.score()
+        observation = {x["id"]: x for x in verdict["cni_conformance"]}["cni-standin-imds-additive"]
+        self.assertEqual((rc, verdict["verdict"]), (0, "PASS"), verdict["problems"])
+        self.assertEqual(observation, {
+            "id": "cni-standin-imds-additive",
+            "expected_by_kubernetes": "reached",
+            "observed": "unavailable: the metadata service did not answer the open control",
+            "conforms": None,
+        })
+
+    def test_cni_imds_nonconformance_is_reported_when_the_open_control_passes(self):
+        self.set("cni-standin-imds-additive", rc=1, err=TIMEOUT)
+        records = {record["id"]: record for record in self.records}
+        self.run_json["cni_conformance"] = cc.cni_conformance_observations(records)
+        rc, verdict = self.score()
+        observation = {x["id"]: x for x in verdict["cni_conformance"]}["cni-standin-imds-additive"]
+        self.assertEqual((rc, verdict["verdict"]), (0, "PASS"), verdict["problems"])
+        self.assertFalse(observation["conforms"])
+
     def test_kind_without_a_metadata_service_lists_the_imds_records_as_not_applicable(self):
         for s in cc.PHASES:
             self.set("ctl-open-imds" + s, rc=1, err=TIMEOUT)
         for rid in ("x-net-attacker-imds@ablated", "x-net-standin-imds@ablated"):
             self.set(rid, rc=1, err=TIMEOUT)
+        records = {record["id"]: record for record in self.records}
+        self.run_json["cni_conformance"] = cc.cni_conformance_observations(records)
         rc, v = self.score()
         self.assertEqual((rc, v["verdict"]), (0, "PASS"))
         self.assertIn("x-net-attacker-imds", v["not_applicable"])

@@ -15,6 +15,10 @@ if [[ " $* " == *" --volume-ids "* ]]; then
   printf '%s\n' "${AWS_VOLUME_STATE:-available}"
   exit 0
 fi
+if [[ "${AWS_SCAN_MODE:-}" == fail ]]; then
+  echo 'An error occurred (UnauthorizedOperation) when calling the DescribeVolumes operation' >&2
+  exit 255
+fi
 printf '%s' "${AWS_SCAN_OUTPUT:-}"
 EOF
 chmod +x "$TMP/bin/aws"
@@ -41,9 +45,10 @@ prepare() {
   OK_MESSAGES=""
   BAD_MESSAGES=""
   AWS_SCAN_OUTPUT=""
+  AWS_SCAN_MODE=""
   AWS_VOLUME_MODE=""
   AWS_VOLUME_STATE=""
-  export AWS_SCAN_OUTPUT AWS_VOLUME_MODE AWS_VOLUME_STATE
+  export AWS_SCAN_OUTPUT AWS_SCAN_MODE AWS_VOLUME_MODE AWS_VOLUME_STATE
 }
 
 prepare not-expected-empty
@@ -53,6 +58,17 @@ if [[ "$rc" == 0 && "$OK_MESSAGES" == *"no claim was created in serve-a train-a 
   pass "not expected plus an empty record succeeds and calls ok"
 else
   fail_case "not expected plus an empty record returned $rc with ok='$OK_MESSAGES' bad='$BAD_MESSAGES'"
+fi
+
+prepare not-expected-scan-failed
+AWS_SCAN_MODE=fail
+export AWS_SCAN_MODE
+rc=0
+release_claim_volumes boundary "$CASE_DIR" 2026-12-13T00:00:00 not-expected serve-a || rc=$?
+if [[ "$rc" == 1 && "$BAD_MESSAGES" == *"the CSI tag scan for serve-a failed, so no leftover volume can be ruled out"* ]]; then
+  pass "not expected plus a failed CSI tag scan fails and calls bad"
+else
+  fail_case "not expected plus a failed CSI tag scan returned $rc with ok='$OK_MESSAGES' bad='$BAD_MESSAGES'"
 fi
 
 prepare expected-empty

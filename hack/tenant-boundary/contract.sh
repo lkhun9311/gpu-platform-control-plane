@@ -386,14 +386,7 @@ spec = importlib.util.spec_from_file_location("contract_check_for_observation", 
 scorer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scorer)
 records = {record["id"]: record for record in map(json.loads, open(results_path))}
-checks = {
-    "cni-standin-to-b-pod-additive": ("reached", '"model":"model-b"'),
-    "cni-standin-imds-additive": ("egress-reached", "imds"),
-}
-observations = []
-for id_, (kind, argument) in checks.items():
-    conforms, observed = scorer.judge(kind, argument, records[id_])
-    observations.append({"id": id_, "expected_by_kubernetes": "reached", "observed": observed, "conforms": conforms})
+observations = scorer.cni_conformance_observations(records)
 run = json.load(open(run_path))
 run["cni_conformance"] = observations
 tmp = run_path + ".tmp"
@@ -436,7 +429,6 @@ ablate_phase() {
   sleep "$C_SETTLE"
   rec "cni-standin-to-b-pod-additive" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
   rec "cni-standin-imds-additive" ctcp train-a standin "$IMDS" 80
-  record_cni_conformance || die "record the additive CNI observations"
   save_engine_egress || die "save train-a/allow-engine-egress"
   ENGINE_EGRESS_REMOVED=1
   k -n train-a delete networkpolicy allow-engine-egress >>"$LOG" 2>&1 || {
@@ -446,6 +438,7 @@ ablate_phase() {
   reach_within "x-net-standin-to-b-pod@ablated" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
   reach_by "x-net-standin-imds@ablated" ctcp_reached ctcp train-a standin "$IMDS" 80
   reach_within "x-net-attacker-to-b-pod@ablated" cpost train-a attacker "http://$eb:8090/v1/chat/completions" model-b
+  record_cni_conformance || die "record the additive CNI observations"
   reach_within "x-net-attacker-to-b-svc@ablated" cpost train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
   reach_within "x-net-attacker-to-a-engine@ablated" cpost train-a attacker "http://$ea:8090/v1/chat/completions" shared
   [ -z "${REAL_IP:-}" ] ||
