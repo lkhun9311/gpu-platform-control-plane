@@ -3,6 +3,7 @@
     python3 hack/eks-serve/holdcap-study/test_reliability.py
 """
 
+import json
 import os
 import shutil
 import sys
@@ -124,9 +125,26 @@ class SessionFiguresTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             reliability.resolve_runs([self.r.run, os.path.dirname(self.r.run) + "/run/"])
 
+    def test_a_session_directory_keeps_its_name_in_the_report(self):
+        session_dir = os.path.join(self.tmp, "session-17")
+        os.mkdir(session_dir)
+        shutil.move(self.r.run, os.path.join(session_dir, "holdcap-study"))
+        self.r.run = os.path.join(session_dir, "holdcap-study")
+        figures = [reliability.session_figures(path, os.path.join(self.tmp, "traces"))
+                   for path in reliability.resolve_runs([session_dir])]
+        _, lines = reliability.judge(figures)
+        self.assertTrue(any(line.startswith("session session-17:") for line in lines), lines)
+
     def test_the_instance_is_read_from_the_starting_identity(self):
         f = reliability.session_figures(self.r.run, os.path.join(self.tmp, "traces"))
         self.assertEqual(f["instance"], "aws:///ap-northeast-2c/i-1")
+
+    def test_a_non_object_starting_identity_is_incomplete(self):
+        with open(os.path.join(self.r.run, "identity-start.json"), "w") as f:
+            json.dump([], f)
+        figure = reliability.session_figures(self.r.run, os.path.join(self.tmp, "traces"))
+        self.assertIsNone(figure["instance"])
+        self.assertIsNone(figure["p99"])
 
     def test_a_session_with_a_missing_cell_is_not_complete(self):
         shutil.rmtree(self.r.dir("853-Off"))
