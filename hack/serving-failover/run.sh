@@ -95,6 +95,16 @@ stop() {
   echo "$*" >"$OUT/STOPPED"
   exit 1
 }
+# provenance_revision records the supplied archive commit as clean because the archive cannot contain working-tree changes.
+provenance_revision() {
+  if [[ -n "${PINNED_COMMIT:-}" ]]; then
+    echo "commit=$PINNED_COMMIT"
+    echo "dirty=0"
+  else
+    echo "commit=$(git rev-parse HEAD)"
+    echo "dirty=$(git status --porcelain -- cmd internal api hack/serving-failover | wc -l)"
+  fi
+}
 # wait_until LIMIT CMD...: CMD until it succeeds, for at most LIMIT seconds and never past the cleanup's reserve.
 wait_until() {
   local limit=$1 end cap
@@ -366,6 +376,7 @@ PY
   else
     ! grep -q -- '--gpu-fault-evict-serving' <<<"$running" || { echo "the control's operator still evicts serving"; return 1; }
   fi
+  printf '%s\n' "$evict" >"$SAVED/operator-evict"
 }
 
 set_rollout() {
@@ -389,6 +400,7 @@ set_rollout() {
     Surge) [[ "$got" == RollingUpdate ]] ;;
     *) [[ "$got" == Recreate ]] ;;
   esac || { echo "the Deployment's strategy is $got, not the $want the arm needs"; return 1; }
+  printf '%s\n' "$want" >"$SAVED/rollout"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -461,8 +473,7 @@ EOF
     wait_until 60 readback_is "$n" "$FIELD_SBE" 0 || stop "offset $(fault_offset) preflight on $n did not read back 0 within 60 s"
   done
   {
-    echo "commit=$(git rev-parse HEAD)"
-    echo "dirty=$(git status --porcelain -- cmd internal api hack/serving-failover | wc -l)"
+    provenance_revision
     echo "target=$TARGET mode=$MODE"
     echo "operator_image=$(k -n "$SYS" get "$(operator_dep)" -o jsonpath='{.spec.template.spec.containers[0].image}')"
     echo "engine_image=$(k -n "$NS" get deploy "$ENGINE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
@@ -646,16 +657,17 @@ rep_budget() {
 
 run_rep() {
   local tag=$1 arm=${1:0:1} rep=${1:1} dir eng old_name old_uid faulted other t_inj0 t_inj1 seen field value window_end
+  local want_operator=yes want_rollout=Recreate
   dir=$OUT/reps/$tag
   mkdir -p "$dir"
-  case "$arm" in
-    C) set_operator no ;;
-    *) set_operator yes ;;
-  esac || { echo "operator for $arm"; return 1; }
-  case "$arm" in
-    S) set_rollout Surge ;;
-    *) set_rollout Recreate ;;
-  esac || { echo "rollout for $arm"; return 1; }
+  [[ "$arm" != C ]] || want_operator=no
+  [[ "$arm" != S ]] || want_rollout=Surge
+  if [[ "$(cat "$SAVED/operator-evict" 2>/dev/null)" != "$want_operator" ]]; then
+    set_operator "$want_operator" || { echo "operator for $arm"; return 1; }
+  fi
+  if [[ "$(cat "$SAVED/rollout" 2>/dev/null)" != "$want_rollout" ]]; then
+    set_rollout "$want_rollout" || { echo "rollout for $arm"; return 1; }
+  fi
   # The arm's setup can take a cold start, so the measurement's own budget is checked again once it is done.
   if (($(date +%s) + $(rep_budget "$arm") + TEARDOWN_RESERVE > DEADLINE)); then
     echo "NOT RUN: after its setup, its measurement would pass the deadline"

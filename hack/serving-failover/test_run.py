@@ -92,6 +92,18 @@ class Runner(unittest.TestCase):
         self.assertNotIn("kubectl kustomize config/dcgm-exporter |", src)
         self.assertIn('k create -f "$SAVED/exporter-before.json"', src)
 
+    def test_a_pinned_archive_records_its_supplied_commit_as_clean(self):
+        with open(os.path.join(HERE, "run.sh")) as f:
+            src = f.read()
+        start = src.index("provenance_revision() {")
+        fn = src[start:src.index("\n}\n", start) + 3]
+        script = fn + '\ngit() { echo "git was called" >&2; return 1; }\nprovenance_revision\n'
+        commit = "1" * 40
+        r = subprocess.run(["bash", "-c", script], env={**os.environ, "PINNED_COMMIT": commit},
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout.splitlines(), r.stderr),
+                         (0, [f"commit={commit}", "dirty=0"], ""))
+
     def test_a_missing_counter_is_not_zero(self):
         for out, rc in (("other 9\n", 0), ("", 1)):
             r = self.counter(out, rc)
