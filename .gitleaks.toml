@@ -114,3 +114,15 @@ paths = [
   '''^hack/distributed-restart-eks/2026-11-06-corelimit/launch-1-stopped-at-r2/runbook-seed-key/seeded-key\.txt$''',
   '''^hack/distributed-restart-eks/2026-11-06-corelimit/session/runbook-seed-key/seeded-key\.txt$''',
 ]
+
+[[allowlists]]
+# Reported on 2026-12-12 when dev was merged into a branch: the gpu-hours-saved archive records the public tokenizer revision in vLLM's non-default args, the cell manifests and the engine Pod's --tokenizer-revision flag (21 matches, no secret).
+# The first allowance matches by line, which did not hold on these long single-line JSON values, so this one matches the finding itself.
+# It allows only a 40-hex value directly after a tokenizer revision key; any other value, or a key on another field, is still reported.
+# It names no target rule, because gitleaks v8.28 did not apply a targetRules allowance to these extended default-rule findings (checked on a seeded file).
+description = "the public tokenizer revision inside long JSON lines"
+regexTarget = "match"
+regexes = [
+  '''(?i)tokenizer_?rev(ision)?["']?\s*[:=]\s*["']?[0-9a-f]{40}["']?''',
+  '''--tokenizer-revision=[0-9a-f]{40}\b''',
+]
