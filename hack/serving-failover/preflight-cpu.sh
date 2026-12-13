@@ -34,6 +34,10 @@ case "${TARGET:-}" in
   *) refuse "TARGET must be eks or kind" ;;
 esac
 [[ "${DEADLINE:-}" =~ ^[0-9]{1,12}$ ]] || refuse "DEADLINE must be epoch seconds"
+# A registry or proxy error the kubelet or API server would clear on its own retry must not refuse a whole session,
+# so a pull error must persist, and the Pod proxy keep failing, for PREFLIGHT_GRACE_S before a check fails on it.
+PREFLIGHT_GRACE_S=${PREFLIGHT_GRACE_S:-120}
+[[ "$PREFLIGHT_GRACE_S" =~ ^[1-9][0-9]{0,2}$ ]] || refuse "PREFLIGHT_GRACE_S must be 1 to 999 seconds"
 [[ ! -e "$OUT" || ( -d "$OUT" && -z "$(ls -A -- "$OUT")" ) ]] || refuse "$OUT is not empty; use a fresh output directory"
 mkdir -p -- "$OUT" || exit 2
 
@@ -131,9 +135,12 @@ check_exec_proxy() {
     { echo "probe exec failed"; return 1; }
   [[ "$output" == exec-ok ]] || { echo "probe exec did not print exec-ok"; return 1; }
   step "read probe Pod proxy"
-  output=$(k get --raw "/api/v1/namespaces/$NS/pods/probe:$PROBE_PORT/proxy/") ||
-    { echo "probe Pod proxy request failed"; return 1; }
-  [[ -n "$output" ]] || { echo "probe Pod proxy returned an empty response"; return 1; }
+  # Ready means the container started, not that http.server has bound its port, so the first refusals are retried.
+  local until=$((SECONDS + PREFLIGHT_GRACE_S))
+  until output=$(k get --raw "/api/v1/namespaces/$NS/pods/probe:$PROBE_PORT/proxy/") && [[ -n "$output" ]]; do
+    ((SECONDS < until)) || { echo "probe Pod proxy gave no response for ${PREFLIGHT_GRACE_S} s"; return 1; }
+    sleep 2
+  done
   echo "exec and Pod proxy responded"
 }
 
@@ -159,6 +166,7 @@ EOF
 
 wait_for_pods() {
   local snapshot states pod phase waiting complete
+  local -A pull_error_since=()
   while true; do
     snapshot=$(k -n "$NS" get pods "$@" -o json) || { echo "read Pod status for $*"; return 1; }
     states=$(jq -r '(.items // [.])[] |
@@ -167,10 +175,19 @@ wait_for_pods() {
     complete=0
     while IFS=$'\t' read -r pod phase waiting; do
       case "$waiting" in
-        ErrImagePull|ImagePullBackOff|InvalidImageName|CreateContainerConfigError)
+        InvalidImageName|CreateContainerConfigError)
           echo "$pod: $waiting"
           return 1
           ;;
+        ErrImagePull|ImagePullBackOff)
+          # The kubelet retries a failed pull, so only an error that outlasts the grace is a registry that refuses.
+          : "${pull_error_since[$pod]:=$SECONDS}"
+          if ((SECONDS - pull_error_since[$pod] >= PREFLIGHT_GRACE_S)); then
+            echo "$pod: $waiting for ${PREFLIGHT_GRACE_S} s"
+            return 1
+          fi
+          ;;
+        *) unset "pull_error_since[$pod]" ;;
       esac
       case "$phase" in
         Failed)
@@ -287,7 +304,7 @@ cleanup() {
 }
 
 # Exporting the check functions lets timeout supervise each worker and its kubectl children.
-export CONTEXT TARGET OUT STEP NS PROBE_PORT SYS REPO ENGINE_NS CLIENT_IMAGE EKS_PROBE_IMAGE OPERATOR_IMAGE
+export CONTEXT TARGET OUT STEP NS PROBE_PORT PREFLIGHT_GRACE_S SYS REPO ENGINE_NS CLIENT_IMAGE EKS_PROBE_IMAGE OPERATOR_IMAGE
 export -f k step pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
 export -f check_namespace check_argo check_rbac check_exec_proxy check_dry_run check_controller check_prepull
 

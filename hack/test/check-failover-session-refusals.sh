@@ -102,7 +102,7 @@ prebuild_case() {
   calls="$work/$name.calls"
   dir="$work/$name"
   mkdir -p "$dir"
-  [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/run"
+  [[ -z "$occupied" ]] || mkdir -p "$dir/serving-failover/$occupied"
   : >"$calls"
   out="$(env -i HOME="$work/blank" PATH="$work/bin:/usr/bin:/bin" STUB_CALLS="$calls" STUB_DOCKER_FAIL=1 \
     SESSION_CONFIRM=yes AWS_PROFILE=stub EGRESS_CIDR=stub STUDY=failover TTL_MINUTES=638 EXDIR="$dir" \
@@ -124,7 +124,8 @@ prebuild_case() {
   fi
 }
 
-prebuild_case "occupied failover output" "failover: output path already exists" occupied
+prebuild_case "occupied failover output" "failover: output path already exists at $work/occupied failover output/serving-failover/run" run
+prebuild_case "occupied preflight output" "failover: output path already exists at $work/occupied preflight output/serving-failover/preflight" preflight
 prebuild_case "docker build failure" "failover: controller image build failed"
 
 # Preparation can consume the pin's remaining margin, so the lease must stay absent when the second lifetime check refuses.
@@ -292,6 +293,7 @@ failover_flow=$(awk '/^if \[\[ "\$STUDY" == failover \]\]; then$/ { copying=1 } 
 preflight_body=$(awk '/^failover_preflight\(\) \{$/{ copying=1 } copying { print } copying && /^}$/ { exit }' hack/eks-gitops-session.sh)
 if [[ "$preflight_body" == *'failover_preflight() {'* &&
   "$preflight_body" == *'runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"'* &&
+  "$preflight_body" == *'PREFLIGHT_GRACE_S=120 ENGINE_NS=serve-a CLIENT_IMAGE=""'* &&
   "$preflight_body" == *'timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out"'* ]]; then
   ok "failover_preflight runs the pinned CPU preflight under a timeout"
 else
@@ -306,10 +308,10 @@ if [[ -n "$script_bounds" && -n "$cleanup_bound" && -n "$outer_bound" ]] && ((ou
 else
   bad "the session's preflight bound '${outer_bound}' must cover the script's '${script_bounds}' s of checks and '${cleanup_bound}' s of cleanup"
 fi
-if grep -q 'for t in jq timeout python3; do' hack/eks-gitops-session.sh && grep -q 'die "STUDY=failover needs \$t"' hack/eks-gitops-session.sh; then
-  ok "STUDY=failover refuses a missing jq, timeout or python3 before anything is created"
+if grep -q 'for t in jq timeout; do' hack/eks-gitops-session.sh && grep -q 'die "STUDY=failover needs \$t"' hack/eks-gitops-session.sh; then
+  ok "STUDY=failover refuses a missing jq or timeout before anything is created"
 else
-  bad "STUDY=failover must refuse a missing jq, timeout or python3 before anything is created"
+  bad "STUDY=failover must refuse a missing jq or timeout before anything is created"
 fi
 if [[ "$failover_flow" == *'serve_step serve-rehearse; then'*'elif ! failover_preflight; then'*'>>"$GPU_INSTANCES_FILE"; then'*'elif gpu_up; then'* ]]; then
   ok "the failover CPU preflight gates the instance record and GPU scale-up after serve-rehearse"

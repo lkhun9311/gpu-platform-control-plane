@@ -214,7 +214,7 @@ done
 # The failover CPU preflight reads the cluster with jq and bounds each check with timeout, so a missing tool refuses here
 # and not after the cluster is billing.
 if [[ "${STUDY:-}" == failover ]]; then
-  for t in jq timeout python3; do
+  for t in jq timeout; do
     command -v "$t" >/dev/null 2>&1 || die "STUDY=failover needs $t"
   done
 fi
@@ -1134,6 +1134,8 @@ failover_prepare() {
   local root="$EXDIR/serving-failover" source="$EXDIR/serving-failover/source"
   local head launched_at registry repository tag digest image
   [[ ! -e "$root/run" ]] || { bad "failover: output path already exists at $root/run"; return 1; }
+  # The CPU preflight refuses a used output directory only after the cluster exists, so a reused one is refused here.
+  [[ ! -e "$root/preflight" ]] || { bad "failover: output path already exists at $root/preflight"; return 1; }
   head="$(git rev-parse HEAD 2>&1)" || { bad "failover: could not read HEAD: $head"; return 1; }
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { bad "failover: HEAD is not a commit hash: $head"; return 1; }
   launched_at=$(date +%s)
@@ -1479,17 +1481,22 @@ failover_step() {
 FAILOVER_PREFLIGHT_BOUND=$((30 + 30 + 60 + 300 + 60 + 300 + 600 + 120 + 60))
 failover_preflight() {
   local runner="$EXDIR/serving-failover/source/hack/serving-failover/preflight-cpu.sh"
-  local out="$EXDIR/serving-failover/preflight" reason=""
+  local out="$EXDIR/serving-failover/preflight" reason="" rc=0
   [[ -f "$runner" ]] || { bad "failover CPU preflight: no pinned runner at $runner; no card is bought"; return 1; }
-  if TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" DEADLINE="$KILL_AT" \
-    timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out" >>"$EXDIR/session.log" 2>&1; then
+  # Every input is passed explicitly, and an empty CLIENT_IMAGE selects the pinned default, so nothing in the launching
+  # shell's environment can change what is checked.
+  TARGET=eks CONTEXT="$CLUSTER" CONFIRM_CONTEXT="$CLUSTER" OPERATOR_IMAGE="$FAILOVER_OPERATOR_IMAGE" DEADLINE="$KILL_AT" \
+    PREFLIGHT_GRACE_S=120 ENGINE_NS=serve-a CLIENT_IMAGE="" \
+    timeout --kill-after=30 "$FAILOVER_PREFLIGHT_BOUND" bash "$runner" "$out" >>"$EXDIR/session.log" 2>&1 || rc=$?
+  if ((rc == 0)); then
     ok "failover CPU preflight"
     return 0
   fi
   if [[ -f "$out/FAILED" ]]; then
     IFS= read -r reason <"$out/FAILED" || true
   fi
-  bad "failover CPU preflight: ${reason:-no reason recorded}; no card is bought"
+  # A refusal (exit 2) or a timeout writes no FAILED, so the exit status is what names it.
+  bad "failover CPU preflight: ${reason:-exit $rc with no recorded check, see session.log}; no card is bought"
   return 1
 }
 

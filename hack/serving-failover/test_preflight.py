@@ -22,6 +22,17 @@ with open(os.environ["FAKE_LOG"], "a") as log:
     if args[-2:] == ["-f", "-"]:
         print(sys.stdin.read(), file=log)
 bad = os.environ["FAKE_BAD"]
+
+
+def attempt(name):
+    # Counts this fake's answers per name, so a case can fail the first answers and succeed later.
+    path = os.environ["FAKE_LOG"] + "." + name
+    n = int(open(path).read()) + 1 if os.path.exists(path) else 1
+    with open(path, "w") as f:
+        f.write(str(n))
+    return n
+
+
 if args[:1] == ["kustomize"]:
     assert args[1:] == ["config/dcgm-exporter-fault"]
     print("  image: exporter-one:tag\n  image: 'exporter-two:tag'\n  image: exporter-one:tag")
@@ -72,6 +83,8 @@ elif args[:2] == ["exec", "probe"] and namespace == "failover-preflight":
     assert args[2:] == ["--", "python3", "-c", 'print("exec-ok")']
     print("exec-ok")
 elif args == ["get", "--raw", "/api/v1/namespaces/failover-preflight/pods/probe:9400/proxy/"]:
+    if bad == "proxy-transient" and attempt("proxy") <= 2:
+        sys.exit("Error from server: dial tcp 10.0.0.1:9400: connect: connection refused")
     if bad != "exec-proxy":
         print("directory listing")
 elif args[:2] == ["get", "nodes"]:
@@ -95,6 +108,8 @@ elif args[:2] == ["get", "pods"] and namespace == "failover-preflight":
                 phase, waiting = "Pending", "ErrImagePull"
         elif bad == "prepull":
             phase, waiting = "Pending", "ImagePullBackOff"
+        elif bad == "pull-transient" and attempt(name) <= 2:
+            phase, waiting = "Pending", "ErrImagePull"
         pods.append({"metadata": {"name": name}, "spec": {"containers": [{"image": images[name]}]}, "status": {
             "phase": phase, "containerStatuses": [{"imageID": "sha256:" + name,
                                                    "state": {"waiting": {"reason": waiting}}}]}})
@@ -135,6 +150,7 @@ class Preflight(unittest.TestCase):
                "TARGET": "eks", "CONTEXT": "cpu-eks", "CONFIRM_CONTEXT": "cpu-eks",
                "OPERATOR_IMAGE": "registry/controller@sha256:abc", "ENGINE_NS": "",
                "DEADLINE": str(int(time.time()) + 60), "FAKE_LOG": str(self.log), "FAKE_BAD": bad,
+               "PREFLIGHT_GRACE_S": "3",
                **overrides}
         return subprocess.run(["bash", HERE / "preflight-cpu.sh", self.out], env=env,
                               capture_output=True, text=True, timeout=15)
@@ -223,6 +239,18 @@ class Preflight(unittest.TestCase):
         self.assert_failed(self.run_preflight("controller-pull"), "controller", "ErrImagePull")
         self.assertLess(time.monotonic() - start, 10)
 
+    def test_a_pull_error_the_kubelet_retries_away_does_not_fail(self):
+        self.assert_passed(self.run_preflight("pull-transient"))
+
+    def test_a_proxy_refused_before_the_server_binds_is_retried(self):
+        self.assert_passed(self.run_preflight("proxy-transient"))
+        self.assertEqual(self.calls().count("pods/probe:9400/proxy/"), 3)
+
+    def test_a_pull_error_must_outlast_the_grace(self):
+        start = time.monotonic()
+        self.assert_failed(self.run_preflight("prepull"), "prepull", "ImagePullBackOff for 3 s")
+        self.assertGreaterEqual(time.monotonic() - start, 3)
+
     def test_deadline_stops_a_blocked_request(self):
         start = time.monotonic()
         self.assert_failed(self.run_preflight("deadline", DEADLINE=str(int(time.time()) + 3)),
@@ -258,7 +286,8 @@ class Preflight(unittest.TestCase):
         for out, reason, env in (("used", "not empty", {}), ("tag", "digest", {"OPERATOR_IMAGE": "manager:tag"}),
                                  ("unconfirmed", "CONFIRM_CONTEXT", {"CONFIRM_CONTEXT": ""}),
                                  ("wrong-eks", "kind context", {"CONTEXT": "kind-cpu", "CONFIRM_CONTEXT": "kind-cpu"}),
-                                 ("wrong-kind", "kind context", {"TARGET": "kind"})):
+                                 ("wrong-kind", "kind context", {"TARGET": "kind"}),
+                                 ("no-grace", "PREFLIGHT_GRACE_S", {"PREFLIGHT_GRACE_S": "0"})):
             with self.subTest(out=out):
                 result = self.run_preflight(out=out, **env)
                 self.assertEqual(result.returncode, 2, result.stderr)
