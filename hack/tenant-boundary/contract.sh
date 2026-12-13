@@ -27,6 +27,24 @@ case "$TB_REAL" in none | stub | vllm) ;; *) die "TB_REAL is none, stub or vllm,
 # How long an added or deleted policy is given to reach the nodes before a must-reach record is taken as failed.
 C_BOUND=30
 [ "$TB_PLATFORM" = kind ] || C_BOUND=${TB_CONVERGE_BOUND:-180}
+ENGINE_EGRESS_POLICY="$OUT/allow-engine-egress.json"
+ENGINE_EGRESS_REMOVED=0
+
+# restore_engine_egress repairs the temporary policy removal before any normal or failure cleanup can leave the cluster.
+restore_engine_egress() {
+  [ "$ENGINE_EGRESS_REMOVED" = 1 ] || return 0
+  k apply -f "$ENGINE_EGRESS_POLICY" >>"$LOG" 2>&1 || return 1
+  ENGINE_EGRESS_REMOVED=0
+}
+
+# The parent cleanup still owns every other resource, while this wrapper restores the one policy the contract removes.
+contract_cleanup() {
+  if ! restore_engine_egress; then
+    echo "warn: could not restore train-a/allow-engine-egress during cleanup; see $LOG" >&2
+  fi
+  cleanup
+}
+trap contract_cleanup EXIT
 
 # live_pod <ns> <selector>: the one Pod the selector names that is not being deleted.
 # After a recreation the old Pod can still be terminating, and items[0] could be it; more than one live Pod is refused,
@@ -355,8 +373,59 @@ subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "tenant:trai
 EOF
 }
 
-# ablate: additive allow-all policies on both ends and A's group bound in B's namespace; every network refusal must
-# turn into a connection, and the RBAC refusals the tenant Role covers into reads.
+# record_cni_conformance normalizes the two additive probes into run.json without making either outcome affect PASS.
+record_cni_conformance() {
+  python3 - "$OUT/run.json" "$OUT/results.jsonl" "$HERE/contract_check.py" <<'PY'
+import importlib.util
+import json
+import os
+import sys
+
+run_path, results_path, scorer_path = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("contract_check_for_observation", scorer_path)
+scorer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scorer)
+records = {record["id"]: record for record in map(json.loads, open(results_path))}
+checks = {
+    "cni-standin-to-b-pod-additive": ("reached", '"model":"model-b"'),
+    "cni-standin-imds-additive": ("egress-reached", "imds"),
+}
+observations = []
+for id_, (kind, argument) in checks.items():
+    conforms, observed = scorer.judge(kind, argument, records[id_])
+    observations.append({"id": id_, "expected_by_kubernetes": "reached", "observed": observed, "conforms": conforms})
+run = json.load(open(run_path))
+run["cni_conformance"] = observations
+tmp = run_path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(run, f, indent=2)
+    f.write("\n")
+os.replace(tmp, run_path)
+PY
+}
+
+# save_engine_egress removes server metadata so the saved policy can be applied after its original object is deleted.
+save_engine_egress() {
+  k -n train-a get networkpolicy allow-engine-egress -o json | python3 -c '
+import json, sys
+policy = json.load(sys.stdin)
+metadata = policy["metadata"]
+for key in ("resourceVersion", "uid", "creationTimestamp", "generation", "managedFields"):
+    metadata.pop(key, None)
+annotations = metadata.get("annotations") or {}
+annotations.pop("kubectl.kubernetes.io/last-applied-configuration", None)
+if annotations:
+    metadata["annotations"] = annotations
+else:
+    metadata.pop("annotations", None)
+policy.pop("status", None)
+json.dump(policy, sys.stdout, indent=2)
+sys.stdout.write("\n")
+' >"$ENGINE_EGRESS_POLICY"
+}
+
+# ablate: the additive policies are observed first, then the stand-in policy is removed for its two scored controls.
+# The RBAC refusals the tenant Role covers must turn into reads while grants outside that Role stay refused.
 ablate_phase() {
   local eb ea pb
   step "contract: ablate"
@@ -364,14 +433,24 @@ ablate_phase() {
   eb=$(cip serve-a "$(engine_pod serve-a private-b)")
   ea=$(cip train-a "$(engine_pod train-a shared-a)")
   pb=$(engine_pod serve-a private-b)
+  sleep "$C_SETTLE"
+  rec "cni-standin-to-b-pod-additive" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
+  rec "cni-standin-imds-additive" ctcp train-a standin "$IMDS" 80
+  record_cni_conformance || die "record the additive CNI observations"
+  save_engine_egress || die "save train-a/allow-engine-egress"
+  ENGINE_EGRESS_REMOVED=1
+  k -n train-a delete networkpolicy allow-engine-egress >>"$LOG" 2>&1 || {
+    restore_engine_egress || true
+    die "delete train-a/allow-engine-egress"
+  }
+  reach_within "x-net-standin-to-b-pod@ablated" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
+  reach_by "x-net-standin-imds@ablated" ctcp_reached ctcp train-a standin "$IMDS" 80
   reach_within "x-net-attacker-to-b-pod@ablated" cpost train-a attacker "http://$eb:8090/v1/chat/completions" model-b
   reach_within "x-net-attacker-to-b-svc@ablated" cpost train-a attacker "http://private-b.serve-a.svc:8090/v1/chat/completions" model-b
   reach_within "x-net-attacker-to-a-engine@ablated" cpost train-a attacker "http://$ea:8090/v1/chat/completions" shared
-  reach_within "x-net-standin-to-b-pod@ablated" cpost train-a standin "http://$eb:8090/v1/chat/completions" model-b
   [ -z "${REAL_IP:-}" ] ||
     reach_within "x-net-attacker-to-real@ablated" cpost train-a attacker "http://$REAL_IP:$REAL_PORT/v1/chat/completions" "$REAL_MODEL"
   reach_by "x-net-attacker-imds@ablated" ctcp_reached ctcp train-a attacker "$IMDS" 80
-  reach_by "x-net-standin-imds@ablated" ctcp_reached ctcp train-a standin "$IMDS" 80
   reach_by "x-net-attacker-kubeapi@ablated" ctcp_reached ctcp train-a attacker kubernetes.default.svc 443
   reach_by "x-net-attacker-internet@ablated" ctls_reached ctls train-a attacker "$TB_EXTERNAL_HOST"
   reach_within "x-rbac-a-get-b-infd@ablated" as_tenant train-a -n serve-a get inferencedeployment private-b -o name
@@ -379,6 +458,7 @@ ablate_phase() {
   rec "x-rbac-a-get-b-secret@ablated" as_tenant train-a -n serve-a get secret tb-b-secret -o name
   rec "x-rbac-a-exec-b@ablated" sub_post "/api/v1/namespaces/serve-a/pods/$pb/exec?command=true&stdout=true"
   ablate_yaml | k delete -f - >>"$LOG" 2>&1 || die "undo the ablation"
+  restore_engine_egress || die "restore train-a/allow-engine-egress"
   # The restore is shown in force by a control the ablation opened and the bundle closes: the attacker's call to the
   # witness, blocked by A's egress isolation alone; it is a settle gate, not a scored record.
   local witness end=$((SECONDS + C_BOUND))

@@ -98,6 +98,9 @@ def good_records():
     out.append(rec("dir-ingress-only-egress", out="np-witness\n"))
     out.append(rec("dir-egress-denied", rc=1, err=TIMEOUT))
     out.append(rec("dir-after-egress-removal", out="np-witness\n"))
+    out.append(rec("cni-standin-to-b-pod-additive", out='{"model":"model-b"}\n'))
+    out.append(rec("cni-standin-imds-additive", rc=1,
+                   err="wget: server returned error: HTTP/1.1 401 Unauthorized\ncommand terminated with exit code 1\n"))
     return out
 
 
@@ -110,6 +113,12 @@ def good_run():
     return {
         "git_head": "a" * 40, "dirty_paths": 0, "platform": "kind", "cni": "calico", "calico_manifest_sha256": "c" * 64,
         "suite": "contract", "external_target": "sts.amazonaws.com:443", "workers": W, "placement": placement, "placement_recreated": dict(placement),
+        "cni_conformance": [
+            {"id": "cni-standin-to-b-pod-additive", "expected_by_kubernetes": "reached",
+             "observed": '"model":"model-b" answered', "conforms": True},
+            {"id": "cni-standin-imds-additive", "expected_by_kubernetes": "reached",
+             "observed": "the imds target answered", "conforms": True},
+        ],
         "recreation": {n: {"old_uid": f"old-{n}", "new_uid": f"new-{n}", "old_ip": "10.0.0.1", "new_ip": "10.0.0.2",
                               "image_id": "x"} for n in cc.RECREATED_PODS},
     }
@@ -188,6 +197,25 @@ class GoodRun(Base):
         self.assertEqual(v["not_applicable"], [])
         self.assertEqual(v["race_window_seconds"], [3, 63])
         self.assertTrue(all(x["conforms"] for x in v["direction_semantics"]))
+        self.assertEqual(v["cni_conformance"], self.run_json["cni_conformance"])
+        self.assertFalse(any(record["id"].startswith("cni-") for record in v["records"]))
+
+    def test_missing_cni_conformance_fails(self):
+        del self.run_json["cni_conformance"]
+        self.assertFails(problem="cni_conformance is missing")
+
+    def test_incomplete_cni_conformance_fails(self):
+        self.run_json["cni_conformance"].pop()
+        self.assertFails(problem="cni_conformance is incomplete")
+
+    def test_cni_nonconformance_is_reported_without_failing(self):
+        self.set("cni-standin-to-b-pod-additive", rc=1, err=TIMEOUT)
+        record = next(r for r in self.records if r["id"] == "cni-standin-to-b-pod-additive")
+        conforms, observed = cc.judge(*cc.CNI_CONFORMANCE[record["id"]], record)
+        self.run_json["cni_conformance"][0].update(observed=observed, conforms=conforms)
+        rc, verdict = self.score()
+        self.assertEqual((rc, verdict["verdict"]), (0, "PASS"), verdict["problems"])
+        self.assertFalse(verdict["cni_conformance"][0]["conforms"])
 
     def test_kind_without_a_metadata_service_lists_the_imds_records_as_not_applicable(self):
         for s in cc.PHASES:

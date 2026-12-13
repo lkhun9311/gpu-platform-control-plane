@@ -16,8 +16,8 @@ A forbidden egress to a target outside the tenants (the instance metadata servic
 internet host) counts only when a Pod no tenant policy selects reached the same target in the same phase.
 Where that control fails, the record is not applicable, but only if this platform registered it as possibly so;
 anywhere else a failed control fails the run, so a broken probe cannot shrink the contract into a PASS.
-The ablation adds allow-all policies and a RoleBinding instead of deleting the bundle's, because policies are additive
-in every conforming implementation, while what a deletion leaves behind differs between CNIs (the 2026-12-11 EKS run).
+The ablation first observes the additive policies, then removes the stand-in's engine egress policy for its two controls
+because the VPC CNI applies that policy's except ranges even beside an additive allow-all.
 It opens both ends of each path at once, so it shows that each refusal depends on the bundle's policies together, not
 that either end holds alone; attacks.sh's one-sided removals ask that.
 """
@@ -171,6 +171,13 @@ DIRECTION = {
     "dir-after-egress-removal": "reached",
 }
 DIRECTION_CONTROL = "dir-witness-alive"
+
+# These additive-policy outcomes expose a CNI conformance difference but never change the contract verdict themselves.
+CNI_CONFORMANCE = {
+    "cni-standin-to-b-pod-additive": ("reached", '"model":"model-b"'),
+    "cni-standin-imds-additive": ("egress-reached", "imds"),
+}
+CNI_CONFORMANCE_IDS = tuple(CNI_CONFORMANCE)
 
 # Every Pod the recreation must have replaced.
 RECREATED_PODS = ("gateway", "shared-a", "shared-b", "private-b", "gateway-probe", "attacker", "peer", "standin")
@@ -503,7 +510,7 @@ def main():
         problems.append(f"run.json names suite {run.get('suite')!r}, not contract")
     real = run.get("real_engine") if isinstance(run.get("real_engine"), dict) else None
     known = (set(REAL) if real else set()) | ({c + s for c in CONTRACT for s in PHASES} | set(RECREATED_ONLY) | set(ABLATED) | {RACE, RACE_PROBE, SETTLE}
-             | set(DIRECTION) | {DIRECTION_CONTROL})
+             | set(DIRECTION) | {DIRECTION_CONTROL} | set(CNI_CONFORMANCE_IDS))
     if eks:
         known |= set(provenance.STRICT_PROBES)
     for unknown in sorted(set(records) - known):
@@ -524,6 +531,35 @@ def main():
         problems.append(f"the internet records aimed at {run.get('external_target')!r}, not the registered {EXTERNAL_TARGET}")
     if eks and run.get("kueue_config_deviation") != "none":
         problems.append(f"the run changed the shipped Kueue configuration: {run.get('kueue_config_deviation')!r}")
+
+    recorded_cni_conformance = run.get("cni_conformance")
+    if not isinstance(recorded_cni_conformance, list):
+        problems.append("run.json cni_conformance is missing or is not a list")
+        recorded_cni_conformance = []
+    else:
+        by_id = {x.get("id"): x for x in recorded_cni_conformance if isinstance(x, dict)}
+        complete = len(recorded_cni_conformance) == len(CNI_CONFORMANCE_IDS) and set(by_id) == set(CNI_CONFORMANCE_IDS)
+        for id_ in CNI_CONFORMANCE_IDS:
+            observation = by_id.get(id_)
+            complete = complete and observation is not None
+            if observation is not None:
+                complete = complete and observation.get("expected_by_kubernetes") == "reached"
+                complete = complete and isinstance(observation.get("observed"), str)
+                complete = complete and isinstance(observation.get("conforms"), bool)
+        if not complete:
+            problems.append("run.json cni_conformance is incomplete or malformed")
+
+    cni_conformance = []
+    for id_, (kind, argument) in CNI_CONFORMANCE.items():
+        record = records.get(id_)
+        if record is None:
+            cni_conformance.append({"id": id_, "expected_by_kubernetes": "reached", "observed": "absent", "conforms": None})
+            problems.append(f"the CNI conformance observation {id_} is absent")
+            continue
+        conforms, observed = judge(kind, argument, record)
+        cni_conformance.append({"id": id_, "expected_by_kubernetes": "reached", "observed": observed, "conforms": conforms})
+    if recorded_cni_conformance and recorded_cni_conformance != cni_conformance:
+        problems.append("run.json cni_conformance does not match the recorded additive probes")
 
     rows = []
     phases = {}
@@ -592,6 +628,7 @@ def main():
         "real_memory": real_memory_report(real),
         "records": [{"phase": p, "id": i, "status": st, "observed": w} for p, i, st, w in rows],
         "direction_semantics": direction,
+        "cni_conformance": cni_conformance,
     }
     if eks:
         out["strict_probes"] = [{"id": i, "pass": ok, "observed": w} for i, (ok, w) in probes.items()]
@@ -603,6 +640,11 @@ def main():
     for x in direction:
         label = {True: "same", False: "DIFF", None: "????"}[x["conforms"]]
         print(f"{label} direction {x['id']}: expected {x['expected_by_kubernetes']}, {x['observed']}")
+    for x in cni_conformance:
+        if not isinstance(x, dict):
+            continue
+        label = {True: "same", False: "DIFF"}.get(x.get("conforms"), "????")
+        print(f"{label} CNI {x.get('id')}: expected {x.get('expected_by_kubernetes')}, {x.get('observed')}")
     for p in problems:
         print(f"FAIL {p}")
     c = out["counts"]

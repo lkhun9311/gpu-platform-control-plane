@@ -51,7 +51,8 @@ The verdict names the span of counted attempts in seconds after the new Pod's cr
 
 Ablation: `tb-ablate-ingress` (allow-all Ingress on the engines of both tenants), `tb-ablate-egress` (allow-all Egress on every Pod of A), and a RoleBinding giving A's group the tenant Role in B's namespace.
 Each forbidden network record must then connect, `x-rbac-a-get-b-infd` and `x-rbac-a-b-logs` must succeed, and `x-rbac-a-get-b-secret` and `x-rbac-a-exec-b` must still be refused because the tenant Role grants neither.
-Policies are additive, so this does not depend on what a CNI does after a deletion.
+The ablation is additive except that the stand-in's own `allow-engine-egress` policy is removed for its two ablated controls, because on the VPC CNI an `except` in that policy denies what an additive allow-all permits.
+The result with only additive policies is recorded separately as a CNI conformance observation.
 It opens both ends of a path together, so it shows each refusal depends on the bundle's policies together, not that either end holds alone; the attacks' one-sided removals ask that.
 `settle-restored` must time out before the restored phase starts, showing the undo is in force.
 
