@@ -467,6 +467,8 @@ else
 step "1-7. attach to the integration run $EKSINT_RUN on $KCTX"
 # The stack must be the named run's, and its binaries must carry what the cells score: the gateway's loss rows and
 # creation time, and the control API's gaps; an older stack would score the old behaviour as the new.
+# Only the control API's gaps migration is read; it stands for the gateway too, because the integration run builds every
+# image from one commit, and the two changes landed together.
 for ns in "$NS" "$ENGINE_NS" "$CNS" "$BNS"; do
   got=$(k get namespace "$ns" -o jsonpath='{.metadata.labels.eksint\.lkhun9311\.github\.io/run}' 2>>"$LOG") ||
     die "namespace $ns is not on $KCTX"
@@ -483,9 +485,12 @@ ADMIN=$(cut -f1 <<<"$acct")
 ADMIN_PW=$(cut -f2 <<<"$acct")
 USAGE_TOKEN=$(k -n "$NS" get secret usage-token -o jsonpath='{.data.token}' | base64 -d) || die "read the usage token"
 [ -n "$ADMIN_PW" ] && [ -n "$USAGE_TOKEN" ] || die "the stack's Secrets gave an empty password or token"
-v3=$(k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -tAc \
-  "SELECT count(*) FROM flyway_schema_history WHERE success AND version = '3'" 2>>"$LOG") || v3=""
-[ "$v3" = 1 ] || die "the control API's database lacks migration V3 (ingest gaps), so its image predates the fix"
+# The migration is found by its description, not its version: another branch's control API has its own version 3
+# (usage trace id), which a check by number would accept as this one, and a merge may renumber either of them.
+gaps=$(k -n "$CNS" exec deploy/postgres -- psql -U control_api -d control_api -tAc \
+  "SELECT count(*) FROM flyway_schema_history WHERE success AND description = 'ingest gaps'" 2>>"$LOG") || gaps=""
+[ "$gaps" = 1 ] ||
+  die "the control API's database has no successful ingest gaps migration, so its image predates the fix and its gaps cannot be scored"
 CLIENT_NS=billing-faults-$RUN_ID
 k create namespace "$CLIENT_NS" >>"$LOG" 2>&1 || die "namespace $CLIENT_NS"
 OWN_NS=$CLIENT_NS

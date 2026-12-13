@@ -140,6 +140,67 @@ else
 fi
 rm -rf "$R/results"
 
+# --- TARGET=eks: the stack must carry the control API's ingest gaps migration, whatever version number it has.
+# Another branch's control API also has a version 3 (usage trace id), so a check by number alone admits a stack whose
+# binaries lack the gaps the cells score, and the run would then record old behaviour under this commit.
+# kubectl answers as the integration stack would, and runs each psql query against a Flyway history in SQLite.
+mkdir -p "$TMP/eksbin"
+cat >"$TMP/eksbin/kubectl" <<'PY'
+#!/usr/bin/env python3
+import base64, os, sqlite3, sys
+args = sys.argv[1:]
+with open(os.environ["CALLS"], "a") as f:
+    f.write("kubectl " + " ".join(args) + "\n")
+s = " ".join(args)
+if "get namespace" in s:
+    print(os.environ["EKSINT_RUN"], end="")
+elif "get service gateway-usage -o json" in s:
+    print('{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "gateway-usage", "namespace": "eksint-gateway"}, "spec": {}}')
+elif "get service gateway-usage" in s:
+    pass
+elif "secret control-api-config" in s:
+    print(base64.b64encode(b'control-api:\n  users:\n    - {name: root, password: "{noop}pw", role: ADMIN}\n').decode(), end="")
+elif "secret usage-token" in s:
+    print(base64.b64encode(b"tok").decode(), end="")
+elif "psql" in s and "flyway_schema_history" in args[-1]:
+    base = [("1", "control api", 1), ("2", "ingest caught up", 1)]
+    history = {
+        "trace": base + [("3", "usage trace id", 1)],
+        "gaps": base + [("3", "ingest gaps", 1)],
+        "both": base + [("3", "usage trace id", 1), ("4", "ingest gaps", 1)],
+        "gaps-failed": base + [("3", "ingest gaps", 0)],
+    }[os.environ["HISTORY"]]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE flyway_schema_history (version TEXT, description TEXT, success BOOLEAN)")
+    db.executemany("INSERT INTO flyway_schema_history VALUES (?, ?, ?)", history)
+    print(db.execute(args[-1]).fetchone()[0])
+else:
+    sys.exit(1)
+PY
+chmod +x "$TMP/eksbin/kubectl"
+# attached NAME HISTORY: runs TARGET=eks against that history; it went past the stack checks if it made its namespace.
+attached() {
+  attempt "$1" PATH="$TMP/eksbin:$TMP/bin:$PATH" TARGET=eks KCTX=stack EKSINT_RUN=run-1 HISTORY="$2"
+  rm -rf "$R/results"
+  grep -q '^kubectl --context stack create namespace' "$CALLS"
+}
+for h in trace gaps-failed; do
+  if attached "eks-$h" "$h"; then
+    bad "TARGET=eks with history '$h' went past the stack checks: $(tr '\n' ';' <"$CALLS" | cut -c1-300)"
+  elif [ "$rc" = 1 ] && grep -qF "has no successful ingest gaps migration" <<<"$out"; then
+    ok "TARGET=eks refuses a control API whose history '$h' holds no successful ingest gaps migration"
+  else
+    bad "TARGET=eks with history '$h': exit $rc without the ingest gaps refusal: ${out:0:300}"
+  fi
+done
+for h in gaps both; do
+  if attached "eks-$h" "$h"; then
+    ok "TARGET=eks attaches to a control API whose history '$h' holds the ingest gaps migration"
+  else
+    bad "TARGET=eks with history '$h' did not reach its namespace: exit $rc: ${out:0:300}"
+  fi
+done
+
 # --- the scorer.
 cat >"$TMP/mk.py" <<'PY'
 """Writes a run directory that scores PASS, then applies the one defect named in argv[2]."""
