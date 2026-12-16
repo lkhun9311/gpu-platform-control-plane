@@ -53,7 +53,7 @@ chmod +x "$work/bin/stub"
 for tool in aws terraform kubectl helm gh docker; do ln -s stub "$work/bin/$tool"; done
 
 cp hack/eks-gitops-session.sh "$work/repo/hack/"
-cp hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh \
+cp hack/lib/phase-supervisor.sh hack/lib/session-teardown.sh hack/lib/session-lease.sh hack/lib/claim-volumes.sh \
   hack/lib/restart-session.sh hack/lib/train-session.sh hack/lib/gpu-ttl.sh \
   "$work/repo/hack/lib/"
 cp hack/eks-serve/release-study/lib.sh "$work/repo/hack/eks-serve/release-study/"
