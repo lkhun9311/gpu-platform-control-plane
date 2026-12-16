@@ -70,6 +70,19 @@ func measuredA10GArgs(cachingArg, batchedArg string) []string {
 // measuredBatchedArg is 512, not the base manifest's 2048: the pilot replaced it (PP_BUDGET), and the measurement is the pilot's.
 const measuredBatchedArg = "--max-num-batched-tokens=512"
 
+// The engine's host memory, set on the container so a namespace LimitRange never fills it in.
+// Left unset, the tenant bundle's default of 4 GiB (config/tenants) became vLLM's whole host memory, /dev/shm included.
+// These are g5.xlarge-sized defaults for the smallest one-A10G g5 node.
+// The request stays below the limit so the node's own daemons still schedule beside it.
+// The InferenceDeployment API has no resources field, so a user cannot override them yet.
+// A node other than g5.xlarge needs these values changed.
+// Neither figure is a measured vLLM footprint.
+// The EKS contract run records the engine's peak memory and node allocatable memory to measure the headroom.
+var (
+	engineMemoryRequest = resource.MustParse("8Gi")
+	engineMemoryLimit   = resource.MustParse("14Gi")
+)
+
 // a10gInstanceTypes are the g5 sizes that carry exactly one A10G; the measured sessions ran on g5.xlarge.
 var a10gInstanceTypes = []string{"g5.xlarge", "g5.2xlarge", "g5.4xlarge", "g5.8xlarge", "g5.16xlarge"}
 
@@ -205,8 +218,8 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 		Args:  args,
 		Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: servingPort(infd)}},
 		Resources: corev1.ResourceRequirements{
-			Requests: corev1.ResourceList{nvidiaGPUResource: gpu},
-			Limits:   corev1.ResourceList{nvidiaGPUResource: gpu},
+			Requests: corev1.ResourceList{nvidiaGPUResource: gpu, corev1.ResourceMemory: engineMemoryRequest},
+			Limits:   corev1.ResourceList{nvidiaGPUResource: gpu, corev1.ResourceMemory: engineMemoryLimit},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "dshm", MountPath: "/dev/shm"},
@@ -219,6 +232,7 @@ func mutateEngineDeployment(infd *platformv1.InferenceDeployment, dep *appsv1.De
 	shm := resource.MustParse("1Gi")
 	dep.Spec.Template.Spec.Volumes = []corev1.Volume{
 		// The engine's ring buffer needs more than a container's default 64 MiB /dev/shm.
+		// It is memory-backed, so it is charged to the container's memory limit above.
 		{Name: "dshm", EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &shm}},
 		cache.volume(),
 	}

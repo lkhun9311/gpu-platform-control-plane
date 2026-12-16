@@ -403,9 +403,10 @@ python3 -I hack/e2e-kind/client.py accept --gateway "$GW" --key-file "$WORK/key2
   --prefix "e2e-$TS-accept-kill" --out "$REC/accept-kill.json" 2>>"$LOG" | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" = 0 ] || die "the gateway never accepted the second key"
 k -n "$TENANT_NS" get pods -l app.kubernetes.io/instance=e2e-slow -o json | jq '[.items[].metadata.name]' > "$WORK/pods-before.json" || die "pods before"
+# The stub drain and engine-less preStop would let this stream finish, but this scenario needs an engine to die mid-stream.
 python3 -I hack/e2e-kind/client.py kill --gateway "$GW" --key-file "$WORK/key2" --model "$SLOW_MODEL" \
   --request-id "e2e-$TS-kill" --after-events "$KILL_AFTER_EVENTS" \
-  --kill-cmd "kubectl --context $KCTX -n $TENANT_NS delete pod -l app.kubernetes.io/instance=e2e-slow --wait=false" \
+  --kill-cmd "kubectl --context $KCTX -n $TENANT_NS delete pod -l app.kubernetes.io/instance=e2e-slow --wait=false --grace-period=0 --force" \
   --out "$REC/kill.json" 2>>"$LOG" | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" = 0 ] || die "kill"
 done_step

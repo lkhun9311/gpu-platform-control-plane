@@ -75,6 +75,13 @@
 #   GATEWAY_HA_BUDGET with GATEWAY_HA, the seconds the study may take, its image builds and pushes included (default 9000)
 #   BOUNDARY_LAB_BUDGET    with TENANT_BOUNDARY, the seconds run.sh may take (default 1200)
 #   BOUNDARY_ATTACK_BUDGET with TENANT_BOUNDARY, the seconds attacks.sh may take, its image builds included (default 4200)
+#   BOUNDARY_SUITES        with TENANT_BOUNDARY, lab and then attacks or contract (default "lab attacks");
+#                          contract is attacks.sh with TB_SUITE=contract (hack/tenant-boundary/2026-12-12-contract/README.md)
+#   BOUNDARY_CONTRACT_BUDGET with contract among them, the seconds it may take, its image builds and the real engine's load included (default 5400)
+#   BOUNDARY_GPU      with contract among them, set to `yes` to buy one g5.xlarge in gpu_single on Spot, through the same
+#                     price gate and GPU deadline SERVE uses, for the contract's real vLLM engine (TB_REAL=vllm), which
+#                     the EKS contract scorer requires; the card is bought when the contract starts and scaled to zero
+#                     when it ends
 #   OTEL_LOAD         with STUDY=e2e, set to `yes` to run the OTel export check under load (hack/otel-load-kind.sh,
 #                     TARGET=existing) on this cluster's CPU nodes after the harness, and after the tenant boundary suite
 #                     when both are set, with the images the harness pushed, buying nothing; it records into $EXDIR/otel
@@ -173,6 +180,9 @@ bad() {
   printf '   FAIL %s\n' "$*" | tee -a "$EXDIR/session.log" >&2
   failures=$((failures + 1))
 }
+# Claim tracking is shared so contract-only boundary sessions can declare that no claim is expected.
+# shellcheck source=hack/lib/claim-volumes.sh
+. hack/lib/claim-volumes.sh || die "could not source hack/lib/claim-volumes.sh"
 
 [[ "${SESSION_CONFIRM:-}" == "yes" ]] || die "SESSION_CONFIRM=yes is required; this spends money"
 [[ -n "${AWS_PROFILE:-}" ]] || die "AWS_PROFILE is required (gpu-lab; gpu-lab-ro cannot decrypt the state)"
@@ -684,6 +694,9 @@ GPUCASE_MAX_SPOT="${GPUCASE_MAX_SPOT:-0.80}"
 TENANT_BOUNDARY="${TENANT_BOUNDARY:-}"
 BOUNDARY_LAB_BUDGET="${BOUNDARY_LAB_BUDGET:-1200}"
 BOUNDARY_ATTACK_BUDGET="${BOUNDARY_ATTACK_BUDGET:-4200}"
+BOUNDARY_CONTRACT_BUDGET="${BOUNDARY_CONTRACT_BUDGET:-5400}"
+BOUNDARY_SUITES="${BOUNDARY_SUITES:-lab attacks}"
+BOUNDARY_GPU="${BOUNDARY_GPU:-}"
 # Every bounded phase the suite adds besides the two scripts, each the limit the code applies to it, so the TTL below is
 # derived from the same numbers that bound the run.
 # Clearing: the policies' delete (120 s), the ClusterQueues' and the flavor's (120 s each), the namespaces' wait (300 s),
@@ -702,9 +715,31 @@ case "$TENANT_BOUNDARY" in
   "") ;;
   yes)
     [[ "$STUDY" == e2e ]] || die "TENANT_BOUNDARY=yes runs after the end-to-end harness, so it needs STUDY=e2e"
-    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET; do
+    for b in BOUNDARY_LAB_BUDGET BOUNDARY_ATTACK_BUDGET BOUNDARY_CONTRACT_BUDGET; do
       [[ "${!b}" =~ ^[1-9][0-9]*$ ]] || die "$b must be a whole number of seconds; it is '${!b}'"
     done
+    # The attacks and the contract both install Kueue, the operator and the gateway and leave them for the cluster's
+    # destroy, and each refuses a cluster that already holds them, so one session runs one of the two.
+    case " $BOUNDARY_SUITES " in
+      " lab " | " attacks " | " contract " | " lab attacks " | " lab contract ") ;;
+      *) die "BOUNDARY_SUITES must be lab, then attacks or contract, each at most once; it is '$BOUNDARY_SUITES'" ;;
+    esac
+    case "$BOUNDARY_GPU" in
+      "") ;;
+      yes)
+        [[ " $BOUNDARY_SUITES " == *" contract "* ]] || die "BOUNDARY_GPU=yes is for the contract's real engine, and BOUNDARY_SUITES is '$BOUNDARY_SUITES'"
+        # The strict-mode apply may change only the vpc-cni add-on, so the card's type must be the root's default,
+        # which needs no variable that would also change gpu_single.
+        # gpu_up scales $NODEGROUP, and only gpu_single is the group the price gate's type describes.
+        [[ "$NODEGROUP" == gpu_single ]] || die "BOUNDARY_GPU=yes buys in gpu_single only; NODEGROUP is $NODEGROUP"
+        [[ "$SERVE_INSTANCE_TYPE" == g5.xlarge ]] ||
+          die "BOUNDARY_GPU=yes buys gpu_single's default g5.xlarge only, so the strict-mode apply changes nothing else; SERVE_INSTANCE_TYPE is $SERVE_INSTANCE_TYPE"
+        ;;
+      *) die "BOUNDARY_GPU must be yes or unset; it is '$BOUNDARY_GPU'" ;;
+    esac
+    # The EKS contract scorer requires the real engine, so a contract without its card could only fail.
+    [[ " $BOUNDARY_SUITES " != *" contract "* || "$BOUNDARY_GPU" == yes ]] ||
+      die "BOUNDARY_SUITES=$BOUNDARY_SUITES needs BOUNDARY_GPU=yes, because the EKS contract requires its real vLLM engine"
     for t in jq make docker kustomize; do
       command -v "$t" >/dev/null 2>&1 || die "TENANT_BOUNDARY=yes needs $t"
     done
@@ -742,7 +777,19 @@ case "$TENANT_BOUNDARY" in
   *) die "TENANT_BOUNDARY must be yes or unset; it is '$TENANT_BOUNDARY'" ;;
 esac
 BOUNDARY_TOTAL=0
-[[ "$TENANT_BOUNDARY" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_WAITS))
+# BOUNDARY_WAITS already holds the namespace waits and kill graces of two scripts, so a suite left out keeps its share of
+# them, which only lengthens the TTL, and the contract adds its own.
+if [[ "$TENANT_BOUNDARY" == yes ]]; then
+  BOUNDARY_TOTAL=$BOUNDARY_WAITS
+  [[ " $BOUNDARY_SUITES " != *" lab "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_LAB_BUDGET))
+  [[ " $BOUNDARY_SUITES " != *" attacks "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_ATTACK_BUDGET))
+  [[ " $BOUNDARY_SUITES " != *" contract "* ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + BOUNDARY_CONTRACT_BUDGET + BW_NS + BW_KILL))
+  # The card's own waits: its node, its plugin, its scale-down, and five minutes of calls around them.
+  [[ "$BOUNDARY_GPU" != yes ]] || BOUNDARY_TOTAL=$((BOUNDARY_TOTAL + WAIT_GPU_NODE + WAIT_GPU_PLUGIN + WAIT_GPU_GONE + 300))
+fi
+# What gpu_up checks the card's deadline against: everything from its purchase to its verified scale-down, the wait
+# for the contract's namespaces included.
+BOUNDARY_GPU_BUDGET=$((WAIT_GPU_NODE + WAIT_GPU_PLUGIN + BOUNDARY_CONTRACT_BUDGET + BW_KILL + BW_NS + WAIT_GPU_GONE + 300))
 
 # --- OTEL_LOAD=yes: what must hold before anything is built --------------------------------------------------
 #
@@ -2181,75 +2228,12 @@ parameters: {type: gp3, encrypted: "true"}
 EOF
 }
 
-# record_claim_volumes RAW SECONDS NS...: every EBS volume a claim in the namespaces has been bound to, appended to RAW
-# every 10 s, because a harness deletes its namespaces on exit and the volume ID would go with the PersistentVolume.
-# It stops by itself after SECONDS, so a session that dies meanwhile does not leave it polling.
-record_claim_volumes() {
-  local raw="$1" end=$(($(date +%s) + $2)) ns
-  shift 2
-  while (($(date +%s) < end)); do
-    for ns in "$@"; do
-      kc get pv -o jsonpath="{range .items[?(@.spec.claimRef.namespace==\"$ns\")]}{.spec.csi.volumeHandle}{\"\\n\"}{end}" \
-        >>"$raw" 2>/dev/null || true
-    done
-    sleep 10
-  done
-}
-
 e2e_record_volumes() { record_claim_volumes "$E2E_VOLUMES.raw" $((E2E_BUDGET + 300)) control-api; }
-
-# e2e_volume_state ID: the volume's state, or `deleted` once EC2 no longer knows it, or nothing if EC2 could not answer.
-e2e_volume_state() {
-  local out
-  if out="$(aws ec2 describe-volumes --region "$REGION" --volume-ids "$1" --query 'Volumes[0].State' --output text 2>&1)"; then
-    echo "$out"
-  elif [[ "$out" == *InvalidVolume.NotFound* ]]; then
-    echo deleted
-  fi
-}
-
-# release_claim_volumes LABEL DIR SINCE NS...: waits until every volume recorded in DIR/volumes.txt.raw, or tagged
-# by the CSI driver for a claim in NS and created since SINCE, is deleted, and returns non-zero with a FAIL otherwise.
-# The volumes go before the cluster does, because one the CSI driver has not yet deleted when its node goes is left
-# detached, untagged by Terraform, and billing.
-# Every namespace NS must already be deleting; the caller deletes them, because only it knows which it created.
-release_claim_volumes() {
-  local label="$1" dir="$2" since="$3" v state end ns
-  shift 3
-  # The CSI driver tags each volume with its claim's namespace, which finds one the watcher's 10s polls missed.
-  # Only volumes created since the harness started count: the session refuses to start beside any other cluster, so
-  # those are this run's, and an older one left by another cluster is not waited on here.
-  for ns in "$@"; do
-    aws ec2 describe-volumes --region "$REGION" \
-      --filters "Name=tag:kubernetes.io/created-for/pvc/namespace,Values=$ns" \
-      --query 'Volumes[].[VolumeId,CreateTime]' --output text 2>>"$dir/clear.log" |
-      awk -v since="$since" '($2 "") >= (since "") {print $1}' >>"$dir/volumes.txt.raw" || true
-  done
-  sort -u "$dir/volumes.txt.raw" 2>/dev/null | grep -E '^vol-[0-9a-f]+$' >"$dir/volumes.txt" || true
-  if [[ ! -s "$dir/volumes.txt" ]]; then
-    bad "$label: no volume of the claim in $* was recorded, so none can be shown deleted"
-    return 1
-  fi
-  end=$(($(date +%s) + 300))
-  while read -r v; do
-    while :; do
-      state="$(e2e_volume_state "$v")"
-      [[ "$state" == deleted ]] && break
-      if (($(date +%s) >= end)); then
-        bad "$label: volume $v is still '${state:-unreadable}' after 300s; the destroy goes ahead, so delete it by hand"
-        return 1
-      fi
-      sleep 10
-    done
-    printf '%s\tdeleted\t%s\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$dir/volumes-deleted.tsv"
-    ok "$label: volume $v of the claim in $* deleted"
-  done <"$dir/volumes.txt"
-}
 
 e2e_release_volumes() {
   kc delete namespace control-api e2e-ns probe-ns --ignore-not-found --wait=false >>"$E2E_DIR/clear.log" 2>&1 || true
   e2e_wait 300 kc get namespace control-api e2e-ns probe-ns --ignore-not-found -o name || log "e2e: the harness's namespaces are still deleting"
-  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" control-api || return 1
+  release_claim_volumes e2e "$E2E_DIR" "$E2E_STARTED" expected control-api || return 1
   kc delete storageclass "$E2E_SC" --ignore-not-found >>"$E2E_DIR/clear.log" 2>&1 || true
 }
 
@@ -2477,8 +2461,41 @@ boundary_suite() {
   return "$rc"
 }
 
+# boundary_gpu_contract REGISTRY: the contract with B's real vLLM engine on one card bought for it.
+# The device plugin goes to kube-system, because the contract refuses a cluster that already holds its platform
+# namespace; the end-to-end handoff deleted the GitOps copy with the rest of Argo CD's applications.
+# The card is scaled down whatever the contract scored, and the EXIT trap covers a signal in between.
+boundary_gpu_contract() {
+  local registry=$1 rc=0
+  "$(command -v kustomize)" build config/nvidia-device-plugin 2>>"$BOUNDARY_DIR/clear.log" |
+    python3 -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d:
+        d["metadata"]["namespace"] = "kube-system"
+        print("---\n" + yaml.safe_dump(d))' >"$BOUNDARY_DIR/device-plugin.yaml" ||
+    { bad "boundary: could not render the device plugin for kube-system; no card is bought"; return 1; }
+  kc apply -f "$BOUNDARY_DIR/device-plugin.yaml" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
+    { bad "boundary: the device plugin was not applied; no card is bought"; return 1; }
+  trap 'gpu_down' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  if SERVE_BUDGET=$BOUNDARY_GPU_BUDGET gpu_up; then
+    boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=contract TB_REAL=vllm TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || rc=1
+  else
+    bad "boundary: no card, so the contract, which needs the real engine on EKS, is not run"
+    rc=1
+  fi
+  gpu_down
+  trap - EXIT INT TERM HUP
+  kc delete -f "$BOUNDARY_DIR/device-plugin.yaml" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
+  return "$rc"
+}
+
 boundary_run() {
-  local registry watcher started
+  local registry watcher started claim_expectation=not-expected
   mkdir -p "$BOUNDARY_DIR"
   if ! { : >"$BOUNDARY_DIR/volumes.txt.raw" && : >"$BOUNDARY_DIR/volumes.txt" && : >"$BOUNDARY_DIR/volumes-deleted.tsv"; }; then
     bad "boundary: could not empty the volume records in $BOUNDARY_DIR"
@@ -2495,18 +2512,27 @@ boundary_run() {
   aws ecr get-login-password --region "$REGION" 2>>"$BOUNDARY_DIR/clear.log" |
     docker login --username AWS --password-stdin "$registry" >>"$BOUNDARY_DIR/clear.log" 2>&1 ||
     { bad "boundary: docker could not log in to $registry"; return 1; }
-  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + 900)) serve-a train-a &
+  record_claim_volumes "$BOUNDARY_DIR/volumes.txt.raw" $((BOUNDARY_LAB_BUDGET + BOUNDARY_ATTACK_BUDGET + BOUNDARY_CONTRACT_BUDGET + 900)) serve-a train-a &
   watcher=$!
   started="$(date -u +%Y-%m-%dT%H:%M:%S)"
   # The lab first: it needs no image, and a strict mode that cuts off DNS shows there in minutes, not after the builds.
-  boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
-  boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
-    TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  [[ " $BOUNDARY_SUITES " != *" lab "* ]] || boundary_suite lab "$BOUNDARY_LAB_BUDGET" hack/tenant-boundary/run.sh || true
+  [[ " $BOUNDARY_SUITES " != *" attacks "* ]] ||
+    boundary_suite attacks "$BOUNDARY_ATTACK_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=attacks TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  # The contract is the attacks' setup followed by its own records, so it builds and pushes its own images too.
+  if [[ " $BOUNDARY_SUITES " == *" contract "* && "$BOUNDARY_GPU" == yes ]]; then
+    boundary_gpu_contract "$registry" || true
+  elif [[ " $BOUNDARY_SUITES " == *" contract "* ]]; then
+    boundary_suite contract "$BOUNDARY_CONTRACT_BUDGET" hack/tenant-boundary/attacks.sh \
+      TB_SUITE=contract TB_IMAGE_PREFIX="$registry/gpu-platform-e2e" TB_STORAGE_CLASS="$BOUNDARY_SC" || true
+  fi
   local sel
   for sel in $(boundary_selectors "$BOUNDARY_DIR"/*/created-namespaces.txt); do
     e2e_wait "$BW_NS" kc get namespace -l "$sel" -o name || log "boundary: the namespaces of $sel are still deleting"
   done
-  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" serve-a train-a || true
+  [[ " $BOUNDARY_SUITES " != *" lab "* && " $BOUNDARY_SUITES " != *" attacks "* ]] || claim_expectation=expected
+  release_claim_volumes boundary "$BOUNDARY_DIR" "$started" "$claim_expectation" serve-a train-a || true
   kc delete storageclass "$BOUNDARY_SC" --ignore-not-found >>"$BOUNDARY_DIR/clear.log" 2>&1 || true
   kill "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
