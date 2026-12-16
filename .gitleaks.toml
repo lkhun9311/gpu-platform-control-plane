@@ -126,3 +126,15 @@ regexes = [
   '''(?i)tokenizer_?rev(ision)?["']?\s*[:=]\s*["']?[0-9a-f]{40}["']?''',
   '''--tokenizer-revision=[0-9a-f]{40}\b''',
 ]
+
+[[allowlists]]
+# Reported on 2026-12-16 for the billing fault archives under hack/billing-e2e-kind/runs/ (174 matches, no secret).
+# Each images.tsv lists the control API image by its tag, an eksint build name (billing-eksint in most runs) plus a commit prefix and usually a build time, which the rule reads as a key after "api:".
+# It allows only that tag shape directly after "control-api:", so any other value there, or a key on another field, is still reported.
+# It applies to the generic-api-key rule alone, the only rule that reported these rows.
+description = "the control API image tag in the billing fault archives' images.tsv"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  '''control-api:(billing-)?eksint-[0-9a-f]{12}(-[0-9]{8}T[0-9]{6}Z)?\s''',
+]
