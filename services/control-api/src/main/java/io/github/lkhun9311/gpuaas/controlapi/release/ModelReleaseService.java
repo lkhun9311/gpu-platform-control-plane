@@ -45,6 +45,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             throw new InvalidRequestException("release.storage_uri is required");
         }
         DeploymentState state = find(namespace, name);
+        requireWritable(state);
         if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
         }
@@ -73,9 +74,16 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         requireRef(namespace, name);
         authorize(caller, namespace, true);
         DeploymentState state = find(namespace, name);
+        requireWritable(state);
         ModelRelease previous = state.previous();
         if (previous == null) {
             throw new ReleaseStateException("no release is kept to roll back to");
+        }
+        // The kept release preceded the recorded one; once the spec was changed outside this API, it is no longer
+        // what preceded the release that runs, and restoring it would overwrite that change with unrelated history.
+        if (state.recorded() == null || !state.recorded().servesSameAs(state.spec())) {
+            throw new ReleaseStateException(
+                    "the spec was changed outside this API since the last release, so the kept release did not precede it");
         }
         if (!previous.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new ReleaseStateException("the kept release names a model revision, and spec.engine has since been removed");
@@ -118,18 +126,38 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (tenant == null) {
             throw new ReleaseDeniedException();
         }
-        if (!namespaces.namespaceOf(tenant).map(namespace::equals).orElse(false)) {
+        // Both rules below read one list, so they cannot disagree about a cluster whose policies change between reads.
+        TenantNamespaces.Policies policies = namespaces.read();
+        if (!policies.namespaceOf(tenant).map(namespace::equals).orElse(false)) {
             throw new ReleaseDeniedException();
         }
         // Routing to a namespace is not owning it: two tenants' policies may target one namespace, and a release there
         // replaces what the other tenant is served.
         // So a write needs every policy targeting the namespace to be this tenant's, and a shared one is left to admins.
-        if (write && !namespaces.tenantsTargeting(namespace).equals(Set.of(tenant))) {
+        if (write && !policies.tenantsTargeting(namespace).equals(Set.of(tenant))) {
             throw new ReleaseDeniedException();
         }
         boolean allowed = write ? Access.mayManageReleases(caller, tenant) : Access.mayRead(caller, tenant);
         if (!allowed) {
             throw new ReleaseDeniedException();
+        }
+    }
+
+    /**
+     * Refuses a write this API cannot stand behind.
+     * Argo CD puts a tracked object back to Git on its next sync, so a release there would be undone.
+     * A deployment the controller calls Ready with no ready replica is scaled to zero: a release there has no rollout
+     * to follow, and its stream would report READY while nothing serves the new revision.
+     */
+    private static void requireWritable(DeploymentState state) {
+        if (state.trackedBy() != null) {
+            throw new ReleaseStateException("Argo CD tracks this InferenceDeployment (" + state.trackedBy()
+                    + "); release it through its Git source, or take it out of the Application first");
+        }
+        RolloutStatus s = state.status();
+        if (s.stateFor(s.generation()) == RolloutState.READY && s.readyReplicas() == 0) {
+            throw new ReleaseStateException(
+                    "the deployment is scaled to zero, so no replica would serve the release; scale it up first");
         }
     }
 

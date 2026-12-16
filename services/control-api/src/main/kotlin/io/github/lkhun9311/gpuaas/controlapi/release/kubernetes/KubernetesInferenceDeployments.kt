@@ -27,6 +27,12 @@ const val RELEASE_ANNOTATION = "$PLATFORM_GROUP/release"
 /** The rollback target this API keeps, as JSON; absent when there is none. */
 const val PREVIOUS_RELEASE_ANNOTATION = "$PLATFORM_GROUP/previous-release"
 
+/** The annotation Argo CD 3.x writes on every object it tracks. */
+const val ARGO_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
+
+/** The label Argo CD 2.x writes on every object it tracks, its default tracking method. */
+const val ARGO_INSTANCE_LABEL = "app.kubernetes.io/instance"
+
 val INFERENCE_DEPLOYMENTS: ResourceDefinitionContext = ResourceDefinitionContext.Builder()
     .withGroup(PLATFORM_GROUP).withVersion("v1").withKind("InferenceDeployment").withPlural("inferencedeployments")
     .withNamespaced(true).build()
@@ -120,6 +126,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             decode(annotations[RELEASE_ANNOTATION]),
             decode(annotations[PREVIOUS_RELEASE_ANNOTATION]),
             engine != null,
+            argoMarker(o),
             RolloutStatus(
                 o.metadata.generation ?: 0,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,
@@ -131,13 +138,26 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         )
     }
 
+    /**
+     * Argo CD 2.x, which the bootstrap installs (chart 7.7.0), tracks by the app.kubernetes.io/instance label, and 3.x
+     * by the tracking-id annotation.
+     * The label is also written by other tools that sync from a source, and they revert an edit too, so it refuses as
+     * well.
+     */
+    private fun argoMarker(o: GenericKubernetesResource): String? {
+        o.metadata.annotations?.get(ARGO_TRACKING_ANNOTATION)?.let { return "annotation $ARGO_TRACKING_ANNOTATION" }
+        o.metadata.labels?.get(ARGO_INSTANCE_LABEL)?.let { return "label $ARGO_INSTANCE_LABEL=$it" }
+        return null
+    }
+
     private fun encode(r: ModelRelease): String = json.writeValueAsString(
         mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision),
     )
 
     /**
-     * A record is used only when it is whole: all four fields present as strings, and a storage URI and image that are
-     * not empty, as this API writes them.
+     * A record is used only when it is whole: all four fields present as strings, and an image that is not empty.
+     * The storage URI may be empty, because the CRD lets a deployment without an engine serve none, and a release from
+     * such a deployment keeps that state as its rollback target.
      * Anything else was edited by hand and is treated as absent.
      * Absent costs a name in the answer or refuses a rollback; filling a gap with an empty string would roll back to a
      * spec nobody kept, such as one with no image.
@@ -155,7 +175,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val storageUri = m["storageUri"] as? String
         val image = m["image"] as? String
         val revision = m["modelRevision"] as? String
-        if (id == null || storageUri.isNullOrEmpty() || image.isNullOrEmpty() || revision == null) {
+        if (id == null || storageUri == null || image.isNullOrEmpty() || revision == null) {
             return null
         }
         return ModelRelease(id, storageUri, image, revision)
@@ -170,8 +190,14 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
 @Component
 class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantNamespaces {
 
+    override fun read(): TenantNamespaces.Policies =
+        Policies(kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items })
+}
+
+private class Policies(private val policies: List<GenericKubernetesResource>) : TenantNamespaces.Policies {
+
     override fun namespaceOf(tenant: String): Optional<String> {
-        val oldest = policies()
+        val oldest = policies
             .filter { (it.mapOrNull("spec")?.get("tenant") as? String) == tenant }
             // RFC 3339 times in UTC with a fixed format, as the apiserver writes them, sort as strings.
             .minWithOrNull(compareBy<GenericKubernetesResource>({ it.metadata.creationTimestamp ?: "" }, { it.metadata.name }))
@@ -180,13 +206,10 @@ class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantN
         return Optional.ofNullable(ns?.takeIf { it.isNotEmpty() })
     }
 
-    override fun tenantsTargeting(namespace: String): Set<String> = policies()
+    override fun tenantsTargeting(namespace: String): Set<String> = policies
         .filter { (it.mapOrNull("spec")?.get("targetNamespace") as? String) == namespace }
         .mapNotNull { it.mapOrNull("spec")?.get("tenant") as? String }
         .toSet()
-
-    private fun policies(): List<GenericKubernetesResource> =
-        kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items }
 }
 
 /**

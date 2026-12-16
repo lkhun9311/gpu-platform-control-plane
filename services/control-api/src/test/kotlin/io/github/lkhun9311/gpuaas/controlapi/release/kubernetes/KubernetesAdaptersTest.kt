@@ -32,7 +32,7 @@ class KubernetesAdaptersTest {
         KubernetesClientBuilder().withConfig(config).build().use { dead ->
             assertThatThrownBy { KubernetesInferenceDeployments(dead).find("serving-a", "chat") }
                 .isInstanceOf(ClusterUnavailableException::class.java)
-            assertThatThrownBy { KubernetesTenantNamespaces(dead).namespaceOf("team-a") }
+            assertThatThrownBy { KubernetesTenantNamespaces(dead).read() }
                 .isInstanceOf(ClusterUnavailableException::class.java)
         }
     }

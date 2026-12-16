@@ -76,15 +76,20 @@ case $TARGET in
 esac
 OWN_CLUSTER=0
 OWNED=()
+# Every cleanup step that fails is counted, and a count above zero fails the run even after every check passed,
+# because a role binding left behind on kind-platform outlives the run that granted it.
+CLEANUP_FAILED=0
 PF=""
 mkdir -p "$REC" || exit 1
 LOG=$REC/log.txt
 WORK=$(mktemp -d)
 [ "$TARGET" = throwaway ] && KCFG=$WORK/kubeconfig
 
+# scrub keeps this machine's temporary paths out of the record, which kind and the kubeconfig flag would print.
+scrub() { sed -e "s#$WORK#<work>#g" -e "s#$KO_MARK#<marker>#g"; }
 log()  { echo -e "$*" | tee -a "$LOG"; }
 step() { echo -e "\n===== $* ($(date -u +%H:%M:%S)) =====" | tee -a "$LOG"; }
-run()  { echo "+ $*" | tee -a "$LOG"; "$@" >>"$LOG" 2>&1; }
+run()  { echo "+ $*" | scrub | tee -a "$LOG"; "$@" 2>&1 | scrub >>"$LOG"; return "${PIPESTATUS[0]}"; }
 kc()   { kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" "$@"; }
 k()    { kc "$@"; }
 # own_create FILE: creates the objects in FILE, never updates one, and remembers each one it created.
@@ -104,10 +109,16 @@ teardown() {
   [ -n "$PF" ] && kill "$PF" 2>/dev/null
   local i
   for ((i = ${#OWNED[@]} - 1; i >= 0; i--)); do
-    run kc delete "${OWNED[$i]}" --ignore-not-found --wait=false
+    if ! run kc delete "${OWNED[$i]}" --ignore-not-found --wait=false; then
+      log "teardown: could not delete ${OWNED[$i]}"
+      CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+    fi
   done
   if [ "$OWN_CLUSTER" = 1 ]; then
-    ko_delete "$KIND_CLUSTER" "$KO_MARK" "$KCFG" >>"$LOG" 2>&1 || log "teardown: could not delete cluster $KIND_CLUSTER"
+    if ! ko_delete "$KIND_CLUSTER" "$KO_MARK" "$KCFG" 2>&1 | scrub >>"$LOG"; then
+      log "teardown: could not delete cluster $KIND_CLUSTER"
+      CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+    fi
   fi
   rm -rf "$WORK"
 }
@@ -116,6 +127,7 @@ die() {
   { k -n "$CNS" logs deploy/control-api --tail=300; k -n "$RNS" get inferencedeployment,deploy,rs,pods; \
     k -n "$RNS" get events --sort-by=.lastTimestamp | tail -30; } > "$REC/failure-cluster.txt" 2>&1
   teardown
+  [ "$CLEANUP_FAILED" = 0 ] || log "teardown: $CLEANUP_FAILED cleanup step(s) failed; remove what is left by hand"
   exit 1
 }
 trap 'die "interrupted"' INT TERM
@@ -575,11 +587,15 @@ expect_refused FAILED_PRECONDITION "$REC/second-rollback.json"
 record second_rollback_refused true
 
 step "9. verdict and cleanup"
-{ printf '{\n  "target": "%s",\n  "commit": "%s",\n' "$TARGET" "$(git rev-parse HEAD)"; \
-  (IFS=,; printf '  %s\n' "${RESULTS[*]}" | sed 's/,"/,\n  "/g'); echo '}'; } > "$REC/result.json"
-jq . "$REC/result.json" >/dev/null || die "result.json is not JSON"
+# jq assembles the verdict, so the file is JSON by construction and each value keeps its own type.
+(IFS=,; printf '{"target": "%s", "commit": "%s", %s}' "$TARGET" "$(git rev-parse HEAD)" "${RESULTS[*]}") \
+  | jq . > "$REC/result.json" || die "result.json is not JSON"
 cat "$REC/result.json" | tee -a "$LOG"
 teardown
+if [ "$CLEANUP_FAILED" != 0 ]; then
+  log "FAILED at: cleanup, $CLEANUP_FAILED step(s) failed although every check passed"
+  exit 1
+fi
 if [ "$TARGET" = throwaway ]; then
   if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
     log "FAILED at: cluster $KIND_CLUSTER is still listed after teardown"

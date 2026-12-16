@@ -8,6 +8,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  * @param recorded the release the last release call wrote, or null; stale when the spec was edited since
  * @param previous the rollback target the last release call kept, or null
  * @param hasEngine whether spec.engine is set, which is where spec.engine.vllm.modelRevision lives
+ * @param trackedBy the Argo CD marker found on the object, or null when Argo CD does not track it
  */
 public record DeploymentState(
         String namespace,
@@ -17,6 +18,7 @@ public record DeploymentState(
         ModelRelease recorded,
         ModelRelease previous,
         boolean hasEngine,
+        String trackedBy,
         RolloutStatus status) {
 
     /**

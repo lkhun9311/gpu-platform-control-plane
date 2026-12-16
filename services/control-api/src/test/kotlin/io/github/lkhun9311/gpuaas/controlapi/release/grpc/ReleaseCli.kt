@@ -4,6 +4,7 @@ import com.google.protobuf.MessageOrBuilder
 import com.google.protobuf.util.JsonFormat
 import io.github.lkhun9311.gpuaas.controlapi.grpc.AUTHORIZATION
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.createReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
@@ -60,10 +61,13 @@ fun main(args: Array<String>) {
         println(printer.print(m))
         System.out.flush()
     }
-    suspend fun follow(generation: Long) = stub.streamRollout(
+    // The write's UID goes with its generation, so an object deleted and created again before the first read is not
+    // followed as this release.
+    suspend fun follow(written: Release) = stub.streamRollout(
         streamRolloutRequest {
             deployment = ref
-            this.generation = generation
+            generation = written.generation
+            uid = written.uid
         },
         headers,
     ).collect { print(it) }
@@ -83,14 +87,14 @@ fun main(args: Array<String>) {
                     )
                     print(r)
                     if (verb == "create-follow") {
-                        follow(r.generation)
+                        follow(r)
                     }
                 }
                 "rollback", "rollback-follow" -> {
                     val r = stub.rollbackRelease(rollbackReleaseRequest { deployment = ref }, headers)
                     print(r)
                     if (verb == "rollback-follow") {
-                        follow(r.generation)
+                        follow(r)
                     }
                 }
                 "stream" -> stub.streamRollout(

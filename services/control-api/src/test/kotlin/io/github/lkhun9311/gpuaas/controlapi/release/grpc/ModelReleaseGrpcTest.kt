@@ -4,6 +4,7 @@ import io.fabric8.kubernetes.api.model.GenericKubernetesResource
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
@@ -21,6 +22,8 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.INFERENCE_DEPLOYMENTS
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
@@ -31,6 +34,8 @@ import io.grpc.Metadata
 import io.grpc.Status
 import io.grpc.StatusException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
@@ -59,6 +64,10 @@ class ModelReleaseGrpcTest : PostgresTest() {
 
     lateinit var client: KubernetesClient
 
+    lateinit var mockServer: KubernetesMockServer
+
+    private lateinit var gate: StatusGate
+
     private lateinit var server: InProcessGrpc
     private lateinit var stub: ModelReleaseServiceCoroutineStub
 
@@ -69,7 +78,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         deployment("serving-a", "chat")
         deployment("serving-b", "chat")
         val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
-        val service = ModelReleaseGrpcService(releases, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20))
+        gate = StatusGate(releases)
+        val service = ModelReleaseGrpcService(gate, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20))
         // The interceptor is production's own bean, so authentication is exactly what the real port runs.
         server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
         stub = ModelReleaseServiceCoroutineStub(server.channel)
@@ -77,6 +87,22 @@ class ModelReleaseGrpcTest : PostgresTest() {
 
     @AfterEach
     fun stop() = server.close()
+
+    /**
+     * Passes every call through, and can hold the stream's next status read until the test has finished a change that
+     * takes several apiserver requests, so the stream never reads the object half way through it.
+     */
+    private class StatusGate(private val delegate: ModelReleaseUseCase) : ModelReleaseUseCase by delegate {
+        @Volatile var arrived: CountDownLatch? = null
+
+        @Volatile var hold: CountDownLatch? = null
+
+        override fun status(caller: Caller?, namespace: String?, name: String?) = run {
+            arrived?.countDown()
+            hold?.await(10, TimeUnit.SECONDS)
+            delegate.status(caller, namespace, name)
+        }
+    }
 
     // --- fixtures -----------------------------------------------------------------------------------------------
 
@@ -433,12 +459,20 @@ class ModelReleaseGrpcTest : PostgresTest() {
         }
         withTimeout(10_000) {
             assertThat(got.receive().state).isEqualTo(RolloutState.ROLLOUT_STATE_NOT_OBSERVED)
+            // The stream's next read waits at the gate, so it sees the replacement whole and not the gap where no
+            // object exists, which would end the stream NOT_FOUND and never reach the UID check.
+            val arrived = CountDownLatch(1)
+            val hold = CountDownLatch(1)
+            gate.arrived = arrived
+            gate.hold = hold
+            assertThat(arrived.await(10, TimeUnit.SECONDS)).isTrue()
             delete()
             deployment("serving-a", "chat")
             while (obj().metadata.generation!! < r.generation) {
                 editSpec { it["replicas"] = (it["replicas"] as Number).toInt() + 1 }
             }
             report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+            hold.countDown()
             val outcome = done.await()
             got.close()
             val states = ArrayList<RolloutState>()
@@ -488,6 +522,100 @@ class ModelReleaseGrpcTest : PostgresTest() {
             assertCode(statusOf { rollback("alice", name = name) }, Status.Code.FAILED_PRECONDITION)
             assertThat(storageUri(obj(name = name))).isEqualTo("stub://chat/r1")
         }
+    }
+
+    /**
+     * The two namespace rules, routing and sole ownership, are read from one list of the policies.
+     * Two lists could disagree when policies change between them, and a write could then pass without any one state of
+     * the cluster satisfying both rules.
+     */
+    @Test
+    fun oneCallReadsThePoliciesOnce() {
+        while (mockServer.takeRequest(50, TimeUnit.MILLISECONDS) != null) {
+            // Drains the fixtures' requests.
+        }
+        create("alice", "stub://chat/r2", "r2")
+        var lists = 0
+        while (true) {
+            val req = mockServer.takeRequest(50, TimeUnit.MILLISECONDS) ?: break
+            if (req.path.orEmpty().contains("gpuquotapolicies")) {
+                lists++
+            }
+        }
+        assertThat(lists).isEqualTo(1)
+    }
+
+    /**
+     * After a release, a writer outside this API changes what is served; the kept release is the predecessor of the
+     * recorded one, not of what now runs, so restoring it would overwrite that change with unrelated history.
+     */
+    @Test
+    fun aRollbackAfterAnOutsideEditIsRefused() {
+        create("alice", "stub://chat/r2", "r2")
+        @Suppress("UNCHECKED_CAST")
+        editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = "stub://chat/r3" }
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r3")
+        assertThat(obj().metadata.annotations).containsKey(PREVIOUS_RELEASE_ANNOTATION)
+    }
+
+    /**
+     * The CRD lets a deployment without an engine serve an empty storage URI, and the stub engine serves one.
+     * A release from such a deployment must keep it as the rollback target, so that the rollback the release promises
+     * exists.
+     */
+    @Test
+    fun aReleaseFromAnEmptyStorageUriKeepsItForRollback() {
+        @Suppress("UNCHECKED_CAST")
+        editSpec { (it["model"] as MutableMap<String, Any?>)["storageUri"] = "" }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val r = create("alice", "stub://chat/r2", "r2")
+        assertThat(r.hasPrevious()).isTrue()
+        assertThat(r.previous.storageUri).isEmpty()
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        assertThat(rollback("alice").current.storageUri).isEmpty()
+        assertThat(storageUri(obj())).isEqualTo("")
+    }
+
+    /**
+     * The controller calls a deployment scaled to zero Ready, with reason ScaledToZero, and no replica serves.
+     * A release there has no rollout to follow, so READY would claim a new revision serves when nothing does.
+     * Writes are refused, and a stream that reaches Ready with no ready replica ends without READY.
+     */
+    @Test
+    fun aDeploymentScaledToZeroIsNotReleasedOrReportedReady() {
+        create("alice", "stub://chat/r2", "r2")
+        editSpec { it["replicas"] = 0 }
+        report("serving-a", "chat", "Ready", 0, "True", "ScaledToZero")
+        assertCode(statusOf { create("alice", "stub://chat/r3", "r3") }, Status.Code.FAILED_PRECONDITION)
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+        assertCode(statusOf { streamFirst("victor") }, Status.Code.FAILED_PRECONDITION)
+    }
+
+    /**
+     * An object Argo CD tracks is put back to Git on the next sync, so a release written here would be undone and the
+     * stream's READY would describe a state that does not last.
+     * Argo CD 2.x marks what it tracks with the app.kubernetes.io/instance label, and 3.x with an annotation; either
+     * one refuses the write.
+     */
+    @Test
+    fun aDeploymentArgoCdTracksIsNotWritten() {
+        val labelled = obj()
+        labelled.metadata.labels = mutableMapOf("app.kubernetes.io/instance" to "gpu-platform-serving")
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace("serving-a").resource(labelled).update()
+        deployment("serving-a", "annotated", previous = """{"id":"r0","storageUri":"stub://chat/r0","image":"engine:v1","modelRevision":""}""")
+        val annotated = obj(name = "annotated")
+        annotated.metadata.annotations["argocd.argoproj.io/tracking-id"] = "gpu-platform-serving:platform.lkhun9311.github.io/InferenceDeployment:serving-a/annotated"
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace("serving-a").resource(annotated).update()
+
+        assertCode(statusOf { create("alice", "stub://chat/r2", "r2") }, Status.Code.FAILED_PRECONDITION)
+        assertCode(statusOf { create("root", "stub://chat/r2", "r2", name = "annotated") }, Status.Code.FAILED_PRECONDITION)
+        assertCode(statusOf { rollback("alice", name = "annotated") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
+        assertThat(storageUri(obj(name = "annotated"))).isEqualTo("stub://chat/r1")
+        // Reading stays allowed: the stream only reports what the controller wrote.
+        assertThat(streamFirst("victor").state).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
     }
 
     // --- authorisation -------------------------------------------------------------------------------------------

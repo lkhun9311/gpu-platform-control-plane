@@ -121,6 +121,15 @@ class ModelReleaseGrpcService(
                         )
                     }
                     val state = s.stateFor(target)
+                    // The controller calls a deployment scaled to zero Ready, and READY here means a replica serves
+                    // the generation, so that reading ends the stream instead of being reported as READY.
+                    if (state == RolloutState.READY && s.readyReplicas() == 0) {
+                        throw StatusException(
+                            Status.FAILED_PRECONDITION.withDescription(
+                                "the deployment is Ready with no ready replica (scaled to zero); nothing serves generation $target",
+                            ),
+                        )
+                    }
                     val msg = s.toProto(target, state)
                     if (msg != last) {
                         emit(msg)
