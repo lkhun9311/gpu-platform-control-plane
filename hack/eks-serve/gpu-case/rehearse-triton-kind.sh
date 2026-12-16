@@ -59,9 +59,13 @@ echo "$STUB_IMAGE" >"$EX/stub-image.txt"
 NODES="$CLUSTER-worker $CLUSTER-worker2"
 
 # run_phase SCRIPT OUT: runs one copy of the phase against the stubs and prints its exit status and seconds taken.
+# triton.sh starts a round only when its whole budget remains, so the deadline is the runner's own budget for every
+# round, read from it; a shorter one stops the rehearsal before the stubs are ever measured.
+triton_const() { sed -nE "s/^$1=([0-9]+)$/\1/p" "$HERE/triton.sh"; }
+PHASE_BUDGET=$((${TRITON_ROUNDS:-4} * ($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * ${TRITON_SWEEPS:-1}) + 600))
 run_phase() {
   local t0=$SECONDS rc
-  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + 3600 + 1800 * (${TRITON_SWEEPS:-1} - 1))) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
+  CONTEXT="$CONTEXT" OUT="$2" DEADLINE=$(($(date +%s) + PHASE_BUDGET)) TRITON_STUB_IMAGE="$STUB_IMAGE" TRITON_NODES="$NODES" \
     bash "$1" >>"$LOG" 2>&1
   rc=$?
   echo "$rc $((SECONDS - t0))"
@@ -71,10 +75,15 @@ log "run 1: triton.sh as committed"
 read -r rc secs <<<"$(run_phase "$HERE/triton.sh" "$EX/as-committed")"
 log "run 1: exit $rc after ${secs}s"
 [[ "$rc" == 0 ]] || die "run 1 stopped: $(cat "$EX/as-committed/STOPPED" 2>/dev/null)"
-# With more than one sweep a row's round is labelled 1.s1 to 2.sN, so the count is twelve rows per sweep.
-want=$((12 * ${TRITON_SWEEPS:-1}))
-rows=$(grep -c '^[12]\(\.s[1-5]\)\? | \(vllm\|triton\) | [0-9]* | [0-9]' "$EX/as-committed/triton-table.txt")
+# A row is one engine in one cell of SHAPES, labelled round.sweep; triton.sh lists nine cells, so 18 rows per sweep.
+want=$((18 * ${TRITON_ROUNDS:-4} * ${TRITON_SWEEPS:-1}))
+rows=$(grep -c '^[1-6]\.s[1-5] | \(vllm\|triton\) | [a-z0-9]* | [0-9]* | [0-9]' "$EX/as-committed/triton-table.txt")
 [[ "$rows" == "$want" ]] || die "run 1 scored $rows of $want rows"
+# An exit status of 0 is not the verdict: every reading must have been made, and every record the scorer reads present.
+! grep -q 'not read, a gate failed' "$EX/as-committed/triton-table.txt" || die "run 1 printed a reading withheld by a gate"
+! grep -q 'not recorded' "$EX/as-committed/triton-table.txt" || die "run 1 lacks a record: $(grep 'not recorded' "$EX/as-committed/triton-table.txt")"
+logs=$(ls "$EX"/as-committed/round*-s*-*-c*.prompts 2>/dev/null | wc -l)
+[[ "$logs" == "$want" ]] || die "run 1 kept $logs prompt logs for $want results"
 log "run 1: $want of $want rows, ready seconds: $(cat "$EX/as-committed/round1-ready-seconds.txt" | tr '\n' ' ')"
 
 k delete namespace gpu-case-engines --wait=true >>"$LOG" 2>&1 || die "clear the namespace between runs"
@@ -99,4 +108,4 @@ grep -q "VLLM_PORT 'tcp://" "$failed_dir/log.txt" || die "run 2 saved no log sho
 for f in pod.yaml describe.txt events.txt; do
   [[ -s "$failed_dir/$f" ]] || die "run 2 saved no $f"
 done
-log "PASS: run 1 completed both rounds; run 2 reproduced the VLLM_PORT exit and stopped in ${secs}s with the Pod saved"
+log "PASS: run 1 completed all ${TRITON_ROUNDS:-4} rounds and scored $want rows; run 2 reproduced the VLLM_PORT exit and stopped in ${secs}s with the Pod saved"
