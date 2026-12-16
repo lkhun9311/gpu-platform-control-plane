@@ -5,10 +5,11 @@
 hack/restart-lifecycle-kind.sh runs hack/lib/restart-session.sh on kind, where the ranks train with gloo on the CPU
 (hack/lib/restart-kind-shims.sh renders CKPT_BACKEND=gloo), so two of score_eks.py's checks cannot pass by construction:
 check_starts requires nccl on cuda, and check_transport requires NCCL logs naming NET/Socket channels.
-Only those two are replaced here; every other check, and the output format restart_verdict reads, is score_eks.py's own.
+Only those GPU-boundary checks and the registered CPU model size are replaced here; every other check, and the output
+format restart_verdict reads, is score_eks.py's own.
 The substitutes still refuse what the originals refuse on kind's side of the boundary:
-  - check_starts: every start record must say gloo on cpu (anything else is VOID), and score_eks.py's own check then
-    runs on the records with only those two fields mapped to what it requires, so its rank and world-size checks run.
+  - check_starts: every start record must say gloo on cpu and use the small GPT shape (anything else is VOID), and
+    score_eks.py's own check then runs with those boundary fields mapped to what it requires.
   - check_transport: each attempt's each rank must have reached the runner's NCCL directory line, shown by the
     .a<attempt>-r<rank> marker the rendered command touches, and no NCCL log may exist, because gloo writes none.
 """
@@ -32,8 +33,14 @@ def check_starts(self, attempts: int) -> None:
         if r.get("event") == "start" and (r.get("backend"), r.get("device")) != ("gloo", "cpu"):
             score_eks.void(f"kind: attempt {r.get('attempt')} rank {r.get('rank')} trained with {r.get('backend')!r} on "
                            f"{r.get('device')!r}, not the gloo on cpu the kind rehearsal renders")
+        if score_eks.STAGE == "realtrain" and r.get("event") == "start":
+            size = tuple(r.get(k) for k in ("gpt_layers", "gpt_heads", "gpt_width", "gpt_context", "gpt_batch"))
+            if size != (4, 4, 128, 64, 32):
+                score_eks.void(f"kind: attempt {r.get('attempt')} rank {r.get('rank')} ran GPT size {size}, not the "
+                               "small CPU size (4, 4, 128, 64, 32)")
     kept = self.records
-    self.records = [dict(r, backend="nccl", device="cuda:0") if r.get("event") == "start" else r for r in kept]
+    self.records = [dict(r, backend="nccl", device="cuda:0", gpt_layers=6, gpt_heads=6, gpt_width=384,
+                         gpt_context=256, gpt_batch=32) if r.get("event") == "start" else r for r in kept]
     try:
         _original_check_starts(self, attempts)
     finally:

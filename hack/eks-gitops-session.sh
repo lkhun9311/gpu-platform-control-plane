@@ -98,7 +98,7 @@
 #   APPROVED_STEP_SHA256   with TRAIN=allreduce, the sha256 of experiments/multi-gpu-throughput/ddp_step_bench.py
 #   NCCLTESTS_IMAGE   with TRAIN=allreduce, the nccl-tests image built from experiments/multi-gpu-throughput/nccl-tests,
 #                     named by digest (repository@sha256:...)
-#   TRAIN=restart     instead buys THREE g5.xlarge in the `gpu` group in ap-northeast-2a, builds the EFS volume, and runs the
+#   TRAIN=restart     instead buys THREE g5.xlarge (TWO for RESTART_STAGE=realtrain) in the `gpu` group in ap-northeast-2a, builds the EFS volume, and runs the
 #                     distributed restart session's registered cases (docs/superpowers/specs/2026-11-01-distributed-restart-design.md,
 #                     "The paid session: apparatus"); needs TRAIN_AZ=ap-northeast-2a, APPROVED_TRAIN_SHA256 of
 #                     experiments/distributed-restart/train.py, a clean tree, RESTART_STAGE, and a credential and
@@ -106,8 +106,15 @@
 #   RESTART_STAGE     with TRAIN=restart, `smoke` (reference, no-rng-control, dcgm-1, terminate-wait-1: the first paid
 #                     stage, inspected before anything else is bought) or `full` (every kind at hack/lib/restart-session.sh's
 #                     RESTART_REPS) or `retarget` (reference, no-rng-control, rank-kill and dcgm twice each: the changes made
-#                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md); a stage whose TTL_MINUTES
-#                     and destroy outlive a 720-minute credential is refused
+#                     after full, docs/superpowers/specs/2026-11-04-restart-retarget-design.md) or `realtrain` (a small GPT
+#                     on Tiny Shakespeare, two baselines, the RNG control, rank-kill, hang and terminate-wait three times
+#                     each on two nodes, docs/superpowers/specs/2026-12-12-restart-real-training-design.md; needs
+#                     RESTART_CORPUS and TTL_MINUTES of at least 267); a stage whose TTL_MINUTES and destroy outlive a
+#                     720-minute credential is refused
+#   RESTART_CORPUS    with RESTART_STAGE=realtrain, the path of Tiny Shakespeare's input.txt on this machine, checked
+#                     against its pinned sha256 before anything is built
+# RESTART_ON_DEMAND explicitly approves On-Demand for RESTART_STAGE=realtrain because the paid GPU run otherwise uses Spot.
+# RESTART_MAX_SPOT_PRICE caps a realtrain Spot node-hour at 0.80 by default because a higher price must stop the purchase.
 
 set -euo pipefail
 
@@ -426,6 +433,7 @@ TRAIN_QUAL_PODS=2
 # Whether the operator named a ceiling, so a mode's own default applies only when nobody did.
 TRAIN_MAX_PRICE_SET="${TRAIN_MAX_PRICE:+1}"
 TRAIN_MAX_PRICE="${TRAIN_MAX_PRICE:-1.40}"
+RESTART_MAX_SPOT_PRICE="${RESTART_MAX_SPOT_PRICE:-0.80}"
 # Experiment C (TRAIN=allreduce): its price ceiling is the g5.12xlarge On-Demand list price read on 2026-10-26,
 # $6.97442, rounded up to the cent, so any rise in the price refuses and the budget the owner approved stays the one
 # that is spent (docs/superpowers/specs/2026-10-27-four-gpu-nccl-design.md, "Budget").
@@ -546,7 +554,8 @@ case "$TRAIN" in
     log "TRAIN=allreduce: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE of $TRAIN_GPUS_PER_NODE GPUs, price ceiling \$$TRAIN_MAX_PRICE, GPU budget ${TRAIN_GPU_BUDGET}s"
     ;;
   restart)
-    # The distributed restart session: three g5.xlarge, two ranks and a spare, an EFS volume, the stage's cases.
+    # The distributed restart session: g5.xlarge for two ranks (and a spare, for every stage before realtrain), an EFS
+    # volume, the stage's cases.
     [[ -z "$SERVE$STUDY" ]] || die "TRAIN=restart with SERVE or STUDY would buy GPUs in two groups under one deadline; run one"
     # shellcheck source=hack/lib/train-session.sh
     . hack/lib/train-session.sh
@@ -556,7 +565,10 @@ case "$TRAIN" in
     . hack/lib/gpu-fault.sh
     # shellcheck source=hack/lib/restart-session.sh
     . hack/lib/restart-session.sh
-    TRAIN_NODES=3
+    # The stage is named, never defaulted, because which cases are bought is the owner's decision, not this script's.
+    RESTART_STAGE="${RESTART_STAGE:-}"
+    restart_apply_stage
+    TRAIN_NODES="$RESTART_GROUP_SIZE"
     # The provenance is a commit: the trainer is hashed from this tree and the scorer refuses a dirty one afterwards,
     # so a dirty tree is refused here, before anything is spent on a run the scorer would refuse.
     why="$(restart_clean_tree_refusal)" || die "$why"
@@ -568,10 +580,8 @@ case "$TRAIN" in
     why="$(train_node_count_refusal "$TRAIN_NODES")" || die "$why"
     why="$(restart_zone_refusal "$TRAIN_AZ")" || die "$why"
     log "TRAIN_AZ: $why"
-    # The stage is named, never defaulted, because which cases are bought is the owner's decision, not this script's.
-    RESTART_STAGE="${RESTART_STAGE:-}"
     TRAIN_GPU_BUDGET="$(restart_gpu_budget 2>&1)" ||
-      die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget or corelimit: $TRAIN_GPU_BUDGET"
+      die "TRAIN=restart needs RESTART_STAGE=smoke, run and inspected first, RESTART_STAGE=full, retarget, corelimit or realtrain: $TRAIN_GPU_BUDGET"
     # RESTART_OUT is set to this when the cases start, long after the purchase this refusal is for.
     why="$(restart_launch_refusal "$EXDIR/restart")" || die "$why"
     log "$why"
@@ -586,15 +596,28 @@ case "$TRAIN" in
     CREDENTIAL_PIN=yes
     why="$(train_require_new_cluster "$CLUSTER" "$REGION" "${KEEP_UP:-}")" || die "$why"
     log "$why"
+    why="$(restart_capacity_refusal)" || die "$why"
+    log "$why"
+    RESTART_CAPACITY="$(restart_capacity)"
+    RESTART_PRICE_CEILING="$TRAIN_MAX_PRICE"
     # Read before anything is built, and again at T4 and T5 before the nodes are bought: a cluster built for a session
     # that cannot buy its nodes is the session's cheapest way to waste money, not a free one.
-    why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
-    log "$why"
-    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || die "$why"
-    log "$why"
+    if [[ "$RESTART_CAPACITY" == SPOT ]]; then
+      RESTART_PRICE_CEILING="$RESTART_MAX_SPOT_PRICE"
+      why="$(train_spot_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
+      log "$why"
+      why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE" "$TRAIN_AZ")" || die "$why"
+      log "$why"
+    else
+      why="$(train_quota_gate "$REGION" $((4 * TRAIN_NODES)))" || die "$why"
+      log "$why"
+      why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || die "$why"
+      log "$why"
+    fi
     # Passed to every apply and destroy of the cluster root, the watchdog's included, so each plans the same resources.
     TF_TRAIN_VARS="-var=gpu_node_instance_type=$TRAIN_INSTANCE_TYPE -var=gpu_max_nodes=$TRAIN_NODES -var=gpu_availability_zone=$TRAIN_AZ -var=efs_enabled=true"
-    log "TRAIN=restart: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE in $TRAIN_AZ, price ceiling \$$TRAIN_MAX_PRICE, GPU budget ${TRAIN_GPU_BUDGET}s"
+    [[ "$RESTART_CAPACITY" != SPOT ]] || TF_TRAIN_VARS="$TF_TRAIN_VARS -var=gpu_capacity_type=SPOT"
+    log "TRAIN=restart: $TRAIN_NODES x $TRAIN_INSTANCE_TYPE on $RESTART_CAPACITY in $TRAIN_AZ, price ceiling \$$RESTART_PRICE_CEILING, GPU budget ${TRAIN_GPU_BUDGET}s"
     # Logged, because the watchdog's destroy is built from them and is the one command no test can watch run.
     log "terraform variables for every apply and destroy: $TF_TRAIN_VARS"
     ;;
@@ -839,8 +862,8 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
     die "could not read the nightly destroy workflow's state ($destroy_state)"
   # The retarget registration requires the workflow disabled whatever the hour, because a run scheduled after the one
   # look below at the queue would not be seen (codex gpt-6-astra attack of the retarget registration).
-  if [[ "$TRAIN" == restart && ("${RESTART_STAGE:-}" == retarget || "${RESTART_STAGE:-}" == corelimit) && "$destroy_state" != disabled_manually ]]; then
-    die "RESTART_STAGE=${RESTART_STAGE} registers the nightly destroy disabled for the session, and its state is '$destroy_state'; gh workflow disable destroy.yml first"
+  if [[ "$TRAIN" == restart ]]; then
+    why="$(restart_destroy_refusal "$destroy_state")" || die "$why"
   fi
   if [[ "$destroy_state" == disabled_manually ]]; then
     log "the nightly destroy workflow is disabled_manually, so its 18:00 UTC window is not enforced"
@@ -866,6 +889,10 @@ if [[ "$SERVE" == yes || -n "$TRAIN" || "$STUDY" == prefixroute || "$STUDY" == g
   done
   [[ -n "$counts" ]] || die "GitHub listed no page of destroy runs, so none is shown to be finished"
   [[ "$destroy_runs" == 0 ]] || die "$destroy_runs destroy workflow run(s) are not completed; wait for them"
+  if [[ "$TRAIN" == restart ]]; then
+    why="$(restart_corpus_refusal)" || die "$why"
+    log "$why"
+  fi
 fi
 
 # --- The account, read before anything is created -----------------------------------------------------
@@ -1500,14 +1527,22 @@ train_run() {
   why="$(kc apply -f "$TRAIN_DIR/qualification.json" 2>&1)" || { bad "T3: the qualification job was refused: $why"; return 1; }
   why="$(train_qualification_held "$CLUSTER" "$TRAIN_NS" train-qualify "$WAIT_QUAL_HELD" "$TRAIN_QUAL_PODS")" || { bad "T3: $why"; return 1; }
   ok "T3: $why"
-  why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
+  if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
+    why="$(train_spot_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$RESTART_MAX_SPOT_PRICE" "$TRAIN_AZ")" || { bad "T4: $why"; return 1; }
+  else
+    why="$(train_price_gate "$REGION" "$TRAIN_INSTANCE_TYPE" "$TRAIN_MAX_PRICE")" || { bad "T4: $why"; return 1; }
+  fi
   ok "T4: $why"
   printf '%s\n' "$why" >"$TRAIN_DIR/price.txt"
   local vcpu
   vcpu="$(aws ec2 describe-instance-types --region "$REGION" --instance-types "$TRAIN_INSTANCE_TYPE" \
     --query 'InstanceTypes[0].VCpuInfo.DefaultVCpus' --output text 2>&1)"
   [[ "$vcpu" =~ ^[1-9][0-9]*$ ]] || { bad "T5: could not read $TRAIN_INSTANCE_TYPE's default vCPU: ${vcpu:0:200}"; return 1; }
-  why="$(train_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  if [[ "$TRAIN" == restart && "$(restart_capacity)" == SPOT ]]; then
+    why="$(train_spot_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  else
+    why="$(train_quota_gate "$REGION" $((vcpu * TRAIN_NODES)))" || { bad "T5: $why"; return 1; }
+  fi
   ok "T5: $why"
   # Z1: the zones of the subnets the group was created with, read from AWS before anything bills.
   why="$(train_group_subnet_zones "$CLUSTER" "$REGION" "$TRAIN_GROUP" "$TRAIN_AZ")" || { bad "Z1: $why"; return 1; }
@@ -1526,12 +1561,8 @@ train_run() {
     bad "the watchdog fires in ${left_min} min, leaving the nodes ${gpu_min} min against the ${TRAIN_GPU_BUDGET}s their steps may take; raise TTL_MINUTES"
     return 1
   fi
-  # Experiment C registers its GPU bound as the GPU budget itself, so its deadline is set there rather than at
-  # whatever the watchdog leaves: a setup that ran fast would otherwise leave the node a longer leash than the
-  # registration's bound (the registration's review, finding 4).
-  if [[ "$TRAIN" == allreduce ]]; then
-    gpu_min=$(((TRAIN_GPU_BUDGET + 59) / 60))
-  fi
+  # Experiment C and realtrain register the GPU budget as the bound, so a fast setup must not leave the nodes a longer leash than the registration.
+  gpu_min="$(train_gpu_deadline_minutes "$TRAIN" "${RESTART_STAGE:-}" "$TRAIN_GPU_BUDGET" "$gpu_min")"
   TTL_ROLE_ARN="${TTL_ROLE_ARN:-$(ttl_role_from_state)}"
   export TTL_ROLE_ARN
   # shellcheck source=hack/lib/gpu-ttl.sh
@@ -1711,6 +1742,8 @@ restart_before_purchase() {
   ok "R2: $why"
   why="$(restart_reader)" || { bad "R3: $why"; return 1; }
   ok "R3: $why"
+  why="$(restart_seed_corpus)" || { bad "R3 corpus: $why"; return 1; }
+  ok "R3 corpus: $why"
   why="$(restart_enable_fault_path)" || { bad "R4: $why"; return 1; }
   ok "R4: $why"
   # R2 again: until R4 turned automated sync off, a promotion could sync a different operator after R2 read it, and R4
@@ -1719,7 +1752,7 @@ restart_before_purchase() {
   ok "R2 after R4: $why"
 }
 
-# train_run_restart IDS ZONES: the registered cases on the three qualified nodes, scored as they end and at the end.
+# train_run_restart IDS ZONES: the registered cases on the qualified nodes, scored as they end and at the end.
 train_run_restart() {
   local ids="$1" zones="$2" warmed="$EXDIR/restart/warmed.txt" out
   : >"$warmed"
@@ -1736,6 +1769,9 @@ train_run_restart() {
     echo "rendezvous_timeout=$RESTART_RENDEZVOUS_TIMEOUT"
     echo "case_budget=$RESTART_CASE_BUDGET"
     echo "stage=$RESTART_STAGE"
+    echo "group_size=$RESTART_GROUP_SIZE"
+    echo "workload_env=$RESTART_WORKLOAD_ENV"
+    echo "fault_window=$RESTART_FAULT_MIN_STEP-$RESTART_FAULT_MAX_STEP"
     echo "gpu_budget_s=$TRAIN_GPU_BUDGET"
     echo "efs=$RESTART_FS_ID"
     echo "train_az=$TRAIN_AZ"

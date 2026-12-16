@@ -81,6 +81,9 @@ def main(argv: list[str]) -> int:
         for r in refusals:
             print(f"REFUSED: {r}")
         return 2
+    # The stage's own fault step, save interval and reference, as the scorer sets them, or a realtrain run would be read
+    # with the earlier stages' step-12 fault and a reference of MLP parameters it does not have.
+    score_eks.configure(prov)
     # By kind and by the class the scorer gave, because a terminate-spare that recovered on a replacement took the
     # replacement's path, which the scorer summarises apart and a pooled median would hide (codex review of defd5006).
     # And by core-limit arm, as the scorer's summary is, since corelimit's treated and untreated rank-kill cases pooled
@@ -91,9 +94,14 @@ def main(argv: list[str]) -> int:
         case = score_eks.Case(run, name, reference, int(prov["steps"]), int(prov["case_budget"]))
         # Evidence that cannot be read is that case's, as in the scorer, never the end of the report.
         try:
-            case.score()
-            if name == "reference":
-                reference = case.final_params(1)[0]
+            # Carried in finally, so evidence that could not be read refuses a baseline as a verdict does.
+            accepted = False
+            try:
+                case.score()
+                accepted = True
+            finally:
+                reference = score_eks.carry_reference(name, case, accepted, reference)
+            if name.startswith("reference"):
                 continue
             if len(case.attempts) < 2 or "recovery_s" not in case.figures:
                 print(f"{name}: not split, it has no recovery")

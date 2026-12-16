@@ -6,7 +6,7 @@
 #   bash hack/test/check-restart-kind-driver.sh
 #
 # Three parts:
-#   1. a kind cluster list that cannot be read stops the driver before it creates or removes anything;
+#   1. unsafe preconditions stop the driver before it creates or removes anything;
 #   2. stopping a helper stops its whole process tree, its command substitutions' loops included;
 #   3. check_outcomes.py passes the recorded rehearsal and fails each way a scenario can come out wrong.
 set -uo pipefail
@@ -22,6 +22,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=hack/lib/restart-kind-driver.sh
 . hack/lib/restart-kind-driver.sh
+
+# The driver must inspect a clean tree even while this check and the driver are being edited in the real worktree.
+root=$PWD
+repo=$work/repo
+mkdir -p "$repo/hack/test/restart-kind"
+cp "$root/hack/restart-lifecycle-kind.sh" "$repo/hack/restart-lifecycle-kind.sh"
+cp -r "$root/hack/lib" "$repo/hack/lib"
+cp -r "$root/hack/test/restart-kind/stubs" "$repo/hack/test/restart-kind/stubs"
+cp "$root/hack/test/restart-kind/phase-supervisor.sh" "$repo/hack/lib/phase-supervisor.sh"
+git -C "$repo" init -q
+git -C "$repo" add .
+git -C "$repo" -c user.name=restart-kind-check -c user.email=restart-kind-check.invalid commit -qm "scratch driver"
 
 # --- 1. the cluster lookup ----------------------------------------------------------------------------------------
 mkdir -p "$work/bin"
@@ -51,13 +63,68 @@ done
 
 # The driver itself, with the list unreadable: it must stop, and neither create nor remove a cluster or a node.
 : >"$work/driver.calls"
-out="$(STUB_CALLS="$work/driver.calls" STUB_KIND=fail RSTK_OUT="$work/evidence" PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
+out="$(cd "$repo" && STUB_CALLS="$work/driver.calls" STUB_KIND=fail RSTK_OUT=evidence PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
 rc=$?
 touched="$(grep -cE '^kind (create|delete)|^docker (rm|kill|build)|^make ' "$work/driver.calls")"
-if [[ "$rc" != 0 && "$touched" == 0 && "$(cat "$work/evidence/VOID" 2>&1)" == "could not tell whether a cluster rstlife exists"* ]]; then
+if [[ "$rc" != 0 && "$touched" == 0 && "$(cat "$repo/evidence/VOID" 2>&1)" == "could not tell whether a cluster rstlife exists"* ]]; then
   ok "an unreadable cluster list stops the driver before it builds, creates or removes anything"
 else
   bad "with the cluster list unreadable the driver exited $rc after $touched build, create or remove call(s): $(tail -2 <<<"$out")"
+fi
+# Remove the preceding refusal's evidence so the external-output regression starts from a clean repository.
+rm -rf "$repo/evidence"
+# An external evidence directory must not become an invalid Git exclusion that hides the later kind-create refusal.
+external_out=$work/external-evidence
+: >"$work/driver-external.calls"
+out="$(cd "$repo" && STUB_CALLS="$work/driver-external.calls" STUB_KIND=none RSTK_OUT="$external_out" \
+  PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
+rc=$?
+if [[ "$rc" != 0 && "$out" != *"uncommitted change"* && "$out" != *"could not inspect the tree"* &&
+  "$(cat "$external_out/VOID" 2>&1)" == "kind create" ]]; then
+  ok "an external evidence directory gets past the clean-tree check to the later kind-create refusal"
+else
+  bad "an external evidence directory exited $rc before the later kind-create refusal: $(tail -4 <<<"$out" | tr '\n' ' ')"
+fi
+# A dirty scratch tree must be refused before an otherwise viable run spends any build or cluster work.
+: >"$work/driver-dirty.calls"
+echo dirty >"$repo/uncommitted-test-file"
+out="$(cd "$repo" && STUB_CALLS="$work/driver-dirty.calls" STUB_KIND=none RSTK_OUT=evidence-dirty \
+  PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
+rc=$?
+touched="$(grep -cE '^kind (create|delete)|^docker (rm|kill|build)|^make ' "$work/driver-dirty.calls")"
+if [[ "$rc" != 0 && "$touched" == 0 && "$out" == *"tree has 1 uncommitted change"* &&
+  "$out" == *"uncommitted-test-file"* && "$out" != *"evidence-dirty"* ]]; then
+  ok "a dirty tree is named and refused before the driver builds, creates or removes anything"
+else
+  bad "a dirty tree exited $rc after $touched build, create or remove call(s), without naming its change: $(tail -4 <<<"$out" | tr '\n' ' ')"
+fi
+rm -rf "$repo/evidence-dirty"
+# An outside evidence directory must leave a real repository change visible to the clean-tree check.
+external_dirty_out=$work/external-dirty-evidence
+: >"$work/driver-external-dirty.calls"
+out="$(cd "$repo" && STUB_CALLS="$work/driver-external-dirty.calls" STUB_KIND=none RSTK_OUT="$external_dirty_out" \
+  PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
+rc=$?
+touched="$(grep -cE '^kind (create|delete)|^docker (rm|kill|build)|^make ' "$work/driver-external-dirty.calls")"
+if [[ "$rc" != 0 && "$touched" == 0 && "$out" == *"uncommitted change"* &&
+  "$out" == *"uncommitted-test-file"* && "$out" != *"could not inspect the tree"* ]]; then
+  ok "a dirty tree is still named and refused when evidence is written outside the repository"
+else
+  bad "a dirty tree with external evidence exited $rc after $touched build, create or remove call(s): $(tail -4 <<<"$out" | tr '\n' ' ')"
+fi
+rm "$repo/uncommitted-test-file"
+# Run g refuses a corpus that is not the pinned one, by the session's own check, before it touches anything.
+# The refusal must be that check's, not the shell's: the check once ran before its library was sourced, and the driver
+# died with "command not found" whatever the corpus was.
+: >"$work/driver-g.calls"
+out="$(cd "$repo" && STUB_CALLS="$work/driver-g.calls" STUB_KIND=none RUNS=g RESTART_CORPUS="$work/no-corpus" RSTK_OUT=evidence-g \
+  PATH="$work/bin:$PATH" bash hack/restart-lifecycle-kind.sh 2>&1)"
+rc=$?
+touched="$(grep -cE '^kind (create|delete)|^docker (rm|kill|build)|^make ' "$work/driver-g.calls")"
+if [[ "$rc" != 0 && "$touched" == 0 && "$(cat "$repo/evidence-g/VOID" 2>&1)" == "run g: RESTART_CORPUS is '$work/no-corpus', not a file"* ]]; then
+  ok "run g with no corpus stops on the corpus check before it builds, creates or removes anything"
+else
+  bad "run g with no corpus: exit $rc, $touched call(s), VOID '$(cat "$repo/evidence-g/VOID" 2>&1)': $(tail -2 <<<"$out")"
 fi
 
 # --- 2. a helper's whole process tree -------------------------------------------------------------------------------

@@ -319,7 +319,7 @@ variable "network_policy_strict" {
 }
 
 variable "gpu_capacity_type" {
-  description = "Purchasing option of the gpu node group: ON_DEMAND, or SPOT for the GPU case session only."
+  description = "Purchasing option of the gpu node group for sessions approved to use ON_DEMAND or SPOT."
   type        = string
 
   # On-Demand, so every session that does not pass it plans the group exactly as before this variable existed.
