@@ -1,0 +1,12 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (10.96.248.58:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Date: Sun, 13 Dec 2026 07:58:44 GMT
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-8e67a368-client-cancel-4
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/client-cancel/4.body'
+Terminated

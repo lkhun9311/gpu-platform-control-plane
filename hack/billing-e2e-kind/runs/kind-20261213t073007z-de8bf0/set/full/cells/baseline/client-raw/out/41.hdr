@@ -1,0 +1,13 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (10.96.248.58:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Date: Sun, 13 Dec 2026 07:34:00 GMT
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-64723900-baseline-41
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/baseline/41.body'
+41.body              100% |********************************|  5043  0:00:00 ETA
+'/work/baseline/41.body' saved

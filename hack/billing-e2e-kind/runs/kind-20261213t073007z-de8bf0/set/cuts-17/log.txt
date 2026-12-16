@@ -1,0 +1,50 @@
+
+===== 0. provenance (08:03:58) =====
+commit=f32e91bd81957578032b36dc45efb2c392bea5a1
+target=eks run_id=3cc90091 n=200 c=8 cells=engine-cut client-cancel
+engine=vLLM, the integration run's engine deployment eksint-engine/eksint-vllm
+other_kind_clusters= 
+mem_available_kib=
+eksint_run=20261213t073007z-de8bf0
+
+===== 1-7. attach to the integration run 20261213t073007z-de8bf0 on kind-eksint-kind (08:03:58) =====
+namespace/billing-faults-3cc90091 created
+namespace/billing-faults-3cc90091 labeled
+service/ledger-read-3cc90091 created
+
+===== 8. the client Pod, the tenant and its key, issued through the control API (08:03:58) =====
+pod/client created
+pod/client condition met
+
+===== 9. smoke until the gateway serves the key, then open the window (08:03:59) =====
+2026-12-13T08:04:00.297Z smoke: served on try 1
+
+===== 10. the cells: engine-cut client-cancel (08:04:00) =====
+
+===== cell engine-cut: 8 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (08:04:00) =====
+pod "eksint-vllm-56b597487-scjsd" deleted from eksint-engine namespace
+2026-12-13T08:04:04.170Z engine-cut: fault at 8 of 8 streams in flight
+deployment "eksint-vllm" successfully rolled out
+pod/eksint-vllm-56b597487-scjsd condition met
+pod/eksint-vllm-56b597487-2rkgh condition met
+2026-12-13T08:04:14.818Z engine-cut: gateway ledger settled at seq 332; window [2026-12-13T08:04:02Z, 2026-12-13T08:04:13Z)
+2026-12-13T08:04:15.363Z engine-cut: control API caught up through 2026-12-13T08:04:13Z: true
+job.batch/br-3cc90091-engine-cut created
+2026-12-13T08:04:34.262Z engine-cut: rating Job br-3cc90091-engine-cut: /1 (succeeded/failed)
+
+===== cell client-cancel: 8 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (08:04:34) =====
+2026-12-13T08:04:38.775Z client-cancel: fault at 8 of 8 streams in flight
+2026-12-13T08:04:47.764Z client-cancel: gateway ledger settled at seq 340; window [2026-12-13T08:04:36Z, 2026-12-13T08:04:46Z)
+2026-12-13T08:04:47.308Z client-cancel: control API caught up through 2026-12-13T08:04:46Z: true
+job.batch/br-3cc90091-client-cancel created
+2026-12-13T08:05:07.532Z client-cancel: rating Job br-3cc90091-client-cancel: /1 (succeeded/failed)
+
+===== 11. images and logs (08:05:08) =====
+
+===== 12. score (08:05:08) =====
+verdict: PASS
+  engine-cut     PASS
+  client-cancel  PASS
+2026-12-13T08:05:08.213Z record: ~/workspace/temp/tmp-disk/ws1-fix-s/s2-billing/cuts-17
+service "ledger-read-3cc90091" deleted from eksint-gateway namespace
+namespace "billing-faults-3cc90091" deleted

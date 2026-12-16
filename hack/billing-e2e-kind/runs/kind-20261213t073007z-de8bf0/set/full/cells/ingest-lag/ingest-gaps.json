@@ -1,0 +1,1 @@
+[{"source":"gateway","gap_key":"before:4884e10ab668cbfe066662122fe5161d","from_at":"1970-01-01T00:00:00+00:00","to_at":"2026-12-13T07:30:42.152351+00:00","records":null,"reason":"the source was first read here, and nothing before its ledger file was created can be vouched for","recorded_at":"2026-12-13T07:31:29.781149+00:00"}]

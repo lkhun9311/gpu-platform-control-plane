@@ -1,0 +1,13 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (10.96.248.58:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Date: Sun, 13 Dec 2026 07:38:18 GMT
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-64723900-batch-kill-407
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/batch-kill/407.body'
+407.body             100% |********************************|  5044  0:00:00 ETA
+'/work/batch-kill/407.body' saved

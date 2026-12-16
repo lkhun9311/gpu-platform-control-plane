@@ -1,0 +1,12 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (10.96.248.58:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream
+  Date: Sun, 13 Dec 2026 08:04:03 GMT
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-3cc90091-engine-cut-3
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/engine-cut/3.body'
+wget: error getting response
