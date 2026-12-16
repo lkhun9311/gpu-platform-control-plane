@@ -241,7 +241,7 @@ def other_setting_differences(d, rounds):
 # What each arm's client names the model, so a result filed under the other arm's name is refused.
 MODEL_IDS = {"vllm": "Qwen/Qwen2.5-3B-Instruct", "triton": "qwen"}
 # The summary figures the comparison reads; each must be a finite positive number.
-FIGURES = ("output_throughput", "duration", "mean_ttft_ms", "mean_tpot_ms", "mean_e2el_ms")
+FIGURES = ("output_throughput", "duration", "mean_ttft_ms", "mean_tpot_ms", "p99_ttft_ms", "mean_e2el_ms")
 # The pinned client records a TPOT of zero when a response streams in one chunk, so its latency equals its TTFT.
 # That delivery is G6's to report, and it withholds timing differences rather than voiding the cell's throughput.
 ZERO_ALLOWED = ("mean_tpot_ms",)
@@ -288,6 +288,9 @@ def cell_problems(j, prompts, inp, outp, c, target=None):
     lat = j.get("latencies")
     if not isinstance(lat, list) or len(lat) != prompts:
         tokens.append("PER-REQUEST LATENCIES NOT RECORDED FOR EVERY REQUEST")
+    # A NaN latency makes the mean NaN, and the comparison below is then false, so each latency is tested first.
+    elif not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in lat):
+        tokens.append("A PER-REQUEST LATENCY IS NOT A FINITE POSITIVE NUMBER")
     elif "mean_e2el_ms" not in bad and abs(1000.0 * statistics.fmean(lat) - j["mean_e2el_ms"]) > 1e-6 * j["mean_e2el_ms"]:
         tokens.append(f"MEAN E2E {j['mean_e2el_ms']} MS IS NOT THE MEAN OF ITS {len(lat)} LATENCIES")
     return incomplete, tokens
@@ -332,7 +335,10 @@ def main(d, rounds, sweeps):
                         j = json.load(fh)
                     inc, tok = cell_problems(j, n, inp, outp, c, t)
                     stamp = j.get("date")
-                    if stamp in stamps:
+                    # A result with no start time cannot be told apart from a copy of another, so it is refused.
+                    if not isinstance(stamp, str) or not stamp:
+                        inc.append("NO RESULT DATE")
+                    elif stamp in stamps:
                         inc.append(f"SAME RESULT DATE {stamp} AS {stamps[stamp]}")
                     stamps.setdefault(stamp, f"{label} {t} {shape} c{c}")
                     hashes = prompt_log(f[: -len(".json")] + ".prompts")

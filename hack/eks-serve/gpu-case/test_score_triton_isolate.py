@@ -268,6 +268,34 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("MEAN E2E 1000000000.0 MS IS NOT THE MEAN OF ITS 32 LATENCIES", out)
 
+    def test_a_nan_p99_ttft_is_refused(self):
+        edit(self.d, "round1-s1-triton-i1024o128-c16.json", p99_ttft_ms=float("nan"))
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("NOT A FINITE POSITIVE NUMBER: p99_ttft_ms", out)
+        self.assertIn("not read, a gate failed", line_of(out, "i1024o128 | 16 (primary) |"))
+
+    def test_a_nan_latency_is_refused(self):
+        with open(os.path.join(self.d, "round1-s1-triton-i1024o128-c16.json")) as f:
+            lat = json.load(f)["latencies"]
+        edit(self.d, "round1-s1-triton-i1024o128-c16.json", latencies=[float("nan")] + lat[1:])
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("A PER-REQUEST LATENCY IS NOT A FINITE POSITIVE NUMBER", out)
+        self.assertIn("not read, a gate failed", line_of(out, "i1024o128 | 16 (primary) |"))
+
+    def test_a_result_without_a_start_time_is_refused(self):
+        p = os.path.join(self.d, "round1-s1-triton-i1024o128-c16.json")
+        with open(p) as f:
+            j = json.load(f)
+        del j["date"]
+        with open(p, "w") as f:
+            json.dump(j, f)
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 2)
+        self.assertIn("NO RESULT DATE", out)
+        self.assertIn("not read, a gate failed", line_of(out, "i1024o128 | 16 (primary) |"))
+
     def test_timing_records_missing_for_some_requests(self):
         edit(self.d, "round1-s1-vllm-i1024o128-c16.json", itls=[[0.016] * 127])
         _, out, _ = score(self.d)
