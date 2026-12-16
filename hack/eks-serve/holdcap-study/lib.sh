@@ -282,16 +282,6 @@ sys.exit(0 if a == b else 1)
 ' "$1" "$2"
 }
 
-# release_collector deletes the collector Pod and waits up to 90 s for it to be gone, and never fails.
-# It holds a whole CPU of the node, and on 2026-12-12 it kept running after the study stopped, into the phases that
-# shared that node; run.sh calls it on every exit, after any failed cell has copied its files off.
-release_collector() {
-  kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" delete pod collector --ignore-not-found \
-    --wait=false >>"$OUT/run.log" 2>&1 || true
-  timeout 100 kubectl --context "$CONTEXT" --request-timeout=30s -n "$COLLECTOR_NS" wait --for=delete pod/collector \
-    --timeout=90s >>"$OUT/run.log" 2>&1 || true
-}
-
 # warmup_served reads a warm-up's event stream on stdin and succeeds when the engine reports exactly $1 completion tokens
 # and the stream ends with one [DONE]; otherwise it prints why and fails.
 # It counts the engine's usage chunk, not content events, because the study's served definition does: a stream that
