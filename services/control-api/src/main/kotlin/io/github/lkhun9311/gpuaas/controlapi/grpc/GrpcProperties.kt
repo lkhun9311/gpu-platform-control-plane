@@ -10,8 +10,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * @param port 0 picks a free port, which the tests use so that parallel contexts do not collide
  * @param maxCallDuration the longest a unary call, or one page of a stream, may take when the caller set no shorter
  *     deadline; a setting, not a measurement
- * @param maxStreamDuration the longest a whole StreamUsageRecords call may take when the caller set no shorter deadline;
- *     a setting, not a measurement
+ * @param maxStreamDuration the longest a whole StreamUsageRecords or StreamRollout call may take when the caller set no
+ *     shorter deadline; a setting, not a measurement
+ * @param rolloutPollInterval how often StreamRollout reads the InferenceDeployment; a setting, not a measurement
  */
 @ConfigurationProperties(prefix = "control-api.grpc")
 data class GrpcProperties(
@@ -19,11 +20,16 @@ data class GrpcProperties(
     val port: Int = 9090,
     val maxCallDuration: Duration = Duration.ofSeconds(10),
     val maxStreamDuration: Duration = Duration.ofMinutes(5),
+    val rolloutPollInterval: Duration = Duration.ofSeconds(2),
 ) {
     init {
         // A stream shorter than one page's cap would let a single slow page outlast the stream's own bound.
         require(maxStreamDuration >= maxCallDuration) {
             "control-api.grpc.max-stream-duration ($maxStreamDuration) is shorter than max-call-duration ($maxCallDuration)"
+        }
+        // Zero would read the apiserver in a busy loop for as long as a rollout stream lasts.
+        require(!rolloutPollInterval.isNegative && !rolloutPollInterval.isZero) {
+            "control-api.grpc.rollout-poll-interval ($rolloutPollInterval) must be positive"
         }
     }
 }

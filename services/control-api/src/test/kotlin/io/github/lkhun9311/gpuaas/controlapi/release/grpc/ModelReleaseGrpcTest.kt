@@ -1,0 +1,387 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.grpc
+
+import io.fabric8.kubernetes.api.model.GenericKubernetesResource
+import io.fabric8.kubernetes.api.model.ObjectMetaBuilder
+import io.fabric8.kubernetes.client.KubernetesClient
+import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
+import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
+import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
+import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
+import io.github.lkhun9311.gpuaas.controlapi.grpc.basic
+import io.github.lkhun9311.gpuaas.controlapi.grpc.statusOf
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutState
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.createReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.INFERENCE_DEPLOYMENTS
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
+import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
+import io.grpc.Metadata
+import io.grpc.Status
+import java.time.Duration
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+
+/**
+ * ModelReleaseService over an in-process server, with the production interceptor, against a fabric8 CRUD apiserver.
+ *
+ * The apiserver keeps state and enforces resourceVersion, but runs no controller, so [report] plays the controller's
+ * part by writing the status it would write; the kind rehearsal (hack/model-release/grpc-rehearse-kind.sh) is where the
+ * real controller answers.
+ *
+ * Mutations that turn this red (recorded in docs/superpowers/specs/2026-12-16-grpc-model-release-design.md): drop the
+ * namespace comparison from ModelReleaseService.authorize, or write the current release instead of the kept one in
+ * ModelReleaseService.rollback.
+ */
+@EnableKubernetesMockClient(crud = true)
+class ModelReleaseGrpcTest : PostgresTest() {
+
+    @Autowired lateinit var production: GrpcServices
+
+    lateinit var client: KubernetesClient
+
+    private lateinit var server: InProcessGrpc
+    private lateinit var stub: ModelReleaseServiceCoroutineStub
+
+    @BeforeEach
+    fun start() {
+        policy("team-a", "serving-a")
+        policy("team-b", "serving-b")
+        deployment("serving-a", "chat")
+        deployment("serving-b", "chat")
+        val releases = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
+        val service = ModelReleaseGrpcService(releases, ClusterCalls(Duration.ofSeconds(5)), Duration.ofSeconds(20), Duration.ofMillis(20))
+        // The interceptor is production's own bean, so authentication is exactly what the real port runs.
+        server = InProcessGrpc(GrpcServices(listOf(service), production.auth))
+        stub = ModelReleaseServiceCoroutineStub(server.channel)
+    }
+
+    @AfterEach
+    fun stop() = server.close()
+
+    // --- fixtures -----------------------------------------------------------------------------------------------
+
+    private fun policy(tenant: String, namespace: String) {
+        val p = GenericKubernetesResource()
+        p.apiVersion = "platform.lkhun9311.github.io/v1"
+        p.kind = "GPUQuotaPolicy"
+        p.metadata = ObjectMetaBuilder().withName(tenant).build()
+        p.additionalProperties["spec"] = mutableMapOf<String, Any?>("tenant" to tenant, "targetNamespace" to namespace)
+        client.genericKubernetesResources(GPU_QUOTA_POLICIES).resource(p).create()
+    }
+
+    /** A deployment serving r1, recorded as r1, Ready at its generation, as the controller leaves a settled one. */
+    private fun deployment(namespace: String, name: String) {
+        val d = GenericKubernetesResource()
+        d.apiVersion = "platform.lkhun9311.github.io/v1"
+        d.kind = "InferenceDeployment"
+        d.metadata = ObjectMetaBuilder().withName(name).withNamespace(namespace)
+            .addToAnnotations(
+                RELEASE_ANNOTATION,
+                """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":""}""",
+            )
+            .build()
+        d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
+            "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
+            "image" to "engine:v1",
+            "gpuCount" to 0,
+            "replicas" to 1,
+        )
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).resource(d).create()
+        report(namespace, name, "Ready", 1, "True", "MinimumReplicasAvailable")
+    }
+
+    private fun obj(namespace: String = "serving-a", name: String = "chat"): GenericKubernetesResource =
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).withName(name).get()
+
+    @Suppress("UNCHECKED_CAST")
+    private fun storageUri(o: GenericKubernetesResource) =
+        ((o.additionalProperties["spec"] as Map<String, Any?>)["model"] as Map<String, Any?>)["storageUri"]
+
+    /** Writes the status the controller writes, at the object's current generation. */
+    private fun report(
+        namespace: String,
+        name: String,
+        phase: String,
+        ready: Int,
+        available: String,
+        reason: String,
+        observed: Long? = null,
+    ) {
+        val o = obj(namespace, name)
+        val gen = observed ?: o.metadata.generation ?: 1L
+        o.additionalProperties["status"] = mutableMapOf<String, Any?>(
+            "phase" to phase,
+            "observedGeneration" to gen,
+            "readyReplicas" to ready,
+            "conditions" to listOf(
+                mapOf(
+                    "type" to "Available", "status" to available, "reason" to reason,
+                    "message" to "set by the test", "observedGeneration" to gen,
+                    "lastTransitionTime" to "2026-12-16T00:00:00Z",
+                ),
+            ),
+        )
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).resource(o).update()
+    }
+
+    private fun ref(namespace: String = "serving-a", name: String = "chat") = deploymentRef {
+        this.namespace = namespace
+        this.name = name
+    }
+
+    private fun create(user: String, storage: String, id: String, namespace: String = "serving-a", name: String = "chat"): Release =
+        runBlocking {
+            stub.createRelease(
+                createReleaseRequest {
+                    deployment = ref(namespace, name)
+                    release = releaseSpec {
+                        releaseId = id
+                        storageUri = storage
+                    }
+                },
+                basic(user),
+            )
+        }
+
+    private fun rollback(user: String, namespace: String = "serving-a", name: String = "chat"): Release =
+        runBlocking { stub.rollbackRelease(rollbackReleaseRequest { deployment = ref(namespace, name) }, basic(user)) }
+
+    private fun streamFirst(user: String, namespace: String = "serving-a", generation: Long = 0): RolloutStatus =
+        runBlocking {
+            var first: RolloutStatus? = null
+            try {
+                stub.streamRollout(
+                    streamRolloutRequest {
+                        deployment = ref(namespace)
+                        this.generation = generation
+                    },
+                    basic(user),
+                ).collect {
+                    first = it
+                    throw StopCollecting()
+                }
+            } catch (e: StopCollecting) {
+                // The first message is all this helper reads.
+            }
+            first ?: error("the stream ended without a message")
+        }
+
+    private class StopCollecting : RuntimeException()
+
+    // --- create --------------------------------------------------------------------------------------------------
+
+    @Test
+    fun theProductionServerCarriesTheReleaseService() {
+        assertThat(production.services).anyMatch { it is ModelReleaseGrpcService }
+    }
+
+    @Test
+    fun aTenantAdminReleasesInItsOwnNamespaceAndTheSpecAndRecordChangeTogether() {
+        val before = obj().metadata.generation!!
+
+        val r = create("alice", "stub://chat/r2", "r2")
+
+        val after = obj()
+        assertThat(after.metadata.generation).isGreaterThan(before)
+        assertThat(r.generation).isEqualTo(after.metadata.generation)
+        assertThat(storageUri(after)).isEqualTo("stub://chat/r2")
+        assertThat(r.current.releaseId).isEqualTo("r2")
+        assertThat(r.current.storageUri).isEqualTo("stub://chat/r2")
+        // An empty image in the request keeps the deployment's own.
+        assertThat(r.current.image).isEqualTo("engine:v1")
+        assertThat(r.previous.releaseId).isEqualTo("r1")
+        assertThat(r.previous.storageUri).isEqualTo("stub://chat/r1")
+        assertThat(after.metadata.annotations[RELEASE_ANNOTATION]).contains("\"id\":\"r2\"")
+        assertThat(after.metadata.annotations[PREVIOUS_RELEASE_ANNOTATION]).contains("stub://chat/r1")
+    }
+
+    @Test
+    fun aReleaseOnAnUnfinishedRolloutIsRefusedAndAnUnchangedOneAlreadyExists() {
+        create("alice", "stub://chat/r2", "r2")
+        // The controller has not reported on the new generation yet.
+        assertCode(statusOf { create("alice", "stub://chat/r3", "r3") }, Status.Code.FAILED_PRECONDITION)
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        assertCode(statusOf { create("alice", "stub://chat/r2", "r2-again") }, Status.Code.ALREADY_EXISTS)
+        assertCode(statusOf { create("alice", "", "empty") }, Status.Code.INVALID_ARGUMENT)
+        assertCode(statusOf { create("alice", "stub://chat/r9", "r9", name = "absent") }, Status.Code.NOT_FOUND)
+    }
+
+    // --- stream --------------------------------------------------------------------------------------------------
+
+    /**
+     * Follows a release from the controller not yet having seen it, through Progressing, to Ready, and the stream
+     * then ends by itself.
+     * Each status is written only after the previous message arrived, so the sequence does not depend on timing.
+     */
+    @Test
+    fun theStreamFollowsTheReleaseToReadyAndEnds() = runBlocking {
+        val r = create("alice", "stub://chat/r2", "r2")
+        val got = Channel<RolloutStatus>(Channel.UNLIMITED)
+        val done = async {
+            stub.streamRollout(
+                streamRolloutRequest {
+                    deployment = ref()
+                    generation = r.generation
+                },
+                basic("victor"),
+            ).collect { got.send(it) }
+        }
+        withTimeout(10_000) {
+            val first = got.receive()
+            assertThat(first.state).isEqualTo(RolloutState.ROLLOUT_STATE_NOT_OBSERVED)
+            assertThat(first.targetGeneration).isEqualTo(r.generation)
+
+            report("serving-a", "chat", "Progressing", 0, "False", "RolloutInProgress")
+            val second = got.receive()
+            assertThat(second.state).isEqualTo(RolloutState.ROLLOUT_STATE_PROGRESSING)
+            assertThat(second.observedGeneration).isEqualTo(r.generation)
+            assertThat(second.available.reason).isEqualTo("RolloutInProgress")
+
+            report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+            val third = got.receive()
+            assertThat(third.state).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
+            // The condition is the controller's, copied as it stands on the object.
+            assertThat(third.available.status).isEqualTo("True")
+            assertThat(third.available.reason).isEqualTo("MinimumReplicasAvailable")
+            assertThat(third.available.observedGeneration).isEqualTo(r.generation)
+            assertThat(third.readyReplicas).isEqualTo(1)
+
+            done.await()
+        }
+        got.close()
+        assertThat(got.tryReceive().getOrNull()).isNull()
+    }
+
+    @Test
+    fun aDegradedRolloutEndsTheStreamFailed() = runBlocking {
+        val r = create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Degraded", 0, "False", "ProgressDeadlineExceeded")
+        val all = withTimeout(10_000) {
+            val seen = ArrayList<RolloutStatus>()
+            stub.streamRollout(streamRolloutRequest {
+                deployment = ref()
+                generation = r.generation
+            }, basic("alice")).collect { seen += it }
+            seen
+        }
+        assertThat(all.map { it.state }).containsExactly(RolloutState.ROLLOUT_STATE_FAILED)
+        assertThat(all.last().available.reason).isEqualTo("ProgressDeadlineExceeded")
+    }
+
+    @Test
+    fun aNewerGenerationEndsTheStreamAborted() {
+        val r = create("alice", "stub://chat/r2", "r2")
+        rollback("alice")
+        val status = statusOf {
+            runBlocking {
+                stub.streamRollout(streamRolloutRequest {
+                    deployment = ref()
+                    generation = r.generation
+                }, basic("alice")).collect { }
+            }
+        }
+        assertCode(status, Status.Code.ABORTED)
+    }
+
+    // --- rollback ------------------------------------------------------------------------------------------------
+
+    @Test
+    fun aRollbackWritesTheKeptReleaseBackAndKeepsNothing() {
+        val released = create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+
+        val back = rollback("alice")
+
+        val after = obj()
+        assertThat(storageUri(after)).isEqualTo("stub://chat/r1")
+        assertThat(back.current.releaseId).isEqualTo("r1")
+        assertThat(back.current.storageUri).isEqualTo("stub://chat/r1")
+        assertThat(back.generation).isEqualTo(after.metadata.generation).isGreaterThan(released.generation)
+        assertThat(back.hasPrevious()).isFalse()
+        assertThat(after.metadata.annotations).doesNotContainKey(PREVIOUS_RELEASE_ANNOTATION)
+        assertThat(after.metadata.annotations[RELEASE_ANNOTATION]).contains("\"id\":\"r1\"")
+        // The history is one deep, so a second rollback has nothing to return to.
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+    }
+
+    /** A rollback is what a release that never becomes Ready needs, so it is not held to the Ready precondition. */
+    @Test
+    fun aRollbackIsAllowedWhileTheReleaseIsFailing() {
+        create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Degraded", 0, "False", "ProgressDeadlineExceeded")
+        assertThat(rollback("alice").current.storageUri).isEqualTo("stub://chat/r1")
+    }
+
+    @Test
+    fun aDeploymentWithNoKeptReleaseHasNothingToRollBackTo() {
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+    }
+
+    // --- authorisation -------------------------------------------------------------------------------------------
+
+    /**
+     * Another tenant's namespace is refused for every RPC, before the object is read, and nothing is written.
+     * A deployment that does not exist there is refused the same way, so the answer does not reveal what exists.
+     */
+    @Test
+    fun aCallIntoAnotherTenantsNamespaceIsPermissionDenied() {
+        val before = obj()
+        assertCode(statusOf { create("bob", "stub://chat/evil", "evil") }, Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { rollback("bob") }, Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { streamFirst("bob") }, Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { create("bob", "stub://chat/evil", "evil", name = "absent") }, Status.Code.PERMISSION_DENIED)
+        val after = obj()
+        assertThat(storageUri(after)).isEqualTo("stub://chat/r1")
+        assertThat(after.metadata.resourceVersion).isEqualTo(before.metadata.resourceVersion)
+        // The same caller may act in its own namespace, so the refusal above is the namespace's and not the role's.
+        assertThat(create("bob", "stub://chat/b2", "b2", namespace = "serving-b").current.releaseId).isEqualTo("b2")
+    }
+
+    @Test
+    fun aViewerWatchesButCannotReleaseAndAUsageReaderDoesNeither() {
+        assertCode(statusOf { create("victor", "stub://chat/r2", "r2") }, Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { rollback("victor") }, Status.Code.PERMISSION_DENIED)
+        assertThat(streamFirst("victor").state).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
+        assertCode(statusOf { create("billing", "stub://chat/r2", "r2") }, Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { streamFirst("billing") }, Status.Code.PERMISSION_DENIED)
+    }
+
+    @Test
+    fun anAdminActsInAnyNamespace() {
+        assertThat(create("root", "stub://chat/r2", "r2", namespace = "serving-b").current.releaseId).isEqualTo("r2")
+    }
+
+    /** A tenant whose policy is gone has no namespace, as the gateway then routes it nowhere. */
+    @Test
+    fun aTenantWithoutAPolicyHasNoNamespace() {
+        client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-b").delete()
+        assertCode(statusOf { create("bob", "stub://chat/b2", "b2", namespace = "serving-b") }, Status.Code.PERMISSION_DENIED)
+    }
+
+    @Test
+    fun theInterceptorStillRefusesMissingCredentials() {
+        val status = statusOf {
+            runBlocking { stub.rollbackRelease(rollbackReleaseRequest { deployment = ref() }, Metadata()) }
+        }
+        assertCode(status, Status.Code.UNAUTHENTICATED)
+    }
+}

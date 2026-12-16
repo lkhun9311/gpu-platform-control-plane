@@ -1,0 +1,38 @@
+# ModelReleaseService as a release pipeline is written against it.
+# Every line must stay present: a removed, renumbered or retyped field, enum value or RPC fails ModelReleaseContractTest.
+rpc gpuaas.controlapi.v1.ModelReleaseService.CreateRelease(gpuaas.controlapi.v1.CreateReleaseRequest) returns (gpuaas.controlapi.v1.Release)
+rpc gpuaas.controlapi.v1.ModelReleaseService.StreamRollout(gpuaas.controlapi.v1.StreamRolloutRequest) returns (stream gpuaas.controlapi.v1.RolloutStatus)
+rpc gpuaas.controlapi.v1.ModelReleaseService.RollbackRelease(gpuaas.controlapi.v1.RollbackReleaseRequest) returns (gpuaas.controlapi.v1.Release)
+field DeploymentRef.namespace = 1 string
+field DeploymentRef.name = 2 string
+field ReleaseSpec.release_id = 1 string
+field ReleaseSpec.storage_uri = 2 string
+field ReleaseSpec.image = 3 string
+field ReleaseSpec.model_revision = 4 string
+field CreateReleaseRequest.deployment = 1 gpuaas.controlapi.v1.DeploymentRef
+field CreateReleaseRequest.release = 2 gpuaas.controlapi.v1.ReleaseSpec
+field RollbackReleaseRequest.deployment = 1 gpuaas.controlapi.v1.DeploymentRef
+field Release.deployment = 1 gpuaas.controlapi.v1.DeploymentRef
+field Release.generation = 2 int64
+field Release.current = 3 gpuaas.controlapi.v1.ReleaseSpec
+field Release.previous = 4 gpuaas.controlapi.v1.ReleaseSpec
+field StreamRolloutRequest.deployment = 1 gpuaas.controlapi.v1.DeploymentRef
+field StreamRolloutRequest.generation = 2 int64
+field RolloutCondition.type = 1 string
+field RolloutCondition.status = 2 string
+field RolloutCondition.reason = 3 string
+field RolloutCondition.message = 4 string
+field RolloutCondition.observed_generation = 5 int64
+field RolloutStatus.target_generation = 1 int64
+field RolloutStatus.generation = 2 int64
+field RolloutStatus.observed_generation = 3 int64
+field RolloutStatus.phase = 4 string
+field RolloutStatus.ready_replicas = 5 int32
+field RolloutStatus.available = 6 gpuaas.controlapi.v1.RolloutCondition
+field RolloutStatus.state = 7 gpuaas.controlapi.v1.RolloutState
+enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_UNSPECIFIED = 0
+enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_NOT_OBSERVED = 1
+enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_PENDING = 2
+enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_PROGRESSING = 3
+enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_READY = 4
+enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_FAILED = 5

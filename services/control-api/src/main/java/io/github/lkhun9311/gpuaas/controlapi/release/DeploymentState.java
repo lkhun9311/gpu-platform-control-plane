@@ -1,0 +1,30 @@
+package io.github.lkhun9311.gpuaas.controlapi.release;
+
+/**
+ * One read of an InferenceDeployment: what its spec serves, what the release calls recorded on it, and its status.
+ *
+ * @param version the object's resourceVersion, which a write must still match
+ * @param spec the release fields as the spec holds them, with no name
+ * @param recorded the release the last release call wrote, or null; stale when the spec was edited since
+ * @param previous the rollback target the last release call kept, or null
+ * @param hasEngine whether spec.engine is set, which is where spec.engine.vllm.modelRevision lives
+ */
+public record DeploymentState(
+        String namespace,
+        String name,
+        String version,
+        ModelRelease spec,
+        ModelRelease recorded,
+        ModelRelease previous,
+        boolean hasEngine,
+        RolloutStatus status) {
+
+    /**
+     * The release the spec serves now.
+     * The recorded name is kept only while the spec still serves what it named, so an edit made outside this API is
+     * reported, and kept as a rollback target, under no name rather than under the name of what it replaced.
+     */
+    public ModelRelease serving() {
+        return recorded != null && recorded.servesSameAs(spec) ? recorded : spec.named("");
+    }
+}

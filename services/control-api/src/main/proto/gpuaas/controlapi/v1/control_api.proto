@@ -1,5 +1,6 @@
 // The control API's gRPC interface for model-serving-side callers.
-// It is a second front end over the same domain services as the REST API, and it only reads.
+// KeyService and UsageService are a second front end over the same domain services as the REST API, and only read.
+// ModelReleaseService writes, and only the model an InferenceDeployment serves.
 // Every call carries the REST accounts' credentials as `authorization: Basic <base64 user:password>` metadata.
 syntax = "proto3";
 
@@ -108,4 +109,102 @@ message UsageRecord {
   optional string cost_usd = 9;
   google.protobuf.Timestamp started_at = 10;
   google.protobuf.Timestamp ended_at = 11;
+}
+
+// Releases a model on an InferenceDeployment, and rolls it back, through the rollout its controller already runs.
+// A release is a change to the object's spec, so the controller replaces the engines exactly as for any other edit.
+// A caller bound to a tenant may name only the namespace its tenant's GPUQuotaPolicy targets, the namespace the gateway
+// routes that tenant to; any other namespace is PERMISSION_DENIED before the object is read.
+// docs/superpowers/specs/2026-12-16-grpc-model-release-design.md gives the reasons and the rejected alternatives.
+service ModelReleaseService {
+  // Writes the release into spec.model.storageUri, and into spec.image and spec.engine.vllm.modelRevision when set.
+  // The release it replaces is kept on the object as the rollback target.
+  // FAILED_PRECONDITION while the deployment is not Ready at its current generation, so a release never stacks on an
+  // unfinished one; ALREADY_EXISTS when the spec already serves it; ABORTED when the object changed while being written.
+  rpc CreateRelease(CreateReleaseRequest) returns (Release);
+
+  // Sends the rollout status of one generation each time it changes, and ends after READY or FAILED for it.
+  // It ends ABORTED when a newer generation supersedes it, and DEADLINE_EXCEEDED at the server's stream limit.
+  rpc StreamRollout(StreamRolloutRequest) returns (stream RolloutStatus);
+
+  // Writes the kept release back into the spec, which the controller rolls out as it would any release.
+  // The history is one deep: the rolled-back release is not kept, so a second rollback is FAILED_PRECONDITION.
+  rpc RollbackRelease(RollbackReleaseRequest) returns (Release);
+}
+
+message DeploymentRef {
+  string namespace = 1;
+  string name = 2;
+}
+
+// The fields that decide which model an InferenceDeployment serves.
+message ReleaseSpec {
+  // A name the caller chooses, such as a registry revision; recorded on the object, never interpreted.
+  // Empty on a release this service did not write.
+  string release_id = 1;
+  // Required in CreateRelease.
+  string storage_uri = 2;
+  // Empty in CreateRelease keeps the deployment's image.
+  string image = 3;
+  // Empty in CreateRelease keeps the engine's revision; INVALID_ARGUMENT when set on a deployment without spec.engine.
+  string model_revision = 4;
+}
+
+message CreateReleaseRequest {
+  DeploymentRef deployment = 1;
+  ReleaseSpec release = 2;
+}
+
+message RollbackReleaseRequest {
+  DeploymentRef deployment = 1;
+}
+
+message Release {
+  DeploymentRef deployment = 1;
+  // The object's generation after the write, which StreamRollout takes to follow this release.
+  int64 generation = 2;
+  ReleaseSpec current = 3;
+  // The rollback target; unset when there is none.
+  ReleaseSpec previous = 4;
+}
+
+message StreamRolloutRequest {
+  DeploymentRef deployment = 1;
+  // The generation to follow; 0 follows the object's generation when the stream starts.
+  int64 generation = 2;
+}
+
+enum RolloutState {
+  ROLLOUT_STATE_UNSPECIFIED = 0;
+  // The controller has not yet reported on this generation, so the status describes an older spec.
+  ROLLOUT_STATE_NOT_OBSERVED = 1;
+  // Phase Pending: no replica is ready.
+  ROLLOUT_STATE_PENDING = 2;
+  // Phase Progressing.
+  ROLLOUT_STATE_PROGRESSING = 3;
+  // Phase Ready at this generation; the stream ends after it.
+  ROLLOUT_STATE_READY = 4;
+  // Phase Degraded at this generation; the stream ends after it.
+  ROLLOUT_STATE_FAILED = 5;
+}
+
+// The controller's Available condition, copied as it stands on the object.
+message RolloutCondition {
+  string type = 1;
+  string status = 2;
+  string reason = 3;
+  string message = 4;
+  int64 observed_generation = 5;
+}
+
+message RolloutStatus {
+  int64 target_generation = 1;
+  // The object's generation now, which is past target_generation once a newer spec was written.
+  int64 generation = 2;
+  int64 observed_generation = 3;
+  string phase = 4;
+  int32 ready_replicas = 5;
+  // Unset until the controller has set the condition.
+  RolloutCondition available = 6;
+  RolloutState state = 7;
 }
