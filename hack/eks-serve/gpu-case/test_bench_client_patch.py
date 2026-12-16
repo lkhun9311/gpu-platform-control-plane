@@ -11,7 +11,6 @@ client sent and asked for, and the timing fields are the ones the unpatched func
 
 import asyncio
 import dataclasses
-import importlib.util
 import json
 import os
 import shutil
