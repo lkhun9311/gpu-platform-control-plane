@@ -1,0 +1,12 @@
+{"watch": "node", "start": 1797147719.43044}
+{"deleting": false, "gpu_allocatable": null, "gpu_fault_taint": false, "name": "node-c", "ns": null, "t": 1797147719.889463, "type": "ADDED", "uid": "22ee4a60-b9fb-4e4b-a9a7-0e687341a48e"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-a", "ns": null, "t": 1797147719.8895729, "type": "ADDED", "uid": "dda0790e-8a72-4fd3-b910-f9340b54ccfa"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-b", "ns": null, "t": 1797147719.8896239, "type": "ADDED", "uid": "325501a5-2ded-470b-adfb-36c8871c7ef8"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": true, "name": "node-a", "ns": null, "t": 1797147758.9157383, "type": "MODIFIED", "uid": "dda0790e-8a72-4fd3-b910-f9340b54ccfa"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": true, "name": "node-a", "ns": null, "t": 1797147785.2730076, "type": "MODIFIED", "uid": "dda0790e-8a72-4fd3-b910-f9340b54ccfa"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-b", "ns": null, "t": 1797147808.0034258, "type": "MODIFIED", "uid": "325501a5-2ded-470b-adfb-36c8871c7ef8"}
+{"deleting": false, "gpu_allocatable": null, "gpu_fault_taint": false, "name": "node-c", "ns": null, "t": 1797147927.8074942, "type": "MODIFIED", "uid": "22ee4a60-b9fb-4e4b-a9a7-0e687341a48e"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": true, "name": "node-a", "ns": null, "t": 1797148091.7879798, "type": "MODIFIED", "uid": "dda0790e-8a72-4fd3-b910-f9340b54ccfa"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-b", "ns": null, "t": 1797148114.7896163, "type": "MODIFIED", "uid": "325501a5-2ded-470b-adfb-36c8871c7ef8"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-a", "ns": null, "t": 1797148124.918068, "type": "MODIFIED", "uid": "dda0790e-8a72-4fd3-b910-f9340b54ccfa"}
+{"watch": "node", "end": 1797148141.746818}

@@ -1,0 +1,6 @@
+{"watch": "node", "start": 1797146938.9829974}
+{"deleting": false, "gpu_allocatable": null, "gpu_fault_taint": false, "name": "node-c", "ns": null, "t": 1797146939.3661268, "type": "ADDED", "uid": "22ee4a60-b9fb-4e4b-a9a7-0e687341a48e"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-a", "ns": null, "t": 1797146939.3662705, "type": "ADDED", "uid": "dda0790e-8a72-4fd3-b910-f9340b54ccfa"}
+{"deleting": false, "gpu_allocatable": "1", "gpu_fault_taint": false, "name": "node-b", "ns": null, "t": 1797146939.3663476, "type": "ADDED", "uid": "325501a5-2ded-470b-adfb-36c8871c7ef8"}
+{"deleting": false, "gpu_allocatable": null, "gpu_fault_taint": false, "name": "node-c", "ns": null, "t": 1797147011.8442261, "type": "MODIFIED", "uid": "22ee4a60-b9fb-4e4b-a9a7-0e687341a48e"}
+{"watch": "node", "end": 1797147112.0164323}

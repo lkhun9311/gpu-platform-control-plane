@@ -1,0 +1,158 @@
+07:19:44Z  serving failover: target eks, arms N1 B1 C1 E1 C2 E2 C3 E3 S1 S2 S3, out ~/workspace/temp/tmp-disk/launch/ws10-gpu-failover-155633/ex/eks-session-20261213T065635Z/serving-failover/run
+namespace/failover-client created
+application.argoproj.io/gpu-platform-root patched
+application.argoproj.io/gpu-platform-operator patched
+07:19:53Z  operator cannot create pods --subresource=eviction
+clusterrole.rbac.authorization.k8s.io/failover-serving-eviction created
+clusterrolebinding.rbac.authorization.k8s.io/failover-serving-eviction created
+nodehealth.platform.lkhun9311.github.io/failover-node-a created
+nodehealth.platform.lkhun9311.github.io/failover-node-b created
+configmap/dcgm-exporter-metrics created
+service/dcgm-exporter created
+daemonset.apps/dcgm-exporter created
+Waiting for daemon set "dcgm-exporter" rollout to finish: 0 of 2 updated pods are available...
+Waiting for daemon set "dcgm-exporter" rollout to finish: 1 of 2 updated pods are available...
+daemon set "dcgm-exporter" successfully rolled out
+07:20:30Z  removing inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap from serve-a
+inferencedeployment.platform.lkhun9311.github.io "qwen25-3b-holdcap" deleted from serve-a namespace
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota patched
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/prepull-node-a created
+Warning: metadata.name: this is used in the Pod's hostname, which can result in surprising behavior; a DNS label is recommended: [must not contain dots]
+pod/prepull-node-b created
+pod "prepull-node-a" deleted from failover-client namespace
+pod "prepull-node-b" deleted from failover-client namespace
+inferencedeployment.platform.lkhun9311.github.io/failover created (server dry run)
+configmap/failover-client created
+pod/client created
+pod/client condition met
+secret/gateway-api-keys patched
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover created
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+deployment.apps/gpu-platform-control-plane-controller-manager patched (no change)
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+07:28:58Z  N1: engine failover-849696978d-cvgj6 on node-a, other node-b
+deployment.apps/gpu-platform-control-plane-controller-manager patched (no change)
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+07:31:59Z  B1: engine failover-849696978d-cvgj6 on node-a, other node-b
+Successfully injected field info.
+Successfully injected field info.
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+07:35:33Z  C1: engine failover-849696978d-cvgj6 on node-a, other node-b
+Successfully injected field info.
+Successfully injected field info.
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+07:41:58Z  E1: engine failover-849696978d-cvgj6 on node-a, other node-b
+Successfully injected field info.
+07:45:49Z  E1: engine moved: failover-849696978d-6bgjv eccb117b-d0a2-4cfe-ba20-d39f0247be7a node-b
+Successfully injected field info.
+pod/probe-e1 created
+pod "probe-e1" deleted from failover-client namespace
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+07:49:38Z  C2: engine failover-849696978d-6bgjv on node-b, other node-a
+Successfully injected field info.
+Successfully injected field info.
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+07:56:04Z  E2: engine failover-849696978d-6bgjv on node-b, other node-a
+Successfully injected field info.
+07:59:36Z  E2: engine moved: failover-849696978d-4lhgm 7d020363-31d9-4260-9b0e-785de432ace2 node-a
+Successfully injected field info.
+pod/probe-e2 created
+pod "probe-e2" deleted from failover-client namespace
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+08:03:27Z  C3: engine failover-849696978d-4lhgm on node-a, other node-b
+Successfully injected field info.
+Successfully injected field info.
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+08:09:53Z  E3: engine failover-849696978d-4lhgm on node-a, other node-b
+Successfully injected field info.
+08:13:25Z  E3: engine moved: failover-849696978d-8btkh b29fbfe4-223d-4876-ab6f-59b862e8f12e node-b
+Successfully injected field info.
+pod/probe-e3 created
+pod "probe-e3" deleted from failover-client namespace
+deployment.apps/gpu-platform-control-plane-controller-manager patched (no change)
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched
+08:19:23Z  S1: engine failover-76487c7bfd-tzcvl on node-a, other node-b
+Successfully injected field info.
+08:23:18Z  S1: engine moved: failover-6944997d7f-jwksz fec70482-49a0-4948-8384-59dbedfe2214 node-b
+Successfully injected field info.
+pod/probe-s1 created
+pod "probe-s1" deleted from failover-client namespace
+deployment.apps/gpu-platform-control-plane-controller-manager patched (no change)
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+08:26:30Z  S2: engine failover-6944997d7f-jwksz on node-b, other node-a
+Successfully injected field info.
+08:30:12Z  S2: engine moved: failover-89676bf96-9xbkh 85168198-34bf-4827-a92f-05974298d680 node-a
+Successfully injected field info.
+pod/probe-s2 created
+pod "probe-s2" deleted from failover-client namespace
+deployment.apps/gpu-platform-control-plane-controller-manager patched (no change)
+deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
+inferencedeployment.platform.lkhun9311.github.io/failover patched (no change)
+08:33:26Z  S3: engine failover-89676bf96-9xbkh on node-a, other node-b
+Successfully injected field info.
+08:37:19Z  S3: engine moved: failover-66fc497fd9-wwvfg 54faa5fe-7e37-4fea-a8e2-fd83ce19230b node-b
+Successfully injected field info.
+pod/probe-s3 created
+pod "probe-s3" deleted from failover-client namespace
+08:40:29Z  cleanup
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+Successfully injected field info.
+inferencedeployment.platform.lkhun9311.github.io "failover" deleted from serve-a namespace
+namespace "failover-client" deleted
+secret/gateway-api-keys patched
+deployment.apps/gpu-platform-control-plane-controller-manager patched
+gpuquotapolicy.platform.lkhun9311.github.io/serve-a-quota patched
+inferencedeployment.platform.lkhun9311.github.io/qwen25-3b-holdcap created
+nodehealth.platform.lkhun9311.github.io "failover-node-a" deleted
+nodehealth.platform.lkhun9311.github.io "failover-node-b" deleted
+clusterrolebinding.rbac.authorization.k8s.io "failover-serving-eviction" deleted
+clusterrole.rbac.authorization.k8s.io "failover-serving-eviction" deleted
+configmap "dcgm-exporter-metrics" deleted from gpu-platform-control-plane-system namespace
+service "dcgm-exporter" deleted from gpu-platform-control-plane-system namespace
+daemonset.apps "dcgm-exporter" deleted from gpu-platform-control-plane-system namespace
+application.argoproj.io/gpu-platform-operator patched
+application.argoproj.io/gpu-platform-root patched
+08:40:42Z  cleanup done (exit 1)

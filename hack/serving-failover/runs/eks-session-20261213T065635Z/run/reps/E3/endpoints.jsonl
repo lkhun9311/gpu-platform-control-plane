@@ -1,0 +1,7 @@
+{"watch": "endpointslice", "start": 1797149394.024447}
+{"deleting": false, "name": "failover-dtrzd", "ns": "serve-a", "ready_pods": ["failover-849696978d-4lhgm"], "service": "failover", "t": 1797149394.4387157, "type": "ADDED", "uid": "2b906296-4ceb-41b8-a389-b468dd6362a6"}
+{"deleting": false, "name": "failover-dtrzd", "ns": "serve-a", "ready_pods": [], "service": "failover", "t": 1797149433.3967335, "type": "MODIFIED", "uid": "2b906296-4ceb-41b8-a389-b468dd6362a6"}
+{"deleting": false, "name": "failover-dtrzd", "ns": "serve-a", "ready_pods": [], "service": "failover", "t": 1797149434.5456653, "type": "MODIFIED", "uid": "2b906296-4ceb-41b8-a389-b468dd6362a6"}
+{"deleting": false, "name": "failover-dtrzd", "ns": "serve-a", "ready_pods": [], "service": "failover", "t": 1797149435.2404199, "type": "MODIFIED", "uid": "2b906296-4ceb-41b8-a389-b468dd6362a6"}
+{"deleting": false, "name": "failover-dtrzd", "ns": "serve-a", "ready_pods": ["failover-849696978d-8btkh"], "service": "failover", "t": 1797149603.8499827, "type": "MODIFIED", "uid": "2b906296-4ceb-41b8-a389-b468dd6362a6"}
+{"watch": "endpointslice", "end": 1797149791.643226}

@@ -1,0 +1,56 @@
+{
+ "arm": "S",
+ "clock": [
+  {
+   "half_rtt_s": 0.2601430416107178,
+   "offset_s": 0.24350500106811523
+  },
+  {
+   "half_rtt_s": 0.27765953540802,
+   "offset_s": 0.25978851318359375
+  }
+ ],
+ "engine": "failover",
+ "engine_ns": "serve-a",
+ "expect_gpu": true,
+ "faulted": "node-b",
+ "gpu": {
+  "faulted_card_uuid": "GPU-e50511d0-f285-081c-953c-c5e3a00992ef",
+  "new_pod_success_delta": 335.0,
+  "new_pod_uuid": "GPU-91db2e4e-72a0-132f-1add-22d811f8c251",
+  "other_card_uuid": "GPU-91db2e4e-72a0-132f-1add-22d811f8c251",
+  "success_after": 341.0,
+  "success_before": 6.0
+ },
+ "mode": "dcgm",
+ "node_uids_end": {
+  "node-a": "dda0790e-8a72-4fd3-b910-f9340b54ccfa",
+  "node-b": "325501a5-2ded-470b-adfb-36c8871c7ef8"
+ },
+ "node_uids_start": {
+  "node-a": "dda0790e-8a72-4fd3-b910-f9340b54ccfa",
+  "node-b": "325501a5-2ded-470b-adfb-36c8871c7ef8"
+ },
+ "old_pod": {
+  "name": "failover-6944997d7f-jwksz",
+  "uid": "fec70482-49a0-4948-8384-59dbedfe2214"
+ },
+ "other": "node-a",
+ "reading_token": "DCGM_FI_DEV_ECC_SBE_VOL_TOTAL=1",
+ "rep": 2,
+ "return_probe": {
+  "elapsed_s": 7.543,
+  "node": "node-b",
+  "ok": true,
+  "phase": "Succeeded"
+ },
+ "runner_ns": "failover-client",
+ "stimulus_seen": "79",
+ "t_clear0": 1797150785.5107207,
+ "t_clear1": 1797150786.350402,
+ "t_inj0": 1797150428.5233927,
+ "t_inj1": 1797150429.3850605,
+ "t_window_end": 1797150782.9224029,
+ "target": "eks",
+ "value": "79"
+}
