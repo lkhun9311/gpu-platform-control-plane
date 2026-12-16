@@ -23,6 +23,12 @@ import kotlinx.coroutines.runBlocking
  *   <host:port> <user> create <namespace> <name> <release id> <storage uri>
  *   <host:port> <user> rollback <namespace> <name>
  *   <host:port> <user> stream <namespace> <name> <generation>
+ *   <host:port> <user> create-follow <namespace> <name> <release id> <storage uri>
+ *   <host:port> <user> rollback-follow <namespace> <name>
+ *
+ * The -follow verbs print the answer, then stream the generation it names from the same process.
+ * A second process would start a JVM first, and a stub rollout can finish within that time, so its stream would see
+ * only the end.
  *
  * The password is read from RELEASE_CLI_PASSWORD, so it is not on the command line for ps to show.
  * Each answer, or each streamed message, is one JSON line on stdout.
@@ -54,11 +60,18 @@ fun main(args: Array<String>) {
         println(printer.print(m))
         System.out.flush()
     }
+    suspend fun follow(generation: Long) = stub.streamRollout(
+        streamRolloutRequest {
+            deployment = ref
+            this.generation = generation
+        },
+        headers,
+    ).collect { print(it) }
     val code = try {
         runBlocking {
             when (verb) {
-                "create" -> print(
-                    stub.createRelease(
+                "create", "create-follow" -> {
+                    val r = stub.createRelease(
                         createReleaseRequest {
                             deployment = ref
                             release = releaseSpec {
@@ -67,9 +80,19 @@ fun main(args: Array<String>) {
                             }
                         },
                         headers,
-                    ),
-                )
-                "rollback" -> print(stub.rollbackRelease(rollbackReleaseRequest { deployment = ref }, headers))
+                    )
+                    print(r)
+                    if (verb == "create-follow") {
+                        follow(r.generation)
+                    }
+                }
+                "rollback", "rollback-follow" -> {
+                    val r = stub.rollbackRelease(rollbackReleaseRequest { deployment = ref }, headers)
+                    print(r)
+                    if (verb == "rollback-follow") {
+                        follow(r.generation)
+                    }
+                }
                 "stream" -> stub.streamRollout(
                     streamRolloutRequest {
                         deployment = ref

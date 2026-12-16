@@ -22,6 +22,7 @@
 #   release        create r2 answers a generation above the one before, and its stream ends READY at that generation
 #   rollback       rollback answers r1 at a newer generation, and its stream ends READY there
 #   matches        each stream's last message equals the controller's status and Available condition read after it
+#   consistent     every streamed message's state is the one its phase maps to, at the condition's own generation
 #   rendered       after each, the Deployment's Pod template carries that release's storage URI and the rollout is done
 #   one-deep       a second rollback is FAILED_PRECONDITION
 set -uo pipefail
@@ -116,6 +117,29 @@ if got != want:
     sys.exit(1)
 EOF
 }
+# consistent STREAM: every message's state follows from its own phase and generations, as the controller wrote them.
+# The intermediate messages cannot be compared with a later kubectl read, so each is checked against itself.
+consistent() {
+  python3 -I - "$1" <<'PY'
+import json, sys
+phase_state = {"Ready": "ROLLOUT_STATE_READY", "Degraded": "ROLLOUT_STATE_FAILED",
+               "Pending": "ROLLOUT_STATE_PENDING", "Progressing": "ROLLOUT_STATE_PROGRESSING"}
+for n, line in enumerate(open(sys.argv[1]).read().splitlines(), 1):
+    m = json.loads(line)
+    target, observed = int(m["targetGeneration"]), int(m["observedGeneration"])
+    want = "ROLLOUT_STATE_NOT_OBSERVED" if observed < target else phase_state.get(m["phase"], "ROLLOUT_STATE_NOT_OBSERVED")
+    ok = m["state"] == want
+    if observed >= target:
+        cond = m.get("available") or {}
+        ok = ok and int(cond.get("observedGeneration", -1)) == observed
+        ok = ok and (cond.get("status") == "True") == (m["phase"] == "Ready")
+    if not ok:
+        print(f"message {n} is inconsistent: {line}")
+        sys.exit(1)
+PY
+}
+# states STREAM: the sequence of states streamed, as a JSON list.
+states() { jq -s -c '[.[].state | sub("ROLLOUT_STATE_"; "")]' "$1"; }
 # rendered NS NAME URI: the Deployment's Pod template runs URI and its rollout has finished.
 rendered() {
   local dep
@@ -157,8 +181,10 @@ k -n serving get inferencedeployment stub-llm >/dev/null || die "serving/stub-ll
 cat "$REC/settings.txt" | tee -a "$LOG"
 
 step "1. build and load the control API image"
-(cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
-run docker build -t "$TAG" services/control-api || die "docker build"
+# Build output stays out of the record, because Gradle prints absolute paths of the machine that ran it.
+(cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >"$WORK/build.log" 2>&1 || die "bootJar"
+docker build -t "$TAG" services/control-api >"$WORK/docker.log" 2>&1 || die "docker build"
+log "built $TAG"
 # Postgres is pulled by the nodes: kind load of the local multi-platform postgres:16-alpine fails on a platform whose
 # content was never downloaded ("content digest ... not found").
 run kind load docker-image --name "$KIND_CLUSTER" "$TAG" || die "kind load"
@@ -172,7 +198,7 @@ control-api:
     - {name: a-admin, password: "{noop}$TENANT_PW", role: TENANT_ADMIN, tenant: tenant-a}
     - {name: p-viewer, password: "{noop}$TENANT_PW", role: VIEWER, tenant: premium}
   grpc:
-    rollout-poll-interval: 500ms
+    rollout-poll-interval: 200ms
 EOF
 k apply -f - >>"$LOG" 2>&1 <<EOF || die "apply namespaces and RBAC"
 apiVersion: v1
@@ -207,9 +233,10 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $ROLE}
 subjects:
   - {kind: ServiceAccount, name: control-api, namespace: $CNS}
 EOF
-run k -n "$CNS" create secret generic control-api-db --from-literal=password="$(head -c 12 /dev/urandom | base64 | tr -d '/+=')" \
-  || die "db secret"
-run k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" \
+# The secrets are created without echoing the command, so no password reaches the record.
+head -c 12 /dev/urandom | base64 | tr -d '/+=\n' > "$WORK/db-password"
+k -n "$CNS" create secret generic control-api-db --from-file=password="$WORK/db-password" >>"$LOG" 2>&1 || die "db secret"
+k -n "$CNS" create secret generic control-api-config --from-file=application.yaml="$WORK/application.yaml" >>"$LOG" 2>&1 \
   || die "config secret"
 k apply -f - >>"$LOG" 2>&1 <<EOF || die "apply control API"
 apiVersion: apps/v1
@@ -330,34 +357,42 @@ step "5. tenant-read: premium's viewer in serving"
 cli p-viewer "$TENANT_PW" stream serving stub-llm 0 > "$REC/tenant-read-stream.jsonl"
 [ "$(tail -1 "$REC/tenant-read-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] || die "tenant read did not end READY"
 matches "$REC/tenant-read-stream.jsonl" serving stub-llm || die "tenant read disagrees with the controller"
+consistent "$REC/tenant-read-stream.jsonl" || die "tenant read has an inconsistent message"
 record tenant_read_matches_controller true
 
 step "6. release r2 through the API and follow it"
-cli root "$ADMIN_PW" create "$RNS" "$NAME" r2 "$R2" > "$REC/release.json"
+# One process writes and then follows, so the stream starts within milliseconds of the write.
+cli root "$ADMIN_PW" create-follow "$RNS" "$NAME" r2 "$R2" > "$WORK/release.out"
+head -1 "$WORK/release.out" > "$REC/release.json"
+tail -n +2 "$WORK/release.out" > "$REC/release-stream.jsonl"
 jq -e '.error' "$REC/release.json" >/dev/null 2>&1 && die "release refused: $(cat "$REC/release.json")"
 G2=$(jq -r .generation "$REC/release.json")
 [ "$G2" -gt "$G1" ] || die "release generation $G2 is not above $G1"
 [ "$(jq -r .current.releaseId "$REC/release.json")" = r2 ] || die "release did not answer r2"
 [ "$(jq -r .previous.storageUri "$REC/release.json")" = "$R1" ] || die "release did not keep r1"
-cli root "$ADMIN_PW" stream "$RNS" "$NAME" "$G2" > "$REC/release-stream.jsonl"
 [ "$(tail -1 "$REC/release-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
   || die "release stream did not end READY: $(tail -1 "$REC/release-stream.jsonl")"
 [ "$(tail -1 "$REC/release-stream.jsonl" | jq -r .observedGeneration)" = "$G2" ] || die "release stream ended off its generation"
 matches "$REC/release-stream.jsonl" "$RNS" "$NAME" || die "release stream disagrees with the controller"
+consistent "$REC/release-stream.jsonl" || die "release stream has an inconsistent message"
+record release_states "$(states "$REC/release-stream.jsonl")"
 rendered "$RNS" "$NAME" "$R2" || die "the Deployment does not run r2"
 infd "$RNS" "$NAME" | jq '{generation: .metadata.generation, status: .status}' > "$REC/after-release-object.json"
 record release_ready_at_generation "$G2"
 
 step "7. roll back through the API and follow it"
-cli root "$ADMIN_PW" rollback "$RNS" "$NAME" > "$REC/rollback.json"
+cli root "$ADMIN_PW" rollback-follow "$RNS" "$NAME" > "$WORK/rollback.out"
+head -1 "$WORK/rollback.out" > "$REC/rollback.json"
+tail -n +2 "$WORK/rollback.out" > "$REC/rollback-stream.jsonl"
 jq -e '.error' "$REC/rollback.json" >/dev/null 2>&1 && die "rollback refused: $(cat "$REC/rollback.json")"
 G3=$(jq -r .generation "$REC/rollback.json")
 [ "$G3" -gt "$G2" ] || die "rollback generation $G3 is not above $G2"
 [ "$(jq -r .current.storageUri "$REC/rollback.json")" = "$R1" ] || die "rollback did not return to r1"
-cli root "$ADMIN_PW" stream "$RNS" "$NAME" "$G3" > "$REC/rollback-stream.jsonl"
 [ "$(tail -1 "$REC/rollback-stream.jsonl" | jq -r .state)" = ROLLOUT_STATE_READY ] \
   || die "rollback stream did not end READY: $(tail -1 "$REC/rollback-stream.jsonl")"
 matches "$REC/rollback-stream.jsonl" "$RNS" "$NAME" || die "rollback stream disagrees with the controller"
+consistent "$REC/rollback-stream.jsonl" || die "rollback stream has an inconsistent message"
+record rollback_states "$(states "$REC/rollback-stream.jsonl")"
 rendered "$RNS" "$NAME" "$R1" || die "the Deployment does not run r1 after the rollback"
 infd "$RNS" "$NAME" | jq '{generation: .metadata.generation, status: .status}' > "$REC/after-rollback-object.json"
 record rollback_ready_at_generation "$G3"
