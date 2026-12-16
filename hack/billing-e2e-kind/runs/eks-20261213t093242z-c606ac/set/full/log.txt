@@ -1,0 +1,133 @@
+
+===== 0. provenance (09:39:48) =====
+commit=f32e91bd81957578032b36dc45efb2c392bea5a1
+target=eks run_id=6894012e n=200 c=8 cells=baseline dup-id api-restart ingest-lag batch-kill engine-cut client-cancel gw-replaced after-gap
+engine=vLLM, the integration run's engine deployment eksint-engine/eksint-vllm
+other_kind_clusters= 
+mem_available_kib=
+eksint_run=20261213t093242z-c606ac
+
+===== 1-7. attach to the integration run 20261213t093242z-c606ac on gpu-platform (09:39:48) =====
+namespace/billing-faults-6894012e created
+namespace/billing-faults-6894012e labeled
+service/ledger-read-6894012e created
+
+===== 8. the client Pod, the tenant and its key, issued through the control API (09:39:55) =====
+pod/client created
+pod/client condition met
+
+===== 9. smoke until the gateway serves the key, then open the window (09:39:57) =====
+2026-12-13T09:39:58.876Z smoke: served on try 1
+
+===== 10. the cells: baseline dup-id api-restart ingest-lag batch-kill engine-cut client-cancel gw-replaced after-gap (09:39:58) =====
+
+===== cell baseline: 200 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (09:39:58) =====
+2026-12-13T09:40:41.491Z baseline: gateway ledger settled at seq 502; window [2026-12-13T09:40:00Z, 2026-12-13T09:40:40Z)
+2026-12-13T09:40:43.221Z baseline: control API caught up through 2026-12-13T09:40:40Z: true
+job.batch/br-6894012e-baseline created
+2026-12-13T09:41:21.185Z baseline: rating Job br-6894012e-baseline: 1/ (succeeded/failed)
+
+===== cell dup-id: 20 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 4 (09:41:26) =====
+2026-12-13T09:41:45.433Z dup-id: gateway ledger settled at seq 522; window [2026-12-13T09:41:28Z, 2026-12-13T09:41:44Z)
+2026-12-13T09:41:47.184Z dup-id: control API caught up through 2026-12-13T09:41:44Z: true
+job.batch/br-6894012e-dup-id created
+2026-12-13T09:42:25.193Z dup-id: rating Job br-6894012e-dup-id: 1/ (succeeded/failed)
+
+===== cell api-restart: 300 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (09:42:30) =====
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "control-api-86c8565b74-9fpqs" force deleted from control-api namespace
+2026-12-13T09:42:42.655Z api-restart: cursor 522 before the load, 574 at the kill of control-api-86c8565b74-9fpqs (force-delete)
+deployment "control-api" successfully rolled out
+2026-12-13T09:43:30.303Z api-restart: gateway ledger settled at seq 822; window [2026-12-13T09:42:32Z, 2026-12-13T09:43:29Z)
+2026-12-13T09:43:32.242Z api-restart: control API caught up through 2026-12-13T09:43:29Z: true
+job.batch/br-6894012e-api-restart created
+2026-12-13T09:44:13.560Z api-restart: rating Job br-6894012e-api-restart: 1/ (succeeded/failed)
+service "gateway-usage" deleted from eksint-gateway namespace
+deployment.apps/control-api restarted
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+deployment "control-api" successfully rolled out
+2026-12-13T09:45:16.195Z gateway-usage cut: the control API's cursor stayed at 822 across a probe request and 20 s
+
+===== cell ingest-lag: 100 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (09:45:16) =====
+2026-12-13T09:45:44.128Z ingest-lag: gateway ledger settled at seq 923; window [2026-12-13T09:45:18Z, 2026-12-13T09:45:43Z)
+2026-12-13T09:46:05.616Z ingest-lag: control API caught up through 2026-12-13T09:45:43Z: false
+job.batch/br-6894012e-ingest-lag-1 created
+2026-12-13T09:46:37.951Z ingest-lag: rating Job br-6894012e-ingest-lag-1: /1 (succeeded/failed)
+service/gateway-usage created
+2026-12-13T09:46:54.254Z ingest-lag: control API caught up through 2026-12-13T09:45:43Z: true
+job.batch/br-6894012e-ingest-lag-2 created
+2026-12-13T09:47:23.604Z ingest-lag: rating Job br-6894012e-ingest-lag-2: 1/ (succeeded/failed)
+
+===== cell batch-kill: 600 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (09:47:28) =====
+2026-12-13T09:49:07.726Z batch-kill: gateway ledger settled at seq 1523; window [2026-12-13T09:47:30Z, 2026-12-13T09:49:06Z)
+2026-12-13T09:49:09.441Z batch-kill: control API caught up through 2026-12-13T09:49:06Z: true
+job.batch/br-6894012e-batch-kill-1 created
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+pod "br-6894012e-batch-kill-1-n79ml" force deleted from billing namespace
+2026-12-13T09:49:46.281Z batch-kill: kill at rateUsage 'STARTED 77 77' (force-delete)
+2026-12-13T09:50:07.146Z could not read br-6894012e-batch-kill-1's log
+job.batch/br-6894012e-batch-kill-2 created
+2026-12-13T09:53:24.418Z batch-kill: rating Job br-6894012e-batch-kill-2: 1/ (succeeded/failed)
+
+===== cell engine-cut: 8 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (09:53:35) =====
+pod "eksint-vllm-7db57df5c8-g446k" deleted from eksint-engine namespace
+2026-12-13T09:53:41.924Z engine-cut: fault at 8 of 8 streams in flight
+Waiting for deployment "eksint-vllm" rollout to finish: 0 of 1 updated replicas are available...
+deployment "eksint-vllm" successfully rolled out
+pod/eksint-vllm-7db57df5c8-rhsq2 condition met
+2026-12-13T09:56:26.514Z engine-cut: gateway ledger settled at seq 1531; window [2026-12-13T09:53:37Z, 2026-12-13T09:56:25Z)
+2026-12-13T09:56:28.333Z engine-cut: control API caught up through 2026-12-13T09:56:25Z: true
+job.batch/br-6894012e-engine-cut created
+2026-12-13T09:57:06.171Z engine-cut: rating Job br-6894012e-engine-cut: /1 (succeeded/failed)
+
+===== cell client-cancel: 8 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (09:57:11) =====
+2026-12-13T09:57:17.692Z client-cancel: fault at 8 of 8 streams in flight
+2026-12-13T09:57:28.138Z client-cancel: gateway ledger settled at seq 1539; window [2026-12-13T09:57:13Z, 2026-12-13T09:57:27Z)
+2026-12-13T09:57:29.770Z client-cancel: control API caught up through 2026-12-13T09:57:27Z: true
+job.batch/br-6894012e-client-cancel created
+2026-12-13T09:58:08.778Z client-cancel: rating Job br-6894012e-client-cancel: /1 (succeeded/failed)
+service "gateway-usage" deleted from eksint-gateway namespace
+deployment.apps/control-api restarted
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "control-api" rollout to finish: 1 old replicas are pending termination...
+deployment "control-api" successfully rolled out
+2026-12-13T09:59:09.842Z gateway-usage cut: the control API's cursor stayed at 1539 across a probe request and 20 s
+
+===== cell gw-replaced: 20 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 4 (09:59:09) =====
+pod "eksint-gateway-58d7dc6596-86rf9" deleted from eksint-gateway namespace
+Waiting for deployment "eksint-gateway" rollout to finish: 0 of 1 updated replicas are available...
+deployment "eksint-gateway" successfully rolled out
+service/gateway-usage created
+2026-12-13T09:59:45.794Z gw-replaced: gateway ledger settled at seq 1; window [2026-12-13T09:59:11Z, 2026-12-13T09:59:44Z)
+2026-12-13T09:59:47.450Z gw-replaced: control API caught up through 2026-12-13T09:59:44Z: true
+job.batch/br-6894012e-gw-replaced created
+2026-12-13T10:00:25.494Z gw-replaced: rating Job br-6894012e-gw-replaced: /1 (succeeded/failed)
+
+===== cell after-gap: 50 requests of Qwen/Qwen2.5-3B-Instruct at concurrency 8 (10:00:30) =====
+2026-12-13T10:00:51.628Z after-gap: gateway ledger settled at seq 51; window [2026-12-13T10:00:32Z, 2026-12-13T10:00:50Z)
+2026-12-13T10:00:52.636Z after-gap: control API caught up through 2026-12-13T10:00:50Z: true
+job.batch/br-6894012e-after-gap created
+2026-12-13T10:01:31.750Z after-gap: rating Job br-6894012e-after-gap: 1/ (succeeded/failed)
+
+===== 11. images and logs (10:01:36) =====
+
+===== 12. score (10:01:38) =====
+verdict: PASS
+verdict: PASS
+verdict: PASS
+verdict: PASS
+verdict: PASS
+verdict: PASS
+  baseline       PASS
+  dup-id         PASS
+  api-restart    PASS
+  ingest-lag     PASS
+  batch-kill     PASS
+  engine-cut     PASS
+  client-cancel  PASS
+  gw-replaced    PASS
+  after-gap      PASS
+2026-12-13T10:01:38.552Z record: ~/workspace/temp/tmp-disk/upgrade/ws1-billing-faults/eks-20261213t093242z-c606ac/full
+service "ledger-read-6894012e" deleted from eksint-gateway namespace
+namespace "billing-faults-6894012e" deleted

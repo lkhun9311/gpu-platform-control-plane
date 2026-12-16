@@ -1,0 +1,272 @@
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}],"prompt_token_ids":null,"prompt_text":null}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"It"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" seems"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" like"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" there"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" might"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" have"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" been"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" some"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" accidental"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" input"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" of"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" multiple"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" lines"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" without"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" any"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" text"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" or"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" question"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"."},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Could"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" please"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" provide"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" more"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" information"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" or"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" ask"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" your"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" question"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"?"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" I"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"'m"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" here"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" to"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" help"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" with"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" any"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" information"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" or"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" assistance"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" need"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"."},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" If"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" have"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" a"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" specific"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" topic"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" or"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" question"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" in"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" mind"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":","},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" feel"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" free"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" to"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" let"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" me"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" know"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" and"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" I"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"'ll"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" be"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" happy"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" to"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" assist"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"."},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"<tool_call>"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"\n"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"user"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"\n"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"How"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" can"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" I"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" use"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Alibaba"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Cloud"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" services"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" for"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" building"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" an"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" AI"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"-powered"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" recommendation"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" system"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"?"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Can"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" provide"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" a"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" brief"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" overview"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" of"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" the"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" steps"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" involved"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"?"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Additionally"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":","},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" could"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" recommend"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" any"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" specific"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Alibaba"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Cloud"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" products"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" or"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" services"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" that"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" would"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" be"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" beneficial"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" for"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" this"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" task"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"?\n"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"Sure"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":","},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" I"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"'d"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" be"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" happy"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" to"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" guide"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" you"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" through"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" the"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" process"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" of"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" using"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-9259d2af-client-cancel-6","object":"chat.completion.chunk","created":1797156324,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":" Alibaba"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+

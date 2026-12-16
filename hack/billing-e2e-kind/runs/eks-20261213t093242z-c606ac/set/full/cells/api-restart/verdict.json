@@ -1,0 +1,99 @@
+{
+ "checks": {
+  "caught_up_at_launch": true,
+  "client": {
+   "answered": 300,
+   "input_tokens": 28125,
+   "output_tokens": 15795,
+   "planned": 300,
+   "statuses": {
+    "200": 300
+   }
+  },
+  "client_vs_invoice": {
+   "client": {
+    "input_tokens": 28125,
+    "output_tokens": 15795,
+    "requests": 300
+   },
+   "first_problems": [],
+   "invoice_header": {
+    "input_tokens": 28125,
+    "output_tokens": 15795,
+    "requests": 300
+   },
+   "invoice_lines": {
+    "input_tokens": 28125,
+    "output_tokens": 15795,
+    "requests": 300
+   },
+   "lines_no_client_request_explains": 0,
+   "requests_without_a_matching_line": 0
+  },
+  "control_api_ledger": {
+   "entry_ids_equal_gateway": true,
+   "in_window": 300,
+   "rows_whose_tokens_differ_from_gateway": 0,
+   "tenant_rows": 822
+  },
+  "gateway_ledger": {
+   "after_window": 0,
+   "before_window": 522,
+   "client_requests_without_a_row": 0,
+   "in_window": 300,
+   "in_window_not_sent_by_client": 0,
+   "request_ids_with_more_than_one_row": 0,
+   "rows_read": 822,
+   "tenant_rows": 822
+  },
+  "invoice": {
+   "amount_usd_exact": "0.321300000000",
+   "created_at": "2026-12-13T09:44:03.996496+00:00",
+   "final": true,
+   "finalized_at": "2026-12-13T09:44:06.920549+00:00",
+   "fx_rate_id": 1,
+   "input_tokens": 28125,
+   "output_tokens": 15795,
+   "price_version": 1,
+   "requests": 300,
+   "status": "RECONCILED",
+   "tenant_id": "eksint",
+   "total_krw": 448,
+   "total_usd": "0.32",
+   "window_from": "2026-12-13T09:42:32+00:00",
+   "window_to": "2026-12-13T09:43:29+00:00"
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  },
+  "line_accuracy": {
+   "engine_final": 300
+  },
+  "money": {
+   "expected_exact_usd": "0.321300",
+   "expected_total_krw": "448",
+   "expected_total_usd": "0.32",
+   "invoice_exact_usd": "0.321300000000",
+   "invoice_total_krw": "448",
+   "invoice_total_usd": "0.32"
+  },
+  "reconciliation": {
+   "billed_input_tokens": 28125,
+   "billed_output_tokens": 15795,
+   "billed_requests": 300,
+   "checked_at": "2026-12-13T09:44:07.096702+00:00",
+   "id": 4,
+   "metered_input_tokens": 28125,
+   "metered_output_tokens": 15795,
+   "metered_requests": 300,
+   "outcome": "RECONCILED",
+   "reason": null,
+   "tenant_id": "eksint",
+   "window_from": "2026-12-13T09:42:32+00:00",
+   "window_to": "2026-12-13T09:43:29+00:00"
+  }
+ },
+ "reasons": [],
+ "verdict": "PASS"
+}

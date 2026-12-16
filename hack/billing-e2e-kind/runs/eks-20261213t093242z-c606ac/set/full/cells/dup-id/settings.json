@@ -1,0 +1,21 @@
+{
+  "commit": "f32e91bd81957578032b36dc45efb2c392bea5a1",
+  "clean": true,
+  "tenant": "eksint",
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "n": 20,
+  "c": 4,
+  "window_from": "2026-12-13T09:41:28Z",
+  "window_to": "2026-12-13T09:41:44Z",
+  "request_id_prefix": "billing-e2e-6894012e-dup-id",
+  "price_version": 1,
+  "stub_uri": "vLLM, the integration run's engine deployment eksint-engine/eksint-vllm",
+  "settle_after": "10s",
+  "smoke_tries": 1,
+  "caught_up_at_launch": true,
+  "accept_not_caught_up": [],
+  "cell": "dup-id",
+  "target": "eks",
+  "dup_pairs": true,
+  "max_tokens": 0
+}

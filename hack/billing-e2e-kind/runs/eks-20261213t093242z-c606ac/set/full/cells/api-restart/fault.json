@@ -1,0 +1,9 @@
+{
+  "start_seq": 522,
+  "cursor_at_kill": 574,
+  "killed_pod": "control-api-86c8565b74-9fpqs",
+  "how": "force-delete",
+  "gateway_max_seq_after_load": 822,
+  "pod_after": "control-api-86c8565b74-z2k6c",
+  "restarts_after": 0
+}

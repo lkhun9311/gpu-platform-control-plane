@@ -1,0 +1,6 @@
+commit=f32e91bd81957578032b36dc45efb2c392bea5a1
+target=eks run_id=762315b8 n=200 c=8 cells=engine-cut client-cancel
+engine=vLLM, the integration run's engine deployment eksint-engine/eksint-vllm
+other_kind_clusters= 
+mem_available_kib=
+eksint_run=20261213t093242z-c606ac

@@ -1,0 +1,18 @@
+2026-12-13T09:59:21Z	INFO	gateway	serving	{"addr": ":8080"}
+2026-12-13T09:59:21Z	INFO	gateway	cache synced; gateway ready
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:02:02 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF
+2026/12/13 10:06:44 httputil: ReverseProxy read error during body copy: unexpected EOF

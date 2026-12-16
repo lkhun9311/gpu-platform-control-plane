@@ -1,0 +1,36 @@
+{
+ "cell": "gw-replaced",
+ "checks": {
+  "fault": {
+   "gateway_pod": "eksint-gateway-58d7dc6596-86rf9",
+   "ledger_after": "dcfeba9a55bc2bf99c1b98da806bd386",
+   "ledger_before": "52b3d2b4a38976b2ddc7f6fef4bdef7a",
+   "witnesses_in_control_api": 0,
+   "witnesses_in_gateway_file": 20
+  },
+  "invariants": {
+   "final": false,
+   "gaps_over_window": [
+    "replaced:52b3d2b4a38976b2ddc7f6fef4bdef7a->dcfeba9a55bc2bf99c1b98da806bd386"
+   ],
+   "lines": 1,
+   "mispriced_lines": 0,
+   "served_attempts": 20,
+   "served_attempts_without_a_line": 20,
+   "status": "OPEN",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 1,
+   "succeeded": 0
+  },
+  "replaced": {
+   "replaced_gaps_over_window": 1,
+   "served_attempts_lost": 20
+  }
+ },
+ "harness_errors": [],
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

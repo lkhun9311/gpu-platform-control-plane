@@ -1,0 +1,14 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (172.20.177.186:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream; charset=utf-8
+  Date: Sun, 13 Dec 2026 09:45:23 GMT
+  Server: uvicorn
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-6894012e-ingest-lag-44
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/ingest-lag/44.body'
+44.body              100% |********************************| 14903  0:00:00 ETA
+'/work/ingest-lag/44.body' saved
