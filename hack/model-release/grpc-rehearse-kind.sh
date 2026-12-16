@@ -159,7 +159,9 @@ cat "$REC/settings.txt" | tee -a "$LOG"
 step "1. build and load the control API image"
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >>"$LOG" 2>&1 || die "bootJar"
 run docker build -t "$TAG" services/control-api || die "docker build"
-run kind load docker-image --name "$KIND_CLUSTER" "$TAG" postgres:16-alpine || die "kind load"
+# Postgres is pulled by the nodes: kind load of the local multi-platform postgres:16-alpine fails on a platform whose
+# content was never downloaded ("content digest ... not found").
+run kind load docker-image --name "$KIND_CLUSTER" "$TAG" || die "kind load"
 
 step "2. deploy the control API with its RBAC"
 CREATED=1
