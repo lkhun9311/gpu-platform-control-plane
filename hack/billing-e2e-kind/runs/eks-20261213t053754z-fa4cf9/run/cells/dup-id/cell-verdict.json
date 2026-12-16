@@ -1,0 +1,30 @@
+{
+ "cell": "dup-id",
+ "checks": {
+  "dup": {
+   "complete_attempts": 20,
+   "ids_whose_pairs_differ": 0,
+   "ids_without_two_lines": 0,
+   "lines": 20,
+   "request_ids": 10
+  },
+  "fault": {},
+  "invariants": {
+   "final": true,
+   "gaps_over_window": [],
+   "lines": 20,
+   "mispriced_lines": 0,
+   "served_attempts": 20,
+   "served_attempts_without_a_line": 0,
+   "status": "RECONCILED",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  }
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

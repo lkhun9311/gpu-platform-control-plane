@@ -1,0 +1,108 @@
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}],"prompt_token_ids":null,"prompt_text":null}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"您好"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"！"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"看起来"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"您"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"似乎"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"输入"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"了一些"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"乱"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"码"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"或者"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"特殊"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"字符"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"。"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"如果您"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"有"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"具体"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"的问题"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"或"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"需要"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"帮助"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"的"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"事项"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"，请"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"尽量"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"提供"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"详细"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"信息"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"，"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"我会"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"尽力"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"帮助"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"您"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"。"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"如果没有"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"问题"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"或"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"需求"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"，"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"也可以"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"直接"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"告诉我"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"，"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"我们可以"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"从"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"头"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"开始"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"讨论"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"。"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"谢谢"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":"！"},"logprobs":null,"finish_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":"stop","stop_reason":null,"token_ids":null}]}
+
+data: {"id":"chatcmpl-billing-e2e-e817794f-batch-kill-40","object":"chat.completion.chunk","created":1797142646,"model":"Qwen/Qwen2.5-3B-Instruct","choices":[],"usage":{"prompt_tokens":30,"total_tokens":81,"completion_tokens":51},"system_fingerprint":"vllm-0.27.1-dc9e5038"}
+
+data: [DONE]
+

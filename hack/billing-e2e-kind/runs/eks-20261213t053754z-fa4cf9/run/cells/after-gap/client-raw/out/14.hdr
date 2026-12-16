@@ -1,0 +1,14 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (172.20.150.51:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream; charset=utf-8
+  Date: Sun, 13 Dec 2026 06:30:07 GMT
+  Server: uvicorn
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-e817794f-after-gap-14
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/after-gap/14.body'
+14.body              100% |********************************| 13805  0:00:00 ETA
+'/work/after-gap/14.body' saved

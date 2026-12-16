@@ -1,0 +1,1 @@
+[{"id":7,"tenant_id":"eksint","window_from":"2026-12-13T06:17:20+00:00","window_to":"2026-12-13T06:18:53+00:00","checked_at":"2026-12-13T06:23:00.730668+00:00","outcome":"RECONCILED","reason":null,"billed_requests":600,"billed_input_tokens":56250,"billed_output_tokens":31385,"metered_requests":600,"metered_input_tokens":56250,"metered_output_tokens":31385}]

@@ -1,0 +1,1 @@
+[{"tenant_id":"eksint","window_from":"2026-12-13T06:28:45+00:00","window_to":"2026-12-13T06:29:17+00:00","entry_id":"6901211f86c9d6b23baa1661754a7e5a","model":"Qwen/Qwen2.5-3B-Instruct","outcome":"completed","input_tokens":30,"output_tokens":27,"input_usd":0.000090000000,"output_usd":0.000405000000,"ended_at":"2026-12-13T06:29:08.95689+00:00","accuracy":"engine_final"}]

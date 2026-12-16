@@ -1,0 +1,14 @@
+Connecting to eksint-gateway.eksint-gateway.svc:8080 (172.20.150.51:8080)
+  HTTP/1.1 200 OK
+  Content-Type: text/event-stream; charset=utf-8
+  Date: Sun, 13 Dec 2026 06:12:55 GMT
+  Server: uvicorn
+  X-Admission-Reason: admission_off
+  X-Admission-Tier: standard
+  X-Request-Id: billing-e2e-e817794f-api-restart-114
+  Connection: close
+  Transfer-Encoding: chunked
+  
+saving to '/work/api-restart/114.body'
+114.body             100% |********************************| 15016  0:00:00 ETA
+'/work/api-restart/114.body' saved

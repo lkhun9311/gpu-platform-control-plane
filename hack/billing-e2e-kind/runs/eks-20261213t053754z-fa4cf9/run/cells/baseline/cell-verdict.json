@@ -1,0 +1,24 @@
+{
+ "cell": "baseline",
+ "checks": {
+  "fault": {},
+  "invariants": {
+   "final": true,
+   "gaps_over_window": [],
+   "lines": 200,
+   "mispriced_lines": 0,
+   "served_attempts": 200,
+   "served_attempts_without_a_line": 0,
+   "status": "RECONCILED",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  },
+  "score.py": "PASS"
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

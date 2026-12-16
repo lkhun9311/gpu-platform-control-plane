@@ -1,0 +1,6 @@
+commit=f51fca04bac929e44b2a7496706eb632b765bfcf
+target=eks run_id=e817794f n=200 c=8 cells=baseline dup-id api-restart ingest-lag batch-kill engine-cut client-cancel gw-replaced after-gap
+engine=vLLM, the integration run's engine deployment eksint-engine/eksint-vllm
+other_kind_clusters= 
+mem_available_kib=
+eksint_run=20261213t053754z-fa4cf9

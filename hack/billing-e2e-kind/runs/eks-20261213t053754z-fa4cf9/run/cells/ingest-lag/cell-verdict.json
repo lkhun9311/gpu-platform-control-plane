@@ -1,0 +1,35 @@
+{
+ "cell": "ingest-lag",
+ "checks": {
+  "fault": {
+   "caught_at_first_launch": false
+  },
+  "first_launch": {
+   "final": false,
+   "job": {
+    "failed": 1,
+    "succeeded": 0
+   },
+   "last_reconciliation": "INCOMPLETE",
+   "status": "OPEN"
+  },
+  "invariants": {
+   "final": true,
+   "gaps_over_window": [],
+   "lines": 100,
+   "mispriced_lines": 0,
+   "served_attempts": 100,
+   "served_attempts_without_a_line": 0,
+   "status": "RECONCILED",
+   "uncounted_lines": 0
+  },
+  "job": {
+   "failed": 0,
+   "succeeded": 1
+  },
+  "score.py": "PASS"
+ },
+ "not_exercised": [],
+ "reasons": [],
+ "verdict": "PASS"
+}

@@ -1,0 +1,7 @@
+{
+  "witnesses_in_gateway_file": 20,
+  "witnesses_in_control_api": 0,
+  "gateway_pod": "eksint-gateway-6f5cb97b4d-5wtvz",
+  "ledger_before": "d57a0a21df3bd2796813d93a168e73d0",
+  "ledger_after": "1bfaf635342c93aeb590c72c5859265b"
+}
