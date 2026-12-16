@@ -876,6 +876,51 @@ func stubPriorityLabel(raw []byte) string {
 	return "none"
 }
 
+// notePilotPrefill registers a request with the pilot's step log and returns the tokens it will answer with.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func (p stubProfile) notePilotPrefill(r *http.Request, raw []byte, promptTokens, tokens int) int {
+	if p.pilot == nil {
+		return tokens
+	}
+	var pr stubPilotRequest
+	_ = json.Unmarshal(raw, &pr)
+	if pr.MaxTokens > 0 {
+		tokens = pr.MaxTokens
+	}
+	id := "chatcmpl-" + r.Header.Get("X-Request-Id")
+	p.pilot.add(id, pr.Priority, promptTokens)
+	p.pilot.stepFor(id, max(promptTokens, 1), 0, true)
+	return tokens
+}
+
+// logIteration records the request in the iteration log, when the profile keeps one.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func (p stubProfile) logIteration(r *http.Request, promptTokens, tokens int) {
+	if p.iterLog == nil {
+		return
+	}
+	// The prompt tokens the usage chunk reports, when there is one, so the log's context steps and the replay's
+	// engineInputTokens agree as they do on the engine; a session-2 warm-up reconciles the two and refused a
+	// rehearsal whose stub logged the body length over four instead.
+	prompt := r.ContentLength / 4
+	if p.usage {
+		prompt = int64(promptTokens)
+	}
+	// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
+	// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
+	logged := p.tokens
+	if p.eosAfter > 0 {
+		logged = tokens
+	}
+	p.iterLog.request(prompt, logged)
+}
+
+// coalesces reports whether an answer of tokens tokens goes out as one frame.
+// The pilot's step log records one step per frame, so a pilot profile never coalesces.
+func (p stubProfile) coalesces(tokens int) bool {
+	return p.coalesceUpTo > 0 && tokens <= p.coalesceUpTo && p.pilot == nil
+}
+
 // stubMux builds the stub backend's routes, separated from stubServe so the handlers can be exercised
 // without binding a port.
 //
@@ -943,16 +988,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 			promptTokens += n
 		}
 		tokens := stubResponseTokens(profile, raw)
-		if profile.pilot != nil {
-			var pr stubPilotRequest
-			_ = json.Unmarshal(raw, &pr)
-			if pr.MaxTokens > 0 {
-				tokens = pr.MaxTokens
-			}
-			id := "chatcmpl-" + r.Header.Get("X-Request-Id")
-			profile.pilot.add(id, pr.Priority, promptTokens)
-			profile.pilot.stepFor(id, max(promptTokens, 1), 0, true)
-		}
+		tokens = profile.notePilotPrefill(r, raw, promptTokens, tokens)
 		tokens = stubEOSTokens(profile, raw, tokens)
 		release, admitted := profile.capacity.admit(r.Context())
 		if !admitted {
@@ -965,24 +1001,9 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 		if !wait(profile.ttft) {
 			return
 		}
-		if profile.iterLog != nil {
-			// The prompt tokens the usage chunk reports, when there is one, so the log's context steps and the replay's
-			// engineInputTokens agree as they do on the engine; a session-2 warm-up reconciles the two and refused a
-			// rehearsal whose stub logged the body length over four instead.
-			prompt := r.ContentLength / 4
-			if profile.usage {
-				prompt = int64(promptTokens)
-			}
-			// A response end-of-sequence shortened logs the steps it took, so the log agrees with its usage chunk.
-			// Without eos-after the profile's count is logged as before, which the existing rehearsals were checked against.
-			logged := profile.tokens
-			if profile.eosAfter > 0 {
-				logged = tokens
-			}
-			profile.iterLog.request(prompt, logged)
-		}
+		profile.logIteration(r, promptTokens, tokens)
 		frames := tokens
-		if profile.coalesceUpTo > 0 && tokens <= profile.coalesceUpTo && profile.pilot == nil {
+		if profile.coalesces(tokens) {
 			if !wait(time.Duration(tokens-1)*profile.itl) || !emit(stubChunk(profile.model,
 				fmt.Sprintf("{\"choices\":[{\"delta\":{\"content\":%q}}]}", strings.Repeat("x", tokens)))) {
 				return

@@ -145,35 +145,35 @@ func failEvery(r sampleReaders, n int) (sampleReaders, func() int64) {
 	errInjected := errors.New("injected read failure (rehearsal)")
 	engine, gateway, status, modes := r.Engine, r.Gateway, r.Status, r.Modes
 	return sampleReaders{
-			Engine: func(c context.Context) (string, string, error) {
-				if fail("engine") {
-					return "", "", errInjected
-				}
-				return engine(c)
-			},
-			Gateway: func(c context.Context) (string, string, error) {
-				if fail("gateway") {
-					return "", "", errInjected
-				}
-				return gateway(c)
-			},
-			Status: func(c context.Context) (string, string, string, error) {
-				if fail("status") {
-					return "", "", "", errInjected
-				}
-				return status(c)
-			},
-			Modes: func(c context.Context) (string, string, error) {
-				if fail("modes") {
-					return "", "", errInjected
-				}
-				return modes(c)
-			},
-		}, func() int64 {
-			mu.Lock()
-			defer mu.Unlock()
-			return injected
-		}
+		Engine: func(c context.Context) (string, string, error) {
+			if fail("engine") {
+				return "", "", errInjected
+			}
+			return engine(c)
+		},
+		Gateway: func(c context.Context) (string, string, error) {
+			if fail("gateway") {
+				return "", "", errInjected
+			}
+			return gateway(c)
+		},
+		Status: func(c context.Context) (string, string, string, error) {
+			if fail("status") {
+				return "", "", "", errInjected
+			}
+			return status(c)
+		},
+		Modes: func(c context.Context) (string, string, error) {
+			if fail("modes") {
+				return "", "", errInjected
+			}
+			return modes(c)
+		},
+	}, func() int64 {
+		mu.Lock()
+		defer mu.Unlock()
+		return injected
+	}
 }
 
 // samplerReady makes one tick's four reads and fails naming each it could not make.
