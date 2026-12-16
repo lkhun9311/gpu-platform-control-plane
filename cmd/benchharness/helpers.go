@@ -947,6 +947,33 @@ func stubPriorityLabel(raw []byte) string {
 	return "none"
 }
 
+// stubMetrics serves the vLLM series a profile with metrics on exposes.
+// It is apart from stubMux only to keep the handler under the complexity bound.
+func stubMetrics(profile stubProfile, stats *stubStats) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		snap := stats.snapshot()
+		_, _ = fmt.Fprintf(w, "# HELP vllm:request_success_total Requests this stub began serving.\n"+
+			"# TYPE vllm:request_success_total counter\nvllm:request_success_total %d\n", snap.RequestsServed)
+		// The three series the hold-cap product study reads to decide an engine is idle and to count preemptions.
+		// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
+		// are zero by construction, which makes them a check of the reader, not of any engine.
+		running, waiting := profile.capacity.gauges(snap.InFlight)
+		_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
+		kvUsage := 0.0
+		if profile.capacity != nil && cap(profile.capacity.slots) > 0 {
+			kvUsage = float64(running) / float64(cap(profile.capacity.slots))
+		}
+		_, _ = fmt.Fprintf(w, "# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc %g\n", kvUsage)
+		_, _ = fmt.Fprintln(w, "# TYPE vllm:time_to_first_token_seconds histogram")
+		for i, bucket := range stubTTFTBuckets {
+			_, _ = fmt.Fprintf(w, "vllm:time_to_first_token_seconds_bucket{le=%q} %d\n", bucket.label, snap.TTFTBuckets[i])
+		}
+		_, _ = fmt.Fprintf(w, "vllm:time_to_first_token_seconds_sum %g\nvllm:time_to_first_token_seconds_count %d\n", snap.TTFTSum, snap.TTFTCount)
+		profile.prefixCache.writeMetrics(w)
+	}
+}
+
 // notePilotPrefill registers a request with the pilot's step log and returns the tokens it will answer with.
 // It is apart from stubMux only to keep the handler under the complexity bound.
 func (p stubProfile) notePilotPrefill(r *http.Request, raw []byte, promptTokens, tokens int) int {
@@ -1122,28 +1149,7 @@ func stubMux(profile stubProfile, stats *stubStats) *http.ServeMux {
 	// platform that never changed.
 	mux.HandleFunc("/health", stubHealth(profile.readyAfter, time.Now()))
 	if profile.metrics {
-		mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-			snap := stats.snapshot()
-			_, _ = fmt.Fprintf(w, "# HELP vllm:request_success_total Requests this stub began serving.\n"+
-				"# TYPE vllm:request_success_total counter\nvllm:request_success_total %d\n", snap.RequestsServed)
-			// The three series the hold-cap product study reads to decide an engine is idle and to count preemptions.
-			// Running is the stub's own in-flight count; a stub queues nothing and preempts nothing, so the other two
-			// are zero by construction, which makes them a check of the reader, not of any engine.
-			running, waiting := profile.capacity.gauges(snap.InFlight)
-			_, _ = fmt.Fprintf(w, "vllm:num_requests_running %d\nvllm:num_requests_waiting %d\nvllm:num_preemptions_total 0\n", running, waiting)
-			kvUsage := 0.0
-			if profile.capacity != nil && cap(profile.capacity.slots) > 0 {
-				kvUsage = float64(running) / float64(cap(profile.capacity.slots))
-			}
-			_, _ = fmt.Fprintf(w, "# TYPE vllm:kv_cache_usage_perc gauge\nvllm:kv_cache_usage_perc %g\n", kvUsage)
-			_, _ = fmt.Fprintln(w, "# TYPE vllm:time_to_first_token_seconds histogram")
-			for i, bucket := range stubTTFTBuckets {
-				_, _ = fmt.Fprintf(w, "vllm:time_to_first_token_seconds_bucket{le=%q} %d\n", bucket.label, snap.TTFTBuckets[i])
-			}
-			_, _ = fmt.Fprintf(w, "vllm:time_to_first_token_seconds_sum %g\nvllm:time_to_first_token_seconds_count %d\n", snap.TTFTSum, snap.TTFTCount)
-			profile.prefixCache.writeMetrics(w)
-		})
+		mux.HandleFunc("/metrics", stubMetrics(profile, stats))
 	}
 	writeStats := func(w http.ResponseWriter, snap stubStatsSnapshot) {
 		w.Header().Set("Content-Type", "application/json")

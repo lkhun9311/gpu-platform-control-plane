@@ -55,8 +55,7 @@ func TestTraceSpansSeriesAbsentWithExportOff(t *testing.T) {
 // The process registry must hold the collector, or the gateway's /metrics never shows it.
 func TestTraceSpansCollectorIsRegistered(t *testing.T) {
 	err := metrics.Registry.Register(traceSpansCollector{counts: tracing.Counts})
-	var are prometheus.AlreadyRegisteredError
-	if !errors.As(err, &are) {
+	if _, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); !ok {
 		t.Fatalf("registering a second copy returned %v, want AlreadyRegisteredError", err)
 	}
 }
