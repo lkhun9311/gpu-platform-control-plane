@@ -1,0 +1,1 @@
+{"deployment":{"namespace":"relrh-serving","name":"chat-rh"},"generation":"3","current":{"releaseId":"","storageUri":"stub://profile/r1?tokens\u003d8\u0026ttft-ms\u003d5\u0026itl-ms\u003d2","image":"benchharness:grpc-release-rh-b19585fa8381","modelRevision":""},"uid":"228ec503-620b-4fdc-8e68-3959e2e92d91"}

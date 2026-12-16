@@ -87,7 +87,7 @@ WORK=$(mktemp -d)
 
 # scrub keeps this machine's temporary paths out of the record, which kind and the kubeconfig flag would print.
 scrub() { sed -e "s#$WORK#<work>#g" -e "s#$KO_MARK#<marker>#g"; }
-log()  { echo -e "$*" | tee -a "$LOG"; }
+log()  { echo -e "$*" | scrub | tee -a "$LOG"; }
 step() { echo -e "\n===== $* ($(date -u +%H:%M:%S)) =====" | tee -a "$LOG"; }
 run()  { echo "+ $*" | scrub | tee -a "$LOG"; "$@" 2>&1 | scrub >>"$LOG"; return "${PIPESTATUS[0]}"; }
 kc()   { kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" "$@"; }

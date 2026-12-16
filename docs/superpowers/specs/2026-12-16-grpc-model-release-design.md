@@ -65,6 +65,32 @@ bouncing between two releases.
 - `model_revision` on a deployment without `spec.engine` is `INVALID_ARGUMENT`; anything else the CRD refuses (its
   CEL rules, the revision pattern) comes back from the apiserver as 422 and is `INVALID_ARGUMENT` with its message.
 
+Two kinds of deployment are refused for writes, release and rollback alike, with `FAILED_PRECONDITION`:
+
+- **One Argo CD tracks.**
+  Argo CD puts a tracked object back to its Git source on the next sync, so a release written here would be undone,
+  and the stream's `READY` would describe a state that does not last.
+  `config/argocd/serving.yaml` tracks `config/serving` this way (by hand-triggered sync, so the revert comes at the
+  next sync, and until then the Application shows OutOfSync).
+  The marker is the `app.kubernetes.io/instance` label, Argo CD 2.x's default tracking (the bootstrap pins chart
+  7.7.0), or the `argocd.argoproj.io/tracking-id` annotation of 3.x.
+  **Rejected: writing anyway and letting the next sync decide**, because the caller would be told a release happened
+  that Git does not hold.
+  **Rejected: committing the change to Git from the API**, which is the release pipeline's job, not a cluster API's.
+  The label is also written by other tools that apply from a source, and those revert an edit too, so it refuses as
+  well.
+- **One scaled to zero.**
+  The controller calls a deployment with a zero replica target Ready (reason `ScaledToZero`), and a release there has
+  no rollout to follow.
+  **Chosen: refuse the write**, and end a stream that reaches Ready with no ready replica `FAILED_PRECONDITION`
+  without sending `READY`, because `READY` is the API's statement that a replica serves the generation.
+  **Rejected: a distinct terminal state such as `SCALED_TO_ZERO`**: it would add a wire value every client must
+  handle, for a release the API cannot follow to its end anyway; scaling up first and then releasing gives the
+  caller a rollout it can watch.
+
+A rollback is also refused when the spec was changed outside this API since the last release: the kept release
+preceded the recorded one, not what now runs, and restoring it would overwrite that change with unrelated history.
+
 ## Streaming the rollout
 
 `StreamRollout(deployment, generation)` sends a `RolloutStatus` each time the object's status changes and ends after
@@ -75,6 +101,10 @@ Each message carries the controller's `Available` condition as it stands on the 
 compare it with `kubectl` field for field.
 A newer generation ends the stream `ABORTED` without a message, because the status then describes a spec the caller
 did not ask about and a `READY` read off it would be a release that never served.
+A deployment deleted and created again restarts its generations, so a generation alone could follow a new object to
+`READY` as if it were the release.
+Each message carries the object's UID, `Release` returns it, and the stream pins the UID the request names or else the
+first one it reads; a different UID ends the stream `FAILED_PRECONDITION`.
 The whole stream is bounded by `control-api.grpc.max-stream-duration` (5m, a setting), after which it ends
 `DEADLINE_EXCEEDED` and the caller opens it again with the same generation.
 
@@ -95,9 +125,15 @@ What is new is a namespace rule inside the use case, applied before the object i
 - a tenant-bound caller may act only in **the namespace its tenant's GPUQuotaPolicy targets**, chosen by the gateway's
   own rule (`policyForTenant` in `internal/gateway/ratelimit.go`: the oldest policy naming the tenant, ties by name);
 - within that namespace, a tenant-admin may release and roll back, and a viewer may only stream;
+- a write also needs every policy that targets the namespace to be the caller's tenant's: two tenants' policies may
+  target one namespace, and a release there replaces what the other tenant is served, so a shared namespace is written
+  only by an admin (reading it stays allowed, as the gateway routes the tenant there);
 - a usage-reader is bound to no tenant and is refused;
 - a tenant with no policy has no namespace and is refused, as the gateway routes it nowhere.
 
+The namespace and name are checked as Kubernetes names (a DNS-1123 and a DNS-1035 label) before anything else,
+because the client puts both into the request path, and a slash or a query string in either could reach another object
+than the one the rule approved; a malformed one is `INVALID_ARGUMENT`.
 Every refusal is `PERMISSION_DENIED` with a fixed description, raised before the object is read, so a caller cannot
 tell an absent deployment in another tenant's namespace from a present one.
 The role rule is `Access.mayManageReleases`, next to the key rule it mirrors, so the permission table stays in one
@@ -136,7 +172,9 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (1) | every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (13) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (19) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the six review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ClusterCallsTest` (2) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a poll interval under 1ms is refused |
+| `KubernetesAdaptersTest` (2) | an apiserver that gives no HTTP answer is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
 the controller would write; the kind rehearsal is where the real controller answers.
@@ -156,6 +194,39 @@ Mutations, each run and reverted:
 |---|---|
 | Remove the namespace comparison from `ModelReleaseService.authorize` | red: `aCallIntoAnotherTenantsNamespaceIsPermissionDenied` ("the call succeeded") and `aTenantWithoutAPolicyHasNoNamespace` |
 | Roll back to the current release instead of the kept one (`write(state, state.serving(), null)`) | red: `aRollbackWritesTheKeptReleaseBackAndKeepsNothing` (expected `stub://chat/r1`), `aRollbackIsAllowedWhileTheReleaseIsFailing`, `aNewerGenerationEndsTheStreamAborted` |
+
+## Review findings
+
+A review of the first version (codex, `gpt-6.3-astra`, high, no prompt) raised ten findings.
+Each was fixed after a test that failed for the finding's reason (run 2026-12-16, all ten red together, then green);
+none was rejected.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 1 | P1: the namespace and name reach the request path unchecked | `aReferenceThatIsNotAKubernetesNameIsInvalid`: "the call succeeded" | both checked as Kubernetes names before lookup, `INVALID_ARGUMENT` |
+| 2 | P1: a tenant whose oldest policy targets a namespace another tenant's policy also targets can release there | `aTenantCannotWriteInANamespaceAnotherTenantAlsoTargets`: "the call succeeded" | a write needs every policy targeting the namespace to be the caller's tenant's |
+| 3 | P2: an interrupt at the deadline arrives wrapped by fabric8 and is answered `INTERNAL` | `aWrappedInterruptAtTheDeadlineIsDeadlineExceeded`: was `INTERNAL` | `ClusterCalls` recognises the interrupt in the cause chain, or a spent budget, as `DEADLINE_EXCEEDED` |
+| 4 | P2: no HTTP answer is fabric8 code -1, which the outage rule (`0` or `>= 500`) missed | `anUnreachableApiserverIsUnavailable`: not `ClusterUnavailableException` | `code <= 0` is an outage |
+| 5 | P2: a deployment deleted and recreated to the same generation is streamed as the release reaching `READY` | `aStreamDoesNotFollowARecreatedObjectToReady`: streamed `READY`; `aStreamGivenAnotherObjectsUidIsRefused`: no UID returned | the UID in `Release`, the request and each status, pinned by the stream |
+| 6 | P2: a rollback to a release kept without an engine leaves an engine added since with its own revision | `aRollbackThatCannotRestoreTheEngineRevisionIsRefused`: "the call succeeded" | refused `FAILED_PRECONDITION`, the kept release left in place |
+| 7 | P2: the write re-reads the object and edits it before the version check, so a removed engine fails as a fault | `aChangeBetweenReadAndWriteIsAConcurrentChange`: not `ConcurrentReleaseException` | the re-read version is compared with the deciding read before the spec is touched |
+| 8 | P2: a kept release missing its image decodes with an empty image and rolls back to a spec nobody kept | `aMalformedKeptReleaseIsTreatedAsAbsent`: "the call succeeded" | a record is used only with all four fields as strings and a non-empty storage URI and image |
+| 9 | P2: the rehearsal's cleanup deletes fixed names it may not have created | the rehearsal itself (below) | per-run names for the cluster-scoped objects, created with `kubectl create` only, and teardown deletes only what create returned |
+| 10 | P3: a positive poll interval under 1ms truncates to no wait | `aPollIntervalBelowAMillisecondIsRefused`: nothing thrown | at least 1ms is required |
+
+A second review round of the fixed branch (the same model and settings, against `origin/dev`), and an independent
+design review, raised eight more; all were fixed, the first seven after a test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 11 | P2: routing and sole ownership read the policies in two lists, which can disagree when policies change between them | `oneCallReadsThePoliciesOnce`: two lists for one call | `TenantNamespaces.read()` returns one snapshot both rules read |
+| 12 | P2: a rollback after an outside edit restores history that did not precede what runs | `aRollbackAfterAnOutsideEditIsRefused`: "the call succeeded" | refused while the recorded release no longer matches the spec |
+| 13 | P2: a release from an empty storage URI, which the CRD allows without an engine, keeps no rollback target | `aReleaseFromAnEmptyStorageUriKeepsItForRollback`: no `previous` | a kept record may hold an empty storage URI |
+| 14 | P2 (design review): a release to a deployment scaled to zero streams `READY` with nothing serving | `aDeploymentScaledToZeroIsNotReleasedOrReportedReady`: "the call succeeded" | writes refused; such a stream ends `FAILED_PRECONDITION` |
+| 15 | P2 (design review): Argo CD reverts a release written to an object it tracks | `aDeploymentArgoCdTracksIsNotWritten`: "the call succeeded" | writes refused on either Argo CD marker |
+| 16 | P3: the recreate test could read the object between delete and create, and end `NOT_FOUND` | `aStreamDoesNotFollowARecreatedObjectToReady` was timing-dependent, not red | the test holds the stream's next read until the replacement is whole |
+| 17 | P2: the rehearsal client's follow verbs did not pass the written UID | none in the unit suite; the rehearsal's streams now carry it, and `matches` compares it with the object | `create-follow` and `rollback-follow` send the `Release`'s UID |
+| 18 | P2: the rehearsal printed PASS when a cleanup step failed | a copy of `teardown` with failing `kubectl` and `ko_delete` counted 3 failures, and 0 when they succeed | each failed step is counted and fails the run |
 
 ## Kind rehearsal
 
@@ -194,6 +265,32 @@ Two runs before the recorded one failed for the rehearsal's own reasons and were
 nodes could not import, and a port-forward the previous run's teardown had not stopped, which a probe that accepted an
 `UNAVAILABLE` line as an answer let through to the first check.
 
+### The tenant write path, on a cluster of its own
+
+`TARGET=throwaway` creates a kind cluster through `hack/lib/kind-owned.sh`, installs cert-manager, Kueue, the CRDs and
+the operator with its webhooks (`config/operator-webhook`), all built from the commit under test, and deletes the
+cluster at the end.
+It checks that the webhooks answer before anything else: a server-side dry run of a Pod in the tenant's guarded
+namespace must be admitted by `vgpupod.kb.io`, the call `kind-platform` answers "connection refused".
+The release and the rollback are then made by the tenant's own admin, in the namespace the tenant's GPUQuotaPolicy
+targets; the tenant's viewer and another tenant's admin are refused there.
+The cluster-scoped objects the run creates carry a per-run suffix, are created with `kubectl create` only, and
+teardown deletes only what create returned; a failed cleanup step fails the run.
+
+Record: `hack/model-release/grpc-runs/20261216T135254Z-tenant/` (commit `b19585fa`), PASS; one temporary directory
+path in its log was replaced by `<work>` by hand after the run, and the script now scrubs it.
+
+| Check | Result |
+|---|---|
+| webhooks | `vgpupod.kb.io` registered and admitted a dry-run Pod in the guarded namespace |
+| the viewer's create and rollback, the other tenant's create | `PERMISSION_DENIED` all three; the object's generation unchanged |
+| the viewer streams the deployment | one message, `READY` at generation 1, equal to the controller's status and condition |
+| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING`, `PROGRESSING`, `READY`, each with one ready replica |
+| the tenant admin's rollback | generation 3, r1; the same three states |
+| UID | the one `Release` returned, sent by the follow verbs, and the one in every streamed message |
+| second rollback | `FAILED_PRECONDITION`, "no release is kept to roll back to" |
+| cleanup | the run's role, binding and namespace deleted, then the cluster; `kind get clusters` lists only `platform` |
+
 ## Weak points
 
 - A release changes only what serves; it does not check that the new model is any good.
@@ -202,5 +299,5 @@ nodes could not import, and a port-forward the previous run's teardown had not s
 - A rollout longer than the stream cap needs the caller to reopen the stream.
 - Each poll re-checks the namespace rule, which lists the cluster's GPUQuotaPolicies; that is one list per poll per
   stream, acceptable for a release pipeline and not for a dashboard of many streams.
-- The tenant-bound write path on a real apiserver and controller is not rehearsed on `kind-platform`, for the webhook
-  reason above; it is covered by the CRUD-apiserver tests only.
+- The gRPC port is Basic authentication over plaintext; TLS and an OIDC identity are a separate change.
+- The CI-driven release and rollback job of #944 is not built; this change is the API it would call.
