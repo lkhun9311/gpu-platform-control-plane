@@ -8,6 +8,8 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
 import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
@@ -20,6 +22,12 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class ModelReleaseService implements ModelReleaseUseCase {
+
+    /** The CRD's rule for an InferenceDeployment name: a DNS-1035 label, because the controller names a Service after it. */
+    private static final Pattern NAME = Pattern.compile("[a-z]([-a-z0-9]{0,61}[a-z0-9])?");
+
+    /** A namespace name: a DNS-1123 label. */
+    private static final Pattern NAMESPACE = Pattern.compile("[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
 
     private final InferenceDeployments deployments;
     private final TenantNamespaces namespaces;
@@ -72,6 +80,11 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (!previous.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new ReleaseStateException("the kept release names a model revision, and spec.engine has since been removed");
         }
+        // The kept release was saved without an engine, so it names no revision to put back, and the write would leave
+        // the engine's current revision beside the kept model: a combination nobody released.
+        if (previous.modelRevision().isEmpty() && state.hasEngine()) {
+            throw new ReleaseStateException("the kept release has no engine revision, and spec.engine has since been added");
+        }
         if (previous.servesSameAs(state.spec())) {
             throw new ReleaseUnchangedException("the deployment already serves the kept release");
         }
@@ -108,6 +121,12 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (!namespaces.namespaceOf(tenant).map(namespace::equals).orElse(false)) {
             throw new ReleaseDeniedException();
         }
+        // Routing to a namespace is not owning it: two tenants' policies may target one namespace, and a release there
+        // replaces what the other tenant is served.
+        // So a write needs every policy targeting the namespace to be this tenant's, and a shared one is left to admins.
+        if (write && !namespaces.tenantsTargeting(namespace).equals(Set.of(tenant))) {
+            throw new ReleaseDeniedException();
+        }
         boolean allowed = write ? Access.mayManageReleases(caller, tenant) : Access.mayRead(caller, tenant);
         if (!allowed) {
             throw new ReleaseDeniedException();
@@ -119,13 +138,25 @@ public class ModelReleaseService implements ModelReleaseUseCase {
                 () -> new NotFoundException("InferenceDeployment " + namespace + "/" + name + " not found"));
     }
 
+    /**
+     * Both parts are checked as Kubernetes names before anything is looked up.
+     * The client puts them into the request path, so a slash, a dot segment or a query string in either could address
+     * another object, or change the request, after the namespace check had approved the literal value.
+     */
     private static void requireRef(String namespace, String name) {
         if (namespace == null || namespace.isBlank() || name == null || name.isBlank()) {
             throw new InvalidRequestException("deployment.namespace and deployment.name are required");
         }
+        if (!NAMESPACE.matcher(namespace).matches()) {
+            throw new InvalidRequestException("deployment.namespace is not a namespace name (a DNS-1123 label)");
+        }
+        if (!NAME.matcher(name).matches()) {
+            throw new InvalidRequestException("deployment.name is not an InferenceDeployment name (a DNS-1035 label)");
+        }
     }
 
     private static ReleaseResult result(DeploymentState w) {
-        return new ReleaseResult(w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous());
+        return new ReleaseResult(
+                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid());
     }
 }

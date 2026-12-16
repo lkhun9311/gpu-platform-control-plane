@@ -51,6 +51,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     override fun write(read: DeploymentState, current: ModelRelease, previous: ModelRelease?): DeploymentState {
         val obj = kube { resource(read.namespace, read.name).get() }
             ?: throw NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
+        // A change since the deciding read is refused here, before the spec is touched, because the spec may no longer
+        // hold what the decision assumed, such as the engine a revision is written into.
+        // The update below still carries the version read, which covers a change after this point.
+        if (obj.metadata.resourceVersion != read.version) {
+            throw ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
+        }
         // The write carries the version that was read, not the one just fetched, so a change in between is refused by
         // the apiserver rather than overwritten.
         obj.metadata.resourceVersion = read.version
@@ -120,6 +126,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
                 status["phase"] as? String ?: "",
                 (status["readyReplicas"] as? Number)?.toInt() ?: 0,
                 available,
+                o.metadata.uid.orEmpty(),
             ),
         )
     }
@@ -129,24 +136,29 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     )
 
     /**
-     * A record edited by hand into something unreadable is treated as absent.
-     * Absent costs a name in the answer or refuses a rollback; guessing would roll back to a release nobody kept.
+     * A record is used only when it is whole: all four fields present as strings, and a storage URI and image that are
+     * not empty, as this API writes them.
+     * Anything else was edited by hand and is treated as absent.
+     * Absent costs a name in the answer or refuses a rollback; filling a gap with an empty string would roll back to a
+     * spec nobody kept, such as one with no image.
      */
     private fun decode(value: String?): ModelRelease? {
         if (value.isNullOrBlank()) {
             return null
         }
-        return try {
-            val m = json.readValue(value, Map::class.java)
-            val storageUri = m["storageUri"] as? String
-            if (storageUri.isNullOrEmpty()) {
-                null
-            } else {
-                ModelRelease(m["id"] as? String, storageUri, m["image"] as? String, m["modelRevision"] as? String)
-            }
+        val m = try {
+            json.readValue(value, Any::class.java) as? Map<*, *>
         } catch (e: Exception) {
             null
+        } ?: return null
+        val id = m["id"] as? String
+        val storageUri = m["storageUri"] as? String
+        val image = m["image"] as? String
+        val revision = m["modelRevision"] as? String
+        if (id == null || storageUri.isNullOrEmpty() || image.isNullOrEmpty() || revision == null) {
+            return null
         }
+        return ModelRelease(id, storageUri, image, revision)
     }
 }
 
@@ -159,8 +171,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
 class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantNamespaces {
 
     override fun namespaceOf(tenant: String): Optional<String> {
-        val policies = kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items }
-        val oldest = policies
+        val oldest = policies()
             .filter { (it.mapOrNull("spec")?.get("tenant") as? String) == tenant }
             // RFC 3339 times in UTC with a fixed format, as the apiserver writes them, sort as strings.
             .minWithOrNull(compareBy<GenericKubernetesResource>({ it.metadata.creationTimestamp ?: "" }, { it.metadata.name }))
@@ -168,16 +179,26 @@ class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantN
         // An empty namespace would match no request, but it is refused here too rather than relied on.
         return Optional.ofNullable(ns?.takeIf { it.isNotEmpty() })
     }
+
+    override fun tenantsTargeting(namespace: String): Set<String> = policies()
+        .filter { (it.mapOrNull("spec")?.get("targetNamespace") as? String) == namespace }
+        .mapNotNull { it.mapOrNull("spec")?.get("tenant") as? String }
+        .toSet()
+
+    private fun policies(): List<GenericKubernetesResource> =
+        kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items }
 }
 
 /**
  * Runs a Kubernetes call and turns an apiserver that cannot answer into a refusal a caller may retry.
+ * Fabric8 reports a request that got no HTTP response, a refused connection for one, as code -1 (0 in older paths).
  * A 403 from the apiserver is left alone: it means this service's own RBAC is wrong, which is a fault, not an outage.
+ * An interrupt at the call's deadline also arrives as code -1; ClusterCalls recognises it by its cause first.
  */
 private fun <T> kube(block: () -> T): T = try {
     block()
 } catch (e: KubernetesClientException) {
-    if (e.code == 0 || e.code >= 500) {
+    if (e.code <= 0 || e.code >= 500) {
         throw ClusterUnavailableException("the Kubernetes API is unavailable", e)
     }
     throw e

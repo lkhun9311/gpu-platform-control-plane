@@ -83,6 +83,9 @@ class ModelReleaseGrpcService(
         val capMillis = maxStream.toMillis()
         fun left() = capMillis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         var last: WireStatus? = null
+        // The UID the stream follows: the caller's, or the first one read.
+        // A generation alone cannot tell this object from one deleted and created again, whose generations restart.
+        var uid = request.uid
         try {
             withTimeout(capMillis) {
                 while (true) {
@@ -90,6 +93,15 @@ class ModelReleaseGrpcService(
                         throw streamCapReached()
                     }
                     val s = calls.run(left()) { releases.status(caller, ref.namespace, ref.name) }
+                    if (uid.isEmpty()) {
+                        uid = s.uid()
+                    } else if (uid != s.uid()) {
+                        throw StatusException(
+                            Status.FAILED_PRECONDITION.withDescription(
+                                "the InferenceDeployment was deleted and created again; it is not the one followed",
+                            ),
+                        )
+                    }
                     if (target == 0L) {
                         target = s.generation()
                     }
@@ -150,6 +162,7 @@ private fun ReleaseResult.toProto(): Release {
             name = r.name()
         }
         generation = r.generation()
+        uid = r.uid()
         current = r.current().toProto()
         r.previous()?.let { previous = it.toProto() }
     }
@@ -163,6 +176,7 @@ private fun RolloutStatus.toProto(target: Long, state: RolloutState): WireStatus
         observedGeneration = s.observedGeneration()
         phase = s.phase()
         readyReplicas = s.readyReplicas()
+        uid = s.uid()
         s.available()?.let { c ->
             available = rolloutCondition {
                 type = "Available"

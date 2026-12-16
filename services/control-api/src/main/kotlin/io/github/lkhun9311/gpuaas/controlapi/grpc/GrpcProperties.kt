@@ -28,8 +28,9 @@ data class GrpcProperties(
             "control-api.grpc.max-stream-duration ($maxStreamDuration) is shorter than max-call-duration ($maxCallDuration)"
         }
         // Zero would read the apiserver in a busy loop for as long as a rollout stream lasts.
-        require(!rolloutPollInterval.isNegative && !rolloutPollInterval.isZero) {
-            "control-api.grpc.rollout-poll-interval ($rolloutPollInterval) must be positive"
+        // The stream waits whole milliseconds, so anything under one would truncate to no wait at all.
+        require(rolloutPollInterval.toMillis() >= 1) {
+            "control-api.grpc.rollout-poll-interval ($rolloutPollInterval) must be at least 1ms"
         }
     }
 }

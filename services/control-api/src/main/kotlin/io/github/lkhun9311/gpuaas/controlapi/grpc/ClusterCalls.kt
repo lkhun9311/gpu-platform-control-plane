@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.grpc
 import io.grpc.Context
 import io.grpc.Status
 import io.grpc.StatusException
+import java.io.InterruptedIOException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,7 @@ class ClusterCalls(private val cap: Duration) {
         if (budget <= 0) {
             throw StatusException(Status.DEADLINE_EXCEEDED.withDescription("the deadline had passed before the call ran"))
         }
+        val started = System.nanoTime()
         try {
             return withTimeout(budget) { runInterruptible(Dispatchers.IO) { block() } }
         } catch (e: TimeoutCancellationException) {
@@ -39,13 +41,24 @@ class ClusterCalls(private val cap: Duration) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val status = toStatus(e)
+            // The interrupt that ends a call at its deadline reaches here wrapped, because Fabric8 turns it into an
+            // InterruptedIOException inside its own exception, so the deadline is recognised by cause or by the time
+            // spent, as DomainCalls does.
+            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            val status = if (interrupted(e) || elapsed >= budget) {
+                Status.DEADLINE_EXCEEDED.withDescription("the server's call limit was reached")
+            } else {
+                toStatus(e)
+            }
             if (status.code == Status.Code.INTERNAL) {
                 log.error("gRPC call failed", e)
             }
             throw StatusException(status, null)
         }
     }
+
+    private fun interrupted(e: Throwable): Boolean = generateSequence(e) { it.cause.takeIf { c -> c !== it } }
+        .any { it is InterruptedException || it is InterruptedIOException }
 
     private fun budgetMillis(): Long {
         val deadline = Context.current().deadline ?: return cap.toMillis()

@@ -166,12 +166,18 @@ message Release {
   ReleaseSpec current = 3;
   // The rollback target; unset when there is none.
   ReleaseSpec previous = 4;
+  // The object's UID, which StreamRollout takes so a deployment deleted and created again is not followed as this one.
+  string uid = 5;
 }
 
 message StreamRolloutRequest {
   DeploymentRef deployment = 1;
   // The generation to follow; 0 follows the object's generation when the stream starts.
   int64 generation = 2;
+  // The UID from the Release; empty pins the UID the stream first reads.
+  // Generations restart when an object is created again, so a generation alone can name a different deployment.
+  // A UID that differs, when given or once pinned, ends the stream FAILED_PRECONDITION.
+  string uid = 3;
 }
 
 enum RolloutState {
@@ -207,4 +213,5 @@ message RolloutStatus {
   // Unset until the controller has set the condition.
   RolloutCondition available = 6;
   RolloutState state = 7;
+  string uid = 8;
 }

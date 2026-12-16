@@ -29,6 +29,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
 import io.grpc.Metadata
 import io.grpc.Status
+import io.grpc.StatusException
 import java.time.Duration
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -88,8 +89,12 @@ class ModelReleaseGrpcTest : PostgresTest() {
         client.genericKubernetesResources(GPU_QUOTA_POLICIES).resource(p).create()
     }
 
-    /** A deployment serving r1, recorded as r1, Ready at its generation, as the controller leaves a settled one. */
-    private fun deployment(namespace: String, name: String) {
+    /**
+     * A deployment serving r1, recorded as r1, Ready at its generation, as the controller leaves a settled one.
+     *
+     * @param previous a rollback target annotation to start with, written as given
+     */
+    private fun deployment(namespace: String, name: String, previous: String? = null) {
         val d = GenericKubernetesResource()
         d.apiVersion = "platform.lkhun9311.github.io/v1"
         d.kind = "InferenceDeployment"
@@ -99,6 +104,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 """{"id":"r1","storageUri":"stub://chat/r1","image":"engine:v1","modelRevision":""}""",
             )
             .build()
+        previous?.let { d.metadata.annotations[PREVIOUS_RELEASE_ANNOTATION] = it }
         d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
             "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
             "image" to "engine:v1",
@@ -107,6 +113,18 @@ class ModelReleaseGrpcTest : PostgresTest() {
         )
         client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).resource(d).create()
         report(namespace, name, "Ready", 1, "True", "MinimumReplicasAvailable")
+    }
+
+    private fun delete(namespace: String = "serving-a", name: String = "chat") {
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).withName(name).delete()
+    }
+
+    /** Edits the spec as a writer outside this API would. */
+    @Suppress("UNCHECKED_CAST")
+    private fun editSpec(namespace: String = "serving-a", name: String = "chat", edit: (MutableMap<String, Any?>) -> Unit) {
+        val o = obj(namespace, name)
+        edit(o.additionalProperties["spec"] as MutableMap<String, Any?>)
+        client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(namespace).resource(o).update()
     }
 
     private fun obj(namespace: String = "serving-a", name: String = "chat"): GenericKubernetesResource =
@@ -334,6 +352,142 @@ class ModelReleaseGrpcTest : PostgresTest() {
     @Test
     fun aDeploymentWithNoKeptReleaseHasNothingToRollBackTo() {
         assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+    }
+
+    // --- review findings ---------------------------------------------------------------------------------------
+
+    /**
+     * A name or namespace that is not a Kubernetes name is refused before any lookup.
+     * Fabric8 puts both into the request path, so path or query syntax in them could address another object than the
+     * one the namespace check approved.
+     */
+    @Test
+    fun aReferenceThatIsNotAKubernetesNameIsInvalid() {
+        val before = obj().metadata.resourceVersion
+        for (bad in listOf("chat/status", "../serving-b/chat", "chat?dryRun=All", "Chat", "chat.v1", "-chat")) {
+            assertCode(statusOf { create("alice", "stub://chat/r2", "r2", name = bad) }, Status.Code.INVALID_ARGUMENT)
+            assertCode(statusOf { rollback("alice", name = bad) }, Status.Code.INVALID_ARGUMENT)
+        }
+        for (bad in listOf("serving-a/x", "Serving-A", "serving-a?x=1")) {
+            assertCode(statusOf { create("root", "stub://chat/r2", "r2", namespace = bad) }, Status.Code.INVALID_ARGUMENT)
+        }
+        assertThat(obj().metadata.resourceVersion).isEqualTo(before)
+    }
+
+    /**
+     * A namespace another tenant's policy also targets is not this tenant's to write, even when the routing rule picks
+     * it for this tenant, because a release there replaces what the other tenant is served.
+     * Reading it stays allowed, since the gateway routes this tenant to those deployments.
+     */
+    @Test
+    fun aTenantCannotWriteInANamespaceAnotherTenantAlsoTargets() {
+        policy("team-c", "serving-a")
+        assertCode(statusOf { create("alice", "stub://chat/r2", "r2") }, Status.Code.PERMISSION_DENIED)
+        assertCode(statusOf { rollback("alice") }, Status.Code.PERMISSION_DENIED)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
+        assertThat(streamFirst("victor").state).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
+        // An admin still may, because it acts for the platform and not for one tenant.
+        assertThat(create("root", "stub://chat/r2", "r2").current.releaseId).isEqualTo("r2")
+    }
+
+    /** A stream given the release's UID refuses an object created again under the same name. */
+    @Test
+    fun aStreamGivenAnotherObjectsUidIsRefused() {
+        val r = create("alice", "stub://chat/r2", "r2")
+        assertThat(r.uid).isNotEmpty()
+        delete()
+        deployment("serving-a", "chat")
+        val status = statusOf {
+            runBlocking {
+                stub.streamRollout(
+                    streamRolloutRequest {
+                        deployment = ref()
+                        generation = 1
+                        uid = r.uid
+                    },
+                    basic("alice"),
+                ).collect { }
+            }
+        }
+        assertCode(status, Status.Code.FAILED_PRECONDITION)
+    }
+
+    /**
+     * A stream pins the first UID it reads, so an object deleted and created again, and brought to the followed
+     * generation, is not reported as the followed release becoming Ready.
+     */
+    @Test
+    fun aStreamDoesNotFollowARecreatedObjectToReady() = runBlocking {
+        val r = create("alice", "stub://chat/r2", "r2")
+        val got = Channel<RolloutStatus>(Channel.UNLIMITED)
+        val done = async {
+            runCatching {
+                stub.streamRollout(
+                    streamRolloutRequest {
+                        deployment = ref()
+                        generation = r.generation
+                    },
+                    basic("alice"),
+                ).collect { got.send(it) }
+            }
+        }
+        withTimeout(10_000) {
+            assertThat(got.receive().state).isEqualTo(RolloutState.ROLLOUT_STATE_NOT_OBSERVED)
+            delete()
+            deployment("serving-a", "chat")
+            while (obj().metadata.generation!! < r.generation) {
+                editSpec { it["replicas"] = (it["replicas"] as Number).toInt() + 1 }
+            }
+            report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+            val outcome = done.await()
+            got.close()
+            val states = ArrayList<RolloutState>()
+            for (m in got) {
+                states += m.state
+            }
+            assertThat(states).doesNotContain(RolloutState.ROLLOUT_STATE_READY)
+            val failure = outcome.exceptionOrNull()
+            assertThat(failure).isInstanceOf(StatusException::class.java)
+            assertCode((failure as StatusException).status, Status.Code.FAILED_PRECONDITION)
+        }
+    }
+
+    /**
+     * A kept release saved without an engine cannot be restored once an engine was added by hand: the engine's revision
+     * would stay, and the result would be a combination nobody released.
+     * The kept release is not consumed by the refusal.
+     */
+    @Test
+    fun aRollbackThatCannotRestoreTheEngineRevisionIsRefused() {
+        create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        editSpec {
+            it["engine"] = mutableMapOf(
+                "vllm" to mutableMapOf("profile" to "v0.27.1-a10g", "modelRevision" to "a".repeat(40)),
+            )
+        }
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(obj().metadata.annotations).containsKey(PREVIOUS_RELEASE_ANNOTATION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+    }
+
+    /** A kept release missing a field, or holding one of the wrong type, is no release: rollback has nothing to use. */
+    @Test
+    fun aMalformedKeptReleaseIsTreatedAsAbsent() {
+        val malformed = listOf(
+            """{"id":"r0","storageUri":"stub://chat/r0"}""",
+            """{"id":"r0","storageUri":"stub://chat/r0","image":"","modelRevision":""}""",
+            """{"id":"r0","storageUri":"stub://chat/r0","image":7,"modelRevision":""}""",
+            """{"id":"r0","storageUri":"stub://chat/r0","image":"engine:v0"}""",
+            """{"storageUri":"stub://chat/r0","image":"engine:v0","modelRevision":""}""",
+            """["stub://chat/r0"]""",
+        )
+        for ((i, m) in malformed.withIndex()) {
+            val name = "bad$i"
+            deployment("serving-a", name, previous = m)
+            assertCode(statusOf { rollback("alice", name = name) }, Status.Code.FAILED_PRECONDITION)
+            assertThat(storageUri(obj(name = name))).isEqualTo("stub://chat/r1")
+        }
     }
 
     // --- authorisation -------------------------------------------------------------------------------------------
