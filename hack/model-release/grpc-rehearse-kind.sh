@@ -167,6 +167,7 @@ for ns in "$RNS" "$CNS"; do
 done
 # The tenant rule the API applies is the gateway's: the oldest policy per tenant.
 k get gpuquotapolicies -o json | jq -r '.items[] | "\(.spec.tenant) \(.spec.targetNamespace)"' | sort > "$WORK/policies"
+if ss -ltn | awk '{print $4}' | grep -qE "[:.]$GRPC_PORT\$"; then die "port $GRPC_PORT is already in use; set GRPC_PORT"; fi
 grep -qx 'premium serving' "$WORK/policies" || die "no premium policy targeting serving on $KCTX"
 grep -qx 'tenant-a tenant-a' "$WORK/policies" || die "no tenant-a policy targeting tenant-a on $KCTX"
 k -n serving get inferencedeployment stub-llm >/dev/null || die "serving/stub-llm, the tenant-read target, is absent"
@@ -337,13 +338,19 @@ rendered "$RNS" "$NAME" "$R1" || die "the Deployment does not run r1"
 G1=$(infd "$RNS" "$NAME" | jq -r .metadata.generation)
 log "r1 Ready at generation $G1"
 
-k -n "$CNS" port-forward svc/control-api "$GRPC_PORT:9090" >>"$LOG" 2>&1 &
+# kubectl is started directly, not through k, so $! is the kubectl process and teardown stops it.
+# Started through the shell function, $! was a subshell, and the orphaned forwarder held the port into the next run.
+kubectl --context "$KCTX" -n "$CNS" port-forward svc/control-api "$GRPC_PORT:9090" >>"$LOG" 2>&1 &
 PF=$!
+# The probe passes only on a status message: a refusal or an UNAVAILABLE line is valid JSON too, and once read as an
+# answer from a stale forwarder.
+probed=""
 for _ in $(seq 1 30); do
-  cli p-viewer "$TENANT_PW" stream serving stub-llm 0 > "$WORK/probe.jsonl" && break
+  cli p-viewer "$TENANT_PW" stream serving stub-llm 0 > "$WORK/probe.jsonl"
+  if jq -e -s 'length > 0 and all(.[]; has("state"))' "$WORK/probe.jsonl" >/dev/null 2>&1; then probed=1; break; fi
   sleep 2
 done
-[ -s "$WORK/probe.jsonl" ] && jq -e . "$WORK/probe.jsonl" >/dev/null 2>&1 || die "the gRPC port does not answer through the port-forward"
+[ -n "$probed" ] || die "the gRPC port does not answer through the port-forward: $(tail -1 "$WORK/probe.jsonl")"
 
 step "4. cross-tenant: tenant-a's admin outside tenant-a"
 cli a-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/cross-tenant-create.json"
