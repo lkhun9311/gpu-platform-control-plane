@@ -131,7 +131,10 @@ Key and usage RPCs only read; the release RPCs write one thing, the model an Inf
   `spec.model.storageUri` (and optionally `spec.image`, `spec.engine.vllm.modelRevision`) that the InferenceDeployment
   controller rolls out as it does any spec change; the replaced release is kept in an annotation as the one rollback
   target, and the stream reports the controller's own phase and `Available` condition for one generation.
-  A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule;
+  A tenant-bound caller may name only the namespace its tenant's GPUQuotaPolicy targets, by the gateway's rule, and
+  may write only where no other tenant's policy targets it.
+  Writes are refused on an object Argo CD tracks and on a deployment with no replica to serve; a rollback may name the
+  `uid` and `generation` of the release it reverts, and is `ABORTED` when another release came in between.
   `docs/superpowers/specs/2026-12-16-grpc-model-release-design.md` has the reasons and the rejected alternatives.
   The API's ServiceAccount then needs `get`/`update` on `inferencedeployments` and cluster-wide `list` on
   `gpuquotapolicies`; `hack/model-release/grpc-rehearse-kind.sh` grants exactly those.
@@ -152,11 +155,11 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-133 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+137 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (24, fabric8
-CRUD mock apiserver), `ModelReleaseContractTest` (1, the release RPCs' wire golden), `ClusterCallsTest` (2),
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (27, fabric8
+CRUD mock apiserver), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (2),
 `KubernetesAdaptersTest` (2, an unreachable apiserver and a change between read and write).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 

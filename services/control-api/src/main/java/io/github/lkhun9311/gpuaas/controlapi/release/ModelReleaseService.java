@@ -70,10 +70,19 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     }
 
     @Override
-    public ReleaseResult rollback(Caller caller, String namespace, String name) {
+    public ReleaseResult rollback(
+            Caller caller, String namespace, String name, String expectedUid, long expectedGeneration) {
         requireRef(namespace, name);
         authorize(caller, namespace, true);
         DeploymentState state = find(namespace, name);
+        // The caller names the release it decided to revert, so a release another caller made since is not reverted
+        // in its place; this is checked before anything else, because a mismatch means the decision is out of date.
+        RolloutStatus at = state.status();
+        if (expectedUid != null && !expectedUid.isEmpty() && !expectedUid.equals(at.uid())
+                || expectedGeneration != 0 && expectedGeneration != at.generation()) {
+            throw new ConcurrentReleaseException("the InferenceDeployment is no longer at the release this rollback names"
+                    + " (now generation " + at.generation() + "); read it again before rolling back");
+        }
         requireWritable(state);
         ModelRelease previous = state.previous();
         if (previous == null) {
@@ -81,7 +90,10 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The kept release preceded the recorded one; once the spec was changed outside this API, it is no longer
         // what preceded the release that runs, and restoring it would overwrite that change with unrelated history.
-        if (state.recorded() == null || !state.recorded().servesSameAs(state.spec())) {
+        // The model name is part of it, because the gateway routes by that name, and the kept weights restored under
+        // another name would serve another route.
+        if (state.recorded() == null || !state.recorded().servesSameAs(state.spec())
+                || !state.modelName().equals(state.recordedModelName())) {
             throw new ReleaseStateException(
                     "the spec was changed outside this API since the last release, so the kept release did not precede it");
         }
@@ -153,6 +165,12 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (state.trackedBy() != null) {
             throw new ReleaseStateException("Argo CD tracks this InferenceDeployment (" + state.trackedBy()
                     + "); release it through its Git source, or take it out of the Application first");
+        }
+        // A fixed target of zero is refused as soon as the spec says so, before the controller has drained and
+        // reported it; under an autoscaler or an external owner only the reported state can tell.
+        if (state.fixedZero()) {
+            throw new ReleaseStateException(
+                    "spec.replicas is 0, so no replica would serve the release; scale it up first");
         }
         RolloutStatus s = state.status();
         if (s.stateFor(s.generation()) == RolloutState.READY && s.readyReplicas() == 0) {

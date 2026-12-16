@@ -515,6 +515,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
             """{"id":"r0","storageUri":"stub://chat/r0","image":"engine:v0"}""",
             """{"storageUri":"stub://chat/r0","image":"engine:v0","modelRevision":""}""",
             """["stub://chat/r0"]""",
+            // Two records one after the other: a decoder that stops at the first value would use it.
+            """{"id":"r0","storageUri":"stub://chat/r0","image":"engine:v0","modelRevision":""}{"id":"r9"}""",
         )
         for ((i, m) in malformed.withIndex()) {
             val name = "bad$i"
@@ -616,6 +618,66 @@ class ModelReleaseGrpcTest : PostgresTest() {
         assertThat(storageUri(obj(name = "annotated"))).isEqualTo("stub://chat/r1")
         // Reading stays allowed: the stream only reports what the controller wrote.
         assertThat(streamFirst("victor").state).isEqualTo(RolloutState.ROLLOUT_STATE_READY)
+    }
+
+    private fun rollbackExpecting(user: String, expectUid: String, expectGeneration: Long): Release = runBlocking {
+        stub.rollbackRelease(
+            rollbackReleaseRequest {
+                deployment = ref()
+                uid = expectUid
+                generation = expectGeneration
+            },
+            basic(user),
+        )
+    }
+
+    /**
+     * A caller that decided to revert r2 must not revert r3, which another caller released before the rollback arrived.
+     * The expected UID and generation name the release being reverted, and a mismatch writes nothing.
+     */
+    @Test
+    fun aRollbackPinnedToAnEarlierReleaseIsAborted() {
+        val r2 = create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        val r3 = create("alice", "stub://chat/r3", "r3")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+
+        assertCode(statusOf { rollbackExpecting("alice", r2.uid, r2.generation) }, Status.Code.ABORTED)
+        assertCode(statusOf { rollbackExpecting("alice", "another-uid", r3.generation) }, Status.Code.ABORTED)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r3")
+        assertThat(obj().metadata.annotations).containsKey(PREVIOUS_RELEASE_ANNOTATION)
+
+        assertThat(rollbackExpecting("alice", r3.uid, r3.generation).current.storageUri).isEqualTo("stub://chat/r2")
+    }
+
+    /**
+     * A fixed replica target of zero is refused as soon as the spec says so, before the controller has drained the old
+     * replicas and reported Ready with none, because no replica will ever serve what the write restores.
+     * Under autoscaling the target is the autoscaler's, not spec.replicas, so zero there is not refused by this rule.
+     */
+    @Test
+    fun aFixedZeroReplicaTargetIsRefusedBeforeTheControllerReportsIt() {
+        create("alice", "stub://chat/r2", "r2")
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        editSpec { it["replicas"] = 0 }
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+
+        editSpec { it["autoscaling"] = mutableMapOf("minReplicas" to 1, "maxReplicas" to 2) }
+        assertThat(rollback("alice").current.storageUri).isEqualTo("stub://chat/r1")
+    }
+
+    /**
+     * The gateway routes by spec.model.name, so a rollback after that name was changed outside this API would serve the
+     * kept weights under another route; the name is part of what the recorded release has to still match.
+     */
+    @Test
+    fun aRollbackAfterTheModelNameChangedIsRefused() {
+        create("alice", "stub://chat/r2", "r2")
+        @Suppress("UNCHECKED_CAST")
+        editSpec { (it["model"] as MutableMap<String, Any?>)["name"] = "chat-renamed" }
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
     }
 
     // --- authorisation -------------------------------------------------------------------------------------------

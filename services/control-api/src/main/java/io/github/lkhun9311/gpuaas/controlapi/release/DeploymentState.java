@@ -9,6 +9,10 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  * @param previous the rollback target the last release call kept, or null
  * @param hasEngine whether spec.engine is set, which is where spec.engine.vllm.modelRevision lives
  * @param trackedBy the Argo CD marker found on the object, or null when Argo CD does not track it
+ * @param fixedZero whether spec.replicas is the replica target and is zero, which no autoscaler or external owner
+ *     overrides
+ * @param modelName spec.model.name, the name the gateway routes by
+ * @param recordedModelName the model name the last release call wrote beside its release, or null
  */
 public record DeploymentState(
         String namespace,
@@ -19,6 +23,9 @@ public record DeploymentState(
         ModelRelease previous,
         boolean hasEngine,
         String trackedBy,
+        boolean fixedZero,
+        String modelName,
+        String recordedModelName,
         RolloutStatus status) {
 
     /**

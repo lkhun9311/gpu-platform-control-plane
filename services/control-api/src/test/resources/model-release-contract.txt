@@ -39,3 +39,5 @@ enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_PENDING = 2
 enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_PROGRESSING = 3
 enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_READY = 4
 enum gpuaas.controlapi.v1.RolloutState.ROLLOUT_STATE_FAILED = 5
+field RollbackReleaseRequest.uid = 2 string
+field RollbackReleaseRequest.generation = 3 int64

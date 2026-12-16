@@ -90,6 +90,17 @@ Two kinds of deployment are refused for writes, release and rollback alike, with
 
 A rollback is also refused when the spec was changed outside this API since the last release: the kept release
 preceded the recorded one, not what now runs, and restoring it would overwrite that change with unrelated history.
+The model name the gateway routes by (`spec.model.name`) is recorded beside the release and is part of that check,
+since restoring the kept weights under a renamed route would serve them somewhere else.
+A fixed replica target of zero (`spec.replicas: 0` with no autoscaler and no external owner, the controller's own
+`replicaTarget` rule) is refused as soon as the spec says so, before the controller has drained and reported it.
+
+`RollbackRelease` takes the `uid` and `generation` of the release being reverted, as `CreateRelease` returned them.
+A caller that decided to revert r2 would otherwise revert r3 if another caller released it first; a mismatch is
+`ABORTED` with nothing written.
+**Chosen: optional fields**, empty or 0 skipping the check, so an operator rolling back by hand need not look them up
+first; the rehearsal sends them, as a pipeline would.
+**Rejected: required fields**, which would refuse that operator for no safety a person at a terminal lacks.
 
 ## Streaming the rollout
 
@@ -171,8 +182,8 @@ Nothing under `config/rbac` changes.
 
 | Test | What it pins |
 |---|---|
-| `ModelReleaseContractTest` (1) | every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (19) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the six review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
+| `ModelReleaseGrpcTest` (27) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (2) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (2) | an apiserver that gives no HTTP answer is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched |
 
@@ -228,10 +239,21 @@ design review, raised eight more; all were fixed, the first seven after a test t
 | 17 | P2: the rehearsal client's follow verbs did not pass the written UID | none in the unit suite; the rehearsal's streams now carry it, and `matches` compares it with the object | `create-follow` and `rollback-follow` send the `Release`'s UID |
 | 18 | P2: the rehearsal printed PASS when a cleanup step failed | a copy of `teardown` with failing `kubectl` and `ko_delete` counted 3 failures, and 0 when they succeed | each failed step is counted and fails the run |
 
+A third review round (codex, the same settings) raised six more; all were fixed, five after a test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 19 | P1: a rollback does not name the release it reverts, so a release made meanwhile is reverted instead | `aRollbackPinnedToAnEarlierReleaseIsAborted`: "the call succeeded" | `RollbackReleaseRequest.uid` and `generation`; a mismatch is `ABORTED` |
+| 20 | P2: a fixed zero replica target is caught only once the controller reports Ready with none | `aFixedZeroReplicaTargetIsRefusedBeforeTheControllerReportsIt`: "the call succeeded" | the controller's `replicaTarget` rule applied to the spec |
+| 21 | P2: a rollback after `spec.model.name` changed restores the weights under another route | `aRollbackAfterTheModelNameChangedIsRefused`: "the call succeeded" | the model name is recorded beside the release and compared |
+| 22 | P2: the rehearsal defaulted to the shared `kind-platform` | none; a default is not a behaviour a test can pin | `TARGET=throwaway` is the default, `platform` an opt-in |
+| 23 | P3: the annotation decoder read the first of two concatenated records | a case added to `aMalformedKeptReleaseIsTreatedAsAbsent`: "the call succeeded" | Jackson's `FAIL_ON_TRAILING_TOKENS` |
+| 24 | P3: the contract golden could not tell a client stream from a unary request | `a client stream renders differently from a unary request`: duplicate lines | the request's streaming modifier is rendered too |
+
 ## Kind rehearsal
 
-`hack/model-release/grpc-rehearse-kind.sh` runs on the long-lived `kind-platform` cluster, by context on every call,
-and creates no cluster.
+`TARGET=platform hack/model-release/grpc-rehearse-kind.sh` runs on the long-lived `kind-platform` cluster, by context
+on every call, and creates no cluster; it was the only mode of the first version and is now an opt-in diagnostic.
 That cluster refuses every new Pod in a namespace labelled `gpu-quota-enforced`, because the `vgpupod` webhook it
 still registers has no server behind it (a server-side dry run of a Pod in `serving` answers "connection refused"),
 and every namespace a GPUQuotaPolicy targets carries that label.
@@ -267,7 +289,7 @@ nodes could not import, and a port-forward the previous run's teardown had not s
 
 ### The tenant write path, on a cluster of its own
 
-`TARGET=throwaway` creates a kind cluster through `hack/lib/kind-owned.sh`, installs cert-manager, Kueue, the CRDs and
+`TARGET=throwaway`, the default, creates a kind cluster through `hack/lib/kind-owned.sh`, installs cert-manager, Kueue, the CRDs and
 the operator with its webhooks (`config/operator-webhook`), all built from the commit under test, and deletes the
 cluster at the end.
 It checks that the webhooks answer before anything else: a server-side dry run of a Pod in the tenant's guarded

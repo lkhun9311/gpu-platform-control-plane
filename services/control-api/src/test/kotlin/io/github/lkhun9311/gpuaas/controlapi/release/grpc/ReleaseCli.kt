@@ -22,10 +22,10 @@ import kotlinx.coroutines.runBlocking
  * The kind rehearsal's client for ModelReleaseService, run with ./gradlew releaseCli --args="...".
  *
  *   <host:port> <user> create <namespace> <name> <release id> <storage uri>
- *   <host:port> <user> rollback <namespace> <name>
+ *   <host:port> <user> rollback <namespace> <name> [<expected uid> <expected generation>]
  *   <host:port> <user> stream <namespace> <name> <generation>
  *   <host:port> <user> create-follow <namespace> <name> <release id> <storage uri>
- *   <host:port> <user> rollback-follow <namespace> <name>
+ *   <host:port> <user> rollback-follow <namespace> <name> [<expected uid> <expected generation>]
  *
  * The -follow verbs print the answer, then stream the generation it names from the same process.
  * A second process would start a JVM first, and a stub rollout can finish within that time, so its stream would see
@@ -91,7 +91,16 @@ fun main(args: Array<String>) {
                     }
                 }
                 "rollback", "rollback-follow" -> {
-                    val r = stub.rollbackRelease(rollbackReleaseRequest { deployment = ref }, headers)
+                    val r = stub.rollbackRelease(
+                        rollbackReleaseRequest {
+                            deployment = ref
+                            if (args.size >= 7) {
+                                uid = args[5]
+                                generation = args[6].toLong()
+                            }
+                        },
+                        headers,
+                    )
                     print(r)
                     if (verb == "rollback-follow") {
                         follow(r)

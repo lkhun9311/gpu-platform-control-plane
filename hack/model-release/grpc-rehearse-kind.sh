@@ -2,8 +2,12 @@
 #
 # One model release and one rollback on kind, driven only through the control API's ModelReleaseService.
 #
-#   bash hack/model-release/grpc-rehearse-kind.sh                   kind-platform; writes hack/model-release/grpc-runs/<UTC>/
-#   TARGET=throwaway bash hack/model-release/grpc-rehearse-kind.sh  a cluster of its own; writes .../grpc-runs/<UTC>-tenant/
+#   bash hack/model-release/grpc-rehearse-kind.sh                   a cluster of its own; writes .../grpc-runs/<UTC>-tenant/
+#   TARGET=platform bash hack/model-release/grpc-rehearse-kind.sh   kind-platform; writes hack/model-release/grpc-runs/<UTC>/
+#
+# The default is a cluster of the run's own, because the code under review then runs against its own controller, and
+# the API's ClusterRoleBinding, which may update every InferenceDeployment, exists only on a cluster nothing else uses.
+# TARGET=platform is an opt-in diagnostic against the shared cluster's long-lived operator.
 #
 # TARGET=platform runs on the long-lived kind-platform cluster, named by context on every call, and creates no cluster.
 # That cluster refuses every new Pod in a namespace labelled gpu-quota-enforced, because the vgpupod webhook it still
@@ -39,7 +43,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
-TARGET=${TARGET:-platform}
+TARGET=${TARGET:-throwaway}
 # A suffix of this run, so every cluster-scoped object it creates has a name no other run uses.
 RUN=$(date -u +%Y%m%d%H%M%S)-$RANDOM
 CNS=grpc-release-api-$RUN
@@ -565,7 +569,8 @@ record release_states "$(states "$REC/release-stream.jsonl")"
 record release_ready_at_generation "$G2"
 
 step "7. roll back through the API as $WRITER and follow it"
-cli "$WRITER" "$WRITER_PW" rollback-follow "$RNS" "$NAME" > "$WORK/rollback.out"
+# The rollback names the release it reverts, as a pipeline would, so a release made since by anyone is not reverted.
+cli "$WRITER" "$WRITER_PW" rollback-follow "$RNS" "$NAME" "$(jq -r .uid "$REC/release.json")" "$G2" > "$WORK/rollback.out"
 head -1 "$WORK/rollback.out" > "$REC/rollback.json"
 tail -n +2 "$WORK/rollback.out" > "$REC/rollback-stream.jsonl"
 jq -e '.error' "$REC/rollback.json" >/dev/null 2>&1 && die "rollback refused: $(cat "$REC/rollback.json")"

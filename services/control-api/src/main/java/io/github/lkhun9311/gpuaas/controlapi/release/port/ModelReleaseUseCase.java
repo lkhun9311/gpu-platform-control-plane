@@ -25,7 +25,7 @@ public interface ModelReleaseUseCase {
     /**
      * @throws io.github.lkhun9311.gpuaas.controlapi.release.ReleaseStateException when no release is kept to return to
      */
-    ReleaseResult rollback(Caller caller, String namespace, String name);
+    ReleaseResult rollback(Caller caller, String namespace, String name, String expectedUid, long expectedGeneration);
 
     /** The status as the controller last wrote it; a viewer of the tenant may read it. */
     RolloutStatus status(Caller caller, String namespace, String name);

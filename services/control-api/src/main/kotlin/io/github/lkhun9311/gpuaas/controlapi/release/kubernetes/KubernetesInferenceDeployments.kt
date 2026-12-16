@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
 
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
 import io.fabric8.kubernetes.client.KubernetesClient
@@ -49,7 +50,8 @@ val GPU_QUOTA_POLICIES: ResourceDefinitionContext = ResourceDefinitionContext.Bu
 @Component
 class KubernetesInferenceDeployments(private val client: KubernetesClient) : InferenceDeployments {
 
-    private val json = ObjectMapper()
+    // Trailing content after the first value is an error, so two records run together are not read as the first one.
+    private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
 
     override fun find(namespace: String, name: String): Optional<DeploymentState> =
         Optional.ofNullable(kube { resource(namespace, name).get() }?.let { toState(it) })
@@ -73,7 +75,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             spec.map("engine").map("vllm")["modelRevision"] = current.modelRevision
         }
         val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
-        annotations[RELEASE_ANNOTATION] = encode(current)
+        // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
+        annotations[RELEASE_ANNOTATION] = encode(current, (spec["model"] as? Map<*, *>)?.get("name") as? String)
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
@@ -127,6 +130,9 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             decode(annotations[PREVIOUS_RELEASE_ANNOTATION]),
             engine != null,
             argoMarker(o),
+            fixedZero(spec),
+            ((spec["model"] as? Map<*, *>)?.get("name") as? String).orEmpty(),
+            recordedModelName(annotations[RELEASE_ANNOTATION]),
             RolloutStatus(
                 o.metadata.generation ?: 0,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,
@@ -150,8 +156,19 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         return null
     }
 
-    private fun encode(r: ModelRelease): String = json.writeValueAsString(
-        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision),
+    /** The controller's replicaTarget reads spec.replicas only when no autoscaler and no external owner sets it. */
+    private fun fixedZero(spec: Map<*, *>): Boolean =
+        spec["autoscaling"] == null && spec["replicasOwner"] != "External" && (spec["replicas"] as? Number)?.toInt() == 0
+
+    private fun recordedModelName(value: String?): String? = try {
+        (value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("modelName") as? String
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun encode(r: ModelRelease, modelName: String? = null): String = json.writeValueAsString(
+        mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
+            .plus(listOfNotNull(modelName?.let { "modelName" to it })),
     )
 
     /**

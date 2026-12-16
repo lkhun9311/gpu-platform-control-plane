@@ -157,6 +157,11 @@ message CreateReleaseRequest {
 
 message RollbackReleaseRequest {
   DeploymentRef deployment = 1;
+  // The UID and generation of the Release being reverted, as CreateRelease returned them.
+  // A caller that decided to revert one release could otherwise revert a later one another caller made meanwhile.
+  // Either one set and not matching the object ends the call ABORTED with nothing written; empty or 0 skips that check.
+  string uid = 2;
+  int64 generation = 3;
 }
 
 message Release {

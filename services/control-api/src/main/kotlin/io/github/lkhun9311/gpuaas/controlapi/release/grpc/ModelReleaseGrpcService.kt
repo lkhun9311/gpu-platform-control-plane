@@ -57,7 +57,7 @@ class ModelReleaseGrpcService(
     override suspend fun rollbackRelease(request: RollbackReleaseRequest): Release {
         val caller = caller()
         val ref = request.deployment
-        return calls.run { releases.rollback(caller, ref.namespace, ref.name) }.toProto()
+        return calls.run { releases.rollback(caller, ref.namespace, ref.name, request.uid, request.generation) }.toProto()
     }
 
     override fun streamRollout(request: StreamRolloutRequest): Flow<WireStatus> {

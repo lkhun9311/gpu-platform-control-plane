@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
+import com.google.protobuf.DescriptorProtos
 import com.google.protobuf.Descriptors
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ControlApi
 import org.assertj.core.api.Assertions.assertThat
@@ -27,6 +28,34 @@ class ModelReleaseContractTest {
         assertThat(now).describedAs("the contract as it now stands:\n" + now.joinToString("\n")).containsAll(golden)
     }
 
+    /**
+     * A unary RPC turned client-streaming, or a server stream turned bidirectional, changes every generated client, so the
+     * rendered line must differ between them.
+     */
+    @Test
+    fun `a client stream renders differently from a unary request`() {
+        val file = DescriptorProtos.FileDescriptorProto.newBuilder()
+            .setName("probe.proto")
+            .setPackage("probe")
+            .addMessageType(DescriptorProtos.DescriptorProto.newBuilder().setName("M"))
+            .addService(
+                DescriptorProtos.ServiceDescriptorProto.newBuilder().setName("S")
+                    .addMethod(method("Unary", client = false, server = false))
+                    .addMethod(method("ClientStream", client = true, server = false))
+                    .addMethod(method("ServerStream", client = false, server = true))
+                    .addMethod(method("Bidi", client = true, server = true)),
+            )
+            .build()
+        val rendered = render(Descriptors.FileDescriptor.buildFrom(file, emptyArray()))
+            .filter { it.startsWith("rpc ") }
+            .map { it.substringAfter("(") }
+        assertThat(rendered).doesNotHaveDuplicates()
+    }
+
+    private fun method(name: String, client: Boolean, server: Boolean) = DescriptorProtos.MethodDescriptorProto.newBuilder()
+        .setName(name).setInputType(".probe.M").setOutputType(".probe.M")
+        .setClientStreaming(client).setServerStreaming(server)
+
     companion object {
         fun render(file: Descriptors.FileDescriptor): List<String> {
             val out = ArrayList<String>()
@@ -48,8 +77,9 @@ class ModelReleaseContractTest {
             }
             for (s in file.services) {
                 for (r in s.methods) {
-                    val stream = if (r.isServerStreaming) "stream " else ""
-                    out += "rpc ${s.fullName}.${r.name}(${r.inputType.fullName}) returns ($stream${r.outputType.fullName})"
+                    val input = if (r.isClientStreaming) "stream " else ""
+                    val output = if (r.isServerStreaming) "stream " else ""
+                    out += "rpc ${s.fullName}.${r.name}($input${r.inputType.fullName}) returns ($output${r.outputType.fullName})"
                 }
             }
             return out
