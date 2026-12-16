@@ -348,7 +348,7 @@ func (r *NodeHealthReconciler) recordGPUFault(ctx context.Context, nh *platformv
 		}
 	}
 	waiting, err := r.reactivateDisplaced(ctx, nh)
-	if err != nil || !(waiting || servingWaiting) {
+	if err != nil || !waiting && !servingWaiting {
 		return 0, err
 	}
 	return displacedPodPoll, nil

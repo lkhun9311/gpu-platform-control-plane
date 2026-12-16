@@ -215,7 +215,7 @@ func (r *NodeHealthReconciler) displaceServing(ctx context.Context, nh *platform
 				"its pod %s ran on node %s, which carries GPU fault %s", p.Name, nh.Spec.NodeName, fp)
 			continue
 		}
-		ev := &policyv1.Eviction{ObjectMeta: metav1.ObjectMeta{Name: p.Name, Namespace: p.Namespace},
+		ev := &policyv1.Eviction{Name: p.Name, Namespace: p.Namespace,
 			// The UID precondition keeps the eviction from landing on a replacement Pod given the same name.
 			DeleteOptions: &metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &p.UID}}}
 		switch err := r.SubResource("eviction").Create(ctx, p, ev); {
