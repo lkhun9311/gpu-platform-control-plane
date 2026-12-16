@@ -78,7 +78,7 @@ func observeRepositoryRoot(t *testing.T) string {
 func observeInferenceDeployment(t *testing.T, data []byte) *platformv1.InferenceDeployment {
 	t.Helper()
 	var found *platformv1.InferenceDeployment
-	for _, document := range strings.Split(string(data), "\n---\n") {
+	for document := range strings.SplitSeq(string(data), "\n---\n") {
 		var typeMeta metav1.TypeMeta
 		if err := yaml.Unmarshal([]byte(document), &typeMeta); err != nil {
 			t.Fatalf("decode YAML type: %v", err)
