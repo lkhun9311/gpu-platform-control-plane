@@ -254,7 +254,7 @@ def cell_problems(j, prompts, inp, outp, c, target=None):
         incomplete.append(f"MODEL {j.get('model_id')!r} IS NOT THE {target} ARM'S {MODEL_IDS[target]!r}")
     # A result with no start time cannot be told apart from a copy of another, so it is refused here, where both the
     # per-cell check and the final scorer read it.
-    if not isinstance(j.get("date"), str) or not j.get("date"):
+    if not isinstance(j.get("date"), str) or not j["date"].strip():
         incomplete.append("NO RESULT DATE")
     if j.get("completed") != prompts or j.get("failed", 0):
         incomplete.append(f"INCOMPLETE: {j.get('completed')} of {prompts} completed, {j.get('failed')} failed")
@@ -346,9 +346,11 @@ def main(d, rounds, sweeps):
                         j = json.load(fh)
                     inc, tok = cell_problems(j, n, inp, outp, c, t)
                     stamp = j.get("date")
-                    if stamp and stamp in stamps:
-                        inc.append(f"SAME RESULT DATE {stamp} AS {stamps[stamp]}")
-                    stamps.setdefault(stamp, f"{label} {t} {shape} c{c}")
+                    # A date that is not a string is already refused above, and is not a key to compare.
+                    if isinstance(stamp, str) and stamp.strip():
+                        if stamp in stamps:
+                            inc.append(f"SAME RESULT DATE {stamp} AS {stamps[stamp]}")
+                        stamps.setdefault(stamp, f"{label} {t} {shape} c{c}")
                     hashes = prompt_log(f[: -len(".json")] + ".prompts")
                     if hashes is None or len(hashes) != n:
                         tok.append(f"PROMPT LOG HOLDS {None if hashes is None else len(hashes)} of {n} prompts")

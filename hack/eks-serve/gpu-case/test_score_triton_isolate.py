@@ -296,6 +296,15 @@ class ScoreTest(unittest.TestCase):
         self.assertIn("NO RESULT DATE", out)
         self.assertIn("not read, a gate failed", line_of(out, "i1024o128 | 16 (primary) |"))
 
+    def test_a_blank_or_non_string_start_time_is_refused(self):
+        for bad in ("   ", [], 20261213):
+            with self.subTest(date=bad):
+                edit(self.d, "round1-s1-triton-i1024o128-c16.json", date=bad)
+                code, out, _ = score(self.d)
+                self.assertEqual(code, 2)
+                self.assertIn("NO RESULT DATE", out)
+                self.assertIn("not read, a gate failed", line_of(out, "i1024o128 | 16 (primary) |"))
+
     def test_timing_records_missing_for_some_requests(self):
         edit(self.d, "round1-s1-vllm-i1024o128-c16.json", itls=[[0.016] * 127])
         _, out, _ = score(self.d)
