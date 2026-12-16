@@ -1,0 +1,22 @@
+reference: ACCEPTED
+reference-2: ACCEPTED
+no-rng-control: ACCEPTED
+rank-kill-1: ACCEPTED
+hang-1: ACCEPTED
+could not read LATEST through rst-terminate-wait-1-025120-0-gxt2s: cat: /state/rst-terminate-wait-1-025120-f1b21198/LATEST: No such file or directory
+command terminated with exit code 1
+could not read LATEST through rst-terminate-wait-1-025120-0-gxt2s: cat: /state/rst-terminate-wait-1-025120-f1b21198/LATEST: No such file or directory
+command terminated with exit code 1
+terminate-wait-1: ACCEPTED
+rank-kill-2: ACCEPTED
+hang-2: ACCEPTED
+could not read LATEST through rst-terminate-wait-2-030710-0-gc67c: cat: /state/rst-terminate-wait-2-030710-d488a7fb/LATEST: No such file or directory
+command terminated with exit code 1
+could not read LATEST through rst-terminate-wait-2-030710-0-gc67c: cat: /state/rst-terminate-wait-2-030710-d488a7fb/LATEST: No such file or directory
+command terminated with exit code 1
+terminate-wait-2: ACCEPTED
+rank-kill-3: ACCEPTED
+hang-3: ACCEPTED
+could not read LATEST through rst-terminate-wait-3-032258-0-8jhzl: cat: /state/rst-terminate-wait-3-032258-474c384d/LATEST: No such file or directory
+command terminated with exit code 1
+terminate-wait-3: ACCEPTED

@@ -1,0 +1,2 @@
+{"uid": "e365d5e0-259a-4910-91c8-63046da4022f", "pod": "rst-reference-023841-0-w26wb", "node": "node-a", "index": "0", "attempt_token": "1", "observed": "2026-12-13T02:38:46.092338399Z"}
+{"uid": "f6bda10f-e12d-4b8b-a815-9a0ac9246884", "pod": "rst-reference-023841-1-2gvkj", "node": "node-b", "index": "1", "attempt_token": "1", "observed": "2026-12-13T02:38:47.515045316Z"}
