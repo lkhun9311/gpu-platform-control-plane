@@ -6,6 +6,8 @@ superpowers/
 docs/*
 !docs/0[0-7]*.md
 !docs/09*.md
+# The architecture drawings and their index are the picture a reader sees first.
+!docs/architecture/
 !docs/superpowers/
 docs/superpowers/*
 !docs/superpowers/specs/
@@ -20,6 +22,7 @@ docs/superpowers/*
 # and the interview notes are working material and stay local.
 *.md
 !/README.md
+!/docs/architecture/README.md
 # The results index and its per-result pages are the short, reader-facing summary of the records they link.
 !/results/**/*.md
 # GitHub reads the pull request template, and the process doc says how issues and labels are used.
