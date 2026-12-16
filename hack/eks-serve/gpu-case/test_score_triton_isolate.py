@@ -386,6 +386,20 @@ class ScoreTest(unittest.TestCase):
             edit(self.d, "round1-s1-triton-i256o512-c16.json", completed=191, failed=1)
             self.assertEqual(si.check_cell(p, 192, 256, 512, 16), 2)
 
+    def test_cell_mode_refuses_a_result_without_a_start_time(self):
+        p = os.path.join(self.d, "round1-s1-triton-i256o512-c16.json")
+        edit(self.d, "round1-s1-triton-i256o512-c16.json", date="")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(si.check_cell(p, 192, 256, 512, 16), 2)
+        self.assertIn("NO RESULT DATE", out.getvalue())
+
+    def test_a_nan_throughput_in_one_round_is_refused_without_reading(self):
+        edit(self.d, "round2-s1-triton-i1024o128-c16.json", output_throughput=float("nan"))
+        code, out, _ = score(self.d)
+        self.assertEqual(code, 3)
+        self.assertIn("not read, a gate failed", line_of(out, "i1024o128 | 16 (primary) |"))
+
     def test_cell_mode_counts_the_prompt_log_and_the_arm(self):
         p = os.path.join(self.d, "round1-s1-triton-i256o512-c16.json")
         out = io.StringIO()

@@ -252,6 +252,10 @@ def cell_problems(j, prompts, inp, outp, c, target=None):
     incomplete, tokens = [], []
     if target and j.get("model_id") != MODEL_IDS[target]:
         incomplete.append(f"MODEL {j.get('model_id')!r} IS NOT THE {target} ARM'S {MODEL_IDS[target]!r}")
+    # A result with no start time cannot be told apart from a copy of another, so it is refused here, where both the
+    # per-cell check and the final scorer read it.
+    if not isinstance(j.get("date"), str) or not j.get("date"):
+        incomplete.append("NO RESULT DATE")
     if j.get("completed") != prompts or j.get("failed", 0):
         incomplete.append(f"INCOMPLETE: {j.get('completed')} of {prompts} completed, {j.get('failed')} failed")
         # The patched client puts the reason a request did not count into its error, so the first one is shown.
@@ -296,6 +300,13 @@ def cell_problems(j, prompts, inp, outp, c, target=None):
     return incomplete, tokens
 
 
+def figures_finite(j):
+    """True when every compared figure and every per-request latency is a finite number."""
+    lat = j.get("latencies")
+    nums = [j.get(k) for k in FIGURES] + (lat if isinstance(lat, list) else [])
+    return all(isinstance(x, (int, float)) and math.isfinite(x) for x in nums)
+
+
 def prompt_log(path):
     """The sorted sha256 list of the patched client's prompt log, or None."""
     lines = read_lines(path)
@@ -335,10 +346,7 @@ def main(d, rounds, sweeps):
                         j = json.load(fh)
                     inc, tok = cell_problems(j, n, inp, outp, c, t)
                     stamp = j.get("date")
-                    # A result with no start time cannot be told apart from a copy of another, so it is refused.
-                    if not isinstance(stamp, str) or not stamp:
-                        inc.append("NO RESULT DATE")
-                    elif stamp in stamps:
+                    if stamp and stamp in stamps:
                         inc.append(f"SAME RESULT DATE {stamp} AS {stamps[stamp]}")
                     stamps.setdefault(stamp, f"{label} {t} {shape} c{c}")
                     hashes = prompt_log(f[: -len(".json")] + ".prompts")
@@ -357,7 +365,9 @@ def main(d, rounds, sweeps):
                     j["_hashes"] = hashes
                     # An incomplete cell is reported and refused, but its figures are not compared: a cell with every
                     # request failed has no throughput to divide by.
-                    j["_incomplete"] = bool(inc)
+                    # A cell whose figures are not all finite is left out of the comparison as well, because one NaN
+                    # in a round's values makes the interval itself fail before the refusal is printed.
+                    j["_incomplete"] = bool(inc) or not figures_finite(j)
                     rows[t] = j
                     print(f"{label} | {t} | {shape} | {c} | {j.get('completed')} | {j.get('failed')} | "
                           f"{j.get('output_throughput', float('nan')):.2f} | {j.get('mean_ttft_ms', float('nan')):.2f} | "
