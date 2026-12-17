@@ -124,8 +124,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     }
 
     /**
-     * An admin acts in any namespace; a tenant-bound caller only in the namespace its tenant's GPUQuotaPolicy targets.
-     * The role rule is Access's, applied to the caller's own tenant once the namespace is known to be that tenant's.
+     * An admin acts in any namespace; a tenant-bound caller only in the namespace its tenant's GPUQuotaPolicy targets,
+     * and only when that namespace's tenant label names the same tenant.
+     * The role rule is Access's, applied to the caller's own tenant.
      * It runs before the object is read, so a refusal is the same whether or not the deployment exists.
      */
     private void authorize(Caller caller, String namespace, boolean write) {
@@ -140,6 +141,12 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (tenant == null) {
             throw new ReleaseDeniedException();
         }
+        // The role rule needs nothing from the cluster, so it runs first: a caller who may never write is refused the
+        // same way during an apiserver outage, rather than told the cluster is unavailable.
+        boolean allowed = write ? Access.mayManageReleases(caller, tenant) : Access.mayRead(caller, tenant);
+        if (!allowed) {
+            throw new ReleaseDeniedException();
+        }
         // Both rules below read one list, so they cannot disagree about a cluster whose policies change between reads.
         TenantNamespaces.Policies policies = namespaces.read();
         if (!policies.namespaceOf(tenant).map(namespace::equals).orElse(false)) {
@@ -151,8 +158,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (write && !policies.tenantsTargeting(namespace).equals(Set.of(tenant))) {
             throw new ReleaseDeniedException();
         }
-        boolean allowed = write ? Access.mayManageReleases(caller, tenant) : Access.mayRead(caller, tenant);
-        if (!allowed) {
+        // A policy can be provisioned against a namespace another tenant owns, and routing alone would then hand that
+        // tenant's deployments to this one, so the namespace's own tenant label must name this tenant as well.
+        if (!namespaces.labelledTenant(namespace).equals(Optional.of(tenant))) {
             throw new ReleaseDeniedException();
         }
     }

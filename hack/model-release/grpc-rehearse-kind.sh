@@ -46,6 +46,8 @@ if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mo
 TARGET=${TARGET:-throwaway}
 # A suffix of this run, so every cluster-scoped object it creates has a name no other run uses.
 RUN=$(date -u +%Y%m%d%H%M%S)-$RANDOM
+# Every object own_create makes carries this label, so teardown finds one whose create returned no name.
+RUN_LABEL=grpc-rehearse.lkhun9311.github.io/run
 CNS=grpc-release-api-$RUN
 ROLE=grpc-release-api-$RUN
 NAME=chat-rh
@@ -80,6 +82,9 @@ case $TARGET in
 esac
 OWN_CLUSTER=0
 OWNED=()
+# The kinds own_create is given, which teardown also deletes by the run's label.
+CREATE_TRIED=0
+OWNED_KINDS=namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io
 # Every cleanup step that fails is counted, and a count above zero fails the run even after every check passed,
 # because a role binding left behind on kind-platform outlives the run that granted it.
 CLEANUP_FAILED=0
@@ -102,8 +107,15 @@ k()    { kc "$@"; }
 # A signal that arrives while the create runs is held until its output is recorded.
 # Bash runs the trap as soon as the create returns, which is before the names are read, so teardown would otherwise
 # miss a ClusterRoleBinding that was just made.
+# A kubectl killed after the apiserver committed a create prints no name at all, so every object must also carry the
+# run's label, and a file with an object that does not is refused before anything is created.
 own_create() {
   local out rc o
+  if [ "$(grep -c '^kind:' "$1")" != "$(grep -c "$RUN_LABEL: \"$RUN\"" "$1")" ]; then
+    log "own_create: an object in $1 does not carry $RUN_LABEL"
+    return 1
+  fi
+  CREATE_TRIED=1
   HOLD=1
   out=$(kc create -f "$1" -o name 2>>"$LOG")
   rc=$?
@@ -129,6 +141,11 @@ teardown() {
       CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
     fi
   done
+  # What was created but never named is found by the run's label; every kind own_create makes is listed here.
+  if [ "$CREATE_TRIED" = 1 ] && ! run kc delete "$OWNED_KINDS" -l "$RUN_LABEL=$RUN" --ignore-not-found --wait=false; then
+    log "teardown: could not delete what carries $RUN_LABEL=$RUN"
+    CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+  fi
   if [ "$OWN_CLUSTER" = 1 ]; then
     if ! ko_delete "$KIND_CLUSTER" "$KO_MARK" "$KCFG" 2>&1 | scrub >>"$LOG"; then
       log "teardown: could not delete cluster $KIND_CLUSTER"
@@ -326,11 +343,11 @@ if [ "$TARGET" = throwaway ]; then
   cat > "$WORK/tenants.yaml" <<EOF
 apiVersion: v1
 kind: Namespace
-metadata: {name: $RNS}
+metadata: {name: $RNS, labels: {platform.lkhun9311.github.io/tenant: relrh}}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: other-serving}
+metadata: {name: other-serving, labels: {platform.lkhun9311.github.io/tenant: other}}
 ---
 apiVersion: platform.lkhun9311.github.io/v1
 kind: GPUQuotaPolicy
@@ -389,13 +406,13 @@ EOF
 cat > "$WORK/cluster-scoped.yaml" <<EOF
 apiVersion: v1
 kind: Namespace
-metadata: {name: $CNS}
+metadata: {name: $CNS, labels: {$RUN_LABEL: "$RUN"}}
 ---
-# What the release RPCs need and nothing more: read and write InferenceDeployments, and list the policies that say
-# which namespace a tenant owns.
+# What the release RPCs need and nothing more: read and write InferenceDeployments, list the policies that say which
+# namespace a tenant is routed to, and read the namespace's tenant label that says who owns it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: $ROLE}
+metadata: {name: $ROLE, labels: {$RUN_LABEL: "$RUN"}}
 rules:
   - apiGroups: [platform.lkhun9311.github.io]
     resources: [inferencedeployments]
@@ -403,16 +420,20 @@ rules:
   - apiGroups: [platform.lkhun9311.github.io]
     resources: [gpuquotapolicies]
     verbs: [list]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: $ROLE}
+metadata: {name: $ROLE, labels: {$RUN_LABEL: "$RUN"}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $ROLE}
 subjects:
   - {kind: ServiceAccount, name: control-api, namespace: $CNS}
 EOF
 if [ "$TARGET" = platform ]; then
-  printf -- '---\napiVersion: v1\nkind: Namespace\nmetadata: {name: %s}\n' "$RNS" >> "$WORK/cluster-scoped.yaml"
+  printf -- '---\napiVersion: v1\nkind: Namespace\nmetadata: {name: %s, labels: {%s: "%s"}}\n' "$RNS" "$RUN_LABEL" "$RUN" \
+    >> "$WORK/cluster-scoped.yaml"
 fi
 own_create "$WORK/cluster-scoped.yaml" || die "create the namespaces and RBAC; an object of the same name already exists"
 k -n "$CNS" create serviceaccount control-api >>"$LOG" 2>&1 || die "service account"

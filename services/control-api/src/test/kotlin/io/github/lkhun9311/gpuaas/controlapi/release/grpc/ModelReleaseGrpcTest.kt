@@ -1,11 +1,13 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
+import io.fabric8.kubernetes.api.model.NamespaceBuilder
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
+import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
@@ -21,23 +23,24 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
-import io.github.lkhun9311.gpuaas.controlapi.config.Role
+import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
 import io.github.lkhun9311.gpuaas.controlapi.release.ReleaseDeniedException
-import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
-import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
-import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.GPU_QUOTA_POLICIES
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.INFERENCE_DEPLOYMENTS
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesInferenceDeployments
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.KubernetesTenantNamespaces
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
+import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller
 import io.grpc.Metadata
 import io.grpc.Status
 import io.grpc.StatusException
 import java.time.Duration
+import java.util.Optional
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
@@ -50,6 +53,9 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+
+// The label the tenant bundle puts on a tenant's namespace, written out here so a rename in the code fails this test.
+private const val TENANT_LABEL = "platform.lkhun9311.github.io/tenant"
 
 /**
  * ModelReleaseService over an in-process server, with the production interceptor, against a fabric8 CRUD apiserver.
@@ -78,6 +84,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
 
     @BeforeEach
     fun start() {
+        tenantNamespace("serving-a", "team-a")
+        tenantNamespace("serving-b", "team-b")
         policy("team-a", "serving-a")
         policy("team-b", "serving-b")
         deployment("serving-a", "chat")
@@ -110,6 +118,13 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     // --- fixtures -----------------------------------------------------------------------------------------------
+
+    /** A namespace as the tenant bundle makes it, labelled with the tenant that owns it. */
+    private fun tenantNamespace(name: String, tenant: String?) {
+        val meta = ObjectMetaBuilder().withName(name)
+        tenant?.let { meta.addToLabels(TENANT_LABEL, it) }
+        client.namespaces().resource(NamespaceBuilder().withMetadata(meta.build()).build()).create()
+    }
 
     private fun policy(tenant: String, namespace: String) {
         val p = GenericKubernetesResource()
@@ -700,6 +715,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
+            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 if (reads++ == 0) {
@@ -727,6 +744,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
+            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 if (reads++ == 0) {
@@ -752,6 +771,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
+            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 // The second read is the check after the service's own read; the handoff comes right after it.
@@ -779,6 +800,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val live = KubernetesTenantNamespaces(client)
         var reads = 0
         val racing = object : TenantNamespaces {
+            override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
             override fun read(): TenantNamespaces.Policies {
                 val snapshot = live.read()
                 if (reads++ == 0) {
@@ -807,6 +830,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
             val live = KubernetesTenantNamespaces(client)
             var reads = 0
             val racing = object : TenantNamespaces {
+                override fun labelledTenant(namespace: String) = live.labelledTenant(namespace)
+
                 override fun read(): TenantNamespaces.Policies {
                     val snapshot = live.read()
                     // The second read is the check after the service's own read; both changes come right after it.
@@ -833,6 +858,74 @@ class ModelReleaseGrpcTest : PostgresTest() {
             client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
             policy("team-a", "serving-a")
         }
+    }
+
+    /**
+     * An engine profile changed outside this API after a release leaves every release field as it was, so only the
+     * recorded engine shows that the kept release would come back under a configuration it never ran with.
+     */
+    @Test
+    fun aRollbackAfterAnOutsideEngineProfileChangeIsRefused() {
+        editSpec { it["engine"] = mutableMapOf("vllm" to mutableMapOf("profile" to "v0.27.1-a10g", "modelRevision" to "a".repeat(40))) }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        create("alice", "stub://chat/r2", "r2")
+        @Suppress("UNCHECKED_CAST")
+        editSpec { ((it["engine"] as MutableMap<String, Any?>)["vllm"] as MutableMap<String, Any?>)["profile"] = "v0.27.1-l40s" }
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+    }
+
+    /** The same release on an unchanged engine still rolls back, so the refusal above is the profile's. */
+    @Test
+    fun aRollbackOnTheEngineItWasReleasedWithIsAllowed() {
+        editSpec { it["engine"] = mutableMapOf("vllm" to mutableMapOf("profile" to "v0.27.1-a10g", "modelRevision" to "a".repeat(40))) }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        create("alice", "stub://chat/r2", "r2")
+        assertThat(rollback("alice").current.storageUri).isEqualTo("stub://chat/r1")
+    }
+
+    /**
+     * A GPUQuotaPolicy that names a namespace another tenant owns does not make it the policy's tenant's.
+     * The namespace's tenant label is what the tenant bundle set, and a policy provisioned against the wrong namespace
+     * would otherwise let its tenant replace the model another tenant is served, and read its status.
+     */
+    @Test
+    fun aPolicyAimedAtAnotherTenantsNamespaceGrantsNothing() {
+        tenantNamespace("serving-c", "team-b")
+        policy("team-d", "serving-c")
+        deployment("serving-c", "chat")
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), KubernetesTenantNamespaces(client))
+        val dave = Caller("dave", "", Role.TENANT_ADMIN, "team-d")
+        assertThatThrownBy { service.create(dave, "serving-c", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+            .isInstanceOf(ReleaseDeniedException::class.java)
+        assertThatThrownBy { service.status(dave, "serving-c", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
+        assertThat(storageUri(obj(namespace = "serving-c"))).isEqualTo("stub://chat/r1")
+        // A namespace with no tenant label is no tenant's either.
+        tenantNamespace("serving-e", null)
+        policy("team-e", "serving-e")
+        deployment("serving-e", "chat")
+        val erin = Caller("erin", "", Role.TENANT_ADMIN, "team-e")
+        assertThatThrownBy { service.status(erin, "serving-e", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
+    }
+
+    /**
+     * A viewer can never write, so its write is refused before the cluster is read.
+     * Otherwise an apiserver outage would answer it UNAVAILABLE, which the fixed refusal is meant to make impossible.
+     */
+    @Test
+    fun aViewersWriteIsRefusedWithoutReadingTheCluster() {
+        val down = object : TenantNamespaces {
+            override fun read(): TenantNamespaces.Policies =
+                throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
+
+            override fun labelledTenant(namespace: String): Optional<String> =
+                throw ClusterUnavailableException("the Kubernetes API is unavailable", null)
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), down)
+        val viewer = Caller("victor", "", Role.VIEWER, "team-a")
+        assertThatThrownBy { service.create(viewer, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+            .isInstanceOf(ReleaseDeniedException::class.java)
+        assertThatThrownBy { service.rollback(viewer, "serving-a", "chat", "", 0) }.isInstanceOf(ReleaseDeniedException::class.java)
     }
 
     /**

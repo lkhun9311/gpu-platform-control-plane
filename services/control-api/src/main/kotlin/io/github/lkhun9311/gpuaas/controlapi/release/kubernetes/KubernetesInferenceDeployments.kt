@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.SerializationFeature
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.RequestConfigBuilder
@@ -36,6 +37,9 @@ const val ARGO_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
 /** The label Argo CD 2.x writes on every object it tracks, its default tracking method. */
 const val ARGO_INSTANCE_LABEL = "app.kubernetes.io/instance"
 
+/** The label the tenant bundle (config/tenant/bundle.yaml.tmpl) puts on the namespace it makes for a tenant. */
+const val TENANT_LABEL = "$PLATFORM_GROUP/tenant"
+
 val INFERENCE_DEPLOYMENTS: ResourceDefinitionContext = ResourceDefinitionContext.Builder()
     .withGroup(PLATFORM_GROUP).withVersion("v1").withKind("InferenceDeployment").withPlural("inferencedeployments")
     .withNamespaced(true).build()
@@ -56,6 +60,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     // A field given twice is an error too, so the record is not read as whichever value came last.
     private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
         .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+
+    private val canonical = ObjectMapper().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
 
     // Writes go through a client that does not retry.
     // Fabric8 schedules a 429 or 5xx retry on its own executor, and interrupting the caller at the RPC deadline does
@@ -98,7 +104,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         }
         val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
         // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
-        annotations[RELEASE_ANNOTATION] = encode(current, (spec["model"] as? Map<*, *>)?.get("name") as? String)
+        annotations[RELEASE_ANNOTATION] =
+            encode(current, (spec["model"] as? Map<*, *>)?.get("name") as? String, engineConfig(spec["engine"] as? Map<*, *>))
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
@@ -161,6 +168,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             fixedZero(spec),
             ((spec["model"] as? Map<*, *>)?.get("name") as? String).orEmpty(),
             recordedModelName(annotations[RELEASE_ANNOTATION]),
+            engineConfig(engine),
+            recordedEngine(annotations[RELEASE_ANNOTATION]),
             RolloutStatus(
                 o.metadata.generation ?: 0,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,
@@ -194,10 +203,31 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         null
     }
 
-    private fun encode(r: ModelRelease, modelName: String? = null): String = json.writeValueAsString(
+    private fun encode(r: ModelRelease, modelName: String? = null, engine: String? = null): String = json.writeValueAsString(
         mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
-            .plus(listOfNotNull(modelName?.let { "modelName" to it })),
+            .plus(listOfNotNull(modelName?.let { "modelName" to it }, engine?.let { "engine" to it })),
     )
+
+    // A record written before the engine was recorded, or by a deployment without one, holds no engine.
+    // That reads as no engine, so such a record still serves a deployment that has none and never one that has one.
+    private fun recordedEngine(value: String?): String = try {
+        ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("engine") as? String).orEmpty()
+    } catch (e: Exception) {
+        ""
+    }
+
+    /**
+     * spec.engine without the model revision, which the release fields compare on their own, written with sorted keys
+     * so the same configuration always gives the same string.
+     */
+    private fun engineConfig(engine: Map<*, *>?): String {
+        if (engine == null) {
+            return ""
+        }
+        val copy = canonical.convertValue(engine, Map::class.java).toMutableMap()
+        (copy["vllm"] as? Map<*, *>)?.let { copy["vllm"] = it.toMutableMap().apply { remove("modelRevision") } }
+        return canonical.writeValueAsString(copy)
+    }
 
     /**
      * A record is used only when it is whole: all four fields present as strings, and an image that is not empty.
@@ -237,6 +267,9 @@ class KubernetesTenantNamespaces(private val client: KubernetesClient) : TenantN
 
     override fun read(): TenantNamespaces.Policies =
         Policies(kube { client.genericKubernetesResources(GPU_QUOTA_POLICIES).list().items })
+
+    override fun labelledTenant(namespace: String): Optional<String> =
+        Optional.ofNullable(kube { client.namespaces().withName(namespace).get() }?.metadata?.labels?.get(TENANT_LABEL))
 }
 
 private class Policies(private val policies: List<GenericKubernetesResource>) : TenantNamespaces.Policies {

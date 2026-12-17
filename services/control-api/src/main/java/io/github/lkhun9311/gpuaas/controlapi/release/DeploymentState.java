@@ -13,6 +13,8 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  *     overrides
  * @param modelName spec.model.name, the name the gateway routes by
  * @param recordedModelName the model name the last release call wrote beside its release, or null
+ * @param engine spec.engine without its model revision, in one canonical form; empty when there is no engine
+ * @param recordedEngine the engine the last release call wrote beside its release; empty when it wrote none
  */
 public record DeploymentState(
         String namespace,
@@ -26,6 +28,8 @@ public record DeploymentState(
         boolean fixedZero,
         String modelName,
         String recordedModelName,
+        String engine,
+        String recordedEngine,
         RolloutStatus status) {
 
     /**
@@ -38,8 +42,14 @@ public record DeploymentState(
         return recordedStillServes() ? recorded : spec.named("");
     }
 
-    /** Whether the spec still serves the recorded release, under the model name the gateway routed it by. */
+    /**
+     * Whether the spec still serves the recorded release, under the model name the gateway routed it by and on the
+     * engine configuration it was released with.
+     * An engine profile changed outside this API leaves every release field alone, and the kept release restored under
+     * it would run with a configuration it never ran with.
+     */
     public boolean recordedStillServes() {
-        return recorded != null && recorded.servesSameAs(spec) && modelName.equals(recordedModelName);
+        return recorded != null && recorded.servesSameAs(spec) && modelName.equals(recordedModelName)
+                && engine.equals(recordedEngine);
     }
 }

@@ -9,6 +9,13 @@ public interface TenantNamespaces {
     /** One read of the cluster's GPUQuotaPolicies, so every rule one call applies sees the same policies. */
     Policies read();
 
+    /**
+     * The tenant the namespace's own tenant label names, or empty when it has none or does not exist.
+     * The tenant bundle sets that label on the namespace, which a tenant cannot edit, so it says who owns the namespace
+     * where a policy only says where a tenant's requests are routed.
+     */
+    Optional<String> labelledTenant(String namespace);
+
     /** The policies as one read found them. */
     interface Policies {
 
