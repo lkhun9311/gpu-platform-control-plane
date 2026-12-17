@@ -61,15 +61,21 @@ class GrpcServerConfig {
         // authentication manager.
         val provider = DaoAuthenticationProvider(users).apply { setPasswordEncoder(encoder) }
         return GrpcServices(
-            listOf(
+            listOfNotNull(
                 KeyGrpcService(resolving, calls),
                 UsageGrpcService(usage, access, calls, props.maxStreamDuration),
-                ModelReleaseGrpcService(
-                    releases,
-                    ClusterCalls(props.maxCallDuration),
-                    props.maxStreamDuration,
-                    props.rolloutPollInterval,
-                ),
+                // Without its RBAC every release call would fail as a Kubernetes 403, so the service is not served at
+                // all unless the deployment that grants it turns it on.
+                if (props.releasesEnabled) {
+                    ModelReleaseGrpcService(
+                        releases,
+                        ClusterCalls(props.maxCallDuration),
+                        props.maxStreamDuration,
+                        props.rolloutPollInterval,
+                    )
+                } else {
+                    null
+                },
             ),
             BasicAuthInterceptor(provider),
         )

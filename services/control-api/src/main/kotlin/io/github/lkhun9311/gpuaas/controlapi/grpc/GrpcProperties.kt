@@ -13,6 +13,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * @param maxStreamDuration the longest a whole StreamUsageRecords or StreamRollout call may take when the caller set no
  *     shorter deadline; a setting, not a measurement
  * @param rolloutPollInterval how often StreamRollout reads the InferenceDeployment; a setting, not a measurement
+ * @param releasesEnabled true serves ModelReleaseService; it is off by default because its RPCs need RBAC on
+ *     InferenceDeployments, GPUQuotaPolicies and namespaces that a deployment serving only keys and usage does not grant
  */
 @ConfigurationProperties(prefix = "control-api.grpc")
 data class GrpcProperties(
@@ -21,6 +23,7 @@ data class GrpcProperties(
     val maxCallDuration: Duration = Duration.ofSeconds(10),
     val maxStreamDuration: Duration = Duration.ofMinutes(5),
     val rolloutPollInterval: Duration = Duration.ofSeconds(2),
+    val releasesEnabled: Boolean = false,
 ) {
     init {
         // A stream shorter than one page's cap would let a single slow page outlast the stream's own bound.

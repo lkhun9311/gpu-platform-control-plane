@@ -2,20 +2,14 @@
 #
 # One model release and one rollback on kind, driven only through the control API's ModelReleaseService.
 #
-#   bash hack/model-release/grpc-rehearse-kind.sh                   a cluster of its own; writes .../grpc-runs/<UTC>-tenant/
-#   TARGET=platform bash hack/model-release/grpc-rehearse-kind.sh   kind-platform; writes hack/model-release/grpc-runs/<UTC>/
+#   bash hack/model-release/grpc-rehearse-kind.sh      a cluster of its own; writes .../grpc-runs/<UTC>-tenant/
 #
-# The default is a cluster of the run's own, because the code under review then runs against its own controller, and
-# the API's ClusterRoleBinding, which may update every InferenceDeployment, exists only on a cluster nothing else uses.
-# TARGET=platform is an opt-in diagnostic against the shared cluster's long-lived operator.
+# The run uses a cluster of its own, because the code under review then runs against its own controller, and the API's
+# ClusterRoleBinding, which may update every InferenceDeployment, exists only on a cluster nothing else uses.
+# An earlier TARGET=platform mode ran on the shared kind-platform cluster; it was removed, because that cluster's
+# namespaces carry no tenant label, which the API now requires, and that cluster is not changed for a rehearsal.
 #
-# TARGET=platform runs on the long-lived kind-platform cluster, named by context on every call, and creates no cluster.
-# That cluster refuses every new Pod in a namespace labelled gpu-quota-enforced, because the vgpupod webhook it still
-# registers has no server behind it; every namespace a GPUQuotaPolicy targets carries that label.
-# So there the release is made in a temporary namespace no policy targets, by the admin account, and the tenant rule is
-# exercised against the cluster's real GPUQuotaPolicies without creating a Pod.
-#
-# TARGET=throwaway creates its own cluster with the operator, its webhooks and the stub engine built from this tree,
+# It creates its own cluster with the operator, its webhooks and the stub engine built from this tree,
 # checks that the webhooks answer, and then makes the release and the rollback as the tenant's own admin, in the
 # namespace the tenant's GPUQuotaPolicy targets; the tenant's viewer and another tenant's admin are refused there.
 # The cluster is deleted at the end, through hack/lib/kind-owned.sh, so only a cluster this run created is removed.
@@ -43,7 +37,11 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 if [ -f go.mod ]; then export GOTOOLCHAIN="go$(awk '/^go [0-9]/{print $2}' go.mod)"; fi
 
-TARGET=${TARGET:-throwaway}
+if [ "${TARGET:-throwaway}" != throwaway ]; then
+  echo "TARGET=$TARGET is no longer supported; the rehearsal runs only on a cluster of its own" >&2
+  exit 2
+fi
+TARGET=throwaway
 # A suffix of this run, so every cluster-scoped object it creates has a name no other run uses.
 RUN=$(date -u +%Y%m%d%H%M%S)-$RANDOM
 # Every object own_create makes carries this label, so teardown finds one whose create returned no name.
@@ -62,37 +60,24 @@ KUEUE_VERSION=v0.18.3
 OPNS=gpu-platform-control-plane-system
 ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 TENANT_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-case $TARGET in
-  platform)
-    KCTX=kind-platform
-    KCFG=""
-    KIND_CLUSTER=platform
-    STUB_IMAGE=benchharness:fr002b
-    RNS=grpc-release-rh-$RUN
-    REC=hack/model-release/grpc-runs/$(date -u +%Y%m%dT%H%M%SZ)
-    ;;
-  throwaway)
-    KIND_CLUSTER=grpc-release
-    KCTX=kind-$KIND_CLUSTER
-    STUB_IMAGE=benchharness:$TAG
-    RNS=relrh-serving
-    REC=hack/model-release/grpc-runs/$(date -u +%Y%m%dT%H%M%SZ)-tenant
-    ;;
-  *) echo "TARGET is platform or throwaway, not $TARGET" >&2; exit 2 ;;
-esac
+KIND_CLUSTER=grpc-release
+KCTX=kind-$KIND_CLUSTER
+STUB_IMAGE=benchharness:$TAG
+RNS=relrh-serving
+REC=hack/model-release/grpc-runs/$(date -u +%Y%m%dT%H%M%SZ)-tenant
 OWN_CLUSTER=0
 OWNED=()
-# The kinds own_create is given, which teardown also deletes by the run's label.
 CREATE_TRIED=0
+# The kinds own_create is given, which teardown also deletes by the run's label.
 OWNED_KINDS=namespaces,clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io
 # Every cleanup step that fails is counted, and a count above zero fails the run even after every check passed,
-# because a role binding left behind on kind-platform outlives the run that granted it.
+# because a role binding left behind would outlive the run that granted it if the cluster deletion failed.
 CLEANUP_FAILED=0
 PF=""
 mkdir -p "$REC" || exit 1
 LOG=$REC/log.txt
 WORK=$(mktemp -d)
-[ "$TARGET" = throwaway ] && KCFG=$WORK/kubeconfig
+KCFG=$WORK/kubeconfig
 
 # scrub keeps this machine's temporary paths out of the record, which kind and the kubeconfig flag would print.
 scrub() { sed -e "s#$WORK#<work>#g" -e "s#$KO_MARK#<marker>#g"; }
@@ -262,12 +247,10 @@ apply_retry() {
 RESULTS=()
 record() { RESULTS+=("\"$1\": $2"); log "  $1: $2"; }
 
-step "0. preflight ($TARGET)"
+step "0. preflight"
 for tool in docker kind kubectl jq python3 git ss; do command -v "$tool" >/dev/null || die "missing $tool"; done
-if [ "$TARGET" = throwaway ]; then
-  # The Makefile's pinned kustomize, installed into bin/ when absent.
-  [ -x bin/kustomize ] || make kustomize >>"$WORK/build.log" 2>&1 || die "make kustomize"
-fi
+# The Makefile's pinned kustomize, installed into bin/ when absent.
+[ -x bin/kustomize ] || make kustomize >>"$WORK/build.log" 2>&1 || die "make kustomize"
 KUSTOMIZE=$PWD/bin/kustomize
 [ -z "$(git status --porcelain -- services/control-api hack/model-release/grpc-rehearse-kind.sh cmd internal api config)" ] \
   || die "uncommitted changes under services/control-api, cmd, internal, api, config or this script; the rehearsed code must be a commit"
@@ -281,66 +264,49 @@ if ss -ltn | awk '{print $4}' | grep -qE "[:.]$GRPC_PORT\$"; then die "port $GRP
   echo "r2=$R2"
 } > "$REC/settings.txt"
 
-if [ "$TARGET" = platform ]; then
-  k get --raw /readyz >/dev/null 2>&1 || die "context $KCTX does not answer"
-  k get crd inferencedeployments.platform.lkhun9311.github.io >/dev/null || die "no InferenceDeployment CRD on $KCTX"
-  k -n "$OPNS" get deploy gpu-platform-control-plane-controller-manager \
-    -o jsonpath='{.status.availableReplicas}' | grep -qx 1 || die "the operator is not available on $KCTX"
-  # The tenant rule the API applies is the gateway's: the oldest policy per tenant.
-  k get gpuquotapolicies -o json | jq -r '.items[] | "\(.spec.tenant) \(.spec.targetNamespace)"' | sort > "$WORK/policies"
-  grep -qx 'premium serving' "$WORK/policies" || die "no premium policy targeting serving on $KCTX"
-  grep -qx 'tenant-a tenant-a' "$WORK/policies" || die "no tenant-a policy targeting tenant-a on $KCTX"
-  k -n serving get inferencedeployment stub-llm >/dev/null || die "serving/stub-llm, the tenant-read target, is absent"
-  echo "operator=$(k -n "$OPNS" get deploy gpu-platform-control-plane-controller-manager -o jsonpath='{.spec.template.spec.containers[0].image}')" \
-    >> "$REC/settings.txt"
-else
   # One rehearsal cluster at a time beside the long-lived ones: any other kind cluster means another run is active.
   clusters=$(kind get clusters 2>>"$LOG") || die "kind get clusters"
   others=$(printf '%s\n' "$clusters" | grep -vxE 'platform|train-session' | grep . || true)
   [ -z "$others" ] || die "another kind cluster exists ($others); wait for it to finish"
   echo "operator=controller:$TAG built from this commit" >> "$REC/settings.txt"
-fi
 cat "$REC/settings.txt" | tee -a "$LOG"
 
 step "1. build the images"
 # Build output stays out of the record, because Gradle prints absolute paths of the machine that ran it.
 (cd services/control-api && ./gradlew bootJar --max-workers=4 --console=plain) >"$WORK/build.log" 2>&1 || die "bootJar"
 docker build -t "control-api:$TAG" services/control-api >"$WORK/docker.log" 2>&1 || die "docker build control-api"
-if [ "$TARGET" = throwaway ]; then
-  make docker-build IMG="controller:$TAG" >>"$WORK/docker.log" 2>&1 || die "operator image"
-  make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" >>"$WORK/docker.log" 2>&1 || die "stub image"
-fi
+make docker-build IMG="controller:$TAG" >>"$WORK/docker.log" 2>&1 || die "operator image"
+make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" >>"$WORK/docker.log" 2>&1 || die "stub image"
 log "built the images tagged $TAG"
 
-if [ "$TARGET" = throwaway ]; then
-  step "1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks"
-  # Set before the create, so a signal between the create and this line cannot leave the cluster unowned.
-  # Teardown still deletes only a cluster whose ownership marker this run wrote.
-  OWN_CLUSTER=1
-  run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
-  for img in "control-api:$TAG" "controller:$TAG" "$STUB_IMAGE"; do
-    run kind load docker-image "$img" --name "$KIND_CLUSTER" || die "kind load $img"
-  done
-  run k apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" \
-    || die "cert-manager"
-  run k -n cert-manager wait --for=condition=Available deploy --all --timeout=300s || die "cert-manager Available"
-  # The operator's controllers watch Kueue kinds and do not start their caches without these CRDs.
-  run k apply --server-side -f "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml" \
-    || die "kueue"
-  run k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s || die "kueue Available"
-  "$KUSTOMIZE" build config/crd > "$WORK/crd.yaml" || die "build CRDs"
-  apply_retry "$WORK/crd.yaml" || die "CRDs"
-  k create namespace "$OPNS" >>"$LOG" 2>&1 || die "operator namespace"
-  "$KUSTOMIZE" build config/operator-webhook > "$WORK/operator.yaml" || die "build operator"
-  apply_retry "$WORK/operator.yaml" || die "operator"
-  OPDEP=$(k -n "$OPNS" get deploy -o name | grep controller-manager | head -1)
-  [ -n "$OPDEP" ] || die "no operator Deployment"
-  # The kustomization pins a registry digest a kind node cannot pull, so the local build is set explicitly.
-  run k -n "$OPNS" set image "$OPDEP" "*=controller:$TAG" || die "operator image set"
-  run k -n "$OPNS" rollout status "$OPDEP" --timeout=300s || die "operator rollout"
+step "1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks"
+# Set before the create, so a signal between the create and this line cannot leave the cluster unowned.
+# Teardown still deletes only a cluster whose ownership marker this run wrote.
+OWN_CLUSTER=1
+run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
+for img in "control-api:$TAG" "controller:$TAG" "$STUB_IMAGE"; do
+  run kind load docker-image "$img" --name "$KIND_CLUSTER" || die "kind load $img"
+done
+run k apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" \
+  || die "cert-manager"
+run k -n cert-manager wait --for=condition=Available deploy --all --timeout=300s || die "cert-manager Available"
+# The operator's controllers watch Kueue kinds and do not start their caches without these CRDs.
+run k apply --server-side -f "https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml" \
+  || die "kueue"
+run k -n kueue-system wait --for=condition=Available deploy/kueue-controller-manager --timeout=300s || die "kueue Available"
+"$KUSTOMIZE" build config/crd > "$WORK/crd.yaml" || die "build CRDs"
+apply_retry "$WORK/crd.yaml" || die "CRDs"
+k create namespace "$OPNS" >>"$LOG" 2>&1 || die "operator namespace"
+"$KUSTOMIZE" build config/operator-webhook > "$WORK/operator.yaml" || die "build operator"
+apply_retry "$WORK/operator.yaml" || die "operator"
+OPDEP=$(k -n "$OPNS" get deploy -o name | grep controller-manager | head -1)
+[ -n "$OPDEP" ] || die "no operator Deployment"
+# The kustomization pins a registry digest a kind node cannot pull, so the local build is set explicitly.
+run k -n "$OPNS" set image "$OPDEP" "*=controller:$TAG" || die "operator image set"
+run k -n "$OPNS" rollout status "$OPDEP" --timeout=300s || die "operator rollout"
 
-  step "1c. two tenants, each with its own namespace"
-  cat > "$WORK/tenants.yaml" <<EOF
+step "1c. two tenants, each with its own namespace"
+cat > "$WORK/tenants.yaml" <<EOF
 apiVersion: v1
 kind: Namespace
 metadata: {name: $RNS, labels: {platform.lkhun9311.github.io/tenant: relrh}}
@@ -359,49 +325,43 @@ kind: GPUQuotaPolicy
 metadata: {name: other-quota}
 spec: {tenant: other, targetNamespace: other-serving, gpuClass: l40s, limits: {gpuCount: 4}}
 EOF
-  apply_retry "$WORK/tenants.yaml" || die "tenants"
-  # The policy controller labels each namespace it guards, which is what puts the Pod webhook in front of it.
-  labelled=""
-  for _ in $(seq 1 60); do
-    [ "$(k get namespace "$RNS" -o jsonpath='{.metadata.labels.platform\.lkhun9311\.github\.io/gpu-quota-enforced}')" = true ] \
-      && { labelled=1; break; }
-    sleep 2
-  done
-  [ -n "$labelled" ] || die "$RNS was never labelled gpu-quota-enforced"
-  k get validatingwebhookconfigurations -o json \
-    | jq -r '.items[].webhooks[].name' > "$REC/webhooks.txt" || die "list webhooks"
-  grep -qx 'vgpupod.kb.io' "$REC/webhooks.txt" || die "the Pod webhook is not registered"
-  # A server-side dry run goes through admission, so it reaches the Pod webhook the namespace label selects.
-  # On kind-platform this same call answers "connection refused"; here the webhook must answer and admit it.
-  admitted=""
-  for _ in $(seq 1 30); do
-    if k -n "$RNS" run webhook-probe --image="$STUB_IMAGE" --restart=Never --dry-run=server -o name >>"$LOG" 2>&1; then
-      admitted=1
-      break
-    fi
-    sleep 4
-  done
-  [ -n "$admitted" ] || die "the Pod webhook did not admit a dry-run Pod in $RNS"
-  record webhooks_answer true
-fi
+apply_retry "$WORK/tenants.yaml" || die "tenants"
+# The policy controller labels each namespace it guards, which is what puts the Pod webhook in front of it.
+labelled=""
+for _ in $(seq 1 60); do
+  [ "$(k get namespace "$RNS" -o jsonpath='{.metadata.labels.platform\.lkhun9311\.github\.io/gpu-quota-enforced}')" = true ] \
+    && { labelled=1; break; }
+  sleep 2
+done
+[ -n "$labelled" ] || die "$RNS was never labelled gpu-quota-enforced"
+k get validatingwebhookconfigurations -o json \
+  | jq -r '.items[].webhooks[].name' > "$REC/webhooks.txt" || die "list webhooks"
+grep -qx 'vgpupod.kb.io' "$REC/webhooks.txt" || die "the Pod webhook is not registered"
+# A server-side dry run goes through admission, so it reaches the Pod webhook the namespace label selects.
+# On kind-platform this same call answers "connection refused"; here the webhook must answer and admit it.
+admitted=""
+for _ in $(seq 1 30); do
+  if k -n "$RNS" run webhook-probe --image="$STUB_IMAGE" --restart=Never --dry-run=server -o name >>"$LOG" 2>&1; then
+    admitted=1
+    break
+  fi
+  sleep 4
+done
+[ -n "$admitted" ] || die "the Pod webhook did not admit a dry-run Pod in $RNS"
+record webhooks_answer true
 
 step "2. deploy the control API with its RBAC"
-if [ "$TARGET" = platform ]; then
-  USERS="    - {name: root, password: \"{noop}$ADMIN_PW\", role: ADMIN}
-    - {name: a-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: tenant-a}
-    - {name: p-viewer, password: \"{noop}$TENANT_PW\", role: VIEWER, tenant: premium}"
-else
-  USERS="    - {name: root, password: \"{noop}$ADMIN_PW\", role: ADMIN}
+USERS="    - {name: root, password: \"{noop}$ADMIN_PW\", role: ADMIN}
     - {name: t-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: relrh}
     - {name: t-viewer, password: \"{noop}$TENANT_PW\", role: VIEWER, tenant: relrh}
     - {name: o-admin, password: \"{noop}$TENANT_PW\", role: TENANT_ADMIN, tenant: other}"
-fi
 cat > "$WORK/application.yaml" <<EOF
 control-api:
   users:
 $USERS
   grpc:
     rollout-poll-interval: 200ms
+    releases-enabled: true
 EOF
 cat > "$WORK/cluster-scoped.yaml" <<EOF
 apiVersion: v1
@@ -431,10 +391,6 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $ROLE}
 subjects:
   - {kind: ServiceAccount, name: control-api, namespace: $CNS}
 EOF
-if [ "$TARGET" = platform ]; then
-  printf -- '---\napiVersion: v1\nkind: Namespace\nmetadata: {name: %s, labels: {%s: "%s"}}\n' "$RNS" "$RUN_LABEL" "$RUN" \
-    >> "$WORK/cluster-scoped.yaml"
-fi
 own_create "$WORK/cluster-scoped.yaml" || die "create the namespaces and RBAC; an object of the same name already exists"
 k -n "$CNS" create serviceaccount control-api >>"$LOG" 2>&1 || die "service account"
 # The secrets are created without echoing the command, so no password reaches the record.
@@ -512,11 +468,6 @@ spec:
   selector: {app: control-api}
   ports: [{name: grpc, port: 9090, targetPort: grpc}]
 EOF
-if [ "$TARGET" = platform ]; then
-  # Postgres is pulled by the nodes: kind load of the local multi-platform postgres:16-alpine fails on a platform
-  # whose content was never downloaded ("content digest ... not found").
-  run kind load docker-image --name "$KIND_CLUSTER" "control-api:$TAG" || die "kind load"
-fi
 k apply -f "$WORK/control-api.yaml" >>"$LOG" 2>&1 || die "apply control API"
 run k -n "$CNS" rollout status deploy/postgres --timeout=300s || die "postgres not ready"
 run k -n "$CNS" rollout status deploy/control-api --timeout=300s || die "control API not ready"
@@ -544,11 +495,7 @@ log "r1 Ready at generation $G1"
 kubectl ${KCFG:+--kubeconfig "$KCFG"} --context "$KCTX" -n "$CNS" port-forward svc/control-api "$GRPC_PORT:9090" \
   >>"$LOG" 2>&1 &
 PF=$!
-if [ "$TARGET" = platform ]; then
-  READER=p-viewer READ_NS=serving READ_NAME=stub-llm WRITER=root WRITER_PW=$ADMIN_PW
-else
-  READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin WRITER_PW=$TENANT_PW
-fi
+READER=t-viewer READ_NS=$RNS READ_NAME=$NAME WRITER=t-admin WRITER_PW=$TENANT_PW
 # The probe passes only on a status message: a refusal or an UNAVAILABLE line is valid JSON too, and once read as an
 # answer from a stale forwarder.
 probed=""
@@ -560,19 +507,12 @@ done
 [ -n "$probed" ] || die "the gRPC port does not answer through the port-forward: $(tail -1 "$WORK/probe.jsonl")"
 
 step "4. writes the tenant rule refuses"
-if [ "$TARGET" = platform ]; then
-  cli a-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-other-tenant-create.json"
-  expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-create.json"
-  cli a-admin "$TENANT_PW" stream serving stub-llm 0 > "$REC/refused-other-tenant-stream.json"
-  expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-stream.json"
-else
-  cli t-viewer "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-viewer-create.json"
-  expect_refused PERMISSION_DENIED "$REC/refused-viewer-create.json"
-  cli t-viewer "$TENANT_PW" rollback "$RNS" "$NAME" > "$REC/refused-viewer-rollback.json"
-  expect_refused PERMISSION_DENIED "$REC/refused-viewer-rollback.json"
-  cli o-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-other-tenant-create.json"
-  expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-create.json"
-fi
+cli t-viewer "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-viewer-create.json"
+expect_refused PERMISSION_DENIED "$REC/refused-viewer-create.json"
+cli t-viewer "$TENANT_PW" rollback "$RNS" "$NAME" > "$REC/refused-viewer-rollback.json"
+expect_refused PERMISSION_DENIED "$REC/refused-viewer-rollback.json"
+cli o-admin "$TENANT_PW" create "$RNS" "$NAME" evil "stub://profile/evil" > "$REC/refused-other-tenant-create.json"
+expect_refused PERMISSION_DENIED "$REC/refused-other-tenant-create.json"
 [ "$(infd "$RNS" "$NAME" | jq -r .metadata.generation)" = "$G1" ] || die "a refused write changed the object"
 record refused_writes_left_the_object_unchanged true
 
@@ -636,14 +576,12 @@ if [ "$CLEANUP_FAILED" != 0 ]; then
   log "FAILED at: cleanup, $CLEANUP_FAILED step(s) failed although every check passed"
   exit 1
 fi
-if [ "$TARGET" = throwaway ]; then
-  # Only an explicit "not listed" counts, so a kind that cannot list its clusters does not read as a deletion.
-  listed=0
-  ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
-  if [ "$listed" != 1 ]; then
-    log "FAILED at: cluster $KIND_CLUSTER is still listed after teardown, or kind could not list (code $listed)"
-    exit 1
-  fi
-  log "cluster $KIND_CLUSTER deleted"
+# Only an explicit "not listed" counts, so a kind that cannot list its clusters does not read as a deletion.
+listed=0
+ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
+if [ "$listed" != 1 ]; then
+  log "FAILED at: cluster $KIND_CLUSTER is still listed after teardown, or kind could not list (code $listed)"
+  exit 1
 fi
+log "cluster $KIND_CLUSTER deleted"
 log "PASS: $REC"

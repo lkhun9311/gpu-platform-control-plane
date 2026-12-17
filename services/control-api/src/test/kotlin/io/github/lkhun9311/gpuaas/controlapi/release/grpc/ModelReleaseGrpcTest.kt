@@ -9,6 +9,9 @@ import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer
 import io.github.lkhun9311.gpuaas.controlapi.PostgresTest
 import io.github.lkhun9311.gpuaas.controlapi.config.Role
 import io.github.lkhun9311.gpuaas.controlapi.grpc.ClusterCalls
+import io.github.lkhun9311.gpuaas.controlapi.grpc.DomainCalls
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcProperties
+import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServerConfig
 import io.github.lkhun9311.gpuaas.controlapi.grpc.GrpcServices
 import io.github.lkhun9311.gpuaas.controlapi.grpc.InProcessGrpc
 import io.github.lkhun9311.gpuaas.controlapi.grpc.assertCode
@@ -23,6 +26,8 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.deploymentRef
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.releaseSpec
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.rollbackReleaseRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
+import io.github.lkhun9311.gpuaas.controlapi.key.grpc.KeyGrpcService
+import io.github.lkhun9311.gpuaas.controlapi.key.port.ResolveKeyUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelReleaseService
@@ -35,7 +40,9 @@ import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.PREVIOUS_RELEASE
 import io.github.lkhun9311.gpuaas.controlapi.release.kubernetes.RELEASE_ANNOTATION
 import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces
+import io.github.lkhun9311.gpuaas.controlapi.security.Access
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller
+import io.github.lkhun9311.gpuaas.controlapi.usage.port.TenantUsageQuery
 import io.grpc.Metadata
 import io.grpc.Status
 import io.grpc.StatusException
@@ -53,6 +60,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.crypto.password.PasswordEncoder
 
 // The label the tenant bundle puts on a tenant's namespace, written out here so a rename in the code fails this test.
 private const val TENANT_LABEL = "platform.lkhun9311.github.io/tenant"
@@ -256,6 +265,26 @@ class ModelReleaseGrpcTest : PostgresTest() {
     @Test
     fun theProductionServerCarriesTheReleaseService() {
         assertThat(production.services).anyMatch { it is ModelReleaseGrpcService }
+    }
+
+    /**
+     * The release RPCs are off unless a deployment turns them on.
+     * They need RBAC on InferenceDeployments, GPUQuotaPolicies and namespaces that a deployment serving only keys and
+     * usage does not grant, and there every release call would fail as a Kubernetes 403.
+     */
+    @Test
+    fun theReleaseServiceIsOffUnlessEnabled(
+        @Autowired resolving: ResolveKeyUseCase,
+        @Autowired usage: TenantUsageQuery,
+        @Autowired releases: ModelReleaseUseCase,
+        @Autowired access: Access,
+        @Autowired users: UserDetailsService,
+        @Autowired encoder: PasswordEncoder,
+        @Autowired calls: DomainCalls,
+    ) {
+        val services = GrpcServerConfig().grpcServices(resolving, usage, releases, access, users, encoder, calls, GrpcProperties())
+        assertThat(services.services).noneMatch { it is ModelReleaseGrpcService }
+        assertThat(services.services).anyMatch { it is KeyGrpcService }
     }
 
     @Test
@@ -871,6 +900,20 @@ class ModelReleaseGrpcTest : PostgresTest() {
         create("alice", "stub://chat/r2", "r2")
         @Suppress("UNCHECKED_CAST")
         editSpec { ((it["engine"] as MutableMap<String, Any?>)["vllm"] as MutableMap<String, Any?>)["profile"] = "v0.27.1-l40s" }
+        assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
+    }
+
+    /**
+     * HoldCap turned on outside this API changes the engine's command line without touching spec.engine or any
+     * release field, so the kept release restored under it would run in an admission mode it never ran in.
+     */
+    @Test
+    fun aRollbackAfterAnOutsideAdmissionModeChangeIsRefused() {
+        editSpec { it["engine"] = mutableMapOf("vllm" to mutableMapOf("profile" to "v0.27.1-a10g", "modelRevision" to "a".repeat(40))) }
+        report("serving-a", "chat", "Ready", 1, "True", "MinimumReplicasAvailable")
+        create("alice", "stub://chat/r2", "r2")
+        editSpec { it["admission"] = mutableMapOf("mode" to "HoldCap") }
         assertCode(statusOf { rollback("alice") }, Status.Code.FAILED_PRECONDITION)
         assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
     }

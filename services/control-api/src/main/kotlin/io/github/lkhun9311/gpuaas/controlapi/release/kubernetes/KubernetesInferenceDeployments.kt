@@ -105,7 +105,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         val annotations = obj.metadata.annotations ?: HashMap<String, String>().also { obj.metadata.annotations = it }
         // The model name goes beside the recorded release, so a rollback can tell that the route it serves was renamed.
         annotations[RELEASE_ANNOTATION] =
-            encode(current, (spec["model"] as? Map<*, *>)?.get("name") as? String, engineConfig(spec["engine"] as? Map<*, *>))
+            encode(current, (spec["model"] as? Map<*, *>)?.get("name") as? String, runtimeConfig(spec))
         if (previous == null) {
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
@@ -168,8 +168,8 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             fixedZero(spec),
             ((spec["model"] as? Map<*, *>)?.get("name") as? String).orEmpty(),
             recordedModelName(annotations[RELEASE_ANNOTATION]),
-            engineConfig(engine),
-            recordedEngine(annotations[RELEASE_ANNOTATION]),
+            runtimeConfig(spec),
+            recordedRuntime(annotations[RELEASE_ANNOTATION]),
             RolloutStatus(
                 o.metadata.generation ?: 0,
                 (status["observedGeneration"] as? Number)?.toLong() ?: 0,
@@ -203,30 +203,34 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         null
     }
 
-    private fun encode(r: ModelRelease, modelName: String? = null, engine: String? = null): String = json.writeValueAsString(
+    private fun encode(r: ModelRelease, modelName: String? = null, runtime: String? = null): String = json.writeValueAsString(
         mapOf("id" to r.id, "storageUri" to r.storageUri, "image" to r.image, "modelRevision" to r.modelRevision)
-            .plus(listOfNotNull(modelName?.let { "modelName" to it }, engine?.let { "engine" to it })),
+            .plus(listOfNotNull(modelName?.let { "modelName" to it }, runtime?.let { "runtime" to it })),
     )
 
-    // A record written before the engine was recorded, or by a deployment without one, holds no engine.
-    // That reads as no engine, so such a record still serves a deployment that has none and never one that has one.
-    private fun recordedEngine(value: String?): String = try {
-        ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("engine") as? String).orEmpty()
+    // A record written before the runtime was recorded, or by a deployment with neither field, holds none.
+    // That reads as none, so such a record still serves a deployment with neither and never one that sets either.
+    private fun recordedRuntime(value: String?): String = try {
+        ((value?.let { json.readValue(it, Any::class.java) } as? Map<*, *>)?.get("runtime") as? String).orEmpty()
     } catch (e: Exception) {
         ""
     }
 
     /**
-     * spec.engine without the model revision, which the release fields compare on their own, written with sorted keys
-     * so the same configuration always gives the same string.
+     * The spec fields besides the release's own that shape the engine's command line (vllmArgs in
+     * internal/controller/inference_engine.go): spec.engine without the model revision, which the release fields
+     * compare on their own, and spec.admission, whose HoldCap mode adds the cap.
+     * They are written with sorted keys, so the same configuration always gives the same string.
      */
-    private fun engineConfig(engine: Map<*, *>?): String {
-        if (engine == null) {
-            return ""
+    private fun runtimeConfig(spec: Map<*, *>): String {
+        val runtime = mutableMapOf<String, Any?>()
+        (spec["engine"] as? Map<*, *>)?.let { engine ->
+            val copy = canonical.convertValue(engine, Map::class.java).toMutableMap()
+            (copy["vllm"] as? Map<*, *>)?.let { copy["vllm"] = it.toMutableMap().apply { remove("modelRevision") } }
+            runtime["engine"] = copy
         }
-        val copy = canonical.convertValue(engine, Map::class.java).toMutableMap()
-        (copy["vllm"] as? Map<*, *>)?.let { copy["vllm"] = it.toMutableMap().apply { remove("modelRevision") } }
-        return canonical.writeValueAsString(copy)
+        spec["admission"]?.let { runtime["admission"] = it }
+        return if (runtime.isEmpty()) "" else canonical.writeValueAsString(runtime)
     }
 
     /**
