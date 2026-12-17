@@ -145,8 +145,11 @@ What is new is a namespace rule inside the use case, applied before the object i
 The namespace and name are checked as Kubernetes names (a DNS-1123 and a DNS-1035 label) before anything else,
 because the client puts both into the request path, and a slash or a query string in either could reach another object
 than the one the rule approved; a malformed one is `INVALID_ARGUMENT`.
-Every refusal is `PERMISSION_DENIED` with a fixed description, raised before the object is read, so a caller cannot
-tell an absent deployment in another tenant's namespace from a present one.
+Every refusal is `PERMISSION_DENIED` with a fixed description.
+The rule is checked before the object is read, so a caller cannot tell an absent deployment in another tenant's
+namespace from a present one.
+A write checks it again after the read, since a namespace can be handed to another tenant during the call, and that
+second check can refuse as well, with the same fixed answer.
 The role rule is `Access.mayManageReleases`, next to the key rule it mirrors, so the permission table stays in one
 class.
 
