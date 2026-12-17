@@ -36,5 +36,9 @@ jobs:
       - name: Self-test of the whole-tree identifier check
         run: bash hack/test/check-lab-identifiers.sh
 
+      # With the account known, an occurrence with no AWS word nearby fails too; a fork's pull request has no secrets and
+      # runs without it, which the check's last line says.
       - name: Check every tracked file for the lab's identifiers
+        env:
+          LAB_ACCOUNT: ${{ secrets.LAB_ACCOUNT_ID }}
         run: python3 hack/check-lab-identifiers.py

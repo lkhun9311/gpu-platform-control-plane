@@ -13,6 +13,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 check="$PWD/hack/check-lab-identifiers.py"
+# The bare-account rule depends on what this machine knows, so each case below says it rather than inheriting it.
+unset LAB_ACCOUNT
+export GPUAAS_LAB_ENV="$work/no-lab.env"
 acct="9999""88887777"
 inst="i-0""123456789abcdef1"
 uuid="0f1e2d3c-4b5a-4968-8776-""$acct"
@@ -76,17 +79,50 @@ out="$(scan)"
 rm -f "$repo/run/rows.jsonl.gz"
 commit nogz
 
-# The allowlist holds exact counts, so an archive that gains one fails as surely as a new file.
+# A tar is read member by member, since a run's evidence bundle is a tar of logs and its headers made it read as binary.
+mkdir -p "$work/bundle/logs"
+printf 'role arn:aws:iam::%s:role/x\n' "$acct" >"$work/bundle/logs/session.log"
+tar -czf "$repo/run/evidence.tgz" -C "$work/bundle" logs
+commit tar
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1"*"run/evidence.tgz:logs/session.log:1: 9999"*"rc=1" ]] &&
+  ok "a tar's members are read, and the finding names the member" || bad "tar: $out"
+rm -f "$repo/run/evidence.tgz"
+commit notar
+
+# An account with no AWS word nearby, such as saved sts output, is found once the machine knows the account.
+printf '%s\n' "$acct" >"$repo/run/caller.txt"
+commit bare
+out="$(scan)"
+[[ "$out" == *"without the lab account"*"rc=0" ]] && ok "without the lab account a bare number passes, and the result says so" ||
+  bad "bare, unknown: $out"
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/caller.txt holds the lab account 1 time(s) with no AWS context"*"rc=1" && "$out" != *"$acct"* ]] &&
+  ok "with the lab account in the environment a bare occurrence fails, and is not printed" || bad "bare, env: $out"
+printf 'LAB_ACCOUNT=%s\n' "$acct" >"$work/lab.env"
+out="$(GPUAAS_LAB_ENV="$work/lab.env" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/caller.txt holds the lab account"*"rc=1" ]] && ok "the lab file is read when the environment has no account" ||
+  bad "bare, file: $out"
+rm -f "$repo/run/caller.txt"
+commit nobare
+
+# The allowlist holds exact counts and a digest of the values, so an archive that gains one, or swaps one, fails.
 printf 'one %s\n' "$inst" >"$repo/run/old.txt"
-printf '1\trun/old.txt\n' >>"$repo/hack/lab-identifiers.allow"
+commit old
+python3 "$check" --root "$repo" --print-allowlist >>"$repo/hack/lab-identifiers.allow"
 commit listed
 out="$(scan)"
-[[ "$out" == *"1 grandfathered file(s)"*"rc=0" ]] && ok "a listed file at its count passes" || bad "listed: $out"
+[[ "$out" == *"1 grandfathered file(s)"*"rc=0" ]] && ok "a listed file at its count and values passes" || bad "listed: $out"
 printf 'two %s\n' "$inst" >>"$repo/run/old.txt"
 commit grown
 out="$(scan)"
 [[ "$out" == *"run/old.txt holds 2 identifier(s), hack/lab-identifiers.allow allows exactly 1"*"rc=1" ]] &&
   ok "a listed file that gains one fails" || bad "grown: $out"
+printf 'one %s\n' "i-0""fedcba9876543210" >"$repo/run/old.txt"
+commit swapped
+out="$(scan)"
+[[ "$out" == *"run/old.txt holds its listed 1 identifier(s), but not the values"*"rc=1" ]] &&
+  ok "a listed file that swaps one value for another fails" || bad "swapped: $out"
 printf 'clean\n' >"$repo/run/old.txt"
 commit cleaned
 out="$(scan)"
@@ -106,6 +142,11 @@ if [[ "$out" == "redacted under $red: 2 aws account, 2 aws resource id, 1 ec2 ho
 else
   bad "redact: $out / $body"
 fi
+# A tar is not rewritten in place, so one that holds identifiers fails the redaction rather than passing as done.
+tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"bundle.tgz is a tar that holds identifiers"*"rc=1" ]] && ok "--redact refuses a tar that holds identifiers" ||
+  bad "redact tar: $out"
 
 if ((fails)); then
   echo "check-lab-identifiers self-test: $fails check(s) failed"

@@ -14,7 +14,10 @@ hack/lab-identifiers.allow.
 The allowlist holds the archives committed before this check existed.
 They carry checksums that hack/verify-published-evidence.sh pins, so rewriting them would break the evidence.
 A file absent from the list must hold no identifier, and a listed file must hold exactly its listed count.
-The count is exact rather than a ceiling, so an archive that gains one identifier while losing another still fails.
+The list also pins a digest of each file's values, so an archive that swaps one identifier for another fails too.
+Tar members are read one by one, since a run's evidence bundle is a tar of logs.
+With the lab account known (LAB_ACCOUNT, or the lab file hack/lib/lab-env.sh reads), an unlisted file may not hold it
+even with no AWS word nearby.
 
 A finding prints the path, the line and the first four characters of the value, never the value itself.
 """
@@ -22,12 +25,14 @@ A finding prints the path, the line and the first four characters of the value, 
 import argparse
 import bisect
 import gzip
+import hashlib
 import lzma
 import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import tarfile
 
 ALLOWLIST = "hack/lab-identifiers.allow"
 
@@ -156,41 +161,101 @@ KINDS = (
 )
 
 
-def read_text(path):
-    """Return the file's text, or None for a file that is not text."""
-    with open(path, "rb") as f:
-        data = f.read()
-    # Compressed rows are what an archive keeps its identifiers in, so they are read decompressed.
-    # One that does not decompress raises, because reading it as empty would pass every kind.
-    if path.endswith(".gz"):
-        data = gzip.decompress(data)
-    elif path.endswith(".xz"):
-        data = lzma.decompress(data)
+TAR_SUFFIXES = (".tar", ".tgz", ".tar.gz", ".tar.xz", ".txz")
+
+
+def decode(data):
+    """Return the bytes as text, or None for bytes that are not text."""
     if b"\0" in data[:8192]:
         return None
     return data.decode("utf-8", errors="replace")
 
 
-def scan(path):
-    """Yield (line number, kind, value) for each identifier in one file."""
-    text = read_text(path)
-    if text is None:
+def unpack(name, data):
+    # Compressed rows are what an archive keeps its identifiers in, so they are read decompressed.
+    # One that does not decompress raises, because reading it as empty would pass every kind.
+    if name.endswith(".gz"):
+        return gzip.decompress(data)
+    if name.endswith(".xz"):
+        return lzma.decompress(data)
+    return data
+
+
+def read_text(path):
+    """Return the file's text, or None for a file that is not text."""
+    with open(path, "rb") as f:
+        return decode(unpack(path, f.read()))
+
+
+def read_texts(path):
+    """Yield (member, text) for each text a file holds: one with member None, or one per regular member of a tar."""
+    # A run's evidence bundle is a tar of logs, and its header bytes made the whole bundle read as binary and pass.
+    if path.endswith(TAR_SUFFIXES):
+        with tarfile.open(path, "r:*") as tar:
+            for member in tar:
+                if not member.isfile():
+                    continue
+                f = tar.extractfile(member)
+                text = decode(unpack(member.name, f.read())) if f else None
+                if text is not None:
+                    yield member.name, text
         return
-    # The patterns run over the whole text, because a per-line loop took 90 s over this repository's rows.
-    newlines = None
-    for name, hits in KINDS:
-        for pos, value in hits(text, path):
-            if newlines is None:
-                newlines = [i for i, ch in enumerate(text) if ch == "\n"]
-            yield bisect.bisect_left(newlines, pos) + 1, name, value
+    text = read_text(path)
+    if text is not None:
+        yield None, text
+
+
+def lab_account():
+    """The lab account if this machine knows it, from the environment or the lab file, else ''."""
+    # Without it an account with no AWS word nearby, such as saved `sts get-caller-identity` output, passes.
+    # CI hands it over from the LAB_ACCOUNT_ID secret, and a fork's pull request, which has no secrets, goes without.
+    lab = os.environ.get("LAB_ACCOUNT", "")
+    if not lab:
+        f = os.environ.get("GPUAAS_LAB_ENV") or os.path.expanduser("~/.config/gpuaas/lab.env")
+        try:
+            with open(f, encoding="utf-8") as fh:
+                for line in fh:
+                    k, _, v = line.strip().partition("=")
+                    if k in ("LAB_ACCOUNT", "export LAB_ACCOUNT"):
+                        lab = v.strip().strip("\"'")
+        except OSError:
+            pass
+    return lab if re.fullmatch(r"[0-9]{12}", lab) else ""
+
+
+def scan(path, lab=""):
+    """Yield (location, kind, value) for each identifier in one file, the location being line or member:line."""
+    for member, text in read_texts(path):
+        # The patterns run over the whole text, because a per-line loop took 90 s over this repository's rows.
+        found = [(pos, name, value) for name, hits in KINDS for pos, value in hits(text, path)]
+        if lab:
+            taken = {pos for pos, _, _ in found}
+            for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
+                if m.start() not in taken:
+                    found.append((m.start(), "bare lab account", lab))
+        if not found:
+            continue
+        newlines = [i for i, ch in enumerate(text) if ch == "\n"]
+        for pos, name, value in found:
+            n = bisect.bisect_left(newlines, pos) + 1
+            yield (f"{member}:{n}" if member else str(n)), name, value
 
 
 def scan_one(item):
-    p, full = item
+    p, full, lab = item
     try:
-        return p, list(scan(full)), None
-    except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError) as e:
+        return p, list(scan(full, lab)), None
+    except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
         return p, None, type(e).__name__
+
+
+def digest(hits):
+    """A short digest of a file's identifier values, so a listed file that swaps one value for another fails."""
+    # The values themselves are not stored, and the files they digest are public already.
+    h = hashlib.sha256()
+    for line in sorted(f"{name}\t{value}\n" for _, name, value in hits):
+        h.update(line.encode())
+    return h.hexdigest()[:16]
 
 
 def redact_text(text, path):
@@ -200,8 +265,8 @@ def redact_text(text, path):
         for pos, value in hits(text, path):
             spans.append((pos, pos + len(value), placeholder(name, value), name))
     # The lab account is also replaced where no context marks it, since a runner knows the exact value it must hide.
-    lab = os.environ.get("LAB_ACCOUNT", "")
-    if re.fullmatch(r"[0-9]{12}", lab):
+    lab = lab_account()
+    if lab:
         for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
             spans.append((m.start(), m.end(), "<lab-account>", "aws account"))
     spans.sort()
@@ -219,12 +284,17 @@ def redact_text(text, path):
 
 
 def redact_tree(top):
-    """Rewrite every text file under top in place, compressed ones included, and return the counts per kind."""
-    total = {}
+    """Rewrite every text file under top in place, compressed ones included; return the counts and the tars left."""
+    total, skipped = {}, []
     for root, _, files in os.walk(top):
         for name in sorted(files):
             path = os.path.join(root, name)
             if os.path.islink(path):
+                continue
+            if path.endswith(TAR_SUFFIXES):
+                # A tar is not rewritten member by member; the tree is meant to be redacted before it is packed.
+                if any(True for _ in scan(path, lab_account())):
+                    skipped.append(path)
                 continue
             text = read_text(path)
             if text is None:
@@ -241,7 +311,7 @@ def redact_tree(top):
                 f.write(data)
             for k, n in counts.items():
                 total[k] = total.get(k, 0) + n
-    return total
+    return total, skipped
 
 
 def tracked(root):
@@ -256,12 +326,13 @@ def load_allowlist(root):
             line = raw.rstrip("\n")
             if not line or line.startswith("#"):
                 continue
-            count, sep, path = line.partition("\t")
-            if not sep or not count.isdigit() or int(count) < 1:
-                raise SystemExit(f"{ALLOWLIST}:{n}: expected '<count><TAB><path>' with a count of at least 1")
+            fields = line.split("\t")
+            if len(fields) != 3 or not fields[0].isdigit() or int(fields[0]) < 1 or not re.fullmatch(r"[0-9a-f]{16}", fields[1]):
+                raise SystemExit(f"{ALLOWLIST}:{n}: expected '<count><TAB><digest><TAB><path>' with a count of at least 1")
+            count, dig, path = fields
             if path in allowed:
                 raise SystemExit(f"{ALLOWLIST}:{n}: {path} is listed twice")
-            allowed[path] = int(count)
+            allowed[path] = (int(count), dig)
     return allowed
 
 
@@ -276,35 +347,42 @@ def main():
         if not os.path.isdir(args.redact):
             print(f"check-lab-identifiers: {args.redact} is not a directory", file=sys.stderr)
             return 2
-        total = redact_tree(args.redact)
+        total, skipped = redact_tree(args.redact)
         # The counts are printed so a caller can record what was replaced, and the values are not, for the same reason.
         summary = ", ".join(f"{n} {k}" for k, n in sorted(total.items())) or "nothing"
         print(f"redacted under {args.redact}: {summary}")
-        return 0
+        for t in skipped:
+            print(f"FAIL: {t} is a tar that holds identifiers; redact its tree before packing it", file=sys.stderr)
+        return 1 if skipped else 0
     root = args.root
+    lab = lab_account()
 
     paths = []
     for p in tracked(root):
         full = os.path.join(root, p)
         # A tracked symlink or a file deleted in the working tree has nothing of its own to read.
         if not os.path.islink(full) and os.path.isfile(full):
-            paths.append((p, full))
+            paths.append((p, full, lab))
 
-    counts = {}
-    first = {}
+    found = {}
+    bare = {}
     unreadable = []
     # The rows run to about half a gigabyte, and one process took 95 s over them, so the files are spread over the cores.
     with multiprocessing.Pool() as pool:
         for p, hits, error in pool.imap_unordered(scan_one, paths, chunksize=16):
             if error:
                 unreadable.append((p, error))
-            elif hits:
-                counts[p] = len(hits)
-                first[p] = hits
+                continue
+            # A bare match counts only when this machine knows the account, so it stays out of the listed counts.
+            counted = [h for h in hits if h[1] != "bare lab account"]
+            if counted:
+                found[p] = counted
+            if len(counted) != len(hits):
+                bare[p] = [h for h in hits if h[1] == "bare lab account"]
 
     if args.print_allowlist:
-        for p in sorted(counts):
-            print(f"{counts[p]}\t{p}")
+        for p in sorted(found):
+            print(f"{len(found[p])}\t{digest(found[p])}\t{p}")
         return 0
 
     allowed = load_allowlist(root)
@@ -312,19 +390,29 @@ def main():
     for p, e in unreadable:
         print(f"FAIL: {p} could not be read ({e}), so its content was not checked")
         failures += 1
-    for p in sorted(set(counts) | set(allowed)):
-        have, want = counts.get(p, 0), allowed.get(p, 0)
-        if have == want:
+    for p in sorted(set(found) | set(allowed)):
+        hits = found.get(p, [])
+        have = len(hits)
+        want, want_digest = allowed.get(p, (0, ""))
+        if have == want and (have == 0 or digest(hits) == want_digest):
             continue
         failures += 1
         if want == 0:
             print(f"FAIL: {p} holds {have} identifier(s) and is not in {ALLOWLIST}")
         elif have == 0:
             print(f"FAIL: {p} is listed with {want} but holds none (remove its line from {ALLOWLIST})")
+        elif have == want:
+            print(f"FAIL: {p} holds its listed {want} identifier(s), but not the values {ALLOWLIST} pinned")
         else:
             print(f"FAIL: {p} holds {have} identifier(s), {ALLOWLIST} allows exactly {want}")
-        for n, name, value in first.get(p, [])[:3]:
-            print(f"  {p}:{n}: {value[:4]}… ({name})")
+        for loc, name, value in hits[:3]:
+            print(f"  {p}:{loc}: {value[:4]}… ({name})")
+    # A listed file's bare matches are not judged: its baseline was taken without knowing the account.
+    for p in sorted(set(bare) - set(allowed)):
+        failures += 1
+        print(f"FAIL: {p} holds the lab account {len(bare[p])} time(s) with no AWS context")
+        for loc, _, _ in bare[p][:3]:
+            print(f"  {p}:{loc}: (bare lab account)")
 
     if failures:
         print(f"check-lab-identifiers: {failures} finding(s)", file=sys.stderr)
@@ -334,7 +422,8 @@ def main():
             file=sys.stderr,
         )
         return 1
-    print(f"check-lab-identifiers: {len(allowed)} grandfathered file(s) at their listed counts, no other file holds an identifier")
+    known = "with the lab account known" if lab else "without the lab account, so bare occurrences were not looked for"
+    print(f"check-lab-identifiers: {len(allowed)} grandfathered file(s) at their listed values, no other file holds an identifier ({known})")
     return 0
 
 
