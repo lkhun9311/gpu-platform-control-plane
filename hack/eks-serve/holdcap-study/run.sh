@@ -315,6 +315,9 @@ done
 k -n "$SERVE_NS" get resourcequota -o yaml >"$OUT/resourcequotas.yaml"
 
 log "collector"
+# The collector is the study's own Pod, so the study removes it on every exit, a stop included, rather than leaving a
+# whole CPU taken on the node for whatever runs after it.
+trap release_collector EXIT
 k create namespace "$COLLECTOR_NS" --dry-run=client -o yaml | k apply -f - >>"$OUT/run.log" 2>&1
 cat <<EOF | k apply -f - >>"$OUT/run.log" 2>&1 || stop "collector Pod"
 apiVersion: v1
