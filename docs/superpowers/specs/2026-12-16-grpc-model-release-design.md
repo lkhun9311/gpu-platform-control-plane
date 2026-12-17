@@ -135,7 +135,12 @@ What is new is a namespace rule inside the use case, applied before the object i
 - an admin may act in any namespace;
 - a tenant-bound caller may act only in **the namespace its tenant's GPUQuotaPolicy targets**, chosen by the gateway's
   own rule (`policyForTenant` in `internal/gateway/ratelimit.go`: the oldest policy naming the tenant, ties by name);
-- within that namespace, a tenant-admin may release and roll back, and a viewer may only stream;
+- that namespace's `platform.lkhun9311.github.io/tenant` label, which the tenant bundle sets and a tenant cannot edit,
+  must name the same tenant, because a policy says where a tenant's requests are routed and not who owns the
+  namespace, and one provisioned against another tenant's namespace would otherwise hand over that tenant's
+  deployments; a namespace without the label is no tenant's;
+- within that namespace, a tenant-admin may release and roll back, and a viewer may only stream; this role rule runs
+  first, before anything is read from the cluster, so a viewer's write is refused the same way during an outage;
 - a write also needs every policy that targets the namespace to be the caller's tenant's: two tenants' policies may
   target one namespace, and a release there replaces what the other tenant is served, so a shared namespace is written
   only by an admin (reading it stays allowed, as the gateway routes the tenant there);
@@ -188,11 +193,11 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (33) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (37) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (5) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing |
 | `ReleaseCliTest` (4) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call |
-| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown |
+| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown; a create whose kubectl printed no name is deleted by the run's label; an object without that label is refused before the create |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
 the controller would write; the kind rehearsal is where the real controller answers.
@@ -296,6 +301,16 @@ A seventh round raised three P2 findings; all were fixed after a test that faile
 | 41 | P2: a Kubernetes socket timeout is an `InterruptedIOException`, so `ClusterCalls` answered it `DEADLINE_EXCEEDED` inside the budget | `aKubernetesSocketTimeoutIsUnavailable`: was `DEADLINE_EXCEEDED` | a socket timeout is not read as an interrupt; one that used up the budget is still caught by the time spent |
 | 42 | P2: the rehearsal client sent an empty expected UID or generation 0, which the service reads as not given, so the rollback ran unconditionally | `anEmptyRollbackPreconditionIsRefusedBeforeTheCall`: the call was made | refused before the call; leaving both out stays the one unconditional form |
 
+An eighth round, run with a different model, raised three P2 findings and one P3; all were fixed after a test that
+failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 43 | P2: a GPUQuotaPolicy provisioned against another tenant's namespace, with no other policy there, let its tenant release into it | `aPolicyAimedAtAnotherTenantsNamespaceGrantsNothing`: "Expecting code to raise a throwable" | the namespace's tenant label must name the caller's tenant as well; the API's ServiceAccount gains `get` on namespaces |
+| 44 | P2: an engine profile changed outside this API left every release field alone, so a rollback restored the kept release under a configuration it never ran with | `aRollbackAfterAnOutsideEngineProfileChangeIsRefused`: "the call succeeded"; `aRollbackOnTheEngineItWasReleasedWithIsAllowed` passed before and after | `spec.engine` without its model revision is recorded beside the release and must still match |
+| 45 | P2: a kubectl killed after the apiserver committed a create printed no name, so teardown could leave a cluster-wide binding behind | `test-grpc-rehearse-signals.sh`: no delete by label, and an unlabelled object was created | every object the run creates carries a run label, own_create refuses one that does not, and teardown also deletes by that label |
+| 46 | P3: a viewer's write listed the policies before the role rule, so an outage answered it `UNAVAILABLE` | `aViewersWriteIsRefusedWithoutReadingTheCluster`: was `ClusterUnavailableException` | the role rule runs before anything is read from the cluster |
+
 ## Kind rehearsal
 
 `TARGET=platform hack/model-release/grpc-rehearse-kind.sh` runs on the long-lived `kind-platform` cluster, by context
@@ -315,6 +330,8 @@ The first passing run followed in a second process, and each stream then held on
 
 Record: `hack/model-release/grpc-runs/20261216T132759Z/` (commit `ab1ae937`), PASS; every value below is from its
 `result.json` and stream files.
+This mode has not been run since the tenant label became part of the namespace rule: `kind-platform`'s `serving`
+namespace carries no `platform.lkhun9311.github.io/tenant` label, so its viewer's stream would now be refused.
 
 | Check | Result |
 |---|---|
