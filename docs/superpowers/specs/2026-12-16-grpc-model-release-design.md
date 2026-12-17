@@ -327,13 +327,13 @@ A tenth round raised two P2 findings; both were fixed after a test that failed f
 | 51 | P2: a `kind create` cut by a signal left its retained nodes with no ownership marker, and teardown then deleted nothing | `test-grpc-rehearse-signals.sh`: the cluster name did not carry the run's ID, and with it changed alone teardown made no docker call | the cluster is named after the run, taken only when kind lists the name as free, and teardown records the nodes under that name when the marker is missing before deleting them; replaced by 52 |
 
 An eleventh round raised two P2 findings and one P3; the P3 and one P2 were fixed after a test that failed first, and the
-other P2 is a follow-up issue.
+other P2 is follow-up issue #984.
 
 | # | Finding | Test, and how it failed first | Fix |
 |---|---|---|---|
 | 52 | P2: the fix for 51 let teardown delete a cluster another run made, because a name kind listed as free can be taken before the create, and teardown then recorded that run's nodes as its own | `check-kind-scripts-spare-clusters.sh`, which now runs this script: with the name lost in a race it removed the other run's node; `test-grpc-rehearse-signals.sh`: teardown removed a node it had no marker for | teardown removes only the nodes `ko_create` recorded, as the other kind scripts do; nodes with no marker are left up, logged, and counted as a failed cleanup step |
 | 53 | P3: the rehearsal client threw an array index exception when create, create-follow or stream was given too few arguments | one `ReleaseCliTest` case per verb: an array index exception for create, create-follow and stream; the rollback cases passed before, as the client already refused half a precondition | each verb checks its argument count first, and too few prints its usage and exits 2 |
-| 54 | P2: an unconditional rollback after the spec went from the recorded release to another and back, both outside this API, still restores the kept release, because the record is compared by content | none in this change | follow-up issue |
+| 54 | P2: an unconditional rollback after the spec went from the recorded release to another and back, both outside this API, still restores the kept release, because the record is compared by content | none in this change | follow-up #984 |
 
 ## Kind rehearsal
 
