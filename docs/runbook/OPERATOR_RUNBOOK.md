@@ -467,3 +467,18 @@ On kind, `hack/tracing-kind.sh` deploys a collector and Jaeger from `config/trac
 6. The control API exports under service `control-api` once `MANAGEMENT_TRACING_ENABLED=true` and `MANAGEMENT_OTLP_TRACING_ENDPOINT` are set on its Deployment (`services/control-api/README.md`).
    A slow reconciliation shows its gateway reads as `GET /usage/records` and `GET /usage`, each with the gateway's `gateway.usage` span under it, and a slow key request shows its Secret write as `publish key snapshot`.
    On kind, `hack/control-api-tracing-kind.sh` records both; `hack/control-api-tracing-kind-20261207T073825Z/` is one such run, without a GPU or an inference backend.
+
+#### GatewayTraceExportFailing
+
+The gateway's exporter gave up on a batch of spans after its retries, so `gpuaas_gateway_trace_spans_total{stage="export_error"}` rose.
+Requests are served as before; only their traces are incomplete or missing.
+
+1. Check the collector: `kubectl -n <collector namespace> get pods` and its log; a collector with no ready Pod refuses every export.
+2. Once it is back, the alert resolves within five minutes, and new requests' traces reach the backend again.
+3. Traces of requests served while it fired are not re-sent; say so to whoever reads them.
+
+#### GatewayTraceSpansDropped
+
+In ten minutes the gateway ended more than 2560 spans beyond those it exported or failed to export, which its export queue (2048) and the batch in flight (512) cannot hold, so the queue dropped some.
+This follows an export stuck in its retries, usually beside GatewayTraceExportFailing, and is resolved the same way.
+A drop smaller than the queue's own growth does not fire it, so its absence does not prove no span was dropped; `ended − exported − export_error` read after traffic stops is the exact count.

@@ -594,3 +594,44 @@ func TestTheStubOmitsTheModelWhenNoneWasGiven(t *testing.T) {
 		t.Errorf("stubChunk with a quoted model = %q", got)
 	}
 }
+
+// A stub behind an InferenceDeployment can only be configured through its URI, so the capacity study's saturating,
+// vLLM-like stub needs both settings there.
+func TestApplyModelPathSetsCapacityAndFinishReasons(t *testing.T) {
+	p := stubProfile{tokens: 8}
+	if err := p.applyModelPath("stub://profile?tokens=128&max-running=6&finish-reasons=on&metrics=on"); err != nil {
+		t.Fatalf("applyModelPath: %v", err)
+	}
+	if p.capacity == nil || cap(p.capacity.slots) != 6 {
+		t.Fatalf("capacity %+v, want 6 running places", p.capacity)
+	}
+	if !p.finishReasons {
+		t.Fatal("finish-reasons=on did not turn finish reasons on")
+	}
+	if !p.metrics {
+		t.Fatal("metrics=on did not turn /metrics on")
+	}
+	plain := stubProfile{tokens: 8}
+	if err := plain.applyModelPath("stub://profile?tokens=128"); err != nil {
+		t.Fatalf("applyModelPath: %v", err)
+	}
+	if plain.capacity != nil || plain.finishReasons || plain.metrics {
+		t.Fatalf("a URI without them set capacity %+v, finish reasons %v, metrics %v", plain.capacity, plain.finishReasons, plain.metrics)
+	}
+}
+
+func TestApplyModelPathRefusesBadCapacityAndFinishReasons(t *testing.T) {
+	for _, uri := range []string{
+		"stub://profile?max-running=0",
+		"stub://profile?max-running=-2",
+		"stub://profile?max-running=six",
+		"stub://profile?finish-reasons=yes",
+		"stub://profile?finish-reasons=",
+		"stub://profile?metrics=yes",
+	} {
+		p := stubProfile{tokens: 8}
+		if err := p.applyModelPath(uri); err == nil {
+			t.Errorf("%s was accepted", uri)
+		}
+	}
+}
