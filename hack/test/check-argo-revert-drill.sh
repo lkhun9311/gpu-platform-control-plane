@@ -358,16 +358,27 @@ prev=; for a in "$@"; do [ "$prev" = -o ] && : >"$a"; prev=$a; done
 exit 0
 EOF
 chmod +x "$STUBS"/*
-NOHELM=$TMP/stubs-nohelm
-mkdir -p "$NOHELM"
-cp "$STUBS"/* "$NOHELM/"
-rm "$NOHELM/helm"
-NOGO=$TMP/stubs-nogo
-mkdir -p "$NOGO"
-cp "$STUBS"/* "$NOGO/"
-rm "$NOGO/go"
 # Only the system directories follow the stubs, so a real kind, kubectl or helm installed elsewhere is never reached.
 BASEPATH=/usr/bin:/bin:/usr/sbin:/sbin
+# without TOOL DIR: fills DIR with the stubs and with links to every command under BASEPATH, except TOOL.
+# A missing-tool case runs on DIR alone, because trimming PATH cannot remove a tool the system directories hold too:
+# the GitHub runner keeps go in /usr/bin.
+without() {
+  local tool=$1 dir=$2 d f
+  mkdir -p "$dir"
+  cp "$STUBS"/* "$dir/"
+  rm -f "$dir/$tool"
+  for d in ${BASEPATH//:/ }; do
+    for f in "$d"/*; do
+      [ -f "$f" ] && [ -x "$f" ] && [ "${f##*/}" != "$tool" ] && [ ! -e "$dir/${f##*/}" ] || continue
+      ln -s "$f" "$dir/${f##*/}"
+    done
+  done
+}
+NOHELM=$TMP/path-nohelm
+without helm "$NOHELM"
+NOGO=$TMP/path-nogo
+without go "$NOGO"
 
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 REG_PORT=$(free_port)
@@ -384,6 +395,7 @@ reset() {
   echo platform >"$NODES/theirs-2"
 }
 # drill PATHDIR [VAR=value]* [-- ARG*]: runs the copy's drill with the stubs, and sets rc and out.
+# BASE, when set, replaces BASEPATH after PATHDIR; a missing-tool case sets it empty so PATHDIR is the whole PATH.
 drill() {
   local pathdir=$1 envs=() args=()
   shift
@@ -393,7 +405,7 @@ drill() {
     shift
   done
   rc=0
-  out=$(cd "$R" && env PATH="$pathdir:$BASEPATH" CALLS="$CALLS" NODES="$NODES" REGS="$REGS" TMPDIR="$RTMP" APP_JSON="$APP_JSON" \
+  out=$(cd "$R" && env PATH="$pathdir${BASE-:$BASEPATH}" CALLS="$CALLS" NODES="$NODES" REGS="$REGS" TMPDIR="$RTMP" APP_JSON="$APP_JSON" \
     HOME="$TMP/home" KUBECONFIG="$TMP/kubeconfig" CLUSTER=drilltest OUT="$TMP/out" MIN_AVAIL_GIB=0 \
     REG_PORT="$REG_PORT" "${envs[@]}" timeout -k 5 60 bash hack/argo-revert-drill.sh "${args[@]}" 2>&1) || rc=$?
 }
@@ -413,10 +425,10 @@ refused() {
 reset; drill "$STUBS" -- extra
 refused "an unknown argument" "usage:"
 
-if PATH="$NOHELM:$BASEPATH" command -v helm >/dev/null; then
-  bad "refused: a missing tool: helm is installed under $BASEPATH, so this case cannot remove it"
+if PATH="$NOHELM" command -v helm >/dev/null; then
+  bad "refused: a missing tool: helm is still reachable from $NOHELM"
 else
-  reset; drill "$NOHELM"
+  reset; BASE= drill "$NOHELM"
   refused "a missing tool" "missing tool helm"
 fi
 
@@ -587,13 +599,13 @@ reset; drill "$STUBS" PROFILE=ha LOAD_S=30
 refused "an ha load too short to cover a rollout" "LOAD_S=30; under 60 s"
 reset; drill "$STUBS" PROFILE=ha LOAD_RPS=0
 refused "an ha profile with no load" "LOAD_RPS=0; a rollout with no load"
-if PATH="$NOGO:$BASEPATH" command -v go >/dev/null; then
-  bad "refused: ha without go: go is installed under $BASEPATH, so this case cannot remove it"
+if PATH="$NOGO" command -v go >/dev/null; then
+  bad "refused: ha without go: go is still reachable from $NOGO"
 else
-  reset; drill "$NOGO" PROFILE=ha
+  reset; BASE= drill "$NOGO" PROFILE=ha
   refused "the ha profile without go" "missing tool go"
   # The single profile does not build the load client, so it must not need go.
-  reset; drill "$NOGO" ERROR_GRACE=60 STEP_TIMEOUT=2
+  reset; BASE= drill "$NOGO" ERROR_GRACE=60 STEP_TIMEOUT=2
   if ! grep -qF "missing tool go" <<<"$out" && grep -q '^kind create cluster' "$CALLS"; then
     ok "the single profile runs without go"
   else
