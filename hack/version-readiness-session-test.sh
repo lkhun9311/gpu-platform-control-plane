@@ -23,13 +23,16 @@ exit 1
 EOF
 chmod +x "$WORK/bin/aws"
 
+# The lab account comes from outside the repository, so a documented fake one is named and no lab file is read.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$WORK/no-lab.env"
+
 # fixture makes a clean repository holding the session script and what it sources, and prints its path.
 fixture() {
   local repo
   repo=$(mktemp -d "$WORK/repo.XXXXXX")
   mkdir -p "$repo/hack/lib"
   cp "$ROOT/hack/version-readiness-session.sh" "$repo/hack/"
-  cp "$ROOT/hack/lib/spot-run.sh" "$repo/hack/lib/"
+  cp "$ROOT/hack/lib/spot-run.sh" "$ROOT/hack/lib/lab-env.sh" "$repo/hack/lib/"
   cp "$ROOT/hack/m5c-gpu-session.sh" "$repo/hack/"
   git -C "$repo" init -q || return 1
   git -C "$repo" add -A || return 1

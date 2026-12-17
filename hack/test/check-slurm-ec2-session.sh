@@ -82,13 +82,13 @@ scene() {
   mkdir -p "$STUB/fixtures"
   : >"$STUB/rules"
   : >"$STUB/calls.log"
-  put account "007635145730"
+  put account "111122223333"
   put hami $'ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-20261023\tavailable\t099720109477'
   put gami $'Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 24.04) 20261106\tavailable\t898082745236'
   put prices $'g5.xlarge\tap-northeast-2a\t0.580600\ng5.xlarge\tap-northeast-2c\t0.593200\nt3.medium\tap-northeast-2a\t0.017500\nt3.medium\tap-northeast-2c\t0.017200'
   put quota "48.0"
   put active "Active"; put enabled $'ENABLED\trate(5 minutes)'
-  put target "arn:aws:lambda:ap-northeast-2:007635145730:function:gpu-platform-study-sweeper"
+  put target "arn:aws:lambda:ap-northeast-2:111122223333:function:gpu-platform-study-sweeper"
   put runs $'1.0\t1.0\t1.0\t1.0\t1.0\t1.0'; put errors $'0.0\t0.0\t0.0\t0.0\t0.0\t0.0'
   put creds "{\"Expiration\": \"$(date -u -d '+4 hours' +%Y-%m-%dT%H:%M:%SZ)\"}"
   put none ""
@@ -111,7 +111,7 @@ scene() {
   put role "slurmec2"
   put trust '{"Role":{"RoleName":"slurmec2","AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}}}'
   put inline "write-results"
-  put swrole "arn:aws:iam::007635145730:role/gpu-platform-study-sweeper"
+  put swrole "arn:aws:iam::111122223333:role/gpu-platform-study-sweeper"
   put allowed "allowed"
   put aes "AES256"
   put nopolicy "An error occurred (NoSuchBucketPolicy) when calling the GetBucketPolicy operation: The bucket policy does not exist"
@@ -184,9 +184,10 @@ void_evidence() {
   printf 'n=2 sha256=%s\n' "$(sha256sum "$STUB/fixtures/evidence-2.tgz" | cut -d' ' -f1)" >"$STUB/fixtures/evidence.latest"
   printf 'VOID: a worker stopped\nevidence_verified=yes\nevidence_final=yes\n' >"$STUB/fixtures/DONE"
 }
+# The lab account is a documented fake and the lab file a missing one, so a real lab file in HOME cannot reach the stub.
 session() {
   shift
-  out="$(cd "$REPO" && env -i HOME="$HOME" PATH="$work/bin:$PATH" STUB="$STUB" SESSION_CONFIRM=yes \
+  out="$(cd "$REPO" && env -i HOME="$HOME" LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$work/no-lab.env" PATH="$work/bin:$PATH" STUB="$STUB" SESSION_CONFIRM=yes \
     SLURMEC2_HEAD_AMI_ID="$HAMI" SLURMEC2_GPU_AMI_ID="$GAMI" OUT="$STUB/out" \
     SPOT_TERMINATE_WAIT=0 SPOT_TERMINATE_TRIES=2 "$@" timeout 600 bash hack/slurm-ec2-session.sh 2>&1)"
   rc=$?
@@ -302,7 +303,7 @@ got=$(date -u -d "$tag" +%s 2>/dev/null || echo 0)
 (( got >= t0 + 6570 && got <= t0 + 6570 + 120 )) && ok "the launches carry the sweeper's tag at the request plus 5,670 s and the 900 s launch skew" || bad "the launch tag is '$tag'"
 want_t0=$(date -u -d "$LT_G" +%s)
 pol=$(grep '^iam put-role-policy' "$STUB/calls.log")
-grep -qE 'arn:aws:s3:::slurmec2-007635145730/out-[0-9a-f]+/\*' <<<"$pol" && ! grep -q 'slurmec2-007635145730/\*' <<<"$pol" &&
+grep -qE 'arn:aws:s3:::slurmec2-111122223333/out-[0-9a-f]+/\*' <<<"$pol" && ! grep -q 'slurmec2-111122223333/\*' <<<"$pol" &&
   ok "the instances may read and write only this run's prefix" || bad "the role policy: $(cut -c1-300 <<<"$pol")"
 cl="$STUB/uploaded/cluster.env"
 [ -s "$cl" ] && grep -qx "T0=$want_t0" "$cl" && grep -qx "HEAD_IP=172.31.0.10" "$cl" && grep -qx "GPU1_IP=172.31.0.11" "$cl" && grep -qx "GPU2_IP=172.31.0.12" "$cl" &&
@@ -316,7 +317,7 @@ done
 grep -q "^ec2 terminate-instances --region ap-northeast-2 --instance-ids i-0head i-0gpu1 i-0gpu2" "$STUB/calls.log" &&
   ok "all three are asked to terminate in one call before any wait" || bad "no joint terminate call"
 grep -q "^s3 rm .*munge.key" "$STUB/calls.log" && ok "the munge key is removed from S3 at the end" || bad "the munge key was left in S3"
-grep -q "^s3 rm --only-show-errors --recursive s3://slurmec2-007635145730/.*/$" "$STUB/calls.log" && ok "the run's prefix is removed once the evidence is unpacked" || bad "the run's prefix was left"
+grep -q "^s3 rm --only-show-errors --recursive s3://slurmec2-111122223333/.*/$" "$STUB/calls.log" && ok "the run's prefix is removed once the evidence is unpacked" || bad "the run's prefix was left"
 [ -d "$STUB/out/evidence" ] && [ ! -e "$STUB/out/.staging" ] && ok "the evidence is unpacked through a staging directory" || bad "the evidence directory"
 [ "$(grep -c -- '--security-group-ids sg-0session' <<<"$runs")" = 3 ] && ok "all three launch into the session's own security group" || bad "the launches' security group"
 grep -q "^ec2 authorize-security-group-ingress .*--group-id sg-0session --ip-permissions IpProtocol=-1,UserIdGroupPairs=\[{GroupId=sg-0session}\]" "$STUB/calls.log" &&
