@@ -87,7 +87,9 @@ fi
 lib=$(dirname "$S")/../lib/kind-owned.sh
 cluster=$(grep -E '^KIND_CLUSTER=' "$S")
 dock=$work/docker
-WORK=$(mktemp -d -p "$work") bash -c "$common"'
+# The child prints the failed-cleanup count only once teardown has returned, so a child that died early fails here.
+# It runs under the rehearsal's own set -uo pipefail, so an unset name in teardown stops it here as it would there.
+out=$(WORK=$(mktemp -d -p "$work") bash -uo pipefail -c "$common"'
 . '"$lib"'
 '"$cluster"'
 KO_MARK='"$work"'/no-marker
@@ -99,7 +101,8 @@ kind() { [ "$1" = get ] && echo "$KIND_CLUSTER"; return 0; }
 docker() { echo "$*" >> '"$dock"'; [ "$1" = ps ] && echo node-of-another-run; return 0; }
 '"$fns"'
 teardown
-' >/dev/null 2>&1
+echo "cleanup_failed=$CLEANUP_FAILED"
+' 2>/dev/null)
 # shellcheck disable=SC2016 # the script's own call, matched as written
 if ! grep -qF 'ko_delete "$KIND_CLUSTER"' <<<"$fns"; then
   # Without the delete call the probe below passes by removing nothing at all.
@@ -108,7 +111,11 @@ if ! grep -qF 'ko_delete "$KIND_CLUSTER"' <<<"$fns"; then
 elif grep -q '^rm ' "$dock" 2>/dev/null; then
   echo "FAIL: unowned nodes case: teardown removed a node it has no marker for: $(grep '^rm ' "$dock" | tr '\n' ';')"
   fail=1
+elif ! grep -q '^ps ' "$dock" 2>/dev/null || [ "$out" != cleanup_failed=1 ]; then
+  # Teardown must have looked for the nodes and counted the ones it left as a failed cleanup step.
+  echo "FAIL: unowned nodes case: teardown did not report the nodes it left (${out:-no output}; docker calls: $(tr '\n' ';' < "$dock" 2>/dev/null))"
+  fail=1
 else
-  echo "ok: nodes under the cluster's name with no ownership marker are left up"
+  echo "ok: nodes under the cluster's name with no ownership marker are left up and counted as a failed cleanup step"
 fi
 exit $fail
