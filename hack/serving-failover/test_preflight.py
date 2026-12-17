@@ -96,6 +96,19 @@ elif args == ["create", "-f", "-"] and namespace == "failover-preflight":
     pass
 elif args[:2] == ["get", "pods"] and namespace == "failover-preflight":
     pods = []
+    if bad == "prepull" and "controller" not in args:
+        # A whole-second clock reads three seconds between a first answer at x.5 and a second one at x+3.05, after only
+        # 2.55 s.
+        # The two answers are placed there, so a grace counted on such a clock ends early, and the first answer's
+        # instant is recorded so the grace is measured from it.
+        first_path = os.environ["FAKE_LOG"] + ".first-pull-error"
+        n = attempt("prepull-answer")
+        if n == 1:
+            time.sleep((0.5 - time.time() % 1) % 1)
+            with open(first_path, "w") as f:
+                f.write("%f" % time.time())
+        elif n == 2:
+            time.sleep(max(0.0, int(float(open(first_path).read())) + 3.05 - time.time()))
     with open(os.environ["FAKE_LOG"]) as log:
         images = dict(re.findall(r'^  name: ([-\w]+)\nspec:\n  restartPolicy: Never\n  containers:\n'
                                  r'    - name: probe\n      image: "([^"]+)"', log.read(), re.M))
@@ -250,9 +263,10 @@ class Preflight(unittest.TestCase):
         self.assertEqual(self.calls().count("pods/probe:9400/proxy/"), 3)
 
     def test_a_pull_error_must_outlast_the_grace(self):
-        start = time.monotonic()
         self.assert_failed(self.run_preflight("prepull"), "prepull", "ImagePullBackOff for 3 s")
-        self.assertGreaterEqual(time.monotonic() - start, 3)
+        end = time.time()
+        first = float(Path(str(self.log) + ".first-pull-error").read_text())
+        self.assertGreaterEqual(end - first, 3)
 
     def test_a_pull_error_between_other_waiting_reasons_still_fails(self):
         self.assert_failed(self.run_preflight("pull-flapping"), "prepull", "ErrImagePull for 3 s")

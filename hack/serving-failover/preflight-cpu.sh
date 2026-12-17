@@ -38,6 +38,8 @@ esac
 # so a pull error must persist, and the Pod proxy keep failing, for PREFLIGHT_GRACE_S before a check fails on it.
 PREFLIGHT_GRACE_S=${PREFLIGHT_GRACE_S:-120}
 [[ "$PREFLIGHT_GRACE_S" =~ ^[1-9][0-9]{0,2}$ ]] || refuse "PREFLIGHT_GRACE_S must be 1 to 999 seconds"
+# The grace is timed on EPOCHREALTIME, which bash has only since 5.0.
+[[ -n "${EPOCHREALTIME:-}" ]] || refuse "bash 5.0 or later is needed to time the grace"
 [[ ! -e "$OUT" || ( -d "$OUT" && -z "$(ls -A -- "$OUT")" ) ]] || refuse "$OUT is not empty; use a fresh output directory"
 mkdir -p -- "$OUT" || exit 2
 
@@ -136,9 +138,9 @@ check_exec_proxy() {
   [[ "$output" == exec-ok ]] || { echo "probe exec did not print exec-ok"; return 1; }
   step "read probe Pod proxy"
   # Ready means the container started, not that http.server has bound its port, so the first refusals are retried.
-  local give_up=$((SECONDS + PREFLIGHT_GRACE_S))
+  local give_up=$(($(now_ms) + PREFLIGHT_GRACE_S * 1000))
   until output=$(k get --raw "/api/v1/namespaces/$NS/pods/probe:$PROBE_PORT/proxy/") && [[ -n "$output" ]]; do
-    ((SECONDS < give_up)) || { echo "probe Pod proxy gave no response for ${PREFLIGHT_GRACE_S} s"; return 1; }
+    (($(now_ms) < give_up)) || { echo "probe Pod proxy gave no response for ${PREFLIGHT_GRACE_S} s"; return 1; }
     sleep 2
   done
   echo "exec and Pod proxy responded"
@@ -164,6 +166,11 @@ EOF
   echo "NodeHealth and both InferenceDeployment rollouts accepted"
 }
 
+# now_ms: milliseconds since the epoch.
+# A grace is timed on this rather than on SECONDS, which counts whole wall-clock seconds: two readings 3 apart can be
+# taken 2.05 s apart, so a grace on SECONDS ends up to a second early.
+now_ms() { local us=${EPOCHREALTIME//[!0-9]/}; echo $((us / 1000)); }
+
 wait_for_pods() {
   local snapshot states pod phase waiting complete
   local -A pull_error_since=()
@@ -181,8 +188,8 @@ wait_for_pods() {
           ;;
         ErrImagePull|ImagePullBackOff)
           # The kubelet retries a failed pull, so only an error that outlasts the grace is a registry that refuses.
-          : "${pull_error_since[$pod]:=$SECONDS}"
-          if ((SECONDS - pull_error_since[$pod] >= PREFLIGHT_GRACE_S)); then
+          : "${pull_error_since[$pod]:=$(now_ms)}"
+          if (($(now_ms) - pull_error_since[$pod] >= PREFLIGHT_GRACE_S * 1000)); then
             echo "$pod: $waiting for ${PREFLIGHT_GRACE_S} s"
             return 1
           fi
@@ -306,7 +313,7 @@ cleanup() {
 
 # Exporting the check functions lets timeout supervise each worker and its kubectl children.
 export CONTEXT TARGET OUT STEP NS PROBE_PORT PREFLIGHT_GRACE_S SYS REPO ENGINE_NS CLIENT_IMAGE EKS_PROBE_IMAGE OPERATOR_IMAGE
-export -f k step pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
+export -f k step now_ms pod_manifest wait_for_pods eks_engine_spec operator_move_checks eviction_rbac_manifest operator_flag_probe_args
 export -f check_namespace check_argo check_rbac check_exec_proxy check_dry_run check_controller check_prepull
 
 run_check namespace 30 || exit 1
