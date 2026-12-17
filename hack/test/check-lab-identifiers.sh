@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Checks hack/check-lab-identifiers.py against a throwaway repository: each kind it must refuse, each look-alike it
+# must let through, the allowlist's exact counts, and --redact.
+#
+# The made-up identifiers are assembled at run time, so this file holds none and needs no allowlist line of its own.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+
+fails=0
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+check="$PWD/hack/check-lab-identifiers.py"
+acct="9999""88887777"
+inst="i-0""123456789abcdef1"
+uuid="0f1e2d3c-4b5a-4968-8776-""$acct"
+
+repo="$work/repo"
+mkdir -p "$repo/hack" "$repo/run"
+git -C "$repo" init -q
+printf '# header\n' >"$repo/hack/lab-identifiers.allow"
+# A file of look-alikes, each of which an earlier draft of the check or a sibling project's scan mistook for an identifier.
+cat >"$repo/lookalikes.txt" <<EOF
+account key: arn:aws:kms:ap-northeast-2:111122223333:key/$uuid
+the AWS docs' example account 123456789012 and instance i-0123456789abcdef0
+image sha256:639209c4b3c1f16f${acct}ac889e92db0d4dd4facf5a6987c6d54ef8ac on an account line
+nvidia-cudnn-cu12==9.1.0.70
+the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169.254.169.254, loopback 127.0.0.1
+/home/runner/work and /home/alice/slurm-1.out
+the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
+a token count of $acct in a benchmark row
+EOF
+commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm "$1" --allow-empty; }
+commit base
+# scan: runs the check in the repository and prints its output and status.
+scan() { python3 "$check" --root "$repo" 2>&1; echo "rc=$?"; }
+
+out="$(scan)"
+[[ "$out" == *"no other file holds an identifier"*"rc=0" ]] && ok "the look-alikes pass, a UUID's twelve-digit tail among them" ||
+  bad "look-alikes: $out"
+
+# refused NAME LINE KIND: a new file holding LINE fails, names KIND, and never prints the whole value.
+refused() {
+  printf '%s\n' "$2" >"$repo/run/new.txt"
+  commit "$1"
+  out="$(scan)"
+  rm -f "$repo/run/new.txt"
+  commit "drop $1"
+  if [[ "$out" == *"FAIL: run/new.txt holds 1 identifier(s) and is not in hack/lab-identifiers.allow"*"($3)"*"rc=1" ]] &&
+    [[ "$out" != *"$4"* ]]; then
+    ok "$1 is refused as $3, and the value is not printed"
+  else
+    bad "$1: $out"
+  fi
+}
+refused "an account in an ARN" "role arn:aws:iam::$acct:role/x" "aws account" "$acct"
+refused "an account as a bucket suffix" "s3 cp x s3://gpufault-gpu-$acct/y" "aws account" "$acct"
+refused "an account beside the word account" "ACCOUNT_WANT=$acct" "aws account" "$acct"
+refused "an instance id" "launched $inst" "aws resource id" "$inst"
+refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
+refused "an EC2 host name" "nodeName: ip-10-1-""22-33" "ec2 host name" "22-33"
+refused "a private address" "dial tcp 10.1.""22.33:8090" "ipv4 address" "22.33"
+refused "a public address" "from 3.35.""200.7" "ipv4 address" "200.7"
+refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
+
+printf 'arn:aws:iam::%s:role/x\n' "$acct" | gzip -n >"$repo/run/rows.jsonl.gz"
+commit gz
+out="$(scan)"
+[[ "$out" == *"run/rows.jsonl.gz holds 1"*"rc=1" ]] && ok "a compressed file is read decompressed" || bad "gzip: $out"
+printf 'not gzip' >"$repo/run/rows.jsonl.gz"
+commit badgz
+out="$(scan)"
+[[ "$out" == *"run/rows.jsonl.gz could not be read"*"rc=1" ]] && ok "a compressed file that does not decompress fails" || bad "bad gzip: $out"
+rm -f "$repo/run/rows.jsonl.gz"
+commit nogz
+
+# The allowlist holds exact counts, so an archive that gains one fails as surely as a new file.
+printf 'one %s\n' "$inst" >"$repo/run/old.txt"
+printf '1\trun/old.txt\n' >>"$repo/hack/lab-identifiers.allow"
+commit listed
+out="$(scan)"
+[[ "$out" == *"1 grandfathered file(s)"*"rc=0" ]] && ok "a listed file at its count passes" || bad "listed: $out"
+printf 'two %s\n' "$inst" >>"$repo/run/old.txt"
+commit grown
+out="$(scan)"
+[[ "$out" == *"run/old.txt holds 2 identifier(s), hack/lab-identifiers.allow allows exactly 1"*"rc=1" ]] &&
+  ok "a listed file that gains one fails" || bad "grown: $out"
+printf 'clean\n' >"$repo/run/old.txt"
+commit cleaned
+out="$(scan)"
+[[ "$out" == *"run/old.txt is listed with 1 but holds none"*"rc=1" ]] && ok "a stale line fails, so the list only shrinks on purpose" ||
+  bad "stale: $out"
+
+# --redact replaces what the scan finds, and a scan of the result finds nothing.
+red="$work/red"
+mkdir -p "$red/cell"
+printf 'arn:aws:iam::%s:role/x %s ip-10-1-2-%s 10.1.2.%s /%s/someone/x\nbare %s\n' "$acct" "$inst" 3 3 home "$acct" >"$red/cell/log.txt"
+printf 'subnet-%s\n' "0a1b2c3d4e5f6a7b8" | gzip -n >"$red/cell/rows.gz"
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --redact "$red" 2>&1)"
+body="$(cat "$red/cell/log.txt"; gzip -dc "$red/cell/rows.gz")"
+if [[ "$out" == "redacted under $red: 2 aws account, 2 aws resource id, 1 ec2 host name, 1 home directory, 1 ipv4 address" ]] &&
+  [[ "$body" == "arn:aws:iam::<lab-account>:role/x <instance-id> ip-<ip> <ip> <home>/x"*"bare <lab-account>"*"<vpc-id>" ]]; then
+  ok "--redact replaces each kind with its placeholder, the bare lab account included, and prints counts only"
+else
+  bad "redact: $out / $body"
+fi
+
+if ((fails)); then
+  echo "check-lab-identifiers self-test: $fails check(s) failed"
+  exit 1
+fi
+echo "check-lab-identifiers self-test: all checks passed"
