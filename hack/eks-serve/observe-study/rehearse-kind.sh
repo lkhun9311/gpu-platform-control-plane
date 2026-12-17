@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rehearses the observe study's runner on a throwaway kind cluster, with the benchharness stub in place of vLLM.
 #
-#   flock ~/workspace/temp/tmp-disk/kind.lock hack/eks-serve/observe-study/rehearse-kind.sh
+#   bash hack/eks-serve/observe-study/rehearse-kind.sh     (under the host's kind lock with flock, where one is kept)
 #
 # What runs unchanged: the operator's rendering of an InferenceDeployment, the gateway and its routing, the client Pod,
 # the copies into it, capacityrun, the sampler, the ladder's choice of each next step, its drains and both scorers.
