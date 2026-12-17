@@ -83,10 +83,10 @@ Its evidence is scored only against the `-reduced` ladder and collector fault co
 
 ## Rehearsal
 
-`flock ~/workspace/temp/tmp-disk/kind.lock hack/eks-serve/observe-study/rehearse-kind.sh` runs prepare and run on a
-kind cluster with the benchharness stub (`max-running=64`, so the scaled grid has a bracket) and the contract's time
-compressed by 0.1.
-It must end with the timeline INVALID for the device series and the stub's missing KV and TTFT series only, and the
-ladder report complete.
+`bash hack/eks-serve/observe-study/rehearse-kind.sh`, under the host's kind lock with `flock` where one is kept, runs
+prepare and run on a kind cluster with the benchharness stub (`MAX_RUNNING`, 96 by default, so the scaled grid has a
+bracket) and the contract's time compressed by 0.1.
+It must end with the timeline INVALID for the device series only, since the stub serves the KV-cache and TTFT series,
+and the ladder report complete.
 Cell A's own rehearsal is `hack/otel-load-kind.sh` with `BLOCKS` on kind, which has no GPU, so `ENGINE=vllm` is first run
 on the card.
