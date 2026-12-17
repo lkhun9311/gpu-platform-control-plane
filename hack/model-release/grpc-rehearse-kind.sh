@@ -60,7 +60,9 @@ KUEUE_VERSION=v0.18.3
 OPNS=gpu-platform-control-plane-system
 ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 TENANT_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-KIND_CLUSTER=grpc-release
+# The run's ID in the name means a node labelled with it can only be this run's, which lets teardown remove the nodes of
+# a create that was cut before ko_create wrote its ownership marker.
+KIND_CLUSTER=grpc-release-$RUN
 KCTX=kind-$KIND_CLUSTER
 STUB_IMAGE=benchharness:$TAG
 RNS=relrh-serving
@@ -132,6 +134,12 @@ teardown() {
     CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
   fi
   if [ "$OWN_CLUSTER" = 1 ]; then
+    # kind create --retain keeps the nodes of a create cut short, and ko_create writes the marker only once it returns.
+    # Step 1b saw the run's own name absent before the create, so the nodes under it now are the ones this run made.
+    if [ ! -f "$KO_MARK" ] && [ -n "$(ko_nodes "$KIND_CLUSTER")" ] && ! ko_record "$KIND_CLUSTER" "$KO_MARK" 2>&1 | scrub >>"$LOG"; then
+      log "teardown: could not record the nodes of the interrupted create of $KIND_CLUSTER"
+      CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
+    fi
     if ! ko_delete "$KIND_CLUSTER" "$KO_MARK" "$KCFG" 2>&1 | scrub >>"$LOG"; then
       log "teardown: could not delete cluster $KIND_CLUSTER"
       CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
@@ -280,8 +288,11 @@ make docker-build-benchharness BENCHHARNESS_IMG="$STUB_IMAGE" >>"$WORK/docker.lo
 log "built the images tagged $TAG"
 
 step "1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks"
+# Ownership is taken only for a name kind lists as free, so teardown never records a cluster that was there before.
+listed=0
+ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
+[ "$listed" = 1 ] || die "cluster $KIND_CLUSTER already exists or kind could not list (code $listed)"
 # Set before the create, so a signal between the create and this line cannot leave the cluster unowned.
-# Teardown still deletes only a cluster whose ownership marker this run wrote.
 OWN_CLUSTER=1
 run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
 for img in "control-api:$TAG" "controller:$TAG" "$STUB_IMAGE"; do

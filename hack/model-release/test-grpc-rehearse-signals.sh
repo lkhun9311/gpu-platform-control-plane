@@ -81,4 +81,33 @@ else
   echo "FAIL: unlabelled case: own_create returned $rc; kubectl calls: $(tr '\n' ';' < "$calls" 2>/dev/null)"
   fail=1
 fi
+# 4. A kind create cut before it returned leaves its retained nodes with no ownership marker; teardown must still remove
+# them, which it may only because the cluster's name carries the run's ID and so cannot be another run's.
+lib=$(dirname "$S")/../lib/kind-owned.sh
+cluster=$(grep -E '^KIND_CLUSTER=' "$S")
+if ! grep -q '\$RUN' <<<"$cluster"; then
+  echo "FAIL: interrupted create case: the cluster name does not carry the run's ID: ${cluster:-no KIND_CLUSTER line}"
+  fail=1
+else
+  dock=$work/docker
+  WORK=$(mktemp -d -p "$work") bash -c "$common"'
+. '"$lib"'
+'"$cluster"'
+KO_MARK='"$work"'/no-marker
+KCFG=""
+OWN_CLUSTER=1
+kc() { return 0; }
+kubectl() { return 0; }
+kind() { [ "$1" = get ] && echo "$KIND_CLUSTER"; return 0; }
+docker() { echo "$*" >> '"$dock"'; [ "$1" = ps ] && echo node-of-this-run; return 0; }
+'"$fns"'
+teardown
+' >/dev/null 2>&1
+  if grep -q '^rm -f -v node-of-this-run' "$dock" 2>/dev/null; then
+    echo "ok: a cluster whose create was cut before the marker was written is still deleted"
+  else
+    echo "FAIL: interrupted create case: teardown removed no node; docker calls: $(tr '\n' ';' < "$dock" 2>/dev/null)"
+    fail=1
+  fi
+fi
 exit $fail
