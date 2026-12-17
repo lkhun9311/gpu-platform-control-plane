@@ -37,6 +37,9 @@ const val ARGO_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
 /** The label Argo CD 2.x writes on every object it tracks, its default tracking method. */
 const val ARGO_INSTANCE_LABEL = "app.kubernetes.io/instance"
 
+/** The port the controller serves on when spec.port is unset (servingPort in inferencedeployment_controller.go). */
+private const val DEFAULT_SERVING_PORT = 8080
+
 /** The label the tenant bundle (config/tenant/bundle.yaml.tmpl) puts on the namespace it makes for a tenant. */
 const val TENANT_LABEL = "$PLATFORM_GROUP/tenant"
 
@@ -217,9 +220,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     }
 
     /**
-     * The spec fields besides the release's own that shape the engine's command line (vllmArgs in
-     * internal/controller/inference_engine.go): spec.engine without the model revision, which the release fields
-     * compare on their own, and spec.admission, whose HoldCap mode adds the cap.
+     * The spec fields besides the release's own that shape how the release runs: spec.engine without the model
+     * revision, which the release fields compare on their own, and spec.admission, whose HoldCap mode adds the cap, as
+     * vllmArgs in internal/controller/inference_engine.go reads them; and the serving port and GPU count, which set the
+     * Pods' probes and devices.
+     * A port the controller reads as 8080 and a GPU count of 0 are left out, so a record written before they were
+     * recorded still matches a spec that kept them there.
      * They are written with sorted keys, so the same configuration always gives the same string.
      */
     private fun runtimeConfig(spec: Map<*, *>): String {
@@ -230,6 +236,15 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             runtime["engine"] = copy
         }
         spec["admission"]?.let { runtime["admission"] = it }
+        // servingPort in the controller reads 0 or an absent port as 8080.
+        val port = (spec["port"] as? Number)?.toInt()?.takeIf { it != 0 } ?: DEFAULT_SERVING_PORT
+        if (port != DEFAULT_SERVING_PORT) {
+            runtime["port"] = port
+        }
+        val gpus = (spec["gpuCount"] as? Number)?.toLong() ?: 0L
+        if (gpus != 0L) {
+            runtime["gpuCount"] = gpus
+        }
         return if (runtime.isEmpty()) "" else canonical.writeValueAsString(runtime)
     }
 

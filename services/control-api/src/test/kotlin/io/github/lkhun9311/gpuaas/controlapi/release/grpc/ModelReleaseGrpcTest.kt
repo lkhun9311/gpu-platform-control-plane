@@ -918,6 +918,22 @@ class ModelReleaseGrpcTest : PostgresTest() {
         assertThat(storageUri(obj())).isEqualTo("stub://chat/r2")
     }
 
+    /**
+     * The serving port and the GPU count shape the Pods the kept release would run in, its probes and its devices, so a
+     * change to either outside this API leaves the kept release unable to say it ran that way.
+     */
+    @Test
+    fun aRollbackAfterAnOutsidePortOrGpuCountChangeIsRefused() {
+        for ((field, value) in listOf("port" to 8081, "gpuCount" to 1)) {
+            val name = "rt-${field.lowercase()}"
+            deployment("serving-a", name)
+            create("alice", "stub://chat/r2", "r2", name = name)
+            editSpec(name = name) { it[field] = value }
+            assertCode(statusOf { rollback("alice", name = name) }, Status.Code.FAILED_PRECONDITION)
+            assertThat(storageUri(obj(name = name))).describedAs(field).isEqualTo("stub://chat/r2")
+        }
+    }
+
     /** The same release on an unchanged engine still rolls back, so the refusal above is the profile's. */
     @Test
     fun aRollbackOnTheEngineItWasReleasedWithIsAllowed() {

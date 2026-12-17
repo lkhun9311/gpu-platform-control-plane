@@ -193,11 +193,11 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (39) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (40) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (5) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing |
 | `ReleaseCliTest` (4) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call |
-| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown; a create whose kubectl printed no name is deleted by the run's label; an object without that label is refused before the create |
+| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown; a create whose kubectl printed no name is deleted by the run's label; an object without that label is refused before the create; a cluster whose create was cut before its ownership marker was written is still deleted |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
 the controller would write; the kind rehearsal is where the real controller answers.
@@ -318,6 +318,13 @@ A ninth round raised three P2 findings; all were fixed, two after a test that fa
 | 47 | P2: the release service was registered wherever gRPC ran, and on a deployment without its RBAC every release call would fail as a Kubernetes 403 | `theReleaseServiceIsOffUnlessEnabled`: the default properties served it | `control-api.grpc.releases-enabled`, off by default; the rehearsal and the test context turn it on |
 | 48 | P2: HoldCap turned on outside this API changed the engine's command line without touching `spec.engine`, so a rollback ran the kept release in an admission mode it never ran in | `aRollbackAfterAnOutsideAdmissionModeChangeIsRefused`: "the call succeeded" | the recorded runtime is `spec.engine` without its revision together with `spec.admission` |
 | 49 | P2: `TARGET=platform` could no longer pass, because `kind-platform`'s namespaces carry no tenant label | none; running the old mode would have touched the shared cluster, and the removal was checked by running `TARGET=platform`, which now exits 2 before any step | the mode is removed |
+
+A tenth round raised two P2 findings; both were fixed after a test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 50 | P2: the serving port and the GPU count were not recorded, so a rollback after either changed outside this API ran the kept release in Pods it never ran in | `aRollbackAfterAnOutsidePortOrGpuCountChangeIsRefused`: "the call succeeded", for each field on its own | the recorded runtime also holds `spec.port` and `spec.gpuCount` unless the port is the controller's 8080 or the GPU count is 0, so an older record still matches a spec that kept them there |
+| 51 | P2: a `kind create` cut by a signal left its retained nodes with no ownership marker, and teardown then deleted nothing | `test-grpc-rehearse-signals.sh`: the cluster name did not carry the run's ID, and with it changed alone teardown made no docker call | the cluster is named after the run, taken only when kind lists the name as free, and teardown records the nodes under that name when the marker is missing before deleting them |
 
 ## Kind rehearsal
 

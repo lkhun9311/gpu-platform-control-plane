@@ -13,8 +13,8 @@ package io.github.lkhun9311.gpuaas.controlapi.release;
  *     overrides
  * @param modelName spec.model.name, the name the gateway routes by
  * @param recordedModelName the model name the last release call wrote beside its release, or null
- * @param runtime spec.engine without its model revision, and spec.admission, in one canonical form; empty when neither
- *     is set
+ * @param runtime spec.engine without its model revision, spec.admission, the serving port unless it is 8080, and the
+ *     GPU count unless it is 0, in one canonical form; empty when none is set
  * @param recordedRuntime the runtime the last release call wrote beside its release; empty when it wrote none
  */
 public record DeploymentState(
@@ -45,9 +45,9 @@ public record DeploymentState(
 
     /**
      * Whether the spec still serves the recorded release, under the model name the gateway routed it by and with the
-     * engine configuration and admission mode it was released with.
-     * An engine profile or an admission mode changed outside this API leaves every release field alone, and the kept
-     * release restored under it would run with an engine command line it never ran with.
+     * engine configuration, admission settings, serving port and GPU count it was released with.
+     * Any of those changed outside this API leaves every release field alone, and the kept release restored under it
+     * would run in a way it never ran.
      */
     public boolean recordedStillServes() {
         return recorded != null && recorded.servesSameAs(spec) && modelName.equals(recordedModelName)
