@@ -40,12 +40,6 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 REGION=ap-northeast-2
-# The expected account comes from the environment or the lab file outside this public repository (hack/lib/lab-env.sh).
-# It is what the caller's account is compared with below, so it is never read from that caller.
-# shellcheck source=hack/lib/lab-env.sh
-. hack/lib/lab-env.sh || exit 1
-lab_env_load LAB_ACCOUNT || exit 1
-ACCOUNT_WANT=$LAB_ACCOUNT
 # The study's instance type (spec, "The question").
 INSTANCE_TYPE_FIXED=g5.xlarge
 # The Spot cap is below the $1.237/h on-demand price, so the longer pulls still fit $3; g5.xlarge Spot was $0.61/h in
@@ -105,6 +99,13 @@ if [ "${1:-}" = --print-schedule ]; then
   echo "harness_end_s=$HARNESS_END_S evidence_s=$EVIDENCE_S stop_s=$STOP_FROM_LAUNCH_S termination_s=$TERMINATION_S"
   exit 0
 fi
+# The expected account comes from the environment or the lab file outside this public repository (hack/lib/lab-env.sh).
+# It is loaded after the schedule, because the schedule needs no lab.
+# It is what the caller's account is compared with below, so it is never read from that caller.
+# shellcheck source=hack/lib/lab-env.sh
+. hack/lib/lab-env.sh || exit 1
+lab_env_load LAB_ACCOUNT || exit 1
+ACCOUNT_WANT=$LAB_ACCOUNT
 [ "${SESSION_CONFIRM:-}" = yes ] || fail "SESSION_CONFIRM=yes is required: this buys a GPU instance, and only the owner's approval starts one"
 [[ "${VERSION_READINESS_AMI_ID:-}" =~ ^ami-[0-9a-f]{8,17}$ ]] ||
   fail "VERSION_READINESS_AMI_ID is ${VERSION_READINESS_AMI_ID:-unset}; the session pins the AMI by ID rather than resolving it from latest"
