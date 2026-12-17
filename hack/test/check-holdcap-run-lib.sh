@@ -47,6 +47,7 @@ source hack/eks-serve/holdcap-study/lib.sh
 OUT="$work/out"
 COLLECTOR_NS=holdcap-study
 SERVE_NS=serve-a
+GW_NS=gpu-platform-control-plane-system
 SERVE_INFD=qwen25-3b-holdcap
 mkdir -p "$OUT" "$work/collector"
 # Only cp is answered: "cp collector:/study/<file> <dest>" copies from the stand-in collector; anything else fails.
@@ -65,16 +66,36 @@ if [[ "\$*" == *" exec collector -- sha256sum /study/"* ]]; then
   echo "\$(sha256sum <"$work/collector/\$f" | cut -d' ' -f1)  /study/\$f"
   exit 0
 fi
+# The salvage streams the collector's whole study directory as one tar through exec; STUB_SALVAGE_FAIL refuses it.
+if [[ "\$*" == *" exec collector -- tar cf - -C /study ."* ]]; then
+  [[ -z "\${STUB_SALVAGE_FAIL:-}" ]] || exit 1
+  # STUB_SALVAGE_SHORT leaves the last file out and still exits 0, as a stream dropped between members does.
+  if [[ -n "\${STUB_SALVAGE_SHORT:-}" ]]; then
+    exec tar cf - -C "$work/collector" \$(cd "$work/collector" && ls | sort | head -n -1)
+  fi
+  exec tar cf - -C "$work/collector" .
+fi
+# The collector's manifest of its study directory, which the salvage is checked against.
+if [[ "\$*" == *" exec collector -- sh -c "* ]]; then
+  sleep "\${STUB_MANIFEST_SLEEP:-0}"
+  cd "$work/collector" && for f in *; do [ -f "\$f" ] && sha256sum "\$f"; done
+  exit 0
+fi
 while ((\$#)); do
   if [[ "\$1" == cp ]]; then
     src="\${2#collector:/study/}"
     echo "\$src" >>"$work/cp-calls"
     sleep "\${STUB_SLEEP:-0}"
+    # STUB_STALL_ONCE stalls the first copy of a file for 30 s, as a stream that stops moving does, and lets the next through.
+    if [[ "\$src" == "\${STUB_STALL_ONCE:-}" && ! -e "$work/stalled-\$src" ]]; then
+      : >"$work/stalled-\$src"; sleep 30
+    fi
     # STUB_BREAK names a file whose copy is cut off part way: it writes a fragment and fails, as a dropped stream does.
     if [[ "\$src" == "\${STUB_BREAK:-}" ]]; then echo fragment >"\$3"; exit 1; fi
     # STUB_RESET_ONCE cuts the first copy of a file off as a dropped stream does, and lets the next one through.
+    # The marker is written by the shell itself, not by touch, so a process that fails to start cannot reset twice.
     if [[ "\$src" == "\${STUB_RESET_ONCE:-}" && ! -e "$work/reset-\$src" ]]; then
-      touch "$work/reset-\$src"; echo fragment >"\$3"; exit 1
+      : >"$work/reset-\$src"; echo fragment >"\$3"; exit 1
     fi
     # STUB_TRUNCATE writes a fragment and reports success, a partial copy no exit status reveals.
     if [[ "\$src" == "\${STUB_TRUNCATE:-}" ]]; then echo fragment >"\$3"; exit 0; fi
@@ -85,6 +106,12 @@ done
 exit 1
 STUB
 PATH="$work/bin:$PATH"
+# A touch that always fails, put first on PATH for the reset-once cases.
+# On 2026-12-12 one run counted three metrics reads for one reset, and a stub whose reset marker was never written
+# gives exactly that, with the failure hidden in run.log; a stub must keep its state without a process that can fail.
+mkdir -p "$work/failbin"
+printf '#!/bin/sh\necho "touch: refused by the check" >&2\nexit 126\n' >"$work/failbin/touch"
+chmod +x "$work/failbin/touch"
 CONTEXT=stub
 k() { kubectl --context "$CONTEXT" "$@"; }
 log() { echo "$*" >>"$OUT/run.log"; }
@@ -137,11 +164,13 @@ fi
 # retried, every copy is accepted only when its checksum is the collector's own, and a partial copy is never kept.
 CELL_DIR="$OUT/cells/853-DedicatedPremium"
 mkdir -p "$CELL_DIR"
-for f in raw-853-DedicatedPremium.jsonl raw-853-DedicatedPremium.jsonl.sender.json raw-853-DedicatedPremium.jsonl.status.json replay-853-DedicatedPremium.log; do
+for f in raw-853-DedicatedPremium.jsonl raw-853-DedicatedPremium.jsonl.sender.json raw-853-DedicatedPremium.jsonl.status.json \
+  replay-853-DedicatedPremium.log samples-853-DedicatedPremium.jsonl sampler-reads-853-DedicatedPremium.tsv \
+  sampler-853-DedicatedPremium.err; do
   printf 'whole %s\n' "$f" >"$work/collector/$f"
 done
 : >"$work/cp-calls"
-STUB_RESET_ONCE=raw-853-DedicatedPremium.jsonl export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))"
+PATH="$work/failbin:$PATH" STUB_RESET_ONCE=raw-853-DedicatedPremium.jsonl export_replay_files 853-DedicatedPremium "$CELL_DIR" "$(($(date +%s) + 60))"
 rc=$?
 if [[ "$rc" == 0 && "$(cat "$CELL_DIR/raw.jsonl")" == "whole raw-853-DedicatedPremium.jsonl" ]] &&
   [[ "$(grep -c '^raw-853-DedicatedPremium.jsonl$' "$work/cp-calls")" == 2 ]] && ! ls "$CELL_DIR" | grep -q part; then
@@ -180,6 +209,93 @@ if ((rc != 0)) && [[ ! -s "$work/cp-calls" ]]; then
 else
   bad "a copy started after the deadline (exit $rc, $(wc -l <"$work/cp-calls") call(s))"
 fi
+
+# The 2026-12-13 cold review (P1-3): one stalled copy could take the whole deadline, leaving its retries no time.
+# Each attempt is capped, so a stall is cut off and retried while the deadline still has room.
+CELL_DIR="$OUT/cells/854-Off"
+mkdir -p "$CELL_DIR"
+for f in raw-854-Off.jsonl raw-854-Off.jsonl.sender.json raw-854-Off.jsonl.status.json samples-854-Off.jsonl; do
+  echo "{\"f\":\"$f\"}" >"$work/collector/$f"
+done
+: >"$work/cp-calls"
+t0=$SECONDS
+COPY_ATTEMPT_MAX=2 STUB_STALL_ONCE=raw-854-Off.jsonl copy_verified raw-854-Off.jsonl "$CELL_DIR/raw.jsonl" "$(($(date +%s) + 40))"
+rc=$?
+if ((rc == 0 && SECONDS - t0 < 15)) && cmp -s "$CELL_DIR/raw.jsonl" "$work/collector/raw-854-Off.jsonl" &&
+  (($(grep -c '^raw-854-Off.jsonl$' "$work/cp-calls") == 2)); then
+  ok "a stalled copy is cut off at its attempt cap and retried within the deadline"
+else
+  bad "a stalled copy was not retried within its cap (exit $rc, $((SECONDS - t0))s, $(grep -c '^raw-854-Off.jsonl$' "$work/cp-calls") copies)"
+fi
+
+# The files the scorer reads go first, so a deadline that runs out costs the logs before it costs the rows or samples.
+order="$(sed -n '/^export_replay_files() {$/,/^}$/p' hack/eks-serve/holdcap-study/lib.sh | tr -s ' \\\n' ' ')"
+if [[ "$order" =~ raw-\$name\.jsonl:raw\.jsonl.*sender\.json.*status\.json.*samples-\$name\.jsonl.*sampler-reads.*replay-\$name\.log ]]; then
+  ok "the export copies the rows, sender, status and samples before the logs"
+else
+  bad "the export does not put the scoring files first: $order"
+fi
+
+# A failed cell's recovery has a budget of its own: the normal export may have used the whole cell deadline already.
+rm -f "$CELL_DIR"/raw.jsonl "$OUT/EXPORT-INCOMPLETE"
+RECOVERY_EXPORT_SECONDS=20 fail_cell 854-Off "$CELL_DIR" 1 "$(($(date +%s) - 1))" "copy the replay files off the collector"
+if [[ -s "$CELL_DIR/raw.jsonl" && -s "$CELL_DIR/samples.jsonl" && -s "$CELL_DIR/raw.jsonl.status.json" ]]; then
+  ok "a failed cell's recovery export runs on its own budget after the cell deadline has passed"
+else
+  bad "the recovery export had no time once the cell deadline had passed: $(ls "$CELL_DIR")"
+fi
+
+# When even the recovery cannot copy the files, the collector's whole study directory is salvaged in one stream before
+# the collector and its emptyDir are deleted, and the salvage is kept on the operator's disk.
+CELL_DIR="$OUT/cells/855-Off"
+mkdir -p "$CELL_DIR"
+echo '{"index":3}' >"$work/collector/raw-855-Off.jsonl"
+rm -f "$OUT/EXPORT-INCOMPLETE" "$OUT/collector-salvage.tar"
+t0=$SECONDS
+STUB_SLEEP=30 COPY_ATTEMPT_MAX=1 RECOVERY_EXPORT_SECONDS=3 fail_cell 855-Off "$CELL_DIR" 1 "$(($(date +%s) - 1))" "the replay exited '1'"
+if ((SECONDS - t0 < 15)) && grep -q '855-Off' "$OUT/EXPORT-INCOMPLETE" 2>/dev/null; then
+  ok "a recovery export that cannot finish is bounded and marks the evidence as left on the collector"
+else
+  bad "the failed recovery took $((SECONDS - t0))s or left no EXPORT-INCOMPLETE mark"
+fi
+: >"$work/kubectl-calls"
+(SALVAGE_SECONDS=20 release_collector)
+salvage_line=$(grep -n 'exec collector -- tar cf - -C /study .' "$work/kubectl-calls" | head -1 | cut -d: -f1)
+delete_line=$(grep -n 'delete pod collector' "$work/kubectl-calls" | head -1 | cut -d: -f1)
+if tar tf "$OUT/collector-salvage.tar" 2>/dev/null | grep -q 'raw-855-Off.jsonl' &&
+  [[ -n "$salvage_line" && -n "$delete_line" ]] && ((salvage_line < delete_line)); then
+  ok "release salvages the collector's files to collector-salvage.tar before deleting it"
+else
+  bad "no salvage before the collector was deleted: $(cat "$work/kubectl-calls")"
+fi
+# A stream cut between two tar members lists cleanly and exits 0, so only the collector's own manifest shows it short
+# (the review of 676a6ed0).
+rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
+(STUB_SALVAGE_SHORT=1 SALVAGE_SECONDS=6 release_collector)
+if [[ ! -e "$OUT/collector-salvage.tar" ]] && grep -q 'salvage' "$OUT/RELEASE-INCOMPLETE" 2>/dev/null; then
+  ok "a salvage missing a file is refused against the collector's manifest, not kept as whole"
+else
+  bad "a salvage missing its last file was kept as whole"
+fi
+# The manifest read is bounded by the salvage's own budget too, so a slow one cannot hold the teardown past it
+# (the review of 2d0261a6).
+rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
+t0=$SECONDS
+(STUB_MANIFEST_SLEEP=8 SALVAGE_SECONDS=2 release_collector)
+if ((SECONDS - t0 < 6)) && [[ ! -e "$OUT/collector-salvage.tar" ]]; then
+  ok "a slow manifest read ends with the salvage budget"
+else
+  bad "the salvage ran $((SECONDS - t0))s against a 2s budget"
+fi
+rm -f "$OUT/collector-salvage.tar" "$OUT/RELEASE-INCOMPLETE"
+(STUB_SALVAGE_FAIL=1 SALVAGE_SECONDS=5 release_collector)
+if [[ ! -e "$OUT/collector-salvage.tar" && ! -e "$OUT/collector-salvage.tar.part" ]] &&
+  grep -q 'salvage' "$OUT/RELEASE-INCOMPLETE" 2>/dev/null; then
+  ok "a failed salvage keeps no partial tar and is said in RELEASE-INCOMPLETE"
+else
+  bad "a failed salvage left a partial tar or was not reported"
+fi
+rm -f "$OUT/EXPORT-INCOMPLETE" "$OUT/RELEASE-INCOMPLETE"
 
 # The repeat runs three repetitions, each a run directory of its own that score.py reads as it reads run 3's.
 # Every earlier study keeps one repetition laid out as before, so its runner and its archives read as they did.
@@ -220,6 +336,16 @@ if [[ "$(holdcap_repeats holdcap-capacity-2026-12-12)" == 1 &&
   ok "the capacity study gets its registered arms, modes, traces and limits"
 else
   bad "capacity study parameters: $(holdcap_arms holdcap-capacity-2026-12-12) / $(arm_mode SharedOff) / $(holdcap_max_ttl holdcap-capacity-2026-12-12)"
+fi
+# The reproduction study's two shared arms per block, their order, scorer and the limits its cost section was computed for.
+if [[ "$(holdcap_repeats holdcap-reproduce-2026-12-13)" == 1 &&
+  "$(holdcap_arms holdcap-reproduce-2026-12-13)" == "Off HoldCap" &&
+  "$(holdcap_registered_order holdcap-reproduce-2026-12-13)" == "Off HoldCap HoldCap Off HoldCap Off " &&
+  "$(holdcap_cell_budget holdcap-reproduce-2026-12-13) $(holdcap_scorer holdcap-reproduce-2026-12-13)" == "1200 score_reproduce.py" &&
+  "$(holdcap_max_spot holdcap-reproduce-2026-12-13) $(holdcap_max_ttl holdcap-reproduce-2026-12-13)" == "0.68 260" ]]; then
+  ok "the reproduction study gets its registered arms, order, scorer and limits"
+else
+  bad "reproduction study parameters: $(holdcap_arms holdcap-reproduce-2026-12-13) / $(holdcap_max_ttl holdcap-reproduce-2026-12-13)"
 fi
 if ! holdcap_repeats no-such-study >/dev/null 2>&1; then
   ok "a study the runner does not know has no repetition count"
@@ -281,11 +407,13 @@ set_arm_src="$(sed -n '/^set_arm() {$/,/^}$/p' hack/eks-serve/holdcap-study/run.
 if [[ -z "$set_arm_src" ]]; then
   bad "set_arm could not be found in run.sh"
 fi
-# run_set_arm runs set_arm in a subshell with stub answers and prints "<rc> <ENGINE_WAIT> <ENGINE_READY_AT>".
-# Its arguments are the seconds left before the cell's end, the mode the stub reports, and whether the patch succeeds.
+# run_set_arm runs set_arm in a subshell with stub answers and prints
+# "<rc> <ENGINE_WAIT> <ENGINE_READY_AT> <ENGINE_MOVED>".
+# Its arguments are the seconds left before the cell's end, the mode the stub reports, whether the patch succeeds, and
+# optionally the node the study started on; the stub's engine Pod is always on node-b.
 run_set_arm() {
   (
-    left=$1 stub_mode=$2 patch_rc=$3
+    left=$1 stub_mode=$2 patch_rc=$3 STUDY_NODE=${4:-}
     STUDY_REHEARSAL="" WAIT_ENGINE=1200 CELL_END=$(($(date +%s) + left)) OUT="$work/out"
     eval "$set_arm_src"
     k() {
@@ -300,7 +428,7 @@ run_set_arm() {
     engine_pods_json() { echo '{}'; }
     live_one() { echo "engine-2 uid-2 10.0.0.2 0 ready node-b"; }
     set_arm HoldCap uid-1
-    echo "$? ${ENGINE_WAIT:--} ${ENGINE_READY_AT:--}"
+    echo "$? ${ENGINE_WAIT:--} ${ENGINE_READY_AT:--} ${ENGINE_MOVED:--}"
   )
 }
 
@@ -333,9 +461,43 @@ else
   bad "the cell's stop does not quote ENGINE_WAIT, or still quotes WAIT_ENGINE as the wait"
 fi
 
+# A replaced GPU node stops the wait at once and names the node, instead of waiting out the budget on a new card.
+# On 2026-12-07 session 2's engine was rescheduled onto two new GPU nodes and the stop named only the wait.
+read -r rc _ ready_at moved <<<"$(run_set_arm 1500 HoldCap 0 node-a)"
+if [[ "$rc" == 1 && "$moved" == node-b && "$ready_at" == - ]]; then
+  ok "set_arm stops when the engine Pod is on another node than the study's"
+else
+  bad "set_arm with the engine on node-b and the study on node-a gave rc $rc, moved '$moved', ready at '$ready_at'"
+fi
+# The mode never arrives here, as while a replacement Pod pulls its image, and the move must still be seen.
+read -r rc _ ready_at moved <<<"$(run_set_arm 825 Off 0 node-a)"
+if [[ "$rc" == 1 && "$moved" == node-b ]]; then
+  ok "set_arm sees the move before the engine reports its mode"
+else
+  bad "set_arm with the mode never arriving and the engine on node-b gave rc $rc, moved '$moved'"
+fi
+read -r rc _ _ moved <<<"$(run_set_arm 1500 HoldCap 0 node-b)"
+if [[ "$rc" == 0 && "$moved" == - ]]; then
+  ok "an engine on the study's own node is not a move"
+else
+  bad "set_arm with the engine on the study's node gave rc $rc, moved '$moved'"
+fi
+if engine_node_moved node-a node-b && ! engine_node_moved node-a node-a && ! engine_node_moved node-a - &&
+  ! engine_node_moved "" node-b; then
+  ok "engine_node_moved counts only a scheduled Pod on a known, different node"
+else
+  bad "engine_node_moved misjudged a scheduled, unscheduled or unknown node"
+fi
+if [[ "$run_sh" == *'the GPU node changed: the study'"'"'s engine ran on $STUDY_NODE and the new engine Pod is on $ENGINE_MOVED'* &&
+  "$run_sh" == *'STUDY_NODE="$E_NODE"'* ]]; then
+  ok "the runner's stop names the study's node and the one the engine moved to"
+else
+  bad "the runner does not set STUDY_NODE from the starting identity or does not name the node change in its stop"
+fi
+
 # Each cell logs how long its engine took to be seen ready, from the cell's start, in one run.log line.
 t0=$(date +%s)
-read -r rc _ ready_at <<<"$(run_set_arm 1500 HoldCap 0)"
+read -r rc _ ready_at _ <<<"$(run_set_arm 1500 HoldCap 0)"
 if [[ "$rc" == 0 && "$ready_at" =~ ^[0-9]+$ ]] && ((ready_at >= t0 && ready_at <= $(date +%s))); then
   ok "set_arm records when it saw the fresh engine ready"
 else
@@ -353,6 +515,50 @@ else
   bad "the readiness line logged: $(cat "$OUT/run.log")"
 fi
 
+# The warm-up is judged by the engine's own token count, as the study's served definition is, because a stream that falls
+# behind sends two tokens in one event and a whole answer then shows fewer content frames than tokens.
+stream() { # $1 content events, $2 completion tokens in the usage chunk ("" for none), $3 DONE lines
+  local i
+  for ((i = 0; i < $1; i++)); do printf 'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'; done
+  [[ -n "$2" ]] && printf 'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":%s}}\n\n' "$2"
+  for ((i = 0; i < $3; i++)); do printf 'data: [DONE]\n\n'; done
+}
+if out="$(stream 63 64 1 | warmup_served 64)"; then
+  ok "a warm-up whose 64 tokens arrived in 63 events is complete"
+else
+  bad "a merged-frame warm-up was refused: $out"
+fi
+for c in "64 63 1:one token short" "64 - 1:no usage chunk" "64 64 0:no DONE" "64 64 2:two DONE lines"; do
+  read -r ev tok dn <<<"${c%%:*}"
+  [[ "$tok" == - ]] && tok=""
+  if out="$(stream "$ev" "$tok" "$dn" | warmup_served 64)"; then
+    bad "a warm-up with ${c#*:} was accepted"
+  else
+    ok "a warm-up with ${c#*:} is refused: $out"
+  fi
+done
+
+# Every collector call is bounded by what its phase has left, so a stalled exec cannot carry a cell past its end.
+start=$(date +%s)
+CELL_END=$((start + 125)) bounded sleep 30
+rc=$?
+if [[ "$rc" == 124 ]] && (($(date +%s) - start <= 8)); then
+  ok "a stalled collector call ends 120 s before its cell's end, here after 5 s"
+else
+  bad "a stalled collector call returned $rc after $(($(date +%s) - start)) s"
+fi
+got="$(CELL_END="" STUDY_DEADLINE=$(($(date +%s) + 1000)) TEARDOWN_RESERVE=600 collector_budget)"
+if ((got >= 278 && got <= 280)); then
+  ok "outside a cell the bound is the study deadline less its teardown reserve and 120 s: $got s"
+else
+  bad "outside a cell the bound was $got s, not 280"
+fi
+if grep -q '^in_collector() { bounded kubectl' hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh bounds every collector exec"
+else
+  bad "run.sh's in_collector is not bounded"
+fi
+
 # The collector asks for a whole CPU, and on 2026-12-12 it kept running after the study stopped, into the phases that
 # shared the node; the runner removes it on every exit and waits until it is gone.
 : >"$work/kubectl-calls"
@@ -363,10 +569,176 @@ if grep -q -- "-n holdcap-study delete pod collector" "$work/kubectl-calls" &&
 else
   bad "release_collector did not delete and wait: $(cat "$work/kubectl-calls")"
 fi
-if grep -q '^trap release_collector EXIT$' hack/eks-serve/holdcap-study/run.sh; then
-  ok "run.sh releases the collector on every exit, a stop included"
+if grep -q "^trap 'finish_study \$?' EXIT$" hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh finishes the study, releasing the collector, on every exit, a stop included"
 else
-  bad "run.sh does not release the collector on exit"
+  bad "run.sh does not finish the study on exit"
+fi
+
+# The 2026-12-13 cold review (P2-4): a stop ended the run before any scoring, so a registered verdict the completed cells
+# already supported was left as a bare stop; every exit after the study began now scores what it has.
+fh="$work/finish"
+mkdir -p "$fh/here" "$fh/out/cells/851-HoldCap"
+cat >"$fh/here/score_reproduce.py" <<'PY'
+import os, sys
+print("verdict: not reproduced")
+print("cells seen: " + " ".join(sorted(os.listdir(os.path.join(sys.argv[1], "cells")))))
+PY
+echo '{"outcome":"complete"}' >"$fh/out/cells/851-HoldCap/cell.json"
+finish_case() { # $1 exit status, $2 stop reason or ""; prints nothing, leaves $fh/out as the exit left it
+  rm -f "$fh/out/STOPPED" "$fh/out/verdicts.txt" "$fh/out/verdict.txt"
+  [[ -z "$2" ]] || echo "$2" >"$fh/out/STOPPED"
+  (OUT="$fh/out"; HERE="$fh/here"; STUDY_ID="$REPRODUCE_STUDY_ID"; REPEATS=1; release_collector() { :; }
+   finish_study "$1")
+}
+finish_case 1 "cell 852-Off: the replay exited '1'"
+if grep -q '^verdict: not reproduced$' "$fh/out/verdict.txt" 2>/dev/null &&
+  grep -q "repetition 1: verdict: not reproduced (scored after a stop: cell 852-Off: the replay exited '1')" "$fh/out/verdicts.txt" &&
+  grep -q "cell 852-Off: the replay exited '1'" "$fh/out/STOPPED"; then
+  ok "a stopped study scores its completed cells and keeps the stop reason beside the verdict"
+else
+  bad "a stop left no verdict: $(cat "$fh/out/verdicts.txt" "$fh/out/verdict.txt" 2>&1)"
+fi
+finish_case 1 ""
+if grep -q 'exited 1 without a recorded stop' "$fh/out/STOPPED" 2>/dev/null && grep -q '^verdict: ' "$fh/out/verdict.txt"; then
+  ok "an exit no stop recorded is named as such and still scored"
+else
+  bad "an unrecorded exit was not named: $(cat "$fh/out/STOPPED" 2>&1)"
+fi
+finish_case 0 ""
+echo 'repetition 1: verdict: reproduced' >"$fh/out/verdicts.txt"
+(OUT="$fh/out"; HERE="$fh/here"; STUDY_ID="$REPRODUCE_STUDY_ID"; REPEATS=1; release_collector() { :; }; finish_study 0)
+if [[ "$(cat "$fh/out/verdicts.txt")" == 'repetition 1: verdict: reproduced' && ! -e "$fh/out/STOPPED" ]]; then
+  ok "a study that finished and scored itself is not scored again"
+else
+  bad "a finished study was rescored or marked stopped: $(cat "$fh/out/verdicts.txt")"
+fi
+
+# The sampler's reads are checked from the collector before the replay is started, so a grant or route it lacks stops
+# the cell before the replay is bought rather than voiding it after (the 2026-12-13 cold review, P2-5).
+check_line=$(grep -n 'benchharness holdcap-sample --check' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+launch_line=$(grep -n 'nohup ./benchharness replay --manifest' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+if [[ -n "$check_line" && -n "$launch_line" ]] && ((check_line < launch_line)) &&
+  grep -q 'cell_failed "the sampler cannot make its reads' hack/eks-serve/holdcap-study/run.sh; then
+  ok "run.sh checks the sampler's reads before it starts the replay, and fails the cell when they cannot be made"
+else
+  bad "run.sh starts the replay without checking the sampler can read"
+fi
+
+# The sampler's fault flag is the rehearsal's alone: run.sh sets it only behind STUDY_REHEARSAL=1, so a registered run
+# cannot inject failures into its own samples from a stray environment variable.
+fault_src="$(sed -n '/^SAMPLER_FAULT=""$/,/^fi$/p' hack/eks-serve/holdcap-study/run.sh)"
+for env in "STUDY_REHEARSAL=1 STUDY_INJECT_SAMPLER_EVERY=3" "STUDY_INJECT_SAMPLER_EVERY=3" "STUDY_REHEARSAL=1 STUDY_INJECT_SAMPLER_EVERY=x"; do
+  got="$(env -i $env bash -c "$fault_src"'; echo "[$SAMPLER_FAULT]"')"
+  case "$env" in
+  "STUDY_REHEARSAL=1 STUDY_INJECT_SAMPLER_EVERY=3") want="[--fail-every 3]" ;;
+  *) want="[]" ;;
+  esac
+  if [[ -n "$fault_src" && "$got" == "$want" ]]; then
+    ok "with $env the sampler's fault flag is $want"
+  else
+    bad "with $env the sampler's fault flag is $got, want $want"
+  fi
+done
+if (($(grep -c -- '--fail-every' hack/eks-serve/holdcap-study/run.sh) == 1)); then
+  ok "run.sh names the fault flag in one place only"
+else
+  bad "run.sh names --fail-every outside its rehearsal guard"
+fi
+
+# The reads inside a cell that may fail transiently are guarded, so set -e cannot end the run before stop says why.
+if grep -q 'modes="$(backend_modes "$GW_IP")" || modes=""' hack/eks-serve/holdcap-study/run.sh &&
+  grep -q 'E_IMAGE="$(engine_image)" || cell_failed "read the engine image"' hack/eks-serve/holdcap-study/run.sh; then
+  ok "the gateway-mode and engine-image reads in a cell are guarded against set -e"
+else
+  bad "a transient read in a cell can still end the run under set -e without a stop"
+fi
+
+# A stale named Pod must be gone before its manifest is applied, or apply reuses its old emptyDir and evidence.
+delete_line=$(grep -n 'delete pod collector --ignore-not-found --wait=false' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+wait_line=$(grep -n 'wait --for=delete pod/collector' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+apply_line=$(grep -n 'cat <<EOF | k apply -f -.*stop "collector Pod"' hack/eks-serve/holdcap-study/run.sh | head -1 | cut -d: -f1)
+if [[ -n "$delete_line" && -n "$wait_line" && -n "$apply_line" ]] &&
+  ((delete_line < wait_line && wait_line < apply_line)); then
+  ok "run.sh deletes and waits for a stale collector before applying the collector Pod"
+else
+  bad "run.sh does not remove a stale collector before applying its replacement"
+fi
+
+# The sampler's grants live in the serving and gateway namespaces, which the study does not delete, so release removes them.
+if grep -q -- "-n serve-a delete rolebinding,role holdcap-sampler" "$work/kubectl-calls" &&
+  grep -q -- "-n gpu-platform-control-plane-system delete rolebinding,role holdcap-sampler" "$work/kubectl-calls"; then
+  ok "release_collector removes the sampler's Roles in both namespaces"
+else
+  bad "release_collector left the sampler's Roles: $(grep holdcap-sampler "$work/kubectl-calls")"
+fi
+
+# The account goes too, so a binding left behind names no one; the stub fails every delete, which must be said aloud.
+if grep -q -- "-n holdcap-study delete serviceaccount holdcap-sampler" "$work/kubectl-calls"; then
+  ok "release_collector deletes the sampler's account"
+else
+  bad "release_collector leaves the sampler's account"
+fi
+if grep -q "collector Pod in holdcap-study;" "$OUT/RELEASE-INCOMPLETE" 2>/dev/null &&
+  grep -q "Role and RoleBinding holdcap-sampler in serve-a;" "$OUT/RELEASE-INCOMPLETE" &&
+  grep -q "ServiceAccount holdcap-sampler in holdcap-study;" "$OUT/RELEASE-INCOMPLETE"; then
+  ok "a release that cannot delete the Pod or grants writes RELEASE-INCOMPLETE naming each"
+else
+  bad "failed deletions were not reported: $(cat "$OUT/RELEASE-INCOMPLETE" 2>/dev/null)"
+fi
+
+# The in-cluster sampler's files travel with the rows, through the same verified copy.
+CELL_DIR="$OUT/cells/852-Off"
+mkdir -p "$CELL_DIR"
+for f in raw-852-Off.jsonl raw-852-Off.jsonl.sender.json raw-852-Off.jsonl.status.json replay-852-Off.log \
+  samples-852-Off.jsonl sampler-reads-852-Off.tsv sampler-852-Off.err; do
+  printf 'whole %s\n' "$f" >"$work/collector/$f"
+done
+STUB_RESET_ONCE=samples-852-Off.jsonl export_replay_files 852-Off "$CELL_DIR" "$(($(date +%s) + 60))"
+rc=$?
+if [[ "$rc" == 0 && "$(cat "$CELL_DIR/samples.jsonl")" == "whole samples-852-Off.jsonl" &&
+  "$(cat "$CELL_DIR/sampler-reads.tsv")" == "whole sampler-reads-852-Off.tsv" ]]; then
+  ok "the sampler's samples and read timings are copied off with the rows, a reset retried"
+else
+  bad "the sampler's files were not copied (exit $rc): $(ls "$CELL_DIR")"
+fi
+
+# Each before and after metrics page is one exec through the API server; a reset is retried and never kept half read.
+# metrics_whole calls metrics_of in this shell, so the reset is kept in a variable, which no failed process can lose.
+metrics_of() {
+  echo "$1" >>"$work/metrics-calls"
+  if [[ -z "$metrics_reset" ]]; then
+    metrics_reset=1
+    echo 'partial'
+    return 1
+  fi
+  echo 'vllm:num_requests_running 0'
+}
+: >"$work/metrics-calls"
+metrics_reset=""
+if PATH="$work/failbin:$PATH" metrics_whole 10.0.0.1:8000 "$work/engine.prom" && [[ "$(cat "$work/engine.prom")" == "vllm:num_requests_running 0" ]] &&
+  [[ "$(wc -l <"$work/metrics-calls")" == 2 && ! -e "$work/engine.prom.part" ]]; then
+  ok "a metrics read cut off once is retried and the whole page kept"
+else
+  bad "metrics_whole did not survive one reset: $(cat "$work/engine.prom" 2>/dev/null), $(wc -l <"$work/metrics-calls") calls"
+fi
+metrics_of() {
+  echo "$1" >>"$work/metrics-calls"
+  return 1
+}
+: >"$work/metrics-calls"
+rm -f "$work/gw.prom"
+if ! metrics_whole 10.0.0.2:8081 "$work/gw.prom" && [[ ! -e "$work/gw.prom" && ! -e "$work/gw.prom.part" ]] &&
+  [[ "$(wc -l <"$work/metrics-calls")" == 3 ]]; then
+  ok "a metrics read that never succeeds fails after three attempts and leaves no page"
+else
+  bad "metrics_whole kept a page or did not try three times: $(wc -l <"$work/metrics-calls") calls"
+fi
+if ! grep -qE '^\s+metrics_of "\$(E|GW)_IP:[0-9]+" >"\$D/metrics-' hack/eks-serve/holdcap-study/run.sh &&
+  [[ "$(grep -cE '^\s+metrics_whole "\$(E|GW)_IP:[0-9]+" "\$D/metrics-(engine|gateway)-(before|after)\.prom"' hack/eks-serve/holdcap-study/run.sh)" == 4 ]]; then
+  ok "all four before and after metrics pages are read with metrics_whole"
+else
+  bad "run.sh still reads a cell's metrics page with a single exec"
 fi
 
 if ((fails)); then

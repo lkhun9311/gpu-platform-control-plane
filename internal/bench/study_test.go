@@ -243,6 +243,22 @@ var _ = Describe("the hold-cap capacity study", func() {
 	})
 })
 
+// The reproduction study sends the capacity study's 1x load through the same sender, so every registered field but its
+// ID must be that study's.
+// Mutation that turns this red: change any field of its entry.
+var _ = Describe("the hold-cap reproduction study", func() {
+	It("is registered like the capacity study but for its ID", func() {
+		capacity, ok := LookupStudy(StudyHoldCapCapacity)
+		Expect(ok).To(BeTrue())
+		reproduce, ok := LookupStudy(StudyHoldCapReproduce)
+		Expect(ok).To(BeTrue())
+		Expect(reproduce.ID).To(Equal("holdcap-reproduce-2026-12-13"))
+		Expect(reproduce.OutputCountRule()).To(Equal(OutputCountEngineTokens))
+		reproduce.ID = capacity.ID
+		Expect(reproduce).To(Equal(capacity))
+	})
+})
+
 // The later runs are new studies only so their rows cannot be pooled with the first run's; in every registered field
 // they must be the same.
 // Mutation that turns this red: change any field of a later run's entry.
