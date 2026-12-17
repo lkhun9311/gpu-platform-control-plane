@@ -3,7 +3,7 @@
   "status": {
     "conditions": [
       {
-        "lastTransitionTime": "2026-12-17T03:09:32Z",
+        "lastTransitionTime": "2026-12-17T03:55:57Z",
         "message": "all replicas ready",
         "observedGeneration": 3,
         "reason": "MinimumReplicasAvailable",

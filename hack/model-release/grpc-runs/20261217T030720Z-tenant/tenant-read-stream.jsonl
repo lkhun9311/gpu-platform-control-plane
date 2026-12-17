@@ -1,1 +1,0 @@
-{"targetGeneration":"1","generation":"1","observedGeneration":"1","phase":"Ready","readyReplicas":1,"available":{"type":"Available","status":"True","reason":"MinimumReplicasAvailable","message":"all replicas ready","observedGeneration":"1"},"state":"ROLLOUT_STATE_READY","uid":"84d7bc3b-da2f-437a-837e-39d94d1f9523"}
