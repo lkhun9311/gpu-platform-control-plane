@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.kubernetes
 
+import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
@@ -52,7 +53,9 @@ val GPU_QUOTA_POLICIES: ResourceDefinitionContext = ResourceDefinitionContext.Bu
 class KubernetesInferenceDeployments(private val client: KubernetesClient) : InferenceDeployments {
 
     // Trailing content after the first value is an error, so two records run together are not read as the first one.
+    // A field given twice is an error too, so the record is not read as whichever value came last.
     private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
 
     // Writes go through a client that does not retry.
     // Fabric8 schedules a 429 or 5xx retry on its own executor, and interrupting the caller at the RPC deadline does
@@ -65,7 +68,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     override fun find(namespace: String, name: String): Optional<DeploymentState> =
         Optional.ofNullable(kube { resource(namespace, name).get() }?.let { toState(it) })
 
-    override fun write(read: DeploymentState, current: ModelRelease, previous: ModelRelease?): DeploymentState {
+    override fun write(
+        read: DeploymentState,
+        current: ModelRelease,
+        previous: ModelRelease?,
+        beforeUpdate: Runnable,
+    ): DeploymentState {
         val obj = kube { resource(read.namespace, read.name).get() }
             ?: throw NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
         // A change since the deciding read is refused here, before the spec is touched, because the spec may no longer
@@ -90,6 +98,12 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             annotations.remove(PREVIOUS_RELEASE_ANNOTATION)
         } else {
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
+        }
+        beforeUpdate.run()
+        // Fabric8 sends the update before it waits on anything that notices an interrupt, so a cancellation that
+        // arrived while the update was prepared is checked here, the last point at which nothing has been sent.
+        if (Thread.currentThread().isInterrupted) {
+            throw InterruptedException("the call was cancelled before the update was sent")
         }
         val written = try {
             kube { writer.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }

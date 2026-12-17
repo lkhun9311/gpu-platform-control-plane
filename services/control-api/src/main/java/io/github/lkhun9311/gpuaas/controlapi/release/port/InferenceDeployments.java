@@ -15,8 +15,10 @@ public interface InferenceDeployments {
      * Spec and record change together, so no reader ever sees a spec whose rollback target belongs to another release.
      *
      * @param previous null removes the kept rollback target
+     * @param beforeUpdate runs after the object's last read and immediately before the update is sent; a throw from it
+     *     sends nothing
      * @return the object as written, whose generation is the one the rollout will report on
      * @throws io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException when it changed since the read
      */
-    DeploymentState write(DeploymentState read, ModelRelease current, ModelRelease previous);
+    DeploymentState write(DeploymentState read, ModelRelease current, ModelRelease previous, Runnable beforeUpdate);
 }

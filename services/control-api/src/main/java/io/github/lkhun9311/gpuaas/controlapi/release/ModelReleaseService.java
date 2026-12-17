@@ -8,6 +8,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase;
 import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
 import io.github.lkhun9311.gpuaas.controlapi.security.Access;
 import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
@@ -44,8 +45,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (requested.storageUri().isBlank()) {
             throw new InvalidRequestException("release.storage_uri is required");
         }
-        DeploymentState state = find(namespace, name);
-        reauthorize(caller, namespace);
+        DeploymentState state = findOwned(caller, namespace, name, true);
         requireWritable(state);
         if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
             throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
@@ -66,7 +66,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         if (target.servesSameAs(state.spec())) {
             throw new ReleaseUnchangedException("the deployment already serves this release");
         }
-        DeploymentState written = deployments.write(state, target, state.serving());
+        DeploymentState written = deployments.write(state, target, state.serving(), () -> reauthorize(caller, namespace));
         return result(written);
     }
 
@@ -75,8 +75,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
             Caller caller, String namespace, String name, String expectedUid, long expectedGeneration) {
         requireRef(namespace, name);
         authorize(caller, namespace, true);
-        DeploymentState state = find(namespace, name);
-        reauthorize(caller, namespace);
+        DeploymentState state = findOwned(caller, namespace, name, true);
         // The caller names the release it decided to revert, so a release another caller made since is not reverted
         // in its place; this is checked before anything else, because a mismatch means the decision is out of date.
         RolloutStatus at = state.status();
@@ -111,7 +110,7 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
         // The rollback is allowed in any rollout state, because a release that never becomes Ready is what it is for.
         // The rolled-back release is not kept, so a second rollback cannot bounce between the two.
-        DeploymentState written = deployments.write(state, previous, null);
+        DeploymentState written = deployments.write(state, previous, null, () -> reauthorize(caller, namespace));
         return result(written);
     }
 
@@ -119,11 +118,9 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     public RolloutStatus status(Caller caller, String namespace, String name) {
         requireRef(namespace, name);
         authorize(caller, namespace, false);
-        DeploymentState state = find(namespace, name);
         // The namespace may have passed to another tenant while the object was read, and the status carries that
         // tenant's UID and condition message, so the check is made again before anything is returned.
-        authorize(caller, namespace, false);
-        return state.status();
+        return findOwned(caller, namespace, name, false).status();
     }
 
     /**
@@ -161,10 +158,10 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     }
 
     /**
-     * Checks the namespace rule again after the object was read.
+     * Checks the namespace rule again just before the update is sent, after the adapter's last read of the object.
      * The write is conditional on the object's version, which says nothing about the policies, so a namespace handed
-     * to another tenant between the first check and the read would otherwise be written by the tenant that held it.
-     * What is left is the time between this read of the policies and the write, which the apiserver gives no way to
+     * to another tenant between the first check and the update would otherwise be written by the tenant that held it.
+     * What is left is the time between this read of the policies and the update, which the apiserver gives no way to
      * close across two objects.
      */
     private void reauthorize(Caller caller, String namespace) {
@@ -195,8 +192,14 @@ public class ModelReleaseService implements ModelReleaseUseCase {
         }
     }
 
-    private DeploymentState find(String namespace, String name) {
-        return deployments.find(namespace, name).orElseThrow(
+    /**
+     * Reads the object, then checks the namespace rule again before saying whether it exists.
+     * A missing name answered before that check would tell the tenant that just lost the namespace which names exist.
+     */
+    private DeploymentState findOwned(Caller caller, String namespace, String name, boolean write) {
+        Optional<DeploymentState> state = deployments.find(namespace, name);
+        authorize(caller, namespace, write);
+        return state.orElseThrow(
                 () -> new NotFoundException("InferenceDeployment " + namespace + "/" + name + " not found"));
     }
 

@@ -522,6 +522,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
             """["stub://chat/r0"]""",
             // Two records one after the other: a decoder that stops at the first value would use it.
             """{"id":"r0","storageUri":"stub://chat/r0","image":"engine:v0","modelRevision":""}{"id":"r9"}""",
+            // A field given twice: a decoder that keeps the last value would roll back to an address nobody recorded.
+            """{"id":"r0","storageUri":"stub://chat/r0","storageUri":"stub://chat/r9","image":"engine:v0","modelRevision":""}""",
         )
         for ((i, m) in malformed.withIndex()) {
             val name = "bad$i"
@@ -535,8 +537,8 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
-     * Each check reads routing and sole ownership from one list of the policies, and a write checks twice: before the
-     * object is read, and again after it.
+     * Each check reads routing and sole ownership from one list of the policies, and a write checks three times: before
+     * the object is read, after it, and after the adapter's last read just before the update.
      * Two lists within one check could disagree when policies change between them, and a write could then pass without
      * any one state of the cluster satisfying both rules.
      */
@@ -553,7 +555,7 @@ class ModelReleaseGrpcTest : PostgresTest() {
                 lists++
             }
         }
-        assertThat(lists).isEqualTo(2)
+        assertThat(lists).isEqualTo(3)
     }
 
     /**
@@ -738,6 +740,58 @@ class ModelReleaseGrpcTest : PostgresTest() {
         val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
         val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
         assertThatThrownBy { service.status(alice, "serving-a", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
+    }
+
+    /**
+     * A namespace handed to another tenant after the check that follows the service's read, and before the update, is
+     * not written by the tenant that held it.
+     * The adapter reads the object once more before it updates, so the last check runs after that read.
+     */
+    @Test
+    fun aNamespaceReassignedJustBeforeTheUpdateIsNotWritten() {
+        val live = KubernetesTenantNamespaces(client)
+        var reads = 0
+        val racing = object : TenantNamespaces {
+            override fun read(): TenantNamespaces.Policies {
+                val snapshot = live.read()
+                // The second read is the check after the service's own read; the handoff comes right after it.
+                if (reads++ == 1) {
+                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                    policy("team-a", "serving-z")
+                    policy("team-c", "serving-a")
+                }
+                return snapshot
+            }
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        assertThatThrownBy { service.create(alice, "serving-a", "chat", ModelRelease("r2", "stub://chat/r2", "", "")) }
+            .isInstanceOf(ReleaseDeniedException::class.java)
+        assertThat(storageUri(obj())).isEqualTo("stub://chat/r1")
+    }
+
+    /**
+     * In a namespace handed to another tenant during the lookup, a name that does not exist is refused the same way as
+     * one that does, so the tenant that held it cannot tell which names exist.
+     */
+    @Test
+    fun aMissingNameInANamespaceReassignedDuringTheLookupIsPermissionDenied() {
+        val live = KubernetesTenantNamespaces(client)
+        var reads = 0
+        val racing = object : TenantNamespaces {
+            override fun read(): TenantNamespaces.Policies {
+                val snapshot = live.read()
+                if (reads++ == 0) {
+                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                    policy("team-a", "serving-z")
+                    policy("team-c", "serving-a")
+                }
+                return snapshot
+            }
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        assertThatThrownBy { service.status(alice, "serving-a", "absent") }.isInstanceOf(ReleaseDeniedException::class.java)
     }
 
     /**

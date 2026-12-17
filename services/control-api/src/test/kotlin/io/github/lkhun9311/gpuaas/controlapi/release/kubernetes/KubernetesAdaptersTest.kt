@@ -68,7 +68,7 @@ class KubernetesAdaptersTest {
         objects.resource(changed).update()
 
         val next = ModelRelease("r2", "stub://chat/r2", "engine:v1", "b".repeat(40))
-        assertThatThrownBy { adapter.write(read, next, read.serving()) }.isInstanceOf(ConcurrentReleaseException::class.java)
+        assertThatThrownBy { adapter.write(read, next, read.serving()) {} }.isInstanceOf(ConcurrentReleaseException::class.java)
     }
 
     /**
@@ -122,7 +122,7 @@ class KubernetesAdaptersTest {
                 val read = adapter.find("serving-a", "chat").orElseThrow()
                 val before = busy.requestCount
                 val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
-                assertThatThrownBy { adapter.write(read, next, read.serving()) }
+                assertThatThrownBy { adapter.write(read, next, read.serving()) {} }
                     .isInstanceOf(ClusterUnavailableException::class.java)
                 // One GET re-reads the object, and one PUT is the write itself.
                 assertThat(busy.requestCount - before).isEqualTo(2)
@@ -131,4 +131,40 @@ class KubernetesAdaptersTest {
             busy.destroy()
         }
     }
+
+    /**
+     * A cancellation that arrives while the update is prepared sends nothing.
+     * Fabric8 sends the request before it waits on anything interruptible, so the interrupt flag alone would not stop
+     * an update the caller was already told had failed.
+     */
+    @Test
+    fun aWriteInterruptedBeforeItIsSentSendsNothing() {
+        val d = GenericKubernetesResource()
+        d.apiVersion = "platform.lkhun9311.github.io/v1"
+        d.kind = "InferenceDeployment"
+        d.metadata = ObjectMetaBuilder().withName("chat").withNamespace("serving-a").build()
+        d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
+            "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
+            "image" to "engine:v1",
+            "replicas" to 1,
+        )
+        val objects = client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace("serving-a")
+        objects.resource(d).create()
+        val adapter = KubernetesInferenceDeployments(client)
+        val read = adapter.find("serving-a", "chat").orElseThrow()
+        val next = ModelRelease("r2", "stub://chat/r2", "engine:v1", "")
+        try {
+            // ClusterCalls reads an interrupt anywhere in the cause chain as the deadline, so that is what is asserted.
+            assertThatThrownBy { adapter.write(read, next, read.serving()) { Thread.currentThread().interrupt() } }
+                .satisfies({ t -> assertThat(generateSequence(t) { it.cause }.any { it is InterruptedException }).isTrue() })
+        } finally {
+            // The flag is cleared so it does not reach the next test on this thread.
+            Thread.interrupted()
+        }
+        assertThat(storageUriOf(objects.withName("chat").get())).isEqualTo("stub://chat/r1")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun storageUriOf(o: GenericKubernetesResource): Any? =
+        ((o.additionalProperties["spec"] as Map<String, Any?>)["model"] as Map<String, Any?>)["storageUri"]
 }

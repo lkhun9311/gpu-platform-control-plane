@@ -7,6 +7,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutStatus
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamRolloutRequest
 import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.release
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.grpc.Metadata
 import io.grpc.Status
 import io.grpc.StatusException
@@ -72,5 +73,15 @@ class ReleaseCliTest {
     fun aFollowTheServerNeverEndsEndsAtTheClientDeadline() {
         assertThat(statusOfVerb("create-follow", "serving-a", "chat", "r2", "stub://chat/r2"))
             .isEqualTo(Status.Code.DEADLINE_EXCEEDED)
+    }
+
+    /** A description over several lines, as an apiserver's validation message can be, still prints as one JSON line. */
+    @Test
+    fun aRefusalPrintsAsOneJsonLine() {
+        val line = errorLine(StatusException(Status.INVALID_ARGUMENT.withDescription("spec.image: Invalid value\n\tbad \"tag\"")))
+        assertThat(line).doesNotContain("\n")
+        val parsed = ObjectMapper().readTree(line)
+        assertThat(parsed["error"].asText()).isEqualTo("INVALID_ARGUMENT")
+        assertThat(parsed["description"].asText()).isEqualTo("spec.image: Invalid value\n\tbad \"tag\"")
     }
 }

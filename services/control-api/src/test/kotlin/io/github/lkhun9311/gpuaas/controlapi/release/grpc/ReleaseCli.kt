@@ -1,5 +1,6 @@
 package io.github.lkhun9311.gpuaas.controlapi.release.grpc
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.google.protobuf.MessageOrBuilder
 import com.google.protobuf.util.JsonFormat
 import io.github.lkhun9311.gpuaas.controlapi.grpc.AUTHORIZATION
@@ -63,8 +64,7 @@ fun main(args: Array<String>) {
         }
         0
     } catch (e: StatusException) {
-        val desc = (e.status.description ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
-        println("""{"error":"${e.status.code}","description":"$desc"}""")
+        println(errorLine(e))
         3
     } finally {
         channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
@@ -161,3 +161,8 @@ internal suspend fun runVerb(
         }
     }
 }
+
+/** The refusal as one JSON line, which the rehearsal reads with jq. */
+// A serializer escapes every control character, so a description over several lines still prints as one line.
+internal fun errorLine(e: StatusException): String =
+    ObjectMapper().writeValueAsString(mapOf("error" to e.status.code.name, "description" to (e.status.description ?: "")))
