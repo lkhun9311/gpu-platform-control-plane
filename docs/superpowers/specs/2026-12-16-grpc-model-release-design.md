@@ -196,8 +196,8 @@ Nothing under `config/rbac` changes.
 | `ModelReleaseGrpcTest` (40) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (5) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing |
-| `ReleaseCliTest` (4) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call |
-| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown; a create whose kubectl printed no name is deleted by the run's label; an object without that label is refused before the create; a cluster whose create was cut before its ownership marker was written is still deleted |
+| `ReleaseCliTest` (9) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call; each verb given too few arguments prints its usage before the call |
+| `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown; a create whose kubectl printed no name is deleted by the run's label; an object without that label is refused before the create; nodes under the cluster's name with no ownership marker of this run are left up |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
 the controller would write; the kind rehearsal is where the real controller answers.
@@ -324,7 +324,16 @@ A tenth round raised two P2 findings; both were fixed after a test that failed f
 | # | Finding | Test, and how it failed first | Fix |
 |---|---|---|---|
 | 50 | P2: the serving port and the GPU count were not recorded, so a rollback after either changed outside this API ran the kept release in Pods it never ran in | `aRollbackAfterAnOutsidePortOrGpuCountChangeIsRefused`: "the call succeeded", for each field on its own | the recorded runtime also holds `spec.port` and `spec.gpuCount` unless the port is the controller's 8080 or the GPU count is 0, so an older record still matches a spec that kept them there |
-| 51 | P2: a `kind create` cut by a signal left its retained nodes with no ownership marker, and teardown then deleted nothing | `test-grpc-rehearse-signals.sh`: the cluster name did not carry the run's ID, and with it changed alone teardown made no docker call | the cluster is named after the run, taken only when kind lists the name as free, and teardown records the nodes under that name when the marker is missing before deleting them |
+| 51 | P2: a `kind create` cut by a signal left its retained nodes with no ownership marker, and teardown then deleted nothing | `test-grpc-rehearse-signals.sh`: the cluster name did not carry the run's ID, and with it changed alone teardown made no docker call | the cluster is named after the run, taken only when kind lists the name as free, and teardown records the nodes under that name when the marker is missing before deleting them; replaced by 52 |
+
+An eleventh round raised two P2 findings and one P3; the P3 and one P2 were fixed after a test that failed first, and the
+other P2 is a follow-up issue.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 52 | P2: the fix for 51 let teardown delete a cluster another run made, because a name kind listed as free can be taken before the create, and teardown then recorded that run's nodes as its own | `check-kind-scripts-spare-clusters.sh`, which now runs this script: with the name lost in a race it removed the other run's node; `test-grpc-rehearse-signals.sh`: teardown removed a node it had no marker for | teardown removes only the nodes `ko_create` recorded, as the other kind scripts do; nodes with no marker are left up, logged, and counted as a failed cleanup step |
+| 53 | P3: the rehearsal client threw an array index exception when create, create-follow or stream was given too few arguments | one `ReleaseCliTest` case per verb: an array index exception for create, create-follow and stream; the rollback cases passed before, as the client already refused half a precondition | each verb checks its argument count first, and too few prints its usage and exits 2 |
+| 54 | P2: an unconditional rollback after the spec went from the recorded release to another and back, both outside this API, still restores the kept release, because the record is compared by content | none in this change | follow-up issue |
 
 ## Kind rehearsal
 
