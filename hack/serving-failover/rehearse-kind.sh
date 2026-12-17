@@ -12,6 +12,10 @@
 # It deletes the cluster at the end (KEEP=1 keeps it), and refuses to start when a cluster named failover exists.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# The cluster is created and deleted through kind-owned.
+# A cluster another run made under the same name, or took in the gap after the check below, is then never deleted.
+# shellcheck source=hack/lib/kind-owned.sh
+. hack/lib/kind-owned.sh || exit 2
 CLUSTER=failover
 CONTEXT=kind-$CLUSTER
 TAG=failover
@@ -23,12 +27,9 @@ LOG=$OUT/rehearsal.log
 CLIENT_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 log() { printf '%s  %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$LOG" >&2; }
 k() { kubectl --context "$CONTEXT" --request-timeout=30s "$@"; }
-CREATED=0
 cleanup() {
-  [[ "$CREATED" == 1 ]] || return
   [[ "${KEEP:-0}" == 1 ]] && { log "KEEP=1: leaving $CLUSTER"; return; }
-  kind delete cluster --name "$CLUSTER" >>"$LOG" 2>&1 || log "could not delete $CLUSTER"
-  grep -qx "$CLUSTER" <<<"$(kind get clusters 2>>"$LOG")" && log "$CLUSTER STILL EXISTS" || log "deleted $CLUSTER"
+  ko_delete "$CLUSTER" "$KO_MARK" >>"$LOG" 2>&1 && log "deleted $CLUSTER" || log "could not delete $CLUSTER"
 }
 trap cleanup EXIT
 die() {
@@ -50,8 +51,7 @@ docker pull --platform linux/amd64 "$CLIENT_IMAGE" >>"$LOG" 2>&1 || die "pull th
 docker tag "$CLIENT_IMAGE" failover-client:$TAG >>"$LOG" 2>&1 || die "tag the client image"
 
 log "cluster"
-CREATED=1
-kind create cluster --name "$CLUSTER" --config hack/serving-failover/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
+ko_create "$CLUSTER" "$KO_MARK" --config hack/serving-failover/kind-config.yaml >>"$LOG" 2>&1 || die "kind create"
 # Single-platform archives: kind's import of a multi-platform index fails on a platform it was never given.
 for img in controller:$TAG gpu-simulator:$TAG benchharness:$TAG gateway:$TAG failover-client:$TAG; do
   docker save --platform linux/amd64 -o "$OUT/image.tar" "$img" >>"$LOG" 2>&1 || die "save $img"
