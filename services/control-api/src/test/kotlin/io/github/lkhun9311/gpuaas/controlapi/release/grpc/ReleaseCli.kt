@@ -114,6 +114,8 @@ internal suspend fun runVerb(
     ).collect { print(it) }
     when (verb) {
         "create", "create-follow" -> {
+            // Counted before any argument is read, so a missing one prints the usage and exits 2 rather than throwing.
+            require(args.size == 7) { "usage: <host:port> <user> $verb <namespace> <name> <release id> <storage uri>" }
             val r = call().createRelease(
                 createReleaseRequest {
                     deployment = ref
@@ -157,13 +159,16 @@ internal suspend fun runVerb(
                 follow(r)
             }
         }
-        "stream" -> stream().streamRollout(
-            streamRolloutRequest {
-                deployment = ref
-                generation = args[5].toLong()
-            },
-            headers,
-        ).collect { print(it) }
+        "stream" -> {
+            require(args.size == 6) { "usage: <host:port> <user> $verb <namespace> <name> <generation>" }
+            stream().streamRollout(
+                streamRolloutRequest {
+                    deployment = ref
+                    generation = args[5].toLong()
+                },
+                headers,
+            ).collect { print(it) }
+        }
         else -> {
             System.err.println("unknown verb $verb")
             exitProcess(2)

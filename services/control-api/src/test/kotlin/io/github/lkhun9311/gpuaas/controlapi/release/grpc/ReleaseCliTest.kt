@@ -105,4 +105,55 @@ class ReleaseCliTest {
             }.describedAs(pair.joinToString()).isInstanceOf(IllegalArgumentException::class.java)
         }
     }
+
+    /**
+     * Runs [verbArgs] with an argument missing and returns the refusal.
+     * The channel reaches no server, so a call that got made would fail as UNAVAILABLE instead of this refusal.
+     */
+    private fun refusalOf(vararg verbArgs: String): Throwable? {
+        var thrown: Throwable? = null
+        try {
+            runBlocking {
+                runVerb(ModelReleaseServiceCoroutineStub(unusedChannel), Metadata(), arrayOf("in-process", "alice", *verbArgs)) {}
+            }
+        } catch (e: Throwable) {
+            thrown = e
+        }
+        return thrown
+    }
+
+    // main prints an IllegalArgumentException's message and exits 2, so each case must be one that starts with usage.
+    private fun assertUsageRefusal(verb: String, vararg rest: String) {
+        assertThat(refusalOf(verb, *rest))
+            .describedAs("$verb ${rest.joinToString(" ")}")
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageStartingWith("usage: <host:port> <user> $verb <namespace> <name>")
+    }
+
+    @Test
+    fun aCreateWithAnArgumentMissingPrintsItsUsage() {
+        assertUsageRefusal("create", "serving-a", "chat")
+        assertUsageRefusal("create", "serving-a", "chat", "r2")
+    }
+
+    @Test
+    fun aCreateFollowWithAnArgumentMissingPrintsItsUsage() {
+        assertUsageRefusal("create-follow", "serving-a", "chat")
+        assertUsageRefusal("create-follow", "serving-a", "chat", "r2")
+    }
+
+    @Test
+    fun aStreamWithoutItsGenerationPrintsItsUsage() {
+        assertUsageRefusal("stream", "serving-a", "chat")
+    }
+
+    @Test
+    fun aRollbackWithHalfItsPreconditionPrintsItsUsage() {
+        assertUsageRefusal("rollback", "serving-a", "chat", "u-1")
+    }
+
+    @Test
+    fun aRollbackFollowWithHalfItsPreconditionPrintsItsUsage() {
+        assertUsageRefusal("rollback-follow", "serving-a", "chat", "u-1")
+    }
 }
