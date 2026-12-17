@@ -1,17 +1,17 @@
 {
-  "generation": 2,
+  "generation": 3,
   "status": {
     "conditions": [
       {
-        "lastTransitionTime": "2026-12-17T01:13:20Z",
+        "lastTransitionTime": "2026-12-17T03:01:05Z",
         "message": "all replicas ready",
-        "observedGeneration": 2,
+        "observedGeneration": 3,
         "reason": "MinimumReplicasAvailable",
         "status": "True",
         "type": "Available"
       }
     ],
-    "observedGeneration": 2,
+    "observedGeneration": 3,
     "phase": "Ready",
     "readyReplicas": 1
   }

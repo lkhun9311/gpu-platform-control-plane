@@ -325,19 +325,19 @@ targets; the tenant's viewer and another tenant's admin are refused there.
 The cluster-scoped objects the run creates carry a per-run suffix, are created with `kubectl create` only, and
 teardown deletes only what create returned; a failed cleanup step fails the run.
 
-Record: `hack/model-release/grpc-runs/20261217T011142Z-tenant/` (commit `8161d6c4`, the branch after the last review round), PASS.
-Earlier passes at `b19585fa` and `61a4be10` passed the same checks before the last fixes; they were replaced by this
-one, and a run cut short by a full disk was removed without being kept.
+Record: `hack/model-release/grpc-runs/20261217T025906Z-tenant/` (commit `c12cfa55`, the branch after the fifth review round), PASS.
+Earlier passes at `b19585fa`, `61a4be10` and `8161d6c4` passed the same checks before the later fixes; they were
+replaced by this one, and a run cut short by a full disk was removed without being kept.
 How many `PROGRESSING` messages a stream holds depends on where the 200ms polls fall in the rollout, since a message is
-sent only when the status changes; those runs held three states each where this one holds two and four.
+sent only when the status changes; the run at `8161d6c4` held two and four states where this one holds four and three.
 
 | Check | Result |
 |---|---|
 | webhooks | `vgpupod.kb.io` registered and admitted a dry-run Pod in the guarded namespace |
 | the viewer's create and rollback, the other tenant's create | `PERMISSION_DENIED` all three; the object's generation unchanged |
 | the viewer streams the deployment | one message, `READY` at generation 1, equal to the controller's status and condition |
-| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING` ("waiting for old replicas to drain"), `READY` ("all replicas ready") |
-| the tenant admin's rollback, naming the release's UID and generation 2 | generation 3, r1; stream `PROGRESSING` ("rollout in progress"), `PROGRESSING` twice ("waiting for old replicas to drain", one and then two ready replicas), `READY` |
+| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING` ("deployment not yet observed"), `PROGRESSING` twice ("waiting for old replicas to drain", one and then two ready replicas), `READY` ("all replicas ready") |
+| the tenant admin's rollback, naming the release's UID and generation 2 | generation 3, r1; stream `PROGRESSING` ("deployment not yet observed"), `PROGRESSING` ("waiting for old replicas to drain"), `READY` ("all replicas ready") |
 | UID | the one `Release` returned, sent by the follow verbs, and the one in every streamed message |
 | second rollback | `FAILED_PRECONDITION`, "no release is kept to roll back to" |
 | cleanup | the run's role, binding and namespace deleted, then the cluster; `kind get clusters` lists only `platform` |
@@ -348,7 +348,8 @@ sent only when the status changes; those runs held three states each where this 
   That is the pipeline's gate (`2026-12-11-model-release-pipeline-design.md`).
 - The history is one deep.
 - A rollout longer than the stream cap needs the caller to reopen the stream.
-- Each poll re-checks the namespace rule, which lists the cluster's GPUQuotaPolicies; that is one list per poll per
-  stream, acceptable for a release pipeline and not for a dashboard of many streams.
+- Each poll checks the namespace rule before and after it reads the object, and each check lists the cluster's
+  GPUQuotaPolicies; that is two lists per poll per stream, acceptable for a release pipeline and not for a dashboard
+  of many streams.
 - The gRPC port is Basic authentication over plaintext; TLS and an OIDC identity are a separate change.
 - The CI-driven release and rollback job of #944 is not built; this change is the API it would call.
