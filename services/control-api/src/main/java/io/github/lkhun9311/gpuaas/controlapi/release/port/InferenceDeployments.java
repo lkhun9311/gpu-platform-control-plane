@@ -1,0 +1,24 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.port;
+
+import io.github.lkhun9311.gpuaas.controlapi.release.DeploymentState;
+import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease;
+import java.util.Optional;
+
+/** Where InferenceDeployments are read and their release fields written. */
+public interface InferenceDeployments {
+
+    Optional<DeploymentState> find(String namespace, String name);
+
+    /**
+     * Writes current into the spec and records it, and records previous as the rollback target, in one write that
+     * succeeds only if the object is still the version read.
+     * Spec and record change together, so no reader ever sees a spec whose rollback target belongs to another release.
+     *
+     * @param previous null removes the kept rollback target
+     * @param beforeUpdate runs after the object's last read, before that read's outcome is reported or the update is
+     *     sent; a throw from it sends nothing and reports nothing else
+     * @return the object as written, whose generation is the one the rollout will report on
+     * @throws io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException when it changed since the read
+     */
+    DeploymentState write(DeploymentState read, ModelRelease current, ModelRelease previous, Runnable beforeUpdate);
+}

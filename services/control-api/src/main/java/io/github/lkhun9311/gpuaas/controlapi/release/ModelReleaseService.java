@@ -1,0 +1,235 @@
+package io.github.lkhun9311.gpuaas.controlapi.release;
+
+import io.github.lkhun9311.gpuaas.controlapi.config.Role;
+import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException;
+import io.github.lkhun9311.gpuaas.controlapi.error.NotFoundException;
+import io.github.lkhun9311.gpuaas.controlapi.release.port.InferenceDeployments;
+import io.github.lkhun9311.gpuaas.controlapi.release.port.ModelReleaseUseCase;
+import io.github.lkhun9311.gpuaas.controlapi.release.port.TenantNamespaces;
+import io.github.lkhun9311.gpuaas.controlapi.security.Access;
+import io.github.lkhun9311.gpuaas.controlapi.security.Caller;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Service;
+
+/**
+ * Releases and rollbacks as spec writes on an InferenceDeployment.
+ *
+ * <p>The controller already turns a spec change into a rollout and reports it in the object's status, so this class
+ * only decides what to write and whether the caller may write it.
+ * The rollback target lives on the object it belongs to, so a reader of the object sees the same history this API acts
+ * on and there is no second store to fall out of step with it.
+ */
+@Service
+public class ModelReleaseService implements ModelReleaseUseCase {
+
+    /** The CRD's rule for an InferenceDeployment name: a DNS-1035 label, because the controller names a Service after it. */
+    private static final Pattern NAME = Pattern.compile("[a-z]([-a-z0-9]{0,61}[a-z0-9])?");
+
+    /** A namespace name: a DNS-1123 label. */
+    private static final Pattern NAMESPACE = Pattern.compile("[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
+
+    private final InferenceDeployments deployments;
+    private final TenantNamespaces namespaces;
+
+    public ModelReleaseService(InferenceDeployments deployments, TenantNamespaces namespaces) {
+        this.deployments = deployments;
+        this.namespaces = namespaces;
+    }
+
+    @Override
+    public ReleaseResult create(Caller caller, String namespace, String name, ModelRelease requested) {
+        requireRef(namespace, name);
+        authorize(caller, namespace, true);
+        if (requested.storageUri().isBlank()) {
+            throw new InvalidRequestException("release.storage_uri is required");
+        }
+        DeploymentState state = findOwned(caller, namespace, name, true);
+        requireWritable(state);
+        if (!requested.modelRevision().isEmpty() && !state.hasEngine()) {
+            throw new InvalidRequestException("release.model_revision needs spec.engine, which this deployment does not set");
+        }
+        RolloutStatus s = state.status();
+        // A release on top of an unfinished one would keep the unfinished one as the rollback target, so rolling back
+        // could return to a release that never served.
+        if (s.stateFor(s.generation()) != RolloutState.READY) {
+            throw new ReleaseStateException("the deployment is not Ready at generation " + s.generation()
+                    + " (phase " + s.phase() + ", observed " + s.observedGeneration()
+                    + "); wait for its rollout or roll it back");
+        }
+        ModelRelease target = new ModelRelease(
+                requested.id(),
+                requested.storageUri(),
+                requested.image().isEmpty() ? state.spec().image() : requested.image(),
+                requested.modelRevision().isEmpty() ? state.spec().modelRevision() : requested.modelRevision());
+        if (target.servesSameAs(state.spec())) {
+            throw new ReleaseUnchangedException("the deployment already serves this release");
+        }
+        DeploymentState written = deployments.write(state, target, state.serving(), () -> reauthorize(caller, namespace));
+        return result(written);
+    }
+
+    @Override
+    public ReleaseResult rollback(
+            Caller caller, String namespace, String name, String expectedUid, long expectedGeneration) {
+        requireRef(namespace, name);
+        authorize(caller, namespace, true);
+        DeploymentState state = findOwned(caller, namespace, name, true);
+        // The caller names the release it decided to revert, so a release another caller made since is not reverted
+        // in its place; this is checked before anything else, because a mismatch means the decision is out of date.
+        RolloutStatus at = state.status();
+        if (expectedUid != null && !expectedUid.isEmpty() && !expectedUid.equals(at.uid())
+                || expectedGeneration != 0 && expectedGeneration != at.generation()) {
+            throw new ConcurrentReleaseException("the InferenceDeployment is no longer at the release this rollback names"
+                    + " (now generation " + at.generation() + "); read it again before rolling back");
+        }
+        requireWritable(state);
+        ModelRelease previous = state.previous();
+        if (previous == null) {
+            throw new ReleaseStateException("no release is kept to roll back to");
+        }
+        // The kept release preceded the recorded one; once the spec was changed outside this API, it is no longer
+        // what preceded the release that runs, and restoring it would overwrite that change with unrelated history.
+        // The model name is part of it, because the gateway routes by that name, and the kept weights restored under
+        // another name would serve another route.
+        if (!state.recordedStillServes()) {
+            throw new ReleaseStateException(
+                    "the spec was changed outside this API since the last release, so the kept release did not precede it");
+        }
+        if (!previous.modelRevision().isEmpty() && !state.hasEngine()) {
+            throw new ReleaseStateException("the kept release names a model revision, and spec.engine has since been removed");
+        }
+        // The kept release was saved without an engine, so it names no revision to put back, and the write would leave
+        // the engine's current revision beside the kept model: a combination nobody released.
+        if (previous.modelRevision().isEmpty() && state.hasEngine()) {
+            throw new ReleaseStateException("the kept release has no engine revision, and spec.engine has since been added");
+        }
+        if (previous.servesSameAs(state.spec())) {
+            throw new ReleaseUnchangedException("the deployment already serves the kept release");
+        }
+        // The rollback is allowed in any rollout state, because a release that never becomes Ready is what it is for.
+        // The rolled-back release is not kept, so a second rollback cannot bounce between the two.
+        DeploymentState written = deployments.write(state, previous, null, () -> reauthorize(caller, namespace));
+        return result(written);
+    }
+
+    @Override
+    public RolloutStatus status(Caller caller, String namespace, String name) {
+        requireRef(namespace, name);
+        authorize(caller, namespace, false);
+        // The namespace may have passed to another tenant while the object was read, and the status carries that
+        // tenant's UID and condition message, so the check is made again before anything is returned.
+        return findOwned(caller, namespace, name, false).status();
+    }
+
+    /**
+     * An admin acts in any namespace; a tenant-bound caller only in the namespace its tenant's GPUQuotaPolicy targets,
+     * and only when that namespace's tenant label names the same tenant.
+     * The role rule is Access's, applied to the caller's own tenant.
+     * It runs before the object is read, so a refusal is the same whether or not the deployment exists.
+     */
+    private void authorize(Caller caller, String namespace, boolean write) {
+        if (caller == null) {
+            throw new ReleaseDeniedException();
+        }
+        if (caller.role() == Role.ADMIN) {
+            return;
+        }
+        String tenant = caller.tenant();
+        // A usage-reader is bound to no tenant, so it has no namespace and is refused here.
+        if (tenant == null) {
+            throw new ReleaseDeniedException();
+        }
+        // The role rule needs nothing from the cluster, so it runs first: a caller who may never write is refused the
+        // same way during an apiserver outage, rather than told the cluster is unavailable.
+        boolean allowed = write ? Access.mayManageReleases(caller, tenant) : Access.mayRead(caller, tenant);
+        if (!allowed) {
+            throw new ReleaseDeniedException();
+        }
+        // Both rules below read one list, so they cannot disagree about a cluster whose policies change between reads.
+        TenantNamespaces.Policies policies = namespaces.read();
+        if (!policies.namespaceOf(tenant).map(namespace::equals).orElse(false)) {
+            throw new ReleaseDeniedException();
+        }
+        // Routing to a namespace is not owning it: two tenants' policies may target one namespace, and a release there
+        // replaces what the other tenant is served.
+        // So a write needs every policy targeting the namespace to be this tenant's, and a shared one is left to admins.
+        if (write && !policies.tenantsTargeting(namespace).equals(Set.of(tenant))) {
+            throw new ReleaseDeniedException();
+        }
+        // A policy can be provisioned against a namespace another tenant owns, and routing alone would then hand that
+        // tenant's deployments to this one, so the namespace's own tenant label must name this tenant as well.
+        if (!namespaces.labelledTenant(namespace).equals(Optional.of(tenant))) {
+            throw new ReleaseDeniedException();
+        }
+    }
+
+    /**
+     * Checks the namespace rule again just before the update is sent, after the adapter's last read of the object.
+     * The write is conditional on the object's version, which says nothing about the policies, so a namespace handed
+     * to another tenant between the first check and the update would otherwise be written by the tenant that held it.
+     * What is left is the time between this read of the policies and the update, which the apiserver gives no way to
+     * close across two objects.
+     */
+    private void reauthorize(Caller caller, String namespace) {
+        authorize(caller, namespace, true);
+    }
+
+    /**
+     * Refuses a write this API cannot stand behind.
+     * Argo CD puts a tracked object back to Git on its next sync, so a release there would be undone.
+     * A deployment the controller calls Ready with no ready replica is scaled to zero: a release there has no rollout
+     * to follow, and its stream would report READY while nothing serves the new revision.
+     */
+    private static void requireWritable(DeploymentState state) {
+        if (state.trackedBy() != null) {
+            throw new ReleaseStateException("Argo CD tracks this InferenceDeployment (" + state.trackedBy()
+                    + "); release it through its Git source, or take it out of the Application first");
+        }
+        // A fixed target of zero is refused as soon as the spec says so, before the controller has drained and
+        // reported it; under an autoscaler or an external owner only the reported state can tell.
+        if (state.fixedZero()) {
+            throw new ReleaseStateException(
+                    "spec.replicas is 0, so no replica would serve the release; scale it up first");
+        }
+        RolloutStatus s = state.status();
+        if (s.stateFor(s.generation()) == RolloutState.READY && s.readyReplicas() == 0) {
+            throw new ReleaseStateException(
+                    "the deployment is scaled to zero, so no replica would serve the release; scale it up first");
+        }
+    }
+
+    /**
+     * Reads the object, then checks the namespace rule again before saying whether it exists.
+     * A missing name answered before that check would tell the tenant that just lost the namespace which names exist.
+     */
+    private DeploymentState findOwned(Caller caller, String namespace, String name, boolean write) {
+        Optional<DeploymentState> state = deployments.find(namespace, name);
+        authorize(caller, namespace, write);
+        return state.orElseThrow(
+                () -> new NotFoundException("InferenceDeployment " + namespace + "/" + name + " not found"));
+    }
+
+    /**
+     * Both parts are checked as Kubernetes names before anything is looked up.
+     * The client puts them into the request path, so a slash, a dot segment or a query string in either could address
+     * another object, or change the request, after the namespace check had approved the literal value.
+     */
+    private static void requireRef(String namespace, String name) {
+        if (namespace == null || namespace.isBlank() || name == null || name.isBlank()) {
+            throw new InvalidRequestException("deployment.namespace and deployment.name are required");
+        }
+        if (!NAMESPACE.matcher(namespace).matches()) {
+            throw new InvalidRequestException("deployment.namespace is not a namespace name (a DNS-1123 label)");
+        }
+        if (!NAME.matcher(name).matches()) {
+            throw new InvalidRequestException("deployment.name is not an InferenceDeployment name (a DNS-1035 label)");
+        }
+    }
+
+    private static ReleaseResult result(DeploymentState w) {
+        return new ReleaseResult(
+                w.namespace(), w.name(), w.status().generation(), w.serving(), w.previous(), w.status().uid());
+    }
+}
