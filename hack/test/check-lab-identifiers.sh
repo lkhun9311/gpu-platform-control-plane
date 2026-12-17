@@ -72,10 +72,25 @@ refused "a home directory" "/home/""someone/workspace" "home directory" "someone
 printf 'clean\n' >"$repo/run/$inst.txt"
 commit named-file
 out="$(scan)"
-[[ "$out" == *"holds 1 identifier(s) and is not in"*"(aws resource id)"*"rc=1" ]] && ok "an identifier in a file's path is found" ||
-  bad "path name: $out"
+[[ "$out" == *"run/<instance-id>.txt holds 1 identifier(s) and is not in"*"(aws resource id)"*"rc=1" && "$out" != *"$inst"* ]] &&
+  ok "an identifier in a file's path is found, and the path is printed masked" || bad "path name: $out"
 rm -f "$repo/run/$inst.txt"
 commit unnamed-file
+# Git publishes a symlink's name although its target is not read.
+ln -s lookalikes.txt "$repo/run/$inst"
+commit named-link
+out="$(scan)"
+[[ "$out" == *"run/<instance-id> holds 1 identifier(s)"*"rc=1" ]] && ok "an identifier in a symlink's name is found" || bad "symlink: $out"
+rm -f "$repo/run/$inst"
+commit unnamed-link
+# The allowlist's comments are free text, so an identifier there fails like anywhere else.
+printf '# launched %s\n' "$inst" >>"$repo/hack/lab-identifiers.allow"
+commit allow-comment
+out="$(scan)"
+[[ "$out" == *"hack/lab-identifiers.allow holds 1 identifier(s)"*"rc=1" ]] && ok "an identifier in an allowlist comment is found" ||
+  bad "allow comment: $out"
+printf '# header\n' >"$repo/hack/lab-identifiers.allow"
+commit allow-clean
 
 printf 'arn:aws:iam::%s:role/x\n' "$acct" | gzip -n >"$repo/run/rows.jsonl.gz"
 commit gz
@@ -177,6 +192,13 @@ if [[ "$out" == "redacted under $red: 2 aws account, 2 aws resource id, 1 ec2 ho
 else
   bad "redact: $out / $body"
 fi
+# A name is not rewritten, since a scorer may read it, so one that holds an identifier fails the redaction.
+mkdir -p "$red/$host"
+printf 'clean\n' >"$red/$host/log.txt"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"ip-<ip>/log.txt has an identifier in its name"*"rc=1" && "$out" != *"$host"* ]] &&
+  ok "--redact reports a name that holds an identifier, masked" || bad "redact name: $out"
+rm -rf "${red:?}/$host"
 # A tar is not rewritten in place, so one that holds identifiers fails the redaction rather than passing as done.
 tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"

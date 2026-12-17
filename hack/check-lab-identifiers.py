@@ -201,24 +201,28 @@ def read_texts(path):
     """
     # A run's evidence bundle is a tar of logs, and its header bytes made the whole bundle read as binary and pass.
     if path.endswith(TAR_SUFFIXES):
-        with open(path, "rb") as f:
-            data = f.read()
-        # The whole compressed stream is decompressed first, so a bundle cut short fails rather than reading as clean.
-        # tarfile alone stops at the tar's end marker and never reads a truncated gzip trailer.
         if path.endswith((".tgz", ".tar.gz")):
-            data = gzip.decompress(data)
+            opener = gzip.open
         elif path.endswith((".txz", ".tar.xz")):
-            data = lzma.decompress(data)
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
-            for member in tar:
-                # A member's name is archive data too, and it can carry a host name or a home directory.
-                yield f"{masked(member.name)}:name", member.name, member.name
-                if not member.isfile():
-                    continue
-                f = tar.extractfile(member)
-                text = decode(unpack(member.name, f.read())) if f else None
-                if text is not None:
-                    yield masked(member.name), member.name, text
+            opener = lzma.open
+        else:
+            opener = open
+        # The tar is streamed member by member, so a large bundle is never held whole in memory.
+        with opener(path, "rb") as raw:
+            with tarfile.open(fileobj=raw, mode="r|") as tar:
+                for member in tar:
+                    # A member's name is archive data too, and it can carry a host name or a home directory.
+                    yield f"{masked(member.name)}:name", member.name, member.name
+                    if not member.isfile():
+                        continue
+                    f = tar.extractfile(member)
+                    text = decode(unpack(member.name, f.read())) if f else None
+                    if text is not None:
+                        yield masked(member.name), member.name, text
+            # tarfile stops at the tar's end marker, so the stream is read to its end.
+            # A bundle cut short then fails on its missing trailer rather than reading as clean.
+            while raw.read(1 << 20):
+                pass
         return
     text = read_text(path)
     if text is not None:
@@ -267,11 +271,32 @@ def scan(path, lab=""):
             yield (f"{where}:{n}" if where else str(n)), kind, value
 
 
+def name_hits(name, lab=""):
+    """Yield ("name", kind, value) for each identifier in a path, the lab account included when it is known."""
+    found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(name, name)]
+    yield from (("name", kind, value) for _, kind, value in found)
+    if lab:
+        taken = {pos for pos, _, _ in found}
+        for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", name):
+            if m.start() not in taken:
+                yield "name", "bare lab account", lab
+
+
 def scan_one(item):
     p, full, lab = item
     try:
         # The tracked path is published as well, and a run directory can be named after an instance.
-        named = [("name", kind, value) for kind, hits in KINDS for _, value in hits(p, p)]
+        # A symlink's name is published even though its target is not read.
+        named = list(name_hits(p, lab))
+        if os.path.islink(full) or not os.path.isfile(full):
+            return p, named, None
+        if p == ALLOWLIST:
+            # The allowlist's path fields repeat tracked paths, which are counted against those paths already.
+            # Its comments are free text, so they are read like any other file.
+            with open(full, encoding="utf-8") as f:
+                text = "".join(line for line in f if line.startswith("#"))
+            found = [(kind, value) for kind, hits in KINDS for _, value in hits(text, p)]
+            return p, named + [("comment", kind, value) for kind, value in found], None
         return p, named + list(scan(full, lab)), None
     except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
         return p, None, type(e).__name__
@@ -312,11 +337,15 @@ def redact_text(text, path):
 
 
 def redact_tree(top):
-    """Rewrite every text file under top in place, compressed ones included; return the counts and the tars left."""
-    total, skipped = {}, []
+    """Rewrite every text file under top in place; return the counts, the tars left and the names to change."""
+    total, skipped, named = {}, [], []
     for root, _, files in os.walk(top):
         for name in sorted(files):
             path = os.path.join(root, name)
+            # A name is not renamed here, since a scorer may read it, so one that holds an identifier is reported instead.
+            rel = os.path.relpath(path, top)
+            if any(True for _ in name_hits(rel, lab_account())):
+                named.append(rel)
             if os.path.islink(path):
                 continue
             if path.endswith(TAR_SUFFIXES):
@@ -339,7 +368,7 @@ def redact_tree(top):
                 f.write(data)
             for k, n in counts.items():
                 total[k] = total.get(k, 0) + n
-    return total, skipped
+    return total, skipped, named
 
 
 def tracked(root):
@@ -375,22 +404,23 @@ def main():
         if not os.path.isdir(args.redact):
             print(f"check-lab-identifiers: {args.redact} is not a directory", file=sys.stderr)
             return 2
-        total, skipped = redact_tree(args.redact)
+        total, skipped, named = redact_tree(args.redact)
         # The counts are printed so a caller can record what was replaced, and the values are not, for the same reason.
         summary = ", ".join(f"{n} {k}" for k, n in sorted(total.items())) or "nothing"
         print(f"redacted under {args.redact}: {summary}")
         for t in skipped:
-            print(f"FAIL: {t} is a tar that holds identifiers; redact its tree before packing it", file=sys.stderr)
-        return 1 if skipped else 0
+            print(f"FAIL: {masked(t)} is a tar that holds identifiers; redact its tree before packing it", file=sys.stderr)
+        for n in named:
+            print(f"FAIL: {masked(n)} has an identifier in its name; rename it before the archive is packed", file=sys.stderr)
+        return 1 if skipped or named else 0
     root = args.root
     lab = lab_account()
 
     paths = []
     for p in tracked(root):
         full = os.path.join(root, p)
-        # A tracked symlink or a file deleted in the working tree has nothing of its own to read.
-        # The allowlist names tracked paths, whose identifiers are counted against those paths already.
-        if p != ALLOWLIST and not os.path.islink(full) and os.path.isfile(full):
+        # A file deleted in the working tree is not what the commit publishes, so it is left to the commit's own scan.
+        if os.path.islink(full) or os.path.exists(full):
             paths.append((p, full, lab))
 
     found = {}
@@ -417,7 +447,7 @@ def main():
     allowed = load_allowlist(root)
     failures = 0
     for p, e in unreadable:
-        print(f"FAIL: {p} could not be read ({e}), so its content was not checked")
+        print(f"FAIL: {masked(p)} could not be read ({e}), so its content was not checked")
         failures += 1
     for p in sorted(set(found) | set(allowed)):
         hits = found.get(p, [])
@@ -426,22 +456,25 @@ def main():
         if have == want and (have == 0 or digest(hits) == want_digest):
             continue
         failures += 1
+        # The path is printed masked, because an identifier in a file's name would otherwise reach the CI log whole.
+        shown = masked(p)
         if want == 0:
-            print(f"FAIL: {p} holds {have} identifier(s) and is not in {ALLOWLIST}")
+            print(f"FAIL: {shown} holds {have} identifier(s) and is not in {ALLOWLIST}")
         elif have == 0:
-            print(f"FAIL: {p} is listed with {want} but holds none (remove its line from {ALLOWLIST})")
+            print(f"FAIL: {shown} is listed with {want} but holds none (remove its line from {ALLOWLIST})")
         elif have == want:
-            print(f"FAIL: {p} holds its listed {want} identifier(s), but not the values {ALLOWLIST} pinned")
+            print(f"FAIL: {shown} holds its listed {want} identifier(s), but not the values {ALLOWLIST} pinned")
         else:
-            print(f"FAIL: {p} holds {have} identifier(s), {ALLOWLIST} allows exactly {want}")
+            print(f"FAIL: {shown} holds {have} identifier(s), {ALLOWLIST} allows exactly {want}")
         for loc, name, value in hits[:3]:
-            print(f"  {p}:{loc}: {value[:4]}… ({name})")
+            print(f"  {shown}:{loc}: {value[:4]}… ({name})")
     # A listed file's bare matches are not judged: its baseline was taken without knowing the account.
     for p in sorted(set(bare) - set(allowed)):
         failures += 1
-        print(f"FAIL: {p} holds the lab account {len(bare[p])} time(s) with no AWS context")
+        shown = masked(p)
+        print(f"FAIL: {shown} holds the lab account {len(bare[p])} time(s) with no AWS context")
         for loc, _, _ in bare[p][:3]:
-            print(f"  {p}:{loc}: (bare lab account)")
+            print(f"  {shown}:{loc}: (bare lab account)")
 
     if failures:
         print(f"check-lab-identifiers: {failures} finding(s)", file=sys.stderr)
