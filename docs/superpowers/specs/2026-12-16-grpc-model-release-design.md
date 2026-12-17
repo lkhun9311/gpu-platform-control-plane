@@ -211,7 +211,7 @@ Mutations, each run and reverted:
 
 ## Review findings
 
-A review of the first version (codex, `gpt-6.3-astra`, high, no prompt) raised ten findings.
+A static review of the first version, given the diff and no prompt, raised ten findings.
 Each was fixed after a test that failed for the finding's reason (run 2026-12-16, all ten red together, then green);
 none was rejected.
 
@@ -242,7 +242,7 @@ design review, raised eight more; all were fixed, the first seven after a test t
 | 17 | P2: the rehearsal client's follow verbs did not pass the written UID | none in the unit suite; the rehearsal's streams now carry it, and `matches` compares it with the object | `create-follow` and `rollback-follow` send the `Release`'s UID |
 | 18 | P2: the rehearsal printed PASS when a cleanup step failed | a copy of `teardown` with failing `kubectl` and `ko_delete` counted 3 failures, and 0 when they succeed | each failed step is counted and fails the run |
 
-A third review round (codex, the same settings) raised six more; all were fixed, five after a test that failed first.
+A third review round, run the same way, raised six more; all were fixed, five after a test that failed first.
 
 | # | Finding | Test, and how it failed first | Fix |
 |---|---|---|---|
