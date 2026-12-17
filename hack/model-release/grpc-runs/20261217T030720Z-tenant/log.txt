@@ -1,17 +1,17 @@
 
-===== 0. preflight (throwaway) (02:59:06) =====
+===== 0. preflight (throwaway) (03:07:20) =====
 target=throwaway
-commit=c12cfa55c6f187bce8b663e43d9fe06b6be882e0
+commit=4201a7dfdf395dcb1048ffff45e2462ea49b371e
 go_and_config_diff_from_origin_dev=3 files
 release_namespace=relrh-serving
 r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
 r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
-operator=controller:grpc-release-rh-c12cfa55c6f1 built from this commit
+operator=controller:grpc-release-rh-4201a7dfdf39 built from this commit
 
-===== 1. build the images (02:59:07) =====
-built the images tagged grpc-release-rh-c12cfa55c6f1
+===== 1. build the images (03:07:21) =====
+built the images tagged grpc-release-rh-4201a7dfdf39
 
-===== 1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks (02:59:12) =====
+===== 1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks (03:07:28) =====
 + ko_create grpc-release <marker> --kubeconfig <work>/kubeconfig
 Creating cluster "grpc-release" ...
  • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
@@ -32,12 +32,12 @@ You can now use your cluster with:
 kubectl cluster-info --context kind-grpc-release --kubeconfig <work>/kubeconfig
 
 Thanks for using kind! 😊
-+ kind load docker-image control-api:grpc-release-rh-c12cfa55c6f1 --name grpc-release
-Image: "control-api:grpc-release-rh-c12cfa55c6f1" with ID "sha256:b40fed3e847484af675dcb6798446f04f6694ab5c028dd10b33a27e0bafef07a" not yet present on node "grpc-release-control-plane", loading...
-+ kind load docker-image controller:grpc-release-rh-c12cfa55c6f1 --name grpc-release
-Image: "controller:grpc-release-rh-c12cfa55c6f1" with ID "sha256:c7440957c9b6cb10d1b71a2b4c9bda07c5222cf4524ea91a97cd17f1a0e44022" not yet present on node "grpc-release-control-plane", loading...
-+ kind load docker-image benchharness:grpc-release-rh-c12cfa55c6f1 --name grpc-release
-Image: "benchharness:grpc-release-rh-c12cfa55c6f1" with ID "sha256:9deaa685a2763b8c35f459f6b06401158728712f0c78e62178b02999d05014e4" not yet present on node "grpc-release-control-plane", loading...
++ kind load docker-image control-api:grpc-release-rh-4201a7dfdf39 --name grpc-release
+Image: "control-api:grpc-release-rh-4201a7dfdf39" with ID "sha256:b02fa3dd99e31d4d648cff9f5f674a14f9b39d70c22a6c096eaeb7ac3aff3bc7" not yet present on node "grpc-release-control-plane", loading...
++ kind load docker-image controller:grpc-release-rh-4201a7dfdf39 --name grpc-release
+Image: "controller:grpc-release-rh-4201a7dfdf39" with ID "sha256:66bf6e960a30c9346cd614bc1ef760527bf3dbe4b910078982c160c9f62e4766" not yet present on node "grpc-release-control-plane", loading...
++ kind load docker-image benchharness:grpc-release-rh-4201a7dfdf39 --name grpc-release
+Image: "benchharness:grpc-release-rh-4201a7dfdf39" with ID "sha256:d1a79e871b7aa409eac0b24135ed343a7f9603bbbb54f0dc057acd726c536548" not yet present on node "grpc-release-control-plane", loading...
 + k apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.17.0/cert-manager.yaml
 namespace/cert-manager created
 customresourcedefinition.apiextensions.k8s.io/certificaterequests.cert-manager.io created
@@ -203,40 +203,14 @@ rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election
 clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
 clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
 service/gpu-platform-control-plane-webhook-service serverside-applied
-certificate.cert-manager.io/gpu-platform-control-plane-serving-cert serverside-applied
-issuer.cert-manager.io/gpu-platform-control-plane-selfsigned-issuer serverside-applied
-validatingwebhookconfiguration.admissionregistration.k8s.io/gpu-platform-control-plane-validating-webhook-configuration serverside-applied
-Error from server (InternalError): Internal error occurred: failed calling webhook "mdeployment.kb.io": failed to call webhook: Post "https://kueue-webhook-service.kueue-system.svc:443/mutate-apps-v1-deployment?timeout=10s": dial tcp 10.96.166.99:443: connect: connection refused
-  apply <work>/operator.yaml failed (attempt 1), retrying
-namespace/gpu-platform-control-plane-system serverside-applied
-serviceaccount/gpu-platform-control-plane-controller-manager serverside-applied
-role.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-admin-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-editor-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-gpuquotapolicy-viewer-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-admin-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-editor-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-inferencedeployment-viewer-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-reader serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-admin-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-editor-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-mltrainingjob-viewer-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-admin-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-editor-role serverside-applied
-clusterrole.rbac.authorization.k8s.io/gpu-platform-control-plane-nodehealth-viewer-role serverside-applied
-rolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-leader-election-rolebinding serverside-applied
-clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-manager-rolebinding serverside-applied
-clusterrolebinding.rbac.authorization.k8s.io/gpu-platform-control-plane-metrics-auth-rolebinding serverside-applied
-service/gpu-platform-control-plane-webhook-service serverside-applied
 deployment.apps/gpu-platform-control-plane-controller-manager serverside-applied
 certificate.cert-manager.io/gpu-platform-control-plane-serving-cert serverside-applied
 issuer.cert-manager.io/gpu-platform-control-plane-selfsigned-issuer serverside-applied
 validatingwebhookconfiguration.admissionregistration.k8s.io/gpu-platform-control-plane-validating-webhook-configuration serverside-applied
-+ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:grpc-release-rh-c12cfa55c6f1
++ k -n gpu-platform-control-plane-system set image deployment.apps/gpu-platform-control-plane-controller-manager *=controller:grpc-release-rh-4201a7dfdf39
 deployment.apps/gpu-platform-control-plane-controller-manager image updated
 + k -n gpu-platform-control-plane-system rollout status deployment.apps/gpu-platform-control-plane-controller-manager --timeout=300s
+Waiting for deployment spec update to be observed...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 out of 1 new replicas have been updated...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 0 of 1 updated replicas are available...
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
@@ -244,7 +218,7 @@ Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout t
 Waiting for deployment "gpu-platform-control-plane-controller-manager" rollout to finish: 1 old replicas are pending termination...
 deployment "gpu-platform-control-plane-controller-manager" successfully rolled out
 
-===== 1c. two tenants, each with its own namespace (03:00:34) =====
+===== 1c. two tenants, each with its own namespace (03:09:01) =====
 namespace/relrh-serving serverside-applied
 namespace/other-serving serverside-applied
 gpuquotapolicy.platform.lkhun9311.github.io/relrh-quota serverside-applied
@@ -252,7 +226,7 @@ gpuquotapolicy.platform.lkhun9311.github.io/other-quota serverside-applied
 pod/webhook-probe
   webhooks_answer: true
 
-===== 2. deploy the control API with its RBAC (03:00:34) =====
+===== 2. deploy the control API with its RBAC (03:09:01) =====
 serviceaccount/control-api created
 secret/control-api-db created
 secret/control-api-config created
@@ -260,21 +234,21 @@ deployment.apps/postgres created
 service/postgres created
 deployment.apps/control-api created
 service/control-api created
-+ k -n grpc-release-api-20261217025906-21966 rollout status deploy/postgres --timeout=300s
++ k -n grpc-release-api-20261217030720-24095 rollout status deploy/postgres --timeout=300s
 Waiting for deployment "postgres" rollout to finish: 0 of 1 updated replicas are available...
 deployment "postgres" successfully rolled out
-+ k -n grpc-release-api-20261217025906-21966 rollout status deploy/control-api --timeout=300s
++ k -n grpc-release-api-20261217030720-24095 rollout status deploy/control-api --timeout=300s
 Waiting for deployment "control-api" rollout to finish: 0 of 1 updated replicas are available...
 deployment "control-api" successfully rolled out
 
-===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (03:00:51) =====
+===== 3. the deployment to release, serving r1 (set up with kubectl, not through the API) (03:09:19) =====
 inferencedeployment.platform.lkhun9311.github.io/chat-rh created
 r1 Ready at generation 1
 Forwarding from 127.0.0.1:39091 -> 9090
 Forwarding from [::1]:39091 -> 9090
 Handling connection for 39091
 
-===== 4. writes the tenant rule refuses (03:00:55) =====
+===== 4. writes the tenant rule refuses (03:09:22) =====
 Handling connection for 39091
 
 FAILURE: Build failed with an exception.
@@ -322,21 +296,21 @@ Execution failed for task ':releaseCli' (registered in build file 'build.gradle'
 BUILD FAILED in 1s
   refused_writes_left_the_object_unchanged: true
 
-===== 5. tenant-read: t-viewer in relrh-serving (03:00:59) =====
+===== 5. tenant-read: t-viewer in relrh-serving (03:09:26) =====
 Handling connection for 39091
   tenant_read_matches_controller: true
 
-===== 6. release r2 through the API as t-admin and follow it (03:01:00) =====
+===== 6. release r2 through the API as t-admin and follow it (03:09:27) =====
 Handling connection for 39091
-  release_states: ["PROGRESSING","PROGRESSING","PROGRESSING","READY"]
+  release_states: ["PROGRESSING","PROGRESSING","READY"]
   release_ready_at_generation: 2
 
-===== 7. roll back through the API as t-admin and follow it (03:01:03) =====
+===== 7. roll back through the API as t-admin and follow it (03:09:30) =====
 Handling connection for 39091
   rollback_states: ["PROGRESSING","PROGRESSING","READY"]
   rollback_ready_at_generation: 3
 
-===== 8. the history is one deep (03:01:05) =====
+===== 8. the history is one deep (03:09:32) =====
 Handling connection for 39091
 
 FAILURE: Build failed with an exception.
@@ -354,15 +328,14 @@ Execution failed for task ':releaseCli' (registered in build file 'build.gradle'
 BUILD FAILED in 1s
   second_rollback_refused: true
 
-===== 9. verdict and cleanup (03:01:07) =====
+===== 9. verdict and cleanup (03:09:34) =====
 {
   "target": "throwaway",
-  "commit": "c12cfa55c6f187bce8b663e43d9fe06b6be882e0",
+  "commit": "4201a7dfdf395dcb1048ffff45e2462ea49b371e",
   "webhooks_answer": true,
   "refused_writes_left_the_object_unchanged": true,
   "tenant_read_matches_controller": true,
   "release_states": [
-    "PROGRESSING",
     "PROGRESSING",
     "PROGRESSING",
     "READY"
@@ -376,12 +349,12 @@ BUILD FAILED in 1s
   "rollback_ready_at_generation": 3,
   "second_rollback_refused": true
 }
-+ kc delete clusterrolebinding.rbac.authorization.k8s.io/grpc-release-api-20261217025906-21966 --ignore-not-found --wait=false
-clusterrolebinding.rbac.authorization.k8s.io "grpc-release-api-20261217025906-21966" deleted
-+ kc delete clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261217025906-21966 --ignore-not-found --wait=false
-clusterrole.rbac.authorization.k8s.io "grpc-release-api-20261217025906-21966" deleted
-+ kc delete namespace/grpc-release-api-20261217025906-21966 --ignore-not-found --wait=false
-namespace "grpc-release-api-20261217025906-21966" deleted
-d548dcef800105edf423ab630cdeccc44353076f46338278d08d908e9b8e0329
++ kc delete clusterrolebinding.rbac.authorization.k8s.io/grpc-release-api-20261217030720-24095 --ignore-not-found --wait=false
+clusterrolebinding.rbac.authorization.k8s.io "grpc-release-api-20261217030720-24095" deleted
++ kc delete clusterrole.rbac.authorization.k8s.io/grpc-release-api-20261217030720-24095 --ignore-not-found --wait=false
+clusterrole.rbac.authorization.k8s.io "grpc-release-api-20261217030720-24095" deleted
++ kc delete namespace/grpc-release-api-20261217030720-24095 --ignore-not-found --wait=false
+namespace "grpc-release-api-20261217030720-24095" deleted
+e3c37bdc41b28c7a6bb2c8b5051949eec053bc7b07ba75a16923eb8f11d235b5
 cluster grpc-release deleted
-PASS: hack/model-release/grpc-runs/20261217T025906Z-tenant
+PASS: hack/model-release/grpc-runs/20261217T030720Z-tenant

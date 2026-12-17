@@ -337,18 +337,18 @@ targets; the tenant's viewer and another tenant's admin are refused there.
 The cluster-scoped objects the run creates carry a per-run suffix, are created with `kubectl create` only, and
 teardown deletes only what create returned; a failed cleanup step fails the run.
 
-Record: `hack/model-release/grpc-runs/20261217T025906Z-tenant/` (commit `c12cfa55`, the branch after the fifth review round), PASS.
-Earlier passes at `b19585fa`, `61a4be10` and `8161d6c4` passed the same checks before the later fixes; they were
+Record: `hack/model-release/grpc-runs/20261217T030720Z-tenant/` (commit `4201a7df`, the branch after the sixth review round), PASS.
+Earlier passes at `b19585fa`, `61a4be10`, `8161d6c4` and `c12cfa55` passed the same checks before the later fixes; they were
 replaced by this one, and a run cut short by a full disk was removed without being kept.
 How many `PROGRESSING` messages a stream holds depends on where the 200ms polls fall in the rollout, since a message is
-sent only when the status changes; the run at `8161d6c4` held two and four states where this one holds four and three.
+sent only when the status changes; the run at `c12cfa55` held four and three states where this one holds three each.
 
 | Check | Result |
 |---|---|
 | webhooks | `vgpupod.kb.io` registered and admitted a dry-run Pod in the guarded namespace |
 | the viewer's create and rollback, the other tenant's create | `PERMISSION_DENIED` all three; the object's generation unchanged |
 | the viewer streams the deployment | one message, `READY` at generation 1, equal to the controller's status and condition |
-| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING` ("deployment not yet observed"), `PROGRESSING` twice ("waiting for old replicas to drain", one and then two ready replicas), `READY` ("all replicas ready") |
+| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING` ("deployment not yet observed"), `PROGRESSING` ("waiting for old replicas to drain"), `READY` ("all replicas ready") |
 | the tenant admin's rollback, naming the release's UID and generation 2 | generation 3, r1; stream `PROGRESSING` ("deployment not yet observed"), `PROGRESSING` ("waiting for old replicas to drain"), `READY` ("all replicas ready") |
 | UID | the one `Release` returned, sent by the follow verbs, and the one in every streamed message |
 | second rollback | `FAILED_PRECONDITION`, "no release is kept to roll back to" |
