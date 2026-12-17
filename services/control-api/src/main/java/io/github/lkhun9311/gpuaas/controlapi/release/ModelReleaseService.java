@@ -119,7 +119,11 @@ public class ModelReleaseService implements ModelReleaseUseCase {
     public RolloutStatus status(Caller caller, String namespace, String name) {
         requireRef(namespace, name);
         authorize(caller, namespace, false);
-        return find(namespace, name).status();
+        DeploymentState state = find(namespace, name);
+        // The namespace may have passed to another tenant while the object was read, and the status carries that
+        // tenant's UID and condition message, so the check is made again before anything is returned.
+        authorize(caller, namespace, false);
+        return state.status();
     }
 
     /**

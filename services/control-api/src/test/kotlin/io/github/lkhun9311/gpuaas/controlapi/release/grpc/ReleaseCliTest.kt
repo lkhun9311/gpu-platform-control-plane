@@ -1,0 +1,76 @@
+package io.github.lkhun9311.gpuaas.controlapi.release.grpc
+
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.CreateReleaseRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineImplBase
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.ModelReleaseServiceGrpcKt.ModelReleaseServiceCoroutineStub
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.Release
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.RolloutStatus
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.StreamRolloutRequest
+import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.release
+import io.grpc.Metadata
+import io.grpc.Status
+import io.grpc.StatusException
+import io.grpc.inprocess.InProcessChannelBuilder
+import io.grpc.inprocess.InProcessServerBuilder
+import java.time.Duration
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+
+/** The rehearsal client's own deadlines, against a server that accepts each call and never answers it. */
+class ReleaseCliTest {
+
+    /** Answers a create at once, so a follow reaches the stream, and leaves every stream open. */
+    private val silent = object : ModelReleaseServiceCoroutineImplBase() {
+        override suspend fun createRelease(request: CreateReleaseRequest): Release {
+            if (request.release.releaseId == "hang") awaitCancellation()
+            return release {
+                generation = 2
+                uid = "u-1"
+            }
+        }
+
+        override fun streamRollout(request: StreamRolloutRequest): Flow<RolloutStatus> = flow { awaitCancellation() }
+    }
+
+    private fun statusOfVerb(vararg verbArgs: String): Status.Code {
+        val name = InProcessServerBuilder.generateName()
+        val server = InProcessServerBuilder.forName(name).addService(silent).build().start()
+        val channel = InProcessChannelBuilder.forName(name).build()
+        try {
+            val args = arrayOf("in-process", "alice", *verbArgs)
+            val short = Duration.ofMillis(300)
+            // The outer bound turns a client without a deadline into a failed test rather than a hung build.
+            return runBlocking {
+                withTimeout(10_000) {
+                    try {
+                        runVerb(ModelReleaseServiceCoroutineStub(channel), Metadata(), args, short, short) {}
+                        Status.Code.OK
+                    } catch (e: StatusException) {
+                        e.status.code
+                    }
+                }
+            }
+        } finally {
+            channel.shutdownNow()
+            server.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aCallTheServerNeverAnswersEndsAtTheClientDeadline() {
+        assertThat(statusOfVerb("create", "serving-a", "chat", "hang", "stub://chat/r2"))
+            .isEqualTo(Status.Code.DEADLINE_EXCEEDED)
+    }
+
+    /** The follow gets its own deadline, so the create's spent budget does not cut it short or leave it unbounded. */
+    @Test
+    fun aFollowTheServerNeverEndsEndsAtTheClientDeadline() {
+        assertThat(statusOfVerb("create-follow", "serving-a", "chat", "r2", "stub://chat/r2"))
+            .isEqualTo(Status.Code.DEADLINE_EXCEEDED)
+    }
+}

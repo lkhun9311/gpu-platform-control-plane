@@ -99,14 +99,25 @@ k()    { kc "$@"; }
 # own_create FILE: creates the objects in FILE, never updates one, and remembers each one it created.
 # Teardown deletes only what is remembered here, so an object of the same name made by someone else is neither
 # changed nor removed: create refuses it, and it is never recorded.
+# A signal that arrives while the create runs is held until its output is recorded.
+# Bash runs the trap as soon as the create returns, which is before the names are read, so teardown would otherwise
+# miss a ClusterRoleBinding that was just made.
 own_create() {
   local out rc o
+  HOLD=1
   out=$(kc create -f "$1" -o name 2>>"$LOG")
   rc=$?
   while read -r o; do
     [ -n "$o" ] && OWNED+=("$o")
   done <<<"$out"
+  HOLD=0
+  [ -z "$HELD" ] || die "interrupted ($HELD)"
   return $rc
+}
+HOLD=0
+HELD=""
+on_signal() {
+  if [ "$HOLD" = 1 ]; then HELD=$1; else die "interrupted ($1)"; fi
 }
 teardown() {
   # kubectl was started directly, so $PF is the forwarder itself and not a subshell around it.
@@ -134,7 +145,8 @@ die() {
   [ "$CLEANUP_FAILED" = 0 ] || log "teardown: $CLEANUP_FAILED cleanup step(s) failed; remove what is left by hand"
   exit 1
 }
-trap 'die "interrupted"' INT TERM
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
 
 # cli USER PASSWORD ARGS...: one ModelReleaseService call; prints its JSON lines.
 # Gradle turns every non-zero exit into 1, so a refusal is told from a broken client by the JSON it printed.
@@ -285,8 +297,10 @@ log "built the images tagged $TAG"
 
 if [ "$TARGET" = throwaway ]; then
   step "1b. the cluster, cert-manager, Kueue, the CRDs and the operator with its webhooks"
-  run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
+  # Set before the create, so a signal between the create and this line cannot leave the cluster unowned.
+  # Teardown still deletes only a cluster whose ownership marker this run wrote.
   OWN_CLUSTER=1
+  run ko_create "$KIND_CLUSTER" "$KO_MARK" --kubeconfig "$KCFG" || die "kind create"
   for img in "control-api:$TAG" "controller:$TAG" "$STUB_IMAGE"; do
     run kind load docker-image "$img" --name "$KIND_CLUSTER" || die "kind load $img"
   done
@@ -602,8 +616,11 @@ if [ "$CLEANUP_FAILED" != 0 ]; then
   exit 1
 fi
 if [ "$TARGET" = throwaway ]; then
-  if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
-    log "FAILED at: cluster $KIND_CLUSTER is still listed after teardown"
+  # Only an explicit "not listed" counts, so a kind that cannot list its clusters does not read as a deletion.
+  listed=0
+  ko_listed "$KIND_CLUSTER" 2>>"$LOG" || listed=$?
+  if [ "$listed" != 1 ]; then
+    log "FAILED at: cluster $KIND_CLUSTER is still listed after teardown, or kind could not list (code $listed)"
     exit 1
   fi
   log "cluster $KIND_CLUSTER deleted"

@@ -716,6 +716,31 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
+     * A namespace handed to another tenant between the first check and the read does not show the former tenant the
+     * new tenant's deployment.
+     * A read leaks the status, UID and condition message, and a terminal status ends a stream before its next poll.
+     */
+    @Test
+    fun aNamespaceReassignedDuringAStatusReadIsNotShown() {
+        val live = KubernetesTenantNamespaces(client)
+        var reads = 0
+        val racing = object : TenantNamespaces {
+            override fun read(): TenantNamespaces.Policies {
+                val snapshot = live.read()
+                if (reads++ == 0) {
+                    client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                    policy("team-a", "serving-z")
+                    policy("team-c", "serving-a")
+                }
+                return snapshot
+            }
+        }
+        val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+        val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+        assertThatThrownBy { service.status(alice, "serving-a", "chat") }.isInstanceOf(ReleaseDeniedException::class.java)
+    }
+
+    /**
      * After the route was renamed outside this API, what serves is no longer the recorded release, so the next release
      * keeps it as an unnamed predecessor rather than under the old route's release ID.
      */

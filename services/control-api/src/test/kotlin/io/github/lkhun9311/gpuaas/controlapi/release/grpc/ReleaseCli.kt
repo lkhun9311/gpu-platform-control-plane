@@ -13,6 +13,7 @@ import io.github.lkhun9311.gpuaas.controlapi.grpc.v1.streamRolloutRequest
 import io.grpc.Metadata
 import io.grpc.StatusException
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder
+import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -46,83 +47,18 @@ fun main(args: Array<String>) {
         System.err.println("RELEASE_CLI_PASSWORD is not set")
         exitProcess(2)
     }
-    val (target, user, verb, namespace, name) = args
+    val (target, user) = args
     val headers = Metadata().apply {
         put(AUTHORIZATION, "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray()))
     }
     val channel = NettyChannelBuilder.forTarget(target).usePlaintext().build()
     val stub = ModelReleaseServiceCoroutineStub(channel)
-    val ref = deploymentRef {
-        this.namespace = namespace
-        this.name = name
-    }
     val printer = JsonFormat.printer().omittingInsignificantWhitespace().includingDefaultValueFields()
-    fun print(m: MessageOrBuilder) {
-        println(printer.print(m))
-        System.out.flush()
-    }
-    // The write's UID goes with its generation, so an object deleted and created again before the first read is not
-    // followed as this release.
-    suspend fun follow(written: Release) = stub.streamRollout(
-        streamRolloutRequest {
-            deployment = ref
-            generation = written.generation
-            uid = written.uid
-        },
-        headers,
-    ).collect { print(it) }
     val code = try {
         runBlocking {
-            when (verb) {
-                "create", "create-follow" -> {
-                    val r = stub.createRelease(
-                        createReleaseRequest {
-                            deployment = ref
-                            release = releaseSpec {
-                                releaseId = args[5]
-                                storageUri = args[6]
-                            }
-                        },
-                        headers,
-                    )
-                    print(r)
-                    if (verb == "create-follow") {
-                        follow(r)
-                    }
-                }
-                "rollback", "rollback-follow" -> {
-                    // The expected UID and generation come as a pair or not at all, because one without the other would
-                    // be dropped and the rollback sent unconditionally.
-                    if (args.size != 5 && args.size != 7) {
-                        System.err.println("usage: <host:port> <user> $verb <namespace> <name> [<expected uid> <expected generation>]")
-                        exitProcess(2)
-                    }
-                    val r = stub.rollbackRelease(
-                        rollbackReleaseRequest {
-                            deployment = ref
-                            if (args.size >= 7) {
-                                uid = args[5]
-                                generation = args[6].toLong()
-                            }
-                        },
-                        headers,
-                    )
-                    print(r)
-                    if (verb == "rollback-follow") {
-                        follow(r)
-                    }
-                }
-                "stream" -> stub.streamRollout(
-                    streamRolloutRequest {
-                        deployment = ref
-                        generation = args[5].toLong()
-                    },
-                    headers,
-                ).collect { print(it) }
-                else -> {
-                    System.err.println("unknown verb $verb")
-                    exitProcess(2)
-                }
+            runVerb(stub, headers, args) { m ->
+                println(printer.print(m))
+                System.out.flush()
             }
         }
         0
@@ -134,4 +70,94 @@ fun main(args: Array<String>) {
         channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
     }
     exitProcess(code)
+}
+
+// The client sets its own deadlines, a little past the server's 10 s call and 5 min stream limits.
+// The server's limits end the call on the server, and a port-forward that accepts the connection and then forwards
+// nothing would keep that end from the client, which would then wait for ever and hold the rehearsal cluster.
+internal val CALL_DEADLINE: Duration = Duration.ofSeconds(60)
+internal val STREAM_DEADLINE: Duration = Duration.ofMinutes(6)
+
+/**
+ * Runs one verb with [args] laid out as for main, printing each answer through [print].
+ * It is apart from main so a test can run it against a server that never answers.
+ */
+internal suspend fun runVerb(
+    stub: ModelReleaseServiceCoroutineStub,
+    headers: Metadata,
+    args: Array<String>,
+    callDeadline: Duration = CALL_DEADLINE,
+    streamDeadline: Duration = STREAM_DEADLINE,
+    print: (MessageOrBuilder) -> Unit,
+) {
+    val (_, _, verb, namespace, name) = args
+    // A deadline is fixed when the stub is made, so each call takes a fresh one and a follow does not inherit what
+    // the create before it spent.
+    fun call() = stub.withDeadlineAfter(callDeadline.toMillis(), TimeUnit.MILLISECONDS)
+    fun stream() = stub.withDeadlineAfter(streamDeadline.toMillis(), TimeUnit.MILLISECONDS)
+    val ref = deploymentRef {
+        this.namespace = namespace
+        this.name = name
+    }
+    // The write's UID goes with its generation, so an object deleted and created again before the first read is not
+    // followed as this release.
+    suspend fun follow(written: Release) = stream().streamRollout(
+        streamRolloutRequest {
+            deployment = ref
+            generation = written.generation
+            uid = written.uid
+        },
+        headers,
+    ).collect { print(it) }
+    when (verb) {
+        "create", "create-follow" -> {
+            val r = call().createRelease(
+                createReleaseRequest {
+                    deployment = ref
+                    release = releaseSpec {
+                        releaseId = args[5]
+                        storageUri = args[6]
+                    }
+                },
+                headers,
+            )
+            print(r)
+            if (verb == "create-follow") {
+                follow(r)
+            }
+        }
+        "rollback", "rollback-follow" -> {
+            // The expected UID and generation come as a pair or not at all, because one without the other would
+            // be dropped and the rollback sent unconditionally.
+            if (args.size != 5 && args.size != 7) {
+                System.err.println("usage: <host:port> <user> $verb <namespace> <name> [<expected uid> <expected generation>]")
+                exitProcess(2)
+            }
+            val r = call().rollbackRelease(
+                rollbackReleaseRequest {
+                    deployment = ref
+                    if (args.size >= 7) {
+                        uid = args[5]
+                        generation = args[6].toLong()
+                    }
+                },
+                headers,
+            )
+            print(r)
+            if (verb == "rollback-follow") {
+                follow(r)
+            }
+        }
+        "stream" -> stream().streamRollout(
+            streamRolloutRequest {
+                deployment = ref
+                generation = args[5].toLong()
+            },
+            headers,
+        ).collect { print(it) }
+        else -> {
+            System.err.println("unknown verb $verb")
+            exitProcess(2)
+        }
+    }
 }

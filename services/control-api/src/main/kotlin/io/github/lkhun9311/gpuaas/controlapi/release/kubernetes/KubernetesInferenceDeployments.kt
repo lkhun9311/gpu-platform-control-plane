@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource
 import io.fabric8.kubernetes.client.KubernetesClient
+import io.fabric8.kubernetes.client.RequestConfigBuilder
 import io.fabric8.kubernetes.client.KubernetesClientException
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext
 import io.github.lkhun9311.gpuaas.controlapi.error.InvalidRequestException
@@ -53,6 +54,14 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
     // Trailing content after the first value is an error, so two records run together are not read as the first one.
     private val json = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
 
+    // Writes go through a client that does not retry.
+    // Fabric8 schedules a 429 or 5xx retry on its own executor, and interrupting the caller at the RPC deadline does
+    // not cancel it, so a retried update could land after the caller was told the release did not happen.
+    // Reads keep the shared client's retries, because a late read changes nothing.
+    private val writer: KubernetesClient = client.newClient(
+        RequestConfigBuilder(client.configuration.requestConfig).withRequestRetryBackoffLimit(0).build(),
+    ).adapt(KubernetesClient::class.java)
+
     override fun find(namespace: String, name: String): Optional<DeploymentState> =
         Optional.ofNullable(kube { resource(namespace, name).get() }?.let { toState(it) })
 
@@ -83,7 +92,7 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
             annotations[PREVIOUS_RELEASE_ANNOTATION] = encode(previous)
         }
         val written = try {
-            kube { client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }
+            kube { writer.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace(read.namespace).resource(obj).update() }
         } catch (e: KubernetesClientException) {
             throw when (e.code) {
                 409 -> ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")

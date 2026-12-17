@@ -11,6 +11,7 @@ import io.github.lkhun9311.gpuaas.controlapi.release.ClusterUnavailableException
 import io.github.lkhun9311.gpuaas.controlapi.release.ConcurrentReleaseException
 import io.github.lkhun9311.gpuaas.controlapi.release.ModelRelease
 import java.net.ServerSocket
+import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
@@ -85,6 +86,46 @@ class KubernetesAdaptersTest {
             KubernetesClientBuilder().withConfig(config).build().use { c ->
                 assertThatThrownBy { KubernetesTenantNamespaces(c).read() }
                     .isInstanceOf(ClusterUnavailableException::class.java)
+            }
+        } finally {
+            busy.destroy()
+        }
+    }
+
+    /**
+     * A write the apiserver answers with 503 is not retried by the client.
+     * The call runs under the RPC's deadline, and interrupting it stops the wait but not Fabric8's own scheduled
+     * retries, so a retried update could land after the caller was told the deadline passed.
+     */
+    @Test
+    fun aRefusedWriteIsNotRetriedByTheClient() {
+        val busy = KubernetesMockServer(false)
+        busy.init()
+        try {
+            val path = "/apis/platform.lkhun9311.github.io/v1/namespaces/serving-a/inferencedeployments/chat"
+            val d = GenericKubernetesResource()
+            d.apiVersion = "platform.lkhun9311.github.io/v1"
+            d.kind = "InferenceDeployment"
+            d.metadata = ObjectMetaBuilder().withName("chat").withNamespace("serving-a").withResourceVersion("7").build()
+            d.additionalProperties["spec"] = mutableMapOf<String, Any?>(
+                "model" to mutableMapOf("name" to "chat", "storageUri" to "stub://chat/r1"),
+                "image" to "engine:v1",
+                "replicas" to 1,
+            )
+            busy.expect().get().withPath(path).andReturn(200, d).always()
+            busy.expect().put().withPath(path).andReturn(503, "{}").always()
+            // Retries left on, with a short interval, so a client that retries would show it in the count below.
+            val config = ConfigBuilder().withMasterUrl(busy.url("/")).withRequestRetryBackoffLimit(3)
+                .withRequestRetryBackoffInterval(1).build()
+            KubernetesClientBuilder().withConfig(config).build().use { c ->
+                val adapter = KubernetesInferenceDeployments(c)
+                val read = adapter.find("serving-a", "chat").orElseThrow()
+                val before = busy.requestCount
+                val next = ModelRelease("r2", "stub://chat/r2", "engine:v2", "")
+                assertThatThrownBy { adapter.write(read, next, read.serving()) }
+                    .isInstanceOf(ClusterUnavailableException::class.java)
+                // One GET re-reads the object, and one PUT is the write itself.
+                assertThat(busy.requestCount - before).isEqualTo(2)
             }
         } finally {
             busy.destroy()
