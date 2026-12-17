@@ -60,8 +60,7 @@ KUEUE_VERSION=v0.18.3
 OPNS=gpu-platform-control-plane-system
 ADMIN_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 TENANT_PW=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
-# The run's ID in the name means a node labelled with it can only be this run's, which lets teardown remove the nodes of
-# a create that was cut before ko_create wrote its ownership marker.
+# The run's ID in the name makes a clash with another run unlikely; teardown still removes only the nodes ko_create recorded.
 KIND_CLUSTER=grpc-release-$RUN
 KCTX=kind-$KIND_CLUSTER
 STUB_IMAGE=benchharness:$TAG
@@ -134,10 +133,10 @@ teardown() {
     CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
   fi
   if [ "$OWN_CLUSTER" = 1 ]; then
-    # kind create --retain keeps the nodes of a create cut short, and ko_create writes the marker only once it returns.
-    # Step 1b saw the run's own name absent before the create, so the nodes under it now are the ones this run made.
-    if [ ! -f "$KO_MARK" ] && [ -n "$(ko_nodes "$KIND_CLUSTER")" ] && ! ko_record "$KIND_CLUSTER" "$KO_MARK" 2>&1 | scrub >>"$LOG"; then
-      log "teardown: could not record the nodes of the interrupted create of $KIND_CLUSTER"
+    # Only nodes in the marker ko_create wrote are removed, so nodes under the name with no marker are left up.
+    # Seeing the name free before the create does not make them this run's: another run can take it in between.
+    if [ ! -f "$KO_MARK" ] && [ -n "$(ko_nodes "$KIND_CLUSTER")" ]; then
+      log "teardown: nodes labelled $KIND_CLUSTER have no ownership marker of this run, so they are left up; remove them by hand if this run made them"
       CLEANUP_FAILED=$((CLEANUP_FAILED + 1))
     fi
     if ! ko_delete "$KIND_CLUSTER" "$KO_MARK" "$KCFG" 2>&1 | scrub >>"$LOG"; then
