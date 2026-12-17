@@ -17,6 +17,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/usage"
 )
@@ -276,6 +277,39 @@ var _ = Describe("the usage ledger", func() {
 		Expect(db.QueryRow(`SELECT length(request_id) FROM usage_records`).Scan(&n)).To(Succeed())
 		Expect(n).To(Equal(usage.MaxIDBytes))
 	})
+
+	// The row carries the trace id of a sampled request span, which is how a reader of the ledger finds its trace,
+	// and nothing for an unsampled one, whose id no backend would hold.
+	// Mutation that turns this red: drop the traceOf call in the handler, or the IsSampled condition.
+	for _, sampled := range []bool{true, false} {
+		It(fmt.Sprintf("stores the request's trace id only when its span is sampled (sampled: %v)", sampled), func() {
+			const callerTrace = "0af7651916cd43dd8448eb211c80319c"
+			gw := serve(func(s *Server) {
+				s.TrustClientTraceContext = true
+				sampler := sdktrace.ParentBased(sdktrace.AlwaysSample())
+				if !sampled {
+					sampler = sdktrace.NeverSample()
+				}
+				s.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler))
+			}, backend(vllmLike(1)))
+			req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(streamBody))
+			req.Header.Set("Authorization", "Bearer "+testKey)
+			req.Header.Set("Traceparent", "00-"+callerTrace+"-b7ad6b7169203331-01")
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			rows(1)
+			page, err := store.After(context.Background(), 0, 10)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.Records).To(HaveLen(1))
+			if sampled {
+				Expect(page.Records[0].TraceID).To(Equal(callerTrace))
+			} else {
+				Expect(page.Records[0].TraceID).To(BeEmpty())
+			}
+		})
+	}
 
 	// The engine served the model the caller named, so its price is that name's, however much of the name the record
 	// keeps.

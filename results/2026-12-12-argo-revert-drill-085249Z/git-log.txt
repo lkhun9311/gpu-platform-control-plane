@@ -1,0 +1,16 @@
+02f28160deea4e8979defd0733c13ea52058e4a5  chore: seed the gateway manifests from 655773d41fa0
+  pins: - digest: sha256:1780f24e2d8800670990a9a2768b766ddcb1e811e8e3d9f77da98b1f7051603c  newName: <account>.dkr.ecr.ap-northeast-2.amazonaws.com/gpu-platform-gateway 
+f603c16b4bd3d6cd72cc98d750b0f0c318663e54 02f28160deea4e8979defd0733c13ea52058e4a5 chore: pin gateway image to digest d411c5c07a26
+  pins: - digest: sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f  newName: localhost:5055/gateway-drill 
+e84d15be72bb26047ea96e87dcc0649bc5bd40b8 f603c16b4bd3d6cd72cc98d750b0f0c318663e54 chore: pin gateway image to digest 857f22bc9ab4
+  pins: - digest: sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1  newName: localhost:5055/gateway-drill 
+4aa239a84a9a2bc26ae72556dd7a854b0d0d4a71 e84d15be72bb26047ea96e87dcc0649bc5bd40b8 Revert "chore: pin gateway image to digest 857f22bc9ab4"
+  pins: - digest: sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f  newName: localhost:5055/gateway-drill 
+d6dbf41110217651bb69046ffcb57af7afb4ccba 4aa239a84a9a2bc26ae72556dd7a854b0d0d4a71 chore: pin gateway image to digest 857f22bc9ab4
+  pins: - digest: sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1  newName: localhost:5055/gateway-drill 
+da4a523e1e90a2034b6a213ea5bc2cf804d4a6c3 d6dbf41110217651bb69046ffcb57af7afb4ccba Revert "chore: pin gateway image to digest 857f22bc9ab4"
+  pins: - digest: sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f  newName: localhost:5055/gateway-drill 
+a83e2150e6ad2e09b2f3e011fae4b801891dfff1 da4a523e1e90a2034b6a213ea5bc2cf804d4a6c3 chore: pin gateway image to digest 857f22bc9ab4
+  pins: - digest: sha256:857f22bc9ab413bb0a86991611b8e18b985a683aef37f59768c2be8c98abe3d1  newName: localhost:5055/gateway-drill 
+0010a9d24357b253f28d9642ff5d841f8db56ade a83e2150e6ad2e09b2f3e011fae4b801891dfff1 Revert "chore: pin gateway image to digest 857f22bc9ab4"
+  pins: - digest: sha256:d411c5c07a26c37e5ca0af798b85c7926fdfef0f48191376137b5590c1d52a7f  newName: localhost:5055/gateway-drill 

@@ -1,0 +1,34 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::               (v3.5.16)
+
+2026-12-12T17:59:32.479Z  INFO 1 --- [billing] [           main] i.g.l.g.billing.BillingApplicationKt     : Starting BillingApplicationKt v0.1.0 using Java 21.0.13.1 with PID 1 (/app/billing.jar started by billing in /)
+2026-12-12T17:59:32.481Z  INFO 1 --- [billing] [           main] i.g.l.g.billing.BillingApplicationKt     : No active profile set, falling back to 1 default profile: "default"
+2026-12-12T17:59:33.233Z  INFO 1 --- [billing] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-12T17:59:33.322Z  INFO 1 --- [billing] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection org.postgresql.jdbc.PgConnection@62c3f556
+2026-12-12T17:59:33.322Z  INFO 1 --- [billing] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-12T17:59:33.335Z  INFO 1 --- [billing] [           main] org.flywaydb.core.FlywayExecutor         : Database: jdbc:postgresql://billing-postgres:5432/billing (PostgreSQL 16.16)
+2026-12-12T17:59:33.358Z  INFO 1 --- [billing] [           main] o.f.core.internal.command.DbValidate     : Successfully validated 3 migrations (execution time 00:00.012s)
+2026-12-12T17:59:33.378Z  INFO 1 --- [billing] [           main] o.f.core.internal.command.DbMigrate      : Current version of schema "public": 3
+2026-12-12T17:59:33.379Z  INFO 1 --- [billing] [           main] o.f.core.internal.command.DbMigrate      : Schema "public" is up to date. No migration necessary.
+2026-12-12T17:59:33.500Z  WARN 1 --- [billing] [           main] o.s.b.c.l.AbstractListenerFactoryBean    : org.springframework.batch.item.ItemStreamReader is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used.
+2026-12-12T17:59:33.501Z  WARN 1 --- [billing] [           main] o.s.b.c.l.AbstractListenerFactoryBean    : org.springframework.batch.item.ItemWriter is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used.
+2026-12-12T17:59:33.501Z  WARN 1 --- [billing] [           main] o.s.b.c.l.AbstractListenerFactoryBean    : org.springframework.batch.item.ItemProcessor is an interface. The implementing class will not be queried for annotation based listener configurations. If using @StepScope on a @Bean method, be sure to return the implementing class so listener annotations can be used.
+2026-12-12T17:59:33.771Z  INFO 1 --- [billing] [           main] i.g.l.g.billing.BillingApplicationKt     : Started BillingApplicationKt in 1.549 seconds (process running for 1.748)
+2026-12-12T17:59:33.793Z  INFO 1 --- [billing] [           main] o.s.b.c.l.s.TaskExecutorJobLauncher      : Job: [FlowJob: [name=rateUsageJob]] launched with the following parameters: [{'priceVersion':'{value=1, type=class java.lang.Long, identifying=true}','tenant':'{value=load, type=class java.lang.String, identifying=true}','windowFrom':'{value=2026-12-12T17:59:09Z, type=class java.lang.String, identifying=true}','windowTo':'{value=2026-12-12T17:59:19Z, type=class java.lang.String, identifying=true}'}]
+2026-12-12T17:59:33.814Z  INFO 1 --- [billing] [           main] o.s.batch.core.job.SimpleStepHandler     : Executing step: [openInvoice]
+2026-12-12T17:59:33.833Z  INFO 1 --- [billing] [           main] o.s.batch.core.step.AbstractStep         : Step: [openInvoice] executed in 18ms
+2026-12-12T17:59:33.843Z  INFO 1 --- [billing] [           main] o.s.batch.core.job.SimpleStepHandler     : Executing step: [rateUsage]
+2026-12-12T17:59:34.195Z  INFO 1 --- [billing] [           main] o.s.batch.core.step.AbstractStep         : Step: [rateUsage] executed in 350ms
+2026-12-12T17:59:34.203Z  INFO 1 --- [billing] [           main] o.s.batch.core.job.SimpleStepHandler     : Executing step: [reconcileInvoice]
+2026-12-12T17:59:34.233Z  INFO 1 --- [billing] [           main] o.s.batch.core.step.AbstractStep         : Step: [reconcileInvoice] executed in 30ms
+2026-12-12T17:59:34.241Z  INFO 1 --- [billing] [           main] o.s.b.c.l.s.TaskExecutorJobLauncher      : Job: [FlowJob: [name=rateUsageJob]] completed with the following parameters: [{'priceVersion':'{value=1, type=class java.lang.Long, identifying=true}','tenant':'{value=load, type=class java.lang.String, identifying=true}','windowFrom':'{value=2026-12-12T17:59:09Z, type=class java.lang.String, identifying=true}','windowTo':'{value=2026-12-12T17:59:19Z, type=class java.lang.String, identifying=true}'}] and the following status: [COMPLETED] in 436ms
+2026-12-12T17:59:34.241Z  INFO 1 --- [billing] [           main] i.g.l.gpuaas.billing.run.RateCommand     : rateUsageJob RateParams(key=InvoiceKey(tenant=load, from=2026-12-12T17:59:09Z, to=2026-12-12T17:59:19Z), priceVersion=1) ended COMPLETED
+2026-12-12T17:59:34.246Z  INFO 1 --- [billing] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Shutdown initiated...
+2026-12-12T17:59:34.248Z  INFO 1 --- [billing] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Shutdown completed.

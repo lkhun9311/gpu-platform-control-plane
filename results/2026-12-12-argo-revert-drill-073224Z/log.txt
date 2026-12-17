@@ -1,0 +1,257 @@
+07:32:24 argo-revert-drill: cluster argo-revert, run directory results/2026-12-12-argo-revert-drill-073224Z, Argo CD chart 7.7.0, REFRESH=annotate
+07:32:25 == images X and Y
++ docker build -f Dockerfile.gateway -t argo-revert-drill/gateway:x-20261212T073224Z .
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 DONE 0.0s
+
+#1 [internal] load build definition from Dockerfile.gateway
+#1 transferring dockerfile: 1.65kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#2 DONE 0.4s
+
+#3 [internal] load metadata for docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#3 DONE 1.1s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 643B done
+#4 DONE 0.0s
+
+#5 [builder 1/7] FROM docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+#5 resolve docker.io/library/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 0.0s done
+#5 DONE 0.0s
+
+#6 [stage-1 1/3] FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+#6 resolve gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 13.81kB done
+#7 DONE 0.0s
+
+#8 [builder 6/7] COPY . .
+#8 CACHED
+
+#9 [builder 7/7] RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o gateway ./cmd/gateway
+#9 CACHED
+
+#10 [builder 3/7] COPY go.mod go.mod
+#10 CACHED
+
+#11 [builder 4/7] COPY go.sum go.sum
+#11 CACHED
+
+#12 [builder 2/7] WORKDIR /workspace
+#12 CACHED
+
+#13 [builder 5/7] RUN go mod download
+#13 CACHED
+
+#14 [stage-1 2/3] COPY --from=builder /workspace/gateway .
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:dd14ccab10f0a6f2af1db6c441460a5708e9a8ef7c2432ee80fa5dc3e33a80f9 done
+#15 exporting config sha256:c0673528d07d2496562dac04ce0ce85c07c951b2e9cf349ba3d97ffd30cb3d89 done
+#15 exporting attestation manifest sha256:cb5e7296df57ef3892affbd9e4e7841f36dd819e7c7066393bc092e2b77d43d6 0.1s done
+#15 exporting manifest list sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f
+#15 exporting manifest list sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f 0.0s done
+#15 naming to docker.io/argo-revert-drill/gateway:x-20261212T073224Z done
+#15 unpacking to docker.io/argo-revert-drill/gateway:x-20261212T073224Z done
+#15 DONE 0.2s
++ docker build -t argo-revert-drill/gateway:y-20261212T073224Z -
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 109B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/argo-revert-drill/gateway:x-20261212T073224Z
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [1/1] FROM docker.io/argo-revert-drill/gateway:x-20261212T073224Z@sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f
+#4 resolve docker.io/argo-revert-drill/gateway:x-20261212T073224Z@sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f 0.0s done
+#4 CACHED
+
+#5 exporting to image
+#5 exporting layers done
+#5 exporting manifest sha256:803e4b8a61ef67aeafbee25b7aa6d4ece2929c1735291beb970f8479aa5cb017 done
+#5 exporting config sha256:375f08f91792dffca71f25f562c3df226790c1c2b0a4714085b925c96a7a7f4f done
+#5 exporting attestation manifest sha256:79e282b5f7f5a28a8aaa78403b79b214a153efd93c58672ebf62df9815c84561
+#5 exporting attestation manifest sha256:79e282b5f7f5a28a8aaa78403b79b214a153efd93c58672ebf62df9815c84561 0.1s done
+#5 exporting manifest list sha256:5a2eec4dd64f35689134306c159d0d2e96a5d85e0a5295a3f3e3e82a38734282 0.0s done
+#5 naming to docker.io/argo-revert-drill/gateway:y-20261212T073224Z done
+#5 unpacking to docker.io/argo-revert-drill/gateway:y-20261212T073224Z done
+#5 DONE 0.2s
+07:32:27 == cluster argo-revert
++ ko_create argo-revert ~/workspace/temp/tmp-disk/kind-owned-20261212T073224Z-2715335-8655 --config ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/kind.yaml --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/kubeconfig --wait 120s
+Creating cluster "argo-revert" ...
+ • Ensuring node image (kindest/node:v1.35.8) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.35.8) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 16s 💚
+Set kubectl context to "kind-argo-revert"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-argo-revert --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/kubeconfig
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
++ docker update --memory 4g --memory-swap 4g argo-revert-control-plane
+argo-revert-control-plane
+07:32:51 == registry argo-revert-registry
++ docker run -d --restart=no --name argo-revert-registry --label argo-revert-drill.run=20261212T073224Z-2715335-8655 --network kind -p 127.0.0.1:5055:5000 registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5
+d29b5855926db4b9aeec84292759bbc2ba5cc98e04589a669c3d46e540376331
++ docker exec argo-revert-control-plane mkdir -p /etc/containerd/certs.d/localhost:5055
++ docker exec -i argo-revert-control-plane cp /dev/stdin /etc/containerd/certs.d/localhost:5055/hosts.toml
++ docker tag argo-revert-drill/gateway:x-20261212T073224Z localhost:5055/gateway-drill:x-20261212T073224Z
++ docker push localhost:5055/gateway-drill:x-20261212T073224Z
+The push refers to repository [localhost:5055/gateway-drill]
+3214acf345c0: Pushed
+fc4330146a1c: Pushed
+d6b1b89eccac: Pushed
+b839dfae01f6: Pushed
+de0f87bf0766: Pushed
+c172f21841df: Pushed
+47022ed985f7: Pushed
+7c12895b777b: Pushed
+52630fc75a18: Pushed
+ec1b04bf2eb2: Pushed
+2780920e5dbf: Pushed
+777e9d0975e4: Pushed
+dd64bf2dd177: Pushed
+c3c9c2f21e6c: Pushed
+76d12c2b45d8: Pushed
+x-20261212T073224Z: digest: sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f size: 856
++ docker tag argo-revert-drill/gateway:y-20261212T073224Z localhost:5055/gateway-drill:y-20261212T073224Z
++ docker push localhost:5055/gateway-drill:y-20261212T073224Z
+The push refers to repository [localhost:5055/gateway-drill]
+292ca0ecb630: Pushed
+fc4330146a1c: Layer already exists
+2780920e5dbf: Layer already exists
+777e9d0975e4: Layer already exists
+c3c9c2f21e6c: Layer already exists
+3214acf345c0: Layer already exists
+d6b1b89eccac: Layer already exists
+7c12895b777b: Layer already exists
+c172f21841df: Layer already exists
+b839dfae01f6: Layer already exists
+52630fc75a18: Layer already exists
+76d12c2b45d8: Layer already exists
+dd64bf2dd177: Layer already exists
+47022ed985f7: Layer already exists
+ec1b04bf2eb2: Layer already exists
+y-20261212T073224Z: digest: sha256:5a2eec4dd64f35689134306c159d0d2e96a5d85e0a5295a3f3e3e82a38734282 size: 856
+07:32:53 X=sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f Y=sha256:5a2eec4dd64f35689134306c159d0d2e96a5d85e0a5295a3f3e3e82a38734282
++ docker exec argo-revert-control-plane crictl pull localhost:5055/gateway-drill@sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f
+Image is up to date for sha256:c0673528d07d2496562dac04ce0ce85c07c951b2e9cf349ba3d97ffd30cb3d89
++ docker exec argo-revert-control-plane crictl pull localhost:5055/gateway-drill@sha256:5a2eec4dd64f35689134306c159d0d2e96a5d85e0a5295a3f3e3e82a38734282
+Image is up to date for sha256:375f08f91792dffca71f25f562c3df226790c1c2b0a4714085b925c96a7a7f4f
+07:32:55 == local git repository
++ git init -q --bare -b main ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/srv/drill.git
++ git clone -q ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/srv/drill.git ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/clone
+warning: You appear to have cloned an empty repository.
++ g config user.name argo-revert-drill
++ g config user.email argo-revert-drill@localhost
++ g add -A
++ g commit -q -m chore: seed the gateway manifests from 34f9830d548b
++ g push -q origin main
++ docker run -d --restart=no --name argo-revert-git --label argo-revert-drill.run=20261212T073224Z-2715335-8655 --network kind --user 1000:1000 -e HOME=/tmp -v ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/srv:/srv/git:ro --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 daemon --export-all --reuseaddr --base-path=/srv/git --listen=0.0.0.0 --port=9418 /srv/git
+2bdc74536f57db9448548a187c2cf0d011353b78b12e06c7bee67d19fed24952
++ docker run --rm --label argo-revert-drill.run=20261212T073224Z-2715335-8655 --network kind --user 1000:1000 -e HOME=/tmp --entrypoint git quay.io/argoproj/argocd:v2.13.0@sha256:5806aac0c6e4d04aeeb385a218cfeaeb4daaab9bfbc2b41f908788eb5b3d2909 ls-remote git://172.18.0.13/drill.git main
+6185902b2d4439b271d5044f73a6fd65845d0036	refs/heads/main
++ docker exec argo-revert-control-plane timeout 5 bash -c exec 3<>/dev/tcp/172.18.0.13/9418
+07:32:55 == Argo CD (argo-cd chart 7.7.0), CRDs, prober
++ helm --kubeconfig ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/kubeconfig --kube-context kind-argo-revert install argo-cd argo-cd --repo https://argoproj.github.io/argo-helm --version 7.7.0 -n argocd --create-namespace --wait --timeout 10m
+NAME: argo-cd
+LAST DEPLOYED: Sat Dec 12 16:32:57 2026
+NAMESPACE: argocd
+STATUS: deployed
+REVISION: 1
+TEST SUITE: None
+NOTES:
+In order to access the server UI you have the following options:
+
+1. kubectl port-forward service/argo-cd-argocd-server -n argocd 8080:443
+
+    and then open the browser on http://localhost:8080 and accept the certificate
+
+2. enable ingress in the values file `server.ingress.enabled` and either
+      - Add the annotation for ssl passthrough: https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#option-1-ssl-passthrough
+      - Set the `configs.params."server.insecure"` in the values file and terminate SSL at your ingress: https://argo-cd.readthedocs.io/en/stable/operator-manual/ingress/#option-2-multiple-ingress-objects-and-hosts
+
+
+After reaching the UI the first time you can login with username: admin and the random password generated during the installation. You can find the password by running:
+
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+
+(You should delete the initial secret afterwards as suggested by the Getting Started Guide: https://argo-cd.readthedocs.io/en/stable/getting_started/#4-login-using-the-cli)
++ k apply --server-side -f -
+customresourcedefinition.apiextensions.k8s.io/gpuquotapolicies.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/gpusharingbenchmarks.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/inferencedeployments.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/mltrainingjobs.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/nodehealths.platform.lkhun9311.github.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/workloadruns.platform.lkhun9311.github.io serverside-applied
++ k create namespace argo-revert-probe
+namespace/argo-revert-probe created
+pod/prober created
++ k -n argo-revert-probe wait --for=condition=Ready pod/prober --timeout=180s
+pod/prober condition met
+07:33:39 == step A: pin X and create the Application
++ g add config/gateway/kustomization.yaml
++ g commit -q -m chore: pin gateway image to digest 4dfeb8e59bd8
++ g push -q origin main
++ k apply -f ~/workspace/temp/tmp-disk/argo-revert-drill.NBt8dM/gateway-app.yaml
+Warning: metadata.finalizers: "resources-finalizer.argocd.argoproj.io": prefer a domain-qualified finalizer name including a path (/) to avoid accidental conflicts with other finalizer writers
+application.argoproj.io/gpu-platform-gateway created
+07:33:54 A: seen 1.067 s, synced 3.196 s, converged 14.933 s; running sha256:4dfeb8e59bd8, want sha256:4dfeb8e59bd8
+07:33:54 A: smoke readyz 200, chat 401, challenge yes, attempts 1
+07:33:54 == step B: pin Y
++ g add config/gateway/kustomization.yaml
++ g commit -q -m chore: pin gateway image to digest 5a2eec4dd64f
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+07:34:07 B: seen 1.094 s, synced 1.094 s, converged 12.831 s; running sha256:5a2eec4dd64f, want sha256:5a2eec4dd64f
+07:34:07 B: smoke readyz 200, chat 401, challenge yes, attempts 1
+07:34:07 == step revert: git revert B
++ g revert --no-edit 9d12842b7a8e383718d7ecb30e8e8ba26f058fc5
+[main d624a36] Revert "chore: pin gateway image to digest 5a2eec4dd64f"
+ Date: Sat Dec 12 16:34:07 2026 +0900
+ 1 file changed, 1 insertion(+), 1 deletion(-)
++ g push -q origin main
++ k -n argocd annotate application gpu-platform-gateway argocd.argoproj.io/refresh=normal --overwrite
+application.argoproj.io/gpu-platform-gateway annotated
+07:34:20 revert: seen 1.091 s, synced 1.091 s, converged 12.817 s; running sha256:4dfeb8e59bd8, want sha256:4dfeb8e59bd8
+07:34:20 revert: smoke readyz 200, chat 401, challenge yes, attempts 1
+07:34:20 steps converged: 3 of 3
+07:34:20 == evidence
++ g bundle create ~/workspace/temp/wt-argo-revert/results/2026-12-12-argo-revert-drill-073224Z/drill-repo.bundle main
+2bdc74536f57
+d29b5855926d
+60cd0e727016c56b4351656eeb48fe80229a4ba7c0430b025e2d072ea196b507
+Untagged: argo-revert-drill/gateway:x-20261212T073224Z
+Untagged: argo-revert-drill/gateway:y-20261212T073224Z
+Untagged: localhost:5055/gateway-drill:x-20261212T073224Z
+Deleted: sha256:4dfeb8e59bd83ed51a8aa6dd46bbec104401b44b161eb242deef242ac095e64f
+Untagged: localhost:5055/gateway-drill:y-20261212T073224Z
+Deleted: sha256:5a2eec4dd64f35689134306c159d0d2e96a5d85e0a5295a3f3e3e82a38734282

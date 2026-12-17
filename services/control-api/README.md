@@ -121,7 +121,10 @@ for control-path callers on the model-serving side; the schema is `src/main/prot
 - `KeyService.ResolveKey`: whose key a secret is.
   It reads Postgres, so it is not for the per-request inference path, which keeps reading the gateway's Secret.
 - `UsageService.GetTenantUsage`: the same answer as `GET /api/v1/tenants/{t}/usage`, plus `ingested_through`: the
-  earliest time at which each configured gateway ledger was last read to its end, unset while any has never been.
+  earliest of the watermarks each configured gateway sent with the last page that read its ledger to its end, unset
+  while any has never sent one.
+  A gateway's watermark stays below every record still queued in its recorder, so a record that lands in its ledger
+  after the read cannot end before it.
   A caller that must not undercount, such as billing, waits until it passes the window's end.
 - `UsageService.StreamUsageRecords`: one tenant's ledger rows in a window, streamed a page at a time.
   `after` resumes after a row's `(ended_at, entry_id)`, compared by the server, so a reader that kept its last row
@@ -141,10 +144,10 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-104 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+118 tests: `PermissionTest` (36), `UsageLedgerTest` (21), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2).
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (18), `GrpcErrorsTest` (2).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results

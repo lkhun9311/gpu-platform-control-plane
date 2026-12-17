@@ -1,0 +1,17 @@
+{
+  "commit": "41894ed2ce37e1dc6c14b89be8be09668587c663",
+  "clean": true,
+  "tenant": "load",
+  "model": "qwen2.5-3b-instruct",
+  "n": 200,
+  "c": 8,
+  "window_from": "2026-12-12T07:16:58Z",
+  "window_to": "2026-12-12T07:17:08Z",
+  "request_id_prefix": "billing-e2e-e2edb7e2",
+  "price_version": 1,
+  "stub_uri": "stub://profile?tokens=32&ttft-ms=5&itl-ms=2&usage=request",
+  "settle_after": "10s",
+  "smoke_tries": 1,
+  "caught_up_at_launch": true,
+  "accept_not_caught_up": []
+}

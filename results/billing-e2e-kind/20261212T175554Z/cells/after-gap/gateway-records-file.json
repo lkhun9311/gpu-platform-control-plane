@@ -1,0 +1,1 @@
+{"ledgerId":"568efa27c21e8c9abf0ba2d066b683ad","createdAt":"2026-12-12T18:07:35.379145538Z","losses":[{"id":1,"from":"2026-12-12T18:08:15.423138279Z","to":"2026-12-12T18:08:16.930367Z","records":-1,"reason":"a previous process exited without closing the ledger, so its queued records and requests in flight were not written"}],"maxSeq":52}

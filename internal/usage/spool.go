@@ -92,13 +92,15 @@ type spoolRecord struct {
 	PriceSource   string   `json:"priceSource"`
 	StartedAt     int64    `json:"startedAt"`
 	EndedAt       int64    `json:"endedAt"`
+	// TraceID is absent from a frame an older binary wrote, which reads back as no trace.
+	TraceID string `json:"traceId,omitempty"`
 }
 
 func encodeFrame(r Record) ([]byte, error) {
 	payload, err := json.Marshal(spoolRecord{EntryID: r.EntryID, RequestID: []byte(r.RequestID), Tenant: r.Tenant,
 		Model: []byte(r.Model), Status: r.Status, Outcome: r.Outcome, CutShort: r.CutShort, Accuracy: r.Accuracy,
 		InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, ContentEvents: r.ContentEvents, CostUSD: r.CostUSD,
-		PriceSource: r.PriceSource, StartedAt: r.StartedAt.UnixNano(), EndedAt: r.EndedAt.UnixNano()})
+		PriceSource: r.PriceSource, StartedAt: r.StartedAt.UnixNano(), EndedAt: r.EndedAt.UnixNano(), TraceID: r.TraceID})
 	if err != nil {
 		return nil, fmt.Errorf("encode usage spool frame: %w", err)
 	}
@@ -124,7 +126,7 @@ func decodePayload(payload []byte) (Record, error) {
 	return Record{EntryID: s.EntryID, RequestID: string(s.RequestID), Tenant: s.Tenant, Model: string(s.Model),
 		Status: s.Status, Outcome: s.Outcome, CutShort: s.CutShort, Accuracy: s.Accuracy, InputTokens: s.InputTokens,
 		OutputTokens: s.OutputTokens, ContentEvents: s.ContentEvents, CostUSD: s.CostUSD, PriceSource: s.PriceSource,
-		StartedAt: time.Unix(0, s.StartedAt).UTC(), EndedAt: time.Unix(0, s.EndedAt).UTC()}, nil
+		StartedAt: time.Unix(0, s.StartedAt).UTC(), EndedAt: time.Unix(0, s.EndedAt).UTC(), TraceID: s.TraceID}, nil
 }
 
 // frameStatus says what nextFrame found at the start of b.

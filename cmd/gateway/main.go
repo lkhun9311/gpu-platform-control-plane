@@ -27,6 +27,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lkhun9311/gpu-mlops-platform-control-plane/internal/tracing"
@@ -164,6 +165,8 @@ func main() {
 		usageOTLPCAFile string
 		// metricsBearerTokenFile is empty by default so a deployment that sets nothing keeps an open /metrics.
 		metricsBearerTokenFile string
+		// shutdownLinger is 0 by default, because a single replica has no other Pod for a closed connection to move to.
+		shutdownLinger time.Duration
 
 		admissionKVEngageUsage    float64
 		admissionKVReleaseUsage   float64
@@ -314,6 +317,10 @@ func main() {
 	flag.StringVar(&metricsBearerTokenFile, "metrics-bearer-token-file", "",
 		"path to a file holding the bearer token /metrics on :8081 requires. "+
 			"Empty leaves /metrics open; /readyz stays open either way because the kubelet probes it without credentials.")
+	flag.DurationVar(&shutdownLinger, "shutdown-linger", 0,
+		"after a stop signal, keep answering on open connections for up to this long, each response asking its "+
+			"client to close the connection, before the drain closes the connections still idle; "+
+			"0 starts the drain at the signal. The Pod's terminationGracePeriodSeconds must cover it as well.")
 	// The routing sizes default to what the prefix-aware routing study registered, so a gateway started with no
 	// flags, as Argo starts it, runs the registered treatment; they matter only to backends that name a policy.
 	routing := gateway.DefaultRoutingConfig()
@@ -532,7 +539,7 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("serving", "addr", api.Addr)
-	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, stopAdmitter)
+	serveErr := serve(logr.NewContext(ctx, log), api, apiLn, metrics, metricsLn, shutdownGrace, shutdownLinger, stopAdmitter)
 	// A fresh context, because ctx is already cancelled by the signal that started the drain.
 	exitCtx, cancel := context.WithTimeout(logr.NewContext(context.Background(), log), exitBudget)
 	// Traces are flushed after the drain, so the spans of requests that finished during it are exported too.
@@ -599,11 +606,45 @@ func runExitSteps(ctx context.Context, steps ...exitStep) {
 }
 
 // serve answers on both listeners until ctx ends, then drains: it returns only once in-flight requests have
-// finished or grace has run out, so the caller returning ends nothing that was still being answered.
+// finished or linger plus grace has run out, so the caller returning ends nothing that was still being answered.
 // The error is a serving failure before any signal; a request cut at the grace is logged, not returned.
+//
+// linger is the time between the signal and the drain during which every response asks its client to close the
+// connection it came on.
+// Shutdown closes each idle keep-alive connection at once, and a client that had just taken one of those from its
+// pool has already written its request onto it, so it reads EOF with nothing answered.
+// HTTP/1.1 gives the server no way to warn a client off an idle connection, and a client may not resend a POST on
+// its own, so such a request fails outright.
+// gwha-run-2's rolling restart lost one request with exactly that signature: a reused connection, EOF 0.14 ms after the send.
+// During the linger each connection the client uses again is answered and then closed, and the client dials a new one
+// to a Pod still in the endpoints, so the drain only closes connections that carried nothing for the whole linger.
+// It ends early once every API connection has closed, so a gateway nobody is talking to stops as before.
 func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
-	metrics *http.Server, metricsLn net.Listener, grace time.Duration, stopAdmitter func()) error {
+	metrics *http.Server, metricsLn net.Listener, grace, linger time.Duration, stopAdmitter func()) error {
 	log := logr.FromContextOrDiscard(ctx)
+	var draining atomic.Bool
+	var open atomic.Int64
+	inner := api.Handler
+	api.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Set before the handler runs, so the header goes out with a stream's first bytes as well.
+		// net/http closes the connection after a response that carries it, and the client does not reuse it.
+		if draining.Load() {
+			w.Header().Set("Connection", "close")
+		}
+		inner.ServeHTTP(w, r)
+	})
+	connState := api.ConnState
+	api.ConnState = func(c net.Conn, st http.ConnState) {
+		switch st {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			open.Add(-1)
+		}
+		if connState != nil {
+			connState(c, st)
+		}
+	}
 	go func() {
 		// ErrServerClosed is what Shutdown produces and is not a failure; reporting it would put an error in
 		// the log of every clean stop.
@@ -623,16 +664,27 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 		return err
 	case <-ctx.Done():
 	}
+	draining.Store(true)
 
 	// Bounded, because Shutdown waits for every in-flight request and a stuck upstream would otherwise hold the
 	// process until the kubelet's SIGKILL, and the graceful path would have bought nothing.
-	// The caller keeps grace under the Pod's terminationGracePeriodSeconds, so the cut is this program's decision.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
+	// One deadline covers the linger and the drain, so a slow step cannot push the whole stop past linger plus grace.
+	// The caller keeps that sum under the Pod's terminationGracePeriodSeconds, so the cut is this program's decision.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), linger+grace)
 	defer cancel()
 	// Metrics first: readiness lives on that listener, so closing it takes this Pod out of Service endpoints
 	// before the API server stops accepting, and new requests stop arriving while the ones already here finish.
 	if err := metrics.Shutdown(shutdownCtx); err != nil {
 		log.Error(err, "metrics server did not shut down cleanly")
+	}
+	if linger > 0 {
+		// The linger ends no later than the shared deadline, so time a slow metrics shutdown spent is taken from it.
+		end := time.Now().Add(linger)
+		if dl, ok := shutdownCtx.Deadline(); ok && dl.Before(end) {
+			end = dl
+		}
+		lingerUntil(open.Load, end)
+		log.Info("linger over; draining", "openConnections", open.Load())
 	}
 	if err := api.Shutdown(shutdownCtx); err != nil {
 		log.Error(err, "in-flight requests were cut short by the shutdown deadline")
@@ -646,6 +698,15 @@ func serve(ctx context.Context, api *http.Server, apiLn net.Listener,
 	// Stopping them first left the guard failing open over the whole drain.
 	stopAdmitter()
 	return nil
+}
+
+// lingerUntil waits until open reports no connection or deadline has passed, whichever is first.
+// It polls rather than waiting on the connection hook, because a hook that blocked would stall net/http's own
+// accounting of the connection it reports.
+func lingerUntil(open func() int64, deadline time.Time) {
+	for open() > 0 && time.Now().Before(deadline) {
+		time.Sleep(min(50*time.Millisecond, time.Until(deadline)))
+	}
 }
 
 // The two values --rate-limit-store accepts.
@@ -944,8 +1005,14 @@ func usageExitSteps(ledger *gateway.UsageLedger) []exitStep {
 				return fmt.Errorf("the usage ledger writer did not finish before exit; %d records lost in this process, "+
 					"%d left in the spool for the next start", ledger.Recorder.Lost(), ledger.Recorder.Deferred())
 			}
+			// The run ends cleanly only here, after the writer finished: losses counted in this process go into the file
+			// first, and a failure leaves the open-run marker, so the next start records the loss from the floor instead.
+			endErr := ledger.Recorder.EndRun(ctx, ledger.Store)
 			if err := ledger.Store.Close(); err != nil {
-				return err
+				return errors.Join(endErr, err)
+			}
+			if endErr != nil {
+				return endErr
 			}
 			lost, deferred := ledger.Recorder.Lost(), ledger.Recorder.Deferred()
 			if lost > 0 || deferred > 0 {

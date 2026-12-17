@@ -1,0 +1,2 @@
+profile	reps	replicas	load_rps	load_s
+ha	3	3	50	150

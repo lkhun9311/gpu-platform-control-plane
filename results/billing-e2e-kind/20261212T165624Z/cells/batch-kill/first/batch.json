@@ -1,0 +1,2 @@
+[{"job_execution_id":6,"job_status":"STARTED","create_time":"2026-12-12T17:04:07.784959","step_execution_id":16,"step_name":"openInvoice","status":"COMPLETED","commit_count":1,"read_count":0,"write_count":0,"rollback_count":0,"exit_code":"COMPLETED"}, 
+ {"job_execution_id":6,"job_status":"STARTED","create_time":"2026-12-12T17:04:07.784959","step_execution_id":17,"step_name":"rateUsage","status":"STARTED","commit_count":46,"read_count":46,"write_count":46,"rollback_count":0,"exit_code":"EXECUTING"}]

@@ -4,6 +4,7 @@ import io.github.lkhun9311.gpuaas.controlapi.usage.port.IngestMarks;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -18,13 +19,21 @@ public class JdbcIngestMarks implements IngestMarks {
     }
 
     @Override
-    public void markCaughtUp(String source, OffsetDateTime asked) {
-        // GREATEST ignores a NULL, so a first mark is written, and a pass whose clock read an earlier time cannot move
-        // the mark back.
+    public void markCaughtUp(String source, OffsetDateTime watermark) {
+        // GREATEST ignores a NULL, so a first mark is written, and a pass that brought an earlier watermark, as after a
+        // gateway clock stepped back across a restart, cannot move the mark back.
         jdbc.sql("""
                 UPDATE ingest_cursors SET caught_up_at = GREATEST(caught_up_at, CAST(? AS timestamptz))
                 WHERE source = ?""")
-                .params(asked, source)
+                .params(watermark, source)
+                .update();
+        // A gap left open by a replaced file closes at the first mark the new file gives: from then on it vouches again.
+        // It closes no earlier than this database's clock either, because a new process whose clock is behind the old
+        // one's would otherwise close it below rows the old process lost, and a gap of no length covers nothing.
+        jdbc.sql("""
+                UPDATE ingest_gaps SET to_at = GREATEST(from_at, CAST(? AS timestamptz), now())
+                WHERE source = ? AND to_at IS NULL""")
+                .params(watermark, source)
                 .update();
     }
 
@@ -45,5 +54,51 @@ public class JdbcIngestMarks implements IngestMarks {
                 .param(sources.toArray(String[]::new))
                 .query((rs, i) -> rs.getObject(1, OffsetDateTime.class))
                 .single());
+    }
+
+    @Override
+    public Optional<OffsetDateTime> caughtUp(String source) {
+        return jdbc.sql("SELECT caught_up_at FROM ingest_cursors WHERE source = ?")
+                .param(source)
+                .query((rs, i) -> Optional.ofNullable(rs.getObject(1, OffsetDateTime.class)))
+                .optional()
+                .flatMap(o -> o);
+    }
+
+    @Override
+    public void recordGap(String source, String key, OffsetDateTime from, OffsetDateTime to, Long records, String reason) {
+        // Kept once by key: the gateway sends every loss row on every page, and a repeat must not move a gap's bounds.
+        jdbc.sql("""
+                INSERT INTO ingest_gaps (source, gap_key, from_at, to_at, records, reason) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (source, gap_key) DO NOTHING""")
+                .params(source, key, from, to, records, reason)
+                .update();
+    }
+
+    @Override
+    public OptionalLong lossesRecordedThrough(String source, String ledgerId) {
+        // A loss row's key is "<ledgerId>:<id>"; the other gaps' keys start with a word and a colon, never a ledger id.
+        Optional<Long> max = jdbc.sql("""
+                SELECT MAX(CAST(substr(gap_key, length(?) + 2) AS BIGINT)) FROM ingest_gaps
+                WHERE source = ? AND left(gap_key, length(?) + 1) = ? || ':'""")
+                .params(ledgerId, source, ledgerId, ledgerId)
+                .query((rs, i) -> Optional.ofNullable(rs.getObject(1, Long.class)))
+                .single();
+        return max.map(OptionalLong::of).orElse(OptionalLong.empty());
+    }
+
+    @Override
+    public Optional<OffsetDateTime> gapStart(List<String> sources, OffsetDateTime from, OffsetDateTime to) {
+        if (sources.isEmpty()) {
+            return Optional.empty();
+        }
+        // Half-open on both sides: a gap ending exactly at the window's start, or starting at its end, misses it.
+        // MIN over no rows is NULL, which the row mapper hands back wrapped rather than as a missing row.
+        return jdbc.sql("""
+                        SELECT MIN(from_at) FROM ingest_gaps
+                        WHERE source = ANY(?) AND from_at < ? AND (to_at IS NULL OR to_at > ?)""")
+                .params(sources.toArray(String[]::new), to, from)
+                .query((rs, i) -> Optional.ofNullable(rs.getObject(1, OffsetDateTime.class)))
+                .single();
     }
 }

@@ -1,0 +1,1 @@
+{"source":"gateway","from":"2026-12-12T07:16:58Z","to":"2026-12-12T07:17:08Z","matched":true,"gatewayLostRecords":0,"conflicts":0,"tenants":[{"tenant":"load","gatewayRequests":200,"ledgerRequests":200,"gatewayInputTokens":25850,"ledgerInputTokens":25850,"gatewayOutputTokens":6400,"ledgerOutputTokens":6400,"matched":true}]}

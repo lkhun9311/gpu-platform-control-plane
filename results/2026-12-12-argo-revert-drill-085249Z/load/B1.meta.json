@@ -1,0 +1,15 @@
+{
+  "url": "http://gateway.gpu-platform-control-plane-system.svc:8080/v1/chat/completions",
+  "model": "stub",
+  "rates": [
+    50
+  ],
+  "step_s": 150,
+  "start_unix_ms": 1797065691216.468,
+  "steps_run": 1,
+  "max_tokens": 16,
+  "timeout_s": 30,
+  "interrupted": false,
+  "rows_written": 7500,
+  "rows_expected": 7500
+}

@@ -67,13 +67,14 @@ message TenantUsage {
   // A decimal string, because the ledger stores NUMERIC(20, 12) and a double would round it.
   // Unset when no row in the window carries a price.
   optional string cost_usd = 7;
-  // Every row that ended before this time is in the ledger, as far as the control API's copy of the gateways can say:
-  // the earliest time at which each configured gateway ledger was last read to its end.
-  // Unset when no gateway is configured or one has never been read to its end; a copy that stops succeeding stops
-  // moving it.
+  // Every row that ended before this time is in the ledger, apart from records a gateway counted lost: the earliest of
+  // the watermarks each configured gateway sent with the last page that read its ledger to its end.
+  // A gateway's watermark stays below every record still queued in it, so a record written to its ledger after the read
+  // cannot end before this time.
+  // Unset when no gateway is configured, or one has never been read to its end with a watermark; a copy that stops
+  // succeeding stops moving it.
   // A total over a window ending after it may still grow, so a caller that must not undercount waits until it passes
   // the window's end.
-  // Rows a gateway had not yet written to its own ledger when it was read are not covered.
   google.protobuf.Timestamp ingested_through = 8;
 }
 
@@ -108,4 +109,13 @@ message UsageRecord {
   optional string cost_usd = 9;
   google.protobuf.Timestamp started_at = 10;
   google.protobuf.Timestamp ended_at = 11;
+  // How the gateway's meter knew the row's tokens (internal/usage/store.go): engine_final, engine_partial (a lower
+  // bound, from a stream cut short), estimated (content events only, no tokens) or unknown (nothing it could read,
+  // every refused request included).
+  // Added after the other fields, so a server older than it sends nothing and a caller reads the empty string, which
+  // it must treat as unknown rather than as exact.
+  string accuracy = 12;
+  // The W3C trace id of the request's sampled span at the gateway, 32 lower-case hex digits, or empty when it had none.
+  // A reader that rates the row can follow it to the request's trace.
+  string trace_id = 13;
 }

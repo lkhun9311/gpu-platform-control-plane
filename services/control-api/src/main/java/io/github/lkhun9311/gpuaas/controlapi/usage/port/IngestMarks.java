@@ -3,6 +3,7 @@ package io.github.lkhun9311.gpuaas.controlapi.usage.port;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * How far each gateway ledger has been copied in time; the outbound port the completeness mark arrived with.
@@ -11,11 +12,13 @@ import java.util.Optional;
 public interface IngestMarks {
 
     /**
-     * Records that a pull read the source to its end, with the time taken before it asked for that last page.
+     * Records that a pull read the source to its end, with the watermark the gateway sent on that last page.
+     * The watermark, not the time of the read, because a record still queued in the gateway then ends before the read
+     * and lands in its ledger after it.
      * The caller writes it only after the page's rows committed, so a reader that sees the mark also sees those rows.
      * The mark never moves back.
      */
-    void markCaughtUp(String source, OffsetDateTime asked);
+    void markCaughtUp(String source, OffsetDateTime watermark);
 
     /**
      * The time before which every listed source's rows are in the ledger: the earliest of their marks.
@@ -24,4 +27,28 @@ public interface IngestMarks {
      * A puller that stops succeeding stops moving its mark, so the answer never runs ahead of the last complete read.
      */
     Optional<OffsetDateTime> ingestedThrough(List<String> sources);
+
+    /**
+     * The mark of one source, or empty when it has never caught up.
+     */
+    Optional<OffsetDateTime> caughtUp(String source);
+
+    /**
+     * Records that rows of source which ended in [from, to) may be missing, once per key however often it is told.
+     * A null to is a gap still open: the source has not yet vouched again, and the next mark closes it there.
+     */
+    void recordGap(String source, String key, OffsetDateTime from, OffsetDateTime to, Long records, String reason);
+
+    /**
+     * The highest loss-row id of the gateway's ledger file ledgerId that is recorded as a gap of source, or empty when
+     * none is.
+     * Loss ids only grow within one file, so a loss at or below it is already recorded.
+     */
+    OptionalLong lossesRecordedThrough(String source, String ledgerId);
+
+    /**
+     * The earliest start of a gap of any listed source that overlaps [from, to), or empty when none does.
+     * A window that overlaps a gap is complete only up to that gap's start, whatever the mark says.
+     */
+    Optional<OffsetDateTime> gapStart(List<String> sources, OffsetDateTime from, OffsetDateTime to);
 }
