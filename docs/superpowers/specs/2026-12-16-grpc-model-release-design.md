@@ -149,8 +149,8 @@ Every refusal is `PERMISSION_DENIED` with a fixed description.
 The rule is checked before the object is read, so a caller cannot tell an absent deployment in another tenant's
 namespace from a present one.
 Every call checks it again after the read, before it says whether the object exists, since a namespace can be handed
-to another tenant during the call; a write checks it a third time after the adapter's last read, just before the
-update is sent.
+to another tenant during the call; a write checks it a third time after the adapter's last read, before it reports
+that the object is gone or changed and before the update is sent.
 Each later check can refuse as well, with the same fixed answer.
 The role rule is `Access.mayManageReleases`, next to the key rule it mirrors, so the permission table stays in one
 class.
@@ -188,10 +188,10 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (32) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
-| `ClusterCallsTest` (2) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a poll interval under 1ms is refused |
+| `ModelReleaseGrpcTest` (33) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (5) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing |
-| `ReleaseCliTest` (3) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line |
+| `ReleaseCliTest` (4) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call |
 | `hack/model-release/test-grpc-rehearse-signals.sh` | a signal that arrives while the rehearsal creates its objects still leaves them to teardown |
 
 The fabric8 apiserver keeps state and enforces resourceVersion but runs no controller, so the test writes the status
@@ -287,6 +287,14 @@ A sixth round, run on the branch after those fixes, raised five more; all were f
 | 37 | P2: in a namespace handed over during the lookup, a missing name answered `NOT_FOUND` where a present one answered `PERMISSION_DENIED` | `aMissingNameInANamespaceReassignedDuringTheLookupIsPermissionDenied`: was `NotFoundException` | the lookup's result is held until the namespace is checked again, for create, rollback and status |
 | 38 | P3: a kept record with a field given twice was read with the last value | a case added to `aMalformedKeptReleaseIsTreatedAsAbsent`: "the call succeeded" | Jackson's `STRICT_DUPLICATE_DETECTION` |
 | 39 | P3: the rehearsal client escaped only quotes and backslashes, so a description over several lines broke its one-line JSON | `aRefusalPrintsAsOneJsonLine`: the line held a newline | the refusal is written by a JSON serializer |
+
+A seventh round raised three P2 findings; all were fixed after a test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 40 | P2: a namespace handed over between the service's last check and the adapter's own read let the former tenant tell a deleted object (`NOT_FOUND`) from a changed one (`ABORTED`) | `aHandoffDuringTheWritesOwnReadIsPermissionDeniedWhateverTheObjectDid`: `NotFoundException` for the deleted object, `ConcurrentReleaseException` for the changed one | the write's hook runs before either outcome is reported, as well as before the update |
+| 41 | P2: a Kubernetes socket timeout is an `InterruptedIOException`, so `ClusterCalls` answered it `DEADLINE_EXCEEDED` inside the budget | `aKubernetesSocketTimeoutIsUnavailable`: was `DEADLINE_EXCEEDED` | a socket timeout is not read as an interrupt; one that used up the budget is still caught by the time spent |
+| 42 | P2: the rehearsal client sent an empty expected UID or generation 0, which the service reads as not given, so the rollback ran unconditionally | `anEmptyRollbackPreconditionIsRefusedBeforeTheCall`: the call was made | refused before the call; leaving both out stays the one unconditional form |
 
 ## Kind rehearsal
 
