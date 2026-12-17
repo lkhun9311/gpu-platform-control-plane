@@ -299,8 +299,9 @@ targets; the tenant's viewer and another tenant's admin are refused there.
 The cluster-scoped objects the run creates carry a per-run suffix, are created with `kubectl create` only, and
 teardown deletes only what create returned; a failed cleanup step fails the run.
 
-Record: `hack/model-release/grpc-runs/20261216T135254Z-tenant/` (commit `b19585fa`), PASS; one temporary directory
-path in its log was replaced by `<work>` by hand after the run, and the script now scrubs it.
+Record: `hack/model-release/grpc-runs/20261217T005434Z-tenant/` (commit `61a4be10`), PASS.
+An earlier pass at `b19585fa` gave the same results before the rollback named its release; it was replaced by this
+one, and a run cut short by a full disk was removed without being kept.
 
 | Check | Result |
 |---|---|
@@ -308,7 +309,7 @@ path in its log was replaced by `<work>` by hand after the run, and the script n
 | the viewer's create and rollback, the other tenant's create | `PERMISSION_DENIED` all three; the object's generation unchanged |
 | the viewer streams the deployment | one message, `READY` at generation 1, equal to the controller's status and condition |
 | the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING`, `PROGRESSING`, `READY`, each with one ready replica |
-| the tenant admin's rollback | generation 3, r1; the same three states |
+| the tenant admin's rollback, naming the release's UID and generation 2 | generation 3, r1; the same three states |
 | UID | the one `Release` returned, sent by the follow verbs, and the one in every streamed message |
 | second rollback | `FAILED_PRECONDITION`, "no release is kept to roll back to" |
 | cleanup | the run's role, binding and namespace deleted, then the cluster; `kind get clusters` lists only `platform` |
