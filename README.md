@@ -10,7 +10,7 @@ Five architecture drawings, each path badged with where it has run: [docs/archit
 |---|---|---|
 | A gateway admission rule cut the premium tenant's TTFT p99 to 0.280 to 0.305 of the Off baseline's, on three traces | EKS, one A10G | [result](results/2026-10-21-holdcap-eks/README.md) |
 | A 2-GPU training job resumed from its checkpoint in 8 of 8 injected faults, ending with the reference run's parameters | EKS, three A10Gs | [result](results/2026-11-04-distributed-restart-eks/README.md) |
-| One noisy tenant made another's TTFT p99 23.0x slower on a shared engine (174 ms to 3,998 ms) | Rented A10G | [result](results/2026-10-01-noisy-neighbor/README.md) |
+| On one shared engine at one load, a long-prompt tenant raised another's TTFT p99 23.0x over that tenant alone (174 ms to 3,998 ms); no arm gave each tenant its own card | Rented A10G | [result](results/2026-10-01-noisy-neighbor/README.md) |
 
 Development and regression on kind; measurements on EKS and rented A10G GPUs.
 Every measured result, failures included: [results/INDEX.md](results/INDEX.md).

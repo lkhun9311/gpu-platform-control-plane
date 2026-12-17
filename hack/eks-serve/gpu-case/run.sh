@@ -10,6 +10,8 @@
 #   routing2x2  the routing 2×2 (hack/prefix-route/2026-12-09-routing-2x2/README.md): PrefixAffinity and PendingPrefill
 #            at engine budgets 512 and 2048 on shared-942 and shared-945, eight cells through the same runner with
 #            ROUTING_STUDY=2x2, scored by score_routing.py; it is selected only by naming it in GPUCASE_PHASES.
+#   pool     the pooled-against-dedicated study (docs/superpowers/specs/2026-12-12-pooled-vs-dedicated-registration.md):
+#            six cells through hack/eks-serve/pool-study/run.sh, scored by score_pool.py; selected only by naming it.
 # The Open WebUI Pod needs no GPU and is started before the routing cells, so its slow first start costs no card time.
 # A phase starts only when its whole budget remains, and one that stops is recorded and the next still runs.
 # It buys nothing and destroys nothing.
@@ -34,6 +36,8 @@ triton_const() { sed -nE "s/^$1=([0-9]+)$/\1/p" "$HERE/triton.sh"; }
 TRITON_BUDGET=$((${TRITON_ROUNDS:-4} * ($(triton_const WAIT_READY) + $(triton_const ROUND_SETUP) + $(triton_const SWEEP_BUDGET) * ${TRITON_SWEEPS:-1})))
 # Releasing the cards before Triton: the routing engines' deletion and up to 300 s for their Pods to go.
 RELEASE_BUDGET=300
+# The pool study: its engines' first start (1,500 s) and six cells of 1,200 s, as its runner counts them.
+POOL_BUDGET=$((1500 + 6 * 1200))
 CELLS="shared-941:LeastQueue shared-941:PrefixAffinity shared-942:LeastQueue shared-942:PrefixAffinity"
 OUT="$EXDIR/gpu-case"
 mkdir -p "$OUT"
@@ -52,6 +56,7 @@ budget_after() {
       case "$p" in
         owui) total=$((total + OWUI_BUDGET)) ;;
         triton) total=$((total + RELEASE_BUDGET + TRITON_BUDGET)) ;;
+        pool) total=$((total + RELEASE_BUDGET + POOL_BUDGET)) ;;
       esac
     fi
     [[ "$p" == "$1" ]] && seen=1
@@ -146,6 +151,54 @@ for phase in $PHASES; do
         failed=1
       fi
       ;;
+    pool)
+      if (($(date +%s) + RELEASE_BUDGET + POOL_BUDGET > STUDY_DEADLINE - TEARDOWN_RESERVE - $(budget_after pool))); then
+        summary+=("pool: not started, its ${POOL_BUDGET}s budget and the cards' release no longer fit before the deadline")
+        failed=1
+        continue
+      fi
+      # A routing phase before this one leaves its engines on both cards, and the pool's engines could not schedule.
+      k -n prefix-route delete inferencedeployment qwen-a qwen-b --ignore-not-found --wait=true >>"$OUT/run.log" 2>&1 || true
+      gone=""
+      for _ in $(seq 1 60); do
+        n=$(k -n prefix-route get pod -l 'app.kubernetes.io/instance in (qwen-a,qwen-b)' -o name 2>>"$OUT/run.log") && [[ -z "$n" ]] && { gone=1; break; }
+        sleep 5
+      done
+      if [[ -z "$gone" ]]; then
+        summary+=("pool: not started, the routing engines' Pods were still there after 300 s")
+        failed=1
+        continue
+      fi
+      # A routing phase leaves its tenants' policies, and a second policy for the same tenant would fail the pool runner's
+      # one-policy-per-tenant check after its engines were paid for.
+      stale="$(k get gpuquotapolicy -o json 2>>"$OUT/run.log" | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["items"]:
+    if p["spec"]["tenant"] in ("premium-1", "standard-noisy") and not p["metadata"]["name"].startswith("pool-"):
+        print(p["metadata"]["name"])')" || stale=""
+      if [[ -n "$stale" ]]; then
+        # shellcheck disable=SC2086
+        k delete gpuquotapolicy $stale --wait=true --timeout=120s >>"$OUT/run.log" 2>&1 || {
+          summary+=("pool: not started, an earlier phase's tenant policies ($stale) could not be deleted")
+          failed=1
+          continue
+        }
+        log "pool: deleted the earlier phase's tenant policies: $stale"
+      fi
+      log "pool: six cells of the pooled-against-dedicated study"
+      if CONTEXT="$CONTEXT" EXDIR="$EXDIR" STUDY_DEADLINE="$STUDY_DEADLINE" \
+        TEARDOWN_RESERVE=$((TEARDOWN_RESERVE + $(budget_after pool))) "$REPO/hack/eks-serve/pool-study/run.sh" >>"$OUT/run.log" 2>&1; then
+        log "pool: the six cells ran"
+      else
+        log "pool stopped: $(cat "$EXDIR/pool-study/STOPPED" 2>/dev/null || echo 'no reason recorded')"
+        failed=1
+      fi
+      # A stopped study leaves its engines up, and a later phase needs the cards.
+      for e in pool-premium/qwen-premium pool-contender/qwen-contender pool-shared/qwen-a pool-shared/qwen-b; do
+        k -n "${e%%/*}" patch inferencedeployment "${e##*/}" --type merge -p '{"spec":{"replicas":0}}' >>"$OUT/run.log" 2>&1 || true
+      done
+      summary+=("pool: $(head -1 "$EXDIR/pool-study/verdict.txt" 2>/dev/null || echo 'no verdict')")
+      ;;
     *) log "unknown phase $phase"; summary+=("$phase: unknown, skipped"); failed=1 ;;
   esac
 done
@@ -154,6 +207,7 @@ done
   echo "gpu case: $(printf '%s; ' "${summary[@]}")"
   cat "$OUT/routing-verdict.txt" 2>/dev/null
   cat "$OUT/triton/triton-table.txt" 2>/dev/null
+  cat "$EXDIR/pool-study/verdict.txt" 2>/dev/null
 } >"$OUT/verdict.txt"
 tee -a "$OUT/run.log" <"$OUT/verdict.txt"
 if ((failed)); then

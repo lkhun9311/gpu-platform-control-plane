@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Tests of the pooled-against-dedicated scorer on rows built from the frozen traces, with no cluster.
+
+  python3 -m unittest hack/eks-serve/pool-study/test_score_pool.py
+"""
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import score_pool as sp  # noqa: E402
+
+TRACES = {s: sp.frozen_trace(sp.DEFAULT_DIAGNOSTIC, s) for s in sp.SEEDS}
+ORIGIN = 1_000_000_000_000
+UIDS = {"engine1UID": "e1", "engine2UID": "e2", "gatewayUID": "gw"}
+
+
+def rows_for(seed, arm, premium_ms=50.0, contender_ms=5000.0, backend=None):
+    """One served row per trace request, each tenant routed to the first backend its arm gives it unless told."""
+    trace, checksum = TRACES[seed]
+    out = []
+    for t in trace:
+        tenant = t["tenant"]
+        sched = ORIGIN + t["offsetMs"] * 1_000_000
+        first_ms = premium_ms if tenant == sp.PREMIUM else 500.0
+        tokens = 64 if tenant == sp.PREMIUM else 16
+        # The contender's last event is the first plus its gaps, so the gaps carry the rest of its latency.
+        gap_us = int((contender_ms - first_ms) * 1000 / (tokens - 1)) - 1 if tenant == sp.CONTENDER else 1000
+        chosen = backend(t) if backend else sorted(sp.BACKENDS[arm][tenant])[t["index"] % len(sp.BACKENDS[arm][tenant])]
+        out.append({"index": t["index"], "tenant": tenant, "study": sp.STUDY, "arm": arm, "traceChecksum": checksum,
+                    "scheduledOffsetMs": t["offsetMs"], "replayOriginUnixNanos": ORIGIN,
+                    "sendUnixNanos": sched + 1_000_000, "returnedUnixNanos": int(sched + (first_ms + 5000) * 1_000_000),
+                    "firstTokenUnixNanos": int(sched + first_ms * 1_000_000), "contentGapsMicros": [gap_us] * (tokens - 1),
+                    "httpStatus": 200, "streamTerminated": True, "engineOutputTokens": tokens,
+                    "routingPolicy": sp.POLICY, "routedBackend": chosen})
+    return out
+
+
+class ScorePoolTest(unittest.TestCase):
+    def setUp(self):
+        self.run = tempfile.mkdtemp()
+        with open(os.path.join(self.run, "study-id.txt"), "w") as f:
+            f.write(sp.STUDY + "\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.run)
+
+    def write(self, seed, arm, rows, samples=None, outcome="complete"):
+        d = os.path.join(self.run, "cells", f"{seed}-{arm}")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "raw.jsonl"), "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        if samples is None:
+            # One sample every 5 s from the replay's start to its last return, each showing the cell's own Pods.
+            end = max(r.get("returnedUnixNanos", 0) for r in rows)
+            samples = [dict(t=t, engine1Restarts="0", engine2Restarts="0", gatewayRestarts="0", **UIDS)
+                       for t in range(ORIGIN, end + 5_000_000_000, 5_000_000_000)]
+        with open(os.path.join(d, "samples.jsonl"), "w") as f:
+            for x in samples:
+                f.write(json.dumps(x) + "\n")
+        with open(os.path.join(d, "cell.json"), "w") as f:
+            json.dump(dict(cell=f"{seed}-{arm}", outcome=outcome, **UIDS), f)
+
+    def write_all(self, pooled_premium_ms=80.0, dedicated_premium_ms=50.0):
+        for s in sp.SEEDS:
+            self.write(s, sp.DEDICATED, rows_for(s, sp.DEDICATED, premium_ms=dedicated_premium_ms))
+            self.write(s, sp.POOLED, rows_for(s, sp.POOLED, premium_ms=pooled_premium_ms, contender_ms=3000.0))
+
+    def test_the_registered_order_is_the_computed_one(self):
+        for s in sp.SEEDS:
+            self.assertEqual(sp.order(s), sp.ORDER[s])
+
+    def test_it_counts_blocks_in_each_direction_and_says_it_is_descriptive(self):
+        self.write_all()
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(lines[0], "verdict: premium TTFT p99 under Pooled2 higher in 3 of 3 blocks; "
+                                   "contender p95 to last token lower in 3 of 3 blocks")
+        self.assertIn("no p-value", lines[1])
+        self.assertIn("851 | +30.0 | -2000.0", lines)
+
+    def test_a_split_direction_is_reported_as_mixed(self):
+        self.write_all()
+        self.write(852, sp.POOLED, rows_for(852, sp.POOLED, premium_ms=20.0, contender_ms=3000.0))
+        _, lines = sp.score_run(self.run)
+        self.assertTrue(lines[0].startswith("verdict: premium TTFT p99 under Pooled2 mixed: lower in 1, higher in 2"), lines[0])
+
+    def test_a_tenant_reaching_another_tenants_card_makes_the_study_incomplete(self):
+        # The dedicated arm's whole claim is that the premium tenant never reached the contender's engine.
+        self.write_all()
+        leak = rows_for(853, sp.DEDICATED, backend=lambda t: "pool-contender/qwen-contender")
+        self.write(853, sp.DEDICATED, leak)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("853-Dedicated2: row 0 (premium-1) reached 'pool-contender/qwen-contender'", lines[0])
+
+    def test_the_contender_reaching_the_premium_card_makes_the_study_incomplete(self):
+        self.write_all()
+        leak = rows_for(852, sp.DEDICATED, backend=lambda t: "pool-premium/qwen-premium")
+        self.write(852, sp.DEDICATED, leak)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        first = next(t["index"] for t in TRACES[852][0] if t["tenant"] == sp.CONTENDER)
+        self.assertIn(f"852-Dedicated2: row {first} (standard-noisy) reached 'pool-premium/qwen-premium'", lines[0])
+
+    def test_a_pooled_row_on_a_dedicated_engine_makes_the_study_incomplete(self):
+        self.write_all()
+        self.write(851, sp.POOLED, rows_for(851, sp.POOLED, backend=lambda t: "pool-premium/qwen-premium"))
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("851-Pooled2", lines[0])
+
+    def test_a_row_routed_under_another_policy_is_refused(self):
+        self.write_all()
+        rows = rows_for(852, sp.POOLED)
+        rows[5]["routingPolicy"] = "PrefixAffinity"
+        self.write(852, sp.POOLED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("row 5 was routed under 'PrefixAffinity'", lines[0])
+
+    def test_a_missing_row_or_a_foreign_stamp_is_refused(self):
+        self.write_all()
+        self.write(851, sp.DEDICATED, rows_for(851, sp.DEDICATED)[1:])
+        rows = rows_for(852, sp.DEDICATED)
+        rows[0]["study"] = "gpu-hours-saved-2026-12-12"
+        self.write(852, sp.DEDICATED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("851-Dedicated2: the rows are not one per trace request", lines[0])
+        self.assertIn("852-Dedicated2: row 0 is stamped gpu-hours-saved-2026-12-12/Dedicated2", lines[0])
+
+    def test_a_premium_request_not_served_is_infinitely_slow_not_dropped(self):
+        # A completed-only p99 would fall when slow requests fail; this one cannot.
+        self.write_all()
+        rows = rows_for(853, sp.POOLED)
+        premium = [r for r in rows if r["tenant"] == sp.PREMIUM]
+        for r in premium[: len(premium) // 50]:
+            r["httpStatus"] = 502
+        self.write(853, sp.POOLED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 0, lines)
+        row = [x for x in lines if x.startswith("853 | Pooled2 |")][0]
+        self.assertTrue(row.startswith("853 | Pooled2 | inf |"), row)
+
+    def test_a_row_dispatched_over_50_ms_late_is_refused(self):
+        self.write_all()
+        rows = rows_for(851, sp.POOLED)
+        rows[7]["sendUnixNanos"] = rows[7]["replayOriginUnixNanos"] + rows[7]["scheduledOffsetMs"] * 1_000_000 + 50_000_001
+        self.write(851, sp.POOLED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("851-Pooled2: row 7 was dispatched 50.0 ms after its scheduled instant", lines[0])
+
+    def test_a_row_without_its_replay_timing_is_refused(self):
+        self.write_all()
+        rows = rows_for(852, sp.POOLED)
+        del rows[3]["returnedUnixNanos"]
+        self.write(852, sp.POOLED, rows)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("852-Pooled2: row 3 lacks its replay timing", lines[0])
+
+    def test_samples_that_stop_before_the_replay_ends_are_refused(self):
+        # Adjacent samples alone would pass; the last return is an edge the samples must reach within 15 s.
+        self.write_all()
+        rows = rows_for(853, sp.DEDICATED)
+        early = [dict(t=ORIGIN + i * 5_000_000_000, engine1Restarts="0", engine2Restarts="0", gatewayRestarts="0", **UIDS)
+                 for i in range(4)]
+        self.write(853, sp.DEDICATED, rows, samples=early)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertRegex(lines[0], r"853-Dedicated2: a [0-9.]+ s gap between samples during the replay")
+
+    def test_samples_that_start_late_are_refused(self):
+        self.write_all()
+        rows = rows_for(851, sp.DEDICATED)
+        end = max(r["returnedUnixNanos"] for r in rows)
+        late = [dict(t=t, engine1Restarts="0", engine2Restarts="0", gatewayRestarts="0", **UIDS)
+                for t in range(ORIGIN + 20_000_000_000, end + 5_000_000_000, 5_000_000_000)]
+        self.write(851, sp.DEDICATED, rows, samples=late)
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("851-Dedicated2: a 20.0 s gap between samples during the replay", lines[0])
+
+    def test_a_replaced_or_restarted_pod_is_refused(self):
+        self.write_all()
+        for seed, arm, change, want in ((852, sp.DEDICATED, {"engine2UID": "other"}, "the engine2 Pod at"),
+                                        (853, sp.POOLED, {"gatewayRestarts": "1"}, "the gateway Pod had restarted")):
+            rows = rows_for(seed, arm)
+            end = max(r["returnedUnixNanos"] for r in rows)
+            samples = [dict(t=t, engine1Restarts="0", engine2Restarts="0", gatewayRestarts="0", **UIDS)
+                       for t in range(ORIGIN, end + 5_000_000_000, 5_000_000_000)]
+            samples[3].update(change)
+            self.write(seed, arm, rows, samples=samples)
+            code, lines = sp.score_run(self.run)
+            self.assertEqual(code, 2)
+            self.assertIn(f"{seed}-{arm}: {want}", lines[0])
+            self.write_all()
+
+    def test_a_cell_the_runner_failed_is_refused_even_with_every_row(self):
+        self.write_all()
+        self.write(853, sp.POOLED, rows_for(853, sp.POOLED), outcome="failed: identity changed")
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("853-Pooled2: the runner recorded outcome 'failed: identity changed'", lines[0])
+
+    def test_the_runners_own_check_does_not_require_the_mark_it_has_not_yet_written(self):
+        self.write_all()
+        self.write(852, sp.POOLED, rows_for(852, sp.POOLED), outcome="running")
+        sp.Cell(self.run, 852, sp.POOLED, sp.DEFAULT_DIAGNOSTIC, require_complete=False)
+        with self.assertRaises(sp.Unscorable):
+            sp.Cell(self.run, 852, sp.POOLED, sp.DEFAULT_DIAGNOSTIC)
+
+    def test_a_stopped_run_is_incomplete_whatever_rows_exist(self):
+        self.write_all()
+        with open(os.path.join(self.run, "STOPPED"), "w") as f:
+            f.write("the product's identity changed after cell 853-Pooled2\n")
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("the runner stopped: the product's identity changed after cell 853-Pooled2", lines[0])
+
+    def test_another_study_id_is_refused(self):
+        self.write_all()
+        with open(os.path.join(self.run, "study-id.txt"), "w") as f:
+            f.write("gpu-hours-saved-2026-12-12\n")
+        code, lines = sp.score_run(self.run)
+        self.assertEqual(code, 2)
+        self.assertIn("does not name pooled-vs-dedicated-2026-12-12", lines[0])
+
+
+class EmbeddedProgramsTest(unittest.TestCase):
+    def test_every_python_program_the_runner_embeds_compiles(self):
+        # The shell passes each single-quoted program unchanged, so one that does not compile fails only on the cluster.
+        here = os.path.dirname(os.path.abspath(__file__))
+        for name in ("run.sh", "rehearse-kind.sh"):
+            with open(os.path.join(here, name)) as f:
+                text = f.read()
+            programs = re.findall(r"python3(?: -I)? -c '(.*?)'", text, re.S)
+            programs += re.findall(r"<<'PY'\n(.*?)\nPY\n", text, re.S)
+            self.assertTrue(programs, name)
+            for p in programs:
+                compile(p, name, "exec")
+
+    def test_the_pool_phase_finds_an_earlier_phases_policy_for_its_tenants(self):
+        # A routing phase leaves prefix-study-premium for premium-1; the pool runner would then see two policies.
+        import subprocess
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "gpu-case", "run.sh")) as f:
+            text = f.read()
+        program = re.search(r'stale="\$\(k get gpuquotapolicy -o json[^|]*\| python3 -c \'(.*?)\'\)"', text, re.S).group(1)
+        items = [{"metadata": {"name": n}, "spec": {"tenant": t}} for n, t in (
+            ("prefix-study-premium", "premium-1"), ("pool-premium-1", "premium-1"), ("pool-standard-noisy", "standard-noisy"),
+            ("other-team", "team-b"), ("old-noisy", "standard-noisy"))]
+        out = subprocess.run([sys.executable, "-c", program], input=json.dumps({"items": items}),
+                             capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(out, ["prefix-study-premium", "old-noisy"])
+
+    def test_the_fallback_read_refuses_a_file_that_is_not_the_gateways(self):
+        import subprocess
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "run.sh")) as f:
+            text = f.read()
+        program = re.search(r"fallbacks\(\) \{\n  python3 -c '(.*?)'", text, re.S).group(1)
+        d = tempfile.mkdtemp()
+        try:
+            cases = {"engine.prom": ("vllm:num_requests_running 0\n", None),
+                     "none.prom": ("gpuaas_gateway_requests_total{tenant=\"a\"} 4\n", "0"),
+                     "two.prom": ('gpuaas_gateway_backend_fallbacks_total{tenant="a",model="m"} 2\n'
+                                  'gpuaas_gateway_backend_fallbacks_total{tenant="b",model="m"} 1\n', "3.0")}
+            for name, (body, want) in cases.items():
+                path = os.path.join(d, name)
+                with open(path, "w") as f:
+                    f.write(body)
+                r = subprocess.run([sys.executable, "-c", program, path], capture_output=True, text=True)
+                if want is None:
+                    self.assertNotEqual(r.returncode, 0, name)
+                else:
+                    self.assertEqual((r.returncode, r.stdout.strip()), (0, want), name)
+        finally:
+            shutil.rmtree(d)
+
+    def test_the_collector_requests_the_cpu_the_purchase_gate_checked(self):
+        # The session's P4 gate reads COLLECTOR_CPU_M before buying GPUs; a larger request here would leave it Pending.
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "run.sh")) as f:
+            text = f.read()
+        self.assertIn('. "$REPO/hack/eks-serve/prefix-route-study/collector.env"', text)
+        self.assertEqual(re.findall(r"requests: \{cpu: ([^,]+),", text), ['"${COLLECTOR_CPU_M}m"'])
+
+
+if __name__ == "__main__":
+    unittest.main()

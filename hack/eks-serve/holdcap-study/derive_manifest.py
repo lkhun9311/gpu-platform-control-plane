@@ -29,7 +29,11 @@ STUDIES = ("holdcap-product-transfer-2026-10-15", "holdcap-product-transfer-r2-2
            "holdcap-product-transfer-bound-off-2026-10-21", "holdcap-product-repeat-2026-12-06",
            "holdcap-product-split-2026-12-07-r1", "holdcap-product-split-2026-12-07-r2",
            "holdcap-product-split-2026-12-07-r3", "holdcap-product-split-2026-12-07-r4",
-           "gpu-hours-saved-2026-12-12")
+           "gpu-hours-saved-2026-12-12", "pooled-vs-dedicated-2026-12-12")
+# The pooled-against-dedicated study runs every engine Off and names its arms by topology, so its rows carry the
+# topology as their arm (internal/bench/study.go, StudyPooledDedicated); every other study names the engine's mode.
+STUDY_ARMS = {"pooled-vs-dedicated-2026-12-12": ("Dedicated2", "Pooled2")}
+MODE_ARMS = ("Off", "HoldCap")
 DIGEST = re.compile(r"^\S+@sha256:[0-9a-f]{64}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
@@ -40,8 +44,8 @@ def derive(archived: dict, arm: str, gateway_url: str, gateway_sha: str, gateway
         raise ValueError(f"not one of the diagnostic's off or hold-cap manifests: {archived.get('study')} {archived.get('arm')}")
     if study not in STUDIES:
         raise ValueError(f"study {study!r} is not a registered run of this study")
-    if arm not in ("Off", "HoldCap"):
-        raise ValueError(f"arm {arm!r} is not Off or HoldCap")
+    if arm not in STUDY_ARMS.get(study, MODE_ARMS):
+        raise ValueError(f"arm {arm!r} is not one of {', '.join(STUDY_ARMS.get(study, MODE_ARMS))} for {study}")
     if not COMMIT.match(gateway_sha):
         raise ValueError(f"gateway sha {gateway_sha!r} is not a commit")
     for name, ref in (("gateway", gateway_image), ("engine", engine_image)):

@@ -310,7 +310,9 @@ case "$STUDY" in
         owui) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 1500)) ;;
         # The cards' release, then TRITON_ROUNDS rounds, as run.sh's TRITON_BUDGET counts them.
         triton) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + TRITON_ROUNDS * TRITON_ROUND)) ;;
-        *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui or triton" ;;
+        # The pooled-against-dedicated study: the cards' release, its engines' first start and six cells of 1,200 s.
+        pool) PREFIX_GPU_BUDGET=$((PREFIX_GPU_BUDGET + 300 + 1500 + 6 * 1200)) ;;
+        *) die "STUDY=gpucase: GPUCASE_PHASES names '$phase', which is not routing, routing2x2, owui, triton or pool" ;;
       esac
     done
     # gpu-case/run.sh runs one routing study per session and skips the 2x2 when both are named.
