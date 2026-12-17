@@ -155,13 +155,14 @@ The design and its limits are in `docs/superpowers/specs/2026-12-11-control-api-
 cd services/control-api && ./gradlew test        # Testcontainers Postgres 16; needs Docker
 ```
 
-144 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
+148 tests: `PermissionTest` (36), `UsageLedgerTest` (10), `IssueKeyBodyTest` (8), `KubernetesSecretPublisherTest` (7,
 fabric8 CRUD mock apiserver), `KeySnapshotSyncTest` (3), `TracingTest` (3), `ReconciliationTest` (1), `OpenApiSpecTest` (1),
 `RevokeTwiceTest` (1), `GatewayExportContractTest` (1, the gateway export golden), `ArchitectureTest` (5, the frozen
-layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (30, fabric8
+layering rules below), `KeyGrpcTest` (11), `UsageGrpcTest` (15), `GrpcErrorsTest` (2), `ModelReleaseGrpcTest` (32, fabric8
 CRUD mock apiserver), `ModelReleaseContractTest` (2, the release RPCs' wire golden and its streaming modifiers), `ClusterCallsTest` (2),
-`KubernetesAdaptersTest` (4, an unreachable or throttling apiserver, a change between read and write, and a refused write
-the client does not retry), `ReleaseCliTest` (2, the rehearsal client's own deadlines).
+`KubernetesAdaptersTest` (5, an unreachable or throttling apiserver, a change between read and write, a refused write
+the client does not retry, and a cancelled write that sends nothing), `ReleaseCliTest` (3, the rehearsal client's own
+deadlines and its one-line refusals).
 On a shared host, `TESTCONTAINERS_CPUSET=16-31` confines the Postgres container.
 
 ## Measured results
