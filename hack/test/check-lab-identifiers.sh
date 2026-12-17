@@ -68,6 +68,15 @@ refused "a private address" "dial tcp 10.1.""22.33:8090" "ipv4 address" "22.33"
 refused "a public address" "from 3.35.""200.7" "ipv4 address" "200.7"
 refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
 
+# The tracked path is published too, so a clean file named after an instance fails.
+printf 'clean\n' >"$repo/run/$inst.txt"
+commit named-file
+out="$(scan)"
+[[ "$out" == *"holds 1 identifier(s) and is not in"*"(aws resource id)"*"rc=1" ]] && ok "an identifier in a file's path is found" ||
+  bad "path name: $out"
+rm -f "$repo/run/$inst.txt"
+commit unnamed-file
+
 printf 'arn:aws:iam::%s:role/x\n' "$acct" | gzip -n >"$repo/run/rows.jsonl.gz"
 commit gz
 out="$(scan)"
@@ -87,6 +96,31 @@ commit tar
 out="$(scan)"
 [[ "$out" == *"run/evidence.tgz holds 1"*"run/evidence.tgz:logs/session.log:1: 9999"*"rc=1" ]] &&
   ok "a tar's members are read, and the finding names the member" || bad "tar: $out"
+# A bundle cut short loses its gzip trailer, and tarfile alone stopped at the tar's end marker and read it as clean.
+mkdir -p "$work/cleanb/logs"
+printf 'clean\n' >"$work/cleanb/logs/session.log"
+tar -czf "$work/clean.tgz" -C "$work/cleanb" logs
+head -c $(($(stat -c %s "$work/clean.tgz") - 8)) "$work/clean.tgz" >"$repo/run/evidence.tgz"
+commit truncated
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz could not be read"*"rc=1" ]] && ok "a tar whose gzip trailer is cut off fails" || bad "truncated tar: $out"
+# A member's name is data too, and a finding prints it masked: here the directory's name, the file's name and its line.
+host="ip-10-9-""8-7"
+mkdir -p "$work/named/$host"
+printf 'role arn:aws:iam::%s:role/x\n' "$acct" >"$work/named/$host/log.txt"
+tar -czf "$repo/run/evidence.tgz" -C "$work/named" "$host"
+commit named
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 3 identifier(s)"*"ip-<ip>"*"rc=1" && "$out" != *"$host"* ]] &&
+  ok "a tar member's name is scanned, and printed with its identifier masked" || bad "member name: $out"
+# The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
+mkdir -p "$work/tf"
+printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
+tar -czf "$repo/run/evidence.tgz" -C "$work/tf" variables.tf
+commit tf
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1"*"variables.tf:1: 9999"*"rc=1" ]] && ok "a .tf member is held to the Terraform rule" ||
+  bad "tf member: $out"
 rm -f "$repo/run/evidence.tgz"
 commit notar
 
@@ -99,9 +133,10 @@ out="$(scan)"
 out="$(LAB_ACCOUNT="$acct" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
 [[ "$out" == *"run/caller.txt holds the lab account 1 time(s) with no AWS context"*"rc=1" && "$out" != *"$acct"* ]] &&
   ok "with the lab account in the environment a bare occurrence fails, and is not printed" || bad "bare, env: $out"
-printf 'LAB_ACCOUNT=%s\n' "$acct" >"$work/lab.env"
+# The shell drops a trailing comment from the assignment, so the check must read the same account it does.
+printf 'LAB_ACCOUNT=%s  # gpu-lab\n' "$acct" >"$work/lab.env"
 out="$(GPUAAS_LAB_ENV="$work/lab.env" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
-[[ "$out" == *"run/caller.txt holds the lab account"*"rc=1" ]] && ok "the lab file is read when the environment has no account" ||
+[[ "$out" == *"run/caller.txt holds the lab account"*"rc=1" ]] && ok "the lab file is read when the environment has no account, a trailing comment included" ||
   bad "bare, file: $out"
 rm -f "$repo/run/caller.txt"
 commit nobare

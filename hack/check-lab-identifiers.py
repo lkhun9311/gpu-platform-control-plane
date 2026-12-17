@@ -16,6 +16,7 @@ They carry checksums that hack/verify-published-evidence.sh pins, so rewriting t
 A file absent from the list must hold no identifier, and a listed file must hold exactly its listed count.
 The list also pins a digest of each file's values, so an archive that swaps one identifier for another fails too.
 Tar members are read one by one, since a run's evidence bundle is a tar of logs.
+Member names and each tracked path are read too, since a directory can be named after a host or an instance.
 With the lab account known (LAB_ACCOUNT, or the lab file hack/lib/lab-env.sh reads), an unlisted file may not hold it
 even with no AWS word nearby.
 
@@ -26,6 +27,7 @@ import argparse
 import bisect
 import gzip
 import hashlib
+import io
 import lzma
 import multiprocessing
 import os
@@ -187,22 +189,40 @@ def read_text(path):
         return decode(unpack(path, f.read()))
 
 
+def masked(name):
+    """A tar member's name with any identifier in it replaced, so a finding can print it."""
+    return redact_text(name, name)[0]
+
+
 def read_texts(path):
-    """Yield (member, text) for each text a file holds: one with member None, or one per regular member of a tar."""
+    """Yield (location, name, text) for each text a file holds: the file itself, or each regular member of a tar.
+
+    The name is what the path-based rules read, and the location is what a finding prints.
+    """
     # A run's evidence bundle is a tar of logs, and its header bytes made the whole bundle read as binary and pass.
     if path.endswith(TAR_SUFFIXES):
-        with tarfile.open(path, "r:*") as tar:
+        with open(path, "rb") as f:
+            data = f.read()
+        # The whole compressed stream is decompressed first, so a bundle cut short fails rather than reading as clean.
+        # tarfile alone stops at the tar's end marker and never reads a truncated gzip trailer.
+        if path.endswith((".tgz", ".tar.gz")):
+            data = gzip.decompress(data)
+        elif path.endswith((".txz", ".tar.xz")):
+            data = lzma.decompress(data)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
             for member in tar:
+                # A member's name is archive data too, and it can carry a host name or a home directory.
+                yield f"{masked(member.name)}:name", member.name, member.name
                 if not member.isfile():
                     continue
                 f = tar.extractfile(member)
                 text = decode(unpack(member.name, f.read())) if f else None
                 if text is not None:
-                    yield member.name, text
+                    yield masked(member.name), member.name, text
         return
     text = read_text(path)
     if text is not None:
-        yield None, text
+        yield None, path, text
 
 
 def lab_account():
@@ -217,7 +237,8 @@ def lab_account():
                 for line in fh:
                     k, _, v = line.strip().partition("=")
                     if k in ("LAB_ACCOUNT", "export LAB_ACCOUNT"):
-                        lab = v.strip().strip("\"'")
+                        # The shell that hack/lib/lab-env.sh sources it with drops a trailing comment, so this does too.
+                        lab = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip("\"'")
         except OSError:
             pass
     return lab if re.fullmatch(r"[0-9]{12}", lab) else ""
@@ -225,9 +246,10 @@ def lab_account():
 
 def scan(path, lab=""):
     """Yield (location, kind, value) for each identifier in one file, the location being line or member:line."""
-    for member, text in read_texts(path):
+    for where, name, text in read_texts(path):
         # The patterns run over the whole text, because a per-line loop took 90 s over this repository's rows.
-        found = [(pos, name, value) for name, hits in KINDS for pos, value in hits(text, path)]
+        # They are given the member's own name, so a .tf inside a tar is held to the Terraform rule.
+        found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, name)]
         if lab:
             taken = {pos for pos, _, _ in found}
             for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
@@ -235,16 +257,22 @@ def scan(path, lab=""):
                     found.append((m.start(), "bare lab account", lab))
         if not found:
             continue
+        if where is not None and where.endswith(":name"):
+            for _, kind, value in found:
+                yield where, kind, value
+            continue
         newlines = [i for i, ch in enumerate(text) if ch == "\n"]
-        for pos, name, value in found:
+        for pos, kind, value in found:
             n = bisect.bisect_left(newlines, pos) + 1
-            yield (f"{member}:{n}" if member else str(n)), name, value
+            yield (f"{where}:{n}" if where else str(n)), kind, value
 
 
 def scan_one(item):
     p, full, lab = item
     try:
-        return p, list(scan(full, lab)), None
+        # The tracked path is published as well, and a run directory can be named after an instance.
+        named = [("name", kind, value) for kind, hits in KINDS for _, value in hits(p, p)]
+        return p, named + list(scan(full, lab)), None
     except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
         return p, None, type(e).__name__
 
@@ -361,7 +389,8 @@ def main():
     for p in tracked(root):
         full = os.path.join(root, p)
         # A tracked symlink or a file deleted in the working tree has nothing of its own to read.
-        if not os.path.islink(full) and os.path.isfile(full):
+        # The allowlist names tracked paths, whose identifiers are counted against those paths already.
+        if p != ALLOWLIST and not os.path.islink(full) and os.path.isfile(full):
             paths.append((p, full, lab))
 
     found = {}
