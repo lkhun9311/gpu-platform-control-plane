@@ -16,12 +16,14 @@ cat >"$work/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 echo "aws $*" >>"$CALLS"
 case "$1 $2" in
-  "sts get-caller-identity") echo "${STUB_ACCOUNT:-007635145730}" ;;
+  "sts get-caller-identity") echo "${STUB_ACCOUNT:-111122223333}" ;;
   "ec2 run-instances") echo i-0stub ;;
 esac
 EOF
 chmod +x "$work/bin/aws"
 export CALLS="$work/calls"
+# The lab account is read from outside the repository, so the test names a documented fake one and no lab file.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$work/no-lab.env"
 # guard NAME CODE...: runs CODE with the library sourced and the stub first on PATH, the environment's credentials
 # removed unless CODE sets them, and prints its output and status.
 guard() {
@@ -34,7 +36,10 @@ past="$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
 tags="ResourceType=instance,Tags=[{Key=Name,Value=x},{Key=purpose,Value=y}]"
 
 out="$(guard 'spot_account')"
-[[ "$out" == "007635145730rc=0" ]] && ok "the lab account is accepted" || bad "the lab account: $out"
+[[ "$out" == "111122223333rc=0" ]] && ok "the lab account is accepted" || bad "the lab account: $out"
+out="$(LAB_ACCOUNT='' guard 'spot_account')"
+[[ "$out" == *"LAB_ACCOUNT is not set"*"rc=1" && "$(cat "$CALLS")" != *sts* ]] &&
+  ok "no lab account refuses before the credentials are read" || bad "no lab account: $out"
 out="$(STUB_ACCOUNT=123456789012 guard 'spot_account')"
 [[ "$out" == *"account 123456789012; paid runs launch only in gpu-lab"*"rc=1" ]] && ok "another account is refused" || bad "another account: $out"
 out="$(guard 'AWS_ACCESS_KEY_ID=AKIASTUB spot_account')"

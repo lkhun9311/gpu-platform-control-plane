@@ -40,13 +40,15 @@ work=$(mktemp -d)
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
 mkdir -p "$work/repo/hack/lib" "$work/repo/hack/mig-probe"
-cp hack/lib/spot-run.sh hack/lib/train-session.sh "$work/repo/hack/lib/"
+cp hack/lib/spot-run.sh hack/lib/lab-env.sh hack/lib/train-session.sh "$work/repo/hack/lib/"
 cp hack/mig-probe/probe.sh hack/mig-probe/on-instance.sh "$work/repo/hack/mig-probe/"
 cp hack/check-evidence-identifiers.sh "$work/repo/hack/"
 (cd "$work/repo" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm test) || { echo "could not commit the copy"; exit 1; }
 REPO="$work/repo"
-# The lab account is the library's constant; the probe must keep it out of its files, so the checks search for it.
-LAB=$(sed -n 's/^SPOT_LAB_ACCOUNT=//p' hack/lib/spot-run.sh)
+# The lab account comes from outside the repository, so the test names a documented fake one and no lab file.
+# The probe must keep it out of its files, so the checks search for it.
+LAB=111122223333
+export LAB_ACCOUNT="$LAB" GPUAAS_LAB_ENV="$work/no-lab.env"
 
 mkdir -p "$work/bin"
 # Rules are a glob over the arguments, answer files taken in turn on repeated calls, and an exit code.
@@ -173,7 +175,7 @@ session() { session_in "$REPO" "$@"; }
 session_in() {
   local dir="$1"
   shift
-  out="$(cd "$dir" && env -i HOME="$work/home" TMPDIR="${TMPDIR:-/tmp}" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
+  out="$(cd "$dir" && env -i HOME="$work/home" LAB_ACCOUNT="$LAB" GPUAAS_LAB_ENV="$work/no-lab.env" TMPDIR="${TMPDIR:-/tmp}" PATH="$work/bin:$PATH" STUB="$STUB" AWS_PROFILE=gpu-lab SESSION_CONFIRM=yes \
     INVOCATION_ID=rehearsal OUT="$STUB/out" SPOT_TERMINATE_WAIT=0 SPOT_TERMINATE_TRIES=2 "$@" timeout 120 bash hack/mig-probe/probe.sh 2>&1)"
   rc=$?
   printf '%s\n' "$out" >"$STUB/session.out"

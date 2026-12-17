@@ -205,7 +205,7 @@ Root  ──  FullAWSAccess          (AWS creates and attaches this; removing it
 Lab OU ── deny-region            this lab runs in ap-northeast-2
        ── deny-instance-family   this lab runs t3 / g4dn / g5 / g7e
           │
-          └── 007635145730       inherits all four
+          └── <lab-account>      inherits all four
 ```
 
 `deny-region` and `deny-instance-family` are statements about a workload. A second OU holding something
@@ -214,7 +214,7 @@ other than this lab should not inherit them, and putting them at Root would mean
 `deny-escape` is a statement about the organization: **no member may remove itself from the ceiling.** A
 member account created tomorrow should be covered the day it is created, and only a Root attachment does
 that. It also protects the one asset in this project that code cannot rebuild — the GPU quota, which lives
-on account 007635145730 and disappears with it.
+on account <lab-account> and disappears with it.
 
 The management account carries none of these, because SCPs never apply to it. That is also the recovery
 path: if a policy here breaks something, it is detached from a console that no policy here can reach.

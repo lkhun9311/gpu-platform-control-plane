@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Refuse a tracked file that would publish the lab's identifiers.
+
+    hack/check-lab-identifiers.py                    # scan every tracked file against the allowlist
+    hack/check-lab-identifiers.py --root DIR         # scan the tracked files of another checkout
+    hack/check-lab-identifiers.py --print-allowlist  # print what an allowlist matching the tree would hold
+    hack/check-lab-identifiers.py --redact DIR       # replace them in a run's directory before it is archived
+
+The repository is public, and on 2026-12-17 the lab account number was found in 475 tracked files.
+hack/check-evidence-identifiers.sh reads only files a change adds inside an evidence archive.
+Scripts, Terraform defaults and design notes sat outside it, and that is where the number was typed by hand.
+So this reads every tracked file, compressed rows included, and compares each file's count with
+hack/lab-identifiers.allow.
+The allowlist holds the archives committed before this check existed.
+They carry checksums that hack/verify-published-evidence.sh pins, so rewriting them would break the evidence.
+A file absent from the list must hold no identifier, and a listed file must hold exactly its listed count.
+The list also pins a digest of each file's values, so an archive that swaps one identifier for another fails too.
+Tar members are read one by one, since a run's evidence bundle is a tar of logs.
+Member names and each tracked path are read too, since a directory can be named after a host or an instance.
+With the lab account known (LAB_ACCOUNT, or the lab file hack/lib/lab-env.sh reads), an unlisted file may not hold it
+even with no AWS word nearby.
+
+A finding prints the path, the line and the first four characters of the value, never the value itself.
+"""
+
+import argparse
+import bisect
+import gzip
+import hashlib
+import io
+import lzma
+import multiprocessing
+import os
+import re
+import subprocess
+import sys
+import tarfile
+
+ALLOWLIST = "hack/lab-identifiers.allow"
+
+# AWS documents these account numbers as examples, and the tests' stub accounts use them.
+FAKE_ACCOUNTS = {"123456789012", "111122223333", "444455556666", "000000000000"}
+
+# AWS publishes these accounts' registries for everyone: the EKS add-on images and the Deep Learning Containers.
+PUBLIC_ACCOUNTS = {"602401143452", "763104351884"}
+
+# AWS documents this instance id as an example.
+FAKE_RESOURCE_SUFFIXES = {"0123456789abcdef0", "1234567890abcdef0", "01234567"}
+
+# A twelve-digit run counts as an account only on a line that speaks of AWS, or as the suffix of a resource name.
+# Without this a nanosecond timestamp or a token count would read as an account.
+# Buckets are named <purpose>-<account> by AWS convention, and this repository's buckets follow it.
+ACCOUNT_CONTEXT = re.compile(r"arn:aws|amazonaws\.com|account|tfstate|dkr\.ecr|s3://|bucket|\baws\b", re.IGNORECASE)
+# A run inside a longer word is part of a digest or a hash, so letters on either side end the match.
+TWELVE_DIGITS = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
+NAME_SUFFIX = re.compile(r"[a-z][a-z0-9]*-$")
+# A Terraform file has no other use for a twelve-digit literal.
+TERRAFORM_SUFFIXES = (".tf", ".tfvars", ".hcl")
+# A UUID's last group is twelve hex characters and is often all digits.
+# A sibling project found that every twelve-digit match its scan made was such a tail.
+UUID_HEAD = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-$")
+
+RESOURCE_ID = re.compile(
+    r"(?<![A-Za-z0-9_-])(i|vpc|subnet|sg|eni|vol|nat|igw|rtb|eipalloc|acl|vpce)-([0-9a-f]{17}|[0-9a-f]{8})(?![0-9a-zA-Z])"
+)
+EC2_HOST = re.compile(r"(?<![A-Za-z0-9])ip-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}-[0-9]{1,3}(?![0-9])")
+# A version pin such as ==9.1.0.70 has four dotted numbers too, so one after = or - is not read as an address.
+IPV4 = re.compile(r"(?<![0-9A-Za-z.=-])([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![0-9.])(/[0-9]{1,2})?")
+HOME = re.compile(r"(?<![A-Za-z0-9_.~-])/(home|Users)/([A-Za-z0-9._-]+)")
+# A CI runner's home, a documentation placeholder and the slurm lab's made-up users name no person.
+GENERIC_HOMES = {"runner", "user", "ubuntu", "ec2-user", "USER", "you", "me", "example", "nonroot", "username", "alice", "bob"}
+
+
+def ipv4_names_a_host(m):
+    octets = [int(m.group(i)) for i in range(1, 5)]
+    if any(o > 255 for o in octets):
+        return False
+    a, b, c, _ = octets
+    prefix = m.group(5)
+    # A CIDR shorter than /32 is a range a configuration chooses, not a machine that existed.
+    if prefix and int(prefix[1:]) < 32:
+        return False
+    if a in (0, 127) or a >= 224:
+        return False
+    # Link-local holds the instance metadata address every EC2 script uses.
+    if a == 169 and b == 254:
+        return False
+    # RFC 5737 reserves these three ranges for documentation, so the tests' fake addresses use them.
+    if (a, b, c) in ((192, 0, 2), (198, 51, 100), (203, 0, 113)):
+        return False
+    return True
+
+
+# The context is read from a window around the match rather than its whole line.
+# A row of JSON can be megabytes on one line, and searching it once per match made the scan quadratic.
+WINDOW = 160
+
+
+def window_around(text, pos):
+    start = max(text.rfind("\n", max(0, pos - WINDOW), pos) + 1, pos - WINDOW)
+    end = text.find("\n", pos, pos + WINDOW)
+    return text[start : end if end >= 0 else pos + WINDOW], pos - start
+
+
+def account_hits(text, path):
+    terraform = path.endswith(TERRAFORM_SUFFIXES)
+    for m in TWELVE_DIGITS.finditer(text):
+        if m.group(0) in FAKE_ACCOUNTS or m.group(0) in PUBLIC_ACCOUNTS:
+            continue
+        around, col = window_around(text, m.start())
+        before = around[:col]
+        if UUID_HEAD.search(before[-40:]):
+            continue
+        if terraform or NAME_SUFFIX.search(before[-40:]) or ACCOUNT_CONTEXT.search(around):
+            yield m.start(), m.group(0)
+
+
+def resource_hits(text, path):
+    for m in RESOURCE_ID.finditer(text):
+        if m.group(2) not in FAKE_RESOURCE_SUFFIXES:
+            yield m.start(), m.group(0)
+
+
+def ec2_host_hits(text, path):
+    for m in EC2_HOST.finditer(text):
+        yield m.start(), m.group(0)
+
+
+def ipv4_hits(text, path):
+    for m in IPV4.finditer(text):
+        if ipv4_names_a_host(m):
+            yield m.start(), m.group(0)
+
+
+def home_hits(text, path):
+    for m in HOME.finditer(text):
+        if m.group(2) not in GENERIC_HOMES:
+            yield m.start(), m.group(0)
+
+
+# What --redact puts in place of each kind.
+# A resource id other than an instance's is a network one in every archive so far, so it shares <vpc-id>.
+PLACEHOLDERS = {
+    "aws account": "<lab-account>",
+    "ec2 host name": "ip-<ip>",
+    "ipv4 address": "<ip>",
+    "home directory": "<home>",
+}
+
+
+def placeholder(kind, value):
+    if kind == "aws resource id":
+        return "<instance-id>" if value.startswith("i-") else "<vpc-id>"
+    return PLACEHOLDERS[kind]
+
+
+KINDS = (
+    ("aws account", account_hits),
+    ("aws resource id", resource_hits),
+    ("ec2 host name", ec2_host_hits),
+    ("ipv4 address", ipv4_hits),
+    ("home directory", home_hits),
+)
+
+
+TAR_SUFFIXES = (".tar", ".tgz", ".tar.gz", ".tar.xz", ".txz")
+
+
+def decode(data):
+    """Return the bytes as text, or None for bytes that are not text."""
+    if b"\0" in data[:8192]:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def unpack(name, data):
+    # Compressed rows are what an archive keeps its identifiers in, so they are read decompressed.
+    # One that does not decompress raises, because reading it as empty would pass every kind.
+    if name.endswith(".gz"):
+        return gzip.decompress(data)
+    if name.endswith(".xz"):
+        return lzma.decompress(data)
+    return data
+
+
+def read_text(path):
+    """Return the file's text, or None for a file that is not text."""
+    with open(path, "rb") as f:
+        return decode(unpack(path, f.read()))
+
+
+def masked(name):
+    """A tar member's name with any identifier in it replaced, so a finding can print it."""
+    return redact_text(name, name)[0]
+
+
+def read_texts(path):
+    """Yield (location, name, text) for each text a file holds: the file itself, or each regular member of a tar.
+
+    The name is what the path-based rules read, and the location is what a finding prints.
+    """
+    # A run's evidence bundle is a tar of logs, and its header bytes made the whole bundle read as binary and pass.
+    if path.endswith(TAR_SUFFIXES):
+        if path.endswith((".tgz", ".tar.gz")):
+            opener = gzip.open
+        elif path.endswith((".txz", ".tar.xz")):
+            opener = lzma.open
+        else:
+            opener = open
+        # The tar is streamed member by member, so a large bundle is never held whole in memory.
+        with opener(path, "rb") as raw:
+            with tarfile.open(fileobj=raw, mode="r|") as tar:
+                for member in tar:
+                    # A member's name is archive data too, and it can carry a host name or a home directory.
+                    yield f"{masked(member.name)}:name", member.name, member.name
+                    if not member.isfile():
+                        continue
+                    f = tar.extractfile(member)
+                    text = decode(unpack(member.name, f.read())) if f else None
+                    if text is not None:
+                        yield masked(member.name), member.name, text
+            # tarfile stops at the tar's end marker, so the stream is read to its end.
+            # A bundle cut short then fails on its missing trailer rather than reading as clean.
+            while raw.read(1 << 20):
+                pass
+        return
+    text = read_text(path)
+    if text is not None:
+        yield None, path, text
+
+
+def lab_account():
+    """The lab account if this machine knows it, from the environment or the lab file, else ''."""
+    # Without it an account with no AWS word nearby, such as saved `sts get-caller-identity` output, passes.
+    # CI hands it over from the LAB_ACCOUNT_ID secret, and a fork's pull request, which has no secrets, goes without.
+    lab = os.environ.get("LAB_ACCOUNT", "")
+    if not lab:
+        f = os.environ.get("GPUAAS_LAB_ENV") or os.path.expanduser("~/.config/gpuaas/lab.env")
+        try:
+            with open(f, encoding="utf-8") as fh:
+                for line in fh:
+                    k, _, v = line.strip().partition("=")
+                    if k in ("LAB_ACCOUNT", "export LAB_ACCOUNT"):
+                        # The shell that hack/lib/lab-env.sh sources it with drops a trailing comment, so this does too.
+                        lab = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip("\"'")
+        except OSError:
+            pass
+    return lab if re.fullmatch(r"[0-9]{12}", lab) else ""
+
+
+def scan(path, lab=""):
+    """Yield (location, kind, value) for each identifier in one file, the location being line or member:line."""
+    for where, name, text in read_texts(path):
+        # The patterns run over the whole text, because a per-line loop took 90 s over this repository's rows.
+        # They are given the member's own name, so a .tf inside a tar is held to the Terraform rule.
+        found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, name)]
+        if lab:
+            taken = {pos for pos, _, _ in found}
+            for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
+                if m.start() not in taken:
+                    found.append((m.start(), "bare lab account", lab))
+        if not found:
+            continue
+        if where is not None and where.endswith(":name"):
+            for _, kind, value in found:
+                yield where, kind, value
+            continue
+        newlines = [i for i, ch in enumerate(text) if ch == "\n"]
+        for pos, kind, value in found:
+            n = bisect.bisect_left(newlines, pos) + 1
+            yield (f"{where}:{n}" if where else str(n)), kind, value
+
+
+def name_hits(name, lab=""):
+    """Yield ("name", kind, value) for each identifier in a path, the lab account included when it is known."""
+    found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(name, name)]
+    yield from (("name", kind, value) for _, kind, value in found)
+    if lab:
+        taken = {pos for pos, _, _ in found}
+        for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", name):
+            if m.start() not in taken:
+                yield "name", "bare lab account", lab
+
+
+def scan_one(item):
+    p, full, lab = item
+    try:
+        # The tracked path is published as well, and a run directory can be named after an instance.
+        # A symlink's name is published even though its target is not read.
+        named = list(name_hits(p, lab))
+        if os.path.islink(full) or not os.path.isfile(full):
+            return p, named, None
+        if p == ALLOWLIST:
+            # The allowlist's path fields repeat tracked paths, which are counted against those paths already.
+            # Its comments are free text, so they are read like any other file.
+            with open(full, encoding="utf-8") as f:
+                text = "".join(line for line in f if line.startswith("#"))
+            found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, p)]
+            if lab:
+                taken = {pos for pos, _, _ in found}
+                found += [(m.start(), "bare lab account", lab) for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text)
+                          if m.start() not in taken]
+            return p, named + [("comment", kind, value) for _, kind, value in found], None
+        return p, named + list(scan(full, lab)), None
+    except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
+        return p, None, type(e).__name__
+
+
+def digest(hits):
+    """A short digest of a file's identifier values, so a listed file that swaps one value for another fails."""
+    # The values themselves are not stored, and the files they digest are public already.
+    h = hashlib.sha256()
+    for line in sorted(f"{name}\t{value}\n" for _, name, value in hits):
+        h.update(line.encode())
+    return h.hexdigest()[:16]
+
+
+def redact_text(text, path):
+    """Return the text with every identifier replaced, and the number replaced per kind."""
+    spans = []
+    for name, hits in KINDS:
+        for pos, value in hits(text, path):
+            spans.append((pos, pos + len(value), placeholder(name, value), name))
+    # The lab account is also replaced where no context marks it, since a runner knows the exact value it must hide.
+    lab = lab_account()
+    if lab:
+        for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text):
+            spans.append((m.start(), m.end(), "<lab-account>", "aws account"))
+    spans.sort()
+    out, last, counts = [], 0, {}
+    for start, end, repl, name in spans:
+        # Two kinds never claim the same characters in practice, and if they did the first one wins.
+        if start < last:
+            continue
+        out.append(text[last:start])
+        out.append(repl)
+        last = end
+        counts[name] = counts.get(name, 0) + 1
+    out.append(text[last:])
+    return "".join(out), counts
+
+
+def redact_tree(top):
+    """Rewrite every text file under top in place; return the counts, the tars left and the names to change."""
+    total, skipped, named = {}, [], []
+    for root, dirs, files in os.walk(top):
+        # A directory's name is packed too, an empty one's and a symlinked one's included, and os.walk lists both here.
+        for d in sorted(dirs):
+            rel = os.path.relpath(os.path.join(root, d), top)
+            if any(True for _ in name_hits(rel, lab_account())):
+                named.append(rel)
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            # A name is not renamed here, since a scorer may read it, so one that holds an identifier is reported instead.
+            rel = os.path.relpath(path, top)
+            if any(True for _ in name_hits(rel, lab_account())):
+                named.append(rel)
+            if os.path.islink(path):
+                continue
+            if path.endswith(TAR_SUFFIXES):
+                # A tar is not rewritten member by member; the tree is meant to be redacted before it is packed.
+                if any(True for _ in scan(path, lab_account())):
+                    skipped.append(path)
+                continue
+            text = read_text(path)
+            if text is None:
+                continue
+            new, counts = redact_text(text, path)
+            if not counts:
+                continue
+            data = new.encode("utf-8")
+            if path.endswith(".gz"):
+                data = gzip.compress(data, mtime=0)
+            elif path.endswith(".xz"):
+                data = lzma.compress(data)
+            with open(path, "wb") as f:
+                f.write(data)
+            for k, n in counts.items():
+                total[k] = total.get(k, 0) + n
+    return total, skipped, named
+
+
+def tracked(root):
+    out = subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True).stdout
+    return [p for p in out.decode().split("\0") if p]
+
+
+def load_allowlist(root):
+    allowed = {}
+    with open(os.path.join(root, ALLOWLIST), encoding="utf-8") as f:
+        for n, raw in enumerate(f, 1):
+            line = raw.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            if len(fields) != 3 or not fields[0].isdigit() or int(fields[0]) < 1 or not re.fullmatch(r"[0-9a-f]{16}", fields[1]):
+                raise SystemExit(f"{ALLOWLIST}:{n}: expected '<count><TAB><digest><TAB><path>' with a count of at least 1")
+            count, dig, path = fields
+            if path in allowed:
+                raise SystemExit(f"{ALLOWLIST}:{n}: {path} is listed twice")
+            allowed[path] = (int(count), dig)
+    return allowed
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--print-allowlist", action="store_true")
+    ap.add_argument("--redact", metavar="DIR", help="replace every identifier in the files under DIR, in place")
+    args = ap.parse_args()
+
+    if args.redact:
+        if not os.path.isdir(args.redact):
+            print(f"check-lab-identifiers: {args.redact} is not a directory", file=sys.stderr)
+            return 2
+        total, skipped, named = redact_tree(args.redact)
+        # The counts are printed so a caller can record what was replaced, and the values are not, for the same reason.
+        summary = ", ".join(f"{n} {k}" for k, n in sorted(total.items())) or "nothing"
+        print(f"redacted under {args.redact}: {summary}")
+        for t in skipped:
+            print(f"FAIL: {masked(t)} is a tar that holds identifiers; redact its tree before packing it", file=sys.stderr)
+        for n in named:
+            print(f"FAIL: {masked(n)} has an identifier in its name; rename it before the archive is packed", file=sys.stderr)
+        return 1 if skipped or named else 0
+    root = args.root
+    lab = lab_account()
+
+    paths = []
+    for p in tracked(root):
+        full = os.path.join(root, p)
+        # A file deleted in the working tree is not what the commit publishes, so it is left to the commit's own scan.
+        if os.path.islink(full) or os.path.exists(full):
+            paths.append((p, full, lab))
+
+    found = {}
+    bare = {}
+    unreadable = []
+    # The rows run to about half a gigabyte, and one process took 95 s over them, so the files are spread over the cores.
+    with multiprocessing.Pool() as pool:
+        for p, hits, error in pool.imap_unordered(scan_one, paths, chunksize=16):
+            if error:
+                unreadable.append((p, error))
+                continue
+            # A bare match counts only when this machine knows the account, so it stays out of the listed counts.
+            counted = [h for h in hits if h[1] != "bare lab account"]
+            if counted:
+                found[p] = counted
+            if len(counted) != len(hits):
+                bare[p] = [h for h in hits if h[1] == "bare lab account"]
+
+    if args.print_allowlist:
+        for p in sorted(found):
+            print(f"{len(found[p])}\t{digest(found[p])}\t{p}")
+        return 0
+
+    allowed = load_allowlist(root)
+    failures = 0
+    for p, e in unreadable:
+        print(f"FAIL: {masked(p)} could not be read ({e}), so its content was not checked")
+        failures += 1
+    for p in sorted(set(found) | set(allowed)):
+        hits = found.get(p, [])
+        have = len(hits)
+        want, want_digest = allowed.get(p, (0, ""))
+        if have == want and (have == 0 or digest(hits) == want_digest):
+            continue
+        failures += 1
+        # The path is printed masked, because an identifier in a file's name would otherwise reach the CI log whole.
+        shown = masked(p)
+        if want == 0:
+            print(f"FAIL: {shown} holds {have} identifier(s) and is not in {ALLOWLIST}")
+        elif have == 0:
+            print(f"FAIL: {shown} is listed with {want} but holds none (remove its line from {ALLOWLIST})")
+        elif have == want:
+            print(f"FAIL: {shown} holds its listed {want} identifier(s), but not the values {ALLOWLIST} pinned")
+        else:
+            print(f"FAIL: {shown} holds {have} identifier(s), {ALLOWLIST} allows exactly {want}")
+        for loc, name, value in hits[:3]:
+            print(f"  {shown}:{loc}: {value[:4]}… ({name})")
+    # A listed file's bare matches are not judged: its baseline was taken without knowing the account.
+    for p in sorted(set(bare) - set(allowed)):
+        failures += 1
+        shown = masked(p)
+        print(f"FAIL: {shown} holds the lab account {len(bare[p])} time(s) with no AWS context")
+        for loc, _, _ in bare[p][:3]:
+            print(f"  {shown}:{loc}: (bare lab account)")
+
+    if failures:
+        print(f"check-lab-identifiers: {failures} finding(s)", file=sys.stderr)
+        print(
+            "Read the value from the environment or hack/lib/lab-env.sh, or replace it with a placeholder "
+            "(<lab-account>, <instance-id>, <ip>, <vpc-id>, <home>); hack/lib/redact-identifiers.sh does this for a run archive.",
+            file=sys.stderr,
+        )
+        return 1
+    known = "with the lab account known" if lab else "without the lab account, so bare occurrences were not looked for"
+    print(f"check-lab-identifiers: {len(allowed)} grandfathered file(s) at their listed values, no other file holds an identifier ({known})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -176,7 +176,7 @@ Each kind has two ACCEPTED observations under `full`'s recorded configuration; t
 This section is step 5 above, the GPU session, as an apparatus: what is built, what is scored, what stops it, and what it costs.
 It was attacked as a plan by codex `gpt-6-astra` (read-only, 2026-11-01) before it was written down; its twenty findings were each checked against the code at `863154a7`, and where one changed the plan the item says so (`A<n>`).
 The runner's plan was attacked the same way before the runner was written, and its eighteen findings, checked the same way, are marked `B<n>`; three of them corrected this section as first committed (the trigger's attempt, the deadline and the cost).
-Prices and the quota are my own read-only reads in `gpu-lab` (account 007635145730) on 2026-11-01; no figure here comes from codex.
+Prices and the quota are my own read-only reads in `gpu-lab` (account <lab-account>) on 2026-11-01; no figure here comes from codex.
 The finished apparatus at `f57e11a1` was attacked a third time before any purchase, by codex `gpt-6-astra` (read-only) and, separately, by a bare `codex review` of its diff; their findings are marked `C<n>` where they changed this section.
 The worst was that the registered session could never start: 22 cases needed a 684-minute deadline and 724 minutes of credential, and the `gpu-lab` permission set issues credentials for at most 720 (`SessionDuration` PT12H) (C1).
 So the session is now two stages, a small `smoke` run inspected before anything else is bought and a `full` run that needs its own approval.

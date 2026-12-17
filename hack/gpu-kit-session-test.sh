@@ -45,11 +45,13 @@ case "$1 $2" in
   "ec2 terminate-instances") [ -z "${FAKE_TERMINATE_FAIL:-}" ] || { echo "An error occurred (UnauthorizedOperation)" >&2; exit 254; } ;;
   "ec2 describe-instances") [ -z "${FAKE_DESCRIBE_FAIL:-}" ] || { echo "An error occurred (RequestExpired) when calling DescribeInstances" >&2; exit 254; }
     case "$*" in *State.Name\'*|*"State.Name --output"*) echo "${FAKE_STATE:-terminated}" ;; *) printf '%s\tx\tx\tx\tx\n' "${FAKE_STATE:-terminated}" ;; esac ;;
-  "sts get-caller-identity") echo 007635145730 ;;
+  "sts get-caller-identity") echo 111122223333 ;;
 esac
 EOF
 chmod +x "$WORK/awsbin/aws"
 export AWS_CALLS="$WORK/aws-calls"
+# The lab account comes from outside the repository, so the fake EC2's documented fake account is named here.
+export LAB_ACCOUNT=111122223333 GPUAAS_LAB_ENV="$WORK/no-lab.env"
 fake() { : >"$AWS_CALLS"; env -u SESSION_CONFIRM PATH="$WORK/awsbin:$PATH" SCRATCH="$SCRATCH" "$@"; }
 
 check "the session parses" "bash -n '$S'"
@@ -250,7 +252,7 @@ unset GPU_KIT_LOCK
 # The launch must hold the lock itself until it exits, not only refuse while someone else holds it.
 # launch_repo SCRIPT DIR: a clean git checkout of SCRIPT and its library in DIR, since a launch refuses a dirty tree.
 launch_repo() {
-  mkdir -p "$2/hack/lib" && cp "$1" "$2/hack/gpu-kit-session.sh" && cp "$ROOT/hack/lib/spot-run.sh" "$2/hack/lib/" &&
+  mkdir -p "$2/hack/lib" && cp "$1" "$2/hack/gpu-kit-session.sh" && cp "$ROOT/hack/lib/spot-run.sh" "$ROOT/hack/lib/lab-env.sh" "$2/hack/lib/" &&
     git -C "$2" init -q && git -C "$2" add hack && git -C "$2" -c user.name=t -c user.email=t@t commit -qm s
 }
 mkdir -p "$WORK/kit2/kit" && git -C "$WORK/kit2" init -q && echo 'echo hi' >"$WORK/kit2/kit/run.sh" &&

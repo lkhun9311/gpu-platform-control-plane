@@ -55,6 +55,10 @@ EOF
 fi
 
 log "preflight: AWS CLI + identity"
+# The stacks' allowed_account_ids has no default in this public repository, and the kill switch below inherits it from here.
+# shellcheck source=hack/lib/lab-env.sh
+. hack/lib/lab-env.sh || die "could not source hack/lib/lab-env.sh"
+lab_env_load LAB_ACCOUNT || die "the lab account is needed for allowed_account_ids"
 command -v aws >/dev/null 2>&1 || die "missing tool: aws (install the AWS CLI to apply)"
 aws sts get-caller-identity --query Arn --output text >/dev/null 2>&1 || die "AWS credentials not usable (set AWS_PROFILE / env creds)"
 

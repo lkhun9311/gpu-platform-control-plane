@@ -168,7 +168,7 @@ Correction 5's 8082 rule is shown only indirectly: the `gpu` flavor, which corre
 Nothing here is a throughput figure.
 
 **Noted 2026-10-22, after the run: the two GPU nodes were in different availability zones.**
-In `pass` and `no-sync`, rank 0 ran on `ip-10-0-78-55` in `ap-northeast-2c` and rank 1 on `ip-10-0-54-169` in `ap-northeast-2a` (`ddp/*/nodes.json`, `ddp/*/.pods.json`), so both steps' NCCL traffic crossed zones.
+In `pass` and `no-sync`, rank 0 ran on `ip-<ip>` in `ap-northeast-2c` and rank 1 on `ip-<ip>` in `ap-northeast-2a` (`ddp/*/nodes.json`, `ddp/*/.pods.json`), so both steps' NCCL traffic crossed zones.
 The registration did not pin a zone, so this does not change any verdict, but nothing here describes NCCL between two nodes in one zone.
 
 ### Run 2, `hack/multi-pod-ddp-20261014T231122Z/`: all four arms PASS

@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# Checks hack/check-lab-identifiers.py against a throwaway repository: each kind it must refuse, each look-alike it
+# must let through, the allowlist's exact counts, and --redact.
+#
+# The made-up identifiers are assembled at run time, so this file holds none and needs no allowlist line of its own.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+
+fails=0
+ok() { echo "ok: $*"; }
+bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+check="$PWD/hack/check-lab-identifiers.py"
+# The bare-account rule depends on what this machine knows, so each case below says it rather than inheriting it.
+unset LAB_ACCOUNT
+export GPUAAS_LAB_ENV="$work/no-lab.env"
+acct="9999""88887777"
+inst="i-0""123456789abcdef1"
+uuid="0f1e2d3c-4b5a-4968-8776-""$acct"
+
+repo="$work/repo"
+mkdir -p "$repo/hack" "$repo/run"
+git -C "$repo" init -q
+printf '# header\n' >"$repo/hack/lab-identifiers.allow"
+# A file of look-alikes, each of which an earlier draft of the check or a sibling project's scan mistook for an identifier.
+cat >"$repo/lookalikes.txt" <<EOF
+account key: arn:aws:kms:ap-northeast-2:111122223333:key/$uuid
+the AWS docs' example account 123456789012 and instance i-0123456789abcdef0
+image sha256:639209c4b3c1f16f${acct}ac889e92db0d4dd4facf5a6987c6d54ef8ac on an account line
+nvidia-cudnn-cu12==9.1.0.70
+the VPC is 10.0.0.0/16, the documentation address is 192.0.2.10, metadata is 169.254.169.254, loopback 127.0.0.1
+/home/runner/work and /home/alice/slurm-1.out
+the EKS add-on registry 602401143452.dkr.ecr.ap-northeast-2.amazonaws.com
+a token count of $acct in a benchmark row
+EOF
+commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -qm "$1" --allow-empty; }
+commit base
+# scan: runs the check in the repository and prints its output and status.
+scan() { python3 "$check" --root "$repo" 2>&1; echo "rc=$?"; }
+
+out="$(scan)"
+[[ "$out" == *"no other file holds an identifier"*"rc=0" ]] && ok "the look-alikes pass, a UUID's twelve-digit tail among them" ||
+  bad "look-alikes: $out"
+
+# refused NAME LINE KIND: a new file holding LINE fails, names KIND, and never prints the whole value.
+refused() {
+  printf '%s\n' "$2" >"$repo/run/new.txt"
+  commit "$1"
+  out="$(scan)"
+  rm -f "$repo/run/new.txt"
+  commit "drop $1"
+  if [[ "$out" == *"FAIL: run/new.txt holds 1 identifier(s) and is not in hack/lab-identifiers.allow"*"($3)"*"rc=1" ]] &&
+    [[ "$out" != *"$4"* ]]; then
+    ok "$1 is refused as $3, and the value is not printed"
+  else
+    bad "$1: $out"
+  fi
+}
+refused "an account in an ARN" "role arn:aws:iam::$acct:role/x" "aws account" "$acct"
+refused "an account as a bucket suffix" "s3 cp x s3://gpufault-gpu-$acct/y" "aws account" "$acct"
+refused "an account beside the word account" "ACCOUNT_WANT=$acct" "aws account" "$acct"
+refused "an instance id" "launched $inst" "aws resource id" "$inst"
+refused "a subnet id" "subnet-0""a1b2c3d4e5f6a7b8" "aws resource id" "a1b2c3d4e5f6a7b8"
+refused "an EC2 host name" "nodeName: ip-10-1-""22-33" "ec2 host name" "22-33"
+refused "a private address" "dial tcp 10.1.""22.33:8090" "ipv4 address" "22.33"
+refused "a public address" "from 3.35.""200.7" "ipv4 address" "200.7"
+refused "a home directory" "/home/""someone/workspace" "home directory" "someone"
+
+# The tracked path is published too, so a clean file named after an instance fails.
+printf 'clean\n' >"$repo/run/$inst.txt"
+commit named-file
+out="$(scan)"
+[[ "$out" == *"run/<instance-id>.txt holds 1 identifier(s) and is not in"*"(aws resource id)"*"rc=1" && "$out" != *"$inst"* ]] &&
+  ok "an identifier in a file's path is found, and the path is printed masked" || bad "path name: $out"
+rm -f "$repo/run/$inst.txt"
+commit unnamed-file
+# Git publishes a symlink's name although its target is not read.
+ln -s lookalikes.txt "$repo/run/$inst"
+commit named-link
+out="$(scan)"
+[[ "$out" == *"run/<instance-id> holds 1 identifier(s)"*"rc=1" ]] && ok "an identifier in a symlink's name is found" || bad "symlink: $out"
+rm -f "$repo/run/$inst"
+commit unnamed-link
+# The allowlist's comments are free text, so an identifier there fails like anywhere else.
+printf '# launched %s\n' "$inst" >>"$repo/hack/lab-identifiers.allow"
+commit allow-comment
+out="$(scan)"
+[[ "$out" == *"hack/lab-identifiers.allow holds 1 identifier(s)"*"rc=1" ]] && ok "an identifier in an allowlist comment is found" ||
+  bad "allow comment: $out"
+printf '# header\n# caller %s\n' "$acct" >"$repo/hack/lab-identifiers.allow"
+commit allow-bare
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"hack/lab-identifiers.allow holds the lab account 1 time(s)"*"rc=1" ]] &&
+  ok "the known lab account in an allowlist comment is found" || bad "allow comment, bare: $out"
+printf '# header\n' >"$repo/hack/lab-identifiers.allow"
+commit allow-clean
+
+printf 'arn:aws:iam::%s:role/x\n' "$acct" | gzip -n >"$repo/run/rows.jsonl.gz"
+commit gz
+out="$(scan)"
+[[ "$out" == *"run/rows.jsonl.gz holds 1"*"rc=1" ]] && ok "a compressed file is read decompressed" || bad "gzip: $out"
+printf 'not gzip' >"$repo/run/rows.jsonl.gz"
+commit badgz
+out="$(scan)"
+[[ "$out" == *"run/rows.jsonl.gz could not be read"*"rc=1" ]] && ok "a compressed file that does not decompress fails" || bad "bad gzip: $out"
+rm -f "$repo/run/rows.jsonl.gz"
+commit nogz
+
+# A tar is read member by member, since a run's evidence bundle is a tar of logs and its headers made it read as binary.
+mkdir -p "$work/bundle/logs"
+printf 'role arn:aws:iam::%s:role/x\n' "$acct" >"$work/bundle/logs/session.log"
+tar -czf "$repo/run/evidence.tgz" -C "$work/bundle" logs
+commit tar
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1"*"run/evidence.tgz:logs/session.log:1: 9999"*"rc=1" ]] &&
+  ok "a tar's members are read, and the finding names the member" || bad "tar: $out"
+# A bundle cut short loses its gzip trailer, and tarfile alone stopped at the tar's end marker and read it as clean.
+mkdir -p "$work/cleanb/logs"
+printf 'clean\n' >"$work/cleanb/logs/session.log"
+tar -czf "$work/clean.tgz" -C "$work/cleanb" logs
+head -c $(($(stat -c %s "$work/clean.tgz") - 8)) "$work/clean.tgz" >"$repo/run/evidence.tgz"
+commit truncated
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz could not be read"*"rc=1" ]] && ok "a tar whose gzip trailer is cut off fails" || bad "truncated tar: $out"
+# A member's name is data too, and a finding prints it masked: here the directory's name, the file's name and its line.
+host="ip-10-9-""8-7"
+mkdir -p "$work/named/$host"
+printf 'role arn:aws:iam::%s:role/x\n' "$acct" >"$work/named/$host/log.txt"
+tar -czf "$repo/run/evidence.tgz" -C "$work/named" "$host"
+commit named
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 3 identifier(s)"*"ip-<ip>"*"rc=1" && "$out" != *"$host"* ]] &&
+  ok "a tar member's name is scanned, and printed with its identifier masked" || bad "member name: $out"
+# The Terraform rule reads the member's own name, so a .tf inside a tar is held to it.
+mkdir -p "$work/tf"
+printf 'default = ["%s"]\n' "$acct" >"$work/tf/variables.tf"
+tar -czf "$repo/run/evidence.tgz" -C "$work/tf" variables.tf
+commit tf
+out="$(scan)"
+[[ "$out" == *"run/evidence.tgz holds 1"*"variables.tf:1: 9999"*"rc=1" ]] && ok "a .tf member is held to the Terraform rule" ||
+  bad "tf member: $out"
+rm -f "$repo/run/evidence.tgz"
+commit notar
+
+# An account with no AWS word nearby, such as saved sts output, is found once the machine knows the account.
+printf '%s\n' "$acct" >"$repo/run/caller.txt"
+commit bare
+out="$(scan)"
+[[ "$out" == *"without the lab account"*"rc=0" ]] && ok "without the lab account a bare number passes, and the result says so" ||
+  bad "bare, unknown: $out"
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/caller.txt holds the lab account 1 time(s) with no AWS context"*"rc=1" && "$out" != *"$acct"* ]] &&
+  ok "with the lab account in the environment a bare occurrence fails, and is not printed" || bad "bare, env: $out"
+# The shell drops a trailing comment from the assignment, so the check must read the same account it does.
+printf 'LAB_ACCOUNT=%s  # gpu-lab\n' "$acct" >"$work/lab.env"
+out="$(GPUAAS_LAB_ENV="$work/lab.env" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"run/caller.txt holds the lab account"*"rc=1" ]] && ok "the lab file is read when the environment has no account, a trailing comment included" ||
+  bad "bare, file: $out"
+rm -f "$repo/run/caller.txt"
+commit nobare
+
+# The allowlist holds exact counts and a digest of the values, so an archive that gains one, or swaps one, fails.
+printf 'one %s\n' "$inst" >"$repo/run/old.txt"
+commit old
+python3 "$check" --root "$repo" --print-allowlist >>"$repo/hack/lab-identifiers.allow"
+commit listed
+out="$(scan)"
+[[ "$out" == *"1 grandfathered file(s)"*"rc=0" ]] && ok "a listed file at its count and values passes" || bad "listed: $out"
+printf 'two %s\n' "$inst" >>"$repo/run/old.txt"
+commit grown
+out="$(scan)"
+[[ "$out" == *"run/old.txt holds 2 identifier(s), hack/lab-identifiers.allow allows exactly 1"*"rc=1" ]] &&
+  ok "a listed file that gains one fails" || bad "grown: $out"
+printf 'one %s\n' "i-0""fedcba9876543210" >"$repo/run/old.txt"
+commit swapped
+out="$(scan)"
+[[ "$out" == *"run/old.txt holds its listed 1 identifier(s), but not the values"*"rc=1" ]] &&
+  ok "a listed file that swaps one value for another fails" || bad "swapped: $out"
+printf 'clean\n' >"$repo/run/old.txt"
+commit cleaned
+out="$(scan)"
+[[ "$out" == *"run/old.txt is listed with 1 but holds none"*"rc=1" ]] && ok "a stale line fails, so the list only shrinks on purpose" ||
+  bad "stale: $out"
+
+# --redact replaces what the scan finds, and a scan of the result finds nothing.
+red="$work/red"
+mkdir -p "$red/cell"
+printf 'arn:aws:iam::%s:role/x %s ip-10-1-2-%s 10.1.2.%s /%s/someone/x\nbare %s\n' "$acct" "$inst" 3 3 home "$acct" >"$red/cell/log.txt"
+printf 'subnet-%s\n' "0a1b2c3d4e5f6a7b8" | gzip -n >"$red/cell/rows.gz"
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --redact "$red" 2>&1)"
+body="$(cat "$red/cell/log.txt"; gzip -dc "$red/cell/rows.gz")"
+if [[ "$out" == "redacted under $red: 2 aws account, 2 aws resource id, 1 ec2 host name, 1 home directory, 1 ipv4 address" ]] &&
+  [[ "$body" == "arn:aws:iam::<lab-account>:role/x <instance-id> ip-<ip> <ip> <home>/x"*"bare <lab-account>"*"<vpc-id>" ]]; then
+  ok "--redact replaces each kind with its placeholder, the bare lab account included, and prints counts only"
+else
+  bad "redact: $out / $body"
+fi
+# A name is not rewritten, since a scorer may read it, so one that holds an identifier fails the redaction.
+mkdir -p "$red/$host"
+printf 'clean\n' >"$red/$host/log.txt"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"ip-<ip>/log.txt has an identifier in its name"*"rc=1" && "$out" != *"$host"* ]] &&
+  ok "--redact reports a name that holds an identifier, masked" || bad "redact name: $out"
+rm -rf "${red:?}/$host"
+mkdir -p "$red/empty-$host"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"empty-ip-<ip> has an identifier in its name"*"rc=1" ]] && ok "--redact reports an empty directory's name" ||
+  bad "redact dir: $out"
+rmdir "$red/empty-$host"
+# A tar is not rewritten in place, so one that holds identifiers fails the redaction rather than passing as done.
+tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"bundle.tgz is a tar that holds identifiers"*"rc=1" ]] && ok "--redact refuses a tar that holds identifiers" ||
+  bad "redact tar: $out"
+
+if ((fails)); then
+  echo "check-lab-identifiers self-test: $fails check(s) failed"
+  exit 1
+fi
+echo "check-lab-identifiers self-test: all checks passed"
