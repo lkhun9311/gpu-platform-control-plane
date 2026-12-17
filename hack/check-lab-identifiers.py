@@ -295,8 +295,12 @@ def scan_one(item):
             # Its comments are free text, so they are read like any other file.
             with open(full, encoding="utf-8") as f:
                 text = "".join(line for line in f if line.startswith("#"))
-            found = [(kind, value) for kind, hits in KINDS for _, value in hits(text, p)]
-            return p, named + [("comment", kind, value) for kind, value in found], None
+            found = [(pos, kind, value) for kind, hits in KINDS for pos, value in hits(text, p)]
+            if lab:
+                taken = {pos for pos, _, _ in found}
+                found += [(m.start(), "bare lab account", lab) for m in re.finditer(r"(?<![0-9])" + lab + r"(?![0-9])", text)
+                          if m.start() not in taken]
+            return p, named + [("comment", kind, value) for _, kind, value in found], None
         return p, named + list(scan(full, lab)), None
     except (OSError, EOFError, gzip.BadGzipFile, lzma.LZMAError, tarfile.TarError) as e:
         return p, None, type(e).__name__
@@ -339,7 +343,12 @@ def redact_text(text, path):
 def redact_tree(top):
     """Rewrite every text file under top in place; return the counts, the tars left and the names to change."""
     total, skipped, named = {}, [], []
-    for root, _, files in os.walk(top):
+    for root, dirs, files in os.walk(top):
+        # A directory's name is packed too, an empty one's and a symlinked one's included, and os.walk lists both here.
+        for d in sorted(dirs):
+            rel = os.path.relpath(os.path.join(root, d), top)
+            if any(True for _ in name_hits(rel, lab_account())):
+                named.append(rel)
         for name in sorted(files):
             path = os.path.join(root, name)
             # A name is not renamed here, since a scorer may read it, so one that holds an identifier is reported instead.

@@ -89,6 +89,11 @@ commit allow-comment
 out="$(scan)"
 [[ "$out" == *"hack/lab-identifiers.allow holds 1 identifier(s)"*"rc=1" ]] && ok "an identifier in an allowlist comment is found" ||
   bad "allow comment: $out"
+printf '# header\n# caller %s\n' "$acct" >"$repo/hack/lab-identifiers.allow"
+commit allow-bare
+out="$(LAB_ACCOUNT="$acct" python3 "$check" --root "$repo" 2>&1; echo "rc=$?")"
+[[ "$out" == *"hack/lab-identifiers.allow holds the lab account 1 time(s)"*"rc=1" ]] &&
+  ok "the known lab account in an allowlist comment is found" || bad "allow comment, bare: $out"
 printf '# header\n' >"$repo/hack/lab-identifiers.allow"
 commit allow-clean
 
@@ -199,6 +204,11 @@ out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
 [[ "$out" == *"ip-<ip>/log.txt has an identifier in its name"*"rc=1" && "$out" != *"$host"* ]] &&
   ok "--redact reports a name that holds an identifier, masked" || bad "redact name: $out"
 rm -rf "${red:?}/$host"
+mkdir -p "$red/empty-$host"
+out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
+[[ "$out" == *"empty-ip-<ip> has an identifier in its name"*"rc=1" ]] && ok "--redact reports an empty directory's name" ||
+  bad "redact dir: $out"
+rmdir "$red/empty-$host"
 # A tar is not rewritten in place, so one that holds identifiers fails the redaction rather than passing as done.
 tar -czf "$red/bundle.tgz" -C "$work/bundle" logs
 out="$(python3 "$check" --redact "$red" 2>&1; echo "rc=$?")"
