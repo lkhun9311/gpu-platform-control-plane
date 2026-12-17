@@ -193,7 +193,7 @@ Nothing under `config/rbac` changes.
 | Test | What it pins |
 |---|---|
 | `ModelReleaseContractTest` (2) | that a client stream renders differently from a unary request, and every RPC, field number and type, and enum value number of the release API against `model-release-contract.txt` |
-| `ModelReleaseGrpcTest` (37) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
+| `ModelReleaseGrpcTest` (39) | create, stream to `READY`, stream to `FAILED`, `ABORTED` on a newer generation, rollback, one-deep history, the preconditions, and cross-tenant refusal for every RPC, and the review findings below that sit behind the RPCs, over an in-process server with the production interceptor against a fabric8 CRUD apiserver |
 | `ClusterCallsTest` (3) | a deadline interrupt that arrives wrapped is `DEADLINE_EXCEEDED`; a Kubernetes socket timeout inside the budget is `UNAVAILABLE`; a poll interval under 1ms is refused |
 | `KubernetesAdaptersTest` (5) | an apiserver that gives no HTTP answer, or throttles past the client's retries, is `UNAVAILABLE`; a change between the deciding read and the write is `ABORTED` before the spec is touched; a write answered 503 is sent once; a cancellation that arrives while the update is prepared sends nothing |
 | `ReleaseCliTest` (4) | the rehearsal client ends a call, and a follow stream, at its own deadline when the server never answers; a refusal over several lines prints as one JSON line; an empty expected UID or a generation below 1 is refused before the call |
@@ -311,10 +311,19 @@ failed first.
 | 45 | P2: a kubectl killed after the apiserver committed a create printed no name, so teardown could leave a cluster-wide binding behind | `test-grpc-rehearse-signals.sh`: no delete by label, and an unlabelled object was created | every object the run creates carries a run label, own_create refuses one that does not, and teardown also deletes by that label |
 | 46 | P3: a viewer's write listed the policies before the role rule, so an outage answered it `UNAVAILABLE` | `aViewersWriteIsRefusedWithoutReadingTheCluster`: was `ClusterUnavailableException` | the role rule runs before anything is read from the cluster |
 
+A ninth round raised three P2 findings; all were fixed, two after a test that failed first.
+
+| # | Finding | Test, and how it failed first | Fix |
+|---|---|---|---|
+| 47 | P2: the release service was registered wherever gRPC ran, and on a deployment without its RBAC every release call would fail as a Kubernetes 403 | `theReleaseServiceIsOffUnlessEnabled`: the default properties served it | `control-api.grpc.releases-enabled`, off by default; the rehearsal and the test context turn it on |
+| 48 | P2: HoldCap turned on outside this API changed the engine's command line without touching `spec.engine`, so a rollback ran the kept release in an admission mode it never ran in | `aRollbackAfterAnOutsideAdmissionModeChangeIsRefused`: "the call succeeded" | the recorded runtime is `spec.engine` without its revision together with `spec.admission` |
+| 49 | P2: `TARGET=platform` could no longer pass, because `kind-platform`'s namespaces carry no tenant label | none; running the old mode would have touched the shared cluster, and the removal was checked by running `TARGET=platform`, which now exits 2 before any step | the mode is removed |
+
 ## Kind rehearsal
 
-`TARGET=platform hack/model-release/grpc-rehearse-kind.sh` runs on the long-lived `kind-platform` cluster, by context
-on every call, and creates no cluster; it was the only mode of the first version and is now an opt-in diagnostic.
+`TARGET=platform` ran the rehearsal on the long-lived `kind-platform` cluster, by context on every call, and created no
+cluster; it was the only mode of the first version, then an opt-in diagnostic, and has since been removed (finding 49).
+What follows describes that mode as it ran, and its record is kept as the first version's evidence.
 That cluster refuses every new Pod in a namespace labelled `gpu-quota-enforced`, because the `vgpupod` webhook it
 still registers has no server behind it (a server-side dry run of a Pod in `serving` answers "connection refused"),
 and every namespace a GPUQuotaPolicy targets carries that label.
@@ -330,8 +339,9 @@ The first passing run followed in a second process, and each stream then held on
 
 Record: `hack/model-release/grpc-runs/20261216T132759Z/` (commit `ab1ae937`), PASS; every value below is from its
 `result.json` and stream files.
-This mode has not been run since the tenant label became part of the namespace rule: `kind-platform`'s `serving`
-namespace carries no `platform.lkhun9311.github.io/tenant` label, so its viewer's stream would now be refused.
+The mode was removed rather than run again once the tenant label became part of the namespace rule: `kind-platform`'s
+`serving` namespace carries no `platform.lkhun9311.github.io/tenant` label, so its viewer's stream would be refused, and
+that shared cluster is not changed for a rehearsal.
 
 | Check | Result |
 |---|---|
@@ -352,7 +362,7 @@ nodes could not import, and a port-forward the previous run's teardown had not s
 
 ### The tenant write path, on a cluster of its own
 
-`TARGET=throwaway`, the default, creates a kind cluster through `hack/lib/kind-owned.sh`, installs cert-manager, Kueue, the CRDs and
+The script now always creates a kind cluster through `hack/lib/kind-owned.sh`, installs cert-manager, Kueue, the CRDs and
 the operator with its webhooks (`config/operator-webhook`), all built from the commit under test, and deletes the
 cluster at the end.
 It checks that the webhooks answer before anything else: a server-side dry run of a Pod in the tenant's guarded
