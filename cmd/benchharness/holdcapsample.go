@@ -53,14 +53,22 @@ type holdcapSample struct {
 // line prints the sample in the shell sampler's format, Python's json.dumps with its default separators.
 // So an archive read by grep or by the scorers looks the same on either side of the change.
 func (s holdcapSample) line() string {
-	q := func(v string) string {
-		b, _ := json.Marshal(v)
-		return string(b)
+	// Each string value is marshalled whole, quotes included, and joined to its key without a format template.
+	// So no value is ever placed between quotes the template wrote, which static analysis cannot tell from an unescaped one.
+	pairs := []struct{ key, val string }{
+		{"statusMode", s.StatusMode}, {"statusObservedGeneration", s.StatusObservedGeneration}, {"generation", s.Generation},
+		{"backendMode", s.BackendMode}, {"processMode", s.ProcessMode}, {"engineUID", s.EngineUID},
+		{"engineRestarts", s.EngineRestarts}, {"gatewayUID", s.GatewayUID}, {"gatewayRestarts", s.GatewayRestarts},
 	}
-	return fmt.Sprintf(`{"t": %d, "statusMode": %s, "statusObservedGeneration": %s, "generation": %s, `+
-		`"backendMode": %s, "processMode": %s, "engineUID": %s, "engineRestarts": %s, "gatewayUID": %s, "gatewayRestarts": %s}`,
-		s.T, q(s.StatusMode), q(s.StatusObservedGeneration), q(s.Generation), q(s.BackendMode), q(s.ProcessMode),
-		q(s.EngineUID), q(s.EngineRestarts), q(s.GatewayUID), q(s.GatewayRestarts))
+	var b strings.Builder
+	b.WriteString("{\"t\": " + strconv.FormatInt(s.T, 10))
+	for _, p := range pairs {
+		k, _ := json.Marshal(p.key)
+		v, _ := json.Marshal(p.val)
+		b.WriteString(", " + string(k) + ": " + string(v))
+	}
+	b.WriteString("}")
+	return b.String()
 }
 
 // readTiming is one row of sampler-reads.tsv: which read, how long it took and whether it failed.
@@ -145,35 +153,35 @@ func failEvery(r sampleReaders, n int) (sampleReaders, func() int64) {
 	errInjected := errors.New("injected read failure (rehearsal)")
 	engine, gateway, status, modes := r.Engine, r.Gateway, r.Status, r.Modes
 	return sampleReaders{
-		Engine: func(c context.Context) (string, string, error) {
-			if fail("engine") {
-				return "", "", errInjected
-			}
-			return engine(c)
-		},
-		Gateway: func(c context.Context) (string, string, error) {
-			if fail("gateway") {
-				return "", "", errInjected
-			}
-			return gateway(c)
-		},
-		Status: func(c context.Context) (string, string, string, error) {
-			if fail("status") {
-				return "", "", "", errInjected
-			}
-			return status(c)
-		},
-		Modes: func(c context.Context) (string, string, error) {
-			if fail("modes") {
-				return "", "", errInjected
-			}
-			return modes(c)
-		},
-	}, func() int64 {
-		mu.Lock()
-		defer mu.Unlock()
-		return injected
-	}
+			Engine: func(c context.Context) (string, string, error) {
+				if fail("engine") {
+					return "", "", errInjected
+				}
+				return engine(c)
+			},
+			Gateway: func(c context.Context) (string, string, error) {
+				if fail("gateway") {
+					return "", "", errInjected
+				}
+				return gateway(c)
+			},
+			Status: func(c context.Context) (string, string, string, error) {
+				if fail("status") {
+					return "", "", "", errInjected
+				}
+				return status(c)
+			},
+			Modes: func(c context.Context) (string, string, error) {
+				if fail("modes") {
+					return "", "", errInjected
+				}
+				return modes(c)
+			},
+		}, func() int64 {
+			mu.Lock()
+			defer mu.Unlock()
+			return injected
+		}
 }
 
 // samplerReady makes one tick's four reads and fails naming each it could not make.
