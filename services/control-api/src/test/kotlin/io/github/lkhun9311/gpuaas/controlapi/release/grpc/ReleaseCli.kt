@@ -66,6 +66,9 @@ fun main(args: Array<String>) {
     } catch (e: StatusException) {
         println(errorLine(e))
         3
+    } catch (e: IllegalArgumentException) {
+        System.err.println(e.message)
+        2
     } finally {
         channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
     }
@@ -129,9 +132,15 @@ internal suspend fun runVerb(
         "rollback", "rollback-follow" -> {
             // The expected UID and generation come as a pair or not at all, because one without the other would
             // be dropped and the rollback sent unconditionally.
-            if (args.size != 5 && args.size != 7) {
-                System.err.println("usage: <host:port> <user> $verb <namespace> <name> [<expected uid> <expected generation>]")
-                exitProcess(2)
+            // An empty UID or a generation below 1 is refused for the same reason: the service reads either as not
+            // given, so leaving both out is the only way to roll back without the check.
+            val usage = "usage: <host:port> <user> $verb <namespace> <name> [<expected uid> <expected generation>]"
+            require(args.size == 5 || args.size == 7) { usage }
+            if (args.size == 7) {
+                require(args[5].isNotBlank()) { "the expected uid is empty; leave both out to roll back unconditionally" }
+                require((args[6].toLongOrNull() ?: 0) > 0) {
+                    "the expected generation is not a positive number; leave both out to roll back unconditionally"
+                }
             }
             val r = call().rollbackRelease(
                 rollbackReleaseRequest {

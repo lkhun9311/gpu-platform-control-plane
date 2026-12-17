@@ -795,6 +795,47 @@ class ModelReleaseGrpcTest : PostgresTest() {
     }
 
     /**
+     * A namespace handed to another tenant after the service's last check, while the object is deleted or changed, is
+     * refused the same way in both cases.
+     * The adapter's own read would otherwise answer NOT_FOUND for one and ABORTED for the other, which tells the tenant
+     * that lost the namespace what happened to an object it may no longer see.
+     */
+    @Test
+    fun aHandoffDuringTheWritesOwnReadIsPermissionDeniedWhateverTheObjectDid() {
+        for (change in listOf("delete", "edit")) {
+            deployment("serving-a", "h-$change")
+            val live = KubernetesTenantNamespaces(client)
+            var reads = 0
+            val racing = object : TenantNamespaces {
+                override fun read(): TenantNamespaces.Policies {
+                    val snapshot = live.read()
+                    // The second read is the check after the service's own read; both changes come right after it.
+                    if (reads++ == 1) {
+                        if (change == "delete") {
+                            client.genericKubernetesResources(INFERENCE_DEPLOYMENTS).inNamespace("serving-a").withName("h-$change").delete()
+                        } else {
+                            editSpec(name = "h-$change") { it["image"] = "engine:edited" }
+                        }
+                        client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+                        policy("team-a", "serving-z")
+                        policy("team-c", "serving-a")
+                    }
+                    return snapshot
+                }
+            }
+            val service = ModelReleaseService(KubernetesInferenceDeployments(client), racing)
+            val alice = Caller("alice", "", Role.TENANT_ADMIN, "team-a")
+            assertThatThrownBy {
+                service.create(alice, "serving-a", "h-$change", ModelRelease("r2", "stub://chat/r2", "", ""))
+            }.describedAs(change).isInstanceOf(ReleaseDeniedException::class.java)
+            // The fixture's policies are put back for the next case.
+            client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-c").delete()
+            client.genericKubernetesResources(GPU_QUOTA_POLICIES).withName("team-a").delete()
+            policy("team-a", "serving-a")
+        }
+    }
+
+    /**
      * After the route was renamed outside this API, what serves is no longer the recorded release, so the next release
      * keeps it as an unnamed predecessor rather than under the old route's release ID.
      */

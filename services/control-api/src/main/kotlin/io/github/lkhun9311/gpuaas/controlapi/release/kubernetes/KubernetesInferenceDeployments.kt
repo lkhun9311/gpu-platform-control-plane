@@ -75,11 +75,16 @@ class KubernetesInferenceDeployments(private val client: KubernetesClient) : Inf
         beforeUpdate: Runnable,
     ): DeploymentState {
         val obj = kube { resource(read.namespace, read.name).get() }
-            ?: throw NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
         // A change since the deciding read is refused here, before the spec is touched, because the spec may no longer
         // hold what the decision assumed, such as the engine a revision is written into.
         // The update below still carries the version read, which covers a change after this point.
-        if (obj.metadata.resourceVersion != read.version) {
+        if (obj == null || obj.metadata.resourceVersion != read.version) {
+            // The caller's namespace check runs first, so a tenant that lost the namespace during this read is refused
+            // the same way whether the object was deleted or changed, and learns neither.
+            beforeUpdate.run()
+            if (obj == null) {
+                throw NotFoundException("InferenceDeployment ${read.namespace}/${read.name} not found")
+            }
             throw ConcurrentReleaseException("the InferenceDeployment changed while the release was written; read it again")
         }
         // The write carries the version that was read, not the one just fetched, so a change in between is refused by

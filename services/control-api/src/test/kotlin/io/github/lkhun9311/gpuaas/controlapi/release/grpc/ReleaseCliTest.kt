@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
 /** The rehearsal client's own deadlines, against a server that accepts each call and never answers it. */
@@ -37,6 +38,9 @@ class ReleaseCliTest {
 
         override fun streamRollout(request: StreamRolloutRequest): Flow<RolloutStatus> = flow { awaitCancellation() }
     }
+
+    // No server answers this name, so a call that reaches it fails as UNAVAILABLE rather than as a refusal.
+    private val unusedChannel = InProcessChannelBuilder.forName("no-server").build()
 
     private fun statusOfVerb(vararg verbArgs: String): Status.Code {
         val name = InProcessServerBuilder.generateName()
@@ -83,5 +87,22 @@ class ReleaseCliTest {
         val parsed = ObjectMapper().readTree(line)
         assertThat(parsed["error"].asText()).isEqualTo("INVALID_ARGUMENT")
         assertThat(parsed["description"].asText()).isEqualTo("spec.image: Invalid value\n\tbad \"tag\"")
+    }
+
+    /**
+     * An expected UID or generation given but empty would be read by the service as not given, and the rollback would
+     * run unconditionally, so the client refuses it before calling.
+     * Leaving both out is the one way to roll back without the check.
+     */
+    @Test
+    fun anEmptyRollbackPreconditionIsRefusedBeforeTheCall() {
+        for (pair in listOf(arrayOf("", "3"), arrayOf("u-1", "0"), arrayOf(" ", "-1"))) {
+            assertThatThrownBy {
+                runBlocking {
+                    runVerb(ModelReleaseServiceCoroutineStub(unusedChannel), Metadata(),
+                        arrayOf("in-process", "alice", "rollback", "serving-a", "chat", *pair)) {}
+                }
+            }.describedAs(pair.joinToString()).isInstanceOf(IllegalArgumentException::class.java)
+        }
     }
 }

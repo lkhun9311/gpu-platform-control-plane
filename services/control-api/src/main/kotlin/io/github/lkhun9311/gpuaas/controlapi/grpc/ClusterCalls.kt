@@ -4,6 +4,7 @@ import io.grpc.Context
 import io.grpc.Status
 import io.grpc.StatusException
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -57,8 +58,10 @@ class ClusterCalls(private val cap: Duration) {
         }
     }
 
+    // A socket timeout is an InterruptedIOException as well, but it is the apiserver not answering in time, an outage
+    // the caller may retry, so only an interrupt counts here; a timeout that used up the budget is still caught by time.
     private fun interrupted(e: Throwable): Boolean = generateSequence(e) { it.cause.takeIf { c -> c !== it } }
-        .any { it is InterruptedException || it is InterruptedIOException }
+        .any { it is InterruptedException || it is InterruptedIOException && it !is SocketTimeoutException }
 
     private fun budgetMillis(): Long {
         val deadline = Context.current().deadline ?: return cap.toMillis()
