@@ -309,17 +309,19 @@ targets; the tenant's viewer and another tenant's admin are refused there.
 The cluster-scoped objects the run creates carry a per-run suffix, are created with `kubectl create` only, and
 teardown deletes only what create returned; a failed cleanup step fails the run.
 
-Record: `hack/model-release/grpc-runs/20261217T005434Z-tenant/` (commit `61a4be10`), PASS.
-An earlier pass at `b19585fa` gave the same results before the rollback named its release; it was replaced by this
+Record: `hack/model-release/grpc-runs/20261217T011142Z-tenant/` (commit `8161d6c4`, the branch after the last review round), PASS.
+Earlier passes at `b19585fa` and `61a4be10` passed the same checks before the last fixes; they were replaced by this
 one, and a run cut short by a full disk was removed without being kept.
+How many `PROGRESSING` messages a stream holds depends on where the 200ms polls fall in the rollout, since a message is
+sent only when the status changes; those runs held three states each where this one holds two and four.
 
 | Check | Result |
 |---|---|
 | webhooks | `vgpupod.kb.io` registered and admitted a dry-run Pod in the guarded namespace |
 | the viewer's create and rollback, the other tenant's create | `PERMISSION_DENIED` all three; the object's generation unchanged |
 | the viewer streams the deployment | one message, `READY` at generation 1, equal to the controller's status and condition |
-| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING`, `PROGRESSING`, `READY`, each with one ready replica |
-| the tenant admin's rollback, naming the release's UID and generation 2 | generation 3, r1; the same three states |
+| the tenant admin's release of r2 | generation 2, r1 kept; stream `PROGRESSING` ("waiting for old replicas to drain"), `READY` ("all replicas ready") |
+| the tenant admin's rollback, naming the release's UID and generation 2 | generation 3, r1; stream `PROGRESSING` ("rollout in progress"), `PROGRESSING` twice ("waiting for old replicas to drain", one and then two ready replicas), `READY` |
 | UID | the one `Release` returned, sent by the follow verbs, and the one in every streamed message |
 | second rollback | `FAILED_PRECONDITION`, "no release is kept to roll back to" |
 | cleanup | the run's role, binding and namespace deleted, then the cluster; `kind get clusters` lists only `platform` |

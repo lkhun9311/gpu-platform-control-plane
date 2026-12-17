@@ -1,16 +1,16 @@
 {
   "target": "throwaway",
-  "commit": "61a4be10930035bb37996ab0221ed955b7e54b7a",
+  "commit": "8161d6c4f60740f371e5b8cb5899f58166aaf9d8",
   "webhooks_answer": true,
   "refused_writes_left_the_object_unchanged": true,
   "tenant_read_matches_controller": true,
   "release_states": [
     "PROGRESSING",
-    "PROGRESSING",
     "READY"
   ],
   "release_ready_at_generation": 2,
   "rollback_states": [
+    "PROGRESSING",
     "PROGRESSING",
     "PROGRESSING",
     "READY"

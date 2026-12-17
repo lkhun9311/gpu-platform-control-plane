@@ -1,7 +1,7 @@
 target=throwaway
-commit=61a4be10930035bb37996ab0221ed955b7e54b7a
+commit=8161d6c4f60740f371e5b8cb5899f58166aaf9d8
 go_and_config_diff_from_origin_dev=3 files
 release_namespace=relrh-serving
 r1=stub://profile/r1?tokens=8&ttft-ms=5&itl-ms=2
 r2=stub://profile/r2?tokens=8&ttft-ms=5&itl-ms=2
-operator=controller:grpc-release-rh-61a4be109300 built from this commit
+operator=controller:grpc-release-rh-8161d6c4f607 built from this commit
